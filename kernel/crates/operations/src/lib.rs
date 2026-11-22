@@ -38,8 +38,10 @@ mod merge;
 mod planar;
 mod product;
 mod profile;
+mod ruled;
 mod sheet;
 mod skin;
+mod solid_offset;
 mod sweep;
 mod thicken;
 
@@ -59,6 +61,7 @@ pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSid
 pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
 pub use skin::{Skin, SkinCell, SkinError};
+pub use solid_offset::SolidOffsetError;
 pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
 pub use thicken::{ThickenCell, ThickenError, Thickened};
 
@@ -1555,7 +1558,7 @@ pub trait OperationsWorld {
     /// let skin = world
     ///     .offset_faces(&[face], 3.0, |cell| match cell {
     ///         SkinCell::Body => name(3),
-    ///         SkinCell::Face(_) => name(4),
+    ///         SkinCell::Face(_) | SkinCell::Step(_) => name(4),
     ///     })
     ///     .expect("a plane has an offset everywhere");
     /// let moved = world.body(skin.body).faces().next().expect("a face");
@@ -1570,30 +1573,37 @@ pub trait OperationsWorld {
     ) -> Result<Skin, SkinError>;
 
     /// The offset of the solid `body`: every face moved along its normal by its own distance (`distance` per face,
-    /// positive towards the side the face faces, 0 for a face that stays where it is), as a new solid. The rules are
-    /// those of [`OperationsWorld::offset_faces`] with a distance per face: every face lies on the offset of its
-    /// surface, every edge where the offsets of its faces meet, every vertex where its edges meet; a smooth edge
-    /// between faces that move by different distances has no new curve. The solid given stays as it is.
+    /// positive towards the side the face faces, 0 for a face that stays where it is), as new solids. The offset is
+    /// the regularized raw offset: the points the raw offset winds around at least once. The raw offset follows the
+    /// rules of [`OperationsWorld::offset_faces`] with a distance per face: every face lies on the offset of its
+    /// surface, every edge where the offsets of its faces meet, every vertex where its edges meet. Where it keeps the
+    /// topology of the solid it is the skin of the solid; where it runs into itself at a face with inner loops, the
+    /// solid is decomposed at its features at inner loops (holes, pockets, bosses), each piece offset by the same
+    /// rule, and the offsets united or subtracted, as the winding numbers add (see the module `solid_offset`). The
+    /// solid given stays as it is.
     ///
     /// # Parameters
     /// - `body`: the solid.
     /// - `distance`: the signed distance of each face of the solid, in mm.
-    /// - `name`: the name of the new solid and of each new face ([`SkinCell`]); edges and vertices get none.
+    /// - `name`: the name of the new solids and of each new face ([`SkinCell`]); edges and vertices get none.
     ///
     /// # Returns
-    /// The new solid, with the shells its faces make, and the image of every face, edge and vertex ([`Skin`]).
+    /// The solids of the offset, with the shells their faces make: one where the raw offset keeps the topology, none
+    /// where nothing is left (a ring thinner than twice the distance), several where it falls apart.
     ///
     /// # Preconditions
     /// `body` is a solid; every distance is finite, and not all are zero.
     ///
     /// # Errors
-    /// Those of [`OperationsWorld::offset_faces`]; [`SkinError::Steps`] where the faces of a smooth edge move by
-    /// different distances; [`SkinError::Crosses`] where the offsets of two faces apart cut each other, so that the
-    /// offset would run through itself. The world is unchanged then.
+    /// [`SolidOffsetError::Skin`] with those of [`OperationsWorld::offset_faces`], with [`SkinError::Steps`] where the
+    /// faces of a smooth edge move by different distances, and [`SkinError::Crosses`] where the offsets of two faces
+    /// apart cut each other and no decomposition helps; [`SolidOffsetError::Boolean`] where the boolean that combines
+    /// the offsets of the pieces fails. The world is unchanged then.
     ///
     /// # Cost
     /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, and the check of the new solid for faces
-    /// that cut each other ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`]).
+    /// that cut each other ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`]). Decomposed: per feature
+    /// a copy of the solid, the offset of the piece and a boolean.
     ///
     /// # Examples
     /// ```
@@ -1621,10 +1631,10 @@ pub trait OperationsWorld {
     /// let offset = world
     ///     .offset_solid(plate, |face| if face == top { 0.0 } else { -1.0 }, |cell| match cell {
     ///         SkinCell::Body => name(4),
-    ///         SkinCell::Face(_) => name(5),
+    ///         SkinCell::Face(_) | SkinCell::Step(_) => name(5),
     ///     })
     ///     .expect("a box has an offset");
-    /// let inner = world.body(offset.body);
+    /// let inner = world.body(offset[0]);
     /// assert_eq!((inner.kind(), inner.faces().count()), (BodyKind::Solid, 6));
     /// let volume = inner.mass_properties(1e-9).expect("converges").volume;
     /// assert!((volume - 128.0).abs() < 1e-6);
@@ -1634,7 +1644,7 @@ pub trait OperationsWorld {
         body: BodyId,
         distance: impl Fn(FaceId) -> f64,
         name: impl Fn(SkinCell<'_>) -> Name,
-    ) -> Result<Skin, SkinError>;
+    ) -> Result<Vec<BodyId>, SolidOffsetError>;
 
     /// Thickens the sheet `sheet`: the solid between two skins of it ([`OperationsWorld::offset_faces`]), the one in
     /// front of its faces by `front` and the one behind them by `behind` (a skin at 0 is the sheet itself), closed by
@@ -2199,8 +2209,8 @@ impl OperationsWorld for World {
         body: BodyId,
         distance: impl Fn(FaceId) -> f64,
         name: impl Fn(SkinCell<'_>) -> Name,
-    ) -> Result<Skin, SkinError> {
-        skin::offset_solid(self, body, distance, name)
+    ) -> Result<Vec<BodyId>, SolidOffsetError> {
+        solid_offset::offset_solid(self, body, distance, name)
     }
 
     fn thicken(

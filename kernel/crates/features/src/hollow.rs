@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::compare_exact;
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, SkinCell};
+use pm_operations::{BoolOp, SkinCell, SolidOffsetError};
 use pm_topology::{BodyId, BodyKind, FaceId};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -153,14 +153,15 @@ impl HollowFeature {
     /// 4. **The walls:** inside the solid minus its offset, outside the offset minus the solid
     ///    ([`OperationsWorld::boolean`]), with the faces that lie side by side on one surface merged. The open faces
     ///    lie on their offsets, so they leave the solid but where the walls end on them. The result has the name of
-    ///    the solid.
+    ///    the solid. An offset with nothing left (a ring thinner than twice the thickness) leaves the whole solid as
+    ///    wall; an offset of several solids loses the solid from each of them.
     /// 5. **Naming** at the end of the feature, as for every feature: the new edges and vertices.
     ///
     /// # Errors
     /// [`ParameterError::LengthNotPositive`] for a thickness not above 0; [`FeatureError::Reference`] for a face or a
     /// body that does not resolve; [`ParameterError::NotSolid`] for a sheet; [`FeatureError::Operation`] with the
-    /// error of the offset ([`OperationKind::OffsetSolid`]) and the face, the edge or the vertex it names, or that of
-    /// the boolean.
+    /// error of the offset ([`OperationKind::OffsetSolid`]) and the face, the edge or the vertex it names (a boolean
+    /// between pieces of the offset names none), or that of the boolean.
     ///
     /// # Cost
     /// The resolutions, and per solid its offset and a boolean with it.
@@ -213,6 +214,7 @@ impl HollowFeature {
                     creator.created(Token::Side, vec![source.clone()])
                 }
                 SkinCell::Face(source) => creator.created(Token::Offset, vec![source.clone()]),
+                SkinCell::Step(source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
             };
             let offset = ctx
                 .operation(OperationKind::OffsetSolid, |world| {
@@ -220,17 +222,36 @@ impl HollowFeature {
                 })
                 .map_err(|error| {
                     let world = ctx.state().world();
+                    let (error, objects) = match error {
+                        SolidOffsetError::Skin(error) => (OperationError::Skin(error), skin_objects(world, error)),
+                        // The boolean ran on pieces of the solid that are gone again: its objects have no names.
+                        SolidOffsetError::Boolean(error) => (OperationError::Boolean(Box::new(error)), Vec::new()),
+                    };
                     FeatureError::Operation(OperationFailure {
                         operation: OperationKind::OffsetSolid,
-                        error: OperationError::Skin(error),
-                        objects: skin_objects(world, error),
+                        error,
+                        objects,
                         position: None,
                     })
                 })?;
             match self.side {
-                HollowSide::Inside => ctx.boolean(solid, &[offset.body], BoolOp::Subtract)?,
-                HollowSide::Outside => ctx.boolean(offset.body, &[solid], BoolOp::Subtract)?,
-            };
+                // Without an offset the whole solid is wall.
+                HollowSide::Inside if offset.is_empty() => {}
+                HollowSide::Inside => {
+                    ctx.boolean(solid, &offset, BoolOp::Subtract)?;
+                }
+                HollowSide::Outside => {
+                    // Every solid of the offset loses the solid; all but the last take a copy of it.
+                    for (k, &outer) in offset.iter().enumerate() {
+                        let inner = if k + 1 == offset.len() {
+                            solid
+                        } else {
+                            ctx.state_mut().world_mut().copy_body(solid)
+                        };
+                        ctx.boolean(outer, &[inner], BoolOp::Subtract)?;
+                    }
+                }
+            }
         }
         Ok(())
     }

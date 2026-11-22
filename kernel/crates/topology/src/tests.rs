@@ -1161,6 +1161,25 @@ fn a_copy_shares_geometry_and_keeps_order_and_connections() {
 }
 
 #[test]
+fn a_mapped_copy_pairs_every_face_with_its_copy() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    name_all(&mut world);
+    let copy = world.copy_body_mapped(body);
+    let originals: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let mut sorted = originals.clone();
+    sorted.sort_unstable();
+    assert_eq!(copy.faces.iter().map(|(old, _)| *old).collect::<Vec<_>>(), sorted);
+    for &(old, new) in &copy.faces {
+        assert_eq!(world.face(new).body().id(), copy.body);
+        assert_eq!(world.face(old).name(), world.face(new).name());
+        assert_eq!(world.face(old).surface(), world.face(new).surface());
+        assert_eq!(world.face(old).facing(), world.face(new).facing());
+    }
+    assert_eq!(world.body(copy.body).faces().count(), originals.len());
+}
+
+#[test]
 fn reversing_a_shell_flips_facing_loops_and_directions() {
     let mut world = World::new();
     let body = cube(&mut world, 1);

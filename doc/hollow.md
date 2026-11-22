@@ -26,36 +26,89 @@ Innen sind die Wände B − O, außen O − B (Boolean `Subtract`). Damit folgt 
 
 Ohne geöffnete Face liegt O ganz in B (innen) bzw. B ganz in O (außen), und der Boolean macht daraus einen Hohlraum: eine zweite Shell.
 
-**Der Offset behält die Topologie von B** (Modul `skin` in `pm-operations`, dieselben Regeln wie für Offset Surface und Thicken, mit einem Abstand je Face): Jede Face liegt auf dem Offset ihrer Fläche, jede Edge dort, wo sich die Offsets ihrer Faces treffen, jeder Vertex dort, wo sich seine Edges treffen.
+**Der Offset ist der regularisierte rohe Offset.** Der rohe Offset R von B ist das Bild des Randes von B: jede Face auf dem Offset ihrer Fläche, jede Edge dort, wo sich die Offsets ihrer Faces treffen, jeder Vertex dort, wo sich seine Edges treffen (Tabellen unten). R ist eine geschlossene, orientierte Fläche wie der Rand von B, aber sie darf sich selbst durchdringen und stellenweise umgestülpt sein: Eine Rundung vom Radius r < t liegt nach innen versetzt auf der anderen Seite ihrer Achse, zwei Loops einer Face, deren Offsets aneinander vorbeilaufen, beranden ein Stück, das andersherum umlaufen wird. **Der Offset O ist die Menge der Punkte, die R mindestens einmal umläuft** (Windungszahl w ≥ 1). Das ist die Regel der Offsetter mit Gehrung in der Ebene (roher Offset, dann Vereinigung nach der Windungszahl), in den Raum übertragen. Sie erklärt jeden Wechsel der Topologie, ohne eigene Regel für ihn:
 
-| Edge von B | im Offset |
-|---|---|
-| scharf | Schnitt der beiden Offsets (Mitre): zur konvexen Seite wachsen die Faces bis dorthin, zur konkaven werden sie dort beschnitten. Der erste Näherungspunkt ist p + m·(a + b)/(1 + c) + h·(a − b)/(1 − c) mit den Normalen a, b, c = a·b, dem Mittel m und der halben Differenz h der beiden Abstände |
-| glatt, beide Faces mit demselben Abstand | Bild der Edge, auf beiden Offsets dasselbe |
-| glatt, Faces mit verschiedenem Abstand (eine geschlossene Face tangential an eine geöffnete) | keine: die Offsets liegen parallel auseinander (Fehler `Steps`, siehe Offene Punkte) |
+| R an einer Stelle | w | in O |
+|---|---|---|
+| eingebettet, mit der Topologie von B | 1 innen, 0 außen | das Innere von R |
+| umgestülpt: eine Face, deren Ränder aneinander vorbeigelaufen sind oder deren Fläche über ein Krümmungszentrum hinaus versetzt ist | −1 oder 0 | fällt weg, die Nachbarn treffen sich direkt |
+| durchdrungen: zwei Teile von R laufen ineinander (Bohrung nahe der Wand) | 2 im gemeinsamen Teil | vereinigt, die Durchdringung wird zur Edge |
 
-| Vertex von B | im Offset |
+**Der rohe Offset, Objekt für Objekt** (Modul `skin` in `pm-operations`, dieselben Regeln wie für Offset Surface und Thicken, mit einem Abstand je Face). Jede Face wird über ihren Rand hinaus so weit versetzt, wie ihre Edges es brauchen: bis zur Gehrung, gemessen vom Bild der Edge auf ihrem eigenen Offset, und auf ihrer Fläche gestreckt um 1 / (1 − d · k) mit der Normalkrümmung k in der Richtung, in die sie wächst (der Offset verkürzt Längen dort, wo er zu einem Krümmungszentrum hin läuft). Die Gehrung ist der Schnitt der Tangentialebenen, eine Schätzung erster Ordnung; wo sich die Offsets einer Edge nicht innerhalb der Bereiche ihrer Faces treffen (gekrümmte Faces unter flachem Winkel), werden beide Faces doppelt so weit versetzt, bis zu sechs Mal, wie die Suche nach den Vertices wächst.
+
+| Edge von B | in R |
 |---|---|
-| alle Faces haben dort eine Normale und denselben Abstand | sein Bild P + d·n |
-| sonst | der gemeinsame Punkt seiner neuen Edges |
+| zwischen zwei Faces, deren Bilder eines Punktes übereinstimmen (\|n_a − n_b\| · d innerhalb der Auflösung): tangential mit demselben Abstand, oder beide mit dem Abstand 0 | ihr Bild, auf beiden Offsets dasselbe |
+| scharf | Schnitt der beiden Offsets (Gehrung): zur konvexen Seite wachsen die Faces bis dorthin, zur konkaven werden sie dort beschnitten. Der erste Näherungspunkt ist p + m·(a + b)/(1 + c) + h·(a − b)/(1 − c) mit den Normalen a, b, c = a·b, dem Mittel m und der halben Differenz h der beiden Abstände; gewählt ist der Zweig des Schnitts, der ihn in der Mitte der Edge am nächsten passiert, innerhalb des Abstands und der Toleranz |
+| glatt, Faces mit verschiedenem Abstand (eine geschlossene Face tangential an eine geöffnete) | zwei Bilder, eines auf jedem Offset, und zwischen ihnen die Stufenfläche (siehe Stufen) |
+
+| Vertex von B | in R |
+|---|---|
+| alle Faces mit demselben Abstand und übereinstimmenden Bildern (eine Normale, oder der Abstand 0) | sein Bild P + d·n |
+| sonst | der Punkt, an dem sich seine neuen Edges treffen: die zwei, die sich am steilsten treffen, geben ihn, jede weitere läuft durch ihn. Jede Edge wird dafür von ihrem alten Ende aus entlang ihrer Kurve gesucht, über eine Länge, die vom Abstand an wächst, solange der nächste Punkt am Ende des Gesuchten liegt |
+| an einer Stufe | siehe Stufen |
+
+**Stufen.** An einer glatten Edge zwischen Faces verschiedenen Abstands (eine geschlossene Rundung tangential an eine geöffnete Face) liegen die Offsets parallel auseinander; R verbindet sie mit der Stufenfläche, der Regelfläche C(t) + s·n(t) entlang der gemeinsamen Normalen zwischen den beiden Bildern (dieselbe Fläche wie die Seitenfläche von Thicken). Die Edge hat zwei Bilder, eines auf jedem Offset. Für die Vertices an ihr gilt: Eine Edge, die an einem Vertex endet, an dem eine ihrer Faces eine Stufe hat, endet dort, wo sie das Bild der Stufe auf dieser Face trifft, sonst dort, wo sie ihre Nachbarn trifft. Enden die beiden Edges einer Ecke einer Face an verschiedenen Punkten, ist die Strecke zwischen ihnen eine Edge dieser Face und der Stufenfläche; Strecken mit denselben Enden sind eine Edge. Das erklärt die drei Fälle der Library: den Vertex aus Stufe, Wand und Boden (die Bodenface bekommt die Strecke), die Kugelecke dreier Rundungen an der Öffnung und die Gehrung zweier Rundungen (beide Stufen teilen die Strecke).
+
+**Berechnung: Die Windungszahl ist additiv.** R wird nie als sich durchdringende Fläche gebaut. Gebaut werden nur gültige Solids, und O folgt aus ihnen mit dem Boolean:
+
+1. Behält R die Topologie von B und durchdringt sich nicht (Prüfungen unten), ist O der Solid, den R berandet.
+2. Zerfällt der Rand von B in Zyklen, ∂B = ∂B₀ ∓ ∂M, deren Hilfsfaces sich gegenseitig aufheben und dabei wie die Face verschoben werden, auf deren Fläche sie liegen, dann ist R(B) = R(B₀) ∓ R(M) und w = w₀ ∓ w_M. Wo R(B₀) und R(M) eingebettet sind, ist O = O(B₀) ∖ O(M) bzw. O(B₀) ∪ O(M), exakt und ohne Annahme über die Lage der beiden. Die Zerlegung, die gebaut ist, sind die Merkmale an inneren Loops.
+3. Was weder eingebettet noch zerlegbar ist, scheitert mit dem Objekt, an dem R die Topologie wechselt (Gültigkeit).
+
+**Merkmale an inneren Loops.** Ein Loop L einer Face F, der auf der Fläche von F eine Scheibe berandet (jeder innere Loop einer Ebene, auf einer periodischen Fläche einer, der sie nicht umläuft), ist der Fuß eines Merkmals M: der Faces jenseits von L, gesammelt über ihre Edges bis zu Faces, die sie nur an inneren Loops erreichen (das andere Ende einer Durchgangsbohrung). Die Art folgt aus den Edges seiner Füße:
+
+| Edges an den Füßen von M | M | B | O |
+|---|---|---|---|
+| alle konvex (Bohrung, Tasche, Nut) | Vertiefung: der Raum, den die Faces von M umschließen | B₀ − M | O(B₀) ∖ O(M) |
+| alle konkav (Boss oder Rippe innerhalb der Face) | Aufsatz | B₀ ∪ M | O(B₀) ∪ O(M) |
+| gemischt oder glatt | kein Merkmal | – | – |
+
+B₀ ist B ohne die Faces von M, jede Face mit einem Fuß über ihm geschlossen. M ist durch Kappen geschlossen: die Stücke der Flächen der Füße innerhalb der Loops. Jede Face von M wird verschoben wie in B, jede Kappe wie die Face ihres Fußes, sodass sich die Kappen in R(B₀) ∓ R(M) aufheben. Zerlegt wird, wenn R(B) an einer Face mit inneren Loops die Topologie nicht hält (`LoopsPass`, `Crosses`): an allen inneren Loops von B, die Merkmale sind. B₀ und jedes M werden wieder nach derselben Regel versetzt. Ist O leer (ein Ring, der dünner als 2t ist), bleibt der ganze Körper Wand.
 
 **Namen.** Die Wand einer Face heißt `Offset(Face)` nach der Face, deren Offset sie ist (Token `Offset`); eine Face von O auf einer geöffneten Face heißt `Side(Face)`. Die Faces von B behalten ihre Namen, auch die Stücke einer geöffneten Face, die Rand bleiben. Der Körper behält den Namen von B. Edges und Vertices benennt der Namer am Ende des Features. Eine Query von CADFS nach `OFFSET_FACE` einer Face nennt die Wand `Offset(Face)`, eine nach `OFFSET_EDGE` einer Edge die Edge zwischen den Wänden (oder Wand und Rand) der beiden Faces dieser Edge.
 
 ## Gültigkeit des Offsets
 
-Der Offset ist nur dann ein Solid, wenn seine Topologie die von B bleiben kann. Der Plan prüft das, bevor die World sich ändert, und der Offset wird nach dem Bauen geprüft; was nicht hält, ist ein sauberes Scheitern mit dem Objekt, das es zeigt, nie ein ungültiger Körper für den Boolean:
+Der rohe Offset wird gebaut, wenn er die Topologie von B halten kann. Der Plan prüft das, bevor die World sich ändert, und der Offset wird nach dem Bauen geprüft; was nicht hält und sich nicht zerlegen lässt, ist ein sauberes Scheitern mit dem Objekt, das es zeigt, nie ein ungültiger Körper für den Boolean:
 
 | Prüfung | Fehler (`SkinError`) | Beispiel |
 |---|---|---|
 | Die Fläche hat über der Face einen Offset | `SurfaceEnds(Face)` | Rundung vom Radius r ≤ t nach innen |
 | Jede Edge behält Länge und Richtung | `Collapses(Edge)` | Kante einer Face, die schmaler als die Dicke wird |
-| Die Offsets einer scharfen Edge treffen sich bei ihr | `EdgeLost(Edge)` | |
-| Die Edges eines Vertex treffen sich in einem Punkt | `VertexSplits(Vertex)` | Vertex, an dem eine neue Edge entstehen müsste |
-| Glatte Edge zwischen Faces mit demselben Abstand | `Steps(Edge)` | geschlossene Face tangential an eine geöffnete |
+| Die Offsets einer scharfen Edge treffen sich bei ihr | `EdgeLost(Edge)` | Messerkante, deren Offsets weit von ihr auseinanderlaufen |
+| Die Edges eines Vertex treffen sich in einem Punkt | `VertexSplits(Vertex)` | Vertex mit vier Faces, an dem eine neue Edge entstehen müsste |
+| Die Stufenfläche hat eine Fläche, und ihre Ecken schließen | `Steps(Edge)` | Ecke einer Face, deren Edges an Stufen verschiedener Edges enden |
 | Die Loops einer Face behalten ihre Seiten | `LoopsPass(Face)` | Platte dünner als 2t, Bohrung, deren Offset über die Außenkontur wächst |
 | Keine zwei Faces ohne gemeinsame Edge schneiden sich | `Crosses(Face, Face)` | Hohlraum, der in die Wand wächst |
 
 Die Seite eines Loops gegenüber einem anderen wird am nächsten Punkt des anderen Loops gelesen: in einer Lane links von ihr, an einer Ecke, die zur Face hin dreht, links beider Lanes, an einer Ecke, die von ihr weg dreht, links einer der beiden. Geprüft werden Anfang und Mitte jeder Lane; ein Loop, der einen anderen zwischen diesen Punkten kreuzt, bleibt unentdeckt.
+
+## Fälle der Library
+
+Die Teile der Library, deren Programm `shell(` ruft (445), nach dem ersten Grund, an dem das Hollow-Feature auf dem Stand von main am Offset scheiterte (96), und was die Regel für sie sagt:
+
+| Fall | Teile | R | Berechnung | Stand |
+|---|---|---|---|---|
+| Edges und Vertices zwischen Faces, die bleiben (zwei oder drei geöffnete Faces an einer Ecke) | 6 | eingebettet | die Bilder stimmen überein: die Edge und der Vertex selbst | gebaut |
+| Edge, an der eine Face nicht bis zur Gehrung wuchs (gemessen am Bild der anderen Face, ohne Krümmung) | 5 | eingebettet | Wachstum vom eigenen Bild aus, gestreckt, und verdoppelt, wo die Offsets sich nicht treffen | gebaut |
+| weitere Edge eines Vertex, die weiter als der Abstand von ihrem alten Ende läuft | 3 | eingebettet | die Suche wächst wie für die ersten zwei | gebaut |
+| Stufe (Rundung tangential an die Öffnung) | 8 | eingebettet | Stufenfläche | gebaut |
+| Bohrung oder Boss nahe der Wand, Ring dünner als 2t (`LoopsPass` an inneren Loops) | 16 | durchdrungen | Zerlegung an inneren Loops und Shells | gebaut |
+| Rundung, Bogen, Kugel- oder Torusecke mit r ≤ t, Kegel über seine Spitze (`SurfaceEnds`) | 18 | umgestülpt | | offen |
+| Spline-, Loft- oder NURBS-Fläche mit einem Krümmungsradius < t in der Face | 14 | in einem Teil der Face umgestülpt | | offen |
+| schmale Face, deren Edges kollabieren (`Collapses`), Band dünner als 2t | 12 | umgestülpt | | offen |
+| Vertex mit vier Faces, deren Offsets sich nicht in einem Punkt treffen | 5 | eingebettet, mit einer Edge mehr | | offen |
+| Messerkante, Offsets ohne Schnitt nahe der Edge (`EdgeLost`) | 9 | | | offen |
+
+Gemessen mit `library run --out` über die 445 Teile, auf main mit diesem Branch: 237 korrekt (main 209), keine Regression. Von den 105, an denen das Hollow-Feature auf main scheitert, sind 28 korrekt; 66 scheitern weiter am Offset (`SurfaceEnds` 39, `VertexSplits` 11, `Collapses` 11, `LoopsPass` 3, `EdgeLost` 2), eines am Boolean B − O (00474069: der Boolean und das Mergen allein geben einen gültigen Körper, `LoopNotChained` meldet erst die volle Prüfung am Ende des Features), die übrigen an späteren Features oder am Vergleich (Built 3).
+
+## Offene Punkte
+
+1. **Umgestülpte Faces** (`SurfaceEnds`, `Collapses`): Rundungen und Bögen mit r ≤ t, schmale Fasen, Kegel, deren Offset über die Spitze läuft. Ihr Stück von R hat w = −1 und fällt weg; die Nachbarn treffen sich direkt. Für Rundungen eines Blends ist das der Offset von B ohne die Rundung (`unblend` des Moduls `reblend`, die scharfe Kante kommt zurück), was für t ≥ r exakt dasselbe ergibt; `unblend` kennt noch keine Eckfaces (Kugelecken), und für Zylinder aus Bögen eines Sketches fehlt die Erkennung als Rundung. Allgemein braucht es den Bau von R mit umgestülpten Faces (die Fläche jenseits des Krümmungszentrums, mit umgekehrter Normale) und seine Regularisierung durch eine Selbstvereinigung, für die das Arrangement des Booleans Paare von Faces desselben Körpers und eine Auswahl nach der Windungszahl braucht.
+2. **Dünne Bereiche ohne inneren Loop** (Rippe dünner als 2t, Band einer Fase): Die Zerlegung an inneren Loops greift nicht. Es braucht einen Schnitt durch B, dessen Faces bleiben (Abstand 0) und sich in R(B₁) + R(B₂) aufheben, oder die Selbstvereinigung.
+3. **Vertices mit mehr als drei Faces**, deren Offsets sich nicht in einem Punkt treffen: R bekommt eine neue Edge zwischen den zwei Faces, die die beiden Punkte tragen, an denen sich je drei benachbarte Faces treffen; bei vier Faces eine der zwei Diagonalen, die, deren Offsets sich schneiden.
+4. **Splines mit engen Bögen**: Ein Teil einer Face ist umgestülpt (Schwalbenschwanz in der Face); nur die Selbstvereinigung erklärt ihn.
 
 ## Fehler des Features
 
@@ -74,16 +127,8 @@ Die Seite eines Loops gegenüber einem anderen wird am nächsten Punkt des ander
 - **Mitre, keine Rolling-Ball-Verrundung** an Edges, an denen die Offsets auseinanderlaufen: CADFS verlängert und schneidet.
 - **Name `Hollow`** im Code (Token `Hollow` gab es schon), weil `Shell` der Klassenname der Topologie ist; im UI heißt das Feature „Shell“ bzw. „Wandung“.
 
-## Offene Punkte
-
-Jeder dieser Punkte ist ein Wechsel der Topologie des Offsets, den der Offset heute als Fehler meldet. Gemessen auf den 317 Teilen der Library, deren erster Grund `shell` war (Verlauf unten).
-
-1. **Faces, die im Offset verschwinden** (`SurfaceEnds`): konvexe Rundungen und Bögen mit Radius ≤ t, schmale Fasen. Prinzip: Eine Face, deren Offset über ihr nicht existiert, gehört nicht zum Offset; ihre Nachbarn treffen sich direkt. Für Rundungen ist das der Offset von B ohne die Rundung (`unblend` des Moduls `reblend`, die scharfe Kante unter der Rundung kommt zurück), was für t ≥ r exakt dasselbe ergibt. Für Zylinder aus Bögen eines Sketches fehlt die Erkennung als Rundung.
-2. **Stufen** (`Steps`): An einer glatten Edge zwischen einer geschlossenen und einer geöffneten Face legt CADFS eine Stufenfläche zwischen die beiden Offsets: die Regelfläche entlang der gemeinsamen Normalen, wie die Seitenfläche von Thicken (`thicken::side_plan`, dafür in ein gemeinsames Modul zu ziehen). Die Edge hat dann zwei Bilder, eines auf jedem Offset. Regel für die Vertices an einer solchen Edge: Eine Edge, die an einem Vertex endet, an dem eine ihrer Faces eine Stufe hat, endet dort, wo sie das Bild der Stufe auf dieser Face trifft, sonst dort, wo sie ihre Nachbarn trifft. Enden die beiden Edges einer Ecke einer Face an verschiedenen Punkten, ist die Strecke zwischen ihnen eine Edge dieser Face und der Stufenfläche; Strecken mit denselben Enden sind eine Edge. Das erklärt die drei Fälle der Library: den Vertex aus Stufe, Wand und Boden (die Bodenface bekommt die Strecke), die Kugelecke dreier Rundungen an der Öffnung und die Gehrung zweier Rundungen (beide Stufen teilen die Strecke). Der Plan des Skins wird dafür von einer Abbildung 1 : 1 der Topologie auf eine Abbildung mit geteilten Edges und Vertices erweitert.
-3. **Durchdringungen** (`LoopsPass`, `Crosses`): Bereiche dünner als 2t, Bohrungen und Taschen nahe einer Wand. Prinzip: Der Offset ist die Menge der Punkte, die der rohe Offset mindestens einmal umläuft (Regularisierung durch Selbstvereinigung). Dafür braucht das Arrangement des Booleans Paare von Faces desselben Körpers.
-4. **Kollabierende Edges und Vertices** (`Collapses`, `VertexSplits`, `EdgeLost`): kurze Edges, deren Vertices im Offset zusammenfallen, und Vertices, an denen eine neue Edge entsteht.
-
 ## Verlauf
 
 - 22.11.: Ohne Feature 0 der 317 Teile korrekt. Erster Lauf mit Offset und Boolean: 124 korrekt. Mit `OFFSET_FACE`/`OFFSET_EDGE` im Translator: 157 korrekt; die übrigen scheitern am Offset (Tabelle der offenen Punkte) oder an anderen Gründen. Lauf über alle 10.000 Teile: 6400 korrekt (vorher 6242), 0 Regressionen. Auf dem Stand von main mit den Queries der echten Abhängigkeit (TDD) und dem Transform: 180 der 317 Teile korrekt; erste Gründe der übrigen: Hollow scheitert am Offset 72 (LoopsPass 16, SurfaceEnds 16, EdgeLost 12, VertexSplits 12, Collapses 9, Steps 7), andere Features 8, Unsupported 35 (z. B. skText 6), TranslationFailed 12, Built 6, Bug 1 (Boolean, Teil 00474069), Timeout 1 (Loft, Teil 00955558).
+- 22.11. (Branch des Regularisierens): Bilder, die übereinstimmen (Abstand 0), Wachstum vom eigenen Bild, die Suche weiterer Edges eines Vertex, Zerlegung an Shells und inneren Loops, Stufen: 226 der 445 Teile mit `shell(` korrekt (vorher 198); auf dem neueren main 237 (main 209).
 - Zeit: Bei Lofts bestimmen die Fits der Offsets der NURBS-Flächen und der Boolean die Kosten (Teil 00495736: Plan 17 s, Boolean 17 s, Prüfung auf Durchdringung 0,2 s); Teil 00955558 läuft in die Zeitgrenze.
