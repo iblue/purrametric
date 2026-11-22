@@ -359,8 +359,8 @@ fn a_map_without_length_is_refused() {
 #[test]
 fn the_map_continues_c2_and_its_ranges_and_inverse_hold_on_the_extensions() {
     let maps = [
-        *elliptic().map(),
-        *spline().map(),
+        *elliptic().map().expect("a piece"),
+        *spline().map().expect("a piece"),
         SectionMap::Hermite {
             t_start: 0.0,
             t_end: 1.0,
@@ -1022,4 +1022,144 @@ fn beyond_the_folds_of_its_sections_a_loft_spans_their_common_span_and_a_search_
     let bounds = Surface::Loft(Arc::new(s)).search_bounds(Vec2::new(u, 30.0));
     let end_fold = arc_map.regular_range().hi().min(line_map.regular_range().hi());
     assert_eq!((bounds.min.x, bounds.max.x), (line_fold, end_fold));
+}
+
+/// The apex above the middle of the segment and the arc.
+fn apex() -> LoftSection {
+    LoftSection::of_point(Vec3::new(0.2, -0.4, 2.0))
+}
+
+/// The segment lofted to the apex: a plane triangle as a set of points.
+fn to_apex() -> LoftSurface {
+    LoftSurface::new(vec![segment(), apex()], LoftBlend::new(&[0.0, 2.1]))
+}
+
+/// The apex, the arc and the ellipse: a smooth tip at the first section.
+fn from_apex() -> LoftSurface {
+    let below = LoftSection::of_point(Vec3::new(0.1, -0.5, -1.0));
+    LoftSurface::new(vec![below, arc(), elliptic()], LoftBlend::new(&[0.0, 2.0, 3.6]))
+}
+
+/// A point, the arc and a point: a spindle with two poles.
+fn spindle() -> LoftSurface {
+    let below = LoftSection::of_point(Vec3::new(0.0, -0.8, -0.5));
+    let above = LoftSection::of_point(Vec3::new(0.0, -0.9, 2.5));
+    LoftSurface::new(vec![below, arc(), above], LoftBlend::new(&[0.0, 1.6, 3.2]))
+}
+
+/// A circle of radius 1 in z = 0, a whole turn, to a point off its axis.
+fn oblique_cone() -> LoftSurface {
+    let circle = Curve::Circle(Circle::new(level(0.0, Vec3::X), 1.0));
+    let whole = SectionMap::Affine {
+        t_start: 0.0,
+        t_end: TAU,
+    };
+    LoftSurface::new(
+        vec![
+            LoftSection::new(circle, whole),
+            LoftSection::of_point(Vec3::new(0.4, 0.1, 2.0)),
+        ],
+        LoftBlend::new(&[0.0, 2.0]),
+    )
+}
+
+fn pointed() -> Vec<LoftSurface> {
+    vec![to_apex(), from_apex(), spindle(), oblique_cone()]
+}
+
+#[test]
+fn a_loft_to_a_point_runs_the_lines_from_its_section_to_the_point() {
+    // Between two sections the loft is linear in v: (1 − λ) · P(u) + λ · A with λ = v / v₁.
+    let s = to_apex();
+    let a = Vec3::new(0.2, -0.4, 2.0);
+    for u in [0.0, 0.3, 1.0] {
+        for lambda in [0.0, 0.25, 0.6, 1.0] {
+            let expected = segment().point(u) * (1.0 - lambda) + a * lambda;
+            assert!(s.eval(u, lambda * 2.1).dist(expected) < 1e-14, "at ({u}, {lambda})");
+        }
+        assert_eq!(s.eval(u, 2.1), a, "the point itself at its node");
+    }
+    for s in pointed() {
+        for (u, f) in [(0.3, 0.2), (0.7, 0.45), (0.45, 0.85)] {
+            check_surface_derivatives(&s, u, f * top(&s));
+        }
+    }
+}
+
+#[test]
+fn a_point_is_a_pole_at_which_the_domain_ends() {
+    let s = to_apex();
+    assert_eq!(
+        s.poles(),
+        vec![Singularity::new(ParameterAxis::U, 2.1, SingularityKind::Pole)]
+    );
+    let d = s.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 3.0)));
+    assert_eq!(d.range, Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 2.1)));
+    assert_eq!(
+        (d.limit(SurfaceSide::VMin), d.limit(SurfaceSide::VMax)),
+        (None, Some(DomainLimit::Pole))
+    );
+    assert!(s.parameter_line(ParameterAxis::U, 2.1).is_none());
+    assert!(s.parameter_line(ParameterAxis::U, 1.0).is_some());
+    let both = spindle();
+    assert_eq!(both.poles().len(), 2);
+    let d = both.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 4.0)));
+    assert_eq!(d.range, Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 3.2)));
+    let region = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(1.0, 3.2));
+    assert!(
+        both.singularities(region)
+            .iter()
+            .any(|x| x.kind == SingularityKind::Pole && x.at == 3.2)
+    );
+    // A loft of curves alone has no pole.
+    assert!(three().poles().is_empty());
+}
+
+#[test]
+fn the_normal_at_a_pole_is_its_limit_along_v() {
+    for s in pointed() {
+        let nodes = s.blend().nodes().to_vec();
+        for (j, &a) in nodes.iter().enumerate() {
+            if s.sections()[j].as_point().is_none() {
+                continue;
+            }
+            let inside = if j == 0 { a + 1e-6 } else { a - 1e-6 };
+            for u in [0.1, 0.5, 0.9] {
+                let (at, near) = (s.normal(u, a), s.normal(u, inside));
+                assert!(at.dist(near) < 1e-4, "{s} at ({u}, {a}): {at:?} against {near:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_cone_of_the_normals_holds_up_to_a_pole() {
+    for s in pointed() {
+        let v_end = top(&s);
+        for (u0, u1, v0, v1) in [
+            (0.0, 1.0, 0.0, v_end),
+            (0.1, 0.4, 0.2, 0.9),
+            (0.2, 0.3, 0.9 * v_end, v_end),
+            (0.6, 0.7, 0.0, 0.1 * v_end),
+        ] {
+            check_surface_bounds(&s, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+        // A strip at a pole has a cone: the normals of a ruled cone keep their direction up to its apex.
+        let tip = Box2::new(Vec2::new(0.4, 0.95 * v_end), Vec2::new(0.45, v_end));
+        if s.sections().last().is_some_and(|x| x.as_point().is_some()) {
+            assert!(!s.normal_cone(tip).is_all(), "{s}: the cone of a strip at the pole");
+        }
+    }
+}
+
+#[test]
+fn a_ring_lofted_to_a_point_closes_in_u() {
+    assert_eq!(oblique_cone().periods(), (Some(1.0), None));
+    assert_eq!(to_apex().periods(), (None, None));
+}
+
+#[test]
+#[should_panic(expected = "a point is the first or the last section of a loft")]
+fn a_point_between_two_sections_is_refused() {
+    LoftSurface::new(vec![segment(), apex(), elliptic()], LoftBlend::new(&[0.0, 1.0, 2.0]));
 }

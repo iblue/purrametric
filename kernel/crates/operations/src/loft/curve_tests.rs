@@ -12,7 +12,7 @@ use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, World};
 
 use super::operation_tests::{line_and_arc_from, namer, square_of};
 use super::tests::sheet;
-use super::{LoftCell, LoftError, SectionPoint, SheetConnection, SheetGuide};
+use super::{LoftCell, LoftEnds, LoftError, SectionPoint, SheetConnection, SheetGuide};
 use crate::prelude::*;
 use crate::tests::{name, name_edges_and_vertices, segment};
 use crate::{CurveProfile, ProfileContour, SweepEnd};
@@ -110,7 +110,7 @@ fn an_open_loft_is_the_loft_of_the_loops_it_is_cut_from_without_the_face_of_the_
         sheet(&mut of_loops, &[square_of(2.0, 3.0)], 3.0, false),
     ];
     let walls = of_loops
-        .loft_sheets(&sheets, None, &[], &[], name(Token::Body, 2), namer())
+        .loft_sheets(&sheets, LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer())
         .expect("the walls of a frustum");
     // Three sides of each square as an open chain, from the lower left corner counterclockwise.
     let open = |side: f64| {
@@ -457,7 +457,7 @@ fn every_cell_of_an_open_loft_is_named_once_and_its_side_edges_know_their_ends()
                     };
                     Some(name(role, cells.len() as u32))
                 }
-                LoftCell::VertexCopy(..) => None,
+                LoftCell::VertexCopy(..) | LoftCell::Apex(_) => None,
             }
         })
         .expect("a loft");

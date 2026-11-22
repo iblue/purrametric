@@ -71,7 +71,7 @@ pub use align::LoopPiece;
 pub use blend_build::{
     BLEND_MARCH_HALVINGS, ContactContinuation, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
 };
-pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft};
+pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
 pub use flatten::Flattened;
 pub use march::IntersectionContinuation;
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};

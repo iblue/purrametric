@@ -8,7 +8,7 @@ use pm_analysis::prelude::*;
 use pm_geometry::CurveEval;
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Vec3, cos, sin, sqrt};
-use pm_operations::LoftError;
+use pm_operations::{LoftError, SweepEnd};
 use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, PointEntity, Sketch, SketchEdit};
 use pm_topology::{BodyKind, Closedness};
 
@@ -16,9 +16,9 @@ use crate::prelude::*;
 use crate::surface_tests::polyline;
 use crate::tests::{Collect, circle, created, extrude, rectangle, region_reference};
 use crate::{
-    BasePlane, Feature, FeatureError, LoftConnection, LoftConnector, LoftConnectors, LoftFeature, OperationError,
-    OperationKind, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfilePoint, ProfileResult,
-    ReferenceError, SketchFeature, ToolOperation,
+    BasePlane, Feature, FeatureError, LoftConnection, LoftConnector, LoftConnectors, LoftFeature, LoftPoints,
+    OperationError, OperationKind, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
+    ProfilePoint, ProfileResult, ReferenceError, SketchFeature, ToolOperation,
 };
 
 /// Inserts a sketch on `placement` from `edits` and regenerates it; its index and the names each edit created.
@@ -90,6 +90,7 @@ fn loft_as(
         start,
         Vec::new(),
         Vec::new(),
+        LoftPoints::NONE,
         result,
     )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
@@ -534,7 +535,15 @@ fn a_guide_of_two_curves_through_the_ends_names_the_parts_of_the_boundary_after_
     ];
     let guides = vec![reference(&part, guide, up), reference(&part, guide, bend)];
     let name = part.new_feature_name(Token::Loft);
-    let feature = LoftFeature::new(name, profile, None, Vec::new(), guides, ProfileResult::Surface);
+    let feature = LoftFeature::new(
+        name,
+        profile,
+        None,
+        Vec::new(),
+        guides,
+        LoftPoints::NONE,
+        ProfileResult::Surface,
+    );
     let at = part.insert(Feature::Loft(feature));
     part.regenerate(at).expect("the guided surface regenerates");
     // On y = 0 between the guide and x = 2: the rectangle of 2 by 1 beside the line, and beside the arc
@@ -671,6 +680,7 @@ fn a_reference_to_a_cap_survives_switching_the_result_kind() {
         None,
         Vec::new(),
         Vec::new(),
+        LoftPoints::NONE,
         ProfileResult::Solid(ToolOperation::Add(scope)),
     );
     part.replace(at, Feature::Loft(added));
@@ -839,6 +849,7 @@ fn a_connection_a_corner_on_twists_two_squares() {
         None,
         vec![twist],
         Vec::new(),
+        LoftPoints::NONE,
         ProfileResult::Solid(ToolOperation::NewBody),
     );
     let at = part.insert(Feature::Loft(feature));
@@ -865,6 +876,7 @@ fn a_connection_inside_the_lines_where_the_rules_match_keeps_the_shape() {
         None,
         vec![middle],
         Vec::new(),
+        LoftPoints::NONE,
         ProfileResult::Solid(ToolOperation::NewBody),
     )));
     part.regenerate(at).expect("the loft regenerates");
@@ -910,6 +922,7 @@ fn a_connection_off_the_outer_loop_of_its_section_fails() {
             None,
             connections,
             Vec::new(),
+            LoftPoints::NONE,
             ProfileResult::Solid(ToolOperation::NewBody),
         );
         let at = part.insert(Feature::Loft(feature));
@@ -938,6 +951,7 @@ fn connections_that_cross_name_the_sketch_of_the_section() {
         None,
         connections,
         Vec::new(),
+        LoftPoints::NONE,
         ProfileResult::Solid(ToolOperation::NewBody),
     );
     let at = part.insert(Feature::Loft(feature));
@@ -1029,6 +1043,7 @@ fn the_connectors_run_where_the_loft_puts_its_side_edges_and_name_their_connecti
         None,
         vec![twist],
         Vec::new(),
+        LoftPoints::NONE,
         ProfileResult::Solid(ToolOperation::NewBody),
     );
     part.replace(at, Feature::Loft(feature));
@@ -1073,6 +1088,7 @@ fn a_connector_taken_as_a_connection_keeps_the_loft() {
             None,
             vec![connection],
             Vec::new(),
+            LoftPoints::NONE,
             ProfileResult::Solid(ToolOperation::NewBody),
         );
         part.replace(at, Feature::Loft(feature));
@@ -1091,6 +1107,7 @@ fn guided_loft(part: &mut Part, regions: Vec<Reference>, guides: Vec<Reference>)
         None,
         Vec::new(),
         guides,
+        LoftPoints::NONE,
         ProfileResult::Solid(ToolOperation::NewBody),
     );
     let at = part.insert(Feature::Loft(feature));
@@ -1462,4 +1479,140 @@ fn three_curves_of_guides_at_one_point_form_no_chain() {
     let mut expected = branch.to_vec();
     expected.sort();
     assert_eq!(at, expected);
+}
+
+/// Inserts the loft of `regions` beginning or ending in `points` as a new body and regenerates from it; its index or
+/// the failure.
+fn loft_to(
+    part: &mut Part,
+    regions: Vec<Reference>,
+    guides: Vec<Reference>,
+    points: LoftPoints,
+) -> Result<usize, FeatureError> {
+    let name = part.new_feature_name(Token::Loft);
+    let result = ProfileResult::Solid(ToolOperation::NewBody);
+    let at = part.insert(Feature::Loft(LoftFeature::new(
+        name,
+        regions,
+        None,
+        Vec::new(),
+        guides,
+        points,
+        result,
+    )));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+/// A part with the square [0, 4]² on Top and a sketch 10 above it with one point at (2, 2); the index of the square,
+/// and a reference to the point.
+fn square_below_a_point() -> (Part, usize, Reference) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (bottom, _) = square_at(&mut part, 0.0, 4.0, 0.0);
+    let above = above_top(&mut part, 10.0);
+    let (top, names) = sketch_on(
+        &mut part,
+        above,
+        &[SketchEdit::AddPoint {
+            position: Vec3::new(2.0, 2.0, 0.0),
+        }],
+    );
+    let point = reference(&part, top, &names[0][0]);
+    (part, bottom, point)
+}
+
+#[test]
+fn a_square_lofted_to_a_point_of_a_sketch_is_a_pyramid_with_one_cap() {
+    let (mut part, bottom, point) = square_below_a_point();
+    let points = LoftPoints {
+        first: None,
+        last: Some(PointChoice::On(point)),
+    };
+    let regions = vec![region_reference(&part, bottom, 0)];
+    let at = loft_to(&mut part, regions, Vec::new(), points).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[0], 16.0 * 10.0 / 3.0);
+    assert_eq!(
+        faces_with_role(&part, at, Token::Start).len(),
+        1,
+        "the cap of the square"
+    );
+    assert!(faces_with_role(&part, at, Token::End).is_empty(), "no cap at the point");
+    assert_eq!(faces_with_role(&part, at, Token::Side).len(), 4, "a triangle per line");
+    let feature = &part.features()[at];
+    let Feature::Loft(loft) = feature else {
+        panic!("a loft");
+    };
+    assert_eq!(loft.references().len(), 2, "the region and the point");
+}
+
+#[test]
+fn a_loft_begins_in_the_origin_below_a_square() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (top, _) = square_at(&mut part, -2.0, 4.0, 6.0);
+    let points = LoftPoints {
+        first: Some(PointChoice::Origin),
+        last: None,
+    };
+    let regions = vec![region_reference(&part, top, 0)];
+    let at = loft_to(&mut part, regions, Vec::new(), points).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[0], 16.0 * 6.0 / 3.0);
+    assert!(
+        faces_with_role(&part, at, Token::Start).is_empty(),
+        "no cap at the origin"
+    );
+    assert_eq!(faces_with_role(&part, at, Token::End).len(), 1, "the cap of the square");
+}
+
+/// The failure of the loft of the square of [`square_below_a_point`] beginning or ending in `points` (`None` there
+/// for the point of the sketch above it), along its first line where `guided`.
+fn failure_beside(points: impl Fn(Reference) -> LoftPoints, guided: bool) -> FeatureError {
+    let (mut part, bottom, point) = square_below_a_point();
+    let regions = vec![region_reference(&part, bottom, 0)];
+    let guides = if guided {
+        let state = part.state_after(bottom).expect("computed");
+        let line = state
+            .sketch_at(0)
+            .sketch
+            .entities()
+            .next()
+            .map(|(_, e)| e.name.clone())
+            .expect("a line");
+        vec![reference(&part, bottom, &line)]
+    } else {
+        Vec::new()
+    };
+    loft_to(&mut part, regions, guides, points(point)).expect_err("the loft fails")
+}
+
+#[test]
+fn a_point_counts_as_a_section_but_follows_no_guide_and_lies_off_the_plane_beside_it() {
+    let alone = failure_beside(|_| LoftPoints::NONE, false);
+    assert!(
+        matches!(alone, FeatureError::Parameter(ParameterError::TooFewSections)),
+        "{alone:?}"
+    );
+    let above = |point| LoftPoints {
+        first: None,
+        last: Some(PointChoice::On(point)),
+    };
+    let guided = failure_beside(above, true);
+    assert!(
+        matches!(guided, FeatureError::Parameter(ParameterError::PointWithGuides)),
+        "{guided:?}"
+    );
+    // The origin lies in the plane of the square.
+    let flat = failure_beside(
+        |_| LoftPoints {
+            first: None,
+            last: Some(PointChoice::Origin),
+        },
+        false,
+    );
+    assert!(
+        matches!(
+            &flat,
+            FeatureError::Operation(failure)
+                if failure.error == OperationError::Loft(LoftError::PointTooNear(SweepEnd::End))
+        ),
+        "{flat:?}"
+    );
 }

@@ -6182,6 +6182,8 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
         start: Some(corner),
         connections: vec![],
         guides: vec![],
+        first_point: None,
+        last_point: None,
         result: ProfileResult::Solid {
             operation: ToolOperation::NewBody,
         },
@@ -6222,6 +6224,8 @@ fn a_loft_as_a_surface_builds_a_sheet_without_caps_and_survives_the_file() {
         start: None,
         connections: vec![],
         guides: vec![],
+        first_point: None,
+        last_point: None,
         result: ProfileResult::Surface,
     };
     let (lofted, views) = part(ui.send(RequestBody::Edit {
@@ -6257,6 +6261,8 @@ fn a_loft_through_open_chains_builds_a_sheet_and_previews_fixed_connectors_at_th
         start: None,
         connections: vec![],
         guides: vec![],
+        first_point: None,
+        last_point: None,
         result: ProfileResult::Surface,
     };
     let ReplyBody::Previewed { connectors, .. } = ui.send(RequestBody::Preview {
@@ -6306,6 +6312,8 @@ fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_f
         start: None,
         connections: vec![],
         guides: vec![],
+        first_point: None,
+        last_point: None,
         result: ProfileResult::Solid {
             operation: ToolOperation::NewBody,
         },

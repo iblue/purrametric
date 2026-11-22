@@ -11,7 +11,7 @@ use crate::Seed;
 use crate::tests::Collect;
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, HoleEnd, HoleFeature, HoleHead, HoleShape,
-    HoleStart, LoftFeature, MirrorFeature, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfileResult,
+    HoleStart, LoftFeature, LoftPoints, MirrorFeature, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfileResult,
     RevolveExtent, RevolveFeature, STANDARD_DRILL_POINT_ANGLE, SketchFeature, SweepFeature, ToolOperation,
 };
 
@@ -145,6 +145,7 @@ fn a_tool_feature_consumes_the_sketches_of_its_profiles_and_paths() {
         Some(point(1, 2)),
         Vec::new(),
         vec![entity(5, Token::Line, 1), edge],
+        LoftPoints::NONE,
         ProfileResult::Solid(ToolOperation::NewBody),
     ));
     assert_eq!(

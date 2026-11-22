@@ -212,6 +212,12 @@ impl Coded for ParameterError {
             ParameterError::GuidesBranch(curves) => {
                 data.segment("GuidesBranch").objects(curves);
             }
+            ParameterError::PointWithGuides => {
+                data.segment("PointWithGuides");
+            }
+            ParameterError::PointBesideOpenSections => {
+                data.segment("PointBesideOpenSections");
+            }
             ParameterError::DistanceNegative { distance } => {
                 data.segment("DistanceNegative").number(*distance);
             }
@@ -631,10 +637,7 @@ impl Coded for LoftError {
                     .number(f64::from(*joint));
             }
             LoftError::Reverses(end) => {
-                data.segment("Reverses").segment(match end {
-                    SweepEnd::Start => "Start",
-                    SweepEnd::End => "End",
-                });
+                data.segment("Reverses").segment(end_segment(*end));
             }
             LoftError::Folds(piece) => {
                 data.segment("Folds").number(f64::from(*piece));
@@ -645,7 +648,21 @@ impl Coded for LoftError {
             LoftError::CrossesItself => {
                 data.segment("CrossesItself");
             }
+            LoftError::PointTooNear(end) => {
+                data.segment("PointTooNear").segment(end_segment(*end));
+            }
+            LoftError::HolesToPoint(end) => {
+                data.segment("HolesToPoint").segment(end_segment(*end));
+            }
         }
+    }
+}
+
+/// The segment of the code of an end of a loft: `Start` or `End`, as the ends of a sweep are no numbers.
+fn end_segment(end: SweepEnd) -> &'static str {
+    match end {
+        SweepEnd::Start => "Start",
+        SweepEnd::End => "End",
     }
 }
 

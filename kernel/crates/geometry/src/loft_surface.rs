@@ -44,7 +44,7 @@ use crate::normal_cone::NormalCone;
 use crate::nurbs::{Extension, Nurbs, NurbsCurve};
 use crate::pcurve::PCurve;
 use crate::singularity::{
-    C1_JOINT_ORDER, Singularity, SingularityKind, across, canonical, joints_of_spans, lines_in, seams_in,
+    C1_JOINT_ORDER, Singularity, SingularityKind, across, canonical, joints_of_spans, lines_in, poles_in, seams_in,
 };
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -687,17 +687,36 @@ impl SectionMap {
     }
 }
 
-/// The piece of one section of a loft: a curve and the map φ from the parameter u of the surface to the parameter of
-/// the curve; Pⱼ(u) = Cⱼ(φⱼ(u)). The surface reads its sections only through the methods of this type, so that another
-/// kind of section (a point) can join as a kind of its own.
+/// One section of a loft as the surface reads it: a piece of a curve, Pⱼ(u) = Cⱼ(φⱼ(u)) with the map φ from the
+/// parameter u of the surface to the parameter of the curve, or a point, Pⱼ(u) = A for every u, a section whose curve
+/// has shrunk to one point (the apex of a loft that ends in a point). The surface reads its sections only through the
+/// methods of this type.
 ///
-/// Invariant: the curve is a line, a circle, an ellipse or a NURBS curve that is not rational (the sections come from
-/// sketches); the map is valid ([`SectionMap`]). Established by [`LoftSection::new`].
+/// Invariant: the curve of a piece is a line, a circle, an ellipse or a NURBS curve that is not rational (the sections
+/// come from sketches), and its map is valid ([`SectionMap`]); a point is finite. Established by [`LoftSection::new`]
+/// and [`LoftSection::of_point`].
 ///
 /// # Cost
 /// The curve (cheap to clone) and the map, about 170 bytes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoftSection {
+    shape: SectionShape,
+}
+
+/// What a section of a loft is ([`LoftSection`]).
+#[derive(Clone, Debug, PartialEq)]
+enum SectionShape {
+    /// A piece of a curve.
+    Piece(CurvePiece),
+    /// A point.
+    Point(Vec3),
+}
+
+/// A piece of a curve as a section of a loft: the curve and the map from u to its parameter.
+///
+/// Invariant: that of a piece in [`LoftSection`]. Established by [`LoftSection::new`].
+#[derive(Clone, Debug, PartialEq)]
+struct CurvePiece {
     curve: Curve,
     map: SectionMap,
 }
@@ -736,17 +755,63 @@ impl LoftSection {
             }
         }
         map.assert_valid();
-        LoftSection { curve, map }
+        LoftSection {
+            shape: SectionShape::Piece(CurvePiece { curve, map }),
+        }
     }
 
-    /// The curve.
-    pub fn curve(&self) -> &Curve {
-        &self.curve
+    /// The section that is the point `point` for every u: where a loft begins or ends in a point.
+    ///
+    /// # Parameters
+    /// - `point`: the point.
+    ///
+    /// # Returns
+    /// The section.
+    ///
+    /// # Preconditions
+    /// `point` is finite.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::LoftSection;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let apex = LoftSection::of_point(Vec3::new(0.0, 0.0, 3.0));
+    /// assert_eq!((apex.point(0.25), apex.derivatives(0.25, 1)[1]), (Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO));
+    /// assert!(apex.curve().is_none() && apex.as_point().is_some());
+    /// ```
+    pub fn of_point(point: Vec3) -> LoftSection {
+        assert!(point.is_finite(), "the point of a section is finite, got {point:?}");
+        LoftSection {
+            shape: SectionShape::Point(point),
+        }
     }
 
-    /// The map from u to the parameter of the curve.
-    pub fn map(&self) -> &SectionMap {
-        &self.map
+    /// The curve of a piece; empty for a point.
+    pub fn curve(&self) -> Option<&Curve> {
+        match &self.shape {
+            SectionShape::Piece(p) => Some(&p.curve),
+            SectionShape::Point(_) => None,
+        }
+    }
+
+    /// The map from u to the parameter of the curve of a piece; empty for a point.
+    pub fn map(&self) -> Option<&SectionMap> {
+        match &self.shape {
+            SectionShape::Piece(p) => Some(&p.map),
+            SectionShape::Point(_) => None,
+        }
+    }
+
+    /// The point of a section that is one; empty for a piece of a curve.
+    pub fn as_point(&self) -> Option<Vec3> {
+        match self.shape {
+            SectionShape::Piece(_) => None,
+            SectionShape::Point(a) => Some(a),
+        }
     }
 
     /// The point Pⱼ(u) = C(φ(u)).
@@ -763,7 +828,10 @@ impl LoftSection {
     /// # Cost
     /// One evaluation of the map and of the curve.
     pub fn point(&self, u: f64) -> Vec3 {
-        self.curve.eval(self.map.eval(u))
+        match &self.shape {
+            SectionShape::Piece(p) => p.point(u),
+            SectionShape::Point(a) => *a,
+        }
     }
 
     /// The point Pⱼ(u) and its derivatives by u up to `order`, by the rule of Faà di Bruno with the derivatives f of
@@ -793,14 +861,14 @@ impl LoftSection {
     /// assert_eq!((p[0], p[1], p[2]), (Vec3::new(0.0, 2.0, 0.0), Vec3::new(0.0, -2.0, 0.0), Vec3::ZERO));
     /// ```
     pub fn derivatives(&self, u: f64, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
-        let f = self.map.derivatives(u);
-        let c = self.curve.derivatives(f[0], order);
-        let outer = std::array::from_fn(|k| if k <= order { c.at(k) } else { Vec3::ZERO });
-        let mut p = composed(outer, f);
-        for slot in p.iter_mut().skip(order + 1) {
-            *slot = Vec3::ZERO;
+        match &self.shape {
+            SectionShape::Piece(p) => p.derivatives(u, order),
+            SectionShape::Point(a) => {
+                let mut d = [Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1];
+                d[0] = *a;
+                d
+            }
         }
-        p
     }
 
     /// The box of the curve over the image of [u0, u1] under the map, which is the range of the parameters between the
@@ -830,8 +898,10 @@ impl LoftSection {
     /// assert_eq!((b.min, b.max), (Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)));
     /// ```
     pub fn bounding_box(&self, u0: f64, u1: f64) -> Box3 {
-        let t = self.map.image(u0, u1);
-        self.curve.bounding_box(t.lo(), t.hi())
+        match &self.shape {
+            SectionShape::Piece(p) => p.bounding_box(u0, u1),
+            SectionShape::Point(a) => Box3::from_point(*a),
+        }
     }
 
     /// A range that surely contains d · Pⱼ(u) over [u0, u1]: the extent of the curve along d over the image of the
@@ -862,9 +932,10 @@ impl LoftSection {
     /// assert_eq!(section.extent_along(0.25, 0.5, Vec3::new(1.0, 1.0, 0.0)), Range::new(1.0, 2.0));
     /// ```
     pub fn extent_along(&self, u0: f64, u1: f64, d: Vec3) -> Range {
-        let t = self.map.image(u0, u1);
-        let (lo, hi) = self.curve.extent_along(t.lo(), t.hi(), d);
-        Range::new(lo, hi)
+        match &self.shape {
+            SectionShape::Piece(p) => p.extent_along(u0, u1, d),
+            SectionShape::Point(a) => Range::point(a.dot(d)),
+        }
     }
 
     /// The ranges of the coordinates of P′ = C′(φ) · φ′ over [u0, u1]: the derivative box of the curve over the image
@@ -894,10 +965,10 @@ impl LoftSection {
     /// assert_eq!(section.derivative_ranges(0.0, 1.0)[0], Range::point(-4.0));
     /// ```
     pub fn derivative_ranges(&self, u0: f64, u1: f64) -> [Range; 3] {
-        let t = self.map.image(u0, u1);
-        let d = self.curve.derivative_box(t.lo(), t.hi());
-        let slopes = self.map.slope_range(u0, u1);
-        std::array::from_fn(|k| Range::new(d.min.component(k), d.max.component(k)).times(slopes))
+        match &self.shape {
+            SectionShape::Piece(p) => p.derivative_ranges(u0, u1),
+            SectionShape::Point(_) => [Range::point(0.0); 3],
+        }
     }
 
     /// Bounds of |Pⱼ⁽ᵏ⁾| over [u0, u1] for k = 1 … 4 (entry k − 1) of the piece Pⱼ = C ∘ φ, by the rule of Faà di Bruno
@@ -934,14 +1005,16 @@ impl LoftSection {
     /// assert_eq!(section.derivative_bounds_to_fourth(0.0, 1.0), Some([2.0, 0.0, 0.0, 0.0].map(UpperBound::new)));
     /// ```
     pub fn derivative_bounds_to_fourth(&self, u0: f64, u1: f64) -> Option<[UpperBound; 4]> {
-        let t = self.map.image(u0, u1);
-        let curve = self.curve.derivative_bounds_to_fourth(t.lo(), t.hi())?;
-        Some(composed_bounds(curve, self.map.derivative_bounds_to_fourth(u0, u1)))
+        match &self.shape {
+            SectionShape::Piece(p) => p.derivative_bounds_to_fourth(u0, u1),
+            SectionShape::Point(_) => Some([UpperBound::ZERO; 4]),
+        }
     }
 
-    /// True if the piece is a whole period of a closed curve under an affine map: the surface then closes in u with
-    /// the period 1. The length of the range against the period within the parameter resolution: the creator puts the
-    /// end a period after the start, which only the rounding of that sum moves.
+    /// True if the section closes in u with the period 1, Pⱼ(u + 1) = Pⱼ(u): a piece that is a whole period of a closed
+    /// curve under an affine map, or a point, which is the same point for every u. The surface closes in u where every
+    /// section does. The length of the range of a piece against the period within the parameter resolution: the
+    /// creator puts the end a period after the start, which only the rounding of that sum moves.
     ///
     /// # Cost
     /// O(1).
@@ -955,12 +1028,13 @@ impl LoftSection {
     /// let whole = SectionMap::Affine { t_start: 0.5, t_end: 0.5 + std::f64::consts::TAU };
     /// assert!(LoftSection::new(circle.clone(), whole).is_ring());
     /// assert!(!LoftSection::new(circle, SectionMap::Affine { t_start: 0.0, t_end: 3.0 }).is_ring());
+    /// assert!(LoftSection::of_point(Vec3::Z).is_ring());
     /// ```
     pub fn is_ring(&self) -> bool {
-        let Some(period) = self.curve.period() else {
-            return false;
-        };
-        self.map.is_affine() && same_parameter((self.map.t_end() - self.map.t_start()).abs(), period)
+        match &self.shape {
+            SectionShape::Piece(p) => p.is_ring(),
+            SectionShape::Point(_) => true,
+        }
     }
 
     /// The part of [u0, u1] in which the section is defined and regular, with the reason at each end where it ends: the
@@ -990,6 +1064,126 @@ impl LoftSection {
     /// assert_eq!((d.range, d.start, d.end), (Some(Range::new(-5.0, 5.0)), None, None));
     /// ```
     pub fn domain(&self, u0: f64, u1: f64) -> CurveDomain {
+        match &self.shape {
+            SectionShape::Piece(p) => p.domain(u0, u1),
+            SectionShape::Point(_) => CurveDomain {
+                range: Range::checked(u0, u1),
+                start: None,
+                end: None,
+            },
+        }
+    }
+
+    /// The same section under the rigid motion `t`: the curve transformed, the map kept.
+    ///
+    /// # Parameters
+    /// - `t`: the rigid motion.
+    ///
+    /// # Returns
+    /// The section whose points are those of this one moved by `t`, at the same u.
+    ///
+    /// # Preconditions
+    /// `t` is a rigid motion, a reflection allowed.
+    ///
+    /// # Cost
+    /// The curve transformed.
+    pub fn transformed(&self, t: &Transform) -> LoftSection {
+        LoftSection {
+            shape: match &self.shape {
+                SectionShape::Piece(p) => SectionShape::Piece(p.transformed(t)),
+                SectionShape::Point(a) => SectionShape::Point(t.apply_point(*a)),
+            },
+        }
+    }
+
+    /// The range of u beyond which the section is not evaluated: the ends of the curve beyond which it is not
+    /// ([`CurveEval::held_range`]) mapped back to u, unbounded where the curve goes on. An end of the curve beyond the
+    /// image of the regular range of the map is held at the end of that image, where the domain
+    /// of the section ends before it. Empty where the curve is held nowhere; a point is held everywhere.
+    ///
+    /// # Cost
+    /// O(1) where the held range of the curve is.
+    pub fn held_range(&self) -> Option<Range> {
+        match &self.shape {
+            SectionShape::Piece(p) => p.held_range(),
+            SectionShape::Point(_) => Some(Range::new(f64::NEG_INFINITY, f64::INFINITY)),
+        }
+    }
+
+    /// The boundaries of the spans of the section strictly inside (u0, u1), in no particular order, appended to `out`
+    /// ([`CurvePiece::inner_bounds`]); none for a point, which is one span.
+    fn inner_bounds(&self, u0: f64, u1: f64, out: &mut Vec<f64>) {
+        match &self.shape {
+            SectionShape::Piece(p) => p.inner_bounds(u0, u1, out),
+            SectionShape::Point(_) => {}
+        }
+    }
+
+    /// The span of the section that holds `u` ([`CurvePiece::span_at`]); all of u for a point.
+    fn span_at(&self, u: f64) -> (f64, f64) {
+        match &self.shape {
+            SectionShape::Piece(p) => p.span_at(u),
+            SectionShape::Point(_) => (f64::NEG_INFINITY, f64::INFINITY),
+        }
+    }
+}
+
+impl CurvePiece {
+    /// See [`LoftSection::point`].
+    fn point(&self, u: f64) -> Vec3 {
+        self.curve.eval(self.map.eval(u))
+    }
+
+    /// See [`LoftSection::derivatives`].
+    fn derivatives(&self, u: f64, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
+        let f = self.map.derivatives(u);
+        let c = self.curve.derivatives(f[0], order);
+        let outer = std::array::from_fn(|k| if k <= order { c.at(k) } else { Vec3::ZERO });
+        let mut p = composed(outer, f);
+        for slot in p.iter_mut().skip(order + 1) {
+            *slot = Vec3::ZERO;
+        }
+        p
+    }
+
+    /// See [`LoftSection::bounding_box`].
+    fn bounding_box(&self, u0: f64, u1: f64) -> Box3 {
+        let t = self.map.image(u0, u1);
+        self.curve.bounding_box(t.lo(), t.hi())
+    }
+
+    /// See [`LoftSection::extent_along`].
+    fn extent_along(&self, u0: f64, u1: f64, d: Vec3) -> Range {
+        let t = self.map.image(u0, u1);
+        let (lo, hi) = self.curve.extent_along(t.lo(), t.hi(), d);
+        Range::new(lo, hi)
+    }
+
+    /// See [`LoftSection::derivative_ranges`].
+    fn derivative_ranges(&self, u0: f64, u1: f64) -> [Range; 3] {
+        let t = self.map.image(u0, u1);
+        let d = self.curve.derivative_box(t.lo(), t.hi());
+        let slopes = self.map.slope_range(u0, u1);
+        std::array::from_fn(|k| Range::new(d.min.component(k), d.max.component(k)).times(slopes))
+    }
+
+    /// See [`LoftSection::derivative_bounds_to_fourth`].
+    fn derivative_bounds_to_fourth(&self, u0: f64, u1: f64) -> Option<[UpperBound; 4]> {
+        let t = self.map.image(u0, u1);
+        let curve = self.curve.derivative_bounds_to_fourth(t.lo(), t.hi())?;
+        Some(composed_bounds(curve, self.map.derivative_bounds_to_fourth(u0, u1)))
+    }
+
+    /// See [`LoftSection::is_ring`].
+    fn is_ring(&self) -> bool {
+        let Some(period) = self.curve.period() else {
+            return false;
+        };
+        self.map.is_affine() && same_parameter((self.map.t_end() - self.map.t_start()).abs(), period)
+    }
+
+    /// See [`LoftSection::domain`].
+    fn domain(&self, u0: f64, u1: f64) -> CurveDomain {
         let regular = self.map.regular_range();
         let (mut lo, mut hi) = (u0, u1);
         let (mut start, mut end) = (None, None);
@@ -1103,7 +1297,7 @@ impl LoftSection {
     /// map; on a boundary the one that begins there. The side of a boundary is decided in u: where the span mapped back
     /// does not hold u (under a map that runs against its curve the span of the curve that begins at φ(u) is the span
     /// of the section that ends at u; and φ(u) of a u beside a boundary may round onto it), the neighbouring span of
-    /// the curve on the side of u is taken ([`LoftSection::curve_span_ending_at`] before a boundary).
+    /// the curve on the side of u is taken ([`CurvePiece::curve_span_ending_at`] before a boundary).
     ///
     /// At and beyond an end of the regular range of the map ([`SectionMap::regular_range`]), where it folds and the
     /// domain of the section ends ([`DomainLimit::Folds`]), the span begins at that end (before the start it ends
@@ -1138,7 +1332,7 @@ impl LoftSection {
     }
 
     /// The span of the curve at φ(u) mapped back, for a u in the regular range of the map: the part of
-    /// [`LoftSection::span_at`] before the pieces of the map cut it.
+    /// [`CurvePiece::span_at`] before the pieces of the map cut it.
     fn regular_span_at(&self, u: f64) -> (f64, f64) {
         let increasing = self.map.is_increasing();
         let (a, b) = self.curve.span_at(self.map.eval(u));
@@ -1218,34 +1412,16 @@ impl LoftSection {
         (start, a)
     }
 
-    /// The same section under the rigid motion `t`: the curve transformed, the map kept.
-    ///
-    /// # Parameters
-    /// - `t`: the rigid motion.
-    ///
-    /// # Returns
-    /// The section whose points are those of this one moved by `t`, at the same u.
-    ///
-    /// # Preconditions
-    /// `t` is a rigid motion, a reflection allowed.
-    ///
-    /// # Cost
-    /// The curve transformed.
-    pub fn transformed(&self, t: &Transform) -> LoftSection {
-        LoftSection {
+    /// See [`LoftSection::transformed`].
+    fn transformed(&self, t: &Transform) -> CurvePiece {
+        CurvePiece {
             curve: self.curve.transformed(t),
             map: self.map,
         }
     }
 
-    /// The range of u beyond which the section is not evaluated: the ends of the curve beyond which it is not
-    /// ([`CurveEval::held_range`]) mapped back to u, unbounded where the curve goes on. An end of the curve beyond the
-    /// image of the regular range of the map is held at the end of that image ([`LoftSection::held`]), where the domain
-    /// of the section ends before it. Empty where the curve is held nowhere.
-    ///
-    /// # Cost
-    /// O(1) where the held range of the curve is.
-    pub fn held_range(&self) -> Option<Range> {
+    /// See [`LoftSection::held_range`].
+    fn held_range(&self) -> Option<Range> {
         let held = self.curve.held_range()?;
         let back = |t: f64, beyond: f64| {
             if t.is_finite() {
@@ -1532,7 +1708,9 @@ impl LoftSurface {
     /// The surface.
     ///
     /// # Preconditions
-    /// As many sections as nodes, at least two.
+    /// As many sections as nodes, at least two; a section that is a point ([`LoftSection::of_point`]) is the first
+    /// or the last, and at least one section is a piece of a curve: the surface has its poles at the ends of its
+    /// range in v, where its domain ends, never inside.
     ///
     /// # Cost
     /// The sections and the blend are moved in.
@@ -1556,7 +1734,94 @@ impl LoftSurface {
             sections.len(),
             blend.nodes().len()
         );
+        let last = sections.len() - 1;
+        assert!(
+            sections
+                .iter()
+                .enumerate()
+                .all(|(j, s)| s.as_point().is_none() || j == 0 || j == last)
+                && sections.iter().any(|s| s.as_point().is_none()),
+            "a point is the first or the last section of a loft, and a loft has a piece of a curve"
+        );
         LoftSurface { sections, blend }
+    }
+
+    /// The nodes of the sections that are points, where the surface has its poles: of the first section, then of the
+    /// last, each where it is one. At most two.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    fn pole_nodes(&self) -> impl Iterator<Item = f64> + '_ {
+        let nodes = self.blend.nodes();
+        let last = self.sections.len() - 1;
+        [0, last]
+            .into_iter()
+            .filter(move |&j| self.sections[j].as_point().is_some())
+            .map(move |j| nodes[j])
+    }
+
+    /// The cone of the normals over `region` from S_u with the poles `factored` (nodes of points, a subset of the
+    /// poles) factored out, S_u = Π_A (v − v_A) · R(u, v): the weights of the pieces vanish at the nodes v_A of the
+    /// points, so R = Σⱼ Mⱼ(v) · Pⱼ′(u) over the pieces with the divided weights Mⱼ = Lⱼ / Π_A (v − v_A), and the normal
+    /// S_u × S_v points along ±R × S_v (`sv` the ranges of S_v), by the sign of the product over the region. Mⱼ over
+    /// the region lies in the meet of two enclosures: the quotient of the ranges of Lⱼ and of the product, finite only
+    /// away from the poles, and the mean value Lⱼ⁽ᵐ⁾(ξ)/m! of the m-th derivative over the hull of the region and the m
+    /// poles, as a divided difference of a function that vanishes at the poles (narrow near a pole, where the quotient
+    /// is not). Where rounding parts the two, their hull holds Mⱼ. No statement where the region reaches across a pole,
+    /// which the domain excludes.
+    ///
+    /// # Preconditions
+    /// At most two poles in `factored`; `sections` are the ranges of the sections over the range of u of `region`
+    /// ([`LoftSurface::section_ranges`]).
+    ///
+    /// # Cost
+    /// Per weight two ranges, O(sections) interval arithmetic; no allocation.
+    fn factored_normal_cone(
+        &self,
+        region: Box2,
+        factored: &[f64],
+        sections: &[SectionRanges],
+        sv: [Range; 3],
+    ) -> NormalCone {
+        let (v0, v1) = (region.min.y, region.max.y);
+        let span = Range::new(v0, v1);
+        let (mut sign, mut product) = (1.0, Range::point(1.0));
+        let (mut lo, mut hi) = (v0, v1);
+        for &a in factored {
+            let above = compare_exact(v0, a, "a region against a node, on one side of which it lies") != Ordering::Less;
+            let below =
+                compare_exact(v1, a, "a region against a node, on one side of which it lies") != Ordering::Greater;
+            match (above, below) {
+                (true, _) => {}
+                (false, true) => sign = -sign,
+                (false, false) => return NormalCone::all(),
+            }
+            product = product.times(span.minus(Range::point(a)));
+            lo = smaller_exact(lo, a, "the ends of a hull; a tie changes nothing");
+            hi = larger_exact(hi, a, "the ends of a hull; a tie changes nothing");
+        }
+        let order = factored.len();
+        let factorial: f64 = (1..=order).map(|k| k as f64).product();
+        let mut r = [Range::point(0.0); 3];
+        for ((section, ranges), weight) in self.sections.iter().zip(sections).zip(self.blend.weights()) {
+            if section.as_point().is_some() {
+                continue;
+            }
+            let quotient = weight.value_range(v0, v1).over(product);
+            let Some(derivatives) = weight.derivative_ranges::<3>(lo, hi) else {
+                return NormalCone::all();
+            };
+            let mean = derivatives[order].scaled(1.0 / factorial);
+            let divided = quotient.meet_exact(mean).unwrap_or_else(|| quotient.union(mean));
+            for (k, slot) in r.iter_mut().enumerate() {
+                *slot = slot.plus(divided.times(ranges.slope[k]));
+            }
+        }
+        let normals = box3(cross_of_ranges(r.map(|x| x.scaled(sign)), sv));
+        if !normals.is_finite() || normals.contains(Vec3::ZERO) {
+            return NormalCone::all();
+        }
+        cone_of(normals.corners().into_iter())
     }
 
     /// The sections, in the order of the nodes.
@@ -1872,7 +2137,9 @@ impl LoftSurface {
     /// curve with its knots mapped affinely to u, exact. Empty where the knots so mapped come too close or the curve
     /// is no NURBS curve.
     fn reparametrized(&self, j: usize) -> Option<Curve> {
-        let section = &self.sections[j];
+        let SectionShape::Piece(section) = &self.sections[j].shape else {
+            return None;
+        };
         let (Curve::Nurbs(n), true, true) = (&section.curve, section.map.is_affine(), section.map.is_increasing())
         else {
             return None;
@@ -1987,27 +2254,47 @@ impl SurfaceEval for LoftSurface {
         with(u, v)
     }
 
+    /// S_u × S_v normalized; on a pole, the node of a point within the parameter resolution, where S_u vanishes, the
+    /// limit along the v line into the pole: S_uv × S_v at the first section, −(S_uv × S_v) at the last.
     fn normal(&self, u: f64, v: f64) -> Vec3 {
-        let d = self.derivatives(u, v, 1);
-        d.at(1, 0)
-            .cross(d.at(0, 1))
+        let nodes = self.blend.nodes();
+        let pole = self.pole_nodes().find(|&a| same_parameter(v, a));
+        let Some(a) = pole else {
+            let d = self.derivatives(u, v, 1);
+            return d
+                .at(1, 0)
+                .cross(d.at(0, 1))
+                .normalized()
+                .expect("a loft surface is regular where it is used");
+        };
+        let d = self.derivatives(u, a, 2);
+        let limit = d.at(1, 1).cross(d.at(0, 1));
+        let limit = if compare_exact(a, nodes[0], "a node of a pole against the first node") == Ordering::Equal {
+            limit
+        } else {
+            -limit
+        };
+        limit
             .normalized()
-            .expect("a loft surface is regular where it is used")
+            .expect("a loft surface is regular at its poles in the limit")
     }
 
-    /// (1 where every piece is a whole period of a closed curve, [`LoftSection::is_ring`]; never in v).
+    /// (1 where every section closes with the period 1, a whole period of a closed curve or a point,
+    /// [`LoftSection::is_ring`]; never in v).
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         let ring = self.sections.iter().all(LoftSection::is_ring);
         (ring.then_some(1.0), None)
     }
 
-    /// In u the range in which every section is defined and regular ([`LoftSection::domain`]), each with its reason;
-    /// in v everything, the weights continuing without a fold. An empty request asks nothing.
     /// [`LoftSurface::defined_range`]: [0, 1] × [v₀, vₙ].
     fn defined_region(&self) -> Option<Box2> {
         Some(self.defined_range())
     }
 
+    /// In u the range in which every section is defined and regular ([`LoftSection::domain`]), each with its reason;
+    /// in v everything, the weights continuing without a fold, except at a pole, the node of a first or last section
+    /// that is a point, where the surface ends (`Pole`): beyond it the lines through the point would run on through
+    /// it. An empty request asks nothing.
     fn domain(&self, within: Box2) -> Domain {
         if within.is_empty() {
             return Domain::unlimited(Box2::empty());
@@ -2032,8 +2319,26 @@ impl SurfaceEval for LoftSurface {
                 }
             }
         }
+        let nodes = self.blend.nodes();
+        let end = |j: usize, open: f64| {
+            if self.sections[j].as_point().is_some() {
+                nodes[j]
+            } else {
+                open
+            }
+        };
+        let across = Box2::new(Vec2::new(lo, within.min.y), Vec2::new(hi, within.max.y));
+        let cut = Domain::cut_in_v(
+            across,
+            end(0, f64::NEG_INFINITY),
+            end(nodes.len() - 1, f64::INFINITY),
+            DomainLimit::Pole,
+        );
+        for side in [SurfaceSide::VMin, SurfaceSide::VMax] {
+            limits[side.index()] = cut.limit(side);
+        }
         Domain {
-            range: Box2::new(Vec2::new(lo, within.min.y), Vec2::new(hi, within.max.y)),
+            range: cut.range,
             limits,
         }
     }
@@ -2085,14 +2390,49 @@ impl SurfaceEval for LoftSurface {
 
     /// The cone about the box of S_u × S_v, from the ranges of S_u and S_v (summed about references as the box) by the
     /// interval arithmetic of the cross product ([`cross_of_ranges`]): a box of normals that misses the origin lies in
-    /// the cone of its corners ([`cone_of`]). No statement where the box holds the origin or is unbounded.
+    /// the cone of its corners ([`cone_of`]). No statement where the box holds the origin or is unbounded. On a surface
+    /// with poles, where S_u vanishes, every subset of the poles factored out of S_u gives a cone as well
+    /// ([`LoftSurface::factored_normal_cone`]), each holding every normal: the narrowest of them all. Near one pole the
+    /// factor of that pole alone keeps the cone narrow, far from it the plain one.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let (su, sv) = self.derivative_ranges(region);
         let normals = box3(cross_of_ranges(su, sv));
-        if !normals.is_finite() || normals.contains(Vec3::ZERO) {
-            return NormalCone::all();
+        let plain = if !normals.is_finite() || normals.contains(Vec3::ZERO) {
+            NormalCone::all()
+        } else {
+            cone_of(normals.corners().into_iter())
+        };
+        let mut poles = [0.0; 2];
+        let mut count = 0;
+        for a in self.pole_nodes() {
+            poles[count] = a;
+            count += 1;
         }
-        cone_of(normals.corners().into_iter())
+        if count == 0 {
+            return plain;
+        }
+        let sections = self.section_ranges(region.min.x, region.max.x);
+        let subsets: &[&[usize]] = if count == 1 { &[&[0]] } else { &[&[0], &[1], &[0, 1]] };
+        subsets
+            .iter()
+            .map(|subset| {
+                let mut factored = [0.0; 2];
+                for (slot, &k) in factored.iter_mut().zip(subset.iter()) {
+                    *slot = poles[k];
+                }
+                self.factored_normal_cone(region, &factored[..subset.len()], &sections, sv)
+            })
+            .fold(plain, |narrowest, cone| {
+                match compare_exact(
+                    cone.half_angle(),
+                    narrowest.half_angle(),
+                    "the angles of two cones that both hold every normal, the narrower of which is kept; a tie keeps \
+                     either",
+                ) {
+                    Ordering::Less => cone,
+                    Ordering::Equal | Ordering::Greater => narrowest,
+                }
+            })
     }
 
     /// (the boundaries of the spans of the curve of every section mapped back to u, and the places where a cubic map
@@ -2102,17 +2442,21 @@ impl SurfaceEval for LoftSurface {
     ///
     /// # Preconditions
     /// Those of the trait; the region is bounded in u where a section is a circle or an ellipse.
-    /// None: the surface is regular everywhere by its definition.
+    /// The u line at the node of a first or last section that is a point; none for a loft of pieces of curves alone,
+    /// which is regular everywhere by its definition.
     fn poles(&self) -> Vec<Singularity> {
-        Vec::new()
+        self.pole_nodes()
+            .map(|a| Singularity::new(ParameterAxis::U, a, SingularityKind::Pole))
+            .collect()
     }
 
     /// Across u the boundaries of the spans of the sections ([`SurfaceEval::spans`]: those of their curves mapped
     /// back and the breaks of their maps) as joints of [`C1_JOINT_ORDER`], conservative for the cubic maps, whose
     /// pieces join C1; across v the joins of the weights ([`Nurbs::joints`]); the seams of a ring at the whole numbers
-    /// of u.
+    /// of u; the poles at the nodes of points ([`SurfaceEval::poles`]).
     fn singularities(&self, region: Box2) -> Vec<Singularity> {
         let mut out = Vec::new();
+        poles_in(&mut out, &self.poles(), region);
         let (us, _) = self.spans(region);
         joints_of_spans(&mut out, ParameterAxis::V, &us, C1_JOINT_ORDER);
         if let Some(period) = self.periods().0 {
@@ -2192,8 +2536,11 @@ impl SurfaceEval for LoftSurface {
     /// over their knots, not rational, exact, with the same extension. The u line at a node vⱼ is the curve of section
     /// j with its knots mapped to u where its map is affine and increasing and it is a NURBS curve, exact. Otherwise,
     /// and where the curve of a v line cannot be proven regular, the curve of the line on this surface. Each with the
-    /// parameter of the surface. Never empty: a loft through curves has no pole.
+    /// parameter of the surface. Empty only for the u line at the node of a point, a pole.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
+        if axis == ParameterAxis::U && self.pole_nodes().any(|a| same_parameter(at, a)) {
+            return None;
+        }
         match axis {
             ParameterAxis::V => {
                 let knots = self.blend.knots();

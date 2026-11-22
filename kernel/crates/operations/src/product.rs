@@ -375,23 +375,35 @@ impl Swept {
     }
 
     /// The curve of the rim at the start of the segment in the parameter plane, in the parameter of the edge.
+    ///
+    /// # Preconditions
+    /// The rim is a curve: a loft that begins in a point has none there.
     pub(crate) fn start(&self) -> &PCurve {
         match self {
             Swept::Extruded(e) => &e.start,
             Swept::Revolved(r) => &r.start,
             Swept::Along(a) => &a.start,
-            Swept::Lofted(l) => &l.sections[0],
+            Swept::Lofted(l) => l.sections[0]
+                .as_ref()
+                .expect("the rim at the start of a loft asked for is a curve"),
             Swept::Drafted(d) => &d.start,
         }
     }
 
     /// The curve of the rim at the end of the segment in the parameter plane, in the parameter of the edge.
+    ///
+    /// # Preconditions
+    /// The rim is a curve: a loft that ends in a point has none there.
     pub(crate) fn end(&self) -> &PCurve {
         match self {
             Swept::Extruded(e) => &e.end,
             Swept::Revolved(r) => &r.end,
             Swept::Along(a) => &a.end,
-            Swept::Lofted(l) => l.sections.last().expect("a loft has at least two sections"),
+            Swept::Lofted(l) => l
+                .sections
+                .last()
+                .and_then(Option::as_ref)
+                .expect("the rim at the end of a loft asked for is a curve"),
             Swept::Drafted(d) => &d.end,
         }
     }
@@ -454,12 +466,14 @@ pub(crate) enum SideLoops {
     },
     /// A product without copies (a full turn): every side edge, a ring edge, a loop of its own; none for a ring edge.
     Rails(Vec<SidePiece>),
-    /// An edge whose copy at the end is a point, where the product closes (a drafted side that ends at an apex): one
-    /// loop of the copy at the start, the side edge at its end (`ahead`) and the side edge at its start run back
-    /// (`back`), which meet there; for a ring edge the copy at the start alone, the surface closing in a pole.
+    /// An edge whose copy at one end is a point, where the product closes (a drafted side that ends at an apex, a loft
+    /// into a point), or at both (a loft between two points): one loop of the copy at the other end where there is
+    /// one, the side edge at its end (`ahead`) and the side edge at its start run back (`back`), which meet at the
+    /// apex; for a ring edge the copy alone, the surface closing in a pole, and no loop where both ends are points,
+    /// the surface closing in two.
     Apex {
-        /// The copy at the start.
-        bottom: SidePiece,
+        /// The copy at the end that is no point, from where the loop runs; empty where both are points.
+        bottom: Option<SidePiece>,
         /// The side edge at the end of the copy at the start, run to the apex; none for a ring edge.
         ahead: Vec<SidePiece>,
         /// The side edge at the start of the copy at the start, run back from the apex; none for a ring edge.
@@ -486,10 +500,8 @@ impl SideLoops {
             SideLoops::Rings { bottom, top } => vec![vec![bottom], vec![top]],
             SideLoops::Rails(rails) => rails.into_iter().map(|r| vec![r]).collect(),
             SideLoops::Apex { bottom, ahead, back } => {
-                let mut lanes = vec![bottom];
-                lanes.extend(ahead);
-                lanes.extend(back);
-                vec![lanes]
+                let lanes: Vec<SidePiece> = bottom.into_iter().chain(ahead).chain(back).collect();
+                if lanes.is_empty() { Vec::new() } else { vec![lanes] }
             }
         }
     }

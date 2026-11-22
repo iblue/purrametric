@@ -16,8 +16,8 @@ use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MEASURE_ACCURACY, Transform, Vec3, atan2, sin_cos, sqrt};
 use pm_operations::prelude::*;
 use pm_operations::{
-    BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, LoftCell, ProfileLoop, ProfileSegment, SweepCell,
-    SweepEnd, SweepPath,
+    BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, LoftCell, LoftEnds, ProfileLoop, ProfileSegment,
+    SweepCell, SweepEnd, SweepPath,
 };
 use pm_topology::{BodyId, Direction, Facing, World};
 
@@ -728,6 +728,7 @@ fn a_loft_is_fitted_within_the_accuracy() {
     let solid = world
         .loft(
             &[below, above],
+            LoftEnds::NONE,
             None,
             &[],
             &[],

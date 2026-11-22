@@ -22,6 +22,7 @@ import type { NameId } from "./NameId";
 import type { Overflow } from "./Overflow";
 import type { PlaneChoice } from "./PlaneChoice";
 import type { PlaneDefinition } from "./PlaneDefinition";
+import type { PointChoice } from "./PointChoice";
 import type { ProfileResult } from "./ProfileResult";
 import type { RevolveExtent } from "./RevolveExtent";
 import type { Seed } from "./Seed";
@@ -138,6 +139,14 @@ connections: Array<LoftConnectionSpec>,
  * the side of the loft follows; empty for none.
  */
 guides: Array<NameId>, 
+/**
+ * The point the loft begins in, before its first section: its side closes there in an apex; none for none.
+ */
+firstPoint: PointChoice | null, 
+/**
+ * The point the loft ends in, after its last section; none for none.
+ */
+lastPoint: PointChoice | null, 
 /**
  * What the loft builds.
  */

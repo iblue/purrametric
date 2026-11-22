@@ -30,6 +30,12 @@
 //!    connection it begins at, so that the side face of a piece beside a guide follows it ([`build`]).
 //! 7. **Splitting:** the sheets split at the split points ([`OperationsWorld::split_edges`]).
 //!
+//! **Points at the ends** ([`LoftEnds`]): the first or the last section may be a point, a section whose curve has
+//! shrunk to one point. It takes part in the course (step 2: the direction at the sheet beside it runs to or from the
+//! point, and the point must lie surely beyond the minimum size from the plane of that sheet) and in the nodes of the
+//! surfaces, as the centroid of a section does; it has one loop without area, so the sheets beside it have no holes,
+//! and every piece runs into it: nothing of it is matched or split (steps 3 to 7 act on the sheets alone).
+//!
 //! **Open contours** ([`Sections::Curves`]): a section of curves is one open chain, an arc between two connections it
 //! has of its own, its ends. Its centroid is that of its curves by their length (step 1); its course is found as for
 //! a sheet, from the normal of its plane (step 2); which of its ends is its start follows from the ends of the section
@@ -69,8 +75,8 @@ use crate::{CurveProfile, EdgeSplit, SweepEnd};
 const CENTROID_TARGET: f64 = LINEAR_RESOLUTION / MODEL_EXTENT / TARGET_DIVISOR;
 
 /// Why a loft fails. Sections that are no planar sheets, a start that lies on none of them and a face the callback
-/// leaves unnamed are violated preconditions, bugs of the caller, not failures. The numbers are indices of sections in
-/// the order of the loft, or of matched pieces.
+/// leaves unnamed are violated preconditions, bugs of the caller, not failures. The numbers are indices of the sheets
+/// or curves of the sections in their order, without the points at the ends ([`LoftEnds`]), or of matched pieces.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LoftError {
     /// The plane of this section contains the direction of the loft there, or the loft has no direction there (its
@@ -134,6 +140,63 @@ pub enum LoftError {
         /// The index of the joint ([`pm_geometry::CurveChain::corner`]).
         joint: u32,
     },
+    /// The point at this end lies within the minimum size of the plane of the section beside it.
+    PointTooNear(SweepEnd),
+    /// The sections have holes, which cannot close in the point at this end: a point is a section of one loop.
+    HolesToPoint(SweepEnd),
+}
+
+/// A section of a loft that is a point: where the side of the loft closes, at its start or its end, its apex.
+///
+/// Invariant: `point` is finite. Established by the caller.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LoftPoint {
+    /// The point.
+    pub point: Vec3,
+    /// Its tolerance, as of a vertex: empty for the linear resolution (a point of a sketch).
+    pub tol: Option<f64>,
+}
+
+impl LoftPoint {
+    /// The tolerance of the point: its own, or the linear resolution where it has none.
+    pub fn tolerance(&self) -> f64 {
+        self.tol.unwrap_or(LINEAR_RESOLUTION)
+    }
+}
+
+/// What a loft has at its ends beyond its sheets: a point before the first sheet, after the last, both or neither
+/// ([`LoftPoint`]).
+///
+/// Invariant: none beyond its fields.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LoftEnds {
+    /// The point the loft begins in, before its first sheet.
+    pub start: Option<LoftPoint>,
+    /// The point the loft ends in, after its last sheet.
+    pub end: Option<LoftPoint>,
+}
+
+impl LoftEnds {
+    /// No point at either end.
+    pub const NONE: LoftEnds = LoftEnds { start: None, end: None };
+
+    /// The point at the end `end`.
+    pub fn at(&self, end: SweepEnd) -> Option<LoftPoint> {
+        match end {
+            SweepEnd::Start => self.start,
+            SweepEnd::End => self.end,
+        }
+    }
+
+    /// True if the loft begins or ends in a point.
+    pub fn has_point(&self) -> bool {
+        self.start.is_some() || self.end.is_some()
+    }
+
+    /// The number of points, 0 to 2: the place of the first sheet among all sections is that of the start alone.
+    pub(crate) fn before(&self) -> usize {
+        usize::from(self.start.is_some())
+    }
 }
 
 /// A point on the outer loop of a section of a loft: on the edge `edge` of its sheet at the parameter `t` of the curve
@@ -223,6 +286,8 @@ pub enum LoftCell<'a> {
     EdgeCopy(EdgeId, SweepEnd),
     /// The copy of a vertex of the first or the last section.
     VertexCopy(VertexId, SweepEnd),
+    /// The vertex of the point the loft begins or ends in, where its side edges meet ([`LoftEnds`]).
+    Apex(SweepEnd),
 }
 
 /// What the sections of a loft are read from, one entry per section in the order of the loft.
@@ -421,6 +486,8 @@ pub(crate) struct Matching {
     pub(crate) guides: Vec<GuideRun>,
     /// The number of the connections of the loft, before those of the guides.
     pub(crate) connections: usize,
+    /// The points at its ends.
+    pub(crate) ends: LoftEnds,
 }
 
 /// Where a guide of a loft meets its sections ([`guide_runs`]).
@@ -454,6 +521,7 @@ fn index(k: usize) -> u32 {
 /// # Parameters
 /// - `world`: the world of the sections, whose edges are split.
 /// - `sections`: the sections in the order of the loft.
+/// - `ends`: the points the loft begins or ends in, beyond `sections` ([`LoftEnds`]).
 /// - `start`: a vertex on the outer loop of one section, where matching begins; empty for the start of the loop of the
 ///   first section with vertices. Without effect where there are connections or guides, and on open sections, which
 ///   begin at their ends.
@@ -464,11 +532,13 @@ fn index(k: usize) -> u32 {
 /// The sections and the matched chains of loops; the course of the loft lives on in the direction of each piece.
 ///
 /// # Preconditions
-/// At least two sections, each a sheet of one face on a plane or a profile of curves of one open contour; `start` lies
-/// on the outer loop of one of them; every connection has a point per section, on its outer loop or its contour.
+/// At least two sections with the points of `ends`, one of them a sheet of one face on a plane or a profile of curves
+/// of one open contour; points only with sheets and without guides; `start` lies on the outer loop of one of them;
+/// every connection has a point per sheet or profile, on its outer loop or its contour.
 ///
 /// # Errors
-/// [`LoftError::TooShort`] and [`LoftError::SectionAlongLoft`] from the courses ([`courses`]);
+/// [`LoftError::TooShort`], [`LoftError::PointTooNear`] and [`LoftError::SectionAlongLoft`] from the courses
+/// ([`courses`]); [`LoftError::HolesToPoint`] for sections with holes beside a point;
 /// [`LoftError::LoopCountMismatch`] and [`LoftError::HolesAmbiguous`] from matching the loops ([`match_loops`]);
 /// [`LoftError::EndsAmbiguous`] from the ends of open sections ([`match_open_chain`]);
 /// [`LoftError::GuideCorner`], [`LoftError::GuideMissesSection`], [`LoftError::GuideMeetsSectionTwice`] and
@@ -481,11 +551,12 @@ fn index(k: usize) -> u32 {
 pub(crate) fn match_sections(
     world: &mut World,
     sections: Sections<'_>,
+    ends: LoftEnds,
     start: Option<VertexId>,
     connections: &[SheetConnection],
     guides: &[SheetGuide],
 ) -> Result<Matching, LoftError> {
-    let plan = plan_sections(world, sections, start, connections, guides)?;
+    let plan = plan_sections(world, sections, ends, start, connections, guides)?;
     let loops = split(world, &plan.chains);
     let read =
         plan.sections
@@ -506,6 +577,7 @@ pub(crate) fn match_sections(
         loops,
         guides: plan.guides,
         connections: connections.len(),
+        ends,
     })
 }
 
@@ -540,14 +612,20 @@ struct Plan {
 fn plan_sections(
     world: &World,
     sources: Sections<'_>,
+    ends: LoftEnds,
     start: Option<VertexId>,
     connections: &[SheetConnection],
     guides: &[SheetGuide],
 ) -> Result<Plan, LoftError> {
+    let points = usize::from(ends.start.is_some()) + usize::from(ends.end.is_some());
     assert!(
-        sources.len() >= 2,
-        "a loft has at least two sections, got {}",
+        sources.len() >= 1 && sources.len() + points >= 2,
+        "a loft has at least two sections, one of them a sheet or curves, got {} and {points} points",
         sources.len()
+    );
+    assert!(
+        !ends.has_point() || (matches!(sources, Sections::Sheets(_)) && guides.is_empty()),
+        "a loft begins or ends in a point only through sheets and without guides"
     );
     for connection in connections {
         assert_eq!(
@@ -560,7 +638,14 @@ fn plan_sections(
         Sections::Sheets(bodies) => bodies.iter().map(|&b| read_section(world, b)).collect(),
         Sections::Curves(profiles) => profiles.iter().map(|p| read_curves(world, p)).collect(),
     };
-    let courses = courses(&sections)?;
+    let courses = courses(&sections, ends)?;
+    if let Some(end) = [SweepEnd::Start, SweepEnd::End]
+        .into_iter()
+        .find(|&end| ends.at(end).is_some())
+        && sections.iter().any(|s| s.loop_centroids.len() > 1)
+    {
+        return Err(LoftError::HolesToPoint(end));
+    }
     let chains = match_loops(&sections, &courses)?;
     let runs = guide_runs(world, &sections, guides)?;
     let through: Vec<SheetConnection> = connections
@@ -702,11 +787,12 @@ fn guide_runs(world: &World, sections: &[Section], guides: &[SheetGuide]) -> Res
 pub(crate) fn rails(
     world: &World,
     sections: Sections<'_>,
+    ends: LoftEnds,
     start: Option<VertexId>,
     connections: &[SheetConnection],
     guides: &[SheetGuide],
 ) -> Result<Vec<LoftRail>, LoftError> {
-    let plan = plan_sections(world, sections, start, connections, guides)?;
+    let plan = plan_sections(world, sections, ends, start, connections, guides)?;
     let outer = &plan.chains[0];
     let count = connections.len();
     let rail = |points: Vec<SectionPoint>, at: Option<usize>, fixed: bool| LoftRail {
@@ -829,36 +915,61 @@ fn read_curves(world: &World, curves: &CurveProfile) -> Section {
 ///
 /// 1. Every section from the second on must lie surely beyond the minimum size from the plane of the section before:
 ///    the distance of its centroid from that plane against [`MIN_FEATURE_FACTOR`] times the sum of the tolerances of
-///    both, with that sum as the tolerance; within it the distance fails as below it.
-/// 2. The direction at a section is from the centroid of the section before to that of the section after it, at the
-///    ends to the only neighbour; its side against the normal of the section by [`Vec3::side_within`] over the size of
-///    the section with its tolerance: `Within` fails, `Less` reads the section backwards.
+///    both, with that sum as the tolerance; within it the distance fails as below it. So must a point at an end from
+///    the plane of the section beside it.
+/// 2. The direction at a section is from the centroid of the section before to that of the section after it, a point
+///    at an end standing for a section there, at the ends to the only neighbour; its side against the normal of the
+///    section by [`Vec3::side_within`] over the size of the section with its tolerance: `Within` fails, `Less` reads
+///    the section backwards.
 ///
 /// # Parameters
-/// - `sections`: the sections in the order of the loft, at least two.
+/// - `sections`: the sheets or curves of the sections in the order of the loft, at least one.
+/// - `ends`: the points at the ends of the loft, at least two sections with `sections`.
 ///
 /// # Errors
-/// [`LoftError::TooShort`] for the first section too near the plane of the one before; [`LoftError::SectionAlongLoft`]
-/// for the first section whose plane contains the direction, or whose neighbours have the same centroid.
+/// [`LoftError::TooShort`] for the first section too near the plane of the one before; [`LoftError::PointTooNear`] for
+/// a point too near the plane of the section beside it, the start first; [`LoftError::SectionAlongLoft`] for the
+/// first section whose plane contains the direction, or whose neighbours have the same centroid.
 ///
 /// # Cost
 /// O(sections).
-fn courses(sections: &[Section]) -> Result<Vec<Course>, LoftError> {
+fn courses(sections: &[Section], ends: LoftEnds) -> Result<Vec<Course>, LoftError> {
     let n = sections.len();
+    let too_near = |s: &Section, at: Vec3, tol: f64| {
+        let height = (at - s.profile.origin).dot(s.profile.normal).abs();
+        match compare_with_tolerance(height, MIN_FEATURE_FACTOR * tol, tol) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        }
+    };
     for k in 1..n {
         let (before, this) = (&sections[k - 1], &sections[k]);
-        let tol = before.tol + this.tol;
-        let height = (this.centroid - before.profile.origin).dot(before.profile.normal).abs();
-        match compare_with_tolerance(height, MIN_FEATURE_FACTOR * tol, tol) {
-            Comparison::Less | Comparison::Within => return Err(LoftError::TooShort(index(k))),
-            Comparison::Greater => {}
+        if too_near(before, this.centroid, before.tol + this.tol) {
+            return Err(LoftError::TooShort(index(k)));
         }
     }
+    for (end, beside) in [(SweepEnd::Start, &sections[0]), (SweepEnd::End, &sections[n - 1])] {
+        if let Some(point) = ends.at(end)
+            && too_near(beside, point.point, beside.tol + point.tolerance())
+        {
+            return Err(LoftError::PointTooNear(end));
+        }
+    }
+    // The centroids along the loft, the points at its ends standing for sections there.
+    let before = |k: usize| match (k, ends.start) {
+        (0, Some(point)) => point.point,
+        (0, None) => sections[0].centroid,
+        _ => sections[k - 1].centroid,
+    };
+    let after = |k: usize| match (k + 1 == n, ends.end) {
+        (true, Some(point)) => point.point,
+        (true, None) => sections[n - 1].centroid,
+        (false, _) => sections[k + 1].centroid,
+    };
     (0..n)
         .map(|k| {
-            let (a, b) = (k.saturating_sub(1), (k + 1).min(n - 1));
             let s = &sections[k];
-            let Some(direction) = (sections[b].centroid - sections[a].centroid).normalized() else {
+            let Some(direction) = (after(k) - before(k)).normalized() else {
                 return Err(LoftError::SectionAlongLoft(index(k)));
             };
             let reversed = match s.profile.normal.side_within(direction, s.profile.size, s.tol) {

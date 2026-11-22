@@ -33,7 +33,7 @@ import {
   withStartKind,
 } from './extrude-feature';
 import { nameListField, optionalNameField, type PickedObject, type SpecOf } from './feature-module';
-import { MIN_LOFT_PROFILE, newLoft } from './loft-feature';
+import { MIN_LOFT_SECTIONS, newLoft } from './loft-feature';
 import { newDeleteBody } from './delete-body-feature';
 import { newDeleteFace } from './delete-face-feature';
 import { DEFAULT_EXTEND_DISTANCE, newExtendSurface } from './extend-surface-feature';
@@ -904,15 +904,39 @@ describe('newSweep', () => {
 });
 
 describe('newLoft', () => {
-  it('lofts the selected regions in the order selected without a start, connections or guides, added to every body', () => {
+  it('lofts the selected regions in the order selected without a start, connections, guides or points, added to every body', () => {
     expect(newLoft(stateWithFaces([8, 6, 5, 10, 7]), 'solid')).toEqual({
       type: 'loft',
       profile: [6],
       start: null,
       connections: [],
       guides: [],
+      firstPoint: null,
+      lastPoint: null,
       result: { type: 'solid', operation: { type: 'add', scope: [9] } },
     });
+  });
+
+  it('takes a vertex, a point of a sketch or the origin as the point it begins or ends in, the same pick clearing it', () => {
+    const state = stateWithFaces([]);
+    const spec = newLoft(state, 'solid');
+    const first = FEATURES.loft.fields(spec).find((field) => field.id === 'firstPoint');
+    const last = FEATURES.loft.fields(spec).find((field) => field.id === 'lastPoint');
+    expect(first?.kinds).toEqual(['vertex', 'sketchPoint', 'origin']);
+    const apex = last?.pick(spec, { kind: 'sketchPoint', name: 12 }, state);
+    expect(apex?.lastPoint).toEqual({ type: 'on', reference: 12 });
+    expect(apex && last?.items(apex)).toEqual([{ kind: 'name', name: 12 }]);
+    expect(apex && last?.pick(apex, { kind: 'sketchPoint', name: 12 }, state)?.lastPoint).toBeNull();
+    expect(apex && last?.pick(apex, { kind: 'vertex', name: 13 }, state)?.lastPoint).toEqual({
+      type: 'on',
+      reference: 13,
+    });
+    const origin = first?.pick(spec, { kind: 'origin' }, state);
+    expect(origin?.firstPoint).toEqual({ type: 'origin' });
+    expect(origin && first?.items(origin)).toEqual([{ kind: 'origin' }]);
+    expect(origin && first?.remove(origin, { kind: 'origin' }).firstPoint).toBeNull();
+    expect(first?.pick(spec, { kind: 'face', name: 17 }, state)).toBeNull();
+    expect(apex && last?.renamed(apex, (name) => name + 100).lastPoint).toEqual({ type: 'on', reference: 112 });
   });
 
   it('holds the entities of its connections in a field that takes no pick and drops a connection with an entity', () => {
@@ -980,11 +1004,15 @@ describe('newLoft', () => {
     expect(curve && FEATURES.loft.complete({ ...curve, profile: [6, 9] })).toBe(true);
   });
 
-  it('is complete with two regions at least and a scope where the operation needs one', () => {
+  it('is complete with two sections at least, a point counted, and a scope where the operation needs one', () => {
     const spec = { ...newLoft(stateWithFaces([]), 'solid'), profile: [6, 9] };
-    expect(MIN_LOFT_PROFILE).toBe(2);
+    expect(MIN_LOFT_SECTIONS).toBe(2);
     expect(FEATURES.loft.complete(spec)).toBe(true);
     expect(FEATURES.loft.complete({ ...spec, profile: [6] })).toBe(false);
+    expect(FEATURES.loft.complete({ ...spec, profile: [6], lastPoint: { type: 'origin' } })).toBe(true);
+    expect(
+      FEATURES.loft.complete({ ...spec, profile: [], firstPoint: { type: 'origin' }, lastPoint: { type: 'origin' } }),
+    ).toBe(false);
     expect(FEATURES.loft.complete({ ...spec, result: { type: 'solid', operation: { type: 'add', scope: [] } } })).toBe(
       false,
     );
@@ -992,6 +1020,8 @@ describe('newLoft', () => {
       'loft.sections',
       'loft.start',
       'loft.guides',
+      'loft.firstPoint',
+      'loft.lastPoint',
       'toolBody.scope',
       'loft.connections',
     ]);
@@ -1411,14 +1441,17 @@ describe('SPEC_NAMES', () => {
       start: 4,
       connections: [],
       guides: [7],
+      firstPoint: null,
+      lastPoint: { type: 'on', reference: 8 },
       result: { type: 'solid', operation: { type: 'remove', scope: [3] } },
     } as const;
-    expect(SPEC_NAMES.names(loft)).toEqual([1, 2, 4, 7, 3]);
+    expect(SPEC_NAMES.names(loft)).toEqual([1, 2, 4, 7, 8, 3]);
     expect(SPEC_NAMES.renamed(loft, plus)).toEqual({
       ...loft,
       profile: [101, 102],
       start: 104,
       guides: [107],
+      lastPoint: { type: 'on', reference: 108 },
       result: { type: 'solid', operation: { type: 'remove', scope: [103] } },
     });
     const withoutStart = { ...loft, start: null };
@@ -1426,6 +1459,7 @@ describe('SPEC_NAMES', () => {
       ...withoutStart,
       profile: [101, 102],
       guides: [107],
+      lastPoint: { type: 'on', reference: 108 },
       result: { type: 'solid', operation: { type: 'remove', scope: [103] } },
     });
     const connected = {
@@ -1439,7 +1473,7 @@ describe('SPEC_NAMES', () => {
         },
       ],
     };
-    expect(SPEC_NAMES.names(connected)).toEqual([1, 2, 4, 7, 3, 5, 6]);
+    expect(SPEC_NAMES.names(connected)).toEqual([1, 2, 4, 7, 8, 3, 5, 6]);
     expect(SPEC_NAMES.renamed(connected, plus)).toMatchObject({
       connections: [
         {

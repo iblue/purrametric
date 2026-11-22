@@ -2,8 +2,9 @@
 //! they were chosen. As a solid, the regions of the sections give one tool body, which becomes a body of its own or is
 //! united with, subtracted from or intersected with the bodies of a scope ([`crate::ToolOperation`]); as a surface,
 //! the contours of the sections give sheets ([`ProfileResult`]). With connections the user sets to match points of the
-//! sections, the connectors an application shows to let the user set them ([`LoftFeature::connectors`]), and guides,
-//! curves of sketches or edges of bodies the side of the loft follows.
+//! sections, the connectors an application shows to let the user set them ([`LoftFeature::connectors`]), guides,
+//! curves of sketches or edges of bodies the side of the loft follows, and points it begins or ends in, before its
+//! first section and after its last ([`LoftPoints`]).
 
 use std::collections::BTreeMap;
 
@@ -12,19 +13,54 @@ use pm_geometry::{CurveEval, Plane, representative_from};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Placement, Range, Transform, Vec3};
 use pm_operations::prelude::*;
-use pm_operations::{CurveProfile, LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide, SweepEnd};
+use pm_operations::{
+    CurveProfile, LoftCell, LoftEnds, LoftError, LoftPoint, LoftRail, SectionPoint, SheetConnection, SheetGuide,
+    SweepEnd,
+};
 use pm_sketch::{EntityCurve, EntityId, SketchContour, SketchError, SketchLoop, SketchProfile, SketchSegment};
 use pm_topology::{BodyId, EdgeId, VertexId, World};
 
 use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::plane_choice::PointChoice;
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{ProfileResult, Tool, marker, profile_contours, profile_sheet, resolve_profiles};
 
-/// The smallest number of sections of a loft: a first and a last.
+/// The smallest number of sections of a loft: a first and a last, a point among them.
 const MIN_SECTIONS: usize = 2;
+
+/// The points a loft begins or ends in: a section whose curve has shrunk to one point, before its first section of
+/// regions or curves, after its last, or both; the loft closes there in an apex, without a cap. Each the origin, a
+/// vertex or a point of a sketch ([`PointChoice`]).
+///
+/// Invariant: none beyond its fields.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LoftPoints {
+    /// The point before the first section.
+    pub first: Option<PointChoice>,
+    /// The point after the last section.
+    pub last: Option<PointChoice>,
+}
+
+impl LoftPoints {
+    /// No point at either end.
+    pub const NONE: LoftPoints = LoftPoints {
+        first: None,
+        last: None,
+    };
+
+    /// The points, the first before the last, each where there is one.
+    fn chosen(&self) -> impl Iterator<Item = &PointChoice> {
+        self.first.iter().chain(&self.last)
+    }
+
+    /// The number of points.
+    fn count(&self) -> usize {
+        self.chosen().count()
+    }
+}
 
 /// A point on the profile of a section of a loft: on the entity `entity` of the sketch of the section, at the fraction
 /// `at` of the parameter range of its curve ([`EntityCurve::parameter_at`]): 0 at its start, 1 at its end, on a circle
@@ -100,6 +136,9 @@ pub struct LoftConnectors {
 /// all are open, and the loft runs from their ends to their ends. The sections follow the order in which the profile
 /// first names their sketches.
 ///
+/// A loft may begin or end in a point ([`LoftPoints`]): the side of the loft runs from every piece of the section
+/// beside it into the point, as from a section whose curve has shrunk to it.
+///
 /// The start only says where the matching of the sections begins; without it the matching begins at the
 /// lexicographically smallest corner. Connections ([`LoftConnection`]) join chosen points of the sections; without
 /// them the rules of the matching decide, and with them the start has no effect. A guide is a chain of the chosen
@@ -108,8 +147,9 @@ pub struct LoftConnectors {
 /// different sketches, or entities and edges, are not joined into one guide where they only coincide in space.
 ///
 /// Invariant: at least one reference of the profile. Established by [`LoftFeature::new`]. That they lie in two
-/// sketches at least is checked when the feature regenerates ([`ParameterError::TooFewSections`]), so that a feature
-/// the user is still choosing for fails there and not where it is built.
+/// sketches at least, or one beside a point, is checked when the feature regenerates
+/// ([`ParameterError::TooFewSections`]), so that a feature the user is still choosing for fails there and not where it
+/// is built.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoftFeature {
     header: FeatureHeader,
@@ -117,6 +157,7 @@ pub struct LoftFeature {
     start: Option<Reference>,
     connections: Vec<LoftConnection>,
     guides: Vec<Reference>,
+    points: LoftPoints,
     result: ProfileResult,
 }
 
@@ -134,6 +175,7 @@ impl LoftFeature {
     ///   none.
     /// - `guides`: the references to the curves of the guides, each an entity of a sketch or an edge, those that share a
     ///   point of their sketch or a vertex one guide; empty for none.
+    /// - `points`: the points the loft begins or ends in ([`LoftPoints`]); [`LoftPoints::NONE`] for none.
     /// - `result`: what the loft builds: a solid and what happens to it, or sheets.
     ///
     /// # Returns
@@ -147,6 +189,7 @@ impl LoftFeature {
         start: Option<Reference>,
         connections: Vec<LoftConnection>,
         guides: Vec<Reference>,
+        points: LoftPoints,
         result: ProfileResult,
     ) -> LoftFeature {
         assert!(!profile.is_empty(), "a loft lofts at least one region or curve");
@@ -156,6 +199,7 @@ impl LoftFeature {
             start,
             connections,
             guides,
+            points,
             result,
         }
     }
@@ -192,19 +236,27 @@ impl LoftFeature {
         &self.guides
     }
 
+    /// The points the loft begins or ends in, each a reference resolved with [`Need::One`] to a vertex or a point of a
+    /// sketch ([`PointChoice::KINDS`]), or the origin.
+    pub fn points(&self) -> &LoftPoints {
+        &self.points
+    }
+
     /// What the loft builds: a solid and what happens to it, or sheets.
     pub fn result(&self) -> &ProfileResult {
         &self.result
     }
 
     /// The references in this order: the profile, the start if there is one, the entities of the points of the
-    /// connections (connection by connection, section by section), the guides, then the scope of a solid.
+    /// connections (connection by connection, section by section), the guides, the points the loft begins and ends in
+    /// that are no origin, then the scope of a solid.
     pub fn references(&self) -> Vec<&Reference> {
         self.profile
             .iter()
             .chain(&self.start)
             .chain(self.connections.iter().flat_map(|c| c.points.iter().map(|p| &p.entity)))
             .chain(&self.guides)
+            .chain(self.points.chosen().filter_map(PointChoice::reference))
             .chain(self.result.scope())
             .collect()
     }
@@ -224,6 +276,13 @@ impl LoftFeature {
                     .flat_map(|c| c.points.iter_mut().map(|p| &mut p.entity)),
             )
             .chain(&mut self.guides)
+            .chain(
+                self.points
+                    .first
+                    .iter_mut()
+                    .chain(&mut self.points.last)
+                    .filter_map(PointChoice::reference_mut),
+            )
             .chain(self.result.scope_mut())
             .collect();
         *references
@@ -236,8 +295,8 @@ impl LoftFeature {
     ///
     /// 1. **Sections:** every reference of the profile resolved with [`Need::Many`] to regions or, for a surface, to
     ///    regions or curves; the hits grouped by sketch, in the order the sketches are first hit. Each sketch is a
-    ///    section, and the order of the sections is the order of the choice. Fewer than two sketches:
-    ///    [`ParameterError::TooFewSections`].
+    ///    section, and the order of the sections is the order of the choice. Fewer than two sections with the points
+    ///    ([`LoftPoints`]): [`ParameterError::TooFewSections`].
     /// 2. **Scope** of a solid: as for the extrusion ([`crate::ToolOperation`]).
     /// 3. **Profiles:** per section the profile of its regions ([`pm_sketch::Sketch::profiles`]), or for a surface
     ///    without regions there the chain of its curves ([`pm_sketch::Sketch::contours`]): a closed chain as a profile
@@ -262,7 +321,10 @@ impl LoftFeature {
     ///    frame of their sketch, of the tolerance of the linear resolution, the accuracy to which sketches are solved;
     ///    the edges joined into chains at their vertices ([`World::edge_chains`]), of the tolerance of their edges; three
     ///    or more at one point: [`ParameterError::GuidesBranch`]. Each chain is one guide ([`SheetGuide`]), the guides
-    ///    in the order of their first reference.
+    ///    in the order of their first reference. **Points:** every point the loft begins or ends in at its place
+    ///    ([`PointChoice`], the reference resolved with [`Need::One`]), with the tolerance of a vertex or the linear
+    ///    resolution of a point of a sketch or the origin ([`LoftEnds`]). Points beside guides:
+    ///    [`ParameterError::PointWithGuides`]; beside open chains: [`ParameterError::PointBesideOpenSections`].
     /// 7. **Sheets:** per section a planar sheet of its profile in the plane of its sketch.
     /// 8. **Loft** through the sheets, the connections and the guides: a solid ([`OperationsWorld::loft`]), or for a
     ///    surface the side faces alone ([`OperationsWorld::loft_sheets`]), a sheet for the outer contours and one per
@@ -270,8 +332,9 @@ impl LoftFeature {
     ///    side face runs through, one per section (a source set: a circle split into four arcs against a square gives
     ///    four faces `Side(circle, line)`, told apart by their lines), the caps of a solid `Start(regions of the first
     ///    section)` and `End(regions of the last section)`; the edges of a surface at the first and the last section
-    ///    `StartEdge(entity)` and `EndEdge(entity)`; the other edges and the vertices stay implicit. A failure names a
-    ///    section by its sketch and a cap by the sketch of its section.
+    ///    `StartEdge(entity)` and `EndEdge(entity)`; the other edges and the vertices stay implicit. An end with a point
+    ///    has no cap and no copies: the side edges end in its apex. A failure names a section by its sketch and a cap
+    ///    by the sketch of its section, a point by the sketch of the section beside it.
     /// 9. **Tool:** side faces on one surface merged ([`Regeneration::merge_swept`]), e.g. the pieces of a cone between
     ///    two circles; the sheets of the sections removed.
     /// 10. **Result** of a solid by the operation ([`crate::ToolOperation`]). The tool stands for the regions of all
@@ -286,7 +349,8 @@ impl LoftFeature {
     /// [`ParameterError::TooFewSections`]; [`ParameterError::SectionNotConnected`];
     /// [`ParameterError::SectionsOpenAndClosed`];
     /// [`ParameterError::StartNotOnSection`]; [`ParameterError::ConnectionNotOnSection`];
-    /// [`ParameterError::GuideNotCurve`]; [`ParameterError::GuidesBranch`]; [`FeatureError::Sketch`] if no profile can be formed or an entity of a
+    /// [`ParameterError::GuideNotCurve`]; [`ParameterError::GuidesBranch`]; [`ParameterError::PointWithGuides`];
+    /// [`ParameterError::PointBesideOpenSections`]; [`FeatureError::Sketch`] if no profile can be formed or an entity of a
     /// connection or a guide gives no valid curve; [`FeatureError::Operation`] with every
     /// [`LoftError`], which a valid feature can cause; those of the operation of a solid.
     ///
@@ -299,6 +363,7 @@ impl LoftFeature {
         let start = self.resolve_start(ctx, &sketches, &sections)?;
         let connections = self.resolve_connections(ctx, &sketches, &sections)?;
         let guides = self.resolve_guides(ctx)?;
+        let ends = self.resolve_points(ctx, &guides, &sections)?;
         let sheet_guides: Vec<SheetGuide> = guides.iter().map(|g| g.sheet.clone()).collect();
         let mut placed = Placed::of(ctx, &sketches, &sections);
         let world = ctx.state().world();
@@ -313,10 +378,10 @@ impl LoftFeature {
             |world: &World, cell: LoftCell<'_>| cell_name(&creator, (first, last), &guide_names, surface, world, cell);
         let lofted = ctx.operation(OperationKind::Loft, |world| match (&self.result, &mut placed) {
             (ProfileResult::Solid(_), Placed::Sheets(sheets)) => world
-                .loft(sheets, start, &connections, &sheet_guides, body, name)
+                .loft(sheets, ends, start, &connections, &sheet_guides, body, name)
                 .map(|solid| vec![solid]),
             (ProfileResult::Surface, Placed::Sheets(sheets)) => {
-                world.loft_sheets(sheets, start, &connections, &sheet_guides, body, name)
+                world.loft_sheets(sheets, ends, start, &connections, &sheet_guides, body, name)
             }
             (ProfileResult::Surface, Placed::Curves(profiles)) => world
                 .loft_curves(profiles, &connections, &sheet_guides, body, name)
@@ -382,13 +447,14 @@ impl LoftFeature {
         let start = self.resolve_start(ctx, &sketches, &sections)?;
         let connections = self.resolve_connections(ctx, &sketches, &sections)?;
         let guides = self.resolve_guides(ctx)?;
+        let ends = self.resolve_points(ctx, &guides, &sections)?;
         let sheet_guides: Vec<SheetGuide> = guides.iter().map(|g| g.sheet.clone()).collect();
         let placed = Placed::of(ctx, &sketches, &sections);
         let world = ctx.state().world();
         let start = start.and_then(|(section, corner)| placed.corner(world, section, corner));
         let connections = placed.connections(world, &connections);
         let rails = match &placed {
-            Placed::Sheets(sheets) => world.loft_rails(sheets, start, &connections, &sheet_guides),
+            Placed::Sheets(sheets) => world.loft_rails(sheets, ends, start, &connections, &sheet_guides),
             Placed::Curves(profiles) => world.loft_curve_rails(profiles, &connections, &sheet_guides),
         };
         let rails = match rails {
@@ -425,7 +491,55 @@ impl LoftFeature {
 
     /// The index of the first reference of the scope in the order of [`LoftFeature::references`].
     fn first_scope(&self) -> usize {
+        self.first_point() + self.points.chosen().filter(|p| p.reference().is_some()).count()
+    }
+
+    /// The index of the first reference of the points in the order of [`LoftFeature::references`].
+    fn first_point(&self) -> usize {
         self.first_guide() + self.guides.len()
+    }
+
+    /// The points the loft begins or ends in (step 6 of [`LoftFeature::regenerate`]) at their places, with their
+    /// tolerances: of a vertex its own, of a point of a sketch and of the origin the linear resolution.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a point; [`ParameterError::PointWithGuides`] for points beside `guides`;
+    /// [`ParameterError::PointBesideOpenSections`] for points beside open `sections`.
+    ///
+    /// # Cost
+    /// The resolution of every point.
+    fn resolve_points(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        guides: &[ResolvedGuide],
+        sections: &LoftSections,
+    ) -> Result<LoftEnds, FeatureError> {
+        if self.points.count() == 0 {
+            return Ok(LoftEnds::NONE);
+        }
+        if !guides.is_empty() {
+            return Err(FeatureError::Parameter(ParameterError::PointWithGuides));
+        }
+        if matches!(sections, LoftSections::Open(_)) {
+            return Err(FeatureError::Parameter(ParameterError::PointBesideOpenSections));
+        }
+        let mut index = self.first_point();
+        let mut place = |ctx: &mut Regeneration<'_>, choice: &PointChoice| -> Result<LoftPoint, FeatureError> {
+            let input = ctx.input();
+            let mut tol = None;
+            let point = choice.chosen(input, |_| {
+                let resolution = ctx.resolve_among(index, &PointChoice::KINDS, Need::One)?;
+                if let [Located::Vertex(v)] = resolution.hits[..] {
+                    tol = input.world().vertex(v).tol();
+                }
+                Ok(resolution)
+            })?;
+            index += usize::from(choice.reference().is_some());
+            Ok(LoftPoint { point, tol })
+        };
+        let start = self.points.first.as_ref().map(|c| place(ctx, c)).transpose()?;
+        let end = self.points.last.as_ref().map(|c| place(ctx, c)).transpose()?;
+        Ok(LoftEnds { start, end })
     }
 
     /// The index of the first reference of the guides in the order of [`LoftFeature::references`].
@@ -543,7 +657,7 @@ impl LoftFeature {
     /// The resolution of the profile and the profiles of the sketches.
     fn sections(&self, ctx: &mut Regeneration<'_>) -> Result<(Vec<u32>, LoftSections), FeatureError> {
         let chosen = resolve_profiles(ctx, 0..self.profile.len(), &self.result)?;
-        if chosen.len() < MIN_SECTIONS {
+        if chosen.is_empty() || chosen.len() + self.points.count() < MIN_SECTIONS {
             return Err(FeatureError::Parameter(ParameterError::TooFewSections));
         }
         let (mut profiles, mut chains) = (Vec::new(), Vec::new());
@@ -590,7 +704,7 @@ impl LoftFeature {
             (false, true) => Ok((sketches, LoftSections::Closed(profiles))),
             (true, false) => Ok((sketches, LoftSections::Open(chains))),
             (false, false) => Err(FeatureError::Parameter(ParameterError::SectionsOpenAndClosed)),
-            (true, true) => unreachable!("a loft has at least two sections, each a profile or a chain"),
+            (true, true) => unreachable!("a loft has at least one section that is a profile or a chain"),
         }
     }
 
@@ -985,7 +1099,7 @@ fn outline(
 /// | cap of a solid | `Start(regions)`, `End(regions)` after the regions of its section |
 /// | copy of an edge of the first or the last section of a surface (`surface`) | `StartEdge(entity)`, `EndEdge(entity)`: the boundary of the sheet, where a solid has its caps |
 /// | side edge through vertices that all carry a name, the ends of open sections | `SideEdge(points)` after the points of the sketches there, one per section, and the pieces of the guides as for the side face beside it: the boundary of the sheet beside the contours |
-/// | every other edge and every vertex | implicit |
+/// | every other edge and every vertex, the apex of a point among them | implicit |
 fn cell_name(
     creator: &Creator,
     (first, last): (&[Name], &[Name]),
@@ -1020,7 +1134,11 @@ fn cell_name(
             sources.extend(followed(pieces));
             created(Token::SideEdge, sources)
         }
-        LoftCell::JointVertex(..) | LoftCell::Joint(..) | LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
+        LoftCell::JointVertex(..)
+        | LoftCell::Joint(..)
+        | LoftCell::EdgeCopy(..)
+        | LoftCell::VertexCopy(..)
+        | LoftCell::Apex(_) => None,
     }
 }
 
@@ -1052,8 +1170,12 @@ fn loft_failure(ctx: &Regeneration<'_>, sections: &[u32], guides: &[ResolvedGuid
             let at = guides[g as usize].sheet.chain.pieces()[j].start();
             (vec![names[(j + n - 1) % n].clone(), names[j].clone()], Some(at))
         }
-        LoftError::Reverses(SweepEnd::Start) => (vec![sketch(0)], None),
-        LoftError::Reverses(SweepEnd::End) => (vec![sketch(index_of_last(sections))], None),
+        LoftError::Reverses(SweepEnd::Start)
+        | LoftError::PointTooNear(SweepEnd::Start)
+        | LoftError::HolesToPoint(SweepEnd::Start) => (vec![sketch(0)], None),
+        LoftError::Reverses(SweepEnd::End)
+        | LoftError::PointTooNear(SweepEnd::End)
+        | LoftError::HolesToPoint(SweepEnd::End) => (vec![sketch(index_of_last(sections))], None),
         LoftError::Folds(_) | LoftError::NotConverged(_) | LoftError::CrossesItself => (Vec::new(), None),
     };
     FeatureError::Operation(OperationFailure {

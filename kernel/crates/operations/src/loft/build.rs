@@ -15,10 +15,15 @@
 //!    its side faces face as those of a loop that runs as the contour of the first section does.
 //! 10. **Penetration:** a result that runs through itself fails.
 //!
-//! The orientation follows the rules of the sweep with the derivative S_v of the loft surface at the first section in
-//! place of the vector of an extrusion: the material goes to the side of the normal of the first section if n₀ · S_v >
-//! 0 (`up`), so the cap at the start is reversed if `up`, the cap at the end if nₙ · S_v < 0, and a side face faces by
-//! [`side_facing`].
+//! The orientation follows the rules of the sweep with the derivative S_v of the loft surface at the first sheet in
+//! place of the vector of an extrusion: the material goes to the side of the normal of the first sheet if n₀ · S_v > 0
+//! (`up`), so the cap at the start is reversed if `up`, the cap at the end if nₙ · S_v < 0, and a side face faces by
+//! [`side_facing`]. The first sheet is the reference section of the surfaces
+//! ([`pm_geometric_algorithms::reference_section`]), also where a point comes before it.
+//!
+//! A point at an end ([`crate::LoftEnds`]) is a section of every surface ([`LoftSection::of_point`]), its node the
+//! chord from the centroid of the sheet beside it; it has no copy and no cap, and the side edges end in one vertex
+//! there, its apex ([`LoftCell::Apex`]), where every side face closes ([`SideLoops::Apex`]).
 //!
 //! **Cost:** per piece the weights of the blend once, a loft surface from n + 1 shared curves, the normal cone over its
 //! face (subdivided only along a fold) and an interval of S_v per end; O(pieces × sections) objects; the test of the
@@ -43,8 +48,8 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, LaneSpec, ShellId, Vertex
 use pm_trace::{Module, Span, Trace};
 
 use super::{
-    LoftCell, LoftError, MatchedLoop, MatchedPiece, Matching, Section, Sections, SheetConnection, SheetGuide, index,
-    match_sections,
+    LoftCell, LoftEnds, LoftError, MatchedLoop, MatchedPiece, Matching, Section, Sections, SheetConnection, SheetGuide,
+    index, match_sections,
 };
 use crate::product::{SideLoops, SidePiece, Swept, add_cap, add_side, is_smooth, sheet_bodies, side_facing};
 use crate::unnamed;
@@ -82,19 +87,28 @@ struct Side {
     lofted: Swept,
 }
 
-/// The nodes in v of the sections: 0 at the first, then the chord lengths between their centroids added up.
+/// The nodes in v of the sections with the points at the ends: 0 at the first, then the chord lengths between their
+/// centroids added up, a point standing for its centroid.
 ///
 /// # Parameters
-/// - `sections`: the sections in the order of the loft.
+/// - `sections`: the sheets or curves of the sections in the order of the loft.
+/// - `ends`: the points at the ends.
 ///
 /// # Cost
 /// O(sections).
-fn nodes(sections: &[Section]) -> Vec<f64> {
+fn nodes(sections: &[Section], ends: LoftEnds) -> Vec<f64> {
+    let centroids: Vec<Vec3> = ends
+        .start
+        .map(|p| p.point)
+        .into_iter()
+        .chain(sections.iter().map(|s| s.centroid))
+        .chain(ends.end.map(|p| p.point))
+        .collect();
     let mut at = 0.0;
-    let mut nodes = Vec::with_capacity(sections.len());
-    for (k, s) in sections.iter().enumerate() {
+    let mut nodes = Vec::with_capacity(centroids.len());
+    for (k, &c) in centroids.iter().enumerate() {
         if k > 0 {
-            at += s.centroid.dist(sections[k - 1].centroid);
+            at += c.dist(centroids[k - 1]);
         }
         nodes.push(at);
     }
@@ -638,9 +652,14 @@ fn same_side(all: &mut Option<bool>, side: Option<bool>, end: SweepEnd) -> Resul
 }
 
 /// See [`crate::OperationsWorld::loft`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the sections, the points at their ends, the start, the connections and the guides of a loft"
+)]
 pub(crate) fn loft(
     world: &mut World,
     bodies: &[BodyId],
+    ends: LoftEnds,
     start: Option<VertexId>,
     connections: &[SheetConnection],
     guides: &[SheetGuide],
@@ -648,7 +667,7 @@ pub(crate) fn loft(
     name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
     Trace::span(Span::Loft, Module::Operations, || {
-        let matching = match_sections(world, Sections::Sheets(bodies), start, connections, guides)?;
+        let matching = match_sections(world, Sections::Sheets(bodies), ends, start, connections, guides)?;
         let target = Target {
             kind: BodyKind::Solid,
             name: body,
@@ -658,9 +677,14 @@ pub(crate) fn loft(
 }
 
 /// See [`crate::OperationsWorld::loft_sheets`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the sections, the points at their ends, the start, the connections and the guides of a loft"
+)]
 pub(crate) fn loft_sheets(
     world: &mut World,
     bodies: &[BodyId],
+    ends: LoftEnds,
     start: Option<VertexId>,
     connections: &[SheetConnection],
     guides: &[SheetGuide],
@@ -668,7 +692,7 @@ pub(crate) fn loft_sheets(
     name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<Vec<BodyId>, LoftError> {
     Trace::span(Span::Loft, Module::Operations, || {
-        let matching = match_sections(world, Sections::Sheets(bodies), start, connections, guides)?;
+        let matching = match_sections(world, Sections::Sheets(bodies), ends, start, connections, guides)?;
         let target = Target {
             kind: BodyKind::Sheet,
             name: body,
@@ -688,7 +712,14 @@ pub(crate) fn loft_curves(
     name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
     Trace::span(Span::Loft, Module::Operations, || {
-        let matching = match_sections(world, Sections::Curves(sections), None, connections, guides)?;
+        let matching = match_sections(
+            world,
+            Sections::Curves(sections),
+            LoftEnds::NONE,
+            None,
+            connections,
+            guides,
+        )?;
         // The profiles follow the split and the direction of the matching, whatever becomes of the loft.
         for (k, section) in sections.iter_mut().enumerate() {
             section.contours[0].steps = matching.loops[0].steps(k);
@@ -723,8 +754,11 @@ fn lofted(
     {
         let sections = &matching.sections;
         let n = sections.len();
-        let nodes = nodes(sections);
-        let height = nodes[n - 1];
+        let ends = matching.ends;
+        let nodes = nodes(sections, ends);
+        let height = nodes[nodes.len() - 1];
+        // The node of sheet k among all sections.
+        let node = |k: usize| nodes[k + ends.before()];
         let mut smooth: Vec<Vec<bool>> = matching
             .loops
             .iter()
@@ -762,11 +796,15 @@ fn lofted(
                 let at = index(piece);
                 piece += 1;
                 let edges: Vec<EdgeId> = chain.pieces[i].iter().map(|p| p.edge).collect();
-                let pieces: Vec<LoftSection> = (0..n)
-                    .map(|k| {
+                let pieces: Vec<LoftSection> = ends
+                    .start
+                    .map(|p| LoftSection::of_point(p.point))
+                    .into_iter()
+                    .chain((0..n).map(|k| {
                         let curve = world.edge(edges[k]).curve().clone();
                         LoftSection::new(curve, map_of(world, chain, &smooth[c], i, k))
-                    })
+                    }))
+                    .chain(ends.end.map(|p| LoftSection::of_point(p.point)))
                     .collect();
                 let plain = LoftSurface::new(pieces.clone(), LoftBlend::new(&nodes));
                 let guidance = if c == 0 {
@@ -815,14 +853,15 @@ fn lofted(
                     if part == 0 {
                         same_side(
                             &mut up,
-                            leaves_to(&general, nodes[0], first.profile.normal, height, first.tol),
+                            leaves_to(&general, node(0), first.profile.normal, height, first.tol),
                             SweepEnd::Start,
                         )?;
                     }
-                    if part == last_part {
+                    // A point after the last sheet leaves no cap there to face.
+                    if part == last_part && ends.end.is_none() {
                         same_side(
                             &mut end_up,
-                            leaves_to(&general, height, last.profile.normal, height, last.tol),
+                            leaves_to(&general, node(n - 1), last.profile.normal, height, last.tol),
                             SweepEnd::End,
                         )?;
                     }
@@ -859,7 +898,6 @@ fn lofted(
             }
         }
         let up = up.expect("a loft has a piece");
-        let end_up = end_up.expect("a loft has a piece");
         let rails = RailKinds {
             smooth: &smooth,
             guided: &guided,
@@ -882,16 +920,30 @@ struct RailKinds<'a> {
     guided: &'a [bool],
 }
 
-/// The vertices and edges of the copies of the first and the last section, by the object of the section and its end.
+/// The vertices and edges of the copies of the first and the last section, by the object of the section and its end,
+/// and the apexes of the points at the ends.
 ///
-/// Invariant: every vertex and every edge of the first and the last section has its copy, the copy of an edge between
-/// the copies of its vertices. Established by [`build`].
+/// Invariant: every vertex and every edge of the first and the last sheet has its copy where no point lies beyond it,
+/// the copy of an edge between the copies of its vertices; every point at an end its apex. Established by [`build`].
 #[derive(Default)]
 struct Copies {
     /// Per vertex of the first or the last section its copy.
     vertices: BTreeMap<(VertexId, SweepEnd), VertexId>,
     /// Per edge of the first or the last section its copy.
     edges: BTreeMap<(EdgeId, SweepEnd), EdgeId>,
+    /// Per end with a point its apex.
+    apexes: BTreeMap<SweepEnd, VertexId>,
+}
+
+impl Copies {
+    /// The vertex a side edge through `vertex` of the sheet at the end `end` ends in: the apex of a point beyond it, or
+    /// the copy of the vertex.
+    fn rail_end(&self, vertex: VertexId, end: SweepEnd) -> VertexId {
+        self.apexes
+            .get(&end)
+            .copied()
+            .unwrap_or_else(|| self.vertices[&(vertex, end)])
+    }
 }
 
 /// Creates the cells of the loft (see the module): asks the names of all faces before anything is created, then the
@@ -903,7 +955,8 @@ struct Copies {
 /// - `matching`: the matched sections.
 /// - `rails`: which side edges are smooth and which run along a guide.
 /// - `sides`: the parts of the matched pieces with their surfaces, chain by chain, piece by piece, part by part.
-/// - `up`, `end_up`: the side faces leave the first and the last section to the side of its normal.
+/// - `up`, `end_up`: the side faces leave the first and the last sheet to the side of its normal; `end_up` empty
+///   where a point follows the last sheet.
 /// - `target`: the body to build: a solid, with caps, or a sheet, without, and its name.
 /// - `name`: the callback of the feature.
 ///
@@ -914,16 +967,24 @@ fn build(
     matching: &Matching,
     rails: RailKinds<'_>,
     sides: &[Side],
-    (up, end_up): (bool, bool),
+    (up, end_up): (bool, Option<bool>),
     target: Target,
     name: &mut impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
     let sections = &matching.sections;
     let n = sections.len();
-    let ends = [(SweepEnd::Start, &sections[0]), (SweepEnd::End, &sections[n - 1])];
+    // The ends with a sheet, which have copies and caps; a point there has neither.
+    let ends: Vec<(SweepEnd, &Section)> = [(SweepEnd::Start, &sections[0]), (SweepEnd::End, &sections[n - 1])]
+        .into_iter()
+        .filter(|&(end, _)| matching.ends.at(end).is_none())
+        .collect();
     let mut face_name = |world: &World, cell: LoftCell<'_>| name(world, cell).unwrap_or_else(|| unnamed(cell));
-    let caps = match target.kind {
-        BodyKind::Solid => Some(ends.map(|(end, s)| face_name(world, LoftCell::Cap(s.profile.face().face, end)))),
+    let caps: Option<Vec<Name>> = match target.kind {
+        BodyKind::Solid => Some(
+            ends.iter()
+                .map(|&(end, s)| face_name(world, LoftCell::Cap(s.profile.face().face, end)))
+                .collect(),
+        ),
         BodyKind::Sheet => None,
     };
     let side_names: Vec<Name> = sides
@@ -933,14 +994,23 @@ fn build(
     let result = world.add_body(target.kind, target.name);
     let shell = world.add_shell(result);
     let mut copies = Copies::default();
-    for (end, s) in ends {
+    // The side edges end in the apex of a point; rings that are not split have no side edge, and their side face
+    // closes in a pole there without a vertex.
+    let railed = matching.loops.iter().any(|chain| !chain.rails.is_empty());
+    for end in [SweepEnd::Start, SweepEnd::End] {
+        if let Some(point) = matching.ends.at(end).filter(|_| railed) {
+            let apex = world.add_vertex(point.point, point.tol, name(world, LoftCell::Apex(end)));
+            copies.apexes.insert(end, apex);
+        }
+    }
+    for &(end, s) in &ends {
         for &v in &s.profile.vertices {
             let (point, tol) = (world.vertex(v).point(), world.vertex(v).tol());
             let copy = world.add_vertex(point, tol, name(world, LoftCell::VertexCopy(v, end)));
             copies.vertices.insert((v, end), copy);
         }
     }
-    for (end, s) in ends {
+    for &(end, s) in &ends {
         for &e in &s.profile.edges {
             let data = world.edge(e).data().clone();
             let at = |v: Option<VertexId>| v.map(|v| copies.vertices[&(v, end)]);
@@ -970,7 +1040,7 @@ fn build(
     for ((end, s), cap) in ends.into_iter().zip(caps.into_iter().flatten()) {
         let reversed = match end {
             SweepEnd::Start => up,
-            SweepEnd::End => !end_up,
+            SweepEnd::End => !end_up.expect("the side of the last sheet is read where it has a cap"),
         };
         add_cap(
             world,
@@ -1141,7 +1211,7 @@ fn add_rails(
                 .chain(std::iter::once(nodes.1))
                 .collect();
             // The vertices along the side edge: the copies at the ends, a new one at every cut.
-            let mut along = vec![copies.vertices[&(vertices[0], SweepEnd::Start)]];
+            let mut along = vec![copies.rail_end(vertices[0], SweepEnd::Start)];
             for (k, &v) in cuts.iter().enumerate() {
                 let below = lofted(bounds[k], v);
                 let above = lofted(v, bounds[k + 2]);
@@ -1150,7 +1220,7 @@ fn add_rails(
                 let cell_name = name(world, LoftCell::JointVertex(vertices, index(k + 1)));
                 along.push(world.add_vertex(point, Some(floored_tolerance(off)), cell_name));
             }
-            along.push(copies.vertices[&(vertices[n - 1], SweepEnd::End)]);
+            along.push(copies.rail_end(vertices[n - 1], SweepEnd::End));
             let mut pieces = Vec::with_capacity(bounds.len() - 1);
             for (k, range) in bounds.windows(2).enumerate() {
                 let part = parts.part_over(c, piece, range[0], range[1]);
@@ -1322,6 +1392,9 @@ impl Cells<'_> {
         let (matching, copies, up) = (self.matching, &self.copies, self.up);
         let chain = &matching.loops[side.chain];
         let n = matching.sections.len();
+        let ends = matching.ends;
+        // The curves of the first and the last sheet among those of all sections.
+        let (first_curve, last_curve) = (ends.before(), ends.before() + n - 1);
         let Swept::Lofted(lofted) = &side.lofted else {
             unreachable!("a side of a loft is lofted");
         };
@@ -1336,28 +1409,45 @@ impl Cells<'_> {
             let line = PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::X));
             piece_of(world, across[k], directed(Direction::Along, forwards), &line)
         };
-        let bottom = if side.part == 0 {
-            piece_of(
-                world,
-                copies.edges[&(first.edge, SweepEnd::Start)],
-                directed(first.direction, counterclockwise),
-                &lofted.sections[0],
-            )
-        } else {
-            joint(side.part - 1, side.range.0, counterclockwise)
+        let curve_of = |k: usize| {
+            lofted.sections[k]
+                .as_ref()
+                .expect("a sheet has its curve on the side face")
         };
-        let top = if side.part == across.len() {
-            piece_of(
-                world,
-                copies.edges[&(last.edge, SweepEnd::End)],
-                directed(last.direction, !counterclockwise),
-                &lofted.sections[n - 1],
-            )
+        // At an end with a point no copy: the side face closes at its apex.
+        let bottom = if side.part > 0 {
+            Some(joint(side.part - 1, side.range.0, counterclockwise))
         } else {
-            joint(side.part, side.range.1, !counterclockwise)
+            ends.start.is_none().then(|| {
+                piece_of(
+                    world,
+                    copies.edges[&(first.edge, SweepEnd::Start)],
+                    directed(first.direction, counterclockwise),
+                    curve_of(first_curve),
+                )
+            })
+        };
+        let top = if side.part < across.len() {
+            Some(joint(side.part, side.range.1, !counterclockwise))
+        } else {
+            ends.end.is_none().then(|| {
+                piece_of(
+                    world,
+                    copies.edges[&(last.edge, SweepEnd::End)],
+                    directed(last.direction, !counterclockwise),
+                    curve_of(last_curve),
+                )
+            })
         };
         let loops = if chain.rails.is_empty() {
-            SideLoops::Rings { bottom, top }
+            match (bottom, top) {
+                (Some(bottom), Some(top)) => SideLoops::Rings { bottom, top },
+                (rim, None) | (None, rim) => SideLoops::Apex {
+                    bottom: rim,
+                    ahead: Vec::new(),
+                    back: Vec::new(),
+                },
+            }
         } else {
             // The edges of the side edge at u = 0 (k = 0) or u = 1 (k = 1) of this part, run up from the first
             // section or down.
@@ -1387,11 +1477,20 @@ impl Cells<'_> {
             } else {
                 (rail(0, true), rail(1, false))
             };
-            SideLoops::Between {
-                bottom,
-                ahead,
-                top,
-                back,
+            match (bottom, top) {
+                (Some(bottom), Some(top)) => SideLoops::Between {
+                    bottom,
+                    ahead,
+                    top,
+                    back,
+                },
+                (bottom, None) => SideLoops::Apex { bottom, ahead, back },
+                // The loop from the copy at the end: down the side edge behind it to the apex, up the one ahead.
+                (None, top) => SideLoops::Apex {
+                    bottom: top,
+                    ahead: back,
+                    back: ahead,
+                },
             }
         };
         add_side(world, self.shell, &side.lofted, facing, loops, name);

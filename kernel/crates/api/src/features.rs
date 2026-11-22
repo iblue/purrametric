@@ -12,13 +12,13 @@ use pm_features::{
     FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
     KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
-    LoftFeature, MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion, OffsetSurfaceFeature,
-    OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature,
-    PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
-    PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult,
-    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature, State,
-    SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    LoftFeature, LoftPoints, MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion,
+    OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part,
+    PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
+    ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
+    Seed as KernelSeed, SketchFeature, State, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide,
+    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
@@ -272,6 +272,8 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 })
                 .collect(),
             guides: f.guides().iter().map(|r| names.id(r.name())).collect(),
+            first_point: f.points().first.as_ref().map(|p| point_view(p, names)),
+            last_point: f.points().last.as_ref().map(|p| point_view(p, names)),
             result: result_view(f.result(), names),
         },
         Feature::Boolean(f) => {
@@ -969,6 +971,8 @@ pub fn build_feature(
             start,
             connections,
             guides,
+            first_point,
+            last_point,
             result,
         } => {
             let profile = references(profile, "a loft lofts at least one region or curve", input, names)?;
@@ -993,6 +997,11 @@ pub fn build_feature(
                 .iter()
                 .map(|&g| reference(g, input, names))
                 .collect::<Result<_, Refusal>>()?;
+            let mut point = |p: &Option<PointChoice>| p.as_ref().map(|p| kernel_point(p, input, names)).transpose();
+            let points = LoftPoints {
+                first: point(first_point)?,
+                last: point(last_point)?,
+            };
             let result = kernel_result(result, input, names)?;
             Ok(Feature::Loft(LoftFeature::new(
                 name,
@@ -1000,6 +1009,7 @@ pub fn build_feature(
                 start,
                 connections,
                 guides,
+                points,
                 result,
             )))
         }
@@ -1582,12 +1592,15 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             start,
             connections,
             guides,
+            first_point,
+            last_point,
             result,
         }) => {
             found.extend(profile);
             found.extend(*start);
             found.extend(connections.iter().flat_map(|c| c.points.iter().map(|p| p.entity)));
             found.extend(guides);
+            found.extend(first_point.iter().chain(last_point).filter_map(PointChoice::reference));
             found.extend(result.scope());
         }
         Some(FeatureSpec::Boolean { operation }) => match operation {

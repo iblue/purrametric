@@ -87,7 +87,9 @@ pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DR
 pub use hollow::{HollowFeature, HollowSide};
 pub use index::{IndexEntry, NameIndex};
 pub use knit::{KnitFeature, KnitResult};
-pub use loft_feature::{LoftConnection, LoftConnector, LoftConnectors, LoftFeature, OutlinePoint, ProfilePoint};
+pub use loft_feature::{
+    LoftConnection, LoftConnector, LoftConnectors, LoftFeature, LoftPoints, OutlinePoint, ProfilePoint,
+};
 pub use mirror::MirrorFeature;
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
