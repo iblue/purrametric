@@ -10,12 +10,19 @@
 //! semi-axes of an ellipse, the outermost points of a conic seen edge-on) is keyed by its role and the curve. A vertex
 //! or a point of another sketch becomes a point. A line along the normal becomes the points of its ends, nothing more.
 //!
+//! A region of another sketch stands, as a face does, for its edges: the pieces of the entities on its loops, loop by
+//! loop, each projected as the piece it is (an arc of a circle, a line between the nodes of the regions). A piece is
+//! keyed by its entity, ranked by its place along it where the regions of the sketch have several pieces of one
+//! entity; the point at a node of the regions by the entities whose pieces end there (`Corner`), so that regions
+//! projected together share their common edges and corners.
+//!
 //! **Silhouette**: the outline of a curved face seen along the normal of the sketch, where the face turns away from
 //! the eye. Of a cylinder, the generators where its normal is perpendicular to the normal of the sketch, as far as the
 //! face reaches (two lines, or one, of a part of a cylinder), keyed `Side` by the face; of a cylinder whose axis runs
 //! along the normal, its circle (or the arc the face covers). A plane has no outline of its own (its edges are its
 //! outline, which `Convert` takes). The silhouettes of the other surfaces are not supported.
 
+use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 use pm_analysis::prelude::*;
@@ -25,12 +32,12 @@ use pm_geometry::{Curve, CurveEval, Frame, Surface, SurfaceEval, representative_
 use pm_naming::{FIRST_NUMBER, Name, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, compare_exact,
-    compare_with_tolerance,
+    compare_with_tolerance, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, Derived, DerivedKey, EllipseEntity, EllipticalArcEntity, EntityGeometry,
-    EntityId, LineEntity, SketchPointId, SnapCurve, SourcePoints,
+    EntityId, LineEntity, Region, SketchPointId, SketchSegment, SnapCurve, SourcePoints,
 };
 use pm_topology::{EdgeId, FaceId, VertexRef};
 
@@ -42,6 +49,10 @@ use crate::state::{State, sketch_index};
 struct CurveSource {
     /// The edge or the entity, which names the entity of the image.
     name: Name,
+    /// The key of the entity of the image, `Projected` from `name`, ranked where a region has several pieces of one
+    /// entity; the further objects of the image without a source point (the ends of a conic seen edge-on, the axes of
+    /// an ellipse) are keyed by its sources and rank in their own role ([`CurveSource::keyed`]).
+    key: DerivedKey,
     /// The curve in world coordinates.
     curve: Curve,
     /// The range of the piece.
@@ -49,8 +60,8 @@ struct CurveSource {
     t1: f64,
     /// The tolerance of the decisions of the projection.
     tol: f64,
-    /// The points at the ends, by name and place in the world; empty for a closed curve.
-    ends: Option<[(Name, Vec3); 2]>,
+    /// The points at the ends, by key and place in the world; empty for a closed curve.
+    ends: Option<[(DerivedKey, Vec3); 2]>,
     /// The key of the centre of the image of a circle or an arc.
     center: DerivedKey,
     /// The key of the point in the middle of the image of an arc.
@@ -58,6 +69,45 @@ struct CurveSource {
 }
 
 impl CurveSource {
+    /// The source whose image is keyed `Projected` by `name` alone: an edge, an entity or a stroke, with the points
+    /// at its ends keyed by their names.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the fields of a source, each of its own meaning"
+    )]
+    fn named(
+        name: Name,
+        curve: Curve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+        ends: Option<[(Name, Vec3); 2]>,
+        center: DerivedKey,
+        mid: DerivedKey,
+    ) -> CurveSource {
+        CurveSource {
+            key: projected(&name),
+            ends: ends.map(|ends| ends.map(|(n, at)| (projected(&n), at))),
+            name,
+            curve,
+            t0,
+            t1,
+            tol,
+            center,
+            mid,
+        }
+    }
+
+    /// The key of an object of the image in role `role` that has no source point: the sources and the rank of the
+    /// image's key.
+    fn keyed(&self, role: Token) -> DerivedKey {
+        DerivedKey {
+            role,
+            sources: self.key.sources.clone(),
+            rank: self.key.rank,
+        }
+    }
+
     /// Where the curve has its middle and its centre in the coordinates of `frame`, off its plane z = 0 by its height
     /// above it: the middle of its range, and the centre of a circle or an ellipse.
     fn source_points(&self, frame: &Frame) -> SourcePoints {
@@ -108,24 +158,24 @@ impl Yield<'_> {
         let Some(image) = source.curve.flatten(source.t0, source.t1, self.frame, source.tol) else {
             return Err(ParameterError::ProjectionUnsupported { edge: source.name });
         };
-        let key = projected(&source.name);
+        let key = source.key.clone();
         match (image, &source.ends) {
             (Flattened::Point(_), Some([a, b])) => {
-                self.projected_point(&a.0, a.1);
-                self.projected_point(&b.0, b.1);
+                self.point(a.0.clone(), a.1);
+                self.point(b.0.clone(), b.1);
             }
             (Flattened::Point(at), None) => {
-                self.point_at(source.center, at);
+                self.point_at(source.center.clone(), at);
             }
             // A line between the points at its ends; a conic seen edge-on between its outermost points.
             (Flattened::Segment(..), Some([a, b])) if matches!(source.curve, Curve::Line(_)) => {
-                let start = self.projected_point(&a.0, a.1);
-                let end = self.projected_point(&b.0, b.1);
+                let start = self.point(a.0.clone(), a.1);
+                let end = self.point(b.0.clone(), b.1);
                 self.entity(key, EntityGeometry::Line(LineEntity { start, end }));
             }
             (Flattened::Segment(a, b), _) => {
-                let start = self.point_at(role(Token::Start, &source.name), a);
-                let end = self.point_at(role(Token::End, &source.name), b);
+                let start = self.point_at(source.keyed(Token::Start), a);
+                let end = self.point_at(source.keyed(Token::End), b);
                 self.entity(key, EntityGeometry::Line(LineEntity { start, end }));
             }
             (
@@ -139,12 +189,12 @@ impl Yield<'_> {
                     let middle = source.curve.eval((source.t0 + source.t1) / 2.0);
                     let (first, last) = (self.frame.local(a.1).xy(), self.frame.local(b.1).xy());
                     let moved = Vec2::arc_through_ends(at_center, self.frame.local(middle).xy(), first, last);
-                    let center = self.point_at(source.center, moved.map_or(at_center, |m| m.0));
-                    let start = self.projected_point(&a.0, a.1);
-                    let end = self.projected_point(&b.0, b.1);
+                    let center = self.point_at(source.center.clone(), moved.map_or(at_center, |m| m.0));
+                    let start = self.point(a.0.clone(), a.1);
+                    let end = self.point(b.0.clone(), b.1);
                     let mid = match moved {
-                        Some((_, through)) => self.point_at(source.mid, through),
-                        None => self.point(source.mid, middle),
+                        Some((_, through)) => self.point_at(source.mid.clone(), through),
+                        None => self.point(source.mid.clone(), middle),
                     };
                     self.entity(
                         key,
@@ -157,27 +207,21 @@ impl Yield<'_> {
                     );
                 }
                 _ => {
-                    let center = self.point_at(source.center, at_center);
+                    let center = self.point_at(source.center.clone(), at_center);
                     self.entity(key, EntityGeometry::Circle(CircleEntity { center, radius }));
                 }
             },
             (Flattened::Ellipse(ellipse), ends) => {
                 let frame = ellipse.frame();
-                let center = self.point_at(source.center, frame.origin());
-                let major = self.point_at(
-                    role(Token::Major, &source.name),
-                    frame.origin() + frame.x() * ellipse.major(),
-                );
-                let minor = self.point_at(
-                    role(Token::Minor, &source.name),
-                    frame.origin() + frame.y() * ellipse.minor(),
-                );
+                let center = self.point_at(source.center.clone(), frame.origin());
+                let major = self.point_at(source.keyed(Token::Major), frame.origin() + frame.x() * ellipse.major());
+                let minor = self.point_at(source.keyed(Token::Minor), frame.origin() + frame.y() * ellipse.minor());
                 match ends {
                     Some([a, b]) if a.0 != b.0 => {
-                        let start = self.projected_point(&a.0, a.1);
-                        let end = self.projected_point(&b.0, b.1);
+                        let start = self.point(a.0.clone(), a.1);
+                        let end = self.point(b.0.clone(), b.1);
                         let middle = source.curve.eval((source.t0 + source.t1) / 2.0);
-                        let mid = self.point(source.mid, middle);
+                        let mid = self.point(source.mid.clone(), middle);
                         self.entity(
                             key,
                             EntityGeometry::EllipticalArc(EllipticalArcEntity {
@@ -221,7 +265,7 @@ impl State {
     /// (the frame of the sketch): see the module for `Convert` and `Silhouette`, [`Derived::offset`] for `Offset` (of
     /// the projection), and for `Intersection` the points where the curves cross the plane, keyed `Pierce` by their
     /// curve and ranked in the order along it where one curve crosses more than once. The order of the result follows
-    /// the order of `hits` and, for a face, of its loops and lanes; points and entities each occur once.
+    /// the order of `hits` and, for a face or a region, of its loops and lanes; points and entities each occur once.
     ///
     /// # Preconditions
     /// The objects live in this state and are of kinds the derivation accepts ([`DerivationKind::accepts`]).
@@ -430,10 +474,44 @@ impl State {
                     entry.sketch.frame().global(point.position),
                 )]
             }
-            Located::Body(_) | Located::Sketch(_) | Located::Region(..) | Located::Plane(_) => {
-                panic!("a derivation takes faces, edges, vertices and the entities and points of sketches")
+            Located::Region(s, r) => self.region_sources(s, r),
+            Located::Body(_) | Located::Sketch(_) | Located::Plane(_) => {
+                panic!("a derivation takes faces, edges, vertices, regions and the entities and points of sketches")
             }
         }
+    }
+
+    /// A region of a sketch as curves: the pieces of its loops, loop by loop in the direction of travel, each carried
+    /// into the world in the direction of its entity ([`RegionKeys`] keys them).
+    fn region_sources(&self, s: u32, r: u32) -> Vec<Source> {
+        let entry = self.sketch_at(s);
+        let to_world = entry.sketch.frame().to_world();
+        let keys = RegionKeys::of(&entry.regions);
+        region_pieces(&entry.regions[r as usize])
+            .map(|piece| {
+                let key = keys.piece(piece.segment);
+                let ends = piece
+                    .ends
+                    .map(|ends| ends.map(|node| (keys.node(node), to_world.apply_point(node))));
+                let in_role = |role: Token| DerivedKey {
+                    role,
+                    sources: key.sources.clone(),
+                    rank: key.rank,
+                };
+                let (center, mid) = (in_role(Token::Center), in_role(Token::Mid));
+                Source::Curve(Box::new(CurveSource {
+                    name: piece.segment.entity.clone(),
+                    key,
+                    curve: piece.segment.curve.transformed(&to_world),
+                    t0: piece.segment.t0,
+                    t1: piece.segment.t1,
+                    tol: LINEAR_RESOLUTION,
+                    ends,
+                    center,
+                    mid,
+                }))
+            })
+            .collect()
     }
 
     /// The edges of a face, loop by loop in the direction of travel, each once.
@@ -450,16 +528,16 @@ impl State {
             (Some(a), Some(b)) => Some([vertex(a), vertex(b)]),
             _ => None,
         };
-        CurveSource {
-            center: role(Token::Center, &name),
-            mid: role(Token::Mid, &name),
-            curve: e.curve().clone(),
-            t0: e.t0(),
-            t1: e.t1(),
-            tol: e.tolerance(),
+        CurveSource::named(
+            name.clone(),
+            e.curve().clone(),
+            e.t0(),
+            e.t1(),
+            e.tolerance(),
             ends,
-            name,
-        }
+            role(Token::Center, &name),
+            role(Token::Mid, &name),
+        )
     }
 
     /// An entity of a sketch: its curve carried into the world with its points by their names, the point of a point
@@ -484,16 +562,16 @@ impl State {
                 return strokes
                     .into_iter()
                     .map(|stroke| {
-                        Source::Curve(Box::new(CurveSource {
-                            center: role(Token::Center, &stroke.name),
-                            mid: role(Token::Mid, &stroke.name),
-                            curve: stroke.curve.curve.transformed(&to_world),
-                            t0: stroke.curve.t0,
-                            t1: stroke.curve.t1,
-                            tol: LINEAR_RESOLUTION,
-                            ends: None,
-                            name: stroke.name,
-                        }))
+                        Source::Curve(Box::new(CurveSource::named(
+                            stroke.name.clone(),
+                            stroke.curve.curve.transformed(&to_world),
+                            stroke.curve.t0,
+                            stroke.curve.t1,
+                            LINEAR_RESOLUTION,
+                            None,
+                            role(Token::Center, &stroke.name),
+                            role(Token::Mid, &stroke.name),
+                        )))
                     })
                     .collect();
             }
@@ -512,17 +590,153 @@ impl State {
             (Some(a), Some(b)) => Some([point(a), point(b)]),
             _ => None,
         };
-        vec![Source::Curve(Box::new(CurveSource {
-            name: entity.name.clone(),
-            curve: c.curve.transformed(&to_world),
-            t0: c.t0,
-            t1: c.t1,
-            tol: LINEAR_RESOLUTION,
+        vec![Source::Curve(Box::new(CurveSource::named(
+            entity.name.clone(),
+            c.curve.transformed(&to_world),
+            c.t0,
+            c.t1,
+            LINEAR_RESOLUTION,
             ends,
             center,
             mid,
-        }))]
+        )))]
     }
+}
+
+/// A piece of an edge of a region: its segment, and the nodes at `t0` and `t1` of it, empty for a closed curve that is
+/// a loop of its own.
+struct RegionPiece<'a> {
+    segment: &'a SketchSegment,
+    ends: Option<[Vec3; 2]>,
+}
+
+/// The edges of `region` as pieces: the segments of its loops in their order, each with the corners of its loop at its
+/// ends.
+fn region_pieces(region: &Region) -> impl Iterator<Item = RegionPiece<'_>> {
+    region.loops.iter().flat_map(|lane| {
+        lane.segments.iter().enumerate().map(move |(i, segment)| {
+            let ends = lane.corners.get(i).map(|&first| {
+                let second = lane.corners[(i + 1) % lane.corners.len()];
+                if segment.reversed {
+                    [second, first]
+                } else {
+                    [first, second]
+                }
+            });
+            RegionPiece { segment, ends }
+        })
+    })
+}
+
+/// The keys of what a projection yields from the edges of the regions of one sketch, the same for every region, so
+/// that the regions of one projection share the image of an edge they share and the point at a node where their edges
+/// meet:
+///
+/// - a piece: `Projected` from its entity, ranked by its place along the entity among the pieces of that entity that
+///   are edges of regions of the sketch, where there are several;
+/// - a node: `Corner` from the entities whose pieces end there, sorted, ranked by its parameter along the first of
+///   them among the nodes of the same entities, where there are several.
+///
+/// The corners of the loops at a node are the same numbers in every region, the node of the regions, and so are the
+/// ranges of a piece in both regions beside it: nodes and pieces are told apart exactly.
+///
+/// # Cost
+/// O(p log p) for the p pieces of the edges of all regions of the sketch; a sorted list of the pieces and a map of the
+/// nodes.
+struct RegionKeys {
+    /// Every piece by its entity and its start along it ([`total_order_key`]), sorted, each once.
+    pieces: Vec<(Name, i64)>,
+    /// Per node, by the [`total_order_key`] of its coordinates, its key.
+    nodes: BTreeMap<[i64; 3], DerivedKey>,
+}
+
+impl RegionKeys {
+    /// The keys of the edges of `regions`, the regions of one sketch.
+    fn of(regions: &[Region]) -> RegionKeys {
+        let mut pieces: Vec<(Name, i64)> = Vec::new();
+        // Per node the entities ending there, each with the parameter of the node along it.
+        let mut at_nodes: BTreeMap<[i64; 3], Vec<(Name, i64)>> = BTreeMap::new();
+        for piece in regions.iter().flat_map(region_pieces) {
+            let segment = piece.segment;
+            pieces.push((segment.entity.clone(), total_order_key(segment.t0)));
+            for (node, t) in piece
+                .ends
+                .into_iter()
+                .flat_map(|ends| ends.into_iter().zip([segment.t0, segment.t1]))
+            {
+                at_nodes
+                    .entry(node_key(node))
+                    .or_default()
+                    .push((segment.entity.clone(), total_order_key(t)));
+            }
+        }
+        pieces.sort_unstable();
+        pieces.dedup();
+        // Every node by the entities ending there and its parameter along the first of them, sorted: the nodes of the
+        // same entities follow each other in the order of their rank.
+        let mut by_entities: Vec<(Vec<Name>, i64, [i64; 3])> = at_nodes
+            .into_iter()
+            .map(|(node, mut ending)| {
+                ending.sort();
+                ending.dedup_by(|a, b| a.0 == b.0);
+                let along = ending[0].1;
+                (ending.into_iter().map(|(entity, _)| entity).collect(), along, node)
+            })
+            .collect();
+        by_entities.sort_unstable();
+        let mut nodes = BTreeMap::new();
+        for same in by_entities.chunk_by(|a, b| a.0 == b.0) {
+            let ranked = same.len() > 1;
+            for (rank, (entities, _, node)) in (FIRST_NUMBER..).zip(same) {
+                let key = if ranked {
+                    DerivedKey::ranked(Token::Corner, entities.clone(), rank)
+                } else {
+                    DerivedKey::new(Token::Corner, entities.clone())
+                };
+                nodes.insert(*node, key);
+            }
+        }
+        RegionKeys { pieces, nodes }
+    }
+
+    /// The key of the image of the piece `segment` of an edge of the regions.
+    ///
+    /// # Preconditions
+    /// `segment` is a piece of an edge of the regions these keys were made of.
+    fn piece(&self, segment: &SketchSegment) -> DerivedKey {
+        let first = self.pieces.partition_point(|(entity, _)| *entity < segment.entity);
+        let count = self.pieces[first..].partition_point(|(entity, _)| *entity == segment.entity);
+        let at = self.pieces[first..first + count]
+            .binary_search_by_key(&total_order_key(segment.t0), |&(_, start)| start)
+            .expect("every piece of the regions starts at one of the starts of its entity");
+        if count > 1 {
+            let rank = FIRST_NUMBER + u32::try_from(at).expect("an entity has fewer pieces than u32 counts");
+            DerivedKey::ranked(Token::Projected, vec![segment.entity.clone()], rank)
+        } else {
+            projected(&segment.entity)
+        }
+    }
+
+    /// The key of the point at `node`, a node of the regions these keys were made of.
+    ///
+    /// # Preconditions
+    /// `node` is the end of a piece of an edge of these regions.
+    fn node(&self, node: Vec3) -> DerivedKey {
+        self.nodes
+            .get(&node_key(node))
+            .cloned()
+            .expect("every end of a piece of the regions is a node of them")
+    }
+}
+
+/// A node of the regions as the key of an ordered map: its coordinates by [`total_order_key`], exact, since every
+/// region carries the same numbers for it.
+fn node_key(node: Vec3) -> [i64; 3] {
+    [
+        total_order_key(node.x),
+        total_order_key(node.y),
+        total_order_key(node.z),
+    ]
 }
 
 /// The projection of the sources into the plane z = 0 of `frame` (`Convert`).

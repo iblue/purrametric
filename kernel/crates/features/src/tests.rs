@@ -1213,10 +1213,11 @@ fn a_derivation_whose_source_is_lost_fails_its_sketch() {
 #[test]
 fn a_derivation_takes_only_objects_with_geometry() {
     let mut block = block();
-    let region = region_reference(&block.part, 0, 0);
+    let state = block.part.state_after(1).expect("computed");
+    let body = Reference::new(state, state.world().body(state.bodies()[0]).name().clone()).expect("the body exists");
     let name = block.part.new_feature_name(Token::Sketch);
     let (sketch, _) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
-        .edit(&[convert(vec![region], true)])
+        .edit(&[convert(vec![body], true)])
         .expect("the sketch solves");
     let at = block.part.insert(Feature::Sketch(SketchFeature::new(
         name,
@@ -1230,6 +1231,100 @@ fn a_derivation_takes_only_objects_with_geometry() {
         matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)),
         "{error:?}"
     );
+}
+
+/// The edits of the rectangle 20 × 10 of [`rectangle`] with a line from below its bottom side up into it, (10, −5) to
+/// (10, 5) (edits 15–17): it bounds no region, but divides the bottom side at (10, 0).
+fn rectangle_with_a_bridge() -> Vec<SketchEdit> {
+    let mut edits = rectangle(0.0, 0.0, 20.0, 10.0);
+    for (x, y) in [(10.0, -5.0), (10.0, 5.0)] {
+        edits.push(SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        });
+    }
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(15),
+            end: created(16),
+        }),
+        construction: false,
+    });
+    edits
+}
+
+#[test]
+fn a_region_of_another_sketch_is_projected_as_the_pieces_of_its_loops() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let first = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &rectangle_with_a_bridge());
+    let region = region_reference(&part, first, 0);
+    let at = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &[convert(vec![region], false)],
+    );
+    let sketch = solved_sketch(&part, at);
+    // The two pieces of the bottom side beside the node of the line, the right, top and left sides; not the line,
+    // which bounds no region.
+    assert_eq!(sketch.entities().count(), 5);
+    assert!(sketch.entities().all(|(_, e)| e.derivation.is_some()));
+    // The origin, the four corners and the node on the bottom side, each once.
+    assert_eq!(sketch.points().count(), 6);
+    for (x, y) in [(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)] {
+        point_at(&sketch, x, y);
+    }
+    // The pieces of one side are told apart by their rank along it, both from the side.
+    let first_name = part.features()[first].name().clone();
+    let bottom = Name::numbered(Some(first_name), Token::Line, 1);
+    let bottom = std::slice::from_ref(&bottom);
+    let from_bottom = |n: &Name| matches!(n.stem().body(), NameBody::Created { sources, .. } if sources == bottom);
+    let from_bottom: Vec<Name> = sketch
+        .entities()
+        .map(|(_, e)| e.name.clone())
+        .filter(|n| from_bottom(n))
+        .collect();
+    assert_eq!(from_bottom.len(), 2);
+    assert_ne!(from_bottom[0], from_bottom[1]);
+    // The region of the projection is the rectangle again.
+    let regions = sketch.regions().expect("regions");
+    assert_eq!(regions.len(), 1);
+    assert!((regions[0].loops[0].signed_area() - 200.0).abs() < 1e-9);
+}
+
+#[test]
+fn neighbouring_regions_projected_together_share_their_common_edge_and_corners() {
+    // The rectangle halved by a line from (10, 0) to (10, 10): two regions.
+    let mut edits = rectangle(0.0, 0.0, 20.0, 10.0);
+    for (x, y) in [(10.0, 0.0), (10.0, 10.0)] {
+        edits.push(SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        });
+    }
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(15),
+            end: created(16),
+        }),
+        construction: false,
+    });
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let first = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let both = vec![region_reference(&part, first, 0), region_reference(&part, first, 1)];
+    let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &[convert(both, false)]);
+    let sketch = solved_sketch(&part, at);
+    // The halves of the bottom and the top, the right and the left side and the middle line once.
+    assert_eq!(sketch.entities().count(), 7);
+    assert_eq!(sketch.points().count(), 7);
+    assert_eq!(sketch.regions().expect("regions").len(), 2);
+    // One half alone: its four sides and corners.
+    let left = region_reference(&part, first, 0);
+    let one = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &[convert(vec![left], false)],
+    );
+    let half = solved_sketch(&part, one);
+    assert_eq!(half.entities().count(), 4);
+    assert_eq!(half.points().count(), 5);
 }
 
 #[test]
@@ -1305,6 +1400,31 @@ fn the_top_face_offset_outward_has_round_corners_and_bounds_a_region() {
     point_at(&sketch, 20.0, -2.0);
     let state = block.part.state_after(at).expect("computed");
     assert_eq!(state.sketches().last().expect("the sketch").regions.len(), 1);
+}
+
+#[test]
+fn the_region_under_the_block_offset_outward_is_the_offset_of_its_cap() {
+    // The region of the sketch of the block stands for its edges as the cap of the block does: the same outline.
+    let mut block = block();
+    let region = region_reference(&block.part, 0, 0);
+    let at = sketch_on(
+        &mut block.part,
+        PlaneChoice::Base(BasePlane::Top),
+        &[SketchEdit::AddDerivation {
+            kind: DerivationKind::Offset { distance: 2.0 },
+            sources: vec![region],
+            construction: false,
+            derived: Derived::default(),
+        }],
+    );
+    let sketch = solved_sketch(&block.part, at);
+    let arcs = sketch
+        .entities()
+        .filter(|(_, e)| matches!(e.geometry, EntityGeometry::Arc(_)))
+        .count();
+    assert_eq!((sketch.entities().count(), arcs), (8, 4));
+    point_at(&sketch, 0.0, -2.0);
+    point_at(&sketch, 20.0, -2.0);
 }
 
 #[test]

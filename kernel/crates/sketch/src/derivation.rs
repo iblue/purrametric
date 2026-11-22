@@ -83,8 +83,8 @@ impl DerivationKind {
     }
 
     /// True if the kind takes geometry from objects of this kind: a projection from faces (their edges), edges,
-    /// vertices, and the entities and points of other sketches; an offset and an intersection from the curves among
-    /// them (faces, edges, entities); a silhouette from faces.
+    /// vertices, regions of other sketches (their edges), and the entities and points of other sketches; an offset and
+    /// an intersection from the curves among them (faces, edges, regions, entities); a silhouette from faces.
     pub fn accepts(self, kind: EntityKind) -> bool {
         match self {
             DerivationKind::Convert => matches!(
@@ -94,10 +94,12 @@ impl DerivationKind {
                     | EntityKind::Vertex
                     | EntityKind::SketchEntity
                     | EntityKind::SketchPoint
+                    | EntityKind::Region
             ),
-            DerivationKind::Offset { .. } | DerivationKind::Intersection => {
-                matches!(kind, EntityKind::Face | EntityKind::Edge | EntityKind::SketchEntity)
-            }
+            DerivationKind::Offset { .. } | DerivationKind::Intersection => matches!(
+                kind,
+                EntityKind::Face | EntityKind::Edge | EntityKind::SketchEntity | EntityKind::Region
+            ),
             DerivationKind::Silhouette => kind == EntityKind::Face,
         }
     }
@@ -951,10 +953,14 @@ mod tests {
         assert!(DerivationKind::Convert.accepts(EntityKind::Face));
         assert!(DerivationKind::Convert.accepts(EntityKind::SketchPoint));
         assert!(!DerivationKind::Convert.accepts(EntityKind::Body));
-        assert!(!DerivationKind::Convert.accepts(EntityKind::Region));
+        assert!(!DerivationKind::Convert.accepts(EntityKind::Sketch));
+        // A region stands for its edges as a face does.
+        assert!(DerivationKind::Convert.accepts(EntityKind::Region));
         let offset = DerivationKind::Offset { distance: 2.0 };
         assert!(offset.accepts(EntityKind::Edge) && !offset.accepts(EntityKind::Vertex));
+        assert!(offset.accepts(EntityKind::Region));
         assert!(DerivationKind::Intersection.accepts(EntityKind::Face));
+        assert!(!DerivationKind::Silhouette.accepts(EntityKind::Region));
         assert_eq!(offset.token(), Token::Offset);
     }
 

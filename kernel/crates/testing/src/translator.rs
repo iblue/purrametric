@@ -12,8 +12,11 @@
 //! - An `IMPRINT` face, bounded by imprint edges of entities with a sense ±1, each told by the vertices at its ends
 //!   (intersections with other entities or with the edges of the face of the sketch, by their order where several):
 //!   the region bounded by these pieces of the entities on the side. For a sketch on a face, the regions of the
-//!   sketch with the edges of the face imprinted, which divide and close them as CADFS's imprint does;
-//!   a piece on an edge of the face is read in the direction of that edge. A side where no region lies names nothing.
+//!   sketch with the edges of the face imprinted, which divide and close them as CADFS's imprint does:
+//!   the edges of a face of the model, or of the imprint faces or regions of another sketch the sketch lies on, whose
+//!   imprint edges the query names as edges of its own; a piece on an edge of the face is read in the direction of that
+//!   edge. A side where no region lies names nothing, and so does a piece that bounds no region (construction
+//!   geometry, a bridge inside a region, a piece outside every region).
 //! - The `SWEPT_FACE` of an extrude, a revolve or a sweep from entities: the faces `Side` of the feature from them.
 //! - The `CAP_FACE` of an extrude or a revolve, `isStart`: the face `Start` or `End` whose regions are bounded by the
 //!   entities; for a sketch plane the faces whose regions most of them bound.
@@ -47,7 +50,9 @@
 //!
 //! A query of an object the program does not have (yet) names nothing, as CADFS evaluates it at its
 //! feature: an entity no sketch has, a sketch the program creates later, a face of an entity on the side where it
-//! bounds no region. An intersection of entities that do not meet only tells no piece of its edge.
+//! bounds no region. An intersection of entities that do not meet only tells no piece of its edge. A query of the faces
+//! of a feature names an entity of another sketch where the feature swept its projection into the sketch of its
+//! regions: a projection stands for what it projects.
 //!
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
 //! so does a query whose faces the kernel's regions do not reproduce: a face CADFS names by the order of
@@ -340,6 +345,7 @@ impl FeatureScriptTranslator<'_> {
             lofts: BTreeMap::new(),
             own_regions: BTreeMap::new(),
             face_edges: BTreeMap::new(),
+            imprinted_from: BTreeMap::new(),
             unimprinted: BTreeSet::new(),
             placements: BTreeMap::new(),
             hole_points: BTreeMap::new(),
@@ -390,6 +396,9 @@ struct OpenSketch {
     elliptical_arcs: Vec<elliptical_arc::PendingEllipticalArc>,
     /// The ids of the texts placed so far, whose strokes queries name.
     placed_texts: Vec<String>,
+    /// The sketch of the program on whose imprint faces or regions this sketch lies, with the names of the regions of
+    /// its feature that the query of the plane names; empty names where it names none or does not resolve.
+    on_regions: Option<(String, Option<Vec<Name>>)>,
 }
 
 /// The state of a translation.
@@ -424,6 +433,9 @@ struct Builder<'a> {
     own_regions: BTreeMap<String, Vec<Region>>,
     /// Per id of such a sketch the edges of its face (see [`Builder::runs_against_face`]).
     face_edges: BTreeMap<String, FaceEdges>,
+    /// Per id of such a sketch that lies on imprint faces or regions of another sketch of the program, the id of that
+    /// sketch, whose edges it imprints ([`Builder::region_imprint`]).
+    imprinted_from: BTreeMap<String, String>,
     /// The ids of the sketches of the program whose imprint faces a query names, which lie on a face of the model whose
     /// edges the translation could not imprint ([`Imprint::Unknown`]): their regions are not CADFS's
     /// imprint faces where the edges of the face would divide or close them.
@@ -493,6 +505,15 @@ impl Builder<'_> {
             .and_then(|m| m.get("sketchPlane"))
             .and_then(single)
             .ok_or_else(|| syntax("the plane of a sketch"))?;
+        let on_regions = imprint_sketch(plane, "FACE")
+            .or_else(|| sketch_region_sketch(plane))
+            .filter(|of| self.features.contains_key(*of))
+            .map(|of| {
+                let regions = self
+                    .region_names(plane, &IntersectionOrders::new(), &mut BTreeMap::new())
+                    .ok();
+                (of.to_string(), regions.filter(|r| !r.is_empty()))
+            });
         let (placement, turn) = match (base_plane(plane), self.sketch_plane(plane)?) {
             (_, Some(placed)) => placed,
             (Some(base), None) => (PlaneChoice::Base(base), PlaneTurn::NONE),
@@ -521,6 +542,7 @@ impl Builder<'_> {
             texts: Vec::new(),
             placed_texts: Vec::new(),
             elliptical_arcs: Vec::new(),
+            on_regions,
         });
         Ok(Ok(()))
     }
@@ -606,29 +628,35 @@ impl Builder<'_> {
         let at = self.part.features().len();
         let blank = Sketch::new(name.clone(), BasePlane::Top.frame(false));
         let mut edits = open.edits.clone();
-        let own = match &open.placement {
-            PlaneChoice::On(face) if self.imprinted.contains(&open.id) => {
-                match (self.imprint(face), blank.edit(&open.edits)) {
-                    (Imprint::Plane, _) => None,
-                    (Imprint::Face(imprinted), Ok((own, _))) => match own.regions() {
-                        Ok(own) => {
-                            let (imprint, face) = *imprinted;
-                            edits.push(imprint);
-                            self.face_edges.insert(open.id.clone(), face);
-                            Some(own)
-                        }
-                        Err(_) => {
-                            self.unimprinted.insert(open.id.clone());
-                            None
-                        }
-                    },
-                    (Imprint::Face(..) | Imprint::Unknown, _) => {
-                        self.unimprinted.insert(open.id.clone());
-                        None
+        // The face the sketch lies on, imprinted only where a query names its imprint faces.
+        let imprint = match (&open.on_regions, &open.placement) {
+            _ if !self.imprinted.contains(&open.id) => Imprint::Plane,
+            (Some((of, Some(regions))), _) => self.region_imprint(of, regions),
+            (Some((_, None)), _) => Imprint::Unknown,
+            (None, PlaneChoice::On(face)) => self.imprint(face),
+            (None, PlaneChoice::Base(_)) => Imprint::Plane,
+        };
+        let own = match (imprint, blank.edit(&open.edits)) {
+            (Imprint::Plane, _) => None,
+            (Imprint::Face(imprinted), Ok((own, _))) => match own.regions() {
+                Ok(own) => {
+                    let (imprint, face) = *imprinted;
+                    edits.push(imprint);
+                    self.face_edges.insert(open.id.clone(), face);
+                    if let Some((of, _)) = &open.on_regions {
+                        self.imprinted_from.insert(open.id.clone(), of.clone());
                     }
+                    Some(own)
                 }
+                Err(_) => {
+                    self.unimprinted.insert(open.id.clone());
+                    None
+                }
+            },
+            (Imprint::Face(..) | Imprint::Unknown, _) => {
+                self.unimprinted.insert(open.id.clone());
+                None
             }
-            PlaneChoice::On(_) | PlaneChoice::Base(_) => None,
         };
         let (sketch, names) = match blank.edit(&edits) {
             Ok(solved) => solved,
@@ -738,6 +766,67 @@ impl Builder<'_> {
         Imprint::Face(Box::new((edit, FaceEdges { frame, edges: pieces })))
     }
 
+    /// The edit that imprints the edges of `regions`, regions of the feature of the sketch `of` of the program, into a
+    /// sketch on them: a projection (`Convert`) of the regions, which stands for their edges (the pieces of their
+    /// loops), with those edges and their source directions. [`Imprint::Unknown`] where a region does not
+    /// resolve or its edges have no images in the sketch.
+    ///
+    /// A sketch on an imprint face or a region of another sketch (`makeQuery(id + "F0.imprint", "IMPRINT", FACE, …)`,
+    /// `qSketchRegion`) lies on that face of CADFS's sketch, whose edges CADFS imprints
+    /// as it imprints the edges of a face of the model ([`Builder::imprint`]). The direction of such an edge is that of
+    /// the edge of the face of `of` it lies on ([`Builder::runs_against_face`]), else that of its entity: CADFS
+    /// keeps the edges of the other sketch.
+    ///
+    /// # Cost
+    /// The projection of the edges of the regions; per edge a projection onto each edge of the face of `of`.
+    fn region_imprint(&self, of: &str, regions: &[Name]) -> Imprint {
+        let state = self.state();
+        let Ok(entry) = self.sketch_entry(of) else {
+            return Imprint::Unknown;
+        };
+        let frame = *entry.sketch.frame();
+        let under = self.face_edges.get(of);
+        let mut edges: Vec<FaceEdge> = Vec::new();
+        for region in entry.regions.iter().filter(|r| regions.contains(&r.name)) {
+            for segment in region.loops.iter().flat_map(|l| &l.segments) {
+                let middle = frame.global(segment.curve.eval(0.5 * (segment.t0 + segment.t1)));
+                let on_face: Vec<&FaceEdge> = under
+                    .map(|face| face.edges.iter().filter(|e| e.lies_under(middle)).collect())
+                    .unwrap_or_default();
+                if on_face.is_empty() {
+                    edges.push(FaceEdge {
+                        curve: segment.curve.transformed(&frame.to_world()),
+                        t0: segment.t0,
+                        t1: segment.t1,
+                        construction: Some(
+                            self.entity_directions
+                                .get(&segment.entity)
+                                .copied()
+                                .unwrap_or(Some(false)),
+                        ),
+                    });
+                } else {
+                    edges.extend(on_face.into_iter().cloned());
+                }
+            }
+        }
+        let references: Option<Vec<Reference>> = regions.iter().map(|r| reference(state, r.clone()).ok()).collect();
+        let hits: Option<Vec<Located>> = regions.iter().map(|r| state.locate(r)).collect();
+        let (Some(references), Some(hits)) = (references, hits) else {
+            return Imprint::Unknown;
+        };
+        let Ok(derived) = state.derived(DerivationKind::Convert, &hits, &frame) else {
+            return Imprint::Unknown;
+        };
+        let edit = SketchEdit::AddDerivation {
+            kind: DerivationKind::Convert,
+            sources: references,
+            construction: false,
+            derived,
+        };
+        Imprint::Face(Box::new((edit, FaceEdges { frame, edges })))
+    }
+
     /// A rail between two sides of the same sweep: a straight edge of an extrusion or a circular edge of a revolve,
     /// made by a vertex of the profile. Kernel rails follow the motion of the sweep (from start to end, about the axis
     /// by the right hand); the source's imprinted rail runs against it. Edges of unrelated sides have no such
@@ -818,9 +907,14 @@ impl Builder<'_> {
             .ok_or_else(|| unsupported("a circle direction missing or ambiguous in the source sketches"))
     }
 
-    /// The entity of the sketch `id` that its imprint ([`Builder::imprint`]) projected from the one edge of the model
-    /// the query `query` names; empty if the sketch imprints no face, the query names no edge or several, or the face
-    /// of the sketch does not have it.
+    /// The entity of the sketch `id` that its imprint projected from the one edge of the face it lies on that the query
+    /// `query` names; empty if the sketch imprints no face, the query names no such edge or several, or the edge has
+    /// several pieces in the imprint.
+    ///
+    /// The edge is the one the query names: for a sketch on a face of the model ([`Builder::imprint`]) an edge of the
+    /// model; for a sketch on regions of another sketch ([`Builder::region_imprint`]) an imprint edge of that sketch
+    /// (`makeQuery(id + "F0.imprint", "IMPRINT", EDGE, …)`), the piece of its entity or of the edge it projected in
+    /// turn, or an edge of the model that sketch projected.
     ///
     /// A vertex of an imprint edge where an entity crosses an edge of the face (`INTERSECT` of the edge and
     /// the entity) is a point of the sketch once the face is imprinted, and tells the piece of the entity as a vertex
@@ -829,14 +923,25 @@ impl Builder<'_> {
         if !self.face_edges.contains_key(id) {
             return None;
         }
-        let names = self.edge_names(query).ok()?;
-        let [edge] = names.as_slice() else {
-            return None;
-        };
         let solved = &self.sketch_entry(id).ok()?.sketch;
+        let source = match (imprint_sketch(query, "EDGE"), self.imprinted_from.get(id)) {
+            (Some(sketch), Some(of)) if sketch == of => match imprinted_entity(query) {
+                Some(entity) => self.sketches.get(of)?.get(entity)?.clone(),
+                None => self.projected_entity(of, imprint_source(query)?)?,
+            },
+            (Some(_), _) => return None,
+            (None, Some(of)) => self.projected_entity(of, query)?,
+            (None, None) => {
+                let names = self.edge_names(query).ok()?;
+                let [edge] = names.as_slice() else {
+                    return None;
+                };
+                edge.clone()
+            }
+        };
         let mut projected = solved.entities().filter(|(_, e)| {
             e.derivation.is_some()
-                && matches!(e.name.body(), NameBody::Created { sources, .. } if sources.contains(edge))
+                && matches!(e.name.stem().body(), NameBody::Created { sources, .. } if sources.contains(&source))
         });
         match (projected.next(), projected.next()) {
             (Some((_, e)), None) => Some(e.name.clone()),
@@ -900,14 +1005,10 @@ impl Builder<'_> {
         let mut reversal = None;
         let (mut unknown, mut unconstructed) = (false, false);
         for edge in &face.edges {
-            let (s, distance) = edge.curve.project(middle, edge.t0, edge.t1);
-            let on = match compare_with_tolerance(distance, 0.0, MAX_LOCAL_TOL) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            };
-            if !on {
+            if !edge.lies_under(middle) {
                 continue;
             }
+            let (s, _) = edge.curve.project(middle, edge.t0, edge.t1);
             let Some(construction) = edge.construction else {
                 unconstructed = true;
                 continue;
@@ -1515,7 +1616,7 @@ impl Builder<'_> {
     /// # Errors
     /// [`TranslationError::Query`] for a sketch the program has not made.
     fn sketch_plane(&self, query: &Expr) -> Result<Option<(PlaneChoice, PlaneTurn)>, TranslationError> {
-        imprint_face_sketch(query)
+        imprint_sketch(query, "FACE")
             .or_else(|| sketch_region_sketch(query))
             .map(|of| {
                 self.placements
@@ -3683,8 +3784,9 @@ impl Builder<'_> {
     /// of the sketch, with the edges of its face imprinted where it lies on a face of the part ([`Builder::imprint`]);
     /// outside them, beyond the edges of the face and off a construction or base plane, there is no face. The kernel's
     /// regions are these faces, and the filter is applied to them, except where the translation does not know what
-    /// the filter selects; then the query is unsupported where the answer depends on it. By the regions beside all
-    /// edges:
+    /// the filter selects; then the query is unsupported where the answer depends on it. An edge of a face is a piece
+    /// of its loops; a piece beside which no region lies, a bridge inside a region or a piece outside every region, is
+    /// no edge of a face. By the regions beside all edges:
     ///
     /// - One: it. Also where its side along an edge of the face of unknown direction cannot be read
     ///   ([`Beside::Unread`]): the query was made for a face beside the piece. A vertex the sketch does not have only
@@ -3693,10 +3795,9 @@ impl Builder<'_> {
     ///   the side along an edge of unknown direction would have.
     /// - None: none, unless the faces of CADFS or the reading of the side are not known there:
     ///   unsupported where the sketch lies on a face whose edges the translation could not imprint
-    ///   ([`Imprint::Unknown`]), which would close or divide the regions, where a piece of the query lies on an edge of
-    ///   the face of no sweep, read along its entity for want of the edge's direction ([`Reading::Unconstructed`]),
-    ///   and where an entity of the query bounds no region: it lies inside a region, whose face has it as an edge on
-    ///   both sides, and the kernel's regions leave such bridges out.
+    ///   ([`Imprint::Unknown`]), which would close or divide the regions, and where a piece of the query lies on an
+    ///   edge of the face of no sweep, read along its entity for want of the edge's direction
+    ///   ([`Reading::Unconstructed`]).
     ///
     /// A piece that several entities of the sketch lie on is an edge of the earliest of them only
     /// ([`ImprintEdge::names`]): a query of a later one names no face beside it. Matching uses the complete piece, and
@@ -3748,12 +3849,6 @@ impl Builder<'_> {
         }
         if guessed || self.unimprinted.contains(id) {
             return Err(unsupported("a region closed by the face of the sketch"));
-        }
-        if edges
-            .iter()
-            .any(|e| !regions.iter().any(|r| r.bounds.iter().any(|b| b.entity == e.entity)))
-        {
-            return Err(unsupported("an imprint edge that bounds no region"));
         }
         Ok(Vec::new())
     }
@@ -3886,10 +3981,11 @@ impl Builder<'_> {
         let mut edges = Vec::new();
         for (edge, sense) in topology(data).ok_or_else(|| query_error("the edges of an imprint", query))? {
             let entity = match imprinted_entity(edge) {
-                // An entity the sketch does not have has no imprint edges.
+                // An entity the sketch does not have has no imprint edges, nor has construction geometry, which bounds
+                // no face.
                 Some(id) => match entities.get(id) {
-                    Some(entity) => entity.clone(),
-                    None => return Ok(None),
+                    Some(entity) if !solved.is_construction(entity) => entity.clone(),
+                    Some(_) | None => return Ok(None),
                 },
                 // An edge of the model that the face of the sketch imprints: the entity its projection made of it.
                 None => imprint_source(edge)
@@ -4780,6 +4876,7 @@ struct FaceEdges {
 }
 
 /// An edge of the face a sketch imprints.
+#[derive(Clone)]
 struct FaceEdge {
     /// The curve of the edge, in the world.
     curve: Curve,
@@ -4793,14 +4890,30 @@ struct FaceEdge {
     construction: Option<Option<bool>>,
 }
 
-/// What a sketch on a face or a plane gets imprinted ([`Builder::imprint`]).
+impl FaceEdge {
+    /// True if the point `at` of the world lies on the edge, within the largest local tolerance: a piece of an entity
+    /// through it lies on the edge.
+    ///
+    /// # Cost
+    /// A projection onto the curve of the edge.
+    fn lies_under(&self, at: Vec3) -> bool {
+        let (_, distance) = self.curve.project(at, self.t0, self.t1);
+        match compare_with_tolerance(distance, 0.0, MAX_LOCAL_TOL) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        }
+    }
+}
+
+/// What a sketch on a face or a plane gets imprinted ([`Builder::imprint`], [`Builder::region_imprint`]).
 enum Imprint {
-    /// The edges of a face of the model: the edit that projects them into the sketch, and the edges.
+    /// The edges of the face the sketch lies on, a face of the model or regions of another sketch: the edit that
+    /// projects them into the sketch, and the edges.
     Face(Box<(SketchEdit, FaceEdges)>),
     /// A construction plane, which has no edges: the regions of the sketch are its imprint faces.
     Plane,
-    /// A face the translation cannot imprint: it does not resolve to one face of the model or a construction plane
-    /// (e.g. a region of another sketch), or its edges have no images in the sketch.
+    /// A face the translation cannot imprint: it does not resolve to faces of the model, regions of another sketch or
+    /// a construction plane, or its edges have no images in the sketch.
     Unknown,
 }
 
@@ -5677,16 +5790,16 @@ fn flattened_union(queries: &[Expr]) -> Vec<Expr> {
         .collect()
 }
 
-/// The sketch whose imprint face `makeQuery(id + "F0.imprint", "IMPRINT", FACE, …)` names, `F0`; empty for another
-/// query.
-fn imprint_face_sketch(query: &Expr) -> Option<&str> {
+/// The sketch whose imprint object of the kind `kind` (`FACE`, `EDGE`) `makeQuery(id + "F0.imprint", "IMPRINT", kind,
+/// …)` names, `F0`; empty for another query.
+fn imprint_sketch<'a>(query: &'a Expr, kind: &str) -> Option<&'a str> {
     let Expr::Call(f, args) = query else {
         return None;
     };
     let (sketch, "imprint") = args.first().and_then(Expr::feature_id)? else {
         return None;
     };
-    (f == "makeQuery" && kind_of(args) == Some("IMPRINT") && matches!(args.get(2), Some(Expr::Name(n)) if n == "FACE"))
+    (f == "makeQuery" && kind_of(args) == Some("IMPRINT") && matches!(args.get(2), Some(Expr::Name(n)) if n == kind))
         .then_some(sketch)
 }
 
@@ -6217,7 +6330,8 @@ fn one_of_each(choices: &[Vec<Name>]) -> Vec<Vec<Name>> {
 }
 
 /// The entity `entity` itself and, for a projection of an edge into a sketch, the entities from which that edge's faces
-/// were swept, down to the entities no projection made.
+/// were swept, for a projection of an entity of another sketch (the edge of a region a sketch on it imprints) that
+/// entity, down to the entities no projection made.
 ///
 /// # Cost
 /// Linear in the size of the name of `entity`.
@@ -6242,6 +6356,8 @@ fn entity_origins(entity: &Name) -> Vec<Name> {
                         origins.extend(swept.iter().flat_map(entity_origins));
                     }
                 }
+            } else {
+                origins.extend(entity_origins(source));
             }
         }
     }
@@ -7151,16 +7267,114 @@ mod tests {
             "{:?}",
             outside.err()
         );
-        // An entity on a base plane that bounds no region lies inside a region CADFS's face has as an
-        // edge.
+        // An entity outside every region is beside no face either.
         let open = rectangle("skLineSegment(sketch, \"E4\", {\"start\": v(30, 0) * mm, \"end\": v(40, 0) * mm});");
         let dangling = translate(&format!("{open}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
-        assert_eq!(
-            dangling.err(),
-            Some(TranslationError::Unsupported(
-                "an imprint edge that bounds no region".to_string()
-            ))
+        assert!(
+            matches!(dangling, Err(TranslationError::Query(_))),
+            "{:?}",
+            dangling.err()
         );
+    }
+
+    #[test]
+    fn a_bridge_inside_a_region_is_no_edge_of_it() {
+        // The line E4 from the middle of the rectangle to its right side bounds no area: it is no edge of the face of
+        // the rectangle, and a query of either side names no face; beside E0 the rectangle stays the face.
+        let bridged = rectangle("skLineSegment(sketch, \"E4\", {\"start\": v(10, 5) * mm, \"end\": v(20, 5) * mm});");
+        for sense in [1.0, -1.0] {
+            let named = translate(&format!("{bridged}\n{}", extrude("F1", &imprint("E4", sense), 2.0)));
+            assert!(matches!(named, Err(TranslationError::Query(_))), "{:?}", named.err());
+        }
+        let both = union(&[imprint_face("E4", 1.0, ""), imprint_face("E0", 1.0, "")]);
+        let translated = translate(&format!("{bridged}\n{}", extrude("F1", &both, 2.0))).expect("ok");
+        assert_volumes(&translated, &[400.0]);
+    }
+
+    #[test]
+    fn construction_geometry_is_no_imprint_edge() {
+        // E4 halves the rectangle as construction geometry: it bounds no face, and a query of it names none.
+        let halved = rectangle(
+            "skLineSegment(sketch, \"E4\", {\"start\": v(5, 0) * mm, \"end\": v(5, 10) * mm, \"construction\": true});",
+        );
+        let named = union(&[imprint_face("E4", 1.0, ""), imprint_face("E0", 1.0, "")]);
+        let translated = translate(&format!("{halved}\n{}", extrude("F1", &named, 2.0))).expect("ok");
+        assert_volumes(&translated, &[400.0]);
+        let alone = translate(&format!("{halved}\n{}", extrude("F1", &imprint("E4", 1.0), 2.0)));
+        assert!(matches!(alone, Err(TranslationError::Query(_))), "{:?}", alone.err());
+    }
+
+    /// The statements of a sketch `F1` on the imprint face of `F0` left of `E0`, the rectangle of [`rectangle`], with
+    /// the rectangle 16 × 6 inside it from (2, 2) of the lines `E10` (along x) to `E13`.
+    fn on_the_imprint_face() -> String {
+        format!(
+            "{}\nvar sketch = newSketch(context, id + \"F1\", {{\"sketchPlane\" : {}}});\n\
+             skLineSegment(sketch, \"E10\", {{\"start\": v(2, 2) * mm, \"end\": v(18, 2) * mm}});\n\
+             skLineSegment(sketch, \"E11\", {{\"start\": v(18, 2) * mm, \"end\": v(18, 8) * mm}});\n\
+             skLineSegment(sketch, \"E12\", {{\"start\": v(18, 8) * mm, \"end\": v(2, 8) * mm}});\n\
+             skLineSegment(sketch, \"E13\", {{\"start\": v(2, 8) * mm, \"end\": v(2, 2) * mm}});\n\
+             skSolve(sketch);",
+            rectangle(""),
+            imprint("E0", 1.0)
+        )
+    }
+
+    /// The imprint face query of the sketch `F1` bounded by the imprint edge `edge` on the side of `sense`.
+    fn imprint_of_f1(edge: &str, sense: f64) -> String {
+        format!(
+            "qUnion([makeQuery(id + \"F1.imprint\", \"IMPRINT\", FACE, {{\"disambiguationData\" : [TD([[makeQuery(id + \
+             \"F1.imprint\", \"IMPRINT\", EDGE, {{\"derivedFrom\" : {edge}}}), {sense:?}]])]}})])"
+        )
+    }
+
+    #[test]
+    fn a_sketch_on_an_imprint_face_of_another_imprints_the_edges_of_that_face() {
+        // Right of E10, between the inner rectangle and the edges of the face of F0, lies the ring of 200 − 96.
+        let entity = "sQuery(id + \"F1.wireOp\", EDGE, \"E10\")";
+        let ring = translate(&format!(
+            "{}\n{}",
+            on_the_imprint_face(),
+            extrude("F2", &imprint_of_f1(entity, -1.0), 2.0)
+        ))
+        .expect("ok");
+        assert_volumes(&ring, &[208.0]);
+        // The same ring by the imprint edge of F0 it lies beside, which F1 has as an edge of its face.
+        let edge = "makeQuery(id + \"F0.imprint\", \"IMPRINT\", EDGE, {\"derivedFrom\" : sQuery(id + \"F0.wireOp\", \
+                    EDGE, \"E0\")})";
+        let by_edge = translate(&format!(
+            "{}\n{}",
+            on_the_imprint_face(),
+            extrude("F2", &imprint_of_f1(edge, 1.0), 2.0)
+        ))
+        .expect("ok");
+        assert_volumes(&by_edge, &[208.0]);
+        // Beyond the edge of the face lies no face.
+        let beyond = translate(&format!(
+            "{}\n{}",
+            on_the_imprint_face(),
+            extrude("F2", &imprint_of_f1(edge, -1.0), 2.0)
+        ));
+        assert!(matches!(beyond, Err(TranslationError::Query(_))), "{:?}", beyond.err());
+    }
+
+    #[test]
+    fn the_faces_swept_from_the_imprinted_edge_of_another_sketch_are_named_by_its_entity() {
+        // The ring of F1 extruded by 2, its cap named by E0 of F0, whose projection bounds the ring: a sketch on that
+        // cap with a disc of radius 0.5 in the ring, extruded by 1 into a body of its own.
+        let entity = "sQuery(id + \"F1.wireOp\", EDGE, \"E10\")";
+        let statements = format!(
+            "{}\n{}\nvar sketch = newSketch(context, id + \"F3\", {{\"sketchPlane\" : qUnion([makeQuery(id + \
+             \"F2.opExtrude\", \"CAP_FACE\", FACE, {{\"disambiguationData\" : [OSD([sQuery(id + \"F0.wireOp\", EDGE, \
+             \"E0\")])], \"isStart\" : false}})])}});\n\
+             skCircle(sketch, \"E20\", {{\"center\": v(1, 1) * mm, \"radius\": 0.5 * mm}});\n\
+             skSolve(sketch);\n{}",
+            on_the_imprint_face(),
+            extrude("F2", &imprint_of_f1(entity, -1.0), 2.0),
+            extrude("F4", "qUnion([qSketchRegion(id + \"F3\", false)])", 1.0)
+        );
+        let translated = translate(&statements).expect("ok");
+        let disc = std::f64::consts::PI * 0.25;
+        assert_volumes(&translated, &[disc, 208.0]);
     }
 
     /// The rectangle 20 × 10 divided by the line `E4` at x = 5 into a left part of 50 and a right one of 150.

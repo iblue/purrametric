@@ -35,6 +35,23 @@ fn a_dimensioned_rectangle_is_fully_determined() {
 }
 
 #[test]
+fn only_an_entity_of_construction_geometry_is_construction() {
+    // The rectangle and a diagonal of construction geometry from (0, 0) to (10, 5) (edits 12–14).
+    let mut edits = rectangle(0.0, 0.0, 10.0, 5.0);
+    let mut diagonal = line_edits(12, 0.0, 0.0, 10.0, 5.0);
+    if let Some(SketchEdit::AddEntity { construction, .. }) = diagonal.last_mut() {
+        *construction = true;
+    }
+    edits.extend(diagonal);
+    let (s, c) = build(&edits);
+    assert!(s.is_construction(&c[14][0]));
+    // A line of the rectangle, a point and a name of nothing are not.
+    assert!(!s.is_construction(&c[4][0]));
+    assert!(!s.is_construction(&c[0][0]));
+    assert!(!s.is_construction(&Name::numbered(None, pm_naming::Token::Line, 99)));
+}
+
+#[test]
 fn an_underdetermined_rectangle_keeps_its_freedom() {
     let (s, c) = build(&rectangle(0.0, 0.0, 10.0, 5.0));
     // 8 coordinates, 4 equations.
