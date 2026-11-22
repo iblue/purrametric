@@ -30,6 +30,24 @@ Gemessen an den Boxen und Volumina der Referenzen (STEP):
 
 Gemessen über die 225 Teile mit einem Extrude oder Revolve mehrerer Gruppen und die Stichprobe von 300 korrekten Teilen: 18 Teile neu korrekt, 0 Regressionen; 6 Teile mit schrägen Gruppen sind Unsupported statt `Built`, `FeatureFailed` oder `Timeout`.
 
+## Gruppen der 157 Teile
+
+Stand `ed7844fd1`: 145 Teile mit falschem Volumen, 12 mit falscher Fläche. Gruppiert nach dem ersten Feature, ab dem unser Bau von der Referenz abweicht; wo ein Teil mehrere Merkmale hat, zählt das erste der Tabelle.
+
+| Gruppe | Teile | Ursache | Stand |
+|---|---|---|---|
+| Extrude mehrerer Gruppen in verschiedene Richtungen | 15 | jede Gruppe entlang ihrer eigenen Normale | gebaut (Regel oben): 11 korrekt, 3 schräg und Unsupported, 1 `TranslationFailed` (00733239, siehe unten) |
+| eine Linie liegt auf einer früheren Linie, eine Query nennt eine von beiden | 83 | Regionen und Kanten einer Entity, die auf einer früheren liegt ([library-bodies.md](library-bodies.md), Abschnitt Offen) | Block IMPRINT-Queries, nicht angefasst |
+| weitere Auswahl von Regionen (Filter der Imprint-Faces, Schnittpunkte nach ihrer Reihenfolge) | 31 | Region-Queries; meist ein Extrude mit mehr oder weniger Fläche als die Referenz | Block IMPRINT-Queries, nicht angefasst |
+| Sketch auf einer Region oder Face, deren Kanten die Regionen schließen | 13 | Imprint der Geometrie des Modells: Die Referenz schneidet die Regionen an den Kanten der Ebene des Sketches ab (00315069: der Ring zwischen zwei Rechtecken statt des ganzen äußeren; 00220922: der Halbkreis innerhalb der Face statt beider Hälften; 00133988: das Loch bleibt frei) | Block IMPRINT-Queries, nicht angefasst |
+| Loft | 5 | andere Fläche zwischen den Abschnitten (0,3 bis 3 %; 00611964 stärker) | offen |
+| Spline im Sketch | 4 | andere Regionen einer Fit-Spline (00140145: geschlossene Spline mit Selbstschnitt) | offen |
+| Text im Sketch | 3 | Regionen der Glyphen | offen |
+| Query einer Face | 2 | 00830868: `MERGE` mit `TDD` nennt beide Seitenflächen, die Referenz eine (Fillet doppelt so groß); 00678439: `CAP_FACE` einer Kappe, die der Shell entfernt hat, nennt bei uns den Rand der Wand | offen |
+| Programm widerspricht der Referenz | 1 | 00141112: ein `ADD` der Tiefe 1 mm, in der Referenz ein Körper der Tiefe 5 mm | offen |
+
 ## Offen
 
 - Ein Extrude schräg zur Ebene seines Profils (6 Teile): Der Kernel bräuchte die Richtung als Parameter des Extrudes (eine Gerade oder Normale als Referenz), mit Protokoll, Datei und UI.
+- 00733239: Mit der einen Richtung geht die Oberseite durch das Material und erzeugt die Fläche bei z = −0,5 mm wie die Referenz; danach nennt die `CAP_EDGE`-Query des letzten Fillets (Startkante von `E4.top` des ersten Extrudes) keine Kante mehr, und die Übersetzung scheitert. Die Referenz baut den Fillet; welche Kante sie nennt, ist offen.
+- 00707798 und 00964630 (in der Gruppe der Linien auf Linien): Eine `CAP_FACE`- bzw. `CAP_EDGE`-Query nennt eine spätere Linie, die auf einer früheren liegt; der Translator findet keine bzw. eine Kante zu viel. Das ist dieselbe offene Regel wie bei den Regionen.
