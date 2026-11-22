@@ -22,6 +22,9 @@
 //!
 //! The search ends when the smallest lower bound in the queue reaches the best minus the target, the accuracy of a
 //! measurement relative to the size of both elements ([`MEASURE_ACCURACY`]): no pair of points is closer than that.
+//! Asked only whether the elements come within a distance (two solids touch where their faces do,
+//! [`crate::AnalysisWorld::bodies_touch`]), it ends sooner: at the first pair of points within it, or when the smallest
+//! lower bound lies beyond it.
 //! The lower bound of a pair of pieces comes from an enclosure of each: a ball about the image of its middle, flattened
 //! to a slab about the axis of the normal cone of a piece of a surface and to a tube about the axis of the tangent cone
 //! of a piece of a curve. Their thickness is the sine of the opening of the cone times the radius: of the second order
@@ -37,15 +40,17 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
-use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Containment, Containment3};
 use pm_geometry::{CurveEval, NormalCone, SurfaceEval};
 use pm_numerics::{
-    Box2, Box3, MEASURE_ACCURACY, Newton, Vec2, Vec3, asin, compare_exact, equal_exact, larger_exact, largest_exact,
-    same_parameter, sin, smaller_exact, total_order_key,
+    Box2, Box3, BoxTree, Comparison, MEASURE_ACCURACY, Newton, Vec2, Vec3, asin, compare_exact, compare_with_tolerance,
+    equal_exact, larger_exact, largest_exact, same_parameter, sin, smaller_exact, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
+use pm_topology::{BodyId, BodyKind, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
+
+use crate::inquiry::tolerance;
 
 /// How many pairs of pieces the search takes from its queue at most. Enough for an isolated minimum, which needs a
 /// few pairs per halving of the pieces down to the target and some hundreds in all; a set of nearest points along a
@@ -496,8 +501,77 @@ pub(crate) fn element_box(world: &World, element: Element) -> Box3 {
     }
 }
 
+/// When the search of [`search`] ends, besides reaching its target.
+#[derive(Clone, Copy, Debug)]
+enum Goal {
+    /// The minimum distance, to the target.
+    Minimum,
+    /// Whether the elements come within this distance: the search also ends as soon as it has found two points
+    /// within it, or proven that no two points come within it.
+    Within(f64),
+}
+
 /// The minimum distance between `a` and `b` in `world`: see [`crate::AnalysisWorld::distance`].
 pub(crate) fn distance(world: &World, a: Element, b: Element) -> Distance {
+    search(world, a, b, Goal::Minimum)
+}
+
+/// Whether `a` and `b` come within `tol` of each other: see [`crate::AnalysisWorld::come_within`].
+pub(crate) fn come_within(world: &World, a: Element, b: Element, tol: f64) -> bool {
+    assert!(
+        compare_exact(tol, 0.0, "a distance asked for against zero: its sign is given") != Ordering::Less,
+        "a distance to come within is not negative, got {tol}"
+    );
+    let found = search(world, a, b, Goal::Within(tol));
+    // The distance found is that of two points of the elements, at most `target` above the minimum where the search
+    // did not end at a pair within `tol` or beyond it.
+    match compare_with_tolerance(found.distance, 0.0, tol) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
+}
+
+/// Whether the solids `a` and `b` touch: see [`crate::AnalysisWorld::bodies_touch`].
+pub(crate) fn bodies_touch(world: &World, a: BodyId, b: BodyId) -> bool {
+    let (body_a, body_b) = (world.body(a), world.body(b));
+    assert!(
+        body_a.kind() == BodyKind::Solid && body_b.kind() == BodyKind::Solid,
+        "only solids touch by sharing volume, got {:?} and {:?}",
+        body_a.kind(),
+        body_b.kind()
+    );
+    let faces_b: Vec<(FaceId, f64)> = body_b
+        .faces()
+        .map(|f| (f.id(), tolerance(world, Element::Face(f.id()))))
+        .collect();
+    let largest_b = faces_b.iter().fold(0.0, |l, &(_, t)| {
+        larger_exact(l, t, "tolerances of faces, the largest of which bounds them")
+    });
+    let tree = BoxTree::new(faces_b.iter().map(|&(f, _)| world.face(f).space_box()).collect());
+    for fa in body_a.faces() {
+        let tol_a = tolerance(world, Element::Face(fa.id()));
+        let reach = fa.space_box();
+        for k in tree.query(&reach.expanded(tol_a + largest_b)) {
+            let (fb, tol_b) = faces_b[k];
+            if come_within(world, Element::Face(fa.id()), Element::Face(fb), tol_a + tol_b) {
+                return true;
+            }
+        }
+    }
+    // The boundaries lie apart: the solids share volume only if one lies in the other, and then every point of its
+    // boundary does.
+    let within = |outer: BodyRef<'_>, inner: BodyRef<'_>| {
+        inner.faces().next().is_some_and(|f| {
+            let p = some_point(world, Element::Face(f.id()));
+            matches!(outer.classify(p, None), Containment3::Inside)
+        })
+    };
+    within(body_a, body_b) || within(body_b, body_a)
+}
+
+/// The search of [`distance`] and [`come_within`]: branch and bound until the target or the goal is reached (see the
+/// module).
+fn search(world: &World, a: Element, b: Element, goal: Goal) -> Distance {
     let size = element_box(world, a).union(&element_box(world, b)).diagonal();
     let target = MEASURE_ACCURACY * size;
     let cells = [cells(world, a), cells(world, b)];
@@ -537,7 +611,7 @@ pub(crate) fn distance(world: &World, a: Element, b: Element) -> Distance {
     let mut taken = 0;
     while let Some(Reverse((_, index))) = queue.pop() {
         let pair = pairs[index];
-        if reaches(pair.lower, best.distance, target) {
+        if reaches(pair.lower, best.distance, target) || beyond(goal, pair.lower) {
             proven = smaller_exact(proven, pair.lower, "lower bounds, the smallest of which holds for all");
             break;
         }
@@ -555,6 +629,17 @@ pub(crate) fn distance(world: &World, a: Element, b: Element) -> Distance {
             continue;
         }
         refine(&pair, pair_cells, status, target, &mut best);
+        if found(goal, best.distance) {
+            // The pairs left in the queue may hold nearer points; the smallest of their lower bounds, and that of
+            // this pair, hold for them.
+            proven = queue.iter().fold(
+                smaller_exact(proven, pair.lower, "lower bounds, the smallest of which holds for all"),
+                |p, Reverse((_, k))| {
+                    smaller_exact(p, pairs[*k].lower, "lower bounds, the smallest of which holds for all")
+                },
+            );
+            break;
+        }
         match halves(&pair, pair_cells, target) {
             None => proven = smaller_exact(proven, pair.lower, "lower bounds, the smallest of which holds for all"),
             Some((side, halves)) => {
@@ -579,6 +664,36 @@ pub(crate) fn distance(world: &World, a: Element, b: Element) -> Distance {
         feet: best.feet,
         lower: smaller_exact(proven, best.distance, "a proven bound never above the distance found"),
         target,
+    }
+}
+
+/// True if `goal` asks whether the elements come within a distance, and the lower bound `lower`, the smallest left,
+/// lies beyond it: no two points come within it.
+fn beyond(goal: Goal, lower: f64) -> bool {
+    match goal {
+        Goal::Minimum => false,
+        Goal::Within(tol) => {
+            compare_exact(
+                lower,
+                tol,
+                "a proven lower bound against the distance asked for: only a bound beyond it decides",
+            ) == Ordering::Greater
+        }
+    }
+}
+
+/// True if `goal` asks whether the elements come within a distance, and the best distance found, that of two points
+/// of the elements, lies within it.
+fn found(goal: Goal, best: f64) -> bool {
+    match goal {
+        Goal::Minimum => false,
+        Goal::Within(tol) => {
+            compare_exact(
+                best,
+                tol,
+                "the distance of two points of the elements against the distance asked for: a tie lies within",
+            ) != Ordering::Greater
+        }
     }
 }
 

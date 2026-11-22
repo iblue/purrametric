@@ -30,7 +30,22 @@ Gemessen an den Boxen und Volumina der Referenzen (STEP):
 
 Gemessen über die 225 Teile mit einem Extrude oder Revolve mehrerer Gruppen und die Stichprobe von 300 korrekten Teilen: 18 Teile neu korrekt, 0 Regressionen; 6 Teile mit schrägen Gruppen sind Unsupported statt `Built`, `FeatureFailed` oder `Timeout`.
 
-## Gruppen der 157 Teile
+## Gruppen der 101 Teile
+
+Stand `0819afd7a`: 91 Teile mit falschem Volumen, 10 mit falscher Fläche. Pro Teil die Stücke, die unser Bau mehr hat als die Referenz und die Referenz mehr als unser Bau (Differenz beider im Boolean des Kernels, die Referenz in die Welt des Modells gelesen), und für jedes Stück das letzte Feature, nach dem sein Schwerpunkt im Material liegt oder nicht mehr liegt. „Übereinanderliegende Linien“ wie in [library-bodies.md](library-bodies.md).
+
+| Gruppe | Teile | Ursache | Stand |
+|---|---|---|---|
+| übereinanderliegende Linien, eine Query nennt eine von beiden | 37 | Regionen der Imprint-Queries. 00711062: `E3` liegt auf dem früheren `E2.top`, die Query von `E2.top` nennt in der Referenz nur die Region, die `E3` nicht berührt; die Regel der frühesten Quelle nennt beide | Block IMPRINT-Queries |
+| das erste Extrude hat mehr Material als die Referenz | 10 | Regionen der Imprint-Queries des ersten Sketches (00008265: 9 Kerben fehlen in der Referenz) | Block IMPRINT-Queries |
+| Loft | 10 | Fläche zwischen den Abschnitten, Abschnitte aus Flächen des Modells | offen |
+| Spline im Sketch | 5 | Regionen einer Fit-Spline | offen |
+| Text im Sketch | 3 | Regionen der Glyphen | Block Text |
+| Rest | 36 | verschieden; die Differenz scheitert oft im Boolean (Referenz aus B-Splines) und zeigt dann kein Feature. Darunter 00830868 (`MERGE` mit `TDD`), 00678439 (`CAP_FACE` einer entfernten Kappe), 00141112 (Programm widerspricht der Referenz) | offen |
+
+Die Regel der Berührung ([library-bodies.md](library-bodies.md)) macht keines dieser Teile korrekt.
+
+## Gruppen der 157 Teile (früherer Stand)
 
 Stand `ed7844fd1`: 145 Teile mit falschem Volumen, 12 mit falscher Fläche. Gruppiert nach dem ersten Feature, ab dem unser Bau von der Referenz abweicht; wo ein Teil mehrere Merkmale hat, zählt das erste der Tabelle.
 

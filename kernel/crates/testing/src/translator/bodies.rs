@@ -60,8 +60,8 @@ impl Builder<'_> {
             Feature::Mirror(MirrorFeature::new(name.clone(), plane.clone(), seed, false))
         };
         let seeds: Vec<Name> = bodies.iter().map(|b| b.name().clone()).collect();
-        let operation = self.operation_on_bodies(kind, &mirror, &all_copies_apart, &seeds)?;
-        self.insert_copies(id, mirror(operation), &bodies)
+        let operation = self.operation_on_bodies(kind, &mirror, &seeds)?;
+        self.insert_copies(id, &mirror, operation, &bodies)
     }
 
     /// The circular pattern `circularPattern` of the program as the kernel's circular pattern of bodies, as CADFS's
@@ -151,41 +151,74 @@ impl Builder<'_> {
             ))
         };
         let seeds: Vec<Name> = bodies.iter().map(|b| b.name().clone()).collect();
-        let operation = self.operation_on_bodies(kind, &pattern, &all_copies_apart, &seeds)?;
-        self.insert_copies(id, pattern(operation), &bodies)
+        let operation = self.operation_on_bodies(kind, &pattern, &seeds)?;
+        self.insert_copies(id, &pattern, operation, &bodies)
     }
 
-    /// Inserts and regenerates `copies`, the mirror or pattern of the program `id` of the bodies `seeds`, as CADFS
-    /// builds it: its operation takes the seeds as tools together with their copies. An `Add` has
-    /// the seeds in its scope ([`Builder::operation_on_bodies`]). After a removal the seeds are subtracted from the
-    /// bodies of its scope and are gone, by a subtraction that does not keep its tools, a further feature of `id`;
-    /// where they share no volume with any of them, they are gone all the same, removed by a feature that deletes
-    /// them.
+    /// Inserts and regenerates the mirror or pattern `copies` builds with `operation`, that of the program `id` of the
+    /// bodies `seeds`, as CADFS builds it: its operation takes the seeds as tools together with their
+    /// copies.
+    ///
+    /// - An `Add` has the seeds in its scope ([`Builder::operation_on_bodies`]). Where a copy touches no body of the
+    ///   scope, the kernel's `Add` fails (`NoContact`), while CADFS's union leaves it a body of its
+    ///   own, as it does with the tools of an extrude ([`Builder::separate`]): the copies are then new bodies, and a
+    ///   further feature of `id` unites them with the scope; copies that touch nothing stay as they are. Where
+    ///   nothing merges at all, the union is left out.
+    /// - After a removal the seeds are subtracted from the bodies of its scope and are gone, by a subtraction that
+    ///   does not keep its tools, a further feature of `id`; where they share no volume with any of them, they are
+    ///   gone all the same, removed by a feature that deletes them.
     ///
     /// # Cost
-    /// The regeneration of `copies`, after a removal that of one more feature.
-    fn insert_copies(&mut self, id: &str, copies: Feature, seeds: &[Reference]) -> Step {
-        let removed = match &copies {
-            Feature::Mirror(m) => removal_scope(m.seed()),
-            Feature::Pattern(p) => removal_scope(p.seed()),
-            _ => panic!("copies of bodies are a mirror or a pattern"),
-        };
-        let at = self.part.insert(copies);
-        if let Err(failure) = self.part.regenerate(at) {
-            return Ok(Err(failure));
-        }
-        let Some(targets) = removed else {
-            return Ok(Ok(()));
+    /// The regeneration of the copies; after a removal or a failed `Add` that of one more feature.
+    fn insert_copies(
+        &mut self,
+        id: &str,
+        copies: &dyn Fn(ToolOperation) -> Feature,
+        operation: ToolOperation,
+        seeds: &[Reference],
+    ) -> Step {
+        let before: Vec<Name> = self.solid_names();
+        let at = self.part.insert(copies(operation.clone()));
+        let spec = match (self.part.regenerate(at), operation) {
+            (
+                Err(FeatureFailure {
+                    error: FeatureError::Parameter(ParameterError::NoContact(_)),
+                    ..
+                }),
+                ToolOperation::Add(scope),
+            ) => {
+                self.part.replace(at, copies(ToolOperation::NewBody));
+                if let Err(failure) = self.part.regenerate(at) {
+                    return Ok(Err(failure));
+                }
+                let made: Vec<Reference> = self
+                    .solid_names()
+                    .into_iter()
+                    .filter(|n| !before.contains(n))
+                    .map(|n| reference(self.state(), n))
+                    .collect::<Result<_, _>>()?;
+                BooleanSpec::Unite(scope.into_iter().chain(made).collect())
+            }
+            (Err(failure), _) => return Ok(Err(failure)),
+            (Ok(()), ToolOperation::Remove(targets)) => BooleanSpec::Subtract {
+                targets,
+                tools: seeds.to_vec(),
+                keep_tools: false,
+            },
+            (Ok(()), _) => return Ok(Ok(())),
         };
         let name = self.part.new_feature_name(Token::Boolean);
         self.further.entry(id.to_string()).or_default().push(name.clone());
-        let spec = BooleanSpec::Subtract {
-            targets,
-            tools: seeds.to_vec(),
-            keep_tools: false,
-        };
         let at = self.part.insert(Feature::Boolean(BooleanFeature::new(name, spec)));
         match self.part.regenerate(at) {
+            Err(FeatureFailure {
+                error: FeatureError::Parameter(ParameterError::NothingMerged(_)),
+                ..
+            }) => {
+                self.part.remove(at);
+                self.further.entry(id.to_string()).or_default().pop();
+                Ok(Ok(()))
+            }
             Err(FeatureFailure {
                 error: FeatureError::Parameter(ParameterError::NothingRemoved),
                 ..
@@ -348,23 +381,6 @@ pub(super) fn supported_keys(
         ))),
         None => Ok(()),
     }
-}
-
-/// The bodies a removal of the copies of `seed` acts on; empty for another seed or operation.
-fn removal_scope(seed: &Seed) -> Option<Vec<Reference>> {
-    match seed {
-        Seed::Bodies {
-            operation: ToolOperation::Remove(scope),
-            ..
-        } => Some(scope.clone()),
-        _ => None,
-    }
-}
-
-/// True if the kernel's `Add` of the copies of a mirror or a pattern reports all of them as apart: it names every copy
-/// that stays a body of its own, and `tools` copies were made.
-fn all_copies_apart(apart: &[Name], tools: usize) -> bool {
-    apart.len() == tools
 }
 
 /// The queries of `qUnion([…])`; empty for anything else.
@@ -586,6 +602,20 @@ pub(super) mod tests {
         let (b, b_body) = slab("F2", "F3", 10.0, 20.0);
         let translation = built(&format!("{a}\n{b}\n{}", mirror_adding(&b_body)));
         assert_volumes(&translation, &[2000.0]);
+    }
+
+    #[test]
+    fn an_image_of_an_added_mirror_that_touches_nothing_stays_a_body_of_its_own() {
+        // The slab A from x = 0 to 20 (1000) and the slab B from 30 to 40 (500), both mirrored in Right: the image of
+        // A touches A, and they are one body; B and its image from −40 to −30 touch nothing and stay bodies of their
+        // own, as the tools of an extrude that touch nothing do.
+        let (a, a_body) = slab("F0", "F1", 0.0, 20.0);
+        let (b, b_body) = slab("F2", "F3", 30.0, 40.0);
+        let translation = built(&format!("{a}\n{b}\n{}", mirror_adding(&format!("{a_body}, {b_body}"))));
+        assert_volumes(&translation, &[500.0, 500.0, 2000.0]);
+        // Only B mirrored: its image touches nothing, and nothing merges.
+        let translation = built(&format!("{a}\n{b}\n{}", mirror_adding(&b_body)));
+        assert_volumes(&translation, &[500.0, 500.0, 1000.0]);
     }
 
     #[test]

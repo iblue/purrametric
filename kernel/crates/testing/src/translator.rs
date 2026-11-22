@@ -76,25 +76,24 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
-    AngleFrom, AxisChoice, BasePlane, BooleanFeature, BooleanSpec, BugSink, ChamferFeature, ChamferMeasure, ChamferSet,
-    CopyOf, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError,
-    FeatureFailure, FilletCrossSection, FilletFeature, FilletSet, Located, LoftConnection, LoftFeature, Need, Overflow,
-    ParameterError, Part, PatternFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, SweepFeature,
-    ToolOperation,
+    AngleFrom, AxisChoice, BasePlane, BugSink, ChamferFeature, ChamferMeasure, ChamferSet, CopyOf, Draft, EndCondition,
+    EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError, FeatureFailure, FilletCrossSection,
+    FilletFeature, FilletSet, Located, LoftConnection, LoftFeature, Need, Overflow, ParameterError, Part,
+    PatternFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult,
+    RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, SweepFeature, ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
 use pm_naming::{Evidence, FIRST_NUMBER, Name, NameBody, Reference, RegionSide, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3,
-    atan2, classify, compare_exact, compare_with_tolerance, sin_cos,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3, atan2, classify,
+    compare_exact, compare_with_tolerance, sin_cos,
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity,
     PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchPointId, SketchRef, SketchSegment,
 };
-use pm_topology::{BodyKind, BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
@@ -1913,8 +1912,7 @@ impl Builder<'_> {
     }
 
     /// The operation of the tool feature named `name` of `regions` swept by `sweep` with the result kind `kind`, on the
-    /// bodies of the part ([`Builder::operation_on_bodies`]); its tools are apart where the kernel's `Add` names all
-    /// regions as apart.
+    /// bodies of the part ([`Builder::operation_on_bodies`]).
     ///
     /// # Errors
     /// Those of [`Builder::operation_on_bodies`].
@@ -1929,15 +1927,14 @@ impl Builder<'_> {
         sweep: &Sweep,
     ) -> Result<ToolOperation, TranslationError> {
         let trial = |operation: ToolOperation| sweep.feature(name.clone(), regions.to_vec(), operation);
-        self.operation_on_bodies(kind, &trial, &|apart: &[Name], _| apart.len() == regions.len(), &[])
+        self.operation_on_bodies(kind, &trial, &[])
     }
 
     /// The operation with the result kind `kind` of the tools of the feature `trial` builds with an operation, on the
     /// bodies of the part: an `Add` on the bodies `seeds` it copies and those its tools or the seeds touch
     /// ([`Builder::touched`]), a new body where there are none; a removal on every body but the seeds; an intersection
-    /// on every body. `apart` tells from the names the kernel's `Add` reports as apart (`NoContact`) and the number of
-    /// tools whether all tools are. `seeds` are the bodies a mirror or a pattern copies, which CADFS's
-    /// `ADD` and `REMOVE` take as tools together with their copies (the caller subtracts them after a removal,
+    /// on every body. `seeds` are the bodies a mirror or a pattern copies, which CADFS's `ADD` and
+    /// `REMOVE` take as tools together with their copies (the caller subtracts them after a removal,
     /// [`Builder::insert_copies`]); empty for a feature that copies no body.
     ///
     /// # Errors
@@ -1949,12 +1946,11 @@ impl Builder<'_> {
         &mut self,
         kind: ResultKind,
         trial: &dyn Fn(ToolOperation) -> Feature,
-        apart: &dyn Fn(&[Name], usize) -> bool,
         seeds: &[Name],
     ) -> Result<ToolOperation, TranslationError> {
         let all = self.solid_names();
         let scope = if kind == ResultKind::Add {
-            self.touched(trial, apart, all.clone(), seeds)
+            self.touched(trial, all.clone(), seeds)
         } else {
             all.clone()
         };
@@ -3368,115 +3364,51 @@ impl Builder<'_> {
 
     /// The bodies of `all` an `Add` of the feature `trial` builds with an operation acts on, as CADFS
     /// adds: the tools are the new bodies of the feature and the bodies `seeds` it copies (empty for a feature that
-    /// copies none), and the scope is every seed in `all` and every other body of `all` a tool touches. A body no tool
-    /// touches stays as it is, also where it touches another body that a tool touches.
+    /// copies none), and the scope is every seed in `all` and every other body of `all` a tool touches: shares volume
+    /// with it or meets it in a face, an edge or a point ([`AnalysisWorld::bodies_touch`]). A body no tool touches
+    /// stays as it is, also where it touches another body that a tool touches. The union of the scope with the tools
+    /// then joins what shares volume or a face; bodies that only meet in an edge or a point stay apart.
     ///
-    /// First the tools alone, from a preview of the feature without a boolean (its new bodies): a body whose box misses
-    /// the boxes of all tools and seeds (each grown by the largest tolerance) touches none of them. Without seeds, if at
-    /// most one body is left, it is the scope: a tool that does not touch it after all stays a body of its own, which
-    /// the feature reports (`NoContact`). Otherwise each body left is tried: the new bodies touch it unless the kernel's
-    /// `Add` with it as the only scope fails with `NoContact` and `apart` says, from the names it reports and the number
-    /// of tools, that all tools are apart; a seed touches it unless the kernel's union of the two merges nothing
-    /// (`NothingMerged`). A preview that fails otherwise keeps the body in the scope, so that the feature itself
-    /// reports the failure.
+    /// The tools come from a preview of the feature without a boolean (its new bodies). A feature that fails there
+    /// reports its failure itself: the scope is then all of `all`.
     ///
     /// # Cost
-    /// For one body none; otherwise a preview of the feature without a boolean and the box of every body; with two or
-    /// more bodies left or a seed, a preview with a boolean per body left whose box meets that of a new body, and a
-    /// preview of a union per seed and body left whose boxes meet.
-    fn touched(
-        &mut self,
-        trial: &dyn Fn(ToolOperation) -> Feature,
-        apart: &dyn Fn(&[Name], usize) -> bool,
-        all: Vec<Name>,
-        seeds: &[Name],
-    ) -> Vec<Name> {
+    /// For one body none; otherwise a preview of the feature without a boolean and [`AnalysisWorld::bodies_touch`] for
+    /// every tool and body.
+    fn touched(&mut self, trial: &dyn Fn(ToolOperation) -> Feature, all: Vec<Name>, seeds: &[Name]) -> Vec<Name> {
         if all.len() < 2 {
             return all;
         }
-        let probe = trial(ToolOperation::NewBody);
-        let name = probe.name().clone();
-        let at = self.part.insert(probe);
-        let reach = |body: BodyRef<'_>| body.bounding_box(&Transform::IDENTITY).expanded(MAX_LOCAL_TOL);
-        let tools: Vec<Box3> = match self.part.preview(at) {
-            Ok(state) => state
-                .bodies()
-                .iter()
-                .map(|&b| state.world().body(b))
-                .filter(|b| !all.contains(b.name()))
-                .map(reach)
-                .collect(),
-            Err(_) => {
-                // The feature fails without a boolean: it reports its failure itself.
-                self.part.remove(at);
-                return all;
-            }
+        let at = self.part.insert(trial(ToolOperation::NewBody));
+        let preview = self.part.preview(at);
+        self.part.remove(at);
+        let Ok(state) = preview else {
+            return all;
         };
-        let state = self.state();
-        let bodies: Vec<(Name, Box3)> = state
+        let before = self.state();
+        let old: Vec<&Name> = before.bodies().iter().map(|&b| before.world().body(b).name()).collect();
+        let world = state.world();
+        let tools: Vec<BodyId> = state
             .bodies()
             .iter()
-            .map(|&b| state.world().body(b))
-            .filter(|b| all.contains(b.name()))
-            .map(|b| (b.name().clone(), reach(b)))
-            .collect();
-        let (seeds, others): (Vec<_>, Vec<_>) = bodies.into_iter().partition(|(n, _)| seeds.contains(n));
-        let near: Vec<(Name, Box3)> = others
-            .into_iter()
-            .filter(|(_, r)| {
-                tools
-                    .iter()
-                    .chain(seeds.iter().map(|(_, s)| s))
-                    .any(|t| t.intersects(r))
+            .copied()
+            .filter(|&b| {
+                let body = world.body(b);
+                body.kind() == BodyKind::Solid && (!old.contains(&body.name()) || seeds.contains(body.name()))
             })
             .collect();
-        if seeds.is_empty() && near.len() < 2 {
-            self.part.remove(at);
-            return near.into_iter().map(|(n, _)| n).collect();
-        }
-        let mut touched: Vec<Name> = seeds.iter().map(|(n, _)| n.clone()).collect();
-        for (body, r) in near {
-            let Ok(scope) = reference(self.state(), body.clone()) else {
-                continue;
-            };
-            let by_tools = tools.iter().any(|t| t.intersects(&r)) && {
-                self.part.replace(at, trial(ToolOperation::Add(vec![scope.clone()])));
-                !matches!(
-                    self.part.preview(at),
-                    Err(FeatureFailure {
-                        error: FeatureError::Parameter(ParameterError::NoContact(names)),
-                        ..
-                    }) if apart(&names, tools.len())
-                )
-            };
-            let touches = by_tools
-                || seeds.iter().filter(|(_, s)| s.intersects(&r)).any(|(seed, _)| {
-                    let Ok(seed) = reference(self.state(), seed.clone()) else {
-                        return false;
-                    };
-                    // The union takes the place of the probe of the feature, which comes back after it.
-                    let union = BooleanSpec::Unite(vec![seed, scope.clone()]);
-                    self.part.remove(at);
-                    let union = self
-                        .part
-                        .insert(Feature::Boolean(BooleanFeature::new(name.clone(), union)));
-                    let merged = !matches!(
-                        self.part.preview(union),
-                        Err(FeatureFailure {
-                            error: FeatureError::Parameter(ParameterError::NothingMerged(_)),
-                            ..
-                        })
-                    );
-                    self.part.remove(union);
-                    self.part.insert(trial(ToolOperation::NewBody));
-                    merged
-                });
-            if touches {
-                touched.push(body);
-            }
-        }
-        self.part.remove(at);
-        all.into_iter().filter(|n| touched.contains(n)).collect()
+        let touched: Vec<&Name> = state
+            .bodies()
+            .iter()
+            .copied()
+            .filter(|&b| {
+                let name = world.body(b).name();
+                all.contains(name)
+                    && (seeds.contains(name) || tools.iter().any(|&t| t != b && world.bodies_touch(t, b)))
+            })
+            .map(|b| world.body(b).name())
+            .collect();
+        all.iter().filter(|n| touched.contains(n)).cloned().collect()
     }
 
     /// The names of the solids of the current state: the bodies an operation on solids acts on, as CADFS's
@@ -7802,6 +7734,54 @@ mod tests {
                 translation.result.err().map(|f| f.error)
             );
             assert_volumes(&translation, &[1000.0, joined]);
+        }
+    }
+
+    #[test]
+    fn an_added_tool_brings_a_body_it_touches_in_an_edge_into_the_union() {
+        // The box A from x = −20 to 0 and the box B from 0 to 20 (y from 0 to 10, z from 0 to 5) as bodies of their
+        // own, sharing the face x = 0. The tool T from x = −10 to 0, y = 10 to 20 shares the face y = 10 with A and
+        // touches B only along the line x = 0, y = 10: B is in the scope, and the union joins A, B and T, A and B by
+        // their face. Moved by 0.5 away from B along x, T touches B nowhere, and B stays apart.
+        let rect = |sketch: &str, extrude: &str, x: [f64; 2], y: [f64; 2], more: &str| {
+            let corner = |i: usize| match i {
+                0 => (x[0], y[0]),
+                1 => (x[1], y[0]),
+                2 => (x[1], y[1]),
+                _ => (x[0], y[1]),
+            };
+            let lines: String = (0..4)
+                .map(|i| {
+                    let (a, b) = (corner(i), corner((i + 1) % 4));
+                    format!(
+                        "skLineSegment(sketch, \"E{sketch}{i}\", {{\"start\": v({:?}, {:?}) * mm, \"end\": v({:?}, \
+                         {:?}) * mm}});\n",
+                        a.0, a.1, b.0, b.1
+                    )
+                })
+                .collect();
+            format!(
+                "var sketch = newSketch(context, id + \"{sketch}\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n{lines}skSolve(sketch);\n\
+                 extrude(context, id + \"{extrude}\", {{\"entities\" : qUnion([qSketchRegion(id + \"{sketch}\", \
+                 false)]), \"depth\" : 5 * mm{more}}});"
+            )
+        };
+        let add = ", \"operationType\" : NewBodyOperationType.ADD";
+        for (shift, expected) in [(0.0, vec![2500.0]), (0.5, vec![1000.0, 1500.0])] {
+            let program = format!(
+                "{}\n{}\n{}",
+                rect("F0", "F1", [-20.0, 0.0], [0.0, 10.0], ""),
+                rect("F2", "F3", [0.0, 20.0], [0.0, 10.0], ""),
+                rect("F4", "F5", [-10.0 - shift, -shift], [10.0, 20.0], add)
+            );
+            let translation = translate(&program).expect("ok");
+            assert!(
+                translation.result.is_ok(),
+                "{:?}",
+                translation.result.err().map(|f| f.error)
+            );
+            assert_volumes(&translation, &expected);
         }
     }
 
