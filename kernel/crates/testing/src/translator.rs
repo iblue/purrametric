@@ -91,6 +91,7 @@ use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
 
 mod bodies;
+mod face_profile;
 mod hole;
 mod sweep;
 
@@ -1455,7 +1456,8 @@ impl Builder<'_> {
     }
 
     /// Inserts the tool features of the extrude, revolve or sweep `id` of the program with the parameters `map`, which
-    /// sweep its regions by `sweep`: the regions of its `entities` (of a sweep its `profiles`) grouped by sketch ([`Builder::regions`]), one feature per
+    /// sweep its regions by `sweep`: the regions of its `entities` (of a sweep its `profiles`), also of the faces of the
+    /// model among them ([`Builder::profile_groups`]), grouped by sketch ([`Builder::regions`]), one feature per
     /// group, with its `operationType` (`NEW` by default, `ADD`, `REMOVE` or `INTERSECT`) on the bodies of the part.
     ///
     /// # Errors
@@ -1466,7 +1468,10 @@ impl Builder<'_> {
         let entities = map
             .get(sweep.regions_key())
             .ok_or_else(|| syntax(&format!("the regions of the {what}")))?;
-        let groups = self.regions(entities)?;
+        let groups = match self.profile_groups(entities)? {
+            Ok(groups) => groups,
+            Err(failure) => return Ok(Err(failure)),
+        };
         if groups.is_empty() {
             return Err(query_error("a region", entities));
         }
