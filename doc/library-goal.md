@@ -31,7 +31,7 @@ Voller Lauf auf `a94e1202e`: 8210 korrekt (eine Regression, 00247639, beim IMPRI
 | Queries, die nichts nennen (`CAP_FACE`, `COPY`, `CAP_EDGE`, `SWEPT_FACE`, `MERGE`, …) | ~100 | Translator, je Fall | offen |
 | Sketch auf einer Region eines anderen Sketches: Imprint des Regionsrands fehlt (`a region: qUnion` 16, Rest von `a region closed by the face of the sketch`) | ~40 | Translator, Imprint; Regel in [library-imprint.md](library-imprint.md) („Was ein Sketch imprintet“) | Zweig Imprint der Face: Projektion der Region, Bridges und Konstruktionsgeometrie nennen keine Face (+39 auf den Gruppen); übrig `imprint of model geometry` 35 (Kanten anderer Faces des Modells) |
 | Sweep entlang Kanten von Bodies (`sweep path makeQuery CAP_EDGE` 11) | 11 | Kernel: Rahmen eines Pfads ohne Sketch-Normale | offen ([sweep.md](sweep.md)) |
-| Mittelkanten eines Lofts mit mehr als zwei Abschnitten (`MID_CAP_EDGE` von `opLoft`) | 11 | Kernel: Naming des Lofts | offen |
+| Kanten der Kappen eines Lofts (`MID_CAP_EDGE` von `opLoft`, `capPos` ist der Index des Abschnitts) | 11 | Translator, [loft-ends.md](loft-ends.md) | Zweig Loft: 5 von 11 korrekt, der Rest an anderen Blöcken |
 | True Dependency auf einen Schnittpunkt (`INTERSECT` mit `OD`) | ~12 | Reihenfolge der Schnitte, nicht herleitbar | – |
 
 ## Arbeitsweise

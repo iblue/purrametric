@@ -2198,7 +2198,11 @@ impl Builder<'_> {
                 loops.push(entities);
             }
         }
-        LoftNaming { ends, loops }
+        LoftNaming {
+            ends,
+            loops,
+            sections: sketches.len() + usize::from(points.first.is_some()) + usize::from(points.last.is_some()),
+        }
     }
 
     /// The start of the matching of a loft through the sections `sections` in the sketches `sketches` (indices in the
@@ -3072,6 +3076,9 @@ impl Builder<'_> {
         }
         if op == "opSweep" && kind == Some("MID_CAP_EDGE") {
             return self.mid_cap_edge(id, data, query);
+        }
+        if op == "opLoft" && kind == Some("MID_CAP_EDGE") {
+            return self.loft_cap_edge(id, data, query);
         }
         if is_sweep(op) && kind == Some("TWEAK_EDGE") {
             return self.tweak_edge(id, data, query);
@@ -4436,6 +4443,57 @@ impl Builder<'_> {
         })
     }
 
+    /// The criteria of a `MID_CAP_EDGE` of the loft `id`: the edge of the section at `capPos` (its index among the
+    /// sections of the program, points counted) on the side face its original set names, as a `SWEPT_FACE` names it
+    /// ([`Builder::lofted_face`]). At the first and the last section that edge lies between the side face and the cap
+    /// there, `Start` or `End`; the kernel's loft has no edge at a section between, where its side faces run on.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a loft that was not translated or without `capPos`; [`TranslationError::Unsupported`]
+    /// for a section between the first and the last, or an end that is a point; those of [`Builder::lofted_face`].
+    fn loft_cap_edge(
+        &self,
+        id: &str,
+        data: Option<&Expr>,
+        query: &Expr,
+    ) -> Result<Vec<EdgeCriterion>, TranslationError> {
+        let naming = self
+            .lofts
+            .get(id)
+            .ok_or_else(|| TranslationError::Query(format!("no loft {id}")))?;
+        let at = data
+            .and_then(|d| d.get("capPos"))
+            .and_then(Expr::number)
+            .ok_or_else(|| query_error("the section of a cap edge of a loft", query))?;
+        let last = naming.sections - 1;
+        let end = |k: usize| {
+            matches!(
+                compare_exact(at, k as f64, "a whole index of a section as written"),
+                Ordering::Equal
+            )
+        };
+        let (role, cap): (&'static [Token], &Option<Name>) = if end(0) {
+            (&[Token::Start], &naming.ends[0])
+        } else if end(last) {
+            (&[Token::End], &naming.ends[1])
+        } else {
+            return Err(unsupported("loft edge at a section between the first and the last"));
+        };
+        if cap.is_none() {
+            return Err(unsupported("loft edge at a point"));
+        }
+        let side = self.lofted_face(id, Some("SWEPT_FACE"), data, query)?;
+        let cap = FaceCriterion {
+            creators: self.creators(id)?,
+            roles: role,
+            entities: Vec::new(),
+            rule: FaceRule::Among,
+            scope: Vec::new(),
+            through: Vec::new(),
+        };
+        Ok(vec![EdgeCriterion::Between(vec![side], vec![cap])])
+    }
+
     /// The names of the bodies a body query names: the `SWEPT_BODY` of an extrude or a revolve from entities, every
     /// body of the state with a face that feature created from one of the entities (a face `Side` from it, or a cap
     /// whose regions it bounds); the `COPY` of a mirror or a pattern, every body with a face of the copy whose original
@@ -5222,6 +5280,8 @@ struct LoftNaming {
     /// The sketches of the caps at the start and the end: of the first and the last section of regions; none at an end
     /// where the loft begins or ends in a point, which has no cap.
     ends: [Option<Name>; 2],
+    /// The number of the sections of the program, its points among them.
+    sections: usize,
     /// The entities of every loop of every section.
     loops: Vec<Vec<Name>>,
 }
@@ -8792,12 +8852,47 @@ mod tests {
     }
 
     #[test]
+    fn a_cap_edge_of_a_loft_lies_between_the_side_face_named_and_the_cap_of_its_section() {
+        // The squares of half 3 on Top and of half 1 10 above it lofted into a frustum of 10 / 3 · (36 + 4 + 12); a
+        // round of r = 0.5 on the edge of the side face of E0 (with E3 and E1 around it) at the first section, or of
+        // E4 (with E7 and E5) at the last, takes a little of it, at each a different amount.
+        let frustum = 10.0 / 3.0 * (36.0 + 4.0 + 12.0);
+        let rounded = |entities: [&str; 3], at: f64| {
+            let named = entities
+                .map(|e| {
+                    format!(
+                        "sQuery(id + \"F{}.wireOp\", EDGE, \"{e}\")",
+                        if at > 0.0 { 2 } else { 0 }
+                    )
+                })
+                .join(", ");
+            let after = format!(
+                "fillet(context, id + \"F4\", {{\"entities\" : qUnion([makeQuery(id + \"F3.opLoft\", \
+                 \"MID_CAP_EDGE\", EDGE, {{\"disambiguationData\" : [OSD([{named}])], \"capPos\" : {at:?}}})]), \
+                 \"radius\" : 0.5 * mm, \"tangentPropagation\" : false, \"allowEdgeOverflow\" : false}});"
+            );
+            let program = loft_program(&loft_square(3.0, 0), &loft_square(1.0, 4), "", &after);
+            let translation = translate(&program).expect("translated");
+            assert!(
+                translation.result.is_ok(),
+                "{:?}",
+                translation.result.as_ref().err().map(|f| &f.error)
+            );
+            volumes(&translation)[0]
+        };
+        let (first, last) = (rounded(["E0", "E3", "E1"], 0.0), rounded(["E4", "E7", "E5"], 1.0));
+        assert!(first < frustum && last < frustum, "{first}, {last} against {frustum}");
+        assert!((first - last).abs() > 1e-6, "the two edges differ: {first}, {last}");
+    }
+
+    #[test]
     fn a_side_face_of_a_loft_is_named_by_its_entity_and_the_two_around_it_in_the_sections_named() {
         // Three rectangles, entities 10 to 13, 20 to 23 and 30 to 33 around their loops, and a ring 40.
         let e = |n: u32| Name::numbered(None, Token::Line, n);
         let rectangle = |first: u32| (first..first + 4).map(e).collect::<Vec<Name>>();
         let naming = LoftNaming {
             ends: [Some(e(1)), Some(e(3))],
+            sections: 3,
             loops: vec![
                 rectangle(10),
                 rectangle(20),

@@ -1,6 +1,6 @@
 # Loft: was an den Enden liegt
 
-Teil des Ziels [library-goal.md](library-goal.md). Erste Gründe im aufgezeichneten Lauf (`162733320`): `loft point section` 23, `loft startCondition` 16, `loft endCondition` 3, `loft addSections` 4, `MID_CAP_EDGE` von `opLoft` 11. Gebaut ist der Punkt als Abschnitt; die übrigen Gruppen sind unten beschrieben und offen.
+Teil des Ziels [library-goal.md](library-goal.md). Erste Gründe im aufgezeichneten Lauf (`162733320`): `loft point section` 23, `loft startCondition` 16, `loft endCondition` 3, `loft addSections` 4, `MID_CAP_EDGE` von `opLoft` 11. Gebaut sind der Punkt als Abschnitt und die Kanten der Kappen; die Bedingungen an den Enden und `addSections` sind unten beschrieben und offen.
 
 ## Ziel
 
@@ -44,10 +44,12 @@ Beobachtet an 00780250 (Kreis r = 8,75 auf Top, Rechteck 20 × 3 auf 20 mm Höhe
 
 Was der Bau kostet: `LoftBlend` mit eingespannten Enden (eine Zeile der ersten statt der zweiten Ableitung im Gleichungssystem) und je Bedingung eine Gewichtsfunktion H mit H(vⱼ) = 0, H′ = 1 am Ende; die Fläche bekommt den Term H(v) · T(u), den jede Einschließung (Box, Ableitungen, Normalenkegel, höhere Schranken) und die geführte Fläche mitführen muss. `TANGENT_TO_PROFILE` braucht zusätzlich die Faces neben einem Abschnitt, der eine Face des Modells ist (T(u) tangential an sie), `MATCH_CURVATURE` die zweite Ableitung.
 
-## Abschnitte im Inneren, Kanten der Kappen (offen)
+## Kanten der Kappen (`MID_CAP_EDGE`), Abschnitte im Inneren
 
-`addSections` mit `spine` und `sectionCount` (4) sind Zwischenabschnitte entlang einer Spine, kein Loft durch mehr als zwei Abschnitte. `MID_CAP_EDGE` von `opLoft` (11) ist keine Kante an einem inneren Abschnitt: Die meisten der Lofts, deren Kanten so genannt werden, haben zwei Abschnitte, und jede Query trägt `capPos` 0 oder 1. Sie nennt eine Kante einer Kappe (am ersten Abschnitt für 0, am letzten für 1), also eine Kante zwischen der Kappe und einer Seitenfläche, über die Entities der Seitenfläche wie bei `SWEPT_FACE` (die Entity der Kante und ihre Nachbarn im Loop). Der Kernel hat diese Kanten, als Kopien der Kanten des Abschnitts zwischen den Faces `Start(…)` bzw. `End(…)` und `Side(…)`; was fehlt, ist die Übersetzung der Query im Translator (ein Block des Namings, nicht des Lofts).
+`MID_CAP_EDGE` von `opLoft` (11) nennt die Kante eines Abschnitts auf einer Seitenfläche: `capPos` ist der Index des Abschnitts unter denen des Programms (0, 1, 2, 3 kommen vor), die Original-Set-Daten nennen die Seitenfläche wie bei `SWEPT_FACE` (die Entities je Abschnitt, oder die Entity und ihre Nachbarn im Loop). In allen elf Teilen ist es der erste oder der letzte Abschnitt, also die Kante zwischen der Seitenfläche und der Kappe dort: `Start` für den ersten, `End` für den letzten. So übersetzt der Translator die Query (`Builder::loft_cap_edge` in `kernel/crates/testing/src/translator.rs`); ein Abschnitt dazwischen ist nicht unterstützt, denn die Seitenflächen des Kernels laufen dort ohne Kante weiter, ein Ende in einem Punkt hat keine Kappe.
+
+`addSections` mit `spine` und `sectionCount` (4) sind Zwischenabschnitte entlang einer Spine, kein Loft durch mehr als zwei Abschnitte; offen.
 
 ## Messung
 
-Lauf auf dem Branch (`162733320` und diese Änderung) über die 23 Teile mit `loft point section`: 20 korrekt. Übrig: 00183899 (`a true dependency on makeQuery INTERSECT`), 00421556 (`vertex query makeQuery INTERSECT`), 00500604 (Referenz nicht lesbar, `Nurbs … Singular`). Die einzige Kappe eines Lofts mit Punkt nennt CADFS immer `isStart: true`, auch wenn der Punkt der erste Abschnitt ist (00306695); der Translator liest die Kappe am Sketch ihres Abschnitts. Keine Regression: 76 von 76 korrekten Teilen mit Loft, 300 von 300 einer Stichprobe korrekter Teile, 160 von 160 einer Stichprobe des Originallaufs (60 mit Loft).
+Lauf auf dem Branch (`162733320` und diese Änderung) über die 23 Teile mit `loft point section`: 20 korrekt. Übrig: 00183899 (`a true dependency on makeQuery INTERSECT`), 00421556 (`vertex query makeQuery INTERSECT`), 00500604 (Referenz nicht lesbar, `Nurbs … Singular`). Die einzige Kappe eines Lofts mit Punkt nennt CADFS immer `isStart: true`, auch wenn der Punkt der erste Abschnitt ist (00306695); der Translator liest die Kappe am Sketch ihres Abschnitts. `MID_CAP_EDGE` von `opLoft`: 5 von 11 korrekt; übrig 00014088 (`Fillet 5` `TooBig`), 00170898 (`Fillet 2` `Overflow`), 00032003 und 00826610 (`MERGE`), 00327696 (`loft startCondition`), 00728372 (`SWEPT_EDGE`). Keine Regression: 76 von 76 korrekten Teilen mit Loft, 300 von 300 einer Stichprobe korrekter Teile, 160 von 160 einer Stichprobe des Originallaufs (60 mit Loft).
