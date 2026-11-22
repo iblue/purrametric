@@ -8,7 +8,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{compare_exact, sqrt};
+use pm_numerics::{acos, asin, atan, atan2, compare_exact, cos, sin, sqrt, tan};
 
 /// One degree in radians, the unit `degree` of the programs: a half turn of π is 180 degrees.
 pub const DEGREE: f64 = std::f64::consts::PI / 180.0;
@@ -87,7 +87,8 @@ impl Expr {
     }
 
     /// The value of the arithmetic of numbers, `round(…)` to the nearest whole number, `sqrt(…)` of a number not below
-    /// 0, and of the names `unit` gives a value, e.g. the units of a quantity.
+    /// 0, `sin`, `cos` and `tan` of an angle ([`Expr::angle`]), `atan`, `atan2`, and `asin` and `acos` of a number from
+    /// −1 to 1 as an angle in radians, and of the names `unit` gives a value, e.g. the units of a quantity.
     fn value(&self, unit: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
         match self {
             Expr::Number(n) => Some(*n),
@@ -97,18 +98,31 @@ impl Expr {
             Expr::Sub(a, b) => Some(a.value(unit)? - b.value(unit)?),
             Expr::Mul(a, b) => Some(a.value(unit)? * b.value(unit)?),
             Expr::Div(a, b) => Some(a.value(unit)? / b.value(unit)?),
-            Expr::Call(f, args) if f == "round" => match args.as_slice() {
-                [a] => Some(a.value(unit)?.round()),
-                _ => None,
-            },
-            Expr::Call(f, args) if f == "sqrt" => match args.as_slice() {
-                [a] => {
+            Expr::Call(f, args) => {
+                let ratio = |a: &Expr| {
                     let a = a.value(unit)?;
-                    let real = compare_exact(a, 0.0, "a number as the program writes it, a datum") != Ordering::Less;
-                    real.then(|| sqrt(a))
+                    let within =
+                        compare_exact(a.abs(), 1.0, "a number as the program writes it, a datum") != Ordering::Greater;
+                    within.then_some(a)
+                };
+                match (f.as_str(), args.as_slice()) {
+                    ("round", [a]) => Some(a.value(unit)?.round()),
+                    ("sqrt", [a]) => {
+                        let a = a.value(unit)?;
+                        let real =
+                            compare_exact(a, 0.0, "a number as the program writes it, a datum") != Ordering::Less;
+                        real.then(|| sqrt(a))
+                    }
+                    ("sin", [a]) => Some(sin(a.angle()?)),
+                    ("cos", [a]) => Some(cos(a.angle()?)),
+                    ("tan", [a]) => Some(tan(a.angle()?)),
+                    ("atan", [a]) => Some(atan(a.value(unit)?)),
+                    ("atan2", [y, x]) => Some(atan2(y.value(unit)?, x.value(unit)?)),
+                    ("asin", [a]) => Some(asin(ratio(a)?)),
+                    ("acos", [a]) => Some(acos(ratio(a)?)),
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
             _ => None,
         }
     }
@@ -710,5 +724,32 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
         let length = Expr::Mul(Box::new(root(9.0)), Box::new(Expr::Name("mm".into())));
         assert_eq!(length.number(), Some(3.0));
         assert_eq!(root(-1.0).number(), None);
+    }
+
+    #[test]
+    fn the_trigonometry_of_a_program_takes_angles_and_gives_radians() {
+        let call = |f: &str, args: Vec<Expr>| Expr::Call(f.to_string(), args);
+        let degrees = |n: f64| Expr::Mul(Box::new(Expr::Number(n)), Box::new(Expr::Name("degree".into())));
+        let close = |a: Option<f64>, b: f64| assert!(a.is_some_and(|a| (a - b).abs() < 1e-12), "{a:?} instead of {b}");
+        close(call("sin", vec![degrees(30.0)]).number(), 0.5);
+        close(call("cos", vec![degrees(60.0)]).number(), 0.5);
+        close(call("tan", vec![degrees(45.0)]).number(), 1.0);
+        close(
+            call("atan", vec![Expr::Number(1.0)]).angle(),
+            std::f64::consts::FRAC_PI_4,
+        );
+        close(
+            call("atan2", vec![Expr::Number(1.0), Expr::Number(0.0)]).angle(),
+            std::f64::consts::FRAC_PI_2,
+        );
+        close(
+            call("asin", vec![Expr::Number(0.5)]).angle(),
+            std::f64::consts::FRAC_PI_6,
+        );
+        assert_eq!(
+            call("acos", vec![Expr::Number(2.0)]).number(),
+            None,
+            "no angle has a cosine of 2"
+        );
     }
 }
