@@ -43,5 +43,6 @@ Daneben die Fehlschläge unter den unterstützten Teilen (FeatureFailed 194, Bui
 - Faces des Modells als Profil: 6882. Surfaces (Sheets gebaut, Vergleich der Sheets mit der Referenz offen): 6884. TDD bei einem Objekt: 6896.
 - IMPRINT-Face-Query als Filter über alle passenden Regionen, Transform-Feature (Zweig): 7018.
 - Shell (Hollow), Splines, Sheets im Vergleich, TDD-Stücke, Start-Offset und Draft beim Extrude (Branches), Schnittpunkt von Kurven bei der größten Annäherung: 7693. Originalmodelle 6542; ihr Lauf braucht `--jobs 4`, mehr Worker überschreiten zusammen 6 GB.
+- Faces des Modells als Abschnitte eines Lofts, B-Splines aus STEP ohne Klemmung oder Periode über ihrem Bereich geklemmt, Sweep mit Gehrung an Ecken und Pfaden aus mehreren Sketches (Zweig), Hollow mit regularisiertem Offset (Zweig): 7756. Originalmodelle 6587.
 
 Nicht erreichbar in den aufbereiteten Programmen: `skText` (324 Teile) und `skEllipticalArc` (34), deren Programme keine Geometrie tragen (nur Text und Schrift, bzw. `{}`).
