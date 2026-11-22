@@ -44,17 +44,25 @@ all = { level = "warn", priority = -1 }
 disallowed_methods = "deny"
 disallowed_types = "deny"
 
+# Debug info as line tables only: panics and backtraces keep file and line, without the full debug info that would be
+# most of what a build writes.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
+# As dev, and without the incremental cache: optimized test builds gain little from it and would write it per crate.
 [profile.test]
 opt-level = 3
+debug = "line-tables-only"
+incremental = false
 
-# The native kernel under a debugger (`npm run dev:native -- --debug`): without optimization, so that every variable is
-# in memory when the debugger stops and every line is a step. Slower than dev; only for stepping through the code.
+# The native kernel under a debugger (`npm run dev:native -- --debug`): without optimization and with full debug info,
+# so that every variable is in memory when the debugger stops and every line is a step. Slower than dev; only for
+# stepping through the code.
 [profile.debugging]
 inherits = "dev"
 opt-level = 0
+debug = true
 
 [profile.release]
 debug = 1
