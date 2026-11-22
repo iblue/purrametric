@@ -611,14 +611,10 @@ fn a_sweep_clear_of_itself_says_nothing() {
 }
 
 #[test]
-fn failures_of_the_sweep() {
-    let (mut part, _) = swept(&path(Vec3::new(0.0, 5.0, 0.0), false), &[5]);
-    let (_, error) = failure(&mut part, 0);
-    assert!(matches!(
-        error,
-        FeatureError::Parameter(ParameterError::PathOffProfile { distance }) if distance == 5.0
-    ));
-    // A corner: the line on, then a line to the right.
+fn a_sweep_around_a_corner_meets_itself_on_the_mitre() {
+    // The line on, then a line to the right: the square of area 4 along both, mitred at the corner, the area times
+    // the length 15 of the path. The sides of the two edges of the square in planes parallel to the path are one face
+    // each across the mitre, the sides of the other two meet on it.
     let mut edits = path(Vec3::ZERO, false);
     edits.push(SketchEdit::AddPoint {
         position: Vec3::new(5.0, 10.0, 0.0),
@@ -631,15 +627,84 @@ fn failures_of_the_sweep() {
         construction: false,
     });
     let (mut part, _) = swept(&edits, &[5, 7]);
-    let (_, error) = failure(&mut part, 0);
-    match error {
-        FeatureError::Operation(f) => {
-            assert_eq!(f.error, OperationError::Sweep(SweepError::PathCorner(1)));
-            assert_eq!(f.objects.len(), 2, "the entities before and after the corner");
-        }
-        other => panic!("{other:?}"),
-    }
-    // An arc that leaves the profile at an angle: its center (−3, 4) lies off the plane y = 0 of the profile.
+    part.regenerate(0).expect("the sweep around the corner regenerates");
+    let state = part.current();
+    let body = state.world().body(state.bodies()[0]);
+    let volume = body.mass_properties(1e-9).expect("converges").volume;
+    assert!((volume - 60.0).abs() < 1e-8, "{volume}");
+    assert_eq!(
+        body.faces().count(),
+        8,
+        "two sides along each line, two across both and two caps"
+    );
+}
+
+#[test]
+fn a_path_off_the_profile_carries_it_at_its_distance_from_the_end_nearest_to_it() {
+    // The line from (0, 5) to (0, 15) on Top never reaches the plane y = 0 of the square: the square goes along it from
+    // its nearer end, by the length 10 of the line, and keeps its place 5 behind that end.
+    let (mut part, _) = swept(&path(Vec3::new(0.0, 5.0, 0.0), false), &[5]);
+    part.regenerate(0).expect("the sweep off the profile regenerates");
+    let state = part.current();
+    let body = state.world().body(state.bodies()[0]);
+    let volume = body.mass_properties(1e-9).expect("converges").volume;
+    assert!((volume - 40.0).abs() < 1e-8, "{volume}");
+    let reach = body.bounding_box(&pm_numerics::Transform::IDENTITY);
+    assert!(
+        reach.min.y.abs() < 1e-9 && (reach.max.y - 10.0).abs() < 1e-9,
+        "{reach:?}"
+    );
+}
+
+#[test]
+fn a_sweep_follows_a_path_of_two_sketches_in_different_planes() {
+    // The line along y on Top, then a line up along z on Right from its end: a corner in the plane x = 0, mitred; the
+    // square of area 4 along both lines of length 10, its centroid on the path.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    sketch_on(&mut part, BasePlane::Front, &rectangle(-1.0, -1.0, 2.0, 2.0));
+    let profile = region(&part, 0);
+    let along = sketch_on(&mut part, BasePlane::Top, &path(Vec3::ZERO, false));
+    let right = BasePlane::Right.frame(false);
+    let mut up: Vec<SketchEdit> = [Vec3::new(0.0, 10.0, 0.0), Vec3::new(0.0, 10.0, 10.0)]
+        .into_iter()
+        .map(|p| SketchEdit::AddPoint {
+            position: right.local(p),
+        })
+        .collect();
+    up.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(0),
+            end: created(1),
+        }),
+        construction: false,
+    });
+    let rising = sketch_on(&mut part, BasePlane::Right, &up);
+    let feature = SweepFeature::new(
+        part.new_feature_name(Token::Sweep),
+        vec![profile],
+        vec![reference(&part, &along[5][0]), reference(&part, &rising[2][0])],
+        0.0,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    );
+    let at = part.insert(Feature::Sweep(feature));
+    part.regenerate(at).expect("the sweep along two sketches regenerates");
+    let state = part.current();
+    let body = state.world().body(state.bodies()[0]);
+    let volume = body.mass_properties(1e-9).expect("converges").volume;
+    assert!((volume - 80.0).abs() < 1e-8, "{volume}");
+    let reach = body.bounding_box(&pm_numerics::Transform::IDENTITY);
+    // The end lies across the second line at z = 10; the mitre reaches out to y = 11.
+    assert!(
+        (reach.max.z - 10.0).abs() < 1e-9 && (reach.max.y - 11.0).abs() < 1e-9,
+        "{reach:?}"
+    );
+}
+
+#[test]
+fn a_sweep_carries_an_oblique_profile_along_an_arc() {
+    // An arc that leaves the profile at an angle: its center (−3, 4) lies off the plane y = 0 of the profile, its
+    // tangent at the start (0.8, 0.6) leans by acos 0.6 against the normal. The centroid of the square lies on the
+    // path, so the volume is the area 4 times the length 5 · 2 atan(4/3) of the arc times 0.6.
     let mut edits: Vec<SketchEdit> = [
         Vec3::ZERO,
         Vec3::new(-3.0, 4.0, 0.0),
@@ -658,19 +723,16 @@ fn failures_of_the_sweep() {
         }),
         construction: false,
     });
-    let (mut part, names) = swept(&edits, &[4]);
-    let (_, error) = failure(&mut part, 0);
-    match error {
-        FeatureError::Operation(f) => {
-            assert_eq!(f.error, OperationError::Sweep(SweepError::AxisNotInPlane(0)));
-            assert_eq!(
-                f.objects,
-                vec![names[4][0].clone()],
-                "the arc whose axis is off the plane"
-            );
-        }
-        other => panic!("{other:?}"),
-    }
+    let (mut part, _) = swept(&edits, &[4]);
+    part.regenerate(0).expect("the oblique sweep regenerates");
+    let state = part.current();
+    let body = state.world().body(state.bodies()[0]);
+    let volume = body.mass_properties(1e-9).expect("converges").volume;
+    let expected = 4.0 * 5.0 * 2.0 * pm_numerics::atan2(4.0, 3.0) * 0.6;
+    assert!(
+        (volume - expected).abs() < 1e-6 * expected,
+        "{volume} against {expected}"
+    );
 }
 
 #[test]

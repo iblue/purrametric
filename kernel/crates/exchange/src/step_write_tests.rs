@@ -620,8 +620,8 @@ fn a_twisted_sweep_is_fitted_within_the_accuracy() {
         Vec3::new(0.5, 0.5, 0.0),
         Vec3::new(-0.5, 0.5, 0.0),
     ]);
-    let path = SweepPath {
-        chain: CurveChain::new(
+    let path = SweepPath::planar(
+        CurveChain::new(
             vec![ChainPiece::new(
                 Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)),
                 0.0,
@@ -630,9 +630,9 @@ fn a_twisted_sweep_is_fitted_within_the_accuracy() {
             )],
             false,
         ),
-        normal: Vec3::Y,
-        twist: FRAC_PI_2 / 3.0,
-    };
+        Vec3::Y,
+        FRAC_PI_2 / 3.0,
+    );
     let mut world = World::new();
     let profile = sheet(&mut world, &[square]);
     let solid = world
@@ -666,8 +666,8 @@ fn a_ring_twisted_onto_its_neighbour_is_refused_for_its_seam_and_one_without_a_t
     ]);
     let around = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("not parallel");
     for (twist, sides) in [(FRAC_PI_2 / (TAU * radius), 1), (0.0, 4)] {
-        let path = SweepPath {
-            chain: CurveChain::new(
+        let path = SweepPath::planar(
+            CurveChain::new(
                 vec![ChainPiece::new(
                     Curve::Circle(Circle::new(around, radius)),
                     0.0,
@@ -676,9 +676,9 @@ fn a_ring_twisted_onto_its_neighbour_is_refused_for_its_seam_and_one_without_a_t
                 )],
                 true,
             ),
-            normal: Vec3::Y,
+            Vec3::Y,
             twist,
-        };
+        );
         let mut world = World::new();
         let profile = sheet(&mut world, std::slice::from_ref(&square));
         let solid = world

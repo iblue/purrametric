@@ -23,6 +23,7 @@ use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::{NurbsCurve, NurbsCurve2};
 use crate::pcurve::PCurve;
+use crate::plane::Plane;
 use crate::singularity::C2_JOINT_ORDER;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -441,6 +442,91 @@ impl Curve {
         match self {
             Curve::Nurbs(c) => c.knots().range().0,
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Surface(_) => 0.0,
+        }
+    }
+
+    /// The curve moved along `direction` onto `plane`: every point p goes to p + s · direction with the s that puts it
+    /// on the plane, s = (q − p) · m / (direction · m) for a point q and the normal m of the plane. The map is affine
+    /// (an oblique projection), so the image is exact and of the same kind: a line a line, a circle or an ellipse an
+    /// ellipse, a NURBS curve the NURBS curve of the moved control points with the same knots and weights. Its
+    /// parameter is that of this curve up to an affine map t′ = scale · t + shift with scale > 0: the point of this
+    /// curve at t goes to the point of the image at t′.
+    ///
+    /// # Parameters
+    /// - `direction`: the unit direction along which every point moves.
+    /// - `plane`: the plane the points move onto.
+    ///
+    /// # Returns
+    /// The image and (scale, shift): scale the length of the image of the unit direction of a line and 1 for every
+    /// other curve, shift the angle of the major axis of the image of a conic (whose parameter counts from it), 0 for
+    /// every other curve. None for a curve on a surface, whose image has no exact form.
+    ///
+    /// # Preconditions
+    /// `direction` is a unit vector that leaves the plane (direction · m ≠ 0) and the plane of a conic, and is not
+    /// parallel to a line.
+    ///
+    /// # Cost
+    /// O(1) for a line and a conic, O(control points) and one allocation for a NURBS curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, CurveEval, Frame, Plane};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A circle of radius 1 in the plane z = 0, moved along z onto the plane through the origin tilted by 45°
+    /// // about y: an ellipse with the semi-axes √2 and 1.
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 1.0));
+    /// let tilted = Plane::new(Frame::new(Vec3::ZERO, Vec3::new(1.0, 0.0, 1.0), Vec3::Y).expect("a frame"));
+    /// let (image, scale, shift) = circle.projected_along(Vec3::Z, &tilted).expect("a conic has an image");
+    /// let Curve::Ellipse(ellipse) = &image else { panic!("an ellipse") };
+    /// assert!((ellipse.major() - 2f64.sqrt()).abs() < 1e-12 && (ellipse.minor() - 1.0).abs() < 1e-12);
+    /// let t = 0.7;
+    /// let p = circle.eval(t);
+    /// assert!(image.eval(scale * t + shift).dist(Vec3::new(p.x, p.y, -p.x)) < 1e-12);
+    /// ```
+    pub fn projected_along(&self, direction: Vec3, plane: &Plane) -> Option<(Curve, f64, f64)> {
+        let m = plane.frame().z();
+        let across = direction.dot(m);
+        assert!(
+            compare_exact(
+                across,
+                0.0,
+                "the precondition that the direction leaves the plane, as given"
+            ) != Ordering::Equal,
+            "a curve is moved onto a plane along a direction that leaves it, got {direction:?} for the normal {m:?}"
+        );
+        let point = |p: Vec3| p + direction * plane.distance_along(p, direction);
+        let vector = |v: Vec3| v - direction * (v.dot(m) / across);
+        match self {
+            Curve::Line(line) => {
+                let along = vector(line.direction());
+                let scale = along.length();
+                let unit = along
+                    .normalized()
+                    .expect("the direction is not parallel to the line, by the precondition");
+                Some((Curve::Line(Line::new(point(line.origin()), unit)), scale, 0.0))
+            }
+            Curve::Circle(circle) => {
+                let (frame, r) = (circle.frame(), circle.radius());
+                let (image, shift) = Ellipse::from_conjugate_diameters(
+                    point(frame.origin()),
+                    vector(frame.x() * r),
+                    vector(frame.y() * r),
+                );
+                Some((Curve::Ellipse(image), 1.0, shift))
+            }
+            Curve::Ellipse(ellipse) => {
+                let frame = ellipse.frame();
+                let (a, b) = (ellipse.major(), ellipse.minor());
+                let (image, shift) = Ellipse::from_conjugate_diameters(
+                    point(frame.origin()),
+                    vector(frame.x() * a),
+                    vector(frame.y() * b),
+                );
+                Some((Curve::Ellipse(image), 1.0, shift))
+            }
+            Curve::Nurbs(nurbs) => Some((Curve::Nurbs(Arc::new(nurbs.moved(point, vector))), 1.0, 0.0)),
+            Curve::Surface(_) => None,
         }
     }
 
@@ -888,6 +974,70 @@ mod tests {
     use pm_numerics::Quadrature;
 
     use super::*;
+
+    /// Asserts that `image`, with the map (scale, shift) of [`Curve::projected_along`], is `curve` moved along
+    /// `direction` onto `plane` at every parameter of [t0, t1] it is sampled at.
+    fn assert_projection(curve: &Curve, (t0, t1): (f64, f64), direction: Vec3, plane: &Plane) {
+        let (image, scale, shift) = curve.projected_along(direction, plane).expect("an exact image");
+        for k in 0..=12 {
+            let t = t0 + (t1 - t0) * f64::from(k) / 12.0;
+            let p = curve.eval(t);
+            let expected = p + direction * plane.distance_along(p, direction);
+            let q = image.eval(scale * t + shift);
+            assert!(
+                q.dist(expected) < 1e-12,
+                "{} at {t}: {q:?} against {expected:?}",
+                curve.variant_name()
+            );
+            assert!(
+                (q - plane.frame().origin()).dot(plane.frame().z()).abs() < 1e-12,
+                "on the plane"
+            );
+        }
+    }
+
+    #[test]
+    fn a_curve_moved_along_a_direction_onto_a_plane_is_its_affine_image_of_the_same_kind() {
+        // The plane through (0, 0, 3) tilted about y, reached along z and along an oblique direction.
+        let plane = Plane::new(Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::new(1.0, 0.0, 2.0), Vec3::Y).expect("frame"));
+        let oblique = Vec3::new(0.0, 0.6, 0.8);
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 0.0), Vec3::Z, Vec3::new(1.0, 1.0, 0.0)).expect("frame");
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.6, 0.8, 0.0)));
+        let circle = Curve::Circle(Circle::new(frame, 1.5));
+        let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0, 0.5));
+        let knots = crate::KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid");
+        let points = vec![Vec3::ZERO, Vec3::new(1.0, 2.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
+        let nurbs = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ));
+        for direction in [Vec3::Z, oblique] {
+            assert_projection(&line, (-2.0, 3.0), direction, &plane);
+            assert_projection(&circle, (0.0, TAU), direction, &plane);
+            assert_projection(&ellipse, (1.0, 4.0), direction, &plane);
+            assert_projection(&nurbs, (0.0, 1.0), direction, &plane);
+        }
+        // A line keeps the arc length as its parameter: the scale is the length of the image of its direction.
+        let (_, scale, shift) = line.projected_along(Vec3::Z, &plane).expect("a line");
+        assert!(
+            (scale - pm_numerics::sqrt(0.36 + 0.64 + 0.36 / 4.0)).abs() < 1e-12 && shift == 0.0,
+            "{scale}"
+        );
+        // A circle seen along its axis stays round: an ellipse of equal semi-axes.
+        let flat = Plane::new(Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, Vec3::X).expect("frame"));
+        let (round, ..) = circle.projected_along(Vec3::Z, &flat).expect("a conic");
+        let Curve::Ellipse(round) = round else {
+            panic!("the image of a circle is an ellipse");
+        };
+        assert!((round.major() - 1.5).abs() < 1e-12 && (round.minor() - 1.5).abs() < 1e-12);
+        let on = Curve::Surface(Arc::new(SurfaceCurve::new(
+            Surface::Plane(flat),
+            PCurve::Line2(crate::Line2::new(pm_numerics::Vec2::ZERO, pm_numerics::Vec2::X)),
+        )));
+        assert!(
+            on.projected_along(oblique, &plane).is_none(),
+            "a curve on a surface has no exact image"
+        );
+    }
 
     /// Two traces of one branch, the line along x on the planes z = 0 and y = 0 as data over [0, 1] and [1, 3] that
     /// meet at 1, the second one's curve on the first plane moved by `shift` in its parameter plane.

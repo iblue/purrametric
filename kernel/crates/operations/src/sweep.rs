@@ -9,6 +9,11 @@
 //! | edge | edge (a copy of it) | face (side face) |
 //! | face | face (a cap at the start and the end of an open path) | the volume, no object of its own |
 //!
+//! **Corners.** Where two straight segments meet at an angle, the frame turns by it about the axis across both
+//! tangents, and each segment runs on, or stops short, to the plane that halves the angle (a mitre): the copies of the
+//! edges of the profile at that joint lie on it, the profile moved along the tangent onto the plane, the same curves
+//! from both sides, and the side edges run from mitre to mitre.
+//!
 //! **The dimension of the profile.** A profile with a face (the sheet of a region) gives a solid. A profile of curves
 //! ([`CurveProfile`]) has the first two rows only and gives sheets: the same product without caps. What only the caps
 //! hold in a solid is no part of a sheet: an edge on the axis of every segment, which sweeps no side face, and a vertex
@@ -37,13 +42,13 @@ use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, Line, PCurve, ParameterAxis, SurfaceEval, SweepMotion,
-    SweepSurface, Twist,
+    ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, JointKind, Line, PCurve, ParameterAxis, Plane,
+    SurfaceEval, SweepMotion, SweepSurface, Twist,
 };
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Range, Transform, Vec3,
-    classify, compare_exact, compare_with_tolerance, larger_exact, smaller_exact,
+    classify, compare_exact, compare_with_tolerance, cross_of_ranges, larger_exact, smaller_exact,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneSpec, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
@@ -90,32 +95,33 @@ pub enum SweepCell {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SweepError {
     /// A segment of the path moves the profile less than the minimum size: the height of a translation over the
-    /// plane of the profile, or the arc the point of the profile farthest from the axis describes in a turn. The
-    /// measured height or arc length, with the sign of the side for a translation.
+    /// plane of the profile (along a segment between corners from mitre to mitre, the shortest travel of a point of the
+    /// profile, below zero where the mitres cross within it), or the arc the point of the profile farthest from the
+    /// axis describes in a turn. The measured height or arc length, with the sign of the side for a translation.
     TooShort(f64),
-    /// The axis of the turn of this segment does not lie in the plane of the profile there: the profile would sweep
-    /// a surface of revolution of no analytic type, or not move out of its plane.
-    AxisNotInPlane(u32),
-    /// The profile lies on both sides of the axis of the turn of this segment: the result would intersect itself.
+    /// The profile lies on both sides of the axis of the turn of this segment, or, for an axis off the plane of the
+    /// profile, on both sides of the line in its plane where the turn moves its points along the plane: the result
+    /// would intersect itself.
     CrossesAxis(u32),
-    /// The surface this edge of the profile sweeps in the turn of this segment has no type of the geometry yet (e.g.
-    /// the revolution of an ellipse).
+    /// The surface this edge of the profile sweeps in the turn of this segment has no analytic type (e.g. the
+    /// revolution of an ellipse) and it touches the axis, where the sweep surface along a circle about the axis would
+    /// not be regular, or its copy on the mitre at the start of this segment has no exact form (a curve on a surface, a
+    /// rational or periodic NURBS curve).
     Unsupported(EdgeId, u32),
     /// The curve of this segment of the path is no motion of the profile: it does not lie in the plane of the path, has
     /// no tangent in closed form (a curve of an intersection or on a surface), or is a NURBS curve that is rational or
     /// whose tangent turns by more than half a turn, which could sweep through itself within one side face.
     UnsupportedPath(u32),
-    /// This segment carries a point of the profile backwards across the profile as it moved on: a part of the profile
-    /// lies at or beyond the centre of curvature of the path, or an oblique profile on a straight path twisted so fast
-    /// that a screw line through it crosses its plane again. The result would fold over itself.
+    /// This segment carries a point of the profile backwards across the profile as it moved on, or along its plane: a
+    /// part of the profile lies at or beyond the centre of curvature of the path, an oblique profile meets its own side
+    /// lines, or a twist turns it faster than it moves. The result would fold over itself.
     Folds(u32),
-    /// The profile does not lie in the plane perpendicular to the path at the start of this segment, which bends: an
-    /// oblique profile is swept only along a straight segment.
-    NotNormalToPath(u32),
     /// The twist of a closed path is no whole number of turns: the profile does not meet itself at the start, so the
     /// path has no product with it. The caller can sweep the path cut open ([`SweepPath::opened`]) instead.
     TwistDoesNotClose,
-    /// The path has a corner at this joint: the segments before and after it do not join tangentially.
+    /// The path cannot be mitred at this joint: it runs back the way it came, or one of the segments before and after
+    /// its corner is no translation (it bends or is twisted), whose sweep does not run on beyond its end on the
+    /// surfaces it already has.
     PathCorner(u32),
     /// This segment sweeps the profile to the other side than the segments before it: the result would fold back on
     /// itself.
@@ -135,17 +141,19 @@ pub enum SweepError {
 
 /// The path of a sweep: a chain of segments in the direction of travel ([`CurveChain`]), each beginning where the one
 /// before ends; a line moves the profile along it, a circle turns it about its axis, any other plane curve carries it
-/// along. A closed chain returns to its start: no caps.
+/// along. A closed chain returns to its start: no caps. The segments may lie in different planes: each carries what
+/// lies at its start with the frame of its own plane.
 ///
 /// Invariant: consecutive segments meet within the linear resolution, and for a closed path the last ends where the
-/// first begins; a closed path of one segment is a whole circle or ellipse; `normal` is a unit vector, and every
-/// segment lies in a plane perpendicular to it; `twist` is finite. Established by the caller.
+/// first begins; a closed path of one segment is a whole circle or ellipse; `normals` has a unit vector per segment,
+/// and the segment lies in a plane perpendicular to it; `twist` is finite. Established by the caller.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweepPath {
     /// The segments in the direction of travel.
     pub chain: CurveChain,
-    /// The unit normal of the plane of the path, the binormal of the frame that carries the profile.
-    pub normal: Vec3,
+    /// Per segment the unit normal of its plane, the binormal of the frame that carries the profile along it; for a
+    /// line any normal of it, which gives the same motion.
+    pub normals: Vec<Vec3>,
     /// The twist in radians per length of the path: the profile turns about the tangent by this much per unit of arc
     /// length, counterclockwise looking against the direction of travel for a positive twist.
     pub twist: f64,
@@ -163,6 +171,19 @@ pub struct SweepPiece {
 }
 
 impl SweepPath {
+    /// The path of `chain` in the plane with the unit normal `normal`, twisted by the rate `twist`: every segment with
+    /// that normal.
+    ///
+    /// # Preconditions
+    /// Those of the invariant of [`SweepPath`].
+    ///
+    /// # Cost
+    /// O(segments).
+    pub fn planar(chain: CurveChain, normal: Vec3, twist: f64) -> SweepPath {
+        let normals = vec![normal; chain.pieces().len()];
+        SweepPath { chain, normals, twist }
+    }
+
     /// The closed path cut open, for a twist that does not close it: the same way with the same rate, from the
     /// parameter `t` of the segment `segment` once around to the same point, or from the start of the path for None.
     /// Returns the open path and, per segment, the segment of this path it comes from: a segment cut at `t` gives its
@@ -180,7 +201,7 @@ impl SweepPath {
         let (chain, origin) = self.chain.opened(at);
         let path = SweepPath {
             chain,
-            normal: self.normal,
+            normals: origin.iter().map(|&k| self.normals[k]).collect(),
             twist: self.twist,
         };
         (path, origin)
@@ -207,17 +228,17 @@ impl SweepPath {
         before.push(first);
         let mut after = vec![second];
         after.extend_from_slice(&segments[k + 1..]);
-        let open = |pieces: Vec<ChainPiece>| self.open(pieces);
+        let (first_segments, second_segments): (Vec<usize>, Vec<usize>) = ((0..=k).collect(), (k..n).collect());
         Ok([
             SweepPiece {
                 place: Transform::IDENTITY,
-                path: open(before),
-                segments: (0..=k).collect(),
+                path: self.open(before, &first_segments),
+                segments: first_segments,
             },
             SweepPiece {
                 place: self.place_at(k, segments[k].middle())?,
-                path: open(after),
-                segments: (k..n).collect(),
+                path: self.open(after, &second_segments),
+                segments: second_segments,
             },
         ])
     }
@@ -237,14 +258,14 @@ impl SweepPath {
         let n = segments.len();
         let piece = |from: usize, to: usize, place: Transform| SweepPiece {
             place,
-            path: self.open(vec![segments[from].halves().1, segments[to].halves().0]),
+            path: self.open(vec![segments[from].halves().1, segments[to].halves().0], &[from, to]),
             segments: vec![from, to],
         };
         let mut pieces = Vec::with_capacity(n + 1);
         if !self.chain.is_closed() {
             pieces.push(SweepPiece {
                 place: Transform::IDENTITY,
-                path: self.open(vec![segments[0].halves().0]),
+                path: self.open(vec![segments[0].halves().0], &[0]),
                 segments: vec![0],
             });
         }
@@ -256,7 +277,7 @@ impl SweepPath {
         } else {
             pieces.push(SweepPiece {
                 place: self.place_at(n - 1, segments[n - 1].middle())?,
-                path: self.open(vec![segments[n - 1].halves().1]),
+                path: self.open(vec![segments[n - 1].halves().1], &[n - 1]),
                 segments: vec![n - 1],
             });
         }
@@ -264,25 +285,31 @@ impl SweepPath {
     }
 
     /// The rigid motion that carries what lies at the start of the path to the point at the parameter `t` of the
-    /// segment `segment`, along the path: whoever has a profile there and wants it swept along the whole path moves
-    /// it back to the start by the inverse. With the twist of the path as given: the sweep itself drops a twist below
-    /// the tolerance of its profile, which moves the place by less than that.
+    /// segment `segment`, along the path, turned at every corner on the way ([`SweepPath::mitres`]): whoever has a
+    /// profile there and wants it swept along the whole path moves it back to the start by the inverse. With the
+    /// twist of the path as given: the sweep itself drops a twist below the tolerance of its profile, which moves the
+    /// place by less than that.
     ///
     /// # Preconditions
     /// `segment` is below the number of segments, `t` lies in its range.
     ///
     /// # Errors
     /// [`SweepError::UnsupportedPath`] for a segment up to `segment` that is no motion of the profile (see
-    /// [`SweepError::UnsupportedPath`]).
+    /// [`SweepError::UnsupportedPath`]); [`SweepError::PathCorner`] for a joint up to `segment` where the path runs
+    /// back.
     ///
     /// # Cost
-    /// O(segments), no allocation for a path of lines and arcs without twist.
+    /// O(segments), one allocation for the corners.
     pub fn place_at(&self, segment: usize, t: f64) -> Result<Transform, SweepError> {
-        let motion = |k: usize, s: &ChainPiece| Motion::of(k, s, self.normal, Twist::Rate(self.twist));
+        let motion = |k: usize, s: &ChainPiece| Motion::of(k, s, self.normals[k], Twist::Rate(self.twist));
         let segments = self.chain.pieces();
+        let mitres = self.mitres()?;
         let mut place = Transform::IDENTITY;
         for (k, s) in segments[..segment].iter().enumerate() {
             place = place.then(&motion(k, s)?.transform());
+            if let Some(mitre) = &mitres[k + 1] {
+                place = place.then(&mitre.turn);
+            }
         }
         let last = &segments[segment];
         // At the start of the segment the profile lies where the segments before it carried it.
@@ -299,13 +326,96 @@ impl SweepPath {
         Ok(place.then(&motion(segment, &part)?.transform()))
     }
 
-    /// The open path of `segments` with the normal and the twist of this one.
-    fn open(&self, segments: Vec<ChainPiece>) -> SweepPath {
+    /// Per joint of the path (one more than the segments for an open path, as many for a closed one) its corner, if
+    /// the segments meet there at an angle ([`JointKind::Corner`] with the linear resolution as the tolerance of the
+    /// chain, the rule for directions the kernel decides with everywhere): the frame turns about the axis t₁ × t₂
+    /// through the corner by the angle between the tangent t₁ of the segment before at its end and the tangent t₂ of
+    /// the segment after at its start, and both segments meet on the plane through the corner that halves that angle,
+    /// with the normal t₁ + t₂, which the reflection in it maps the side lines of one segment onto those of the other.
+    /// None at a tangential joint and at the ends of an open path.
+    ///
+    /// # Errors
+    /// [`SweepError::PathCorner`] where the path runs back the way it came ([`JointKind::Reversal`]): no plane halves
+    /// the angle.
+    ///
+    /// # Cost
+    /// Per joint two derivatives and the lengths of two segments.
+    fn mitres(&self) -> Result<Vec<Option<Mitre>>, SweepError> {
+        let segments = self.chain.pieces();
+        let n = segments.len();
+        let closed = self.chain.is_closed();
+        let joints = if closed { n } else { n + 1 };
+        let mut mitres = Vec::with_capacity(joints);
+        for j in 0..joints {
+            let interior = if closed { n > 1 } else { j > 0 && j < n };
+            if !interior {
+                mitres.push(None);
+                continue;
+            }
+            let index = u32::try_from(j).expect("a path has fewer than 2³² segments");
+            match self.chain.joint(j, LINEAR_RESOLUTION) {
+                JointKind::Tangent => mitres.push(None),
+                JointKind::Reversal => return Err(SweepError::PathCorner(index)),
+                JointKind::Corner => {
+                    let (before, after) = (&segments[(j + n - 1) % n], &segments[j]);
+                    let behind = before
+                        .tangent_at(before.end_parameter())
+                        .normalized()
+                        .expect("a path has a tangent everywhere");
+                    let ahead = after
+                        .tangent_at(after.start_parameter())
+                        .normalized()
+                        .expect("a path has a tangent everywhere");
+                    let corner = after.start();
+                    let axis = behind.cross(ahead);
+                    let frame = Frame::new(corner, behind + ahead, axis)
+                        .expect("the tangents at a corner are neither parallel nor opposite");
+                    mitres.push(Some(Mitre {
+                        plane: Plane::new(frame),
+                        turn: Transform::from_rotation_about(corner, axis, behind.angle(ahead)),
+                        ahead,
+                    }));
+                }
+            }
+        }
+        Ok(mitres)
+    }
+
+    /// The open path of `segments`, from the segments `origin` of this one, with their normals and the twist of this
+    /// one.
+    fn open(&self, segments: Vec<ChainPiece>, origin: &[usize]) -> SweepPath {
         SweepPath {
             chain: CurveChain::new(segments, false),
-            normal: self.normal,
+            normals: origin.iter().map(|&k| self.normals[k]).collect(),
             twist: self.twist,
         }
+    }
+}
+
+/// A corner of the path ([`SweepPath::mitres`]).
+///
+/// Invariant: `plane` passes through the corner with the normal along t₁ + t₂ of the unit tangents before and after
+/// it; `turn` is the rotation about t₁ × t₂ through the corner that maps t₁ onto t₂; `ahead` is t₂. Established by
+/// [`SweepPath::mitres`].
+///
+/// # Cost
+/// A plane, a transform and a vector, about 250 bytes.
+#[derive(Clone, Debug)]
+struct Mitre {
+    /// The plane that halves the angle of the corner, on which the segments on both sides meet.
+    plane: Plane,
+    /// The turn of the frame at the corner.
+    turn: Transform,
+    /// The unit tangent of the segment after the corner at its start, along which the profile there moves onto the
+    /// plane.
+    ahead: Vec3,
+}
+
+impl Mitre {
+    /// The point `at` of the profile at the start of the segment after the corner, moved along its tangent onto the
+    /// plane of the corner: where its side edges on both sides meet.
+    fn point(&self, at: Vec3) -> Vec3 {
+        at + self.ahead * self.plane.distance_along(at, self.ahead)
     }
 }
 
@@ -322,10 +432,10 @@ enum Motion {
     Along(Box<SweepMotion>, f64),
 }
 
-/// How often the cells of the profile and of a bending segment are halved at most in the search for a fold
-/// ([`bends_past_its_centre`]): 2⁻¹² of an edge and of the segment, finer than a profile that comes within the
-/// tolerance of the centre of curvature needs to be told from one that reaches it; a cell that is still not clear of it
-/// counts as folding. Depends on nothing else.
+/// How often the cells of the profile and of a segment are halved at most in the search for a fold
+/// ([`forward_side`]): 2⁻¹² of an edge and of the segment, finer than a profile that comes within the tolerance of a
+/// fold (the centre of curvature, the plane of its own side lines) needs to be told from one that reaches it; a cell
+/// that is still not clear of it counts as folding. Depends on nothing else.
 const FOLD_HALVINGS: usize = 12;
 
 /// The two ends of a range in ascending order.
@@ -358,83 +468,97 @@ fn reach_from(world: &World, p: &Profile, place: &Transform, from: Vec3, along: 
     reach
 }
 
-/// True if a screw line through a point of the oblique profile `p` (moved by `place`) along a straight segment with
-/// the unit tangent `travel` and the twist `rate` crosses the plane of the profile a second time: the profile tilted
-/// by the angle φ against the plane across the path rises by tan φ · ρ over the distance ρ from the path, a screw line
-/// of that radius by 1 / |rate| per radian; the profile stays ahead of its own screw lines if tan φ · ρ · |rate| < 1.
-/// Decided as lengths, sin φ · ρ against cos φ / |rate|, with the tolerance of the profile: within it the profile
-/// folds.
-fn screw_crosses_profile(world: &World, p: &Profile, place: &Transform, travel: Vec3, rate: f64, tol: f64) -> bool {
-    if compare_exact(rate, 0.0, "a rate decided beforehand: exactly 0 is no twist") == Ordering::Equal {
-        return false;
-    }
-    let normal = place.apply_vector(p.normal);
-    let (sin, cos) = (normal.cross(travel).length(), normal.dot(travel).abs());
-    let rho = reach_from(world, p, place, place.apply_point(p.origin), Some(travel));
-    match compare_with_tolerance(sin * rho, cos / rate.abs(), tol) {
-        Comparison::Less => false,
-        Comparison::Within | Comparison::Greater => true,
-    }
-}
-
-/// True if a bending segment carried by `motion` up to `to` takes a point of the profile `p` (moved by `place`) to its
-/// centre of curvature or beyond: with N = B × T, κ the signed curvature of the path about B and X the coordinate of a
-/// point along N as the twist turns it, a point moves forward while 1 − κ · X > 0. Decided per cell of an edge of the
-/// profile and a part of the segment by interval arithmetic: the box of the edge in the frame of the motion turned by
-/// the range of the twist ([`SweepSurface::turned`]) times the range of κ ([`Curve::signed_curvature_range`]); a cell
-/// is clear where the distance from the centre, (1 − sup κX) / sup |κ|, exceeds the tolerance, otherwise it is
-/// quartered, up to [`FOLD_HALVINGS`] times. A cell not clear then folds, as one within the tolerance of folding does.
-fn bends_past_its_centre(
+/// The side to which `motion`, run up to `to` in the direction `forward` (1 along the parameter of its spine, −1
+/// against it), carries every point of the edges `edges` of the profile `p` (moved by `place`) through the plane of the
+/// profile: by the
+/// sign of the speed J of its points along the normal of the profile as it turns with the frame, per length of the
+/// path in the direction of travel ([`SweepMotion::normal_speed`]). True if J lies above zero everywhere by more than
+/// the tolerance of the profile times the rate at which the frame turns over the segment, max |κ| + |rate| (J over that
+/// rate is a length: for a profile across the path the distance from the centre of curvature, for a turn the distance
+/// from the axis); false if below zero everywhere so; none where J lies within that tolerance of zero somewhere or
+/// takes both signs: there the profile reaches the centre of curvature, crosses the axis of a turn, or turns faster by
+/// the twist than it moves, and the result would fold over itself. A point whose speed through the plane lies within
+/// that tolerance but which moves (its velocity, [`SweepMotion::velocity`], beyond the tolerance) moves along the
+/// plane: it lies on the boundary of a profile on one side (an edge on the line where a turn about an axis off the
+/// plane moves along it), and takes neither side, where the surface of its edge stays regular there: on an edge whose
+/// surface is analytic (`analytic`, a surface of revolution), or where the velocity crosses the edge, its part across
+/// the unit tangent beyond the tolerance, which keeps a sweep surface regular. Decided per cell of an edge of the
+/// profile and a part of the segment, from the box of the edge in the frame at the start of the motion; a cell that is
+/// not clear is quartered, up to [`FOLD_HALVINGS`] times, and folds if it is still not clear then.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the profile and its edges asked about, the motion as placed and run, which surfaces stay regular, and \
+              the tolerance"
+)]
+fn forward_side(
     world: &World,
     p: &Profile,
+    edges: &[EdgeId],
     place: &Transform,
     motion: &SweepMotion,
-    to: f64,
+    (to, forward): (f64, f64),
+    analytic: impl Fn(EdgeId) -> bool,
     tol: f64,
-) -> bool {
+) -> Option<bool> {
     let local = motion.start().to_world().inverse();
+    let normal = local.apply_vector(place.apply_vector(p.normal));
     let (v0, v1) = ascending(motion.at(), to);
-    let mut cells: Vec<(Curve, f64, f64, f64, f64, usize)> = p
-        .edges
+    let turning = motion
+        .spine()
+        .signed_curvature_range(v0, v1, motion.binormal())?
+        .largest_magnitude()
+        + motion.rate().abs();
+    let lever = tol * turning;
+    let mut cells: Vec<(EdgeId, Curve, f64, f64, f64, f64, usize)> = edges
         .iter()
         .map(|&e| {
             let edge = world.edge(e);
-            (
-                edge.curve().transformed(place).transformed(&local),
-                edge.t0(),
-                edge.t1(),
-                v0,
-                v1,
-                0,
-            )
+            let curve = edge.curve().transformed(place).transformed(&local);
+            (e, curve, edge.t0(), edge.t1(), v0, v1, 0)
         })
         .collect();
-    while let Some((curve, u0, u1, a, b, depth)) = cells.pop() {
-        let Some(kappa) = motion.spine().signed_curvature_range(a, b, motion.binormal()) else {
-            return true;
+    let (mut ahead, mut back) = (false, false);
+    while let Some((e, curve, u0, u1, a, b, depth)) = cells.pop() {
+        let cell = curve.bounding_box(u0, u1);
+        let speed = motion.normal_speed(&cell, normal, a, b)?.scaled(forward);
+        // A component of the velocity, or of its part across the edge, beyond the tolerance at the lever of the turn of
+        // the frame: the point moves, across the edge.
+        let beyond = |v: [Range; 3]| {
+            v.iter()
+                .any(|c| classify(c.distance_to(0.0), lever) == Comparison::Greater)
         };
-        let q = curve.bounding_box(u0, u1);
-        let (x, _) = SweepSurface::turned(
-            Range::new(q.min.x, q.max.x),
-            Range::new(q.min.y, q.max.y),
-            motion.twist_range(a, b),
-        );
-        let reach = 1.0 - kappa.times(x).hi();
-        // The distance from the centre of curvature against the tolerance: beyond it the cell is clear.
-        if classify(reach, tol * kappa.largest_magnitude()) == Comparison::Greater {
-            continue;
-        }
-        if depth == FOLD_HALVINGS {
-            return true;
-        }
-        let (um, vm) = ((u0 + u1) / 2.0, (a + b) / 2.0);
-        for (c0, c1) in [(u0, um), (um, u1)] {
-            for (d0, d1) in [(a, vm), (vm, b)] {
-                cells.push((curve.clone(), c0, c1, d0, d1, depth + 1));
+        let moves = || {
+            motion.velocity(&cell, a, b).is_some_and(|velocity| {
+                let tangent = curve.tangent_cone(u0, u1).coordinate_ranges();
+                beyond(velocity) && (analytic(e) || beyond(cross_of_ranges(velocity, tangent)))
+            })
+        };
+        // The speed against the tolerance at the lever of the turn of the frame: beyond it the cell moves to one side;
+        // within it on one end, and moving, it moves along the plane there and to that side or along it elsewhere.
+        match (classify(speed.lo(), lever), classify(speed.hi(), lever)) {
+            (Comparison::Greater, _) => ahead = true,
+            (_, Comparison::Less) => back = true,
+            (Comparison::Within, Comparison::Within) if moves() => {}
+            (Comparison::Within, Comparison::Greater) if moves() => ahead = true,
+            (Comparison::Less, Comparison::Within) if moves() => back = true,
+            (Comparison::Less | Comparison::Within, Comparison::Within | Comparison::Greater) => {
+                if depth == FOLD_HALVINGS {
+                    return None;
+                }
+                let (um, vm) = ((u0 + u1) / 2.0, (a + b) / 2.0);
+                for (c0, c1) in [(u0, um), (um, u1)] {
+                    for (d0, d1) in [(a, vm), (vm, b)] {
+                        cells.push((e, curve.clone(), c0, c1, d0, d1, depth + 1));
+                    }
+                }
             }
         }
+        if ahead && back {
+            return None;
+        }
     }
-    false
+    // A profile that moves only along its plane sweeps nothing.
+    (ahead || back).then_some(ahead)
 }
 
 /// Per joint of the path with `motions` whether the side faces of the segments before and after it join tangentially
@@ -442,12 +566,14 @@ fn bends_past_its_centre(
 /// of a side face at a point at the distance x along N and r from the path is along a · (c′ × T) + rate · (c′ · r) · T
 /// with a = 1 − κ · x: where the curvature κ of the path jumps, the normal turns by about rate · ρ² · Δκ for a profile
 /// of the reach ρ. Smooth where the path has no twist, or that angle times the lever ρ, |rate| · Δκ · ρ³, lies within
-/// the tolerance `tol`. The ends of an open path are no joints between two segments.
+/// the tolerance `tol`. The ends of an open path are no joints between two segments, and a corner of `mitres` is no
+/// smooth joint.
 fn smooth_joints(
     world: &World,
     p: &Profile,
     motions: &[Motion],
     places: &[Transform],
+    mitres: &[Option<Mitre>],
     closed: bool,
     tol: f64,
 ) -> Vec<bool> {
@@ -469,7 +595,8 @@ fn smooth_joints(
     (0..joints)
         .map(|j| {
             let interior = closed || (j > 0 && j < n);
-            if !interior {
+            let corner = mitres.get(j).is_some_and(Option::is_some);
+            if !interior || corner {
                 return false;
             }
             let (before, after) = (&motions[(j + n - 1) % n], &motions[j % n]);
@@ -640,14 +767,39 @@ impl Motion {
     }
 }
 
+/// The copy of an edge of the profile on the plane of a corner ([`Mitre`]): the edge as it starts the segment after the
+/// corner, moved along its tangent onto the plane ([`Curve::projected_along`]), with its curves on the side faces of
+/// both segments.
+///
+/// Invariant: `range` is the range of the edge mapped into the parameter of `curve`; `before` and `after` lie on the
+/// surfaces of the edge in the segments before and after the corner at the points of `curve`, in its parameter.
+/// Established by [`plan`].
+struct MitreCopy {
+    /// The curve of the copy.
+    curve: Curve,
+    /// Its range.
+    range: (f64, f64),
+    /// Its curve in the parameter plane of the side surface of the segment before the corner.
+    before: PCurve,
+    /// Its curve in the parameter plane of the side surface of the segment after the corner.
+    after: PCurve,
+}
+
 /// Everything decided about the sweep before anything is created: the motions, where the profile lies at every
-/// joint, which objects of the profile lie on the axis of a turn, and the surfaces of the side faces.
+/// joint, which objects of the profile lie on the axis of a turn, the surfaces of the side faces and the copies on the
+/// corners.
 struct Plan {
     motions: Vec<Motion>,
     closed: bool,
-    /// The profile at joint j is the profile moved by `places[j]`; `places[0]` is the identity. One more than the
-    /// segments, also for a closed path, whose last place maps back onto the first.
+    /// The profile at the start of segment k is the profile moved by `places[k]`, turned at a corner before it;
+    /// `places[0]` is the identity. One more than the segments, also for a closed path, whose last place maps back
+    /// onto the first.
     places: Vec<Transform>,
+    /// Per joint its corner, as [`SweepPath::mitres`] numbers them; empty for a motion without joints between
+    /// segments.
+    mitres: Vec<Option<Mitre>>,
+    /// Per edge of the profile and joint with a corner the copy on it.
+    mitre_copies: BTreeMap<(EdgeId, usize), MitreCopy>,
     /// The material goes to the side of the normal of the profile.
     up: bool,
     /// Per segment the vertices of the profile on the axis of its turn.
@@ -684,6 +836,40 @@ impl Plan {
     /// True if the joint lies between two segments, not at an end of an open path.
     fn is_interior(&self, joint: usize) -> bool {
         self.closed || (joint > 0 && joint < self.motions.len())
+    }
+
+    /// The corner at joint `joint`, if the path has one there.
+    fn mitre(&self, joint: usize) -> Option<&Mitre> {
+        self.mitres.get(joint).and_then(Option::as_ref)
+    }
+
+    /// The place of the copy of the point `point` of the profile at joint `joint`: the point moved by the place of
+    /// the profile there, onto the plane of a corner.
+    fn copy_of_point(&self, joint: usize, point: Vec3) -> Vec3 {
+        let at = self.places[joint].apply_point(point);
+        match self.mitre(joint) {
+            Some(mitre) => mitre.point(at),
+            None => at,
+        }
+    }
+
+    /// The range of the side edge of the point `point` of the profile in segment `k`, in its parameter
+    /// ([`Motion::rail_range`]); along a translation from the plane of a corner at its start to that of a corner at
+    /// its end, in the arc length from the point at the start of the segment.
+    fn rail_range(&self, k: usize, point: Vec3) -> (f64, f64) {
+        let motion = &self.motions[k];
+        let Motion::Translation(vector) = *motion else {
+            return motion.rail_range();
+        };
+        let direction = vector.normalized().expect("a translation reaches the minimum size");
+        let at = self.places[k].apply_point(point);
+        let start = self
+            .mitre(k)
+            .map_or(0.0, |mitre| mitre.plane.distance_along(at, direction));
+        let end = self
+            .mitre(self.end_joint(k))
+            .map_or(0.0, |mitre| mitre.plane.distance_along(at + vector, direction));
+        (start, vector.length() + end)
     }
 
     /// True if some segment sweeps a side face of `edge`: the edge lies off the axis of that segment.
@@ -726,23 +912,100 @@ impl Plan {
 
 /// The motions of a path twisted by `twist` ([`Motion::of`]): without twist a line moves the profile from the start of
 /// its range to its end in the direction of travel, a circle turns it about its axis (against the axis for `Against`)
-/// by the angle of its range; every other segment carries it along its curve.
+/// by the angle of its range; every other segment carries it along its curve. With them the corners of the path
+/// ([`SweepPath::mitres`]), per joint.
 ///
 /// # Errors
-/// [`SweepError::UnsupportedPath`] for a segment that is no motion; [`SweepError::PathCorner`] where two segments do not
-/// join tangentially: the angle between their tangents at the joint times the length of the shorter one above the
-/// linear resolution, the rule for directions the kernel decides with everywhere.
-fn motions(path: &SweepPath, twist: Twist) -> Result<Vec<Motion>, SweepError> {
+/// [`SweepError::UnsupportedPath`] for a segment that is no motion; [`SweepError::PathCorner`] where the path runs
+/// back, and at a corner next to a segment that is no translation: the mitre is built only between segments whose
+/// side faces run on beyond their ends on the same surfaces, straight ones without twist.
+fn motions(path: &SweepPath, twist: Twist) -> Result<(Vec<Motion>, Vec<Option<Mitre>>), SweepError> {
     let segments = path.chain.pieces();
     let mut motions = Vec::with_capacity(segments.len());
     for (k, s) in segments.iter().enumerate() {
-        motions.push(Motion::of(k, s, path.normal, twist)?);
+        motions.push(Motion::of(k, s, path.normals[k], twist)?);
     }
-    if let Some(joint) = path.chain.corner(LINEAR_RESOLUTION) {
-        let joint = u32::try_from(joint).expect("a path has fewer than 2³² segments");
-        return Err(SweepError::PathCorner(joint));
+    let mitres = path.mitres()?;
+    let n = motions.len();
+    for (j, mitre) in mitres.iter().enumerate() {
+        let straight = |k: usize| matches!(motions[k], Motion::Translation(_));
+        if mitre.is_some() && !(straight((j + n - 1) % n) && straight(j % n)) {
+            let joint = u32::try_from(j).expect("a path has fewer than 2³² segments");
+            return Err(SweepError::PathCorner(joint));
+        }
     }
-    Ok(motions)
+    Ok((motions, mitres))
+}
+
+/// The shortest travel of a point of the profile `p` (moved by `place`) along the translation by `vector`: from the
+/// plane of the corner `start` (from the profile itself without one) to the plane of the corner `end` (to the profile
+/// moved by the vector without one), measured along the vector. The travel is an affine function of the point, so
+/// it is smallest at the extreme of the profile against its gradient, from the exact boxes of its curves
+/// ([`extent_across`]); without corners it is the length of the vector.
+///
+/// # Preconditions
+/// `vector` is not zero.
+fn shortest_travel(
+    world: &World,
+    p: &Profile,
+    place: &Transform,
+    vector: Vec3,
+    start: Option<&Mitre>,
+    end: Option<&Mitre>,
+) -> f64 {
+    let direction = vector.normalized().expect("a translation by a vector that is not zero");
+    let origin = place.apply_point(p.origin);
+    let travel = |q: Vec3| {
+        let from = start.map_or(0.0, |m| m.plane.distance_along(q, direction));
+        let to = end.map_or(0.0, |m| m.plane.distance_along(q + vector, direction));
+        vector.length() + to - from
+    };
+    // The gradient of the distance along the direction to a plane with the normal m is −m / (direction · m).
+    let gradient = |mitre: Option<&Mitre>| {
+        mitre.map_or(Vec3::ZERO, |m| {
+            let normal = m.plane.frame().z();
+            normal * (-1.0 / direction.dot(normal))
+        })
+    };
+    let rate = gradient(end) - gradient(start);
+    let Some(x) = rate.normalized() else {
+        return travel(origin);
+    };
+    let frame = Frame::new(origin, x.any_perpendicular(), x).expect("an axis perpendicular to x");
+    let (lowest, _) = extent_across(world, p, place, &frame);
+    travel(origin) + rate.length() * lowest
+}
+
+/// The turn about `axis` as the motion along the circle of radius `radius` about it, from the angle 0 on, without
+/// twist: the frame of a circle about B turns about B by the angle, whatever the radius, so the motion is the turn
+/// itself, and its parameter is the angle, as that of the side edges of a turn.
+///
+/// # Preconditions
+/// `radius` > 0.
+fn around(axis: &Line, radius: f64) -> SweepMotion {
+    let frame = Frame::new(axis.origin(), axis.direction(), axis.direction().any_perpendicular())
+        .expect("an axis and a direction perpendicular to it");
+    let circle = Curve::Circle(Circle::new(frame, radius));
+    SweepMotion::new(circle, axis.direction(), 0.0, Twist::Rate(0.0))
+}
+
+/// The surface `motion` sweeps the edge `e` of a profile (moved by `place`) into, carried along the spine from the
+/// start of the motion to `to` ([`GeometricAlgorithmsCurve::sweep_along`]).
+///
+/// # Preconditions
+/// The points of the edge move forward through the plane of the profile ([`forward_side`]): there the surface is
+/// regular.
+fn carried_surface(world: &World, e: EdgeId, place: &Transform, motion: &SweepMotion, to: f64) -> Swept {
+    let edge = world.edge(e);
+    Swept::Along(edge.curve().transformed(place).sweep_along(
+        edge.t0(),
+        edge.t1(),
+        motion.spine(),
+        motion.binormal(),
+        (motion.at(), to),
+        motion.twist(),
+        edge.tolerance(),
+    ))
 }
 
 /// The lowest and the highest x of the profile `p`, moved by `place`, in `frame`, from the exact boxes of its curves.
@@ -796,7 +1059,9 @@ fn closes_the_turn(world: &World, p: &Profile, axis: &Line, angle: f64) -> bool 
 /// Decides everything about the sweep of the profile `p` by `motions` before anything is created (see [`Plan`]).
 ///
 /// Per segment, with N the normal of the profile there:
-/// - A translation by v: its height v · N must reach the minimum size; up is height > 0.
+/// - A translation by v: its height over the plane of the profile must reach the minimum size, the shortest travel of
+///   a point of the profile from the plane where the segment starts (the profile, or the plane of a corner) to the
+///   plane where it ends ([`shortest_travel`]) times v̂ · N; up is v · N > 0.
 /// - A turn about an axis: the axis must lie in the plane of the profile (its angle to the plane times the size of
 ///   the profile, and the distance of its origin from the plane, at most the tolerance of the profile). The profile
 ///   must lie on one side of the axis: its extent across the axis, from the exact boxes of its curves in the frame of
@@ -808,13 +1073,31 @@ fn closes_the_turn(world: &World, p: &Profile, axis: &Line, angle: f64) -> bool 
 /// A profile of curves must not run through a vertex on the axis of every segment between two edges that are swept
 /// ([`SweepError::TouchesAxis`]): no side edge leaves that vertex, so the side faces of the two edges would share the
 /// point and no edge.
-fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Result<Plan, SweepError> {
+///
+/// At every corner of `mitres` the profile turns, and the copies of its edges lie on the plane of the corner
+/// ([`MitreCopy`]); an edge whose copy there has no exact form (a curve on a surface, a rational or periodic NURBS
+/// curve, whose curve on the side faces is none) fails as [`SweepError::Unsupported`] with the segment after the
+/// corner.
+fn plan(
+    world: &World,
+    p: &Profile,
+    motions: Vec<Motion>,
+    mitres: Vec<Option<Mitre>>,
+    closed: bool,
+) -> Result<Plan, SweepError> {
     let tol = tolerance(world, p);
     let minimum = MIN_FEATURE_FACTOR * tol;
+    let n = motions.len();
+    let mitre_at = |joint: usize| mitres.get(joint).and_then(Option::as_ref);
+    let end_joint = |k: usize| if closed { (k + 1) % n } else { k + 1 };
     let mut places = vec![Transform::IDENTITY];
-    for m in &motions {
+    for (k, m) in motions.iter().enumerate() {
         let last = *places.last().expect("the first place is the identity");
-        places.push(last.then(&m.transform()));
+        let arrived = last.then(&m.transform());
+        places.push(match mitre_at(end_joint(k)) {
+            Some(mitre) => arrived.then(&mitre.turn),
+            None => arrived,
+        });
     }
     let mut up = None;
     let mut vertices_on_axis = Vec::with_capacity(motions.len());
@@ -829,10 +1112,15 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
         let mut surfaces = BTreeMap::new();
         let segment_up = match *motion {
             Motion::Translation(v) => {
-                let height = v.dot(normal);
-                // A height within the tolerance of the minimum size does not surely reach it, and fails as below it.
-                match compare_with_tolerance(height.abs(), minimum, tol) {
-                    Comparison::Less | Comparison::Within => return Err(SweepError::TooShort(height)),
+                let Some(direction) = v.normalized() else {
+                    return Err(SweepError::TooShort(0.0));
+                };
+                let rise = direction.dot(normal);
+                let travel = shortest_travel(world, p, place, v, mitre_at(k), mitre_at(end_joint(k)));
+                // A height within the tolerance of the minimum size does not surely reach it, and fails as below it; a
+                // travel below zero, where the planes of two corners cross within the profile, falls below it too.
+                match compare_with_tolerance(travel * rise.abs(), minimum, tol) {
+                    Comparison::Less | Comparison::Within => return Err(SweepError::TooShort(travel * rise)),
                     Comparison::Greater => {}
                 }
                 for &e in &p.edges {
@@ -840,7 +1128,11 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
                     let curve = edge.curve().transformed(place);
                     surfaces.insert(e, Swept::Extruded(curve.extrude(v, edge.tolerance())));
                 }
-                compare_exact(height, 0.0, "a height beyond the minimum size, which is not zero") == Ordering::Greater
+                compare_exact(
+                    rise,
+                    0.0,
+                    "a rise of a height beyond the minimum size, which is not zero",
+                ) == Ordering::Greater
             }
             Motion::Turn(axis, angle) => {
                 let a = axis.direction();
@@ -853,55 +1145,103 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
                     Comparison::Greater => true,
                 };
                 if off(tilt) || off(offset) {
-                    return Err(SweepError::AxisNotInPlane(index));
-                }
-                let across = normal.cross(a);
-                let frame = Frame::new(axis.origin(), a, across).expect("the axis lies in the plane of the profile");
-                let (lowest, highest) = extent_across(world, p, place, &frame);
-                // Within the tolerance of the profile, an extent across the axis reaches up to it, not over it.
-                let (over, under) = (classify(highest, tol), classify(lowest, tol));
-                if over == Comparison::Greater && under == Comparison::Less {
-                    return Err(SweepError::CrossesAxis(index));
-                }
-                let (side, reach) = match over {
-                    Comparison::Greater => (frame.x(), highest),
-                    // Not above the axis by more than the tolerance: the profile lies below it, or on it, where the
-                    // reach below fails as too short.
-                    Comparison::Less | Comparison::Within => (-frame.x(), -lowest),
-                };
-                // An arc within the tolerance of the minimum size does not surely reach it, and fails as below it.
-                match compare_with_tolerance(reach * angle, minimum, tol) {
-                    Comparison::Less | Comparison::Within => return Err(SweepError::TooShort(reach * angle)),
-                    Comparison::Greater => {}
-                }
-                let distance = |q: Vec3| (q - axis.origin()).perpendicular_to(a).length();
-                for &v in &p.vertices {
-                    let vertex = world.vertex(v);
-                    match classify(distance(place.apply_point(vertex.point())), vertex.tolerance()) {
-                        // Within its tolerance of the axis, the vertex lies on it. A distance is not negative.
-                        Comparison::Less | Comparison::Within => on_axis_v.push(v),
+                    // The turn of a profile whose plane does not hold the axis: the motion along a circle about it.
+                    let reach = reach_from(world, p, place, axis.origin(), Some(a));
+                    // An arc within the tolerance of the minimum size does not surely reach it, and fails as below it.
+                    match compare_with_tolerance(reach * angle, minimum, tol) {
+                        Comparison::Less | Comparison::Within => return Err(SweepError::TooShort(reach * angle)),
                         Comparison::Greater => {}
                     }
-                }
-                for &e in &p.edges {
-                    let edge = world.edge(e);
-                    let on_axis =
-                        matches!(edge.curve(), Curve::Line(_)) && edge.vertices().all(|v| on_axis_v.contains(&v.id()));
-                    if on_axis {
-                        on_axis_e.push(e);
-                        continue;
+                    // Per edge the surface of revolution: analytic where the edge lies in a plane through the axis or
+                    // is a line across it, else the sweep surface along a circle about the axis, the same turn, built
+                    // once the profile is known to move forward, where it is regular.
+                    let carried = around(&axis, reach);
+                    for &e in &p.edges {
+                        let edge = world.edge(e);
+                        let curve = edge.curve().transformed(place);
+                        let (t0, t1, tol) = (edge.t0(), edge.t1(), edge.tolerance());
+                        let revolved = curve
+                            .is_meridian(t0, t1, &axis, tol)
+                            .then(|| curve.revolve(t0, t1, &axis, angle, tol));
+                        if let Some(revolved) = revolved.flatten() {
+                            surfaces.insert(e, Swept::Revolved(revolved));
+                        }
                     }
-                    let curve = edge.curve().transformed(place);
-                    let Some(r) = curve.revolve(edge.t0(), edge.t1(), &axis, angle, edge.tolerance()) else {
-                        return Err(SweepError::Unsupported(e, index));
+                    let analytic = |e: EdgeId| surfaces.contains_key(&e);
+                    let side = forward_side(world, p, &p.edges, place, &carried, (angle, 1.0), analytic, tol)
+                        .ok_or(SweepError::CrossesAxis(index))?;
+                    for &e in &p.edges {
+                        surfaces
+                            .entry(e)
+                            .or_insert_with(|| carried_surface(world, e, place, &carried, angle));
+                    }
+                    side
+                } else {
+                    let across = normal.cross(a);
+                    let frame =
+                        Frame::new(axis.origin(), a, across).expect("the axis lies in the plane of the profile");
+                    let (lowest, highest) = extent_across(world, p, place, &frame);
+                    // Within the tolerance of the profile, an extent across the axis reaches up to it, not over it.
+                    let (over, under) = (classify(highest, tol), classify(lowest, tol));
+                    if over == Comparison::Greater && under == Comparison::Less {
+                        return Err(SweepError::CrossesAxis(index));
+                    }
+                    let (side, reach) = match over {
+                        Comparison::Greater => (frame.x(), highest),
+                        // Not above the axis by more than the tolerance: the profile lies below it, or on it, where the
+                        // reach below fails as too short.
+                        Comparison::Less | Comparison::Within => (-frame.x(), -lowest),
                     };
-                    surfaces.insert(e, Swept::Revolved(r));
+                    // An arc within the tolerance of the minimum size does not surely reach it, and fails as below it.
+                    match compare_with_tolerance(reach * angle, minimum, tol) {
+                        Comparison::Less | Comparison::Within => return Err(SweepError::TooShort(reach * angle)),
+                        Comparison::Greater => {}
+                    }
+                    let distance = |q: Vec3| (q - axis.origin()).perpendicular_to(a).length();
+                    let mut general = Vec::new();
+                    for &v in &p.vertices {
+                        let vertex = world.vertex(v);
+                        match classify(distance(place.apply_point(vertex.point())), vertex.tolerance()) {
+                            // Within its tolerance of the axis, the vertex lies on it. A distance is not negative.
+                            Comparison::Less | Comparison::Within => on_axis_v.push(v),
+                            Comparison::Greater => {}
+                        }
+                    }
+                    for &e in &p.edges {
+                        let edge = world.edge(e);
+                        let on_axis = matches!(edge.curve(), Curve::Line(_))
+                            && edge.vertices().all(|v| on_axis_v.contains(&v.id()));
+                        if on_axis {
+                            on_axis_e.push(e);
+                            continue;
+                        }
+                        let curve = edge.curve().transformed(place);
+                        match curve.revolve(edge.t0(), edge.t1(), &axis, angle, edge.tolerance()) {
+                            Some(r) => {
+                                surfaces.insert(e, Swept::Revolved(r));
+                            }
+                            None => general.push(e),
+                        }
+                    }
+                    let up = compare_exact(
+                        a.cross(side).dot(normal),
+                        0.0,
+                        "(axis × side) · N of three directions of one frame, ±1: far from zero",
+                    ) == Ordering::Greater;
+                    // An edge without an analytic surface of revolution sweeps the sweep surface along a circle about
+                    // the axis, the same turn, regular where its points move through the plane: off the axis.
+                    if let Some(&first) = general.first() {
+                        let carried = around(&axis, reach);
+                        match forward_side(world, p, &general, place, &carried, (angle, 1.0), |_| false, tol) {
+                            Some(moving) if moving == up => {}
+                            Some(_) | None => return Err(SweepError::Unsupported(first, index)),
+                        }
+                        for &e in &general {
+                            surfaces.insert(e, carried_surface(world, e, place, &carried, angle));
+                        }
+                    }
+                    up
                 }
-                compare_exact(
-                    a.cross(side).dot(normal),
-                    0.0,
-                    "(axis × side) · N of three directions of one frame, ±1: far from zero",
-                ) == Ordering::Greater
             }
             Motion::Along(ref motion, to) => {
                 let at = motion.at();
@@ -915,12 +1255,6 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
                     .normalized()
                     .expect("a path has a tangent everywhere")
                     * forward;
-                let straight = matches!(spine, Curve::Line(_));
-                // The angle of the profile against the plane across the path, times its size, against the tolerance:
-                // within it the profile lies across the path where a bending segment starts.
-                if !straight && classify(normal.cross(travel).length() * p.size, tol) == Comparison::Greater {
-                    return Err(SweepError::NotNormalToPath(index));
-                }
                 let (lo, hi) = ascending(at, to);
                 let length = spine.length(lo, hi).unwrap_or(f64::INFINITY);
                 let height = length * travel.dot(normal);
@@ -929,29 +1263,12 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
                     Comparison::Less | Comparison::Within => return Err(SweepError::TooShort(height)),
                     Comparison::Greater => {}
                 }
-                let folds = if straight {
-                    screw_crosses_profile(world, p, place, travel, motion.rate(), tol)
-                } else {
-                    bends_past_its_centre(world, p, place, motion, to, tol)
-                };
-                if folds {
-                    return Err(SweepError::Folds(index));
-                }
+                let side = forward_side(world, p, &p.edges, place, motion, (to, forward), |_| false, tol)
+                    .ok_or(SweepError::Folds(index))?;
                 for &e in &p.edges {
-                    let edge = world.edge(e);
-                    let curve = edge.curve().transformed(place);
-                    let swept = curve.sweep_along(
-                        edge.t0(),
-                        edge.t1(),
-                        spine,
-                        motion.binormal(),
-                        (at, to),
-                        motion.twist(),
-                        edge.tolerance(),
-                    );
-                    surfaces.insert(e, Swept::Along(swept));
+                    surfaces.insert(e, carried_surface(world, e, place, motion, to));
                 }
-                compare_exact(height, 0.0, "a height beyond the minimum size, which is not zero") == Ordering::Greater
+                side
             }
         };
         match up {
@@ -963,11 +1280,41 @@ fn plan(world: &World, p: &Profile, motions: Vec<Motion>, closed: bool) -> Resul
         edges_on_axis.push(on_axis_e);
         swept.push(surfaces);
     }
-    let smooth = smooth_joints(world, p, &motions, &places, closed, tol);
+    let smooth = smooth_joints(world, p, &motions, &places, &mitres, closed, tol);
+    let mut mitre_copies = BTreeMap::new();
+    for (j, mitre) in mitres.iter().enumerate() {
+        let Some(mitre) = mitre else {
+            continue;
+        };
+        let (before, after) = ((j + n - 1) % n, j);
+        let segment = u32::try_from(after).expect("a path has fewer than 2³² segments");
+        for &e in &p.edges {
+            let edge = world.edge(e);
+            let unsupported = SweepError::Unsupported(e, segment);
+            let at = |k: usize| edge.curve().transformed(&places[k]);
+            let curve = at(after);
+            let (image, scale, shift) = curve.projected_along(mitre.ahead, &mitre.plane).ok_or(unsupported)?;
+            let section = |k: usize, curve: &Curve| match &swept[k][&e] {
+                Swept::Extruded(extruded) => extruded.section(curve, &mitre.plane, scale, shift),
+                Swept::Revolved(_) | Swept::Along(_) | Swept::Lofted(_) | Swept::Drafted(_) => {
+                    unreachable!("a corner lies between two translations")
+                }
+            };
+            let copy = MitreCopy {
+                range: (scale * edge.t0() + shift, scale * edge.t1() + shift),
+                before: section(before, &at(before)).ok_or(unsupported)?,
+                after: section(after, &curve).ok_or(unsupported)?,
+                curve: image,
+            };
+            mitre_copies.insert((e, j), copy);
+        }
+    }
     let plan = Plan {
         motions,
         closed,
         places,
+        mitres,
+        mitre_copies,
         up: up.expect("a path has at least one segment"),
         vertices_on_axis,
         edges_on_axis,
@@ -1043,6 +1390,7 @@ fn translated(
         world,
         p,
         vec![Motion::Translation(vector)],
+        Vec::new(),
         false,
         &Orbits::default(),
         body,
@@ -1108,6 +1456,7 @@ fn turned(
         world,
         p,
         vec![Motion::Turn(*axis, angle)],
+        Vec::new(),
         full,
         &Orbits::default(),
         body,
@@ -1162,7 +1511,7 @@ fn carried(
         path.twist
     );
     let (path, twist, orbits) = twist_of(world, p, path)?;
-    let motions = motions(&path, twist)?;
+    let (motions, mitres) = motions(&path, twist)?;
     if let [Motion::Turn(_, angle)] = motions[..] {
         assert!(
             !path.chain.is_closed()
@@ -1171,7 +1520,7 @@ fn carried(
             "a closed path of one segment is a full circle, got the angle {angle}"
         );
     }
-    product(world, p, motions, path.chain.is_closed(), &orbits, body, name)
+    product(world, p, motions, mitres, path.chain.is_closed(), &orbits, body, name)
 }
 
 /// The path as it is swept and the twist of its motions, decided against the profile `p`:
@@ -1248,7 +1597,7 @@ fn twist_of(world: &World, p: &Profile, path: &SweepPath) -> Result<(SweepPath, 
         .ok_or(SweepError::TwistDoesNotClose)?;
     let twist = Twist::Turns { turns, runs };
     let (at, to) = (segment.start_parameter(), segment.end_parameter());
-    let around = SweepMotion::new(segment.curve.clone(), path.normal, at, twist).transform(to);
+    let around = SweepMotion::new(segment.curve.clone(), path.normals[0], at, twist).transform(to);
     let orbits = profile_orbits(world, p, (&around, to - at), runs, tol).ok_or(SweepError::TwistDoesNotClose)?;
     path.twist = TAU * f64::from(turns) / (f64::from(runs) * length);
     Ok((path, twist, orbits))
@@ -1393,21 +1742,26 @@ fn merged_rail_names(
         .collect()
 }
 
-/// The product of the profile `p` with the path of `motions`: plans, asks the names of all faces, then creates the
-/// vertices, edges, side edges, caps and side faces, in one body of one shell: a solid for a profile with a face (its
-/// shells arranged where a closed path leaves several), a sheet for a profile of curves, without caps and without what
-/// no segment moves ([`Plan::holds_edge`], [`Plan::holds_vertex`]); the caller makes bodies of its pieces
-/// ([`sheet_bodies`]).
+/// The product of the profile `p` with the path of `motions` and its corners `mitres` (per joint, empty for a motion
+/// without joints between segments): plans, asks the names of all faces, then creates the vertices, edges, side
+/// edges, caps and side faces, in one body of one shell: a solid for a profile with a face (its shells arranged where
+/// a closed path leaves several), a sheet for a profile of curves, without caps and without what no segment moves
+/// ([`Plan::holds_edge`], [`Plan::holds_vertex`]); the caller makes bodies of its pieces ([`sheet_bodies`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the profile, the path as motions, corners and closedness, the orbits of its twist, and the names"
+)]
 fn product(
     world: &mut World,
     p: &Profile,
     motions: Vec<Motion>,
+    mitres: Vec<Option<Mitre>>,
     closed: bool,
     orbits: &Orbits,
     body: Name,
     mut name: impl FnMut(&World, SweepCell) -> Option<Name>,
 ) -> Result<BodyId, SweepError> {
-    let plan = plan(world, p, motions, closed)?;
+    let plan = plan(world, p, motions, mitres, closed)?;
     let segments = plan.motions.len();
     let joints = plan.joints();
     let cell_index = |i: usize| u32::try_from(i).expect("a path has fewer than 2³² segments");
@@ -1452,7 +1806,7 @@ fn product(
         for (j, &first) in classes.iter().enumerate() {
             let copy = if first == j {
                 let cell = SweepCell::VertexCopy(v, cell_index(j));
-                world.add_vertex(plan.places[j].apply_point(point), tol, name(world, cell))
+                world.add_vertex(plan.copy_of_point(j, point), tol, name(world, cell))
             } else {
                 vertex_copy[&(v, first)]
             };
@@ -1482,16 +1836,16 @@ fn product(
                 continue;
             }
             let at = |v: Option<VertexId>| v.map(|v| vertex_copy[&(v, j)]);
-            let curve = if j == 0 {
-                data.curve().clone()
-            } else {
-                data.curve().transformed(&sweep.plan.places[j])
+            let (curve, (t0, t1)) = match sweep.plan.mitre_copies.get(&(e, j)) {
+                Some(mitred) => (mitred.curve.clone(), mitred.range),
+                None if j == 0 => (data.curve().clone(), (data.t0(), data.t1())),
+                None => (data.curve().transformed(&sweep.plan.places[j]), (data.t0(), data.t1())),
             };
             let cell = SweepCell::EdgeCopy(e, cell_index(j));
             let copy = world.add_edge(
                 curve,
-                data.t0(),
-                data.t1(),
+                t0,
+                t1,
                 at(data.start()),
                 at(data.end()),
                 data.tol(),
@@ -1529,7 +1883,7 @@ fn product(
             // A segment run against the parameter of its curve has its side edges run against theirs as well.
             let ends = ends.map(|(a, b)| if motion.rails_reversed() { (b, a) } else { (a, b) });
             let cell = SweepCell::Rail(v, cell_index(k));
-            let (r0, r1) = motion.rail_range();
+            let (r0, r1) = sweep.plan.rail_range(k, point);
             let rail = world.add_edge(
                 curve,
                 r0,
@@ -1641,7 +1995,6 @@ impl Sweep {
         let end = self.plan.end_joint(k);
         let (bottom, top) = rim_directions(step.direction, self.plan.up);
         let motion = &self.plan.motions[k];
-        let (r0, r1) = motion.rail_range();
         // The side edges run from the copy at the start of the segment to that at its end, unless they run against
         // their parameter there.
         let (ahead, back) = rail_directions(motion.rails_reversed());
@@ -1650,12 +2003,15 @@ impl Sweep {
             direction,
             pcurve,
         };
+        // A copy on the plane of a corner has a curve of its own on the surfaces of both segments, the segment after
+        // the corner at the start of the side face, the one before it at its end.
         let copy = |joint: usize, direction: Direction, pcurve: &PCurve| {
-            (
-                lane_spec(self.edge_copy[&(edge, joint)], direction, pcurve.clone()),
-                e.t0(),
-                e.t1(),
-            )
+            let (pcurve, (t0, t1)) = match self.plan.mitre_copies.get(&(edge, joint)) {
+                Some(mitred) if joint == k => (mitred.after.clone(), mitred.range),
+                Some(mitred) => (mitred.before.clone(), mitred.range),
+                None => (pcurve.clone(), (e.t0(), e.t1())),
+            };
+            (lane_spec(self.edge_copy[&(edge, joint)], direction, pcurve), t0, t1)
         };
         let loops = match (e.start(), e.end()) {
             (Some(start), Some(end_vertex)) => {
@@ -1670,7 +2026,8 @@ impl Sweep {
                             PCurve::Line2(line) => PCurve::Line2(line.reparametrized(1.0, -ahead_by)),
                             side => side,
                         };
-                        (lane_spec(r, direction, side), r0, r1)
+                        let rail = world.edge(r);
+                        (lane_spec(r, direction, side), rail.t0(), rail.t1())
                     })
                 };
                 let forwards = rail(b, ahead, tb);

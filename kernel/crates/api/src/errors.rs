@@ -184,9 +184,6 @@ impl Coded for ParameterError {
             ParameterError::AxisNotStraight { axis } => {
                 data.segment("AxisNotStraight").objects([axis]);
             }
-            ParameterError::PathFromDifferentSketches(sketches) => {
-                data.segment("PathFromDifferentSketches").objects(sketches);
-            }
             ParameterError::TooFewSections => {
                 data.segment("TooFewSections");
             }
@@ -207,9 +204,6 @@ impl Coded for ParameterError {
             }
             ParameterError::GuidesBranch(curves) => {
                 data.segment("GuidesBranch").objects(curves);
-            }
-            ParameterError::PathOffProfile { distance } => {
-                data.segment("PathOffProfile").number(*distance);
             }
             ParameterError::DistanceNegative { distance } => {
                 data.segment("DistanceNegative").number(*distance);
@@ -550,9 +544,6 @@ impl Coded for SweepError {
             SweepError::TooShort(height) => {
                 data.segment("TooShort").number(*height);
             }
-            SweepError::AxisNotInPlane(segment) => {
-                data.segment("AxisNotInPlane").number(f64::from(*segment));
-            }
             SweepError::CrossesAxis(segment) => {
                 data.segment("CrossesAxis").number(f64::from(*segment));
             }
@@ -570,9 +561,6 @@ impl Coded for SweepError {
             }
             SweepError::Folds(segment) => {
                 data.segment("Folds").number(f64::from(*segment));
-            }
-            SweepError::NotNormalToPath(segment) => {
-                data.segment("NotNormalToPath").number(f64::from(*segment));
             }
             SweepError::TwistDoesNotClose => {
                 data.segment("TwistDoesNotClose");

@@ -17,7 +17,7 @@
 
 use pm_geometry::{ChainPiece, CurveChain, link_chains};
 use pm_naming::Name;
-use pm_numerics::Vec3;
+use pm_numerics::{Transform, Vec3};
 
 use crate::error::SketchError;
 use crate::graph::joined_points;
@@ -26,17 +26,21 @@ use crate::sketch::Sketch;
 
 /// Chosen entities as a chain.
 ///
-/// Invariant: every piece of `chain` is a whole entity, in the coordinates of the sketch (z = 0); `entities` has the
-/// name of the entity of each piece; `corners[i]` is the point at the start of piece i in the direction of travel (the
-/// solved point of the sketch); an open path has one corner more than pieces, the last its end; a closed
-/// path of several pieces has as many corners as pieces; a closed path of one closed entity has none. Established by
-/// [`Sketch::paths`].
+/// Invariant: every piece of `chain` is a whole entity, in the coordinates of the sketch (z = 0), or moved from them
+/// by a rigid motion ([`SketchPath::transformed`]), the pieces of a path joined from paths of several sketches each by
+/// that of its sketch ([`SketchPath::joined`]); `entities` has the name of the entity of each piece; `normals` the unit
+/// normal of the plane of the sketch of each piece (z in the coordinates of the sketch); `corners[i]` is the point at
+/// the start of piece i in the direction of travel (the solved point of the sketch); an open path has one corner more
+/// than pieces, the last its end; a closed path of several pieces has as many corners as pieces; a closed path of one
+/// closed entity has none. Established by [`Sketch::paths`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPath {
     /// The pieces in the direction of travel.
     pub chain: CurveChain,
     /// Per piece the name of its entity, e.g. for the name of what the piece sweeps.
     pub entities: Vec<Name>,
+    /// Per piece the normal of the plane of its sketch, in which it lies.
+    pub normals: Vec<Vec3>,
     /// The points between the pieces, see the invariant.
     pub corners: Vec<Vec3>,
 }
@@ -55,8 +59,93 @@ impl SketchPath {
         SketchPath {
             chain: self.chain.reversed(),
             entities: self.entities.iter().rev().cloned().collect(),
+            normals: self.normals.iter().rev().copied().collect(),
             corners,
         }
+    }
+
+    /// The same path moved by the rigid motion `t`, e.g. from the coordinates of its sketch into space.
+    ///
+    /// # Preconditions
+    /// `t` is a rigid motion.
+    ///
+    /// # Cost
+    /// O(pieces), a clone of every curve.
+    pub fn transformed(&self, t: &Transform) -> SketchPath {
+        SketchPath {
+            chain: self.chain.transformed(t),
+            entities: self.entities.clone(),
+            normals: self.normals.iter().map(|&n| t.apply_vector(n)).collect(),
+            corners: self.corners.iter().map(|&c| t.apply_point(c)).collect(),
+        }
+    }
+
+    /// The open paths `paths`, in common coordinates (e.g. in space, of several sketches), joined into one chain where
+    /// their ends lie within `tol` of each other: each end joins at most one end of another path, and every path is
+    /// reached from the first. The chain runs as [`link_chains`] links the paths in their order, from the free end of
+    /// the first (from its start if both of its ends are free), each path run backwards where it is joined at its end;
+    /// it is closed where the last path ends at the start of the first. At a joint the corner of the path before stays.
+    ///
+    /// # Parameters
+    /// - `paths`: the paths, each with at least one piece.
+    /// - `tol`: the distance within which two ends are one point, e.g. the linear resolution.
+    ///
+    /// # Errors
+    /// [`SketchError::NotAChain`] with the entities of the paths, sorted, if a path is closed, an end lies within `tol`
+    /// of more than one other, or the paths fall apart into several chains.
+    ///
+    /// # Cost
+    /// O(p²) comparisons of the ends of p paths, and a clone of every curve.
+    pub fn joined(paths: &[SketchPath], tol: f64) -> Result<SketchPath, SketchError> {
+        let not_a_chain = || {
+            let mut names: Vec<Name> = paths.iter().flat_map(|p| p.entities.iter().cloned()).collect();
+            names.sort();
+            names.dedup();
+            SketchError::NotAChain(names)
+        };
+        if paths.iter().any(|p| p.chain.is_closed()) {
+            return Err(not_a_chain());
+        }
+        // The ends as points, each a node of the first end within the tolerance of it.
+        let mut nodes: Vec<Vec3> = Vec::new();
+        let mut node = |q: Vec3| match nodes.iter().position(|&n| n.coincides(q, tol)) {
+            Some(i) => i,
+            None => {
+                nodes.push(q);
+                nodes.len() - 1
+            }
+        };
+        let ends: Vec<Option<(usize, usize)>> = paths
+            .iter()
+            .map(|p| Some((node(p.corners[0]), node(p.corners[p.corners.len() - 1]))))
+            .collect();
+        let links = link_chains(&ends).map_err(|_| not_a_chain())?;
+        let [link] = links.as_slice() else {
+            return Err(not_a_chain());
+        };
+        let mut pieces = Vec::new();
+        let (mut entities, mut normals, mut corners) = (Vec::new(), Vec::new(), Vec::new());
+        for &(i, backwards) in &link.items {
+            let path = if backwards {
+                paths[i].reversed()
+            } else {
+                paths[i].clone()
+            };
+            let from = usize::from(!corners.is_empty());
+            pieces.extend(path.chain.pieces().iter().cloned());
+            entities.extend(path.entities);
+            normals.extend(path.normals);
+            corners.extend(path.corners.into_iter().skip(from));
+        }
+        if link.closed {
+            corners.pop();
+        }
+        Ok(SketchPath {
+            chain: CurveChain::new(pieces, link.closed),
+            entities,
+            normals,
+            corners,
+        })
     }
 
     /// The closed path begun at its corner `corner`: the pieces and corners turned round so that it is the first.
@@ -73,12 +162,15 @@ impl SketchPath {
             self.corners.len()
         );
         let mut entities = self.entities.clone();
+        let mut normals = self.normals.clone();
         let mut corners = self.corners.clone();
         entities.rotate_left(corner);
+        normals.rotate_left(corner);
         corners.rotate_left(corner);
         SketchPath {
             chain: self.chain.starting_at(corner),
             entities,
+            normals,
             corners,
         }
     }
@@ -201,6 +293,7 @@ impl Sketch {
                         .iter()
                         .map(|&(i, _)| self.entity(chosen[i]).name.clone())
                         .collect(),
+                    normals: vec![Vec3::Z; link.items.len()],
                     corners,
                 }
             })
@@ -268,6 +361,56 @@ mod tests {
         check(&back);
         assert_eq!(back.corners[0], Vec3::new(3.0, 3.0, 0.0));
         assert_eq!(s.path(&[first, last, bend]), Ok(path), "the same however chosen");
+    }
+
+    #[test]
+    fn paths_of_several_sketches_join_in_space_where_their_ends_meet() {
+        // An L in one sketch, and a line in another sketch turned up about the x axis from the end of the L.
+        let mut s = empty();
+        let (a, b, c) = (
+            point(&mut s, 0.0, 0.0),
+            point(&mut s, 2.0, 0.0),
+            point(&mut s, 2.0, 1.0),
+        );
+        let (first, second) = (line(&mut s, a, b), line(&mut s, b, c));
+        let flat = s.path(&[first, second]).expect("a chain");
+        assert_eq!(flat.normals, vec![Vec3::Z; 2], "in the plane of its sketch");
+        let mut t = empty();
+        let (d, e) = (point(&mut t, 0.0, 0.0), point(&mut t, 0.0, 3.0));
+        let rising = line(&mut t, e, d);
+        let up = t.path(&[rising]).expect("a line");
+        let raised = up.transformed(&Transform::from_translation(Vec3::new(2.0, 1.0, 0.0)).then(
+            &Transform::from_rotation_about(Vec3::new(2.0, 1.0, 0.0), Vec3::X, std::f64::consts::FRAC_PI_2),
+        ));
+        check(&raised);
+        assert!(
+            raised.normals[0].dist(-Vec3::Y) < 1e-12,
+            "the normal turned with the sketch"
+        );
+        // The line of the second sketch ends at the end of the L, so it runs backwards after it.
+        let joined = SketchPath::joined(&[flat.clone(), raised.clone()], 1e-9).expect("one chain");
+        check(&joined);
+        assert!(!joined.chain.is_closed());
+        assert_eq!(joined.chain.pieces().len(), 3);
+        assert_eq!(joined.entities[2], raised.entities[0]);
+        assert!(joined.normals[2].dist(-Vec3::Y) < 1e-12);
+        assert!(
+            joined.corners[3].dist(Vec3::new(2.0, 1.0, 3.0)) < 1e-12,
+            "the far end of the raised line"
+        );
+        // Apart, or closed, they form no chain.
+        let away = raised.transformed(&Transform::from_translation(Vec3::new(0.0, 0.0, 1.0)));
+        assert!(matches!(
+            SketchPath::joined(&[flat.clone(), away], 1e-9),
+            Err(SketchError::NotAChain(_))
+        ));
+        let p = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)].map(|(x, y)| point(&mut s, x, y));
+        let sides: Vec<EntityId> = (0..3).map(|i| line(&mut s, p[i], p[(i + 1) % 3])).collect();
+        let ring = s.path(&sides).expect("a triangle");
+        assert!(matches!(
+            SketchPath::joined(&[flat, ring], 1e-9),
+            Err(SketchError::NotAChain(_))
+        ));
     }
 
     #[test]

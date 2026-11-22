@@ -1123,8 +1123,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.AngleNotPositive': 'Der Winkel muss größer als 0 sein.',
   'error.Parameter.AngleAboveFullTurn': 'Der Winkel darf höchstens eine volle Umdrehung (360°) sein.',
   'error.Parameter.AxisNotStraight': '{o0} ist nicht gerade. Eine Linie oder eine gerade Kante als Achse wählen.',
-  'error.Parameter.PathFromDifferentSketches':
-    'Der Pfad liegt in mehr als einer Skizze ({objects}). Linien und Bögen einer Skizze wählen.',
   'error.Parameter.TooFewSections':
     'Eine Ausformung braucht Bereiche oder Kurven von mindestens zwei Skizzen, einen Querschnitt je Skizze.',
   'error.Parameter.SectionNotConnected':
@@ -1143,8 +1141,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.GuidesBranch':
     '{objects} treffen sich in einem Punkt. Kurven von Leitkurven, die sich berühren, bilden eine Leitkurve, die sich ' +
     'nicht verzweigen kann.',
-  'error.Parameter.PathOffProfile':
-    'Der Pfad beginnt nicht in der Ebene des Profils (Abstand {n0} mm). Den Pfad auf dieser Ebene beginnen lassen.',
   'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche oder eine Ebene wählen.',
   'error.Parameter.SilhouetteUnsupported':
     'Die Silhouette von {o0} lässt sich noch nicht übernehmen: Nur Zylinder werden umrissen.',
@@ -1212,13 +1208,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Check.Waist': 'Die Fläche {o0} verengt sich auf {n0} mm, unter die Mindestgröße.',
   'error.Operation.Profile.GapAtCorner': 'Das Profil hat eine Lücke an einer Ecke.',
   'error.Operation.Sweep.TooShort': 'Das Profil bewegt sich eine zu kurze Strecke ({n0} mm).',
-  'error.Operation.Sweep.AxisNotInPlane':
-    'Die Drehachse liegt nicht in der Ebene des Profils. Beim Sweep ist das die Achse eines Bogens des Pfads: ' +
-    'Der Pfad muss dort senkrecht zum Profil verlaufen.',
   'error.Operation.Sweep.CrossesAxis': 'Das Profil kreuzt die Achse. Das Profil auf einer Seite der Achse halten.',
   'error.Operation.Sweep.Unsupported':
-    'Aus {o0} lässt sich noch keine Fläche bilden: Nur Linien, Kreise und Kreisbögen werden um eine Achse gedreht ' +
-    'oder mit einer Formschräge versehen.',
+    'Aus {o0} lässt sich noch keine Fläche bilden: Nur Linien, Kreise und Kreisbögen werden mit einer Formschräge ' +
+    'versehen, an einer Ecke des Pfads nur Linien, Kreise, Ellipsen und Splines ohne Gewichte auf Gehrung ' +
+    'geschnitten, und eine Kurve ohne eigene Rotationsfläche (etwa eine Ellipse) dreht sich nur um eine Achse, die ' +
+    'sie nicht berührt.',
   'error.Operation.Sweep.DraftCollapses':
     'Die Formschräge lässt {o0} vor dem Ende verschwinden. Winkel der Formschräge oder Tiefe verkleinern.',
   'error.Operation.Sweep.DraftCrosses':
@@ -1226,13 +1221,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Sweep.UnsupportedPath':
     'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen und ' +
     'Ellipsen in einer Ebene bestehen.',
-  'error.Operation.Sweep.PathCorner': 'Der Pfad hat eine Ecke. Seine Kurven müssen tangential ineinander übergehen.',
+  'error.Operation.Sweep.PathCorner':
+    'An einer Ecke des Pfads lässt sich das Profil nicht auf Gehrung führen: Der Pfad kehrt dort um, oder eine Kurve ' +
+    'an der Ecke ist gebogen oder verdreht. Auf Gehrung laufen nur gerade Stücke ohne Verdrehung.',
   'error.Operation.Sweep.Folds':
     'Das Profil würde sich entlang des Pfads überschlagen: Ein Teil davon reicht bis zum Krümmungsmittelpunkt des ' +
-    'Pfads, oder die Verdrehung ist für die Länge des Pfads zu schnell.',
-  'error.Operation.Sweep.NotNormalToPath':
-    'Das Profil steht dort, wo sich der Pfad krümmt, nicht senkrecht zum Pfad. Ein schräges Profil lässt sich nur ' +
-    'entlang einer Geraden austragen.',
+    'Pfads, ein schräges Profil trifft seine eigenen Seitenlinien, oder die Verdrehung ist für die Länge des Pfads ' +
+    'zu schnell.',
   'error.Operation.Sweep.TwistDoesNotClose':
     'Der Pfad ist geschlossen, die Verdrehung aber keine ganze Zahl von Umdrehungen: Das Profil träfe am Anfang ' +
     'nicht auf sich selbst.',

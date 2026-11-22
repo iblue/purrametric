@@ -2682,6 +2682,9 @@ impl Builder<'_> {
         if hole_instance(op).is_some() {
             return Err(unsupported(&format!("edge query of a hole {}", describe(query))));
         }
+        if op == "opSweep" && kind == Some("MID_CAP_EDGE") {
+            return self.mid_cap_edge(id, data, query);
+        }
         if !is_sweep(op) || !matches!(kind, Some("CAP_EDGE" | "SWEPT_EDGE")) {
             return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
         }

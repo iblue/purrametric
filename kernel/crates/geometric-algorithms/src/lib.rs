@@ -145,13 +145,43 @@ pub trait GeometricAlgorithmsCurve {
     /// own (an ellipse, a rational curve, a curve on a surface): the geometry does not have that type yet.
     ///
     /// # Preconditions
-    /// t0 < t1; 0 < `angle` ≤ 2π; `tol` > 0; the curve over [t0, t1] lies within `tol` in a plane through the axis,
-    /// on one side of the axis and not on it (its ends may lie on it); a circle crosses the half plane of the curve.
+    /// t0 < t1; 0 < `angle` ≤ 2π; `tol` > 0; the curve over [t0, t1] lies within `tol` in a plane through the axis, or
+    /// is a line across the axis ([`GeometricAlgorithmsCurve::is_meridian`]), on one side of the axis and not on it
+    /// (its ends may lie on it); a circle crosses the half plane of the curve.
     ///
     /// # Cost
     /// O(1): three evaluations, an arc tangent and a sine and cosine; for a NURBS curve the piece over the range and its
     /// surface of revolution ([`pm_geometry::NurbsSurface::revolution`]).
     fn revolve(&self, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved>;
+
+    /// True if the curve over [t0, t1] lies within `tol` in a plane through `axis` (a meridian plane of the turn about
+    /// it), or is a line across the axis, whose turn sweeps the plane it lies in: the curves whose surface of
+    /// revolution [`GeometricAlgorithmsCurve::revolve`] builds. A line runs across the axis where its height along it
+    /// changes by at most `tol`; a NURBS curve lies in the plane where the control points of its piece do; an ellipse
+    /// and a curve on a surface lie in none here.
+    ///
+    /// # Preconditions
+    /// t0 < t1; `axis` has a unit direction; the curve does not lie on the axis.
+    ///
+    /// # Cost
+    /// O(1): three evaluations; for a NURBS curve its piece over the range.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // About the y axis: a line along y beside it lies in a plane through it, a line along x below it runs across
+    /// // it, a line along (1, 1, 0) below it does neither.
+    /// let axis = Line::new(Vec3::ZERO, Vec3::Y);
+    /// let line = |direction: Vec3| Curve::Line(Line::new(Vec3::new(0.0, 0.0, -1.0), direction));
+    /// assert!(line(Vec3::Y).is_meridian(0.0, 1.0, &axis, 1e-9));
+    /// assert!(line(Vec3::X).is_meridian(0.0, 1.0, &axis, 1e-9));
+    /// let oblique = Vec3::new(1.0, 1.0, 0.0) * (1.0 / 2f64.sqrt());
+    /// assert!(!line(oblique).is_meridian(0.0, 1.0, &axis, 1e-9));
+    /// ```
+    fn is_meridian(&self, t0: f64, t1: f64, axis: &Line, tol: f64) -> bool;
 
     /// The surface the curve over [t0, t1] sweeps moved along `spine` from the parameter `at`, where it lies, to `to`,
     /// twisted by `twist` (see [`pm_geometry::SweepSurface`]), with the curves in its parameter plane of its rims and
@@ -1612,6 +1642,10 @@ pub trait GeometricAlgorithmsPCurve {
 impl GeometricAlgorithmsCurve for Curve {
     fn extrude(&self, vector: Vec3, tol: f64) -> Extruded {
         create::extrude(self, vector, tol)
+    }
+
+    fn is_meridian(&self, t0: f64, t1: f64, axis: &Line, tol: f64) -> bool {
+        create::is_meridian(self, t0, t1, axis, tol)
     }
 
     fn revolve(&self, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved> {

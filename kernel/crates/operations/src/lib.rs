@@ -409,29 +409,31 @@ pub trait OperationsWorld {
 
     /// A new solid in the same world, named `body`: the profile turned about `axis` by `angle` (counterclockwise
     /// looking against the direction of the axis); a full turn for an angle of exactly 2π. The profile is a sheet of
-    /// one face on a plane through the axis, on one side of it, and stays unchanged; `name` as for
-    /// [`OperationsWorld::extrude`].
+    /// one face on a plane, through the axis or not, and stays unchanged; `name` as for [`OperationsWorld::extrude`].
     ///
     /// The same product as the extrusion, with a turn as the path: the side edges are circles about the axis, the side
-    /// faces surfaces of revolution (planes, cylinders, cones, spheres and tori), the cap at the end lies in the plane
-    /// of the profile turned. Orientation and smooth side edges follow the same rules, with the velocity of the turn,
-    /// axis × x for the direction x from the axis to the profile, in place of the vector. An object of the profile on
-    /// the axis does not move (see [`SweepCell`]): a vertex there gives no side edge and is one vertex at both ends, a
-    /// line there gives no side face and is one edge between the caps. A full turn has no caps and no copies; its side
-    /// edges are ring edges. Without caps, every inner loop of the profile and every piece of a loop between two of its
-    /// edges on the axis sweeps a shell of its own: the one that points outwards is the outer shell, the others are
-    /// cavities. A turn that leaves its ends closer than the minimum size at the point of the profile farthest from the
-    /// axis is a full turn. A profile on one side of the axis turned by at most a full turn does not intersect itself;
-    /// the result is valid if the profile is. The cells carry the segment of the path, always 0 here.
+    /// faces surfaces of revolution (planes, cylinders, cones, spheres and tori, NURBS surfaces of revolution of
+    /// splines, and where an edge has no analytic one, such as an ellipse or an edge off every plane through the axis,
+    /// the sweep surface along a circle about the axis), the cap at the end lies in the plane of the profile turned.
+    /// Every point of the profile moves through its plane to the same side, as along a path
+    /// ([`OperationsWorld::sweep`]). Orientation and smooth side edges follow the same rules, with the velocity of the
+    /// turn, axis × x for the direction x from the axis to the profile, in place of the vector. An object of the
+    /// profile on the axis does not move (see [`SweepCell`]): a vertex there gives no side edge and is one vertex at
+    /// both ends, a line there gives no side face and is one edge between the caps. A full turn has no caps and no
+    /// copies; its side edges are ring edges. Without caps, every inner loop of the profile and every piece of a loop
+    /// between two of its edges on the axis sweeps a shell of its own: the one that points outwards is the outer shell,
+    /// the others are cavities. A turn that leaves its ends closer than the minimum size at the point of the profile
+    /// farthest from the axis is a full turn. A profile on one side of the axis turned by at most a full turn does not
+    /// intersect itself; the result is valid if the profile is. The cells carry the segment of the path, always 0 here.
     ///
     /// # Preconditions
     /// The profile is a sheet of one face on a plane; 0 < `angle` ≤ 2π; the callback names every face.
     ///
     /// # Errors
-    /// [`SweepError::AxisNotInPlane`] if the axis does not lie in the plane of the profile; [`SweepError::CrossesAxis`]
-    /// if the profile lies on both sides of it; [`SweepError::TooShort`] if the point of the profile farthest from the
-    /// axis moves less than the minimum size; [`SweepError::Unsupported`] for an edge whose surface of revolution has
-    /// no type of the geometry yet.
+    /// [`SweepError::CrossesAxis`] if the profile lies on both sides of the axis (for an axis off its plane, of the
+    /// line in its plane where the turn moves points along the plane); [`SweepError::TooShort`] if the point of the
+    /// profile farthest from the axis moves less than the minimum size; [`SweepError::Unsupported`] for an edge without
+    /// an analytic surface of revolution that reaches the axis, where its sweep surface would not be regular.
     ///
     /// # Cost
     /// As [`OperationsWorld::extrude`]; a full turn creates no copies and no caps.
@@ -450,11 +452,13 @@ pub trait OperationsWorld {
     /// its axis; any other segment, and every segment with a twist, the motion of the frame of the path along it,
     /// turned about the tangent by the twist (side faces on sweep surfaces, folded to cylinders and tori where they
     /// are). The profile keeps its place relative to the path (it is carried rigidly, not projected), so a path that
-    /// starts in the plane of the profile and perpendicular to it keeps the profile perpendicular. The product has
-    /// side faces per segment and copies of the edges and vertices at every joint, smooth between two segments
-    /// where the path is tangent and its curvature, times the twist, changes within the tolerance, and caps only at
-    /// the ends of an open path. Everything else as for [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`],
-    /// per segment.
+    /// starts in the plane of the profile and perpendicular to it keeps the profile perpendicular. At a corner of the
+    /// path the frame turns by the angle of the corner about the axis across both tangents, and the segments on both
+    /// sides meet on the plane that halves that angle (a mitre), where the copies of the edges are the profile moved
+    /// along the tangent onto it. The product has side faces per segment and copies of the edges and vertices at every
+    /// joint, smooth between two segments where the path is tangent and its curvature, times the twist, changes within
+    /// the tolerance, and caps only at the ends of an open path. Everything else as for [`OperationsWorld::extrude`]
+    /// and [`OperationsWorld::revolve`], per segment.
     ///
     /// Not checked: whether segments far apart along the path sweep through each other (a path that comes back across
     /// itself); the result is then not valid.
@@ -464,10 +468,12 @@ pub trait OperationsWorld {
     ///
     /// # Errors
     /// [`SweepError::UnsupportedPath`] for a segment that is no motion of the profile (see [`SweepError`]);
-    /// [`SweepError::PathCorner`] where the path is not tangent; [`SweepError::Reverses`] for a segment that sweeps to
-    /// the other side of the profile; [`SweepError::Folds`] where the profile reaches the centre of curvature of the
-    /// path or a screw line of an oblique profile crosses its plane again; [`SweepError::NotNormalToPath`] for an
-    /// oblique profile at a bending segment; [`SweepError::TwistDoesNotClose`] for a closed path whose twist is no
+    /// [`SweepError::PathCorner`] where the path runs back or has a corner next to a segment that is no translation;
+    /// [`SweepError::TooShort`] where the mitres of a segment cross within the profile; [`SweepError::Unsupported`] for
+    /// an edge whose copy on a mitre has no exact form; [`SweepError::Reverses`] for a segment that sweeps to
+    /// the other side of the profile; [`SweepError::Folds`] where a point of the profile does not move forward through
+    /// its plane (it reaches the centre of curvature of the path, an oblique profile meets its own side lines, or the
+    /// twist turns it faster than it moves); [`SweepError::TwistDoesNotClose`] for a closed path whose twist is no
     /// whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
     ///
     /// # Cost
@@ -784,11 +790,7 @@ pub trait OperationsWorld {
     /// let up = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 2.0, false);
     /// let bend_frame = Frame::new(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, -Vec3::X).expect("not parallel");
     /// let bend = ChainPiece::new(Curve::Circle(Circle::new(bend_frame, 3.0)), 0.0, FRAC_PI_2, false);
-    /// let path = SweepPath {
-    ///     chain: CurveChain::new(vec![up, bend], false),
-    ///     normal: Vec3::Y,
-    ///     twist: 0.0,
-    /// };
+    /// let path = SweepPath::planar(CurveChain::new(vec![up, bend], false), Vec3::Y, 0.0);
     ///
     /// let mut world = World::new();
     /// let profile = world.curve_profile(plane, &[line]).expect("the corners match");

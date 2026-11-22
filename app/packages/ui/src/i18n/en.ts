@@ -1084,8 +1084,6 @@ export const en = {
   'error.Parameter.AngleNotPositive': 'The angle must be greater than 0.',
   'error.Parameter.AngleAboveFullTurn': 'The angle must be at most a full turn (360°).',
   'error.Parameter.AxisNotStraight': '{o0} is not straight. Choose a line or a straight edge as the axis.',
-  'error.Parameter.PathFromDifferentSketches':
-    'The path lies in more than one sketch ({objects}). Choose lines and arcs of one sketch.',
   'error.Parameter.TooFewSections': 'A loft needs regions or curves of at least two sketches, one section per sketch.',
   'error.Parameter.SectionNotConnected':
     'What is chosen in {o0} forms more than one profile or chain, or holds both regions and curves. A section is ' +
@@ -1101,8 +1099,6 @@ export const en = {
   'error.Parameter.GuideNotCurve': '{o0} is a point and gives no curve to guide the loft. Pick a curve or an edge.',
   'error.Parameter.GuidesBranch':
     '{objects} meet at one point. Curves of guides that touch form one guide, which cannot branch.',
-  'error.Parameter.PathOffProfile':
-    'The path does not start in the plane of the profile (distance {n0} mm). Let the path begin on that plane.',
   'error.Parameter.NotPlanarFace': '{o0} is not planar. Choose a planar face or a plane.',
   'error.Parameter.SilhouetteUnsupported': 'The silhouette of {o0} cannot be taken yet: only cylinders are outlined.',
   'error.Parameter.ProjectionUnsupported':
@@ -1165,26 +1161,23 @@ export const en = {
   'error.Check.Waist': 'The face {o0} narrows to {n0} mm, below the minimum size.',
   'error.Operation.Profile.GapAtCorner': 'The profile has a gap at a corner.',
   'error.Operation.Sweep.TooShort': 'The profile moves too short a distance ({n0} mm).',
-  'error.Operation.Sweep.AxisNotInPlane':
-    'The axis of the turn does not lie in the plane of the profile. In a sweep it is the axis of an arc of the ' +
-    'path: the path must run perpendicular to the profile there.',
   'error.Operation.Sweep.CrossesAxis': 'The profile crosses the axis. Keep it on one side of the axis.',
   'error.Operation.Sweep.Unsupported':
-    'No surface can be built from {o0} yet: only lines, circles and arcs of circles are turned about an axis or ' +
-    'drafted.',
+    'No surface can be built from {o0} yet: only lines, circles and arcs of circles are drafted, only lines, ' +
+    'circles, ellipses and splines without weights are mitred at a corner of the path, and a curve without a ' +
+    'surface of revolution of its own (such as an ellipse) turns only about an axis it does not touch.',
   'error.Operation.Sweep.DraftCollapses':
     'The draft moves {o0} to nothing before the end. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.DraftCrosses':
     'The draft moves {o0} and {o1} onto each other. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.UnsupportedPath':
     'The profile cannot be swept along a curve of the path: it may consist of lines, arcs and ellipses in one plane.',
-  'error.Operation.Sweep.PathCorner': 'The path has a corner. Its curves must meet tangentially.',
+  'error.Operation.Sweep.PathCorner':
+    'The profile cannot be mitred at a corner of the path: the path runs back there, or a curve at the corner bends ' +
+    'or is twisted. Only straight pieces without twist are mitred.',
   'error.Operation.Sweep.Folds':
     'The profile would fold over itself along the path: a part of it reaches the centre of curvature of the path, ' +
-    'or the twist is too fast for the length of the path.',
-  'error.Operation.Sweep.NotNormalToPath':
-    'The profile is not perpendicular to the path where the path bends. An oblique profile is swept along a straight ' +
-    'line only.',
+    'an oblique profile meets its own side lines, or the twist is too fast for the length of the path.',
   'error.Operation.Sweep.TwistDoesNotClose':
     'The path is closed, but the twist is no whole number of turns: the profile would not meet itself at the start.',
   'error.Operation.Sweep.Reverses':

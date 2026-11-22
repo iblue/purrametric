@@ -154,14 +154,6 @@ pub enum ParameterError {
         /// The axis.
         axis: Name,
     },
-    /// Sweep: the entities of the path lie in more than one sketch. The sketches, sorted by name.
-    PathFromDifferentSketches(Vec<Name>),
-    /// Sweep: the path does not start in the plane of the profile: no end of an open path, and no point between two
-    /// entities of a closed one, lies in it.
-    PathOffProfile {
-        /// The distance of the nearest of them from the plane, in mm.
-        distance: f64,
-    },
     /// Loft: the profile lies in fewer than two sketches. A loft takes one section per sketch and needs two at least.
     TooFewSections,
     /// Loft: the regions chosen in this sketch form more than one profile, its curves more than one chain, or it has

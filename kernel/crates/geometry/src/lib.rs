@@ -137,7 +137,7 @@ pub use coincidence::Coincidence;
 pub use comb::{COMB_END_INSET, COMB_LENGTH_CHORDS, COMB_MIN_TEETH_PER_SPAN, CombTooth};
 pub use cone::Cone;
 pub use curve::{Carrier, Continuation, Curve, CurveContinuation};
-pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, link_chains};
+pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, link_chains};
 pub use curve_support::{CurveSupport, CurveSupportPoint};
 pub use cylinder::Cylinder;
 pub use derivatives::{

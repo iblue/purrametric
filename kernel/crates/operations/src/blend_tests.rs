@@ -3980,8 +3980,8 @@ fn twisted_ring(world: &mut World, turns: f64) -> BodyId {
         .collect();
     let profile = crate::ProfileLoop { segments, corners };
     let frame = pm_geometry::Frame::new(Vec3::new(150.0, 0.0, 0.0), Vec3::Y, -Vec3::X).expect("not parallel");
-    let path = crate::SweepPath {
-        chain: pm_geometry::CurveChain::new(
+    let path = crate::SweepPath::planar(
+        pm_geometry::CurveChain::new(
             vec![pm_geometry::ChainPiece::new(
                 pm_geometry::Curve::Circle(pm_geometry::Circle::new(frame, 150.0)),
                 0.0,
@@ -3990,9 +3990,9 @@ fn twisted_ring(world: &mut World, turns: f64) -> BodyId {
             )],
             true,
         ),
-        normal: Vec3::Y,
-        twist: turns * 2.0 * PI / (2.0 * PI * 150.0),
-    };
+        Vec3::Y,
+        turns * 2.0 * PI / (2.0 * PI * 150.0),
+    );
     let profile = sheet(world, std::slice::from_ref(&profile));
     let name = crate::tests::name(Token::Body, 2);
     world

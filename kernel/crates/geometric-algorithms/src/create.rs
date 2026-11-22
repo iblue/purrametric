@@ -79,6 +79,8 @@ pub struct Extruded {
     pub normal_reversed: bool,
     /// The derivative of the side lines in the parameter plane: (u, v) per unit of arc length along the vector.
     side_direction: Vec2,
+    /// The unit direction of the vector.
+    direction: Vec3,
 }
 
 impl Extruded {
@@ -86,6 +88,111 @@ impl Extruded {
     /// 0 to |vector| (arc length).
     pub fn side(&self, t: f64) -> PCurve {
         PCurve::Line2(Line2::new(self.start.eval(t), self.side_direction))
+    }
+
+    /// The curve where `plane` cuts this extrusion of `curve`, in the parameter plane of the surface: the point of the
+    /// curve at t moved along the unit direction d of the extrusion by s(t) = (q − curve(t)) · m / (d · m) onto the
+    /// plane (q a point and m the normal of the plane), start(t) + s(t) · side direction, which is the image of the
+    /// curve in [`Curve::projected_along`] lying on the surface. The side lines run on beyond both rims, so the plane
+    /// may cut the surface before its start or beyond its end. In the parameter t′ = scale · t + shift of that image,
+    /// exact: a line on the plane of a line (s is affine in t), a sinusoid on the cylinder or the extrusion of a conic
+    /// (s is a + b · cos t + c · sin t, and u runs along t), the graph of s over t on the extrusion of an open NURBS
+    /// curve that is not rational (s has the control values of its control points, and t the Greville abscissae of
+    /// its knots).
+    ///
+    /// # Parameters
+    /// - `curve`: the curve the extrusion was built from.
+    /// - `plane`: the plane that cuts it.
+    /// - `scale`, `shift`: the map t′ = scale · t + shift of [`Curve::projected_along`] for `curve`.
+    ///
+    /// # Returns
+    /// The curve in the parameter plane; None for a rational or periodic NURBS curve and a curve on a surface, for
+    /// which (t, s(t)) has no exact form in the parameter plane.
+    ///
+    /// # Preconditions
+    /// `curve` is the curve this extrusion was built from; d leaves the plane; scale > 0, and (scale, shift) is (1, 0)
+    /// for a NURBS curve.
+    ///
+    /// # Cost
+    /// O(1) for a line and a conic, O(control points) and two allocations for a NURBS curve.
+    pub fn section(&self, curve: &Curve, plane: &Plane, scale: f64, shift: f64) -> Option<PCurve> {
+        let m = plane.frame().z();
+        let across = self.direction.dot(m);
+        assert!(
+            compare_exact(
+                across,
+                0.0,
+                "the precondition that the extrusion leaves the plane, as given"
+            ) != Ordering::Equal,
+            "a plane cuts an extrusion it is not parallel to, got the direction {:?} for the normal {m:?}",
+            self.direction
+        );
+        let reach = |p: Vec3| plane.distance_along(p, self.direction);
+        let PCurve::Line2(start) = &self.start else {
+            panic!("the rim of an extrusion at its start is a line in the parameter plane");
+        };
+        let side = self.side_direction;
+        match curve {
+            Curve::Line(line) => {
+                let rate = -line.direction().dot(m) / across;
+                let section = Line2::new(
+                    start.origin() + side * reach(line.origin()),
+                    start.direction() + side * rate,
+                );
+                Some(PCurve::Line2(section.reparametrized(1.0 / scale, -shift / scale)))
+            }
+            Curve::Circle(_) | Curve::Ellipse(_) => {
+                let (frame, a, b) = match curve {
+                    Curve::Circle(c) => (*c.frame(), c.radius(), c.radius()),
+                    Curve::Ellipse(e) => (*e.frame(), e.major(), e.minor()),
+                    _ => unreachable!("a conic"),
+                };
+                // u runs along t and the side lines along v on the cylinder and the extrusion of a conic.
+                let (rate, sv) = (start.direction().x, side.y);
+                let (sc, ss) = (-a * frame.x().dot(m) / across, -b * frame.y().dot(m) / across);
+                // The wave in t′ = t + shift: cos(t′ − shift) and sin(t′ − shift) expanded.
+                let (sn, cs) = sin_cos(shift);
+                let (wc, ws) = (sc * cs - ss * sn, sc * sn + ss * cs);
+                let origin = Vec2::new(
+                    start.origin().x - rate * shift,
+                    start.origin().y + sv * reach(frame.origin()),
+                );
+                Some(PCurve::Sinusoid2(Sinusoid2::new(origin, rate, sv * wc, sv * ws)))
+            }
+            Curve::Nurbs(nurbs) => {
+                assert!(
+                    equal_exact(
+                        &scale,
+                        &1.0,
+                        "the map of the image of a NURBS curve, given as 1 by its construction"
+                    ) && equal_exact(
+                        &shift,
+                        &0.0,
+                        "the map of the image of a NURBS curve, given as 0 by its construction"
+                    ),
+                    "the image of a NURBS curve keeps its parameter, got the scale {scale} and the shift {shift}"
+                );
+                if nurbs.is_rational() || nurbs.knots().is_periodic() {
+                    return None;
+                }
+                let (rate, sv) = (start.direction().x, side.y);
+                let knots = nurbs.knots();
+                let p = knots.degree();
+                let points = nurbs
+                    .points()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &point)| {
+                        let greville = knots.knots()[i + 1..=i + p].iter().sum::<f64>() / p as f64;
+                        Vec2::new(start.origin().x + rate * greville, start.origin().y + sv * reach(point))
+                    })
+                    .collect();
+                let graph = NurbsCurve2::new(Arc::clone(knots), points, Vec::new())
+                    .expect("the graph of a function over its parameter is regular: u grows with t");
+                Some(PCurve::Nurbs2(Arc::new(graph)))
+            }
+            Curve::Surface(_) => None,
+        }
     }
 }
 
@@ -952,6 +1059,7 @@ pub(crate) fn extrude(curve: &Curve, vector: Vec3, tol: f64) -> Extruded {
         end,
         normal_reversed,
         side_direction,
+        direction,
     }
 }
 
@@ -1019,13 +1127,59 @@ fn swept(curve: &Curve, direction: Vec3, height: f64) -> Parts {
     (surface, rim(0.0), rim(height), Vec2::Y)
 }
 
+/// See [`crate::GeometricAlgorithmsCurve::is_meridian`]: the deviation of the curve from the plane through the axis
+/// and its point farthest from it among its ends and its middle, against `tol`: of both ends for a line, which may
+/// instead run across the axis (its height changes by at most `tol`); of the centre and of the normal times the radius
+/// for a circle; of the control points of the piece for a NURBS curve. Every other curve lies in no such plane here.
+pub(crate) fn is_meridian(curve: &Curve, t0: f64, t1: f64, axis: &Line, tol: f64) -> bool {
+    let (a, o) = (axis.direction(), axis.origin());
+    let farthest = [t0, (t0 + t1) / 2.0, t1]
+        .into_iter()
+        .map(|t| (curve.eval(t) - o).perpendicular_to(a))
+        .fold(Vec3::ZERO, |best, d| {
+            let farther = compare_exact(
+                d.length(),
+                best.length(),
+                "distances of candidates from the axis, the farthest of which wins; a tie keeps the first",
+            ) == Ordering::Greater;
+            if farther { d } else { best }
+        });
+    let Some(frame) = Frame::new(o, a, farthest) else {
+        return false;
+    };
+    // The distance from the plane through the axis and the farthest point against the tolerance: within it a point lies
+    // in that plane.
+    let on = |p: Vec3| match classify(frame.local(p).y, tol) {
+        Comparison::Within => true,
+        Comparison::Less | Comparison::Greater => false,
+    };
+    match curve {
+        Curve::Line(line) => {
+            // The change of the height along the line against the tolerance: within it the line runs across the axis.
+            let across = classify(line.direction().dot(a) * (t1 - t0), tol) == Comparison::Within;
+            across || (on(line.eval(t0)) && on(line.eval(t1)))
+        }
+        Curve::Circle(circle) => {
+            // The angle of the normal of the circle against the normal of the plane, times its radius, against the
+            // tolerance: within it, and with its centre on the plane, the circle lies in it.
+            let tilted = circle.frame().z().cross(frame.y()).length() * circle.radius();
+            classify(tilted, tol) == Comparison::Within && on(circle.frame().origin())
+        }
+        Curve::Nurbs(nurbs) => nurbs
+            .piece(t0, t1)
+            .is_ok_and(|piece| piece.points().iter().all(|&p| on(p))),
+        Curve::Ellipse(_) | Curve::Surface(_) => false,
+    }
+}
+
 /// See [`crate::GeometricAlgorithmsCurve::revolve`]. In the frame of the axis with x towards the half plane of the
 /// curve (the direction from the axis to the point of the curve farthest from it among its ends and its middle), a
 /// point has the distance ρ from the axis and the height h along it:
 ///
 /// - A line along which ρ changes by at most `tol` sweeps a cylinder, one along which h changes by at most `tol` a
 ///   plane perpendicular to the axis (with its origin on the axis, so that the circles of the turn are centred at
-///   (0, 0)), any other a cone about its far end, whose apex lies on the axis.
+///   (0, 0)), also where it does not lie in a plane through the axis, any other a cone about its far end, whose apex
+///   lies on the axis.
 /// - A circle whose centre lies within `tol` of the axis sweeps a sphere, any other a torus with the signed distance
 ///   of the centre as its major radius: a ring, or a lemon or apple where the circle crosses the axis.
 /// - A NURBS curve without weights sweeps its NURBS surface of revolution ([`NurbsSurface::revolution`]) within
@@ -1186,8 +1340,11 @@ fn revolve_line(line: &Line, t0: f64, t1: f64, frame: &Frame, angle: f64, tol: f
             Plane::new(Frame::new(frame.origin() + a * height, a, frame.x()).expect("x is perpendicular to the axis"));
         let (s, c) = sin_cos(angle);
         let turned = |p: Vec2| Vec2::new(c * p.x - s * p.y, s * p.x + c * p.y);
-        let origin = Vec2::new(local(0.0).x, 0.0);
-        let direction = Vec2::new(d_rho, 0.0);
+        // The line in the coordinates of the plane, also off the plane through the axis.
+        let PCurve::Line2(on) = plane.line_on_plane(line) else {
+            unreachable!("a line on a plane is a line in its coordinates")
+        };
+        let (origin, direction) = (on.origin(), on.direction());
         let start = PCurve::Line2(Line2::new(origin, direction));
         let end = PCurve::Line2(Line2::new(turned(origin), turned(direction)));
         return (Surface::Plane(plane), start, end);
@@ -2077,6 +2234,63 @@ mod tests {
     use crate::GeometricAlgorithmsCurve;
 
     use pm_geometry::{ChainPiece, CurveChain, LoftAnchor, NurbsCurve};
+
+    /// Asserts that the section of the extrusion of `curve` over [t0, t1] along `vector` by `plane` lies on the surface
+    /// where the curve moved onto the plane lies ([`Curve::projected_along`]).
+    fn assert_section(curve: &Curve, (t0, t1): (f64, f64), vector: Vec3, plane: &Plane) {
+        let extruded = curve.extrude(vector, LINEAR_RESOLUTION);
+        let direction = vector.normalized().expect("not zero");
+        let (image, scale, shift) = curve.projected_along(direction, plane).expect("an exact image");
+        let section = extruded.section(curve, plane, scale, shift).expect("an exact section");
+        for k in 0..=12 {
+            let t = t0 + (t1 - t0) * f64::from(k) / 12.0;
+            let s = scale * t + shift;
+            let uv = section.eval(s);
+            let on = extruded.surface.eval(uv.x, uv.y);
+            assert!(
+                on.dist(image.eval(s)) < 1e-11,
+                "{} at {t}: {on:?}",
+                curve.variant_name()
+            );
+        }
+    }
+
+    #[test]
+    fn the_section_of_an_extrusion_by_a_plane_is_exact_in_its_parameter_plane() {
+        // Before the start of the extrusion and beyond its end: the side lines run on.
+        let plane = Plane::new(Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 0.0, 1.0), Vec3::Y).expect("frame"));
+        let ground = Frame::new(Vec3::new(0.5, -0.5, 0.0), Vec3::Z, Vec3::new(1.0, 2.0, 0.0)).expect("frame");
+        let line = Curve::Line(Line::new(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.6, 0.8, 0.0)));
+        let circle = Curve::Circle(Circle::new(ground, 0.75));
+        let ellipse = Curve::Ellipse(Ellipse::new(ground, 1.0, 0.25));
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid");
+        let points = vec![
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(2.0, -1.0, 0.0),
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::new(4.0, 1.0, 0.0),
+        ];
+        let nurbs = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ));
+        // Along the normal of the curves (a plane, a cylinder) and obliquely (extrusion surfaces).
+        for vector in [Vec3::new(0.0, 0.0, 0.5), Vec3::new(0.3, 0.0, 2.0)] {
+            assert_section(&line, (0.0, 2.0), vector, &plane);
+            assert_section(&circle, (0.0, TAU), vector, &plane);
+            assert_section(&ellipse, (0.5, 3.0), vector, &plane);
+            assert_section(&nurbs, (0.0, 1.0), vector, &plane);
+        }
+        // A rational curve has no exact section in its parameter.
+        let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid");
+        let points = vec![Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+        let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
+        let arc = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, weights).expect("regular"),
+        ));
+        let extruded = arc.extrude(Vec3::Z, LINEAR_RESOLUTION);
+        assert!(extruded.section(&arc, &plane, 1.0, 0.0).is_none());
+    }
 
     #[test]
     fn a_closed_curve_is_fitted_periodic_and_runs_on_across_its_end() {

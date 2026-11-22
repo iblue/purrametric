@@ -2,10 +2,11 @@
 //! path of entities of another sketch, through the same tool features as an extrude or a revolve
 //! ([`Builder::sweep`]).
 
-use pm_naming::Reference;
+use pm_naming::{Name, Reference};
 
 use super::{
-    Builder, Step, Sweep, TranslationError, describe, query_error, sketch_entity, sketch_wires, syntax, unsupported,
+    Builder, EdgeCriterion, Step, Sweep, TranslationError, describe, query_error, sketch_entity, sketch_wires, syntax,
+    unsupported,
 };
 use crate::featurescript::Expr;
 
@@ -51,6 +52,74 @@ impl Builder<'_> {
         }
         let path = self.path(map.get("path").ok_or_else(|| syntax("the path of a sweep"))?)?;
         self.sweep(id, map, &Sweep::Path { path })
+    }
+
+    /// The criteria of a `MID_CAP_EDGE` of the sweep `id`: the copy of an edge of the profile on the mitre at a corner
+    /// of the path, which lies between the side faces of the entity of that edge along the two entities of the path
+    /// that meet at the corner. Its original set names the entity of the profile (an edge) and the corner (a vertex of
+    /// the path), in either order; the entities that meet at the corner are the curves of its sketch that start or end
+    /// there.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for data beyond one original set (an order among several such edges) and for
+    /// a set without one entity and one corner; those of [`Builder::sketch_point`].
+    pub(super) fn mid_cap_edge(
+        &self,
+        id: &str,
+        data: Option<&Expr>,
+        query: &Expr,
+    ) -> Result<Vec<EdgeCriterion>, TranslationError> {
+        let unsupported = || TranslationError::Unsupported(format!("edge query {}", describe(query)));
+        let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
+            return Err(query_error("the original set of a mitre edge", query));
+        };
+        let [Expr::Call(osd, args)] = items.as_slice() else {
+            return Err(unsupported());
+        };
+        let [Expr::List(set)] = args.as_slice() else {
+            return Err(query_error("an original set", query));
+        };
+        if osd != "OSD" {
+            return Err(unsupported());
+        }
+        let (mut profile, mut corners) = (Vec::new(), Vec::new());
+        for s in set {
+            let (sketch, entity) = sketch_entity(s).ok_or_else(|| query_error("an entity of a sketch", query))?;
+            match self.sketches.get(sketch).and_then(|e| e.get(entity)) {
+                Some(name) => profile.push(name.clone()),
+                None => corners.extend(self.curves_at(sketch, entity)?),
+            }
+        }
+        let ([entity], [a, b]) = (profile.as_slice(), corners.as_slice()) else {
+            return Err(unsupported());
+        };
+        Ok(vec![EdgeCriterion::Sides {
+            creators: self.creators(id)?,
+            walls: vec![vec![entity.clone()], vec![a.clone()], vec![b.clone()]],
+            through: Vec::new(),
+        }])
+    }
+
+    /// The names of the curves of the sketch `sketch` of the program, no construction geometry, that start or end at
+    /// its point `point` (e.g. `E1.end`); empty if the sketch has no such point.
+    ///
+    /// # Errors
+    /// Those of [`Builder::sketch_point`].
+    fn curves_at(&self, sketch: &str, point: &str) -> Result<Vec<Name>, TranslationError> {
+        let Some(point) = self.sketch_point(sketch, point)? else {
+            return Ok(Vec::new());
+        };
+        let solved = &self.sketch_entry(sketch)?.sketch;
+        Ok(solved
+            .entities()
+            .filter(|(_, e)| !e.construction)
+            .filter(|(_, e)| {
+                e.geometry
+                    .ends()
+                    .is_some_and(|(start, end)| [start, end].iter().any(|&p| solved.point(p).name == point))
+            })
+            .map(|(_, e)| e.name.clone())
+            .collect())
     }
 
     /// The references to the curves the path `qUnion([…])` of a sweep names, in its order: entities of sketches,

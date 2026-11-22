@@ -537,42 +537,6 @@ pub(crate) fn resolve_profile(
     )))
 }
 
-/// The hits of references in one sketch: the index of the sketch in the state and the names of the hits, in the order
-/// of the references ([`resolve_in_sketches`]).
-pub(crate) type SketchHits = (u32, Vec<Name>);
-
-/// The objects of kind `kind` (regions or entities) the references at `indices` resolve to, each with [`Need::Many`],
-/// grouped by sketch: per sketch, in the order the sketches are first hit, its index and the names of its hits in the
-/// order of the references, e.g. the entities of the path of a sweep.
-///
-/// # Errors
-/// [`FeatureError::Reference`] for a reference that does not resolve.
-///
-/// # Cost
-/// The resolutions, plus O(hits × sketches) to group them.
-pub(crate) fn resolve_in_sketches(
-    ctx: &mut Regeneration<'_>,
-    indices: std::ops::Range<usize>,
-    kind: EntityKind,
-) -> Result<Vec<SketchHits>, FeatureError> {
-    let mut groups: Vec<SketchHits> = Vec::new();
-    for index in indices {
-        let resolution = ctx.resolve(index, kind, Need::Many)?;
-        for hit in resolution.hits {
-            let sketch = match hit {
-                Located::Region(sketch, _) | Located::SketchEntity(sketch, _) => sketch,
-                _ => panic!("a reference to a region or an entity resolves to objects of a sketch"),
-            };
-            let name = ctx.input().name_of(hit);
-            match groups.iter_mut().find(|(s, _)| *s == sketch) {
-                Some((_, names)) => names.push(name),
-                None => groups.push((sketch, vec![name])),
-            }
-        }
-    }
-    Ok(groups)
-}
-
 /// The middle of the profile of the regions and curves `profile` (named in `state`) of the sketch in `frame`, in space:
 /// the centre of their box in the plane of the sketch ([`profile_box`]). Where the length or the angle of a feature that
 /// sweeps the profile is measured from ([`crate::ParameterLocation`]). It need not lie inside a region (e.g. a ring) or
@@ -743,11 +707,9 @@ fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, pat
             .into_iter()
             .filter_map(|edge| world.edge(edge).name().cloned())
             .collect(),
-        SweepError::AxisNotInPlane(k)
-        | SweepError::UnsupportedPath(k)
-        | SweepError::Reverses(k)
-        | SweepError::Folds(k)
-        | SweepError::NotNormalToPath(k) => segment(k).into_iter().collect(),
+        SweepError::UnsupportedPath(k) | SweepError::Reverses(k) | SweepError::Folds(k) => {
+            segment(k).into_iter().collect()
+        }
         SweepError::PathCorner(joint) => match path {
             Some(p) => {
                 let after = joint as usize;
