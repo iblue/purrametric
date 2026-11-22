@@ -74,6 +74,7 @@ export * from './FeatureSpec';
 export * from './FeatureStatus';
 export * from './FeatureTime';
 export * from './FeatureView';
+export * from './FilletCrossSection';
 export * from './FilletSet';
 export * from './FrameView';
 export * from './HoleEnd';

@@ -345,7 +345,9 @@ fn sweep_start(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> Option
 
 /// The range of a curve the cross sections search over [t0, t1]: the range itself where it is finite or the curve a
 /// line (projected in closed form); otherwise the range of its domain within it where that is finite, or one period
-/// from `anchor` (from the finite end, if any) on a periodic curve. Empty where none of these holds.
+/// from `anchor` (from the finite end, if any) on a periodic curve; or, on an open NURBS curve continued without end
+/// beyond its knots, the range of its knots within [t0, t1], from where Newton on the surface reaches the continuation
+/// (the start of the search lies where the curve has its data). Empty where none of these holds.
 fn searched_range(curve: &Curve, t0: f64, t1: f64, anchor: f64) -> Option<(f64, f64)> {
     if (t0.is_finite() && t1.is_finite()) || matches!(curve, Curve::Line(_)) {
         return Some((t0, t1));
@@ -355,6 +357,31 @@ fn searched_range(curve: &Curve, t0: f64, t1: f64, anchor: f64) -> Option<(f64, 
         && range.hi().is_finite()
     {
         return Some((range.lo(), range.hi()));
+    }
+    if let Curve::Nurbs(n) = curve
+        && !n.knots().is_periodic()
+    {
+        let (lo, hi) = n.knots().range();
+        let (a, b) = (
+            larger_exact(
+                t0,
+                lo,
+                "an end of the request and of the knots, the inner of which bounds the search",
+            ),
+            smaller_exact(
+                t1,
+                hi,
+                "an end of the request and of the knots, the inner of which bounds the search",
+            ),
+        );
+        if compare_exact(
+            a,
+            b,
+            "the ends of the searched range, empty where the request misses the knots",
+        ) != Ordering::Greater
+        {
+            return Some((a, b));
+        }
     }
     let period = curve.period()?;
     Some(if t0.is_finite() {

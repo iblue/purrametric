@@ -214,7 +214,7 @@ pub(super) fn chains(
     let refused = grow(world, &mut edges, propagate);
     for (&edge, chosen) in &edges {
         for v in world.edge(edge).vertices() {
-            if chosen.section.rolls_a_ball() && ends_in_a_crease(world, edge, v.id()) {
+            if !chosen.section.is_chord() && ends_in_a_crease(world, edge, v.id()) {
                 return Err(BlendError::Unsupported(BlendUnsupported::Crease(v.id())));
             }
         }
@@ -443,8 +443,9 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
 /// True if `e` goes on at `v` almost along itself in an edge with none of its faces, and the only other edges at `v` run
 /// across it between their faces in slight creases, at least one of them not smooth ([`BlendUnsupported::Crease`]).
 ///
-/// Only for a section that rolls a ball: a chord has no ball that reaches over the crease, and its plane ends on the
-/// faces of the crease like on any others (e.g. a corner edge below two chamfers of 10 by 4 mm).
+/// Only for a section whose contact points are the feet of a ball (a circle, a conic): a chord has no ball that reaches
+/// over the crease, and its plane ends on the faces of the crease like on any others (e.g. a corner edge below two
+/// chamfers of 10 by 4 mm).
 ///
 /// Decided before the search for the sheet, which would fail at such a crease.
 ///

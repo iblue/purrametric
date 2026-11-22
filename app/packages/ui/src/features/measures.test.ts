@@ -181,6 +181,7 @@ describe('the radii of a fillet', () => {
       ],
       propagate: true,
       overflow: 'byConvexity',
+      crossSection: { type: 'circular' },
     };
     expect(FILLET_MEASURES.value(fillet, { type: 'radius', set: 1 })).toBe(2);
     expect(FILLET_MEASURES.value(fillet, { type: 'radius', set: 2 })).toBeNull();

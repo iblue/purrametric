@@ -1,0 +1,16 @@
+description = "The four top edges of the block 20 × 20 × 10 rounded with a conic of radius 3 and rho 0.5, the vertical edges sharp: the extrusions of the parabola cut each other in a mitre at every corner."
+
+# Checked by hand: each edge takes A = r²/6 = 1.5 along 20, and the two prisms of a corner overlap in the mitre
+# ∫ f(z)² dz over the width f of the region at the depth z, 1.8 for the parabola of r = 3:
+# 4000 - 4 · 20 · 1.5 + 4 · 1.8 = 3887.2.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 3887.200000049301
+area = 1505.6605168916076
+centroid = [-0.000000000000000271106326312653, 0.000000000000000180737550875102, 4.872835386412421]

@@ -54,7 +54,14 @@ import { DEFAULT_ANGLE, DEFAULT_DISTANCE, newMotion, newTransform } from './tran
 import { pickedAxis, sameInstance, toggledSkip } from './pattern';
 import { bodiesSeed, type SeedSpec, seedComplete, startingSeed, withSeedKind } from './seed';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
-import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
+import {
+  crossSectionOfKind,
+  DEFAULT_CONIC_RHO,
+  DEFAULT_FILLET_RADIUS,
+  newFillet,
+  overflowAtFault,
+  overflowOptions,
+} from './fillet-feature';
 import { newTrimSurface, pickedSheet, withToolKind } from './trim-surface-feature';
 import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES, SURFACE_TOOLBAR } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
@@ -352,6 +359,7 @@ describe('the feature modules', () => {
       sets: [{ targets: [1], radius: 1 }],
       propagate: true,
       overflow: 'keepEdge' as const,
+      crossSection: { type: 'circular' as const },
     };
     expect(overflowAtFault(fillet, 'Operation.Blend.Overflow')).toBe(true);
     expect(overflowAtFault(fillet, 'Operation.Blend.TooBig')).toBe(false);
@@ -368,6 +376,7 @@ describe('the feature modules', () => {
       ],
       propagate: true,
       overflow: 'byConvexity' as const,
+      crossSection: { type: 'circular' as const },
     };
     expect(FEATURES.fillet.fields(fillet).map((field) => field.id)).toEqual(['set:0', 'set:1']);
     expect(FEATURES.fillet.complete(fillet)).toBe(false);
@@ -1033,6 +1042,16 @@ describe('a chamfer', () => {
   });
 });
 
+describe('crossSectionOfKind', () => {
+  it('starts a conic at the parabola, keeps its rho while it stays a conic and drops it for the circle', () => {
+    const circle = { type: 'circular' as const };
+    expect(crossSectionOfKind('conic', circle)).toEqual({ type: 'conic', rho: DEFAULT_CONIC_RHO });
+    const conic = { type: 'conic' as const, rho: 0.3 };
+    expect(crossSectionOfKind('conic', conic)).toEqual(conic);
+    expect(crossSectionOfKind('circular', conic)).toEqual(circle);
+  });
+});
+
 describe('newFillet', () => {
   it('rounds the selected faces and edges with the default radius, nothing else of the selection', () => {
     expect(newFillet(stateWithFaces([5, 1, 6, 9]))).toEqual({
@@ -1040,6 +1059,7 @@ describe('newFillet', () => {
       sets: [{ targets: [5, 1], radius: DEFAULT_FILLET_RADIUS }],
       propagate: true,
       overflow: 'byConvexity',
+      crossSection: { type: 'circular' },
     });
   });
 
@@ -1386,6 +1406,7 @@ describe('SPEC_NAMES', () => {
       ],
       propagate: true,
       overflow: 'byConvexity',
+      crossSection: { type: 'circular' },
     } as const;
     expect(SPEC_NAMES.names(spec)).toEqual([1, 2, 3]);
     expect(SPEC_NAMES.renamed(spec, plus)).toEqual({

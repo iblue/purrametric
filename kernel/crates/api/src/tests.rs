@@ -10,11 +10,11 @@ use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
     CircularDirection, CircularSecond, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec,
-    FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
-    LoftConnectionSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
-    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult,
-    RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    FilletCrossSection, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
+    LinearDirection, LoftConnectionSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView,
+    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
+    ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -1181,6 +1181,7 @@ fn unsupported_and_wrong_requests_are_refused() {
         sets: Vec::new(),
         propagate: false,
         overflow: Overflow::ByConvexity,
+        cross_section: FilletCrossSection::Circular,
     };
     assert!(matches!(
         ui.refused(RequestBody::Edit {
@@ -1235,6 +1236,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
         }],
         propagate: true,
         overflow: Overflow::ByConvexity,
+        cross_section: FilletCrossSection::Circular,
     };
     let (rounded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: fillet(2.0) },
@@ -1406,6 +1408,7 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
         }],
         propagate: true,
         overflow,
+        cross_section: FilletCrossSection::Circular,
     };
     let (by_convexity, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -1456,6 +1459,69 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
 }
 
 #[test]
+fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_written() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).contains("· End("))
+        .expect("the lid");
+    let fillet = |cross_section: FilletCrossSection| FeatureSpec::Fillet {
+        sets: vec![FilletSet {
+            targets: vec![lid],
+            radius: 2.0,
+        }],
+        propagate: true,
+        overflow: Overflow::ByConvexity,
+        cross_section,
+    };
+    let (circle, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: fillet(FilletCrossSection::Circular),
+        },
+        quality: None,
+    }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(
+        !content.contains("crossSection"),
+        "the default is not written: {content}"
+    );
+    let conic = FilletCrossSection::Conic { rho: 0.5 };
+    let (parabola, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: circle.features[2].name,
+            spec: fillet(conic),
+        },
+        quality: None,
+    }));
+    assert_eq!(parabola.features[2].status, FeatureStatus::Ok);
+    assert_eq!(parabola.features[2].spec, fillet(conic));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(
+        content.contains(r#""crossSection":{"type":"conic","rho":0.5}"#),
+        "{content}"
+    );
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    let FeatureSpec::Fillet { cross_section, .. } = opened.features[2].spec else {
+        panic!("a fillet: {:?}", opened.features[2].spec)
+    };
+    assert_eq!(cross_section, conic);
+    // The wire and the kernel convert into each other.
+    for section in [FilletCrossSection::Circular, conic] {
+        assert_eq!(
+            crate::features::wire_cross_section(crate::features::kernel_cross_section(section)),
+            section
+        );
+    }
+}
+
+#[test]
 fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is_written_without_the_flag() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);
@@ -1472,6 +1538,7 @@ fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is
         }],
         propagate: true,
         overflow,
+        cross_section: FilletCrossSection::Circular,
     };
     part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {

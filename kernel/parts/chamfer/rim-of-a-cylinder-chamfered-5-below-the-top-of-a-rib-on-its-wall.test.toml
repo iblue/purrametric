@@ -1,0 +1,13 @@
+# Checked by hand: the volume is that of the cylinder (2000π) and of the rib outside it (17 · 20.0334) less the chamfer of the rim by Pappus (12.5 at radius 25/3), plus the part of the wedge below z = 17 between the walls of the rib, which the rib keeps (numerically integrated): 5973.2621128, within 1e-9 of the kernel. 8 faces: the cylinder, its bottom with that of the rib, its top, the chamfer, and the four faces of the rib.
+description = "A cylinder r = 10, h = 20 with a rib of 2 by 12 against its wall up to z = 17; the top rim chamfered with 5, whose contact curve on the wall (z = 15) passes under the top of the rib. The walls and the top of the rib grow up to the chamfer, as behind the concave edges of a rib on a plane wall."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 16
+vertices = 10
+genus = 0
+volume = 5973.262109594156
+area = 2056.4769316553516
+centroid = [0.8610035656160564, -0.00000000000211937472477835, 9.01476263473799]

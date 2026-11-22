@@ -835,6 +835,7 @@ describe('createApp', () => {
       sets: [{ targets: [3], radius: 1 }],
       propagate: true,
       overflow: 'byConvexity' as const,
+      crossSection: { type: 'circular' as const },
     };
     app.actions.beginFeature(spec, null, true);
     await settle();
@@ -862,7 +863,11 @@ describe('createApp', () => {
 
   it('keeps the page open when the kernel refuses the edit', async () => {
     const { app } = await started();
-    app.actions.beginFeature({ type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity' }, 4, false);
+    app.actions.beginFeature(
+      { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity', crossSection: { type: 'circular' } },
+      4,
+      false,
+    );
     expect(await app.actions.commitFeature()).toBe(false);
     expect(app.store.getState().mode.kind).toBe('editFeature');
     expect(app.store.getState().notices).toHaveLength(1);

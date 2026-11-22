@@ -780,7 +780,8 @@ struct BlendFits {
 /// [`BlendSurface`]), whatever data they hold.
 ///
 /// Invariant: t0 < t1; a start at a cross section lies at t0 or t1, a start between run-outs strictly inside; a chord
-/// ([`BlendSection::Chamfer`]) has constant offsets, lies on no curve and does not run out; `closed` is true exactly
+/// ([`BlendSection::Chamfer`]) has constant offsets, lies on no curve and does not run out; the section is no conic
+/// ([`BlendSection::Conic`]), which the procedural surface does not have; `closed` is true exactly
 /// where the edge is periodic and t1 lies one period on from t0 or beyond, within the parameter resolution;
 /// `offset_scale` is [1, 1] for a circle and the two offsets over the larger one for a chord. These derived values
 /// follow from the others alone, without data and without a continuation. Established by [`BlendDefinition::new`].
@@ -814,7 +815,8 @@ impl BlendDefinition {
     ///
     /// # Errors
     /// [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs out: its
-    /// cross section has no meaning where a support is a line in it, and a chord without a width has no cross section.
+    /// cross section has no meaning where a support is a line in it, and a chord without a width has no cross section;
+    /// for a conic, whose arc the procedural surface does not have.
     ///
     /// # Cost
     /// O(1).
@@ -866,6 +868,7 @@ impl BlendDefinition {
                 );
                 [l / larger, r / larger]
             }
+            BlendSection::Conic { .. } => return Err(BlendSurfaceError::Unsupported),
         };
         // An end one period on from the start within the parameter resolution is that end.
         let closed = edge.period().is_some_and(|p| match compare_parameters(t1, t0 + p) {
@@ -1030,8 +1033,8 @@ pub enum BlendSurfaceError {
     /// At t the contact points of a chord lie closer than the minimum size, or on each other: no band to build. The
     /// operation turns it into its error `TooSmall`.
     TooNarrow(f64),
-    /// The procedural surface has no chord yet: a chamfer that does not fold. The operation reports the edge as not
-    /// supported.
+    /// The procedural surface has no such cross section: a chamfer whose offsets vary, lies on a curve or runs out, or a
+    /// conic that does not fold. The operation reports the edge as not supported.
     Unsupported,
 }
 

@@ -1,0 +1,15 @@
+description = "A top edge of the block 20 × 20 × 10 rounded with a conic cross section of radius 5 and rho 0.5: the parabola between the contact points of the ball, which the extrusion of the arc folds to."
+
+# Checked by hand: the parabola between (5, 0) and (0, 5) with its apex in the corner takes r²/6 off the corner (the
+# triangle r²/2 less the segment of two thirds of it), along 20: 4000 - 25/6 · 20 = 3916.667.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 3916.666666666667
+area = 1553.9891906806904
+centroid = [0.0, 0.19148936170212685, 4.914893617021277]

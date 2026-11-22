@@ -34,7 +34,7 @@ pub(super) struct ChamferCorner {
     convex: bool,
 }
 
-/// The corners of the chains of a round whose section has no ball.
+/// The corners of the chains of a round whose section is a chord.
 ///
 /// # Errors
 /// [`BlendUnsupported::Vertex`] where more than three such chains end at a vertex that is all theirs.
@@ -49,7 +49,7 @@ pub(super) fn chamfer_corners(
     if options.corner == Some(CornerStyle::Mitre) {
         return Ok(Vec::new());
     }
-    let chords = || chains.iter().filter(|c| !c.section.rolls_a_ball());
+    let chords = || chains.iter().filter(|c| c.section.is_chord());
     let mut ends: BTreeMap<VertexId, Vec<&Chain>> = BTreeMap::new();
     for chain in chords() {
         for v in chain.end_vertices(world) {

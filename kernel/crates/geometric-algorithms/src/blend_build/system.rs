@@ -53,7 +53,7 @@ impl Build<'_> {
     /// within a piece.
     pub(super) fn radius(&self, u: f64) -> Result<[f64; 3], SolveError> {
         let law = match self.definition.section().as_ref() {
-            BlendSection::Circular(law) => law,
+            BlendSection::Circular(law) | BlendSection::Conic { radius: law, .. } => law,
             // The offsets are constant ([`BlendDefinition::new`]); the larger one with [`Self::sigma`] gives
             // both.
             BlendSection::Chamfer(left, right) => {

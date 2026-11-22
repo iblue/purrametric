@@ -62,7 +62,7 @@ use pm_geometric_algorithms::{
 use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
     Circle, ContactCurve, Continuation, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve,
-    PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period,
+    PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, Symmetry, covers_period,
     rest_of_period,
 };
 use pm_numerics::{
@@ -315,13 +315,6 @@ fn surface_failure(edge: EdgeId, why: BlendSurfaceError) -> BlendError {
         BlendSurfaceError::TooNarrow(_) => BlendError::TooSmall(edge),
         BlendSurfaceError::Unsupported => BlendError::Unsupported(BlendUnsupported::Surface(edge)),
     }
-}
-
-/// The box of the places (u, v) of `blended` over the range of u and the whole range of its cross section, which a
-/// question about its domain asks of the surface.
-fn section_box(blended: &Blended, range: (f64, f64)) -> Box2 {
-    let (v0, v1) = blended.section_range();
-    Box2::new(Vec2::new(range.0, v0), Vec2::new(range.1, v1))
 }
 
 /// The surface of the blend of `edge` with the cross section `section` ([`blend_of_edge`]), whose supports become
@@ -713,11 +706,8 @@ impl TracedPiece {
     /// # Cost
     /// The domain of the blend surface over the range and the fits of the contact curves.
     pub fn refit(&mut self, range: (f64, f64)) -> Result<(), BlendError> {
-        let domain = self.blended.surface.domain(section_box(&self.blended, range));
-        for side in [SurfaceSide::UMin, SurfaceSide::UMax] {
-            if let Some(limit) = domain.limit(side) {
-                return Err(BlendError::CannotExtend(ExtendTarget::Edge(self.edge), limit));
-            }
+        if let Some((limit, _)) = self.blended.ends_within(range).into_iter().flatten().next() {
+            return Err(BlendError::CannotExtend(ExtendTarget::Edge(self.edge), limit));
         }
         self.range = range;
         for (side, slot) in [SupportSide::Left, SupportSide::Right]
@@ -1291,6 +1281,20 @@ fn branch_between(x: &SurfaceIntersection) -> Option<(usize, bool)> {
     })
 }
 
+/// The failure of the end `k` (0 at the start, 1 at the end) of the piece of `edge` over `range` that neither a face
+/// nor the end at its cross section closes, from the failure of the search for a cap there: where the continuation of
+/// the edge came back to the edge itself before anything capped the blend ([`DomainLimit::Loop`]), the blend needs
+/// more of the edge than its loop has, and beyond the sheet would lie over the edge: the round does not fit, as for a
+/// ball too big for its edge ([`BlendError::TooBig`] at that end of the range); any other failure stands.
+fn uncapped_failure(failure: BlendError, edge: EdgeId, range: (f64, f64), k: usize) -> BlendError {
+    match failure {
+        BlendError::CannotExtend(ExtendTarget::Edge(e), DomainLimit::Loop) if e == edge => {
+            BlendError::TooBig(e, if k == 0 { range.0 } else { range.1 })
+        }
+        other => other,
+    }
+}
+
 /// The smallest sine of the angle at which the edge of a support at the end of a chain (or its continuation) may meet
 /// the contact curve beyond the end, below which that edge caps nothing there ([`CapReach::tangent`]). The face through
 /// that edge cuts the sheet at about that angle, and an error of the linear resolution in either surface moves the cut
@@ -1791,8 +1795,10 @@ fn sphere_corner(
         };
     }
     let chain_of = |i: usize| &chains[edges[i].0];
-    // Sections without a ball have no sphere: their mitre goes first, and [`super::chamfer_corner`] cuts its apex off.
-    if !chain_of(here[0].0).section.rolls_a_ball() {
+    // A chord has no sphere: its mitre goes first, and [`super::chamfer_corner`] cuts its apex off. A conic has no
+    // sphere either and no flat corner: where its chains close the corner, they have no constant radius below and the
+    // corner needs the setback patch.
+    if chain_of(here[0].0).section.is_chord() {
         return Ok(None);
     }
     let convex = chain_of(here[0].0).convex;
@@ -3193,7 +3199,7 @@ fn trace_reaching(
                     let failure = match refused {
                         Some(reason) => reason.clone(),
                         None if tangent => BlendError::NoCap(v),
-                        None => failure,
+                        None => uncapped_failure(failure, traced[i].edge, traced[i].range, k),
                     };
                     let section = match builder.section_end((i, &traced[i]), k, v, &meets) {
                         Ok(Some(section)) => section,
@@ -4012,23 +4018,19 @@ fn walk_beyond(
             Ok(blended) => {
                 // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
                 // does, and the segments decide whether the faces at the vertex cap it before.
-                let domain = blended.surface.domain(section_box(
-                    &blended,
-                    (
-                        smaller_exact(
-                            range_end,
-                            at.t,
-                            "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
-                        ),
-                        larger_exact(
-                            range_end,
-                            at.t,
-                            "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
-                        ),
+                let ends = blended.ends_within((
+                    smaller_exact(
+                        range_end,
+                        at.t,
+                        "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        range_end,
+                        at.t,
+                        "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
                     ),
                 ));
-                let side = if upper { SurfaceSide::UMax } else { SurfaceSide::UMin };
-                let Some(limit) = domain.limit(side) else {
+                let Some((limit, ended)) = ends[usize::from(upper)] else {
                     out.push(rolled_piece(piece, blended, toward(range_end), supports, rolls_on)?);
                     return Ok(Beyond {
                         pieces: out,
@@ -4040,7 +4042,6 @@ fn walk_beyond(
                 if compare_parameters(range_end, edge_end) != ahead {
                     return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
                 }
-                let ended = if upper { domain.range.max.x } else { domain.range.min.x };
                 let mut last = None;
                 for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
                     let end = ended + (at.t - ended) / f64::from(1u32 << depth);
@@ -4157,11 +4158,8 @@ fn rolled_part(
     supports: [FaceId; 2],
     rolls_on: [Option<EdgeId>; 2],
 ) -> Result<TracedPiece, BlendError> {
-    let domain = blended.surface.domain(section_box(&blended, range));
-    for side in [SurfaceSide::UMin, SurfaceSide::UMax] {
-        if let Some(limit) = domain.limit(side) {
-            return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
-        }
+    if let Some((limit, _)) = blended.ends_within(range).into_iter().flatten().next() {
+        return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
     }
     let contact = |side: SupportSide| {
         blended
@@ -4287,7 +4285,7 @@ fn cliff_from_start(
         return Ok(None);
     };
     let chain = &chains[piece.chain];
-    // A chamfer has no ball to roll along an edge: its contact curve overflows and notches.
+    // A chamfer and a conic have no ball to roll along an edge: their contact curves overflow and notch.
     if !chain.section.rolls_a_ball() {
         return Ok(None);
     }
@@ -5734,11 +5732,11 @@ impl<'w> Builder<'w> {
         );
         let window = sheet_window(e.curve(), (t0, t1), range, width);
         let blended = blend.blended.extended(window.0, window.1);
-        let domain = blended.surface.domain(section_box(&blended, range));
         // Where the range of the surface ends before the reach, the sheet reaches as far as it does: whether the
         // contact curves are ended before is decided with the segments, and only then is the end a failure.
-        for (k, side) in [SurfaceSide::UMin, SurfaceSide::UMax].into_iter().enumerate() {
-            if let Some(limit) = domain.limit(side) {
+        let ends = blended.ends_within(range);
+        for (k, end) in ends.into_iter().enumerate() {
+            if let Some((limit, _)) = end {
                 self.bounded.insert((edge, k), limit);
             }
         }
@@ -5763,7 +5761,7 @@ impl<'w> Builder<'w> {
         // Where the range ends with the cross sections, the fit of a contact curve up to that end may fail where the
         // surface degenerates: the end is moved back towards the edge in steps that double, from the depth of the
         // bisection that found it to half the way, as for a blend after a change of support ([`walk_beyond`]).
-        let ended = (domain.range.min.x, domain.range.max.x);
+        let ended = (ends[0].map_or(range.0, |(_, u)| u), ends[1].map_or(range.1, |(_, u)| u));
         let mut contacts = None;
         let mut failure = None;
         for depth in (0..=BLEND_MARCH_HALVINGS).rev() {
@@ -7118,33 +7116,14 @@ impl<'w> Builder<'w> {
                     // The contact curve stays on its support beyond the end of the chain: the continuation of the
                     // edge of the support at the vertex ends it there (Beyond), and the face beyond that edge grows
                     // up to the sheet.
-                    // An edge that is the whole period of its curve, from its one vertex round to it again, leaves
-                    // no rest of the period for its ends to share: any sheet beyond the vertex is bounded by the
-                    // loop, whatever its radius, and the bound says nothing of whether the round fits.
-                    let whole_period = {
-                        let e = self.world.edge(piece.edge);
-                        e.curve()
-                            .period()
-                            .is_some_and(|period| same_parameter(e.t1() - e.t0(), period))
-                    };
-                    let bounded = match self.bounded.get(&(piece.edge, k)) {
-                        // Bounded where the continuation of the edge comes back to the edge itself, and capped by
-                        // nothing before: the blend needs more of the edge than its loop has, and beyond the sheet
-                        // would lie over the edge. The round does not fit, as for a ball too big for its edge; not a
-                        // continuation that ends.
-                        //
-                        // But for an edge that is its whole period: there the continuation ends at the loop for
-                        // every radius, and the failure is that of a continuation that ends, which the fallback at
-                        // the cross section answers (the rim of a disc whose one vertex is where a rod of the
-                        // thickness of the disc touches its face: the round runs around the rim to the rod on both
-                        // sides, and was reported too big at every radius).
-                        Some(&DomainLimit::Loop) if !whole_period => Some(BlendError::TooBig(
-                            piece.edge,
-                            if k == 0 { out[at].t0 } else { out[at].t1 },
-                        )),
-                        Some(&limit) => Some(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit)),
-                        None => None,
-                    };
+                    // Bounded where the continuation of the edge comes back to the edge itself, or where the
+                    // surface ends: whether the end at the cross section closes the blend instead is decided by the
+                    // fallback, which reports an end bounded by the loop as a round too big for its edge where it
+                    // fails too ([`uncapped_failure`]).
+                    let bounded = self
+                        .bounded
+                        .get(&(piece.edge, k))
+                        .map(|&limit| BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
                     match self.continuation((index, piece), side, v, k, (out[at].t0, out[at].t1))? {
                         Some(found) => found,
                         None => {
@@ -7519,12 +7498,12 @@ impl<'w> Builder<'w> {
     }
 
     /// The piece of a ring edge: per side its closed contact curve, `Contact` inside its support, `Off` beyond it (an
-    /// overflow, checked as for an open piece), `OnEdge` on a ring edge of the support ([`on_ring_edge`]), or split
-    /// where it crosses the boundary of its support or meets the contact curve of another piece
-    /// ([`Builder::ring_segments`]), as a loop of its own, none at a pole
-    /// inside the support; the two loops run as the sides of an open piece do, the left one along the edge and the
-    /// right one against it, both reversed for a concave blend. A loop that a crossing splits comes first: a cut across
-    /// the band ends on it, and the piece is split along the first loop of a region.
+    /// overflow, checked and grown behind as for an open piece), `OnEdge` on a ring edge of the support
+    /// ([`on_ring_edge`]), or split where it crosses the boundary of its support or meets the contact curve of another
+    /// piece ([`Builder::ring_segments`]), as a loop of its own, none at a pole inside the support; the two loops run
+    /// as the sides of an open piece do, the left one along the edge and the right one against it, both reversed for a
+    /// concave blend. A loop that a crossing splits comes first: a cut across the band ends on it, and the piece is
+    /// split along the first loop of a region.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`]; [`BlendError::Overflow`]; [`BlendUnsupported::Ring`] where a contact curve
@@ -7567,7 +7546,9 @@ impl<'w> Builder<'w> {
                             // A support beyond a smooth edge holds no strip beside the blended edge to cross.
                             let holds_edge = self.world.edge(piece.edge).lane_in(support).is_some();
                             if holds_edge && let Some(crossed) = self.strip_crossing(piece, side, (a + b) / 2.0)? {
-                                self.overflow(piece, chain, self.world.edge(crossed), false)?;
+                                let crossed = self.world.edge(crossed);
+                                self.overflow(piece, chain, crossed, false)?;
+                                self.grow_beyond((index, piece), side, crossed)?;
                             }
                             SheetCurveKind::Off(support, contact.on_support.clone())
                         }
@@ -7582,7 +7563,7 @@ impl<'w> Builder<'w> {
                     let range = (e.t0(), e.t1());
                     vec![self.edge_use(&piece.blended.surface, contact, on_edge, range, [None, None])]
                 } else {
-                    self.ring_segments(piece, side, &crossings, met)?
+                    self.ring_segments((index, piece), side, &crossings, met)?
                 }
             };
             let split = used.len() > 1;
@@ -7619,7 +7600,9 @@ impl<'w> Builder<'w> {
     /// point each, and at the places `met` where the contact curve of another piece meets it (B6): from the first place
     /// around the period to it again, each stretch `Contact` inside the support and `Off` beyond it, the places its
     /// corners. Each crossing an overflow, at the end of the chain where its edge meets a vertex where the chain ends,
-    /// as on an open piece. Where the rounds of a hole and of a wall nearer than twice the radius overlap, the contact
+    /// and the face behind its edge grows along the edges leaving its vertices in the strip ([`Builder::grow_beyond`]),
+    /// as on an open piece: the wall of a rib on a cylinder whose top rim is rounded below the top of the rib grows up
+    /// to the round. Where the rounds of a hole and of a wall nearer than twice the radius overlap, the contact
     /// curve on their common face is split where it crosses that of the wall, and phase C cuts the band between those
     /// corners.
     ///
@@ -7628,7 +7611,7 @@ impl<'w> Builder<'w> {
     /// crossing lies along the boundary, or crosses a smooth edge, a change of support that a ring does not make.
     fn ring_segments(
         &mut self,
-        piece: &TracedPiece,
+        (index, piece): (usize, &TracedPiece),
         side: usize,
         crossings: &[Crossing],
         met: &[Meeting],
@@ -7650,6 +7633,7 @@ impl<'w> Builder<'w> {
             if crossing.kind != Transition::Touching {
                 let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id()));
                 self.overflow(piece, chain, crossed, at_chain_end)?;
+                self.grow_beyond((index, piece), side, crossed)?;
             }
             places.push((crossing.t0, self.crossing_corner(support, contact, crossing, false)));
         }
@@ -10391,12 +10375,12 @@ mod tests {
         Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, beyond_vertex,
         blend_of_edge, cap_reach, change_place, cliff_support, crosses_chain_square, end_beyond, end_widths,
         first_change, in_a_point, is_own_end, left_along_edge, meets_the_extension, on_edge_within, support_change,
-        surface_failure, trace,
+        surface_failure, trace, uncapped_failure,
     };
-    use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
     use crate::blend::sheet::AcrossTheData;
     use crate::blend::stitch::merge_extension;
+    use crate::blend::{BlendOptions, ExtendTarget};
     use crate::blend_tests::{CAP_EDGE_ROUND, MOUTH_ROUND, rounded_block, rounded_mouth};
     use crate::boolean_tests::{block, column, prism};
     use crate::{BLEND_EXTENSION_LIMIT, BlendChainSpec};
@@ -11194,6 +11178,35 @@ mod tests {
             lanes: vec![span],
             kind,
         }
+    }
+
+    #[test]
+    fn an_uncapped_end_bounded_by_the_loop_of_its_edge_is_a_round_too_big_for_it() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let mut edges = world.body(body).edges().map(|e| e.id());
+        let (edge, other) = (
+            edges.next().expect("a block has edges"),
+            edges.next().expect("and more than one"),
+        );
+        let vertex = world.body(body).vertices().next().expect("a block has vertices").id();
+        let range = (-1.5, 4.5);
+        let looped = |e| BlendError::CannotExtend(ExtendTarget::Edge(e), DomainLimit::Loop);
+        // Bounded by the loop of its own edge: too big, at the end of the range on that side.
+        assert_eq!(
+            uncapped_failure(looped(edge), edge, range, 0),
+            BlendError::TooBig(edge, -1.5)
+        );
+        assert_eq!(
+            uncapped_failure(looped(edge), edge, range, 1),
+            BlendError::TooBig(edge, 4.5)
+        );
+        // Any other reason stands: the end of the surface, the loop of another edge, a missing cap.
+        let no_section = BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::NoSection);
+        assert_eq!(uncapped_failure(no_section.clone(), edge, range, 1), no_section);
+        assert_eq!(uncapped_failure(looped(other), edge, range, 1), looped(other));
+        let no_cap = BlendError::NoCap(vertex);
+        assert_eq!(uncapped_failure(no_cap.clone(), edge, range, 0), no_cap);
     }
 
     #[test]

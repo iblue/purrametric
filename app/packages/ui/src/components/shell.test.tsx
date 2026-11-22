@@ -358,7 +358,13 @@ describe('Shell', () => {
     await row(feature('Extrude', 1));
     act(() =>
       app.actions.beginFeature(
-        { type: 'fillet', sets: [{ targets: [16], radius: 1 }], propagate: true, overflow: 'byConvexity' },
+        {
+          type: 'fillet',
+          sets: [{ targets: [16], radius: 1 }],
+          propagate: true,
+          overflow: 'byConvexity',
+          crossSection: { type: 'circular' },
+        },
         null,
         true,
       ),
@@ -387,7 +393,13 @@ describe('Shell', () => {
     await row(feature('Extrude', 1));
     act(() =>
       app.actions.beginFeature(
-        { type: 'fillet', sets: [{ targets: [target], radius: 1 }], propagate: true, overflow: 'byConvexity' },
+        {
+          type: 'fillet',
+          sets: [{ targets: [target], radius: 1 }],
+          propagate: true,
+          overflow: 'byConvexity',
+          crossSection: { type: 'circular' },
+        },
         null,
         true,
       ),
@@ -1729,6 +1741,7 @@ describe('Viewport', () => {
       sets: [{ targets: [16], radius: DEFAULT_FILLET_RADIUS }],
       propagate: true,
       overflow: 'byConvexity',
+      crossSection: { type: 'circular' },
     });
   });
 

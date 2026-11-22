@@ -48,6 +48,7 @@ mod approximation;
 mod approximation_tests;
 mod bernstein;
 mod blend;
+mod blend_conic;
 mod blend_folds;
 mod blend_surface;
 mod blend_trace;
@@ -123,6 +124,7 @@ pub use blend::{
     BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, MIN_CHORD_WIDTH, NormalSide,
     Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
 };
+pub use blend_conic::{CONIC_REACH, CONIC_REACH_WEIGHT, ConicArc};
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,
     BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH,

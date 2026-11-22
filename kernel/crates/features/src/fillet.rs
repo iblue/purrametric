@@ -88,6 +88,66 @@ impl Overflow {
     }
 }
 
+/// The cross section of the rounds of a fillet, the same for all its sets.
+///
+/// Supplement to the fillet of the architecture, which rounds with the ball alone: systems on the market offer the
+/// conic as well (e.g. Circular and Conic with a value rho).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum FilletCrossSection {
+    /// The arc of the rolling ball; the default.
+    #[default]
+    Circular,
+    /// The conic arc between the contact points of the same ball, tangent to both supports there, its shoulder at the
+    /// fraction `rho` from the middle of the contact points towards the apex where the tangents meet: an ellipse below
+    /// 1/2, a parabola at 1/2, a hyperbola above ([`BlendSection::Conic`]).
+    Conic {
+        /// The place of the shoulder, strictly between 0 and 1; checked when the feature regenerates.
+        rho: f64,
+    },
+}
+
+impl FilletCrossSection {
+    /// The cross section of the blend for a set of `radius`.
+    ///
+    /// # Errors
+    /// [`ParameterError::ConicShapeOutOfRange`] for a conic whose `rho` lies outside (0, 1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::FilletCrossSection;
+    /// use pm_geometry::{BlendSection, Law};
+    ///
+    /// let conic = FilletCrossSection::Conic { rho: 0.5 }.section(2.0).expect("within (0, 1)");
+    /// assert_eq!(conic, BlendSection::Conic { radius: Law::Constant(2.0), rho: 0.5 });
+    /// assert!(FilletCrossSection::Conic { rho: 1.0 }.section(2.0).is_err());
+    /// ```
+    pub fn section(self, radius: f64) -> Result<BlendSection, ParameterError> {
+        match self {
+            FilletCrossSection::Circular => Ok(BlendSection::Circular(Law::Constant(radius))),
+            FilletCrossSection::Conic { rho } => {
+                let inside = !rho.is_nan()
+                    && compare_exact(
+                        rho,
+                        0.0,
+                        "the shape of a conic as the user gave it, checked against its rule",
+                    ) == Ordering::Greater
+                    && compare_exact(
+                        rho,
+                        1.0,
+                        "the shape of a conic as the user gave it, checked against its rule",
+                    ) == Ordering::Less;
+                if !inside {
+                    return Err(ParameterError::ConicShapeOutOfRange { rho });
+                }
+                Ok(BlendSection::Conic {
+                    radius: Law::Constant(radius),
+                    rho,
+                })
+            }
+        }
+    }
+}
+
 /// Edges rounded with a constant radius per set.
 ///
 /// Invariant: at least one set. Established by [`FilletFeature::new`].
@@ -97,6 +157,7 @@ pub struct FilletFeature {
     sets: Vec<FilletSet>,
     propagate: bool,
     overflow: Overflow,
+    cross_section: FilletCrossSection,
 }
 
 impl FilletFeature {
@@ -112,6 +173,7 @@ impl FilletFeature {
             sets,
             propagate,
             overflow: Overflow::default(),
+            cross_section: FilletCrossSection::default(),
         }
     }
 
@@ -128,8 +190,21 @@ impl FilletFeature {
         self.overflow
     }
 
+    /// The fillet with `cross_section` as the cross section of all its rounds; [`FilletCrossSection::Circular`] by
+    /// default.
+    #[must_use]
+    pub fn with_cross_section(mut self, cross_section: FilletCrossSection) -> FilletFeature {
+        self.cross_section = cross_section;
+        self
+    }
+
+    /// The cross section of the rounds ([`FilletFeature::with_cross_section`]).
+    pub fn cross_section(&self) -> FilletCrossSection {
+        self.cross_section
+    }
+
     /// The fillet with every set rounded with `radius` and everything else kept (its name, targets, propagation,
-    /// overflow and whether it is suppressed), e.g. for a sweep of the radius. Fills a gap: the architecture changes a
+    /// overflow, cross section and whether it is suppressed), e.g. for a sweep of the radius. Fills a gap: the architecture changes a
     /// radius only by editing the parameters of the feature.
     #[must_use]
     pub fn with_radius(&self, radius: f64) -> FilletFeature {
@@ -190,7 +265,8 @@ impl FilletFeature {
 
     /// Regenerates the fillet:
     ///
-    /// 1. **Radii:** a radius not above 0 in a set is an error.
+    /// 1. **Radii and cross section:** a radius not above 0 in a set is an error, and so is the `rho` of a conic outside
+    ///    (0, 1) ([`FilletCrossSection::section`]).
     /// 2. **Resolving** every reference with [`Need::Many`]: the hits of a reference to an edge are chosen edges
     ///    (explicit), the edges of all loops of the faces of a reference to a face are taken along. Any other kind is
     ///    [`ReferenceError::WrongKind`].
@@ -198,7 +274,8 @@ impl FilletFeature {
     ///    with different radii is an error, with the same radius it counts once.
     /// 4. **By body:** the body of every edge through one of its faces; bodies and the edges in each by the order of
     ///    their names, so that the order of the chains does not depend on IDs.
-    /// 5. **Per body** one blend, a chain per edge with its radius; edges taken along that cannot be rounded (smooth,
+    /// 5. **Per body** one blend, a chain per edge with its radius in the cross section of the fillet; edges taken along
+    ///    that cannot be rounded (smooth,
     ///    open, slit) are passed over. The overflow of the blend is the policy of [`FilletFeature::overflow`]
     ///    ([`Overflow::policy`]), on the older rounds as they are. Where that fails, the other arrangements in turn,
     ///    each only where the failure says it can change the outcome ([`BlendFailure`]):
@@ -217,7 +294,8 @@ impl FilletFeature {
     /// 6. **Effect:** no face from all blends together is an error.
     ///
     /// # Errors
-    /// [`ParameterError::LengthNotPositive`] for a radius; [`FeatureError::Reference`] for a target;
+    /// [`ParameterError::LengthNotPositive`] for a radius; [`ParameterError::ConicShapeOutOfRange`];
+    /// [`FeatureError::Reference`] for a target;
     /// [`ParameterError::EdgeInTwoSets`]; [`FeatureError::Operation`] with the error of a blend;
     /// [`ParameterError::NothingToBlend`].
     ///
@@ -238,6 +316,12 @@ impl FilletFeature {
                 length: set.radius,
             }));
         }
+        for set in &self.sets {
+            self.cross_section
+                .section(set.radius)
+                .map_err(FeatureError::Parameter)?;
+        }
+        let cross_section = self.cross_section;
         let edges = collect(
             ctx,
             self.sets.iter().map(|s| (s.targets.as_slice(), s.radius)),
@@ -260,7 +344,11 @@ impl FilletFeature {
                 .iter()
                 .map(|&(_, edge, chosen)| BlendChainSpec {
                     edges: vec![edge],
-                    section: Arc::new(BlendSection::Circular(Law::Constant(chosen.measure))),
+                    section: Arc::new(
+                        cross_section
+                            .section(chosen.measure)
+                            .expect("the cross section was checked for every radius of the sets"),
+                    ),
                     skip_unblendable: !chosen.explicit,
                 })
                 .collect();

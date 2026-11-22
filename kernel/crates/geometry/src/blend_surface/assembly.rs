@@ -65,7 +65,7 @@ impl BlendBuild {
     ) -> Result<BlendBuild, BlendSurfaceError> {
         let (t0, t1) = (definition.t0, definition.t1);
         let measured = match definition.section.as_ref() {
-            BlendSection::Circular(law) => !law.is_constant(),
+            BlendSection::Circular(law) | BlendSection::Conic { radius: law, .. } => !law.is_constant(),
             BlendSection::Chamfer(..) => false,
         };
         let mut build = BlendBuild {

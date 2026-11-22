@@ -72,6 +72,10 @@
 //!   that close; at a ridge the ball rolls over the crease, and a gap stays that needs a patch of its own. The plane of
 //!   a cross section does not close it either: it leans against the edges of the crease by the twist, so that the
 //!   contact curves leave their supports before they reach it. [`BlendUnsupported::Crease`].
+//! - **Conic cross sections** fold only, to the extrusion or the sweep of their arc along a line or about the axis of a
+//!   circle: where the blend needs the procedural surface (an edge or a support without the symmetry, a change of
+//!   support) it fails with [`BlendUnsupported::Surface`], and where three or more meet at a corner whose sharp edges
+//!   they all are, with [`BlendUnsupported::Vertex`]; no sphere and no flat corner fits them.
 //! - **Options:** propagation, the style of corners, the order of rounds, the policy of overflows and the cliff
 //!   edges; setbacks join with the setback patch.
 //! - **Errors of the second round** name the edges and vertices of the call where the second round works on their

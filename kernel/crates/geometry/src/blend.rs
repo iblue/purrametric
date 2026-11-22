@@ -1,9 +1,10 @@
-//! The surface of a blend between two supports: the cross section of a rolling ball or the chord of a chamfer along an
-//! edge, folded to an analytic type where the edge and both supports keep the same shape under a motion along the edge,
+//! The surface of a blend between two supports: the cross section of a rolling ball, the chord of a chamfer or the
+//! conic arc between the contact points of a ball along an edge, folded to an analytic type (for a conic the extrusion
+//! or the sweep of its arc) where the edge and both supports keep the same shape under a motion along the edge,
 //! otherwise the procedural [`BlendSurface`], with its contact curves and cross curves.
 //!
-//! Not covered: the cross sections `Conic` and `Curvature` and the smooth course of a parameter; a chamfer with
-//! offsets that vary fails with [`BlendSurfaceError::Unsupported`].
+//! Not covered: the cross section `Curvature` and the smooth course of a parameter; a chamfer with offsets that vary
+//! and a conic that does not fold fail with [`BlendSurfaceError::Unsupported`].
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
@@ -17,6 +18,7 @@ use pm_numerics::{
 };
 use pm_trace::{Module, Tagged, Trace, TraceValue};
 
+use crate::blend_conic::ConicArc;
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError, CHORD_PLACE_REACH, CrossSection};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 use crate::circle::Circle;
@@ -26,8 +28,9 @@ use crate::curve::Curve;
 use crate::curve_support::CurveSupport;
 use crate::cylinder::Cylinder;
 use crate::derivatives::CurveDerivatives;
-use crate::domain::DomainLimit;
+use crate::domain::{DomainLimit, SurfaceSide};
 use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
+use crate::extrusion::ExtrusionSurface;
 use crate::frame::{Frame, Frame2};
 use crate::line::Line;
 use crate::line2::Line2;
@@ -37,6 +40,7 @@ use crate::plane::Plane;
 use crate::sphere::Sphere;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
+use crate::sweep_surface::{SweepSurface, Twist};
 use crate::torus::Torus;
 use crate::wave::{Wave, WaveZeros};
 
@@ -228,6 +232,18 @@ pub enum BlendSection {
     /// the operation the minimum size). Only the fold knows a centre beyond a support: between supports without a
     /// symmetry the procedural surface finds no first cross section and the blend reports that.
     Chamfer(Law, Law),
+    /// Conic: the contact points of the rolling ball of `radius`, joined by the rational quadratic arc tangent to both
+    /// supports there whose shoulder lies at the fraction `rho` from the middle of the contact points towards the apex
+    /// where the tangents meet ([`crate::ConicArc`]): an ellipse below 1/2, a parabola at 1/2, a hyperbola above.
+    ///
+    /// Invariant: 0 < `rho` < 1; the course of the radius is positive. Established by the caller (a feature checks its
+    /// parameters).
+    Conic {
+        /// The radius of the ball whose feet are the contact points.
+        radius: Law,
+        /// Where the shoulder lies between the middle of the contact points (0) and the apex (1).
+        rho: f64,
+    },
 }
 
 impl BlendSection {
@@ -239,17 +255,22 @@ impl BlendSection {
             BlendSection::Chamfer(left, right) => {
                 Arc::new(BlendSection::Chamfer(left.restricted(f0, f1), right.restricted(f0, f1)))
             }
+            BlendSection::Conic { radius, rho } => Arc::new(BlendSection::Conic {
+                radius: radius.restricted(f0, f1),
+                rho: *rho,
+            }),
         }
     }
 
-    /// A lower bound of the size of the cross section along the edge: the smallest radius, the smallest offset of both
-    /// courses of a chamfer whose centre lies inside the wedge, and the largest offset where it lies beyond a support:
-    /// the other then says nothing about the chord, which it can leave wide at an offset of nearly 0.
+    /// A lower bound of the size of the cross section along the edge: the smallest radius (of the ball of a conic too),
+    /// the smallest offset of both courses of a chamfer whose centre lies inside the wedge, and the largest offset where
+    /// it lies beyond a support: the other then says nothing about the chord, which it can leave wide at an offset of
+    /// nearly 0.
     ///
     /// What the operation compares with the minimum size, one question instead of a match on every kind.
     pub fn min_size(&self) -> f64 {
         match self {
-            BlendSection::Circular(radius) => radius.min(),
+            BlendSection::Circular(radius) | BlendSection::Conic { radius, .. } => radius.min(),
             BlendSection::Chamfer(left, right) => {
                 let (smaller, larger) = (
                     smaller_exact(
@@ -272,20 +293,20 @@ impl BlendSection {
         }
     }
 
-    /// The radius where it is the same along the whole edge: of a constant course; empty for a chamfer, whose two
-    /// offsets are no radius ([`BlendSection::constant_offsets`]).
+    /// The radius of the circle where it is the same along the whole edge: of a constant course; empty for a chamfer,
+    /// whose two offsets are no radius ([`BlendSection::constant_offsets`]), and for a conic, whose arc is no circle.
     ///
     /// What decides whether two rounds meeting at a vertex fit each other.
     pub fn constant_size(&self) -> Option<f64> {
         match self {
             BlendSection::Circular(radius) => radius.is_constant().then(|| radius.at(0.0)),
-            BlendSection::Chamfer(..) => None,
+            BlendSection::Chamfer(..) | BlendSection::Conic { .. } => None,
         }
     }
 
     /// The distances of the centre of the cross section from the left and the right support, where they are the same
-    /// along the whole edge: twice the radius of a constant course, the two offsets of a chamfer whose courses are both
-    /// constant.
+    /// along the whole edge: twice the radius of a constant course (of the ball of a conic too), the two offsets of a
+    /// chamfer whose courses are both constant.
     ///
     /// What decides whether a blend folds, and where its centre lies.
     ///
@@ -302,15 +323,17 @@ impl BlendSection {
     /// ```
     pub fn constant_offsets(&self) -> Option<[f64; 2]> {
         match self {
-            BlendSection::Circular(radius) => radius.is_constant().then(|| [radius.at(0.0); 2]),
+            BlendSection::Circular(radius) | BlendSection::Conic { radius, .. } => {
+                radius.is_constant().then(|| [radius.at(0.0); 2])
+            }
             BlendSection::Chamfer(left, right) => {
                 (left.is_constant() && right.is_constant()).then(|| [left.at(0.0), right.at(0.0)])
             }
         }
     }
 
-    /// The same cross section with its two sides exchanged, for the supports in the other order: a circle is symmetric
-    /// and stays as it is, the offsets of a chamfer change places.
+    /// The same cross section with its two sides exchanged, for the supports in the other order: a circle and a conic
+    /// are symmetric and stay as they are, the offsets of a chamfer change places.
     ///
     /// The one conversion from the side of a chain, seen from outside, to the side of the edge of a blend.
     ///
@@ -318,7 +341,7 @@ impl BlendSection {
     /// The cross section with `left` and `right` exchanged.
     ///
     /// # Cost
-    /// O(1) for a circle; a clone of the courses of a chamfer.
+    /// O(1) for a circle and a conic; a clone of the courses of a chamfer.
     ///
     /// # Examples
     /// ```
@@ -331,18 +354,20 @@ impl BlendSection {
     /// ```
     pub fn swapped(section: &Arc<BlendSection>) -> Arc<BlendSection> {
         match section.as_ref() {
-            BlendSection::Circular(_) => section.clone(),
+            BlendSection::Circular(_) | BlendSection::Conic { .. } => section.clone(),
             BlendSection::Chamfer(left, right) => Arc::new(BlendSection::Chamfer(right.clone(), left.clone())),
         }
     }
 
     /// Whether the cross section is that of a ball that rolls along the edge: a chamfer has no ball, so nothing of it
-    /// rolls along a cliff edge, runs out where its supports become tangent, or forms a sphere at a corner.
+    /// rolls along a cliff edge, runs out where its supports become tangent, or forms a sphere at a corner. Nor does a
+    /// conic: its ball gives the contact points, but its arc needs the tangents of both supports, which a cliff edge
+    /// and the point where the supports become tangent do not give, and no sphere is a conic.
     ///
     /// What the operation asks before each of those, one question instead of a match on every kind.
     ///
     /// # Returns
-    /// True for a circular section, false for a chamfer.
+    /// True for a circular section, false for a chamfer and a conic.
     ///
     /// # Cost
     /// O(1).
@@ -358,13 +383,35 @@ impl BlendSection {
         matches!(self, BlendSection::Circular(_))
     }
 
-    /// An upper bound of the size of the cross section along the edge: the largest radius, or the largest offset of
-    /// both courses of a chamfer.
+    /// Whether the cross section is the straight chord of a chamfer, which crosses its supports at an angle and whose
+    /// corners are cut flat.
+    ///
+    /// What decides whether the corners of chamfers apply, one question instead of a match on every kind.
+    ///
+    /// # Returns
+    /// True for a chamfer, false for a circle and a conic.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law};
+    ///
+    /// assert!(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)).is_chord());
+    /// assert!(!BlendSection::Conic { radius: Law::Constant(1.0), rho: 0.5 }.is_chord());
+    /// ```
+    pub fn is_chord(&self) -> bool {
+        matches!(self, BlendSection::Chamfer(..))
+    }
+
+    /// An upper bound of the size of the cross section along the edge: the largest radius (of the ball of a conic
+    /// too), or the largest offset of both courses of a chamfer.
     ///
     /// What bounds the width of the strip of a blend, the measure of its extension.
     pub fn max_size(&self) -> f64 {
         match self {
-            BlendSection::Circular(radius) => radius.max(),
+            BlendSection::Circular(radius) | BlendSection::Conic { radius, .. } => radius.max(),
             BlendSection::Chamfer(left, right) => larger_exact(
                 left.max(),
                 right.max(),
@@ -774,8 +821,8 @@ impl ContactCurve {
 /// no more than a circle per evaluation, and its place v is linear.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blended {
-    /// Folded a cylinder, torus or sphere for a circle, a plane, cone or cylinder for a chord; otherwise a blend
-    /// surface.
+    /// Folded a cylinder, torus or sphere for a circle, a plane, cone or cylinder for a chord, the extrusion or sweep of
+    /// its arc for a conic; otherwise a blend surface.
     pub surface: Surface,
     /// The normal of `surface` points against the normal of the blend (away from the centre of the cross section).
     pub normal_reversed: bool,
@@ -798,6 +845,16 @@ pub struct Blended {
 enum CrossShape {
     /// A circle about the centre; v is the angle from the shoulder point, periodic.
     Arc { radius: f64 },
+    /// The conic arc between the contact points ([`ConicArc`]); v is linear in its parameter, ±half the distance of the
+    /// contact points at them.
+    Conic {
+        /// The arc at the reference.
+        arc: ConicArc,
+        /// The radius of the ball whose feet are the contact points.
+        radius: f64,
+        /// The range of v that [`Blended::section_range`] gives, the arc with its reach.
+        range: (f64, f64),
+    },
     /// The line through both contact points; v is the distance from `middle` towards the right contact point.
     Chord {
         /// The distances of the centre from the left and the right support.
@@ -824,6 +881,8 @@ enum PlaceMap {
     /// (rho + across · v) · (cos u, sin u), `across` ±1: the plane of a chord about an axis, a ring in the coordinates
     /// of the plane, with the radius `rho` of the middle of the chord. This map alone is not affine.
     Polar { rho: f64, across: f64 },
+    /// (v, u): the extrusion and the sweep of a conic, whose profile is the arc over v and whose u runs along the edge.
+    Transposed,
 }
 
 /// A support in the plane of the cross section: a line n · q = c with n the normal of the surface, or a circle with
@@ -924,6 +983,23 @@ struct ChordSection<'a> {
     tangent: Vec3,
 }
 
+/// The cross section of a conic at t0, as far as it does not depend on the motion: the centre of its ball and the
+/// feet of that centre, in the coordinates of the plane of the cross section.
+struct ConicSection<'a> {
+    symmetry: Symmetry,
+    plane: &'a CrossPlane,
+    /// The edge, along which the arc is swept about an axis.
+    edge: &'a Curve,
+    /// The centre C of the ball.
+    centre: Vec2,
+    /// The feet of C on the left and the right support.
+    feet: [Vec2; 2],
+    /// The radius of the ball.
+    radius: f64,
+    /// Where the shoulder lies between the middle of the contact points and the apex.
+    rho: f64,
+}
+
 /// Why a blend does not fold: it is then the procedural surface, which reports its own failure.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum NotFolded {
@@ -941,8 +1017,11 @@ enum NotFolded {
     EdgeWithoutTangent,
     /// A contact point lies on the far side of the axis, or on it where the surface is not the sphere.
     ContactOffItsSide,
-    /// A chord along a curve: a chamfer has no ball that rolls along a cliff edge.
+    /// A chord or a conic along a curve: neither rolls a ball along a cliff edge.
     ChordOnACurve,
+    /// The band of a conic comes within [`ON_AXIS`] of the axis of the rotation or crosses it: its surface of revolution
+    /// is not regular there.
+    ConicReachesAxis,
 }
 
 /// How far a support is drawn to each side of the edge in the plane of the cross section, in radii of the blend: far
@@ -1234,6 +1313,18 @@ impl Surface {
         let (Some(cl), Some(cr)) = (sl.foot(m2), sr.foot(m2)) else {
             return no_section;
         };
+        if let BlendSection::Conic { rho, .. } = section.as_ref() {
+            let cross = ConicSection {
+                symmetry,
+                plane: &plane,
+                edge,
+                centre: m2,
+                feet: [cl, cr],
+                radius: distances[0],
+                rho: *rho,
+            };
+            return Surface::fold_conic(&cross, [left_surface, right_surface], e_point, t0, t1);
+        }
         let Some(radius) = ball else {
             let cross = ChordSection {
                 symmetry,
@@ -1575,6 +1666,92 @@ impl Surface {
         Ok(blended.facing_decided(t0, t1))
     }
 
+    /// The folded conic of a conic cross section, from its cross section at t0 ([`ConicSection`]), between the surfaces
+    /// of its supports: the arc of the ball between its feet ([`ConicArc::of_ball`]), moved along the edge.
+    ///
+    /// | Symmetry | Surface | (u, v) on the surface |
+    /// |---|---|---|
+    /// | Translation | extrusion of the arc at u = 0 along the edge | (v, u) |
+    /// | Rotation | sweep of the arc along the circle of the edge, a surface of revolution | (v, u) |
+    ///
+    /// v is the parameter of the curve of the arc ([`ConicArc::curve`]), the contact points at ∓half their distance;
+    /// u is the parameter of the edge, which moves the arc by the symmetry. About an axis the arc with its reach stays
+    /// off the axis: every control point of its curve, whose hull holds the curve, lies farther than [`ON_AXIS`] from
+    /// the axis on the side of the edge, the reach narrowed until it does ([`ConicArc::within`]).
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] at t0 where the apex of the arc is not decided (a blade whose tangents run
+    /// almost parallel); [`BlendSurfaceError::TooNarrow`] where the contact points lie closer than [`MIN_CHORD_WIDTH`];
+    /// not folded ([`NotFolded::ConicReachesAxis`]) where the band itself reaches the axis of a rotation.
+    ///
+    /// # Cost
+    /// O(1): the arc, its curve of seven control points and the surface, no fit.
+    fn fold_conic(
+        cross: &ConicSection<'_>,
+        supports: [&Surface; 2],
+        e_point: Vec3,
+        t0: f64,
+        t1: f64,
+    ) -> Result<Result<Blended, BlendSurfaceError>, NotFolded> {
+        let plane = cross.plane;
+        let [cl, cr] = cross.feet;
+        let width = (cr - cl).length();
+        match classify(width, MIN_CHORD_WIDTH) {
+            Comparison::Greater => {}
+            Comparison::Less | Comparison::Within => return Ok(Err(BlendSurfaceError::TooNarrow(t0))),
+        }
+        let (centre, left, right) = (plane.point(cross.centre), plane.point(cl), plane.point(cr));
+        let Some(mut arc) = ConicArc::of_ball(centre, left, right, cross.rho) else {
+            return Ok(Err(BlendSurfaceError::NoSection(t0)));
+        };
+        let Some(shoulder) = (arc.apex - centre).normalized() else {
+            return Ok(Err(BlendSurfaceError::NoSection(t0)));
+        };
+        let surface = match cross.symmetry {
+            Symmetry::Translation(d) => Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+                arc.curve().transformed(&Transform::from_translation(-d * t0)),
+                d,
+            ))),
+            Symmetry::Rotation(frame) => {
+                // The reach ends before the curve comes near the axis; where the band itself does, it does not fold.
+                let Some(narrowed) = arc.within(|p| classify(plane.coordinates(p).x, ON_AXIS) == Comparison::Greater)
+                else {
+                    return Err(NotFolded::ConicReachesAxis);
+                };
+                arc = narrowed;
+                Surface::Sweep(Arc::new(SweepSurface::new(
+                    arc.curve(),
+                    cross.edge.clone(),
+                    frame.z(),
+                    t0,
+                    Twist::Rate(0.0),
+                )))
+            }
+        };
+        let half = width / 2.0;
+        let blended = Blended {
+            surface,
+            normal_reversed: false,
+            symmetry: Some(cross.symmetry),
+            t_ref: t0,
+            contact_ref: [
+                contact_point(supports[0], left, e_point, -half),
+                contact_point(supports[1], right, e_point, half),
+            ],
+            supports: [supports[0].clone(), supports[1].clone()],
+            centre,
+            shoulder,
+            shape: CrossShape::Conic {
+                arc,
+                radius: cross.radius,
+                range: arc.place_range(),
+            },
+            map: PlaceMap::Transposed,
+            beta: 0.0,
+        };
+        Ok(Ok(blended.facing_decided(t0, t1)))
+    }
+
     /// Whether the surface keeps its shape under the motion of `symmetry`. A plane and a cylinder keep it under a
     /// translation along a line on them (a line in a plane, a generator of a cylinder); a plane, a cylinder, a cone and
     /// a sphere under a rotation about the axis of a circle on them (a circle on a plane lies perpendicular to its
@@ -1740,6 +1917,7 @@ impl Blended {
         Trace::step(Module::Geometry, "fold.facing", || {
             let point = match self.shape {
                 CrossShape::Arc { radius } => self.centre + self.shoulder * radius,
+                CrossShape::Conic { arc, .. } => arc.point(0.5),
                 CrossShape::Chord { middle, .. } => middle,
             };
             let normal = self.surface.normal(s.x, s.y);
@@ -1873,7 +2051,8 @@ impl Blended {
     /// O(1).
     pub fn folded_band_folds(&self, u0: f64) -> Option<f64> {
         assert!(self.procedural().is_none(), "the closed form of a folded blend");
-        if let CrossShape::Chord { .. } = self.shape {
+        // A chord and a conic fold only where they stay off the axis, so their bands never fold over it.
+        if let CrossShape::Chord { .. } | CrossShape::Conic { .. } = self.shape {
             return None;
         }
         let (major, minor) = match (&self.surface, self.symmetry) {
@@ -2041,7 +2220,7 @@ impl Blended {
             .expect("only a folded blend has a symmetry, a closed form along the edge")
     }
 
-    /// The radius of the circle of the cross section at the reference; empty for a chord, which has none
+    /// The radius of the circle of the cross section at the reference; empty for a chord and a conic, which have none
     /// ([`Blended::size`]).
     ///
     /// # Returns
@@ -2079,12 +2258,12 @@ impl Blended {
     pub fn radius(&self) -> Option<f64> {
         match self.shape {
             CrossShape::Arc { radius } => Some(radius),
-            CrossShape::Chord { .. } => None,
+            CrossShape::Chord { .. } | CrossShape::Conic { .. } => None,
         }
     }
 
-    /// The size of the cross section at the reference, the lever of a deviation of its direction: the radius, or the
-    /// larger offset of a chamfer.
+    /// The size of the cross section at the reference, the lever of a deviation of its direction: the radius (of the
+    /// ball of a conic too), or the larger offset of a chamfer.
     ///
     /// What the questions of the operation about the reach of a cross section measure with, for every kind.
     ///
@@ -2123,7 +2302,7 @@ impl Blended {
     /// ```
     pub fn size(&self) -> f64 {
         match self.shape {
-            CrossShape::Arc { radius } => radius,
+            CrossShape::Arc { radius } | CrossShape::Conic { radius, .. } => radius,
             CrossShape::Chord { offsets, .. } => larger_exact(
                 offsets[0],
                 offsets[1],
@@ -2143,7 +2322,7 @@ impl Blended {
     /// The range of the place v that surely holds the band, whatever the question about the cross section: a whole turn
     /// (−π, π) on a circle; on a chord the band and [`CHORD_RANGE_MARGIN`] of its width on each side, ended where the
     /// radius reaches the axis of a rotation, the apex of a cone or the centre of a ring, beyond which the surface does
-    /// not go.
+    /// not go; on a conic the arc with its reach ([`ConicArc::place_range`]).
     ///
     /// What a caller passes for the range of v without knowing the kind of the cross section.
     ///
@@ -2187,13 +2366,13 @@ impl Blended {
     pub fn section_range(&self) -> (f64, f64) {
         match self.shape {
             CrossShape::Arc { .. } => (-PI, PI),
-            CrossShape::Chord { range, .. } => range,
+            CrossShape::Chord { range, .. } | CrossShape::Conic { range, .. } => range,
         }
     }
 
     /// The signed distance of `x` beyond the cross section at u, away from the centre: on a circle the distance from
     /// the centre less the radius, on a chord the distance from the line of the chord along its normal away from the
-    /// centre. Positive where `x` lies beyond the sheet, seen from the centre, negative on the side of the centre. On a
+    /// centre, on a conic the distance from the arc along the ray from the centre ([`ConicArc::beyond`]). Positive where `x` lies beyond the sheet, seen from the centre, negative on the side of the centre. On a
     /// blend surface the cross section of the exact solve at u, without one the one at the reference.
     ///
     /// Which side of the sheet a point lies on, in the cross section, for every kind.
@@ -2255,12 +2434,18 @@ impl Blended {
                     (x - motion.apply_point(middle)).dot(motion.apply_vector(self.shoulder))
                 }
             },
+            // A conic folds always ([`BlendSection::Conic`] has no procedural surface).
+            CrossShape::Conic { arc, .. } => {
+                let motion = self.folded().motion(u - self.t_ref);
+                arc.transformed(&motion).beyond(x, centre)
+            }
         }
     }
 
     /// By how much the place v on this cross section grows per place on the cross section of `other` where the two
     /// share one: 1 on circles, whose place is an angle; on a chord the width between the contact places over that of
-    /// `other`, since a chord that folds measures its place as a length and a procedural one from −1 to 1.
+    /// `other`, since a chord that folds measures its place as a length and a procedural one from −1 to 1; the same on
+    /// a conic, whose place is linear in the parameter of its arc, scaled to the distance of its contact points.
     ///
     /// What a cross curve shared by two pieces of a chain needs to be a line of both surfaces.
     ///
@@ -2309,7 +2494,8 @@ impl Blended {
     /// ```
     pub fn place_scale_from(&self, other: &Blended) -> f64 {
         match (self.shape, other.shape) {
-            (CrossShape::Chord { .. }, CrossShape::Chord { .. }) => {
+            (CrossShape::Chord { .. }, CrossShape::Chord { .. })
+            | (CrossShape::Conic { .. }, CrossShape::Conic { .. }) => {
                 let (own, theirs) = (self.contact_places(), other.contact_places());
                 (own.1 - own.0) / (theirs.1 - theirs.0)
             }
@@ -2317,8 +2503,9 @@ impl Blended {
         }
     }
 
-    /// Whether the cross section touches its supports tangentially at the contact points: true for a circle; a chord
-    /// crosses them at an angle, so the sheet cuts a support transversally along the contact curve.
+    /// Whether the cross section touches its supports tangentially at the contact points: true for a circle and a conic,
+    /// whose arc is tangent to the supports there; a chord crosses them at an angle, so the sheet cuts a support
+    /// transversally along the contact curve.
     ///
     /// The answer of the cross section instead of the assumption that a blend touches its supports.
     ///
@@ -2358,7 +2545,26 @@ impl Blended {
     /// assert!(!chord.contacts_tangential());
     /// ```
     pub fn contacts_tangential(&self) -> bool {
-        matches!(self.shape, CrossShape::Arc { .. })
+        matches!(self.shape, CrossShape::Arc { .. } | CrossShape::Conic { .. })
+    }
+
+    /// The radius of curvature of the cross section at its contact points, where it touches its supports: the radius of
+    /// a circle at the reference, that of the arc of a conic ([`ConicArc::contact_radius`]); empty for a chord, which
+    /// crosses them.
+    ///
+    /// What the touch of second order of the blend with a smooth neighbour of a support is measured with.
+    ///
+    /// # Returns
+    /// The radius, positive; empty for a chord.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn contact_radius(&self) -> Option<f64> {
+        match self.shape {
+            CrossShape::Arc { radius } => Some(radius),
+            CrossShape::Conic { arc, .. } => Some(arc.contact_radius()),
+            CrossShape::Chord { .. } => None,
+        }
     }
 
     /// Whether the contact curves become smooth edges of the result: they are where the cross section touches its
@@ -2407,7 +2613,8 @@ impl Blended {
 
     /// The parameters on `surface` of the place (u, v) of the blend: (v, −u) on the cylinder of a circle, (u, v + β) on
     /// its torus and sphere; for a chord (u, v) on the plane of a translation, (η·u, ε·v) on a cone, (u, ±v) on a
-    /// cylinder, and on the plane of a ring (ρ(M) ± v) · (cos u, sin u).
+    /// cylinder, and on the plane of a ring (ρ(M) ± v) · (cos u, sin u); for a conic (v, u) on its extrusion and its
+    /// sweep.
     ///
     /// The map the curves on the blend are built from, for callers that place points on it.
     pub fn on_surface(&self, u: f64, v: f64) -> Vec2 {
@@ -2416,6 +2623,7 @@ impl Blended {
             PlaceMap::Swapped => Vec2::new(v, -u),
             PlaceMap::Scaled { along, across, shift } => Vec2::new(along * u, across * v + shift),
             PlaceMap::Polar { rho, across } => Vec2::new(cos(u), sin(u)) * (rho + across * v),
+            PlaceMap::Transposed => Vec2::new(v, u),
         }
     }
 
@@ -2493,9 +2701,39 @@ impl Blended {
         }
     }
 
+    /// Where the surface of the blend ends along the edge within the range (u0, u1) of u, over the whole range of its
+    /// cross section ([`Blended::section_range`]): per end of the range, the lower and the upper one, why the surface
+    /// ends before it and the u at which it ends; empty where it reaches that end. The sides of the surface that lie
+    /// along the edge follow from the map of the places ([`Blended::on_surface`]): u on a blend surface, the torus and
+    /// the sphere, v on the cylinder of a circle and on the extrusion and the sweep of a conic; the sides across the
+    /// edge, where the cross section ends, are no end along it.
+    ///
+    /// What the operation asks before it extends a piece of the blend over a range of its edge.
+    ///
+    /// # Preconditions
+    /// u0 ≤ u1.
+    ///
+    /// # Cost
+    /// The domain of the surface over the region.
+    pub fn ends_within(&self, (u0, u1): (f64, f64)) -> [Option<(DomainLimit, f64)>; 2] {
+        let domain = self.surface.domain(self.surface_region((u0, u1), self.section_range()));
+        let r = domain.range;
+        let at = |side: SurfaceSide, u: f64| domain.limit(side).map(|limit| (limit, u));
+        match self.map {
+            PlaceMap::Same | PlaceMap::Polar { .. } => [at(SurfaceSide::UMin, r.min.x), at(SurfaceSide::UMax, r.max.x)],
+            PlaceMap::Scaled { along, .. } => match compare_exact(along, 0.0, "a sign of the map, ±1 exactly") {
+                Ordering::Greater => [at(SurfaceSide::UMin, r.min.x), at(SurfaceSide::UMax, r.max.x)],
+                Ordering::Less | Ordering::Equal => [at(SurfaceSide::UMax, -r.max.x), at(SurfaceSide::UMin, -r.min.x)],
+            },
+            PlaceMap::Swapped => [at(SurfaceSide::VMax, -r.max.y), at(SurfaceSide::VMin, -r.min.y)],
+            PlaceMap::Transposed => [at(SurfaceSide::VMin, r.min.y), at(SurfaceSide::VMax, r.max.y)],
+        }
+    }
+
     /// The place (u, v) of the blend of the point `p` on its surface, the inverse of [`Blended::on_surface`]: u
     /// unrolled next to `near_u` where the surface is periodic along the edge; v in (−π, π] about the shoulder point on
-    /// a circle, the distance from the middle along a chord, which does not roll over.
+    /// a circle, the distance from the middle along a chord and the parameter of the arc of a conic, which do not roll
+    /// over.
     ///
     /// Whether a point of an intersection with the blend lies between its contact curves, v_left < v <
     /// v_right.
@@ -2503,6 +2741,13 @@ impl Blended {
     /// # Preconditions
     /// `p` lies on the surface.
     pub fn place(&self, p: Vec3, near_u: f64) -> Vec2 {
+        if let CrossShape::Conic { arc, .. } = self.shape {
+            // The extrusion and the sweep of the arc have no inversion in closed form of their own: the cross section
+            // through p by the motion, and the place on the arc of p moved back into the reference.
+            let u = self.folded_section_through(p, near_u);
+            let back = self.folded().motion(self.t_ref - u).apply_point(p);
+            return Vec2::new(u, arc.place_of(back));
+        }
         let near = self.on_surface(near_u, 0.0);
         let s = self
             .surface
@@ -2513,13 +2758,15 @@ impl Blended {
             PlaceMap::Swapped => (-s.y, s.x),
             PlaceMap::Scaled { along, across, shift } => (along * s.x, across * (s.y - shift)),
             PlaceMap::Polar { .. } => self.place_on_ring(s, near_u),
+            PlaceMap::Transposed => (s.y, s.x),
         };
         Vec2::new(u, self.rolled(v))
     }
 
     /// The place (u, v) of the blend at the parameters `s` of its surface, the inverse of [`Blended::on_surface`]: u
     /// unrolled next to `near_u` where the surface is periodic along the edge; v in (−π, π] about the shoulder point on
-    /// a circle, the distance from the middle along a chord, which does not roll over.
+    /// a circle, the distance from the middle along a chord and the parameter of the arc of a conic, which do not roll
+    /// over.
     ///
     /// Where a point of an intersection with the blend lies relative to its contact and cross curves, without
     /// inverting the surface.
@@ -2532,6 +2779,10 @@ impl Blended {
             PlaceMap::Swapped => (-s.y, s.x),
             PlaceMap::Scaled { along, across, shift } => (unroll(along * s.x, near_u, TAU), across * (s.y - shift)),
             PlaceMap::Polar { .. } => self.place_on_ring(s, near_u),
+            PlaceMap::Transposed => match self.surface.periods().1 {
+                Some(p) => (unroll(s.y, near_u, p), s.x),
+                None => (s.y, s.x),
+            },
         };
         Vec2::new(u, self.rolled(v))
     }
@@ -2632,7 +2883,7 @@ impl Blended {
     fn rolled(&self, v: f64) -> f64 {
         match self.shape {
             CrossShape::Arc { .. } => unroll(v, 0.0, TAU),
-            CrossShape::Chord { .. } => v,
+            CrossShape::Chord { .. } | CrossShape::Conic { .. } => v,
         }
     }
 
@@ -2933,6 +3184,7 @@ impl Blended {
                 let motion = self.folded().motion(u - self.t_ref);
                 Curve::Line(Line::new(motion.apply_point(middle), motion.apply_vector(along)))
             }
+            CrossShape::Conic { arc, .. } => arc.transformed(&self.folded().motion(u - self.t_ref)).curve(),
         }
     }
 

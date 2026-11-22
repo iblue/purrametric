@@ -10,7 +10,9 @@ use pm_face_algorithms::ExtendedEdge;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Continuation, Curve, NormalSide, PCurve, PCurveEval, Surface};
-use pm_numerics::{Box2, Comparison, Vec3, compare_exact, compare_parameters, largest_tolerance};
+use pm_numerics::{
+    Box2, Comparison, Vec3, compare_exact, compare_parameters, larger_exact, largest_tolerance, smaller_exact,
+};
 use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
 
 use super::BlendCell;
@@ -434,7 +436,8 @@ pub(super) fn tight_band_region(blended: &Blended, on_blend: [&PCurve; 2], range
     region_across(blended, on_blend, range, 0.0)
 }
 
-/// The range of [`band_region`] with the margin `margin` times the width of the band in the place v on both sides.
+/// The range of [`band_region`] with the margin `margin` times the width of the band in the place v on both sides, no
+/// farther than the range of the cross section ([`Blended::section_range`]).
 ///
 /// # Preconditions
 /// `margin` ≥ 0.
@@ -447,7 +450,21 @@ fn region_across(blended: &Blended, on_blend: [&PCurve; 2], (u0, u1): (f64, f64)
         .union(&on_blend[1].bounding_box(u0, u1));
     let (v0, v1) = blended.places_across(rims, (u0 + u1) / 2.0);
     let margin = margin * (v1 - v0);
-    let (v0, v1) = (v0 - margin, v1 + margin);
+    // No farther than the range that holds the band whatever the question (a whole turn of a circle, the reach of the
+    // arc of a conic beyond which only its continuation lies, without data to bound it).
+    let (lo, hi) = blended.section_range();
+    let (v0, v1) = (
+        larger_exact(
+            v0 - margin,
+            lo,
+            "a place and the end of the range of the section, the larger bounds it",
+        ),
+        smaller_exact(
+            v1 + margin,
+            hi,
+            "a place and the end of the range of the section, the smaller bounds it",
+        ),
+    );
     blended.surface_region((u0, u1), (v0, v1))
 }
 
