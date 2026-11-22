@@ -58,6 +58,10 @@ const GAUSS_WEIGHTS: [f64; 4] = [
 /// Number of nodes of the Kronrod rule.
 const KRONROD_POINTS: usize = 2 * KRONROD_NODES.len() - 1;
 
+/// The highest degree of a polynomial the 15-point Kronrod rule integrates exactly ([`Quadrature::kronrod`]): 3n + 1
+/// for the Kronrod extension of the n-point Gauss rule with n = 7 odd, from the mathematics of the rule.
+pub const KRONROD_EXACT_DEGREE: usize = 3 * (KRONROD_NODES.len() - 1) + 1;
+
 /// The Kronrod nodes on [−1, 1] in ascending order with the Kronrod weight and the Gauss weight (0 off the Gauss
 /// nodes).
 fn kronrod_rule() -> [(f64, f64, f64); KRONROD_POINTS] {
@@ -173,6 +177,46 @@ impl Quadrature {
             }
         }
         Ok(sum)
+    }
+
+    /// The 15-point Kronrod rule over [a, b] once, without an estimate of its error and without subdivision: exact for
+    /// a polynomial of degree up to [`KRONROD_EXACT_DEGREE`], up to rounding, e.g. ½ C × C′ over a span of a B-spline
+    /// curve without weights, whose degree is 2p − 1 for the degree p of the curve.
+    ///
+    /// # Parameters
+    /// - `f`: the integrand, called at the 15 nodes of the rule on [a, b].
+    /// - `a`: the lower end of the interval.
+    /// - `b`: the upper end.
+    ///
+    /// # Returns
+    /// The integral of `f` over [a, b] by the rule; for a polynomial of at most [`KRONROD_EXACT_DEGREE`] its exact
+    /// value up to rounding.
+    ///
+    /// # Preconditions
+    /// a ≤ b, both finite.
+    ///
+    /// # Cost
+    /// 15 evaluations of `f`, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Quadrature;
+    ///
+    /// // x⁹ over [0, 2]: 2¹⁰ / 10, exactly, as the degree 9 lies within the exactness of the rule.
+    /// let integral = Quadrature::kronrod(|x: f64| x * x * x * x * x * x * x * x * x, 0.0, 2.0);
+    /// assert!((integral - 102.4).abs() < 1e-12);
+    /// ```
+    pub fn kronrod<T: Integrand>(mut f: impl FnMut(f64) -> T, a: f64, b: f64) -> T {
+        assert!(
+            a <= b && a.is_finite() && b.is_finite(),
+            "integration over a finite interval a <= b"
+        );
+        let (half, mid) = ((b - a) * 0.5, a + (b - a) * 0.5);
+        let mut sum = T::ZERO;
+        for &(x, wk, _) in &kronrod_rule() {
+            sum = sum.plus(f(mid + half * x).times(wk));
+        }
+        sum.times(half)
     }
 
     /// The integral of `f` over a rectangle, with the tensor product of the Gauss-Kronrod rules: a cell whose error
@@ -392,6 +436,18 @@ mod tests {
         let weights: f64 = kronrod_rule().iter().map(|r| r.1).sum();
         let gauss: f64 = kronrod_rule().iter().map(|r| r.2).sum();
         assert!((weights - 2.0).abs() <= 1e-15 && (gauss - 2.0).abs() <= 1e-15);
+    }
+
+    #[test]
+    fn the_fixed_rule_is_exact_up_to_its_degree_and_agrees_with_the_adaptive_one() {
+        // x^22 over [−1, 2]: (2²³ + 1) / 23, the highest degree the rule integrates exactly.
+        let power = |x: f64| (0..KRONROD_EXACT_DEGREE).fold(1.0, |p, _| p * x);
+        let exact = (8_388_608.0 + 1.0) / 23.0;
+        assert!((Quadrature::kronrod(power, -1.0, 2.0) - exact).abs() <= 1e-9 * exact);
+        // A smooth integrand that is no polynomial: the fixed rule is the first estimate of the adaptive one.
+        let adaptive = Quadrature::integrate(sin, 0.0, 0.5, 1e-14).expect("converges");
+        assert!((Quadrature::kronrod(sin, 0.0, 0.5) - adaptive).abs() <= 1e-14);
+        assert_eq!(Quadrature::kronrod(|x: f64| x, 1.0, 1.0), 0.0);
     }
 
     #[test]

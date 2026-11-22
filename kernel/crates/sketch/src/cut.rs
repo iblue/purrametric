@@ -64,12 +64,16 @@ struct Created {
 
 impl Sketch {
     /// Splits a line or an arc at `at` (see the module for the constraints) and returns the names of the pieces,
-    /// then the new mid points of arc pieces, then the new constraints. An arc of an ellipse is not split (yet).
+    /// then the new mid points of arc pieces, then the new constraints. An arc of an ellipse and a spline are not split
+    /// (yet).
     pub(crate) fn split_entity(&mut self, entity: EntityId, at: SketchPointId) -> Result<Vec<Name>, SketchError> {
         let e = self.entity(entity).clone();
         let (Some((start, end)), false) = (
             e.geometry.ends(),
-            matches!(e.geometry, EntityGeometry::EllipticalArc(_)),
+            matches!(
+                e.geometry,
+                EntityGeometry::EllipticalArc(_) | EntityGeometry::InterpolatingSpline(_)
+            ),
         ) else {
             return Err(SketchError::WrongEntityKind(e.name));
         };
@@ -103,7 +107,8 @@ impl Sketch {
             EntityGeometry::Point(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_) => unreachable!("only lines and arcs are split"),
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_) => unreachable!("only lines and arcs are split"),
         };
         let names = self.replace_with_pieces(entity, pieces, &mut created);
         Ok(output(names, created))
@@ -113,12 +118,15 @@ impl Sketch {
     /// geometry included, point entities not) and deletes the piece nearest to `pick`. Of the rest of a line or an
     /// arc, at most the piece before and the piece after the deleted one remain, uncut; of a circle, the arc around
     /// the other way. Returns the names of the remaining pieces, then the new points, then the new constraints. An
-    /// ellipse or an arc of one is not trimmed (yet); it cuts others as any curve.
+    /// ellipse, an arc of one or a spline is not trimmed (yet); it cuts others as any curve.
     pub(crate) fn trim_entity(&mut self, entity: EntityId, pick: Vec3) -> Result<Vec<Name>, SketchError> {
         let e = self.entity(entity).clone();
         if matches!(
             e.geometry,
-            EntityGeometry::Point(_) | EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_)
+            EntityGeometry::Point(_)
+                | EntityGeometry::Ellipse(_)
+                | EntityGeometry::EllipticalArc(_)
+                | EntityGeometry::InterpolatingSpline(_)
         ) {
             return Err(SketchError::WrongEntityKind(e.name));
         }
@@ -206,8 +214,11 @@ impl Sketch {
                 let mid = self.mid_point(&curve, from, to, &mut created);
                 vec![arc(c.center, start, mid, end)]
             }
-            EntityGeometry::Point(_) | EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
-                unreachable!("point entities and ellipses were rejected above")
+            EntityGeometry::Point(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_) => {
+                unreachable!("point entities, ellipses and splines were rejected above")
             }
         };
         let names = self.replace_with_pieces(entity, pieces, &mut created);
@@ -228,7 +239,10 @@ impl Sketch {
         let target_entity = self.entity(target).clone();
         let (Some((first, last)), false) = (
             e.geometry.ends(),
-            matches!(e.geometry, EntityGeometry::EllipticalArc(_)),
+            matches!(
+                e.geometry,
+                EntityGeometry::EllipticalArc(_) | EntityGeometry::InterpolatingSpline(_)
+            ),
         ) else {
             return Err(SketchError::WrongEntityKind(e.name));
         };
@@ -270,11 +284,12 @@ impl Sketch {
             EntityGeometry::Point(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_) => unreachable!("only lines and arcs are extended"),
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_) => unreachable!("only lines and arcs are extended"),
         };
         let intersection = curve
             .curve
-            .intersect_curve(&other.curve, lo, hi, other.t0, other.t1, LINEAR_RESOLUTION)
+            .intersect_curve_in_plane(&other.curve, (lo, hi), (other.t0, other.t1), LINEAR_RESOLUTION, Vec3::Z)
             .map_err(|_| SketchError::IntersectionFailed {
                 a: e.name.clone(),
                 b: target_entity.name.clone(),
@@ -451,7 +466,8 @@ impl Sketch {
                 | EntityGeometry::Point(_)
                 | EntityGeometry::Circle(_)
                 | EntityGeometry::Ellipse(_)
-                | EntityGeometry::EllipticalArc(_) => None,
+                | EntityGeometry::EllipticalArc(_)
+                | EntityGeometry::InterpolatingSpline(_) => None,
             };
             if let Some(tie) = tie {
                 let (_, name) = self.insert_constraint(Constraint::Geometric(tie));

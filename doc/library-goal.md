@@ -14,7 +14,7 @@ Der Bericht nennt pro Teil nur den ersten Grund. Hinter jedem Block können weit
 
 | Block | Teile | Art | Wer |
 |---|---|---|---|
-| `skFitSpline`: Splines im Sketch | 542 | Kernel (Sketch-Entity, Regionen, Tools) + Translator | Zweig Spline |
+| `skFitSpline`: Splines im Sketch | 542 | Kernel (Sketch-Entity, Regionen, Tools) + Translator | Zweig Spline, [sketch-spline.md](sketch-spline.md) |
 | `shell` | 317 | Kernel-Feature + Translator | Zweig Shell |
 | IMPRINT-Queries (`face query IMPRINT`, `imprint of model geometry`, mehrere Regionen, Reihenfolge von Schnitten, Kante ohne Region) | ~800 | Translator, Naming | ich |
 | `skText` | 324 | nicht übersetzbar: das Programm trägt weder Lage noch Größe | – |

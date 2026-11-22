@@ -139,16 +139,18 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// Takes the range of the curve, which decides which of its arcs is revolved (for a circle that crosses the axis,
     /// a lemon or an apple), and the angle, for the rim of the turned curve; returns the curves of the rims with the
-    /// surface, as the extrusion does. Empty where the
-    /// surface would be a surface of revolution of no analytic type (an ellipse, a NURBS curve): the geometry does not
-    /// have that type yet.
+    /// surface, as the extrusion does. A NURBS curve without weights sweeps its NURBS surface of revolution within
+    /// [`pm_numerics::FIT_ACCURACY`] ([`pm_geometry::NurbsSurface::revolution`]), with its pole at an end within `tol`
+    /// of the axis. Empty where the surface would be a surface of revolution of no analytic type and no NURBS of its
+    /// own (an ellipse, a rational curve, a curve on a surface): the geometry does not have that type yet.
     ///
     /// # Preconditions
     /// t0 < t1; 0 < `angle` ≤ 2π; `tol` > 0; the curve over [t0, t1] lies within `tol` in a plane through the axis,
     /// on one side of the axis and not on it (its ends may lie on it); a circle crosses the half plane of the curve.
     ///
     /// # Cost
-    /// O(1): three evaluations, an arc tangent and a sine and cosine.
+    /// O(1): three evaluations, an arc tangent and a sine and cosine; for a NURBS curve the piece over the range and its
+    /// surface of revolution ([`pm_geometry::NurbsSurface::revolution`]).
     fn revolve(&self, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved>;
 
     /// The surface the curve over [t0, t1] sweeps moved along `spine` from the parameter `at`, where it lies, to `to`,
@@ -245,9 +247,10 @@ pub trait GeometricAlgorithmsCurve {
     fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<(PCurve, f64)>;
 
     /// ½ ∫ C × C′ dt over [t0, t1] for any curve: the closed form where the curve has one
-    /// ([`Curve::area_vector`]: a line, a circle, an ellipse), otherwise the integral by adaptive quadrature over the
-    /// spans of the curve. Projected onto a direction it is the area the ray from the origin sweeps along the curve
-    /// seen along that direction; summed over a closed loop, the area the loop encloses ([`PlanarLoop::signed_area`]).
+    /// ([`Curve::area_vector`]: a line, a circle, an ellipse, a NURBS curve without weights), otherwise the integral by
+    /// adaptive quadrature over the spans of the curve. Projected onto a direction it is the area the ray from the
+    /// origin sweeps along the curve seen along that direction; summed over a closed loop, the area the loop encloses
+    /// ([`PlanarLoop::signed_area`]).
     ///
     /// # Parameters
     /// - `t0`, `t1`: the range of the curve.
@@ -516,6 +519,53 @@ pub trait GeometricAlgorithmsCurve {
         s0: f64,
         s1: f64,
         tol: f64,
+    ) -> Result<CurveIntersection, IntersectionError>;
+
+    /// [`GeometricAlgorithmsCurve::intersect_curve`] of two curves known to lie in a common plane, e.g. the curves of a
+    /// sketch: a line or a circle against a curve without a closed form takes the roots and the extrema of the signed
+    /// distance of that curve from it, which find two crossings closer than the start values of the general way (a
+    /// flat crossing beside a common end, a shallow cut) where the distance without sign shows one minimum.
+    ///
+    /// # Parameters
+    /// - `other`: the other curve.
+    /// - `range`: the range of this curve.
+    /// - `other_range`: the range of `other`.
+    /// - `tol`: the distance within which the curves meet, in mm.
+    /// - `normal`: the unit normal of the plane both curves lie in.
+    ///
+    /// # Returns
+    /// The points and the sections as [`GeometricAlgorithmsCurve::intersect_curve`] gives them.
+    ///
+    /// # Preconditions
+    /// Those of [`GeometricAlgorithmsCurve::intersect_curve`]; both curves lie in the plane through any of their
+    /// points with the normal `normal`, within the tolerance.
+    ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsCurve::intersect_curve`].
+    ///
+    /// # Cost
+    /// That of [`GeometricAlgorithmsCurve::intersect_curve`], the scan of a line or a circle by the signed distance in
+    /// place of its start values.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line through a circle of radius 2 in the plane z = 0 crosses it twice.
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let line = Curve::Line(Line::new(Vec3::new(-5.0, 1.0, 0.0), Vec3::X));
+    /// let x = line.intersect_curve_in_plane(&circle, (0.0, 10.0), (0.0, std::f64::consts::TAU), 1e-5, Vec3::Z);
+    /// assert_eq!(x.expect("converges").points.len(), 2);
+    /// ```
+    fn intersect_curve_in_plane(
+        &self,
+        other: &Curve,
+        range: (f64, f64),
+        other_range: (f64, f64),
+        tol: f64,
+        normal: Vec3,
     ) -> Result<CurveIntersection, IntersectionError>;
 
     /// [`GeometricAlgorithmsCurve::intersect_curve`], knowing with `beyond` what continues this curve and `other`
@@ -1666,6 +1716,17 @@ impl GeometricAlgorithmsCurve for Curve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError> {
         curve_curve::intersect_curve(self, other, t0, t1, s0, s1, tol)
+    }
+
+    fn intersect_curve_in_plane(
+        &self,
+        other: &Curve,
+        range: (f64, f64),
+        other_range: (f64, f64),
+        tol: f64,
+        normal: Vec3,
+    ) -> Result<CurveIntersection, IntersectionError> {
+        curve_curve::intersect_curve_in_plane(self, other, range, other_range, tol, normal)
     }
 
     fn intersect_curve_knowing(

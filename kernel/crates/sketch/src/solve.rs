@@ -236,10 +236,10 @@ impl Sketch {
     }
 
     /// What dragging an entity of this sketch from `grab` to `target` pulls, taken on the sketch as it was before the
-    /// drag (this one), so that every step of the drag pulls from the same start: a line, an ellipse and an arc of one
-    /// move along with the pointer (all their points by `target` − `grab`); a circle keeps its centre and takes the
-    /// radius out to the pointer; an arc keeps its centre and puts its points on the radius out to the pointer; a point
-    /// entity follows the pointer.
+    /// drag (this one), so that every step of the drag pulls from the same start: a line, an ellipse, an arc of one and
+    /// a spline move along with the pointer (all their points by `target` − `grab`); a circle keeps its centre and
+    /// takes the radius out to the pointer; an arc keeps its centre and puts its points on the radius out to the
+    /// pointer; a point entity follows the pointer.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if `entity` is no entity of this sketch.
@@ -252,7 +252,10 @@ impl Sketch {
         let pull = |point: SketchPointId, target: Vec3| DragPull::Point { point, target };
         Ok(match &self.entity(e).geometry {
             EntityGeometry::Point(p) => vec![pull(p.point, in_plane(target))],
-            EntityGeometry::Line(_) | EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
+            EntityGeometry::Line(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_) => {
                 let shift = in_plane(target - grab);
                 let geometry = &self.entity(e).geometry;
                 geometry.points().into_iter().map(|p| pull(p, at(p) + shift)).collect()

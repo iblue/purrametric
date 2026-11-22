@@ -1,7 +1,7 @@
-// The sweep feature: the profile of a sketch swept along a path of lines, arcs and ellipses of one sketch, which begins
-// in the plane of the profile, the angle by which the profile twists about the path on the way (a field and a mark to
-// drag in the 3D view), and what it builds: solids from regions, with what happens to them (a new body, added to,
-// removed from or intersected with bodies of a scope), or sheets from the contours of regions and curves.
+// The sweep feature: the profile of a sketch swept along a path of lines, arcs, ellipses and splines of one sketch,
+// which begins in the plane of the profile, the angle by which the profile twists about the path on the way (a field
+// and a mark to drag in the 3D view), and what it builds: solids from regions, with what happens to them (a new body,
+// added to, removed from or intersected with bodies of a scope), or sheets from the contours of regions and curves.
 import type { NameId } from '@purrametric/protocol';
 import { inputView, type AppState, viewObjects } from '@purrametric/store';
 
@@ -36,7 +36,7 @@ type SweepSpec = SpecOf<'sweep'>;
 
 /**
  * Whether an object of the main view can be part of a path: a line, an arc or a circle, an elliptical arc or an
- * ellipse of a sketch.
+ * ellipse, or a spline of a sketch.
  *
  * # Preconditions
  * None.
@@ -45,7 +45,7 @@ export function isPathCurve(state: AppState, name: NameId): boolean {
   const object = viewObjects(inputView(state)).get(name);
   return (
     object?.kind === 'sketchCurve' &&
-    (object.curve === 'line' || object.curve === 'circle' || object.curve === 'ellipse')
+    (object.curve === 'line' || object.curve === 'circle' || object.curve === 'ellipse' || object.curve === 'nurbs')
   );
 }
 

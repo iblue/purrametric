@@ -6497,3 +6497,92 @@ fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives
     assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
     assert_eq!(views[0].bodies.len(), 2);
 }
+
+#[test]
+fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
+    use pm_protocol::sketch::SplineEndsSpec;
+
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    }));
+    // An arch with a derivative at its start, closed by a line, and a closed spline beside it.
+    let open = SplineEndsSpec::Open {
+        start: Some([0.0, 12.0]),
+        end: None,
+    };
+    let corners = [
+        [0.0, 0.0],
+        [5.0, 4.0],
+        [10.0, 0.0],
+        [20.0, 0.0],
+        [26.0, 1.0],
+        [23.0, 6.0],
+    ];
+    let mut ops: Vec<SketchOp> = corners
+        .iter()
+        .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
+        .collect();
+    ops.push(SketchOp::AddEntity {
+        geometry: EntitySpec::InterpolatingSpline {
+            points: vec![created(0), created(1), created(2)],
+            ends: open,
+        },
+        construction: false,
+    });
+    ops.push(SketchOp::AddEntity {
+        geometry: EntitySpec::Line {
+            start: created(2),
+            end: created(0),
+        },
+        construction: false,
+    });
+    ops.push(SketchOp::AddEntity {
+        geometry: EntitySpec::InterpolatingSpline {
+            points: vec![created(3), created(4), created(5)],
+            ends: SplineEndsSpec::Closed,
+        },
+        construction: false,
+    });
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    let splines = |view: &SketchView| -> Vec<(usize, SplineEndsSpec)> {
+        view.entities
+            .iter()
+            .filter_map(|e| match &e.geometry {
+                EntitySpec::InterpolatingSpline { points, ends } => Some((points.len(), *ends)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(splines(&drawn), vec![(3, open), (3, SplineEndsSpec::Closed)]);
+    assert_eq!(drawn.regions.len(), 2);
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    fresh.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+    let (again, _) = sketch(fresh.send(RequestBody::OpenSketch {
+        feature: opened.features[0].name,
+        quality: None,
+    }));
+    assert_eq!(splines(&again), splines(&drawn));
+    assert_eq!(again.regions.len(), 2);
+}

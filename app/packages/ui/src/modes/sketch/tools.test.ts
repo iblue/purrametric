@@ -11,6 +11,7 @@ import {
   POINT_TOOL,
   RECTANGLE_TOOL,
   SLOT_TOOL,
+  SPLINE_TOOL,
   TANGENT_ARC_TOOL,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
@@ -430,6 +431,54 @@ describe('THREE_POINT_ARC_TOOL', () => {
     expect(batch(instance.handle(event('down', free(5, 0)), context())).at(-1)).toMatchObject({
       shape: { type: 'arcThrough', through: [5, 0, 0] },
     });
+  });
+});
+
+describe('SPLINE_TOOL', () => {
+  const open = { type: 'open', start: null, end: null } as const;
+
+  it('ends an open spline through its clicks on a double click', () => {
+    const { effects } = run(SPLINE_TOOL, [
+      event('down', free(0, 0)),
+      event('down', free(4, 3)),
+      event('down', free(8, 0)),
+      event('doubleClick', free(8, 0)),
+    ]);
+    expect(batch(effects)).toEqual([
+      { type: 'addPoint', position: [0, 0, 0] },
+      { type: 'addPoint', position: [4, 3, 0] },
+      { type: 'addPoint', position: [8, 0, 0] },
+      {
+        type: 'addEntity',
+        geometry: { type: 'interpolatingSpline', points: [created(0), created(1), created(2)], ends: open },
+        construction: false,
+      },
+    ]);
+  });
+
+  it('closes on a click on its first point and shares a point it snapped to', () => {
+    const { effects } = run(SPLINE_TOOL, [
+      event('down', snapped(0, 0, { kind: 'point', point: 2 })),
+      event('down', free(4, 0)),
+      event('down', free(2, 3)),
+      event('down', free(0, 0)),
+    ]);
+    expect(batch(effects).at(-1)).toEqual({
+      type: 'addEntity',
+      geometry: { type: 'interpolatingSpline', points: [name(2), created(0), created(1)], ends: { type: 'closed' } },
+      construction: false,
+    });
+  });
+
+  it('drafts the spline that would end at the pointer, and sends nothing before two points', () => {
+    const instance = instantiate<Clicks>(SPLINE_TOOL);
+    expect(instance.draft(free(1, 1), context())).toBeNull();
+    expect(instance.handle({ type: 'enter' }, context())).toEqual([]);
+    instance.handle(event('down', free(0, 0)), context());
+    expect(instance.draft(free(5, 2), context())?.at(-1)).toMatchObject({
+      geometry: { type: 'interpolatingSpline', points: [created(0), created(1)], ends: open },
+    });
+    expect(instance.draft(free(0, 0), context())).toBeNull();
   });
 });
 

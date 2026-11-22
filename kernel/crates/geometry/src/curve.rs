@@ -5,8 +5,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, SolveError, Transform, UpperBound, Vec3, classify,
-    compare_exact, cos_sin_derivative, same_parameter, smaller_exact, sqrt,
+    Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, Placement, Quadrature, Range, SolveError, Transform,
+    UpperBound, Vec3, classify, compare_exact, cos_sin_derivative, same_parameter, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
 
@@ -18,6 +18,7 @@ use crate::domain::{CurveDomain, DomainLimit};
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
 use crate::frame::{Frame, assert_rigid};
+use crate::knots::MAX_NURBS_DEGREE;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::{NurbsCurve, NurbsCurve2};
@@ -557,16 +558,19 @@ impl Curve {
     }
 
     /// ½ ∫ C × C′ dt over [t0, t1] in closed form: ½ (A × B) for a line from A to B; ½ (o × (B − A) + (x × y)·a·b·(t1 −
-    /// t0)) for a circle or an ellipse with centre o, axes x and y and half axes a and b. The curve lies in no
-    /// distinguished plane: projected onto a direction, this is the area that the ray from the origin sweeps along the
-    /// curve seen along that direction, e.g. its component z for a curve in the plane z = 0. Empty for every other curve,
-    /// which has no closed form.
+    /// t0)) for a circle or an ellipse with centre o, axes x and y and half axes a and b; for a NURBS curve without
+    /// weights the sum over its spans of the 15-point Kronrod rule ([`Quadrature::kronrod`]), which integrates the
+    /// polynomial C × C′ of degree 2p − 1 on each span exactly, as 2p − 1 lies within [`KRONROD_EXACT_DEGREE`] for every
+    /// degree p up to [`MAX_NURBS_DEGREE`]. The curve lies in no distinguished plane: projected onto a direction,
+    /// this is the area that the ray from the origin sweeps along the curve seen along that direction, e.g. its
+    /// component z for a curve in the plane z = 0. Empty for every other curve, which has no closed form.
     ///
     /// # Preconditions
-    /// `t0` and `t1` are finite.
+    /// `t0` and `t1` are finite, t0 ≤ t1 for a NURBS curve.
     ///
     /// # Cost
-    /// O(1), two evaluations of the curve.
+    /// O(1), two evaluations of the curve; for a NURBS curve 15 evaluations of the first derivative per span in the
+    /// range and the allocation of the spans.
     pub fn area_vector(&self, t0: f64, t1: f64) -> Option<Vec3> {
         let conic = |frame: &Frame, axes: f64| {
             let chord = self.eval(t1) - self.eval(t0);
@@ -576,6 +580,22 @@ impl Curve {
             Curve::Line(_) => Some(self.eval(t0).cross(self.eval(t1)) * 0.5),
             Curve::Circle(c) => Some(conic(c.frame(), c.radius() * c.radius())),
             Curve::Ellipse(e) => Some(conic(e.frame(), e.major() * e.minor())),
+            Curve::Nurbs(n) if !n.is_rational() => {
+                const _: () = assert!(
+                    2 * MAX_NURBS_DEGREE - 1 <= KRONROD_EXACT_DEGREE,
+                    "the Kronrod rule integrates C × C′ of every NURBS curve without weights exactly"
+                );
+                let half_cross = |t: f64| {
+                    let d = n.derivatives_at(t, 1);
+                    let c = d[0].cross(d[1]) * 0.5;
+                    [c.x, c.y, c.z]
+                };
+                let sum = n.spans(t0, t1).windows(2).fold([0.0; 3], |sum, span| {
+                    let part = Quadrature::kronrod(half_cross, span[0], span[1]);
+                    std::array::from_fn(|i| sum[i] + part[i])
+                });
+                Some(Vec3::new(sum[0], sum[1], sum[2]))
+            }
             Curve::Nurbs(_) | Curve::Surface(_) => None,
         }
     }
@@ -1289,8 +1309,32 @@ mod tests {
     #[test]
     fn a_curve_without_a_closed_form_has_no_area_vector() {
         let k = std::sync::Arc::new(crate::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
-        let nurbs = NurbsCurve::new(k, vec![Vec3::ZERO, Vec3::X], Vec::new()).expect("a regular segment");
-        assert_eq!(Curve::Nurbs(Arc::new(nurbs)).area_vector(0.0, 1.0), None);
+        let rational = NurbsCurve::new(k, vec![Vec3::ZERO, Vec3::X], vec![1.0, 2.0]).expect("a regular segment");
+        assert_eq!(Curve::Nurbs(Arc::new(rational)).area_vector(0.0, 1.0), None);
+    }
+
+    #[test]
+    fn the_area_vector_of_a_spline_without_weights_is_the_integral_of_the_general_way() {
+        // The quintic Bézier and a cubic spline over several knots, also beyond the range of the cubic, where its
+        // extension runs on: the closed form per span against the adaptive quadrature over the whole range.
+        let cubic = crate::CubicEnds::Open([None, Some(Vec3::new(1.0, 4.0, -1.0))]);
+        let values = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(3.0, 1.0, 1.0),
+            Vec3::new(5.0, -2.0, 0.5),
+            Vec3::new(8.0, 0.0, 2.0),
+        ];
+        let spline = NurbsCurve::interpolating(&[0.0, 0.2, 0.7, 1.0], &values, cubic).expect("regular");
+        let curves = [
+            (quintic(), 0.1, 0.9),
+            (Curve::Nurbs(Arc::new(spline.clone())), 0.0, 1.0),
+            (Curve::Nurbs(Arc::new(spline)), -0.5, 1.8),
+        ];
+        for (curve, t0, t1) in curves {
+            let closed = curve.area_vector(t0, t1).expect("a closed form");
+            let general = swept_by_quadrature(&curve, t0, t1);
+            assert!(closed.dist(general) < 1e-10, "{curve}: {closed:?} {general:?}");
+        }
     }
 
     #[test]

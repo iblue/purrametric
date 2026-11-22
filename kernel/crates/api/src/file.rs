@@ -38,6 +38,7 @@ use pm_features::{
     Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep,
     TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
+use pm_geometry::CubicEnds;
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
     RegionSide, SplitGroup, Token,
@@ -45,8 +46,8 @@ use pm_naming::{
 use pm_numerics::{Box3, Vec2, Vec3, compare_exact};
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
-    DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, GeometricConstraint as G, LineEntity,
-    PointEntity, Sketch, SketchContent, ValueConstraint as V,
+    DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, GeometricConstraint as G,
+    InterpolatingSplineEntity, LineEntity, PointEntity, Sketch, SketchContent, ValueConstraint as V,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1364,6 +1365,52 @@ enum GeometryFile {
         mid: NameIndex,
         end: NameIndex,
     },
+    /// Added without a new version of the format: an older kernel refuses a file with it as an unknown variant
+    /// instead of misreading it.
+    InterpolatingSpline {
+        points: Vec<NameIndex>,
+        ends: SplineEndsFile,
+    },
+}
+
+/// How the ends of a spline through fit points are fixed: open, with the derivative at each end in the plane of the
+/// sketch where one is given, or closed.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum SplineEndsFile {
+    Open {
+        start: Option<[f64; 2]>,
+        end: Option<[f64; 2]>,
+    },
+    Closed,
+}
+
+impl SplineEndsFile {
+    /// The file form of the ends of a spline.
+    fn of(ends: CubicEnds<Vec3>) -> SplineEndsFile {
+        match ends {
+            CubicEnds::Open([start, end]) => SplineEndsFile::Open {
+                start: start.map(|d| d.xy().into()),
+                end: end.map(|d| d.xy().into()),
+            },
+            CubicEnds::Closed => SplineEndsFile::Closed,
+        }
+    }
+
+    /// The kernel's ends of a spline, the derivatives in the plane of the sketch (z = 0).
+    fn ends(&self) -> CubicEnds<Vec3> {
+        match self {
+            SplineEndsFile::Open { start, end } => {
+                CubicEnds::Open([*start, *end].map(|d| d.map(|d| Vec2::from(d).with_z(0.0))))
+            }
+            SplineEndsFile::Closed => CubicEnds::Closed,
+        }
+    }
 }
 
 /// A constraint of a sketch.
@@ -2356,6 +2403,10 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                         start: table.name(&el.start),
                         mid: table.name(&el.mid),
                         end: table.name(&el.end),
+                    },
+                    EntityGeometry::InterpolatingSpline(s) => GeometryFile::InterpolatingSpline {
+                        points: s.points.iter().map(|p| table.name(p)).collect(),
+                        ends: SplineEndsFile::of(s.ends),
                     },
                 },
                 construction: e.construction,
@@ -3593,6 +3644,12 @@ impl NameReader<'_> {
                             mid: r(mid)?,
                             end: r(end)?,
                         }),
+                        GeometryFile::InterpolatingSpline { points, ends } => {
+                            EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+                                points: points.iter().map(r).collect::<Result<_, _>>()?,
+                                ends: ends.ends(),
+                            })
+                        }
                     },
                     construction: e.construction,
                     derivation: e.derivation.map(|d| self.at(d)).transpose()?,

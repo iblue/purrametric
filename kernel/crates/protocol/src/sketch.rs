@@ -333,6 +333,31 @@ pub enum EntitySpec<R> {
         /// End point.
         end: R,
     },
+    /// A spline through fit points: the cubic B-spline through `points` in their order, its parameter running from 0
+    /// at the first point to 1 at the last by the square roots of the distances between consecutive points.
+    InterpolatingSpline {
+        /// The fit points in their order along the spline, at least two (three for a closed one), none twice.
+        points: Vec<R>,
+        /// How the ends are fixed.
+        ends: SplineEndsSpec,
+    },
+}
+
+/// How the ends of a spline through fit points are fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SplineEndsSpec {
+    /// An open spline from its first point to its last. At each end the first derivative by the parameter of the
+    /// spline, in the sketch's coordinates, where one is given; otherwise a natural end, without a second derivative.
+    Open {
+        /// The derivative at the first point.
+        start: Option<[f64; 2]>,
+        /// The derivative at the last point.
+        end: Option<[f64; 2]>,
+    },
+    /// A closed spline: it returns from its last point to its first, smooth there as everywhere.
+    Closed,
 }
 
 /// What one gesture draws, on references `R` to points; one variant per shape of the kernel's sketch. Positions are in

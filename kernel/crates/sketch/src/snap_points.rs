@@ -216,8 +216,10 @@ pub fn snap_points(
             match &curve.curve {
                 Curve::Circle(circle) => from_anchor_to_round(name, curve, circle, anchor, &mut points),
                 Curve::Line(line) => foot_on_line(name, curve, line, anchor, &mut points),
-                Curve::Ellipse(_) => {}
-                other => panic!("a sketch entity has a line, a circle or an ellipse as its curve, got {other:?}"),
+                Curve::Ellipse(_) | Curve::Nurbs(_) => {}
+                other => {
+                    panic!("a sketch entity has a line, a circle, an ellipse or a spline as its curve, got {other:?}")
+                }
             }
         }
     }
@@ -382,7 +384,10 @@ fn middle_and_centre(name: &Name, curve: &SnapCurve, points: &mut Vec<SnapPoint>
             offer(arc.center, center, SnapKind::Center { curve: name.clone() });
         }
         EntityGeometry::Circle(circle) => offer(circle.center, center, SnapKind::Center { curve: name.clone() }),
-        EntityGeometry::Point(_) | EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {}
+        EntityGeometry::Point(_)
+        | EntityGeometry::Ellipse(_)
+        | EntityGeometry::EllipticalArc(_)
+        | EntityGeometry::InterpolatingSpline(_) => {}
     }
 }
 

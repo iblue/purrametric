@@ -2,11 +2,11 @@
 //! and per constraint, with residuals in mm and the Jacobian from the two stages of [`crate::quantity`].
 //!
 //! **Unknowns**, in this order: x and y of every point ascending by ID, then the radius of every circle ascending by
-//! ID. An arc has no radius of its own; it follows from its points.
+//! ID. An arc has no radius of its own; it follows from its points, and a spline follows from its fit points.
 //!
 //! **Rows**, in this order: the implicit equations of the entities ascending by ID (an arc keeps start, mid and end
 //! equally far from its centre and mid equally far from start and end; an ellipse keeps its semi-axes perpendicular,
-//! an arc of one also its start, mid and end on the ellipse), the held points (the origin at (0, 0), then
+//! an arc of one also its start, mid and end on the ellipse; a spline has none), the held points (the origin at (0, 0), then
 //! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the
 //! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the order they were added, so the
 //! newer of two contradicting constraints is the one reported.
@@ -519,7 +519,10 @@ impl System {
                         }
                     }
                 }
-                EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Circle(_) => {}
+                EntityGeometry::Point(_)
+                | EntityGeometry::Line(_)
+                | EntityGeometry::Circle(_)
+                | EntityGeometry::InterpolatingSpline(_) => {}
             }
         }
         // The origin stays at (0, 0), owned by no constraint: a constraint that pulls it away is the one in conflict.
@@ -930,6 +933,11 @@ impl Builder<'_> {
                     },
                     EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
                         self.on_ellipse(self.column(point), self.geometry(curve))
+                    }
+                    EntityGeometry::InterpolatingSpline(_) => {
+                        panic!(
+                            "no point is held on a spline, as the kinds of a constraint are checked when it is added"
+                        )
                     }
                     EntityGeometry::Circle(_) | EntityGeometry::Arc(_) | EntityGeometry::Point(_) => {
                         Equation::OnRound {
