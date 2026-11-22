@@ -7503,12 +7503,12 @@ impl<'w> Builder<'w> {
     }
 
     /// The piece of a ring edge: per side its closed contact curve, `Contact` inside its support, `Off` beyond it (an
-    /// overflow, checked as for an open piece), `OnEdge` on a ring edge of the support ([`on_ring_edge`]), or split
-    /// where it crosses the boundary of its support or meets the contact curve of another piece
-    /// ([`Builder::ring_segments`]), as a loop of its own, none at a pole
-    /// inside the support; the two loops run as the sides of an open piece do, the left one along the edge and the
-    /// right one against it, both reversed for a concave blend. A loop that a crossing splits comes first: a cut across
-    /// the band ends on it, and the piece is split along the first loop of a region.
+    /// overflow, checked and grown behind as for an open piece), `OnEdge` on a ring edge of the support
+    /// ([`on_ring_edge`]), or split where it crosses the boundary of its support or meets the contact curve of another
+    /// piece ([`Builder::ring_segments`]), as a loop of its own, none at a pole inside the support; the two loops run
+    /// as the sides of an open piece do, the left one along the edge and the right one against it, both reversed for a
+    /// concave blend. A loop that a crossing splits comes first: a cut across the band ends on it, and the piece is
+    /// split along the first loop of a region.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`]; [`BlendError::Overflow`]; [`BlendUnsupported::Ring`] where a contact curve
@@ -7551,7 +7551,9 @@ impl<'w> Builder<'w> {
                             // A support beyond a smooth edge holds no strip beside the blended edge to cross.
                             let holds_edge = self.world.edge(piece.edge).lane_in(support).is_some();
                             if holds_edge && let Some(crossed) = self.strip_crossing(piece, side, (a + b) / 2.0)? {
-                                self.overflow(piece, chain, self.world.edge(crossed), false)?;
+                                let crossed = self.world.edge(crossed);
+                                self.overflow(piece, chain, crossed, false)?;
+                                self.grow_beyond((index, piece), side, crossed)?;
                             }
                             SheetCurveKind::Off(support, contact.on_support.clone())
                         }
@@ -7566,7 +7568,7 @@ impl<'w> Builder<'w> {
                     let range = (e.t0(), e.t1());
                     vec![self.edge_use(&piece.blended.surface, contact, on_edge, range, [None, None])]
                 } else {
-                    self.ring_segments(piece, side, &crossings, met)?
+                    self.ring_segments((index, piece), side, &crossings, met)?
                 }
             };
             let split = used.len() > 1;
@@ -7603,7 +7605,9 @@ impl<'w> Builder<'w> {
     /// point each, and at the places `met` where the contact curve of another piece meets it (B6): from the first place
     /// around the period to it again, each stretch `Contact` inside the support and `Off` beyond it, the places its
     /// corners. Each crossing an overflow, at the end of the chain where its edge meets a vertex where the chain ends,
-    /// as on an open piece. Where the rounds of a hole and of a wall nearer than twice the radius overlap, the contact
+    /// and the face behind its edge grows along the edges leaving its vertices in the strip ([`Builder::grow_beyond`]),
+    /// as on an open piece: the wall of a rib on a cylinder whose top rim is rounded below the top of the rib grows up
+    /// to the round. Where the rounds of a hole and of a wall nearer than twice the radius overlap, the contact
     /// curve on their common face is split where it crosses that of the wall, and phase C cuts the band between those
     /// corners.
     ///
@@ -7612,7 +7616,7 @@ impl<'w> Builder<'w> {
     /// crossing lies along the boundary, or crosses a smooth edge, a change of support that a ring does not make.
     fn ring_segments(
         &mut self,
-        piece: &TracedPiece,
+        (index, piece): (usize, &TracedPiece),
         side: usize,
         crossings: &[Crossing],
         met: &[Meeting],
@@ -7634,6 +7638,7 @@ impl<'w> Builder<'w> {
             if crossing.kind != Transition::Touching {
                 let at_chain_end = crossed.vertices().any(|v| chain_ends.contains(&v.id()));
                 self.overflow(piece, chain, crossed, at_chain_end)?;
+                self.grow_beyond((index, piece), side, crossed)?;
             }
             places.push((crossing.t0, self.crossing_corner(support, contact, crossing, false)));
         }

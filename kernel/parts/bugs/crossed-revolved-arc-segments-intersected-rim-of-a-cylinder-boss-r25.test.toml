@@ -1,21 +1,18 @@
-description = "Bug report 2026-11-01-234649: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a circle of radius 34.08 on Right extruded 71 and added; the rim of the end face of the cylinder boss rounded with r = 25 (Fillet 24). When reported, Fillet 24 aborted with a bug: a ball rolling along a cliff edge, an intersection curve, asked for its contact point at t = 248 on that curve, far beyond its end (the Newton of the cross section left the curve). The round now fails cleanly."
+description = "Bug report 2026-11-01-234649: the crossed revolved circular segments of bug report 2026-10-28-191302, intersected; a circle of radius 34.08 on Right extruded 71 and added; the rim of the end face of the cylinder boss rounded with r = 25 (Fillet 24). When reported, Fillet 24 aborted with a bug: a ball rolling along a cliff edge, an intersection curve, asked for its contact point at t = 248 on that curve, far beyond its end (the Newton of the cross section left the curve). The round now builds: where its contact curve on the wall of the boss dips below the revolved body, the faces of that body grow up to the round, as the walls of a rib on a cylinder do."
 
-# Not checked by hand: the body is the one before Fillet 24, the values are the kernel's. What counts is that the
-# fillet fails with an error of its own instead of aborting. Since the continuation of an edge ends where it comes
-# back to its own data (DomainLimit::Loop), the sheet ends there, nothing caps it before, and the round is too big for
-# its edge (TooBig); before, the continuation ran on over the edge itself and the sewing found no closed loop.
-
-[fails]
-feature = "Fillet 24"
-error = "Operation.Blend.TooBig"
+# Checked only in its size: the body before Fillet 24 has 789010.94; the round takes 23157.3. A free round of the
+# whole rim would take 24013 by Pappus ((1 - pi/4) * 625 at radius 28.50); the round takes less, by the parts of its
+# wedge below the revolved body, which that body keeps where its faces grow up to the round. Before the faces behind
+# the edges the contact curve crosses grew along the edges of their vertices in the strip, the round failed as too
+# big for its edge (TooBig).
 
 [[bodies]]
 name = "Revolve 1 · Body()"
 shells = 1
-faces = 8
-edges = 16
-vertices = 10
+faces = 10
+edges = 22
+vertices = 14
 genus = 0
-volume = 789010.9394936105
-area = 62677.98621299741
-centroid = [-3.897353348466872, -66.10152807708815, 16.993279606271646]
+volume = 765853.6334660042
+area = 60331.87230210863
+centroid = [-5.98582166919892, -66.24147056462323, 17.171834939731607]
