@@ -14,7 +14,8 @@
 //! - **Vertex loops:** a bound that is a single point (the apex of a cone, a pole, the one bound of a whole sphere or
 //!   torus) bounds no area and becomes no vertex; only where it lies is checked.
 //! - **Surfaces:** plane, cylinder, cone, sphere, torus, the degenerate torus and B-spline surfaces (also rational,
-//!   simple or complex instances, a closed direction in the unclamped form periodic), with the knot rules of the
+//!   simple or complex instances, a closed direction in the unclamped form periodic, another unclamped one clamped at
+//!   the ends of its range), with the knot rules of the
 //!   kernel; a surface with knots of too high a multiplicity along v that cannot go becomes one face per strip between
 //!   them ([`crate::kinks`]). Surfaces of extrusion or revolution are refused ([`StepError::Unsupported`]); no file of
 //!   the library (CADFS writes them as B-spline surfaces) has needed them.
@@ -36,7 +37,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     Circle, Cone, Curve, Cylinder, Ellipse, Frame, KnotVector, Line, NurbsCurve, NurbsError, NurbsSurface, Plane,
-    Sphere, Surface, Torus, remove_knot,
+    Sphere, Surface, Torus, clamp_ends, remove_knot,
 };
 use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance, same_parameter};
@@ -899,13 +900,14 @@ impl Reader<'_> {
     }
 
     /// A B-spline curve with knots, rational if the instance has the rational part: the knots as [`spline_knots`] reads
-    /// them (a closed curve in the unclamped form of STEP periodic, its repeated control points dropped), the control
-    /// points in millimetres. A simple instance lists the attributes of `B_SPLINE_CURVE` after its name and those of
-    /// `B_SPLINE_CURVE_WITH_KNOTS` after them; a complex one has a part for each.
+    /// them after [`repaired_knots`] (a closed curve in the unclamped form of STEP periodic, its repeated control points
+    /// dropped, another unclamped one clamped at the ends of its range), the control points in millimetres. A simple
+    /// instance lists the attributes of `B_SPLINE_CURVE` after its name and those of `B_SPLINE_CURVE_WITH_KNOTS` after
+    /// them; a complex one has a part for each.
     ///
     /// # Errors
-    /// [`StepError::Malformed`] for missing attributes and as [`spline_knots`]; [`StepError::Unsupported`] and
-    /// [`StepError::Nurbs`] as [`spline_knots`], and [`StepError::Nurbs`] for weights that break the rules of the kernel.
+    /// [`StepError::Malformed`] for missing attributes and as [`spline_knots`]; [`StepError::Nurbs`] as
+    /// [`spline_knots`], and for weights that break the rules of the kernel.
     fn spline(&self, number: u64, instance: &Instance) -> Result<Curve, StepError> {
         let (curve, knots) = spline_parts(
             number,
@@ -936,16 +938,11 @@ impl Reader<'_> {
         let mut net = vec![points];
         let mut net_weights = if weights.is_empty() { Vec::new() } else { vec![weights] };
         let knots = repaired_knots(degree, closed, knots, &mut net, &mut net_weights);
+        let knots = spline_knots(number, degree, closed, knots, &mut net, &mut net_weights)?;
         let (points, weights) = (
             net.pop().expect("a curve is one line"),
             net_weights.pop().unwrap_or_default(),
         );
-        let (knots, first) = spline_knots(number, degree, points.len(), closed, knots, |i, k| {
-            points[i].coincides(points[k], LINEAR_RESOLUTION)
-                && (weights.is_empty() || same_weight(weights[i], weights[k]))
-        })?;
-        let weights = weights.get(first..).map_or_else(Vec::new, <[f64]>::to_vec);
-        let points = points[first..].to_vec();
         let curve = NurbsCurve::new(Arc::new(knots), points, weights).map_err(|e| StepError::Nurbs(number, e))?;
         Ok(Curve::Nurbs(Arc::new(curve)))
     }
@@ -957,8 +954,8 @@ impl Reader<'_> {
     ///
     /// # Errors
     /// [`StepError::Malformed`] for missing attributes, rows of different lengths, weights that do not match the
-    /// control points, and as [`spline_knots`]; [`StepError::Unsupported`] and [`StepError::Nurbs`] as [`spline_knots`],
-    /// and [`StepError::Nurbs`] for weights or a surface that break the rules of the kernel.
+    /// control points, and as [`spline_knots`]; [`StepError::Nurbs`] as [`spline_knots`], and for weights or a surface
+    /// that break the rules of the kernel.
     fn spline_surface(&self, number: u64, instance: &Instance) -> Result<Surface, StepError> {
         let ReadNet {
             u_degree,
@@ -970,25 +967,13 @@ impl Reader<'_> {
             rows,
             weights,
         } = self.spline_net(number, instance)?;
-        let columns = rows.first().map_or(0, Vec::len);
-        // The control points (i, j) and (k, l) and their weights agree.
-        let agree = |(i, j): (usize, usize), (k, l): (usize, usize)| {
-            rows[i][j].coincides(rows[k][l], LINEAR_RESOLUTION)
-                && (weights.is_empty() || same_weight(weights[i][j], weights[k][l]))
-        };
-        let (u_knots, u_first) = spline_knots(number, u_degree, rows.len(), u_closed, u_knots, |i, k| {
-            (0..columns).all(|j| agree((i, j), (k, j)))
-        })?;
-        let (v_knots, v_first) = spline_knots(number, v_degree, columns, v_closed, v_knots, |j, l| {
-            (0..rows.len()).all(|i| agree((i, j), (i, l)))
-        })?;
-        let kept = || (u_first..rows.len()).flat_map(|i| (v_first..columns).map(move |j| (i, j)));
-        let points = kept().map(|(i, j)| rows[i][j]).collect();
-        let weights = if weights.is_empty() {
-            Vec::new()
-        } else {
-            kept().map(|(i, j)| weights[i][j]).collect()
-        };
+        // Along u the lines are the columns of the net.
+        let (mut columns, mut column_weights) = (transposed(&rows), transposed(&weights));
+        let u_knots = spline_knots(number, u_degree, u_closed, u_knots, &mut columns, &mut column_weights)?;
+        let (mut rows, mut weights) = (transposed(&columns), transposed(&column_weights));
+        let v_knots = spline_knots(number, v_degree, v_closed, v_knots, &mut rows, &mut weights)?;
+        let points = rows.into_iter().flatten().collect();
+        let weights = weights.into_iter().flatten().collect();
         let surface = NurbsSurface::new(Arc::new(u_knots), Arc::new(v_knots), points, weights)
             .map_err(|e| StepError::Nurbs(number, e))?;
         Ok(Surface::Nurbs(Arc::new(surface)))
@@ -1268,20 +1253,7 @@ fn repaired_knots(
     if !inner && !seam {
         return knots;
     }
-    let rational = !weights.is_empty();
-    let mut lines: Vec<Vec<(Vec3, f64)>> = points
-        .iter()
-        .enumerate()
-        .map(|(l, line)| {
-            line.iter()
-                .enumerate()
-                .map(|(i, &p)| {
-                    let w = if rational { weights[l][i] } else { 1.0 };
-                    (p * w, w)
-                })
-                .collect()
-        })
-        .collect();
+    let mut lines = homogeneous(points, weights);
     let mut knots = knots;
     if seam && let Some(form) = seam_as_unclamped(degree, &knots, &lines) {
         (knots, lines) = form;
@@ -1298,6 +1270,31 @@ fn repaired_knots(
         }
         last += 1;
     }
+    set_cartesian(&lines, points, weights);
+    knots
+}
+
+/// The lines `points` with their `weights` (empty for a spline that is not rational) as homogeneous control points.
+fn homogeneous(points: &[Vec<Vec3>], weights: &[Vec<f64>]) -> HomogeneousNet {
+    let rational = !weights.is_empty();
+    points
+        .iter()
+        .enumerate()
+        .map(|(l, line)| {
+            line.iter()
+                .enumerate()
+                .map(|(i, &p)| {
+                    let w = if rational { weights[l][i] } else { 1.0 };
+                    (p * w, w)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Sets `points` and, where they are not empty (a rational spline), `weights` to the homogeneous `lines`.
+fn set_cartesian(lines: &[Vec<(Vec3, f64)>], points: &mut Vec<Vec<Vec3>>, weights: &mut Vec<Vec<f64>>) {
+    let rational = !weights.is_empty();
     *points = lines
         .iter()
         .map(|line| {
@@ -1312,7 +1309,6 @@ fn repaired_knots(
             .map(|line| line.iter().map(|&(_, w)| w).collect())
             .collect();
     }
-    knots
 }
 
 /// How many knots up to index `last` equal the one there.
@@ -1356,13 +1352,7 @@ fn seam_as_unclamped(degree: usize, knots: &[f64], lines: &[Vec<(Vec3, f64)>]) -
         return None;
     }
     let period = knots[n] - knots[degree];
-    let continues = (0..knots.len() - distinct).all(|i| same_parameter(knots[i + distinct] - knots[i], period));
-    let repeats = lines.iter().all(|line| {
-        (0..f).all(|i| {
-            line[i].0.coincides(line[i + distinct].0, LINEAR_RESOLUTION) && same_weight(line[i].1, line[i + distinct].1)
-        })
-    });
-    if !continues || !repeats {
+    if !repeats_by_period(knots, lines, f, distinct) {
         return None;
     }
     // The knot and the point with an index i of the unrolled data, counted from the first knot of the seam.
@@ -1425,64 +1415,99 @@ fn seam_as_unclamped(degree: usize, knots: &[f64], lines: &[Vec<(Vec3, f64)>]) -
     Some((new_knots, form))
 }
 
-/// The knots of one direction of a B-spline in the form of the kernel, and the index of the first control point (or
-/// row) the kernel keeps. A direction that STEP calls closed and that
-/// is not clamped (both end knots of multiplicity degree + 1) is in the unclamped form of STEP: n control points and
-/// n + p + 1 knots, the last p points repeating the first p. It becomes periodic: one period of the knots, k_p to k_n,
-/// and the n − p distinct points from index p on. On the first interval of the period the kernel reads the points −p
-/// to 0 (modulo their number), STEP the points 0 to p, so the kernel's point i is the STEP point i + p. Checked:
-/// `repeats(i, i + n − p)` (the item i of the direction agrees with the item i + n − p) for the first p items, and the
-/// knots outside the period continue it. A clamped direction stays open even where STEP calls it closed: its ends meet
-/// at a clamped knot.
+/// True if a direction of a spline with `knots` is clamped: its first and its last degree + 1 knots are equal.
+fn is_clamped(knots: &[f64], degree: usize) -> bool {
+    knots.len() > 2 * degree
+        && knots[..=degree].iter().all(|&k| same_knot(k, knots[0]))
+        && knots[knots.len() - degree - 1..]
+            .iter()
+            .all(|&k| same_knot(k, knots[knots.len() - 1]))
+}
+
+/// True if the homogeneous lines of a spline along a direction with `knots` repeat by a period of `distinct` items:
+/// the first `repeated` items of every line agree with the items `distinct` later (points within the linear resolution,
+/// weights as [`same_weight`]), and each knot `distinct` places later is the knot plus one period, k_n − k_p for lines of
+/// n items. For the unclamped closed form of a file, `repeated` is p + 1 − m for the degree p and the multiplicity m of
+/// the knot at the seam, and `distinct` is n − `repeated`.
+///
+/// # Preconditions
+/// The lines have n > `distinct` ≥ `repeated` items, `knots` has n + degree + 1 values.
+///
+/// # Cost
+/// O(lines · `repeated` + knots).
+fn repeats_by_period(knots: &[f64], lines: &[Vec<(Vec3, f64)>], repeated: usize, distinct: usize) -> bool {
+    let n = lines.first().map_or(0, Vec::len);
+    let degree = knots.len() - n - 1;
+    let period = knots[n] - knots[degree];
+    let continues = (0..knots.len() - distinct).all(|i| same_parameter(knots[i + distinct] - knots[i], period));
+    continues
+        && lines.iter().all(|line| {
+            (0..repeated).all(|i| {
+                line[i].0.coincides(line[i + distinct].0, LINEAR_RESOLUTION)
+                    && same_weight(line[i].1, line[i + distinct].1)
+            })
+        })
+}
+
+/// The knots of one direction of a B-spline in the form of the kernel, with its `points` and `weights` (lines along the
+/// direction, as [`repaired_knots`] leaves them) brought into that form. A clamped direction (both end knots of
+/// multiplicity degree + 1) stays as it is. A direction that STEP calls closed and that is not clamped is in the
+/// unclamped form of STEP if its data repeat by the period ([`repeats_by_period`] of the first p items): n control
+/// points and n + p + 1 knots, the last p points repeating the first p. It becomes periodic: one period of the knots,
+/// k_p to k_n, and the n − p distinct points from index p on. On the first interval of the period the kernel reads the
+/// points −p to 0 (modulo their number), STEP the points 0 to p, so the kernel's point i is the STEP point i + p. Any
+/// other direction that is not clamped is the spline over its own range, k_p to k_n, and is clamped there
+/// ([`clamp_ends`]): the closed flag of STEP states the closure for information only (ISO 10303-42), and a direction
+/// whose data do not repeat is the same spline open, its ends meeting where the flag says so.
 ///
 /// # Errors
-/// [`StepError::Malformed`] for a closed direction without n + p + 1 knots for n > p items;
-/// [`StepError::Unsupported`] for a closed direction whose items or knots do not repeat;
-/// [`StepError::Nurbs`] for knots that break the rules of the kernel.
+/// [`StepError::Malformed`] for a direction that is not clamped without n + p + 1 knots for n > p items or with an
+/// empty range; [`StepError::Nurbs`] for knots that break the rules of the kernel.
+///
+/// # Cost
+/// Nothing beyond the knot vector for a clamped direction; otherwise O(lines · n · p) for the conversion and the
+/// clamping, with an allocation per line.
 fn spline_knots(
     number: u64,
     degree: usize,
-    n: usize,
     closed: bool,
     knots: Vec<f64>,
-    repeats: impl Fn(usize, usize) -> bool,
-) -> Result<(KnotVector, usize), StepError> {
-    let most = n + degree + 1;
-    let clamped = knots.len() > 2 * degree
-        && knots[..=degree].iter().all(|&k| {
-            compare_exact(
-                k,
-                knots[0],
-                "knots of one spline as the file gives them: a clamped end repeats one value",
-            ) == Ordering::Equal
-        })
-        && knots[knots.len() - degree - 1..].iter().all(|&k| {
-            compare_exact(
-                k,
-                knots[knots.len() - 1],
-                "knots of one spline as the file gives them: a clamped end repeats one value",
-            ) == Ordering::Equal
-        });
-    let periodic = closed && !clamped;
-    let (knots, first) = if periodic {
-        if n <= degree || knots.len() != most {
-            return Err(StepError::Malformed(number, "n + p + 1 knots for n control points"));
-        }
-        let distinct = n - degree;
-        let period = knots[n] - knots[degree];
-        let continues = (0..knots.len() - distinct).all(|i| same_parameter(knots[i + distinct] - knots[i], period));
-        if !((0..degree).all(|i| repeats(i, i + distinct)) && continues) {
-            return Err(StepError::Unsupported(
-                number,
-                "a closed B-spline that is not periodic".to_string(),
-            ));
-        }
-        (knots[degree..=n].to_vec(), degree)
-    } else {
-        (knots, 0)
+    points: &mut Vec<Vec<Vec3>>,
+    weights: &mut Vec<Vec<f64>>,
+) -> Result<KnotVector, StepError> {
+    let nurbs = |knots: Vec<f64>, periodic: bool| {
+        KnotVector::new(degree, knots, periodic).map_err(|e| StepError::Nurbs(number, e))
     };
-    let knots = KnotVector::new(degree, knots, periodic).map_err(|e| StepError::Nurbs(number, e))?;
-    Ok((knots, first))
+    if is_clamped(&knots, degree) {
+        return nurbs(knots, false);
+    }
+    let n = points.first().map_or(0, Vec::len);
+    if n <= degree || knots.len() != n + degree + 1 {
+        return Err(StepError::Malformed(number, "n + p + 1 knots for n control points"));
+    }
+    let mut lines = homogeneous(points, weights);
+    let periodic = closed && repeats_by_period(&knots, &lines, degree, n - degree);
+    let knots = if periodic {
+        for line in &mut lines {
+            line.drain(..degree);
+        }
+        knots[degree..=n].to_vec()
+    } else {
+        let (start, end) = (knots[degree], knots[n]);
+        if compare_exact(
+            start,
+            end,
+            "knots of one vector: the range of a spline as its knots give it",
+        ) != Ordering::Less
+        {
+            return Err(StepError::Malformed(number, "a range of the knots of a B-spline"));
+        }
+        let mut knots = knots;
+        clamp_ends(degree, &mut knots, &mut lines, start, end);
+        knots
+    };
+    set_cartesian(&lines, points, weights);
+    nurbs(knots, periodic)
 }
 
 #[cfg(test)]
@@ -2083,7 +2108,8 @@ mod tests {
         );
         assert_ne!(broken, data);
         let file = geometry(&broken);
-        assert!(matches!(reader(&file).surface(5), Err(StepError::Unsupported(5, _))));
+        let (open, _) = reader(&file).surface(5).expect("an unclamped B-spline surface reads");
+        assert_eq!(open.periods(), (None, None), "read open where the rows do not repeat");
     }
 
     #[test]
@@ -2292,10 +2318,22 @@ mod tests {
     }
 
     #[test]
-    fn a_real_kink_at_the_seam_of_a_closed_cubic_stays_refused() {
-        let data = seam_cubic(&closed_points(), Vec3::new(0.0, 0.0, 0.25));
-        let file = geometry(&data);
-        assert!(reader(&file).curve(5).is_err());
+    fn a_real_kink_at_the_seam_of_a_closed_cubic_reads_as_the_open_cubic_whose_ends_meet() {
+        let g = closed_points();
+        let smooth = geometry(&seam_cubic(&g, Vec3::ZERO));
+        let smooth = reader(&smooth).curve(5).expect("the smooth seam reads");
+        let kinked = geometry(&seam_cubic(&g, Vec3::new(0.0, 0.0, 0.25)));
+        let Curve::Nurbs(n) = reader(&kinked).curve(5).expect("the kinked seam reads open") else {
+            panic!("a NURBS curve");
+        };
+        assert_eq!(n.period(), None);
+        assert_eq!(n.knots().range(), (0.0, 8.0));
+        assert!(n.eval(0.0).dist(n.eval(8.0)) < 1e-12, "the ends meet at the seam");
+        // The moved point acts on the spans from 0 to 2 only: beyond, the curve is the smooth one.
+        for i in 16..=64 {
+            let t = f64::from(i) / 8.0;
+            assert!(n.eval(t).dist(smooth.eval(t)) < 1e-9, "at {t}");
+        }
     }
 
     #[test]
@@ -2324,7 +2362,7 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_spline_that_does_not_repeat_is_unsupported() {
+    fn a_closed_spline_that_does_not_repeat_is_read_open_over_its_range() {
         let mut data = String::new();
         let mut refs = Vec::new();
         for i in 0..7 {
@@ -2344,7 +2382,9 @@ mod tests {
             refs.join(",")
         );
         let file = geometry(&data);
-        assert!(matches!(reader(&file).curve(5), Err(StepError::Unsupported(5, _))));
+        // The flag closed is only information: the curve is the B-spline over the range of its knots, not periodic.
+        let curve = reader(&file).curve(5).expect("an unclamped B-spline reads");
+        assert!(matches!(&curve, Curve::Nurbs(n) if n.period().is_none()), "{curve:?}");
     }
 
     /// Two representations, the second placed in the first by `ITEM_DEFINED_TRANSFORMATION` from the origin to a

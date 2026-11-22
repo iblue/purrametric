@@ -78,8 +78,8 @@ pub enum NurbsError {
 /// - `u`: the value to insert.
 ///
 /// # Preconditions
-/// `knots` has `n + degree + 1` values for lines of n points each and does not fall; the last knot not above `u` has
-/// the index k with `degree` ≤ k < n; `u` has at most `degree` − 1 equal knots.
+/// `knots` has `n + degree + 1` values for lines of n points each and does not fall; `u` lies in the range of the
+/// spline, k_p ≤ u ≤ k_n with p = `degree`; `u` has at most `degree` − 1 equal knots.
 ///
 /// # Cost
 /// O(n) per line, for the shift; one allocation per line.
@@ -96,6 +96,8 @@ pub enum NurbsError {
 /// assert_eq!(lines[0][1].0, Vec3::X);
 /// ```
 pub fn insert_knot(degree: usize, knots: &mut Vec<f64>, lines: &mut [Vec<(Vec3, f64)>], u: f64) {
+    // The span [k_k, k_k+1] of the range that holds u, the last one; at the end of the range k_n the one before it.
+    let points = knots.len() - degree - 1;
     let k = knots
         .iter()
         .rposition(|&x| {
@@ -105,7 +107,8 @@ pub fn insert_knot(degree: usize, knots: &mut Vec<f64>, lines: &mut [Vec<(Vec3, 
                 "knots of one vector against one of their values: equal is one knot",
             ) != Ordering::Greater
         })
-        .expect("the knot to insert lies inside the knots");
+        .expect("the knot to insert lies inside the knots")
+        .min(points - 1);
     assert!(
         k >= degree,
         "the knot to insert has {degree} knots before it, got the index {k}"
@@ -131,6 +134,56 @@ pub fn insert_knot(degree: usize, knots: &mut Vec<f64>, lines: &mut [Vec<(Vec3, 
         *line = new;
     }
     knots.insert(k + 1, u);
+}
+
+/// The B-spline data `knots` and `lines` (homogeneous control points (w · P, w), each line along the direction of
+/// `knots`) clamped at `a` and `b`, the same spline over [a, b]: both inserted until they have the multiplicity
+/// `degree` ([`insert_knot`]), then the knots from a to b with a and b repeated `degree` + 1 times, and per line the
+/// control points that act there. E.g. the piece of a spline over a range ([`crate::Nurbs::piece`]), or a spline a file
+/// gives unclamped and not periodic, over its own range, k_p to k_n.
+///
+/// # Preconditions
+/// `knots` has n + `degree` + 1 values for lines of n points and does not fall; k_p ≤ a < b ≤ k_n, with p = `degree`.
+///
+/// # Cost
+/// At most `degree` insertions at each end, O(n) per line each.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::clamp_ends;
+/// use pm_numerics::Vec3;
+///
+/// // A uniform quadratic over 0..5 with three points, valid on [2, 3]: clamped there, one span with its three points.
+/// let mut knots = vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+/// let mut lines = vec![vec![(Vec3::ZERO, 1.0), (Vec3::X * 2.0, 1.0), (Vec3::new(2.0, 2.0, 0.0), 1.0)]];
+/// clamp_ends(2, &mut knots, &mut lines, 2.0, 3.0);
+/// assert_eq!(knots, [2.0, 2.0, 2.0, 3.0, 3.0, 3.0]);
+/// assert_eq!(lines[0].len(), 3);
+/// assert!(lines[0][0].0.dist(Vec3::X) < 1e-12, "the start of a uniform quadratic is the middle of its first leg");
+/// ```
+pub fn clamp_ends(degree: usize, knots: &mut Vec<f64>, lines: &mut [Vec<(Vec3, f64)>], a: f64, b: f64) {
+    let equal = |k: f64, t: f64| compare_exact(k, t, "knots of one vector, exact: equal knots are one knot");
+    let multiplicity = |knots: &[f64], t: f64| knots.iter().filter(|&&k| equal(k, t) == Ordering::Equal).count();
+    for t in [a, b] {
+        while multiplicity(knots, t) < degree {
+            insert_knot(degree, knots, lines, t);
+        }
+    }
+    let start = knots
+        .iter()
+        .rposition(|&k| equal(k, a) == Ordering::Equal)
+        .expect("the start of the range is a knot of full multiplicity");
+    let end = knots
+        .iter()
+        .position(|&k| equal(k, b) == Ordering::Equal)
+        .expect("the end of the range is a knot of full multiplicity");
+    let mut clamped_knots = vec![a; degree + 1];
+    clamped_knots.extend_from_slice(&knots[start + 1..end]);
+    clamped_knots.extend(std::iter::repeat_n(b, degree + 1));
+    for line in lines.iter_mut() {
+        *line = line[start - degree..end].to_vec();
+    }
+    *knots = clamped_knots;
 }
 
 /// Removes the knot at index `last` of `knots` once from B-spline data that a [`KnotVector`] does not hold yet, if
@@ -1057,6 +1110,58 @@ mod tests {
         assert!(!remove_knot(3, &mut twice, &mut lines, 7, 3, 1e-9));
         assert_eq!(lines[0], before);
         assert_eq!(twice, knots_before);
+    }
+
+    /// The point at `t` of the spline of `degree` with `knots` and the homogeneous `line`, by de Boor's algorithm on
+    /// the last span of the range that holds t: a reference that needs no clamped knots.
+    fn de_boor(degree: usize, knots: &[f64], line: &[(Vec3, f64)], t: f64) -> Vec3 {
+        let k = (degree..line.len())
+            .rev()
+            .find(|&k| knots[k] <= t)
+            .expect("t in the range");
+        let mut d: Vec<(Vec3, f64)> = (0..=degree).map(|j| line[j + k - degree]).collect();
+        for r in 1..=degree {
+            for j in (r..=degree).rev() {
+                let i = j + k - degree;
+                let a = (t - knots[i]) / (knots[i + degree + 1 - r] - knots[i]);
+                d[j] = (d[j - 1].0 * (1.0 - a) + d[j].0 * a, d[j - 1].1 * (1.0 - a) + d[j].1 * a);
+            }
+        }
+        d[degree].0 * (1.0 / d[degree].1)
+    }
+
+    #[test]
+    fn an_unclamped_spline_clamped_at_the_ends_of_its_range_is_the_same_spline() {
+        // A rational cubic of seven points with the simple knots 0 to 10: its range is [3, 7], and both ends need two
+        // insertions, the end 7 with the span before it.
+        let knots: Vec<f64> = (0..=10).map(f64::from).collect();
+        let point = |x: f64, y: f64, w: f64| (Vec3::new(x * w, y * w, 0.0), w);
+        let line = vec![
+            point(0.0, 0.0, 1.0),
+            point(1.0, 2.0, 0.5),
+            point(2.0, -1.0, 1.0),
+            point(3.0, 3.0, 0.75),
+            point(4.0, 0.0, 1.0),
+            point(5.0, 1.0, 2.0),
+            point(6.0, 0.0, 1.0),
+        ];
+        let mut clamped_knots = knots.clone();
+        let mut lines = vec![line.clone()];
+        clamp_ends(3, &mut clamped_knots, &mut lines, 3.0, 7.0);
+        assert_eq!(clamped_knots, [3.0, 3.0, 3.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.0, 7.0, 7.0]);
+        let vector = std::sync::Arc::new(KnotVector::new(3, clamped_knots, false).expect("clamped knots"));
+        let points = lines[0].iter().map(|&(q, w)| q * (1.0 / w)).collect();
+        let weights = lines[0].iter().map(|&(_, w)| w).collect();
+        let curve = crate::nurbs::NurbsCurve::new(vector, points, weights).expect("regular");
+        for i in 0..=40 {
+            let t = 3.0 + f64::from(i) / 10.0;
+            let reference = de_boor(3, &knots, &line, t);
+            assert!(
+                curve.eval(t).dist(reference) < 1e-12,
+                "at {t}: {:?} against {reference:?}",
+                curve.eval(t)
+            );
+        }
     }
 
     #[test]

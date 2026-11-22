@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use pm_numerics::{Vec3, compare_exact, same_parameter};
 
-use crate::knots::{KnotVector, NurbsError, insert_knot};
+use crate::knots::{KnotVector, NurbsError, clamp_ends};
 use crate::nurbs::Nurbs;
 
 impl Nurbs<Vec3> {
     /// The curve over [t0, t1] as an open curve of its own, clamped at t0 and t1: its knots are those of this curve
     /// strictly between t0 and t1, its control points and weights those that Boehm's insertion of t0 and t1 leaves
-    /// between them ([`insert_knot`]). Over the range it is the same curve, up to the rounding of the insertion, with
+    /// between them ([`clamp_ends`]). Over the range it is the same curve, up to the rounding of the insertion, with
     /// the same parameter; an end within the parameter resolution of a knot is that knot. A periodic curve is unrolled
     /// over the range, which may lie in any period.
     ///
@@ -87,32 +87,9 @@ impl Nurbs<Vec3> {
         // An end within the parameter resolution of a knot of the window is that knot.
         let snapped = |t: f64, local: &[f64]| local.iter().copied().find(|&k| same_parameter(k, t)).unwrap_or(t);
         let (a, b) = (snapped(a, &local), snapped(b, &local));
-        let multiplicity = |local: &[f64], t: f64| {
-            local
-                .iter()
-                .filter(|&&k| {
-                    compare_exact(k, t, "knots of one vector, exact: equal knots are one knot") == Ordering::Equal
-                })
-                .count()
-        };
-        for t in [a, b] {
-            while multiplicity(&local, t) < p {
-                insert_knot(p, &mut local, &mut lines, t);
-            }
-        }
-        let equal = |k: f64, t: f64| compare_exact(k, t, "knots of one vector, exact: equal knots are one knot");
-        let start = local
-            .iter()
-            .rposition(|&k| equal(k, a) == Ordering::Equal)
-            .expect("the start of the range is a knot of full multiplicity");
-        let end = local
-            .iter()
-            .position(|&k| equal(k, b) == Ordering::Equal)
-            .expect("the end of the range is a knot of full multiplicity");
-        let mut piece_knots = vec![a + shift; p + 1];
-        piece_knots.extend(local[start + 1..end].iter().map(|k| k + shift));
-        piece_knots.extend(std::iter::repeat_n(b + shift, p + 1));
-        let line = &lines[0][start - p..end];
+        clamp_ends(p, &mut local, &mut lines, a, b);
+        let piece_knots: Vec<f64> = local.iter().map(|k| k + shift).collect();
+        let line = &lines[0];
         let points = line.iter().map(|&(q, w)| q * (1.0 / w)).collect();
         let weights = if self.is_rational() {
             line.iter().map(|&(_, w)| w).collect()
