@@ -16,6 +16,33 @@ Eine Query `makeQuery(id + "F0.imprint", "IMPRINT", FACE, …)` nennt Faces des 
 
 **Der Translator wendet den Filter auf die Regionen des Kernels an und ist genau dort unsupported, wo etwas, das er nicht kennt, das Ergebnis ändern könnte.**
 
+## Was ein Sketch imprintet
+
+**Die Imprint-Faces eines Sketches S sind die Faces der ebenen Anordnung aus seinen Entities und den Kanten der Face, auf der er liegt.** Dazu zählen:
+
+1. die Entities von S, die keine Konstruktionsgeometrie sind;
+2. die Kanten der Face, auf der S liegt: einer Face des Modells ihre Kanten; einer Imprint-Face oder Region eines anderen Sketches T (`makeQuery(T.imprint, "IMPRINT", FACE, …)`, `qSketchRegion(T)`) deren Kanten, also die Stücke der Entities von T und der Kanten, die T selbst imprintet, auf ihrem Rand; eine Konstruktions- oder Basisebene hat keine.
+
+**Eine Kante einer Face ist ein Stück ihres Randes.** Ein Stück, neben dem keine Face als Rand liegt, ist keine Imprint-Kante: Konstruktionsgeometrie, eine Linie außerhalb jeder Face und eine Bridge (ein Stück im Innern einer Region, das keine Fläche begrenzt). Eine Query, die nur dort eine Face sucht, nennt keine.
+
+**Eine Kante, die aus der Face von S stammt, ist dieselbe Kante wie die, aus der sie stammt:** Eine Query nennt sie über `derivedFrom` der Kante von T (`makeQuery(T.imprint, "IMPRINT", EDGE, …)`) oder der Kante des Modells; ihre Leserichtung ist die dieser Kante (siehe Prinzip), und ein Feature aus Regionen von S nennt die Faces, die es aus ihr macht, über die Entity von T, aus der sie stammt (`OSD([sQuery(T, …)])`).
+
+Der Kernel trägt das so: Eine Region eines Sketches steht in einer Projektion (`Convert`, auch `Offset` und `Intersection`) für ihre Kanten, die Stücke ihrer Loops, wie eine Face für ihre Kanten steht; der Translator gibt dem Sketch S die Projektion der Face, auf der er liegt. Eine Projektion einer Entity steht in den Queries für die Entity (`entity_origins` im Translator, wie schon die Projektion einer Kante für die Entities steht, aus denen ihre Faces gesweept sind).
+
+| Face von S | Kante der Query | Stück im Kernel | Leserichtung |
+|---|---|---|---|
+| Basis- oder Konstruktionsebene | Entity von S | Segment eines Loops einer Region | Entity |
+| Face des Modells | Entity von S | Segment | Kante der Face darunter, sonst Entity |
+| Face des Modells | Kante des Modells | Projektion der Kante | Kante |
+| Region von T | Entity von S | Segment | Kante von T darunter (Entity von T oder Kante der Face von T), sonst Entity |
+| Region von T | Imprint-Kante von T | Projektion des Stücks von T | Kante von T |
+| Region von T | Kante des Modells, die T imprintet | Projektion der Projektion in T | Kante |
+| jede | Konstruktions-Entity | – | nennt keine Face |
+| jede | Bridge in einer Region | – | nennt keine Face |
+| jede | Stück außerhalb jeder Face | – | nennt keine Face |
+
+Vorher: Ein Sketch auf einer Region eines anderen Sketches bekam nur die Kanten der Face des Modells unter beiden (oder keine), und eine Query einer Imprint-Kante des anderen Sketches war unsupported (`imprint of model geometry`); eine Query einer Konstruktions-Entity, einer Bridge oder eines Stücks außerhalb jeder Face war unsupported (`an imprint edge that bounds no region`).
+
 ## Herkunft der Leserichtung
 
 | Kante der Face unter dem Stück | Leserichtung (`Reading`) |
@@ -42,9 +69,8 @@ Nach der Zahl der Regionen, die neben allen Kanten der Query liegen (`Beside`):
 | mehrere | ein Vertex, den der Sketch nicht hat | keine: der Vertex hätte sie unterschieden |
 | mehrere | die Seite entlang einer Kante unbekannter Richtung | unsupported (`an imprint edge on an edge of the face whose direction is unknown`) |
 | keine | – | keine (Query für eine Face, die der Sketch nicht mehr hat) |
-| keine | die Kanten der Face, die der Translator nicht imprinten konnte (`Imprint::Unknown`, z. B. ein Sketch auf einer Region eines anderen Sketches) | unsupported (`a region closed by the face of the sketch`) |
+| keine | die Kanten der Face, die der Translator nicht imprinten konnte (`Imprint::Unknown`: eine Face, die nicht auf eine Face des Modells oder Regionen eines Sketches auflöst, oder deren Kanten keine Projektion haben) | unsupported (`a region closed by the face of the sketch`) |
 | keine | die Leserichtung eines Stücks auf einer Kante ohne Sweep (`Unconstructed`) | unsupported (`a region closed by the face of the sketch`) |
-| keine | eine Entity der Query begrenzt keine Region (Bridge in einer Region) | unsupported (`an imprint edge that bounds no region`) |
 
 Neu gegenüber dem Stand vorher: „keine Region auf der Seite“ heißt auf einer imprinteten Face und auf einer Konstruktionsebene, dass die Query nichts nennt (vorher pauschal unsupported für jeden Sketch auf einer Face oder Ebene); die Richtungen von Kanten vereinigter Faces werden aus ihren Konstruktionen bestimmt (vorher blieben vereinigte Faces ausgenommen); eine Kante, deren Konstruktionen sich widersprechen, gilt als unbekannt (vorher nach der Reihenfolge der Prüfung „Rail vor Cap“ entschieden), ebenso eine Cap-Kante, deren Entities verschiedene Quellrichtungen haben (vorher unsupported); ein Stück unter mehreren Entities gehört der frühesten (vorher konnte jede es nennen).
 
@@ -71,18 +97,39 @@ Liegt eine Linie auf einer früheren Linie desselben Sketches und nennt eine Imp
 
 Programme, Sketches und die Reihenfolge der Entities sind in beiden Läufen gleich; nur die Referenzen unterscheiden sich. **Entscheidung (Koordinator, 22.11.): gebaut ist die zweite Regel**, siehe Prinzip. Begründung: Ziel ist der aufbereitete Lauf. Seine Referenzen sind das Ergebnis von CADFS für genau die aufbereiteten Programme, die der Translator liest. Die Referenzen der Originalmodelle stammen aus den nicht aufbereiteten Modellen, deren Reihenfolge und Geschichte der Entities die Aufbereitung verliert; eine Regel, die aus dem Programm gelesen wird, kann nur die aufbereiteten Referenzen erklären. Die Verluste im ursprünglichen Lauf sind die bekannte Folge dieser verlorenen Information, keine Fälle für eigene Regeln; sie stehen unter „Messungen“.
 
+### Bridges sind keine Kanten
+
+Gebaut und gemessen wurde zuerst die Lesart, eine Bridge (ein Stück im Innern einer Region, das keine Fläche begrenzt) sei eine Kante ihrer Region auf beiden Seiten (`Region::bridges` im Kernel). Von 31 Teilen, deren Queries eine Bridge oder ein Stück ohne Region nennen, sind damit 9 korrekt, mit „eine Bridge nennt keine Face“ 14: die Lesart als Kante macht 00199013 (bisher korrekt; die Bridge liegt zugleich auf einer späteren Linie), 00486068, 00627841, 00774601 und 00863248 falsch, und kein Teil braucht sie (00456287 und 00703236 sind in beiden Lesarten korrekt). Gebaut ist darum: Eine Bridge ist keine Imprint-Kante.
+
 ## Offen
 
 - **Wände eines Hollow.** Eine Kante zwischen einer Face und der Wand eines Hollow (`Offset` einer Face) ist keine Kante eines Sweeps, sondern eine, die der Hollow erzeugt. Sie als Rail oder Cap-Kante der Face zu lesen, deren Offset die Wand ist (Stand `6dee0060b`), machte 00247639 falsch (Kante einer Side mit der Wand einer anderen Side desselben Extrudes, gelesen als Rail) und 00609052 richtig (Kante einer Cap mit der Wand einer Side, gelesen als Cap-Kante). Zwei Fälle mit entgegengesetztem Ergebnis tragen keine Regel; die Lesart ist zurückgenommen, solche Kanten sind Kanten ohne Sweep. 00609052 ist damit wieder unsupported (`a region closed by the face of the sketch`).
 - **Identische Duplikate.** Von 15 Programmen, in denen eine spätere Linie eine frühere genau deckt (gleich oder entgegengesetzt gezeichnet) und eine Query die spätere nennt, bestätigen 14 die Regel der frühesten Quelle; 00710981 widerspricht ihr (`E11.MirrorCS` deckt `E5` in gleicher Richtung, die Referenz extrudiert die Region, die die Query von `E11.MirrorCS` nennt). Weder die Richtung noch die Ordnung der Ids als Zeichenketten erklärt das: Die Ordnung der Ids widerspricht in vier Programmen, die mit der Regel korrekt werden (00198819, 00618622, 00630901, 00676373). 00710981 bleibt die eine Regression des aufbereiteten Laufs.
 - **Kanten ohne Sweep.** Ihre Richtung in CADFS ist unbekannt. Wird sie als unbekannt behandelt (`Unknown` statt `Unconstructed`), werden aufbereitet 3 und ursprünglich 5 Teile mehr korrekt, aber in beiden Läufen 5 bisher korrekte Teile (00297916, 00408250, 00439991, 00719594, 00743159: Stücke auf Schnittkanten zweier Features mit Regionen auf beiden Seiten) unsupported – sie sind heute nur korrekt, weil die Richtung der Entity zufällig die von CADFS ist. Gebaut ist das bisherige Verhalten; eine Regel für die Richtung solcher Kanten fehlt.
 - **Cap-Kanten vereinigter Faces, deren Entities entgegengesetzt laufen.** Gemessen wird die Richtung an der Kurve der Kante im Kernel, die nach der Vereinigung der Kurve einer der Entities folgt (der des älteren Bodies). Eine geometrische Prüfung, ob alle Entities gleich entlang der Kante laufen (sonst unbekannt), macht 9 bisher korrekte Teile unsupported (u. a. 00284508, 00417151, 00677248, 00729307, 00841331): CADFS gibt der vereinigten Kante dort die Richtung der älteren Kante. Die Hypothese „eine vereinigte Kante läuft wie die Kante des Bodies, zu dem vereinigt wird“ ist nicht gebaut und nicht geprüft; gebaut ist das bisherige Messen an der Kurve des Kernels.
-- **Imprint fehlt** (Teil der 22 bzw. 19 mit `a region closed by the face of the sketch`): Sketches auf einer Region eines anderen Sketches (`Located::Region`, die Kanten sind Imprint-Kanten des anderen Sketches) und Faces, die nicht auf eine Face auflösen.
-- **Imprint of model geometry** (52): Kanten des Imprints eines anderen Sketches (Sketch auf dessen Region) und Kanten des Modells, die nicht auf der Face des Sketches liegen.
-- **Bridges** (`an imprint edge that bounds no region`, 18): Ein Versuch, die Region zu nennen, in der das Stück liegt, macht 3 von 18 korrekt; die übrigen nennen Linien außerhalb aller Regionen oder Konstruktionslinien.
+- **Imprint fehlt** (`a region closed by the face of the sketch`): Faces, die nicht auf eine Face auflösen.
+- **Imprint of model geometry** (35 nach dem Imprint von Regionen): Kanten des Modells, die nicht auf der Face des Sketches liegen. Drei Arten: die Query der Kante nennt im Kernel nichts (16, z. B. `COPY` oder `CAP_EDGE` eines Features, dessen Kante der Kernel anders benennt); sie nennt eine Kante einer anderen Face in derselben Ebene (8, z. B. 00193605: die Cap eines Extrudes benachbarter Regionen ist in CADFS eine Face, die `CAP_FACE` des Sketches nennt im Kernel eine von mehreren); die Face des Sketches ließ sich nicht imprinten (4). Das sind Fragen der Faces und Kanten des Modells, nicht des Imprints.
+- Ein Sketch auf `qSketchRegion(T)` mit Filter imprintet die Stücke der Regionen, in die die Face von T die Regionen von T teilt; ob die Face von CADFS die ungeteilte Region ist, ist nicht geprüft.
 - Vier vorher unsupported Teile scheitern jetzt mit `a region: qUnion` (00528446, 00783628, 00877147 aus der Gruppe „closed by the face“, 00994825 vorher `face query qUnion`): Ihre Queries nennen keine Region, die Referenz hat dort eine Face; die Ursache ist nicht untersucht.
 
 ## Messungen
+
+### Imprint der Face, auf der ein Sketch liegt
+
+Gegen main `a17a41faf`, beide Läufe, Binary gegen Binary auf denselben Teilen. Gruppen nach dem ersten Grund auf main; dazu alle Programme mit einem Sketch auf einer Imprint-Face oder Region eines anderen Sketches, dessen eigene Imprint-Faces eine Query nennt (161, davon 71 korrekt im letzten vollen Lauf). Korrekt vorher → nachher.
+
+| Menge | Teile | aufbereitet | ursprünglich |
+|---|---|---|---|
+| `imprint of model geometry makeQuery IMPRINT` | 55 | 0 → 13 (35 bleiben mit demselben Grund) | 0 → 12 (35 bleiben) |
+| `an imprint edge that bounds no region` | 24 | 0 → 13 (der Grund entfällt) | 0 → 10 |
+| `a region: qUnion` | 17 | 0 → 2 | 0 → 2 |
+| `a region closed by the face of the sketch` | 26 (ursprünglich 23) | 0 → 0 | 0 → 0 |
+| Sketches auf Regionen eines anderen Sketches (Scan, ohne die Gruppen) | 132 | 72 → 83 | 59 → 72 |
+| alle obigen zusammen | 252 | 72 → 111 (+39, 0 Regressionen) | 60 → 96 (+36, 0 Regressionen) |
+| Gruppen und Stichproben des vorigen Branches (884, 300, 1519) ohne die obigen | 2457 | 2152 → 2152 (0 Regressionen) | davon die zweite Stichprobe (1481): 1481 → 1481 |
+| alle übrigen im letzten vollen Lauf korrekten Teile mit Imprint-Queries eines Sketches auf einer Face | 465 | 465 → 465 | – |
+
+Von den 35 übrigen `imprint of model geometry` sind alle Sketches auf Faces des Modells (siehe „Offen“); die 26 `closed by the face` sind Stücke auf Kanten ohne Sweep oder Faces, die der Translator nicht imprinten kann.
 
 ### Früheste Quelle, Hollow-Kanten ohne Sweep
 

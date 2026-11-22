@@ -28,7 +28,7 @@ Voller Lauf auf `a94e1202e`: 8210 korrekt (eine Regression, 00247639, beim IMPRI
 | Uniformes Skalieren (`transform SCALE_UNIFORMLY`) | 23 | Kernel: Ähnlichkeit für Topologie und PCurves | offen |
 | `cPoint`, Loft zu einem Punkt, `hasOffset`, Muster von Faces, `loft startCondition` | ~85 | Kernel-Features | offen |
 | Queries, die nichts nennen (`CAP_FACE`, `COPY`, `CAP_EDGE`, `SWEPT_FACE`, `MERGE`, …) | ~100 | Translator, je Fall | offen |
-| Sketch auf einer Region eines anderen Sketches: Imprint des Regionsrands fehlt (`a region: qUnion` 16, Rest von `a region closed by the face of the sketch`) | ~40 | Translator, Imprint | nach dem IMPRINT-Zweig |
+| Sketch auf einer Region eines anderen Sketches: Imprint des Regionsrands fehlt (`a region: qUnion` 16, Rest von `a region closed by the face of the sketch`) | ~40 | Translator, Imprint; Regel in [library-imprint.md](library-imprint.md) („Was ein Sketch imprintet“) | Zweig Imprint der Face: Projektion der Region, Bridges und Konstruktionsgeometrie nennen keine Face (+39 auf den Gruppen); übrig `imprint of model geometry` 35 (Kanten anderer Faces des Modells) |
 | Sweep entlang Kanten von Bodies (`sweep path makeQuery CAP_EDGE` 11) | 11 | Kernel: Rahmen eines Pfads ohne Sketch-Normale | offen ([sweep.md](sweep.md)) |
 | Mittelkanten eines Lofts mit mehr als zwei Abschnitten (`MID_CAP_EDGE` von `opLoft`) | 11 | Kernel: Naming des Lofts | offen |
 | True Dependency auf einen Schnittpunkt (`INTERSECT` mit `OD`) | ~12 | Reihenfolge der Schnitte, nicht herleitbar | – |

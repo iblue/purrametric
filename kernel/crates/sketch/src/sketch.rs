@@ -172,6 +172,15 @@ impl Sketch {
             .ok_or_else(|| SketchError::Unknown(name.clone()))
     }
 
+    /// True if the name denotes an entity of this sketch that is construction geometry, which bounds no region; false
+    /// for any other object and for a name that denotes none.
+    ///
+    /// # Cost
+    /// One lookup in the index.
+    pub fn is_construction(&self, name: &Name) -> bool {
+        matches!(self.object(name), Ok(SketchObject::Entity(e)) if self.entity(e).construction)
+    }
+
     /// The geometry of an entity with the names of its points, as the interface shows it.
     ///
     /// # Preconditions
