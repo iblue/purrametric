@@ -409,6 +409,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'extrude.secondEnd': 'Richtung 2',
   'extrude.length': 'Tiefe',
   'extrude.totalLength': 'Gesamttiefe',
+  'extrude.startSection': 'Von',
+  'extrude.start': 'Beginn',
+  'extrude.start.sketch': 'Skizzenebene',
+  'extrude.start.offset': 'Versatz',
+  'extrude.startOffset': 'Versatzabstand',
+  'extrude.draft': 'Formschräge',
+  'extrude.secondDraft': 'Formschräge der Richtung 2',
+  'extrude.draftAngle': 'Formschrägenwinkel',
+  'extrude.draftOutward': 'Formschräge nach außen',
   'extrude.vertex': 'Eckpunkt',
   'extrude.firstVertex': 'Eckpunkt der Richtung 1',
   'extrude.secondVertex': 'Eckpunkt der Richtung 2',
@@ -1060,6 +1069,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.EndTrimsSurface':
     'Eine Fläche kann noch nicht an dieser Fläche oder diesem Körper enden: Sie müsste dort beschnitten werden. ' +
     'Eine Länge angeben oder an einem Eckpunkt oder einer Ebene parallel zur Skizze enden.',
+  'error.Parameter.DraftAngleOutOfRange': 'Der Winkel der Formschräge muss zwischen 0° und 90° liegen.',
+  'error.Parameter.DraftOnSurface':
+    'Eine Fläche hat keine Formschräge: Ihre Konturen haben kein Außen. Die Formschräge ausschalten.',
   'error.Parameter.SurfaceCrossesItself':
     'Die Fläche läuft entlang des Pfads durch sich selbst. Das Profil kürzen oder die Bögen des Pfads weiten.',
   'error.Parameter.EndOnWrongSide':
@@ -1205,7 +1217,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Pfad muss dort senkrecht zum Profil verlaufen.',
   'error.Operation.Sweep.CrossesAxis': 'Das Profil kreuzt die Achse. Das Profil auf einer Seite der Achse halten.',
   'error.Operation.Sweep.Unsupported':
-    '{o0} lässt sich noch nicht um eine Achse drehen: Nur Linien, Kreise und Kreisbögen werden gedreht.',
+    'Aus {o0} lässt sich noch keine Fläche bilden: Nur Linien, Kreise und Kreisbögen werden um eine Achse gedreht ' +
+    'oder mit einer Formschräge versehen.',
+  'error.Operation.Sweep.DraftCollapses':
+    'Die Formschräge lässt {o0} vor dem Ende verschwinden. Winkel der Formschräge oder Tiefe verkleinern.',
+  'error.Operation.Sweep.DraftCrosses':
+    'Die Formschräge schiebt {o0} und {o1} ineinander. Winkel der Formschräge oder Tiefe verkleinern.',
   'error.Operation.Sweep.UnsupportedPath':
     'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen und ' +
     'Ellipsen in einer Ebene bestehen.',

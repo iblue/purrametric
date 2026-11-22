@@ -388,6 +388,9 @@ function extrusion(length: number) {
     profile: [5],
     extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length } },
     flip: false,
+    start: { type: 'sketch' as const },
+    draft: null,
+    secondDraft: null,
     result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
   };
 }
@@ -639,6 +642,9 @@ describe('createApp', () => {
       profile: [5],
       extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length: 0 } },
       flip: false,
+      start: { type: 'sketch' as const },
+      draft: null,
+      secondDraft: null,
       result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
     };
     app.actions.beginFeature(spec, null, true);
@@ -956,6 +962,9 @@ describe('restore', () => {
         profile: [7],
         extent: { type: 'symmetric', length: 3 },
         flip: false,
+        start: { type: 'sketch' },
+        draft: null,
+        secondDraft: null,
         result: { type: 'solid', operation: { type: 'newBody' } },
       },
       target: null,

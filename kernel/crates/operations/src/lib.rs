@@ -28,6 +28,7 @@ mod arrangement;
 mod blend;
 mod boolean;
 mod delete;
+mod drafted;
 mod extend;
 mod import;
 mod imprint;
@@ -316,6 +317,92 @@ pub trait OperationsWorld {
         &mut self,
         profile: BodyId,
         vector: Vec3,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<BodyId, SweepError>;
+
+    /// A new solid in the same world, named `body`: the profile extruded by `vector` along the normal of its plane with
+    /// drafted sides. As the profile travels, every edge of its boundary moves in its plane along its own normal by the
+    /// distance travelled times `taper` (the tangent of the draft angle), away from the face where `taper` is positive
+    /// (outward) and into it where it is negative (inward); neighbouring edges are extended or cut back to where they
+    /// meet again, so that a corner stays a corner and a tangential join stays tangential. The profile is a sheet of
+    /// one face on a plane and stays unchanged; `name` as for [`OperationsWorld::extrude`], with the same cells: the
+    /// side face of an edge, its copies at the start and at the end, the side edge of a vertex, the caps.
+    ///
+    /// The side face of a line is a plane tilted by the draft angle against the direction, that of an arc or a circle
+    /// a cone with the draft angle as its half opening angle. The side edges are lines (between two lines, at a
+    /// tangential join) or conics (beside an arc), exact; the cap at the end is bounded by the moved edges, lines
+    /// parallel to the edges and circles of the radius grown or shrunk. The curve of a side edge on a cone is fitted,
+    /// and the edge takes the deviation of the fit as its tolerance where it exceeds that of the profile. A loop that
+    /// shrinks to a point before the end (a circle to its centre, lines whose corners meet in one point) ends there at
+    /// an apex: a hole is missing from the cap at the end, an outer loop ends the body without that cap. The rule and
+    /// its cases are in the module `drafted`.
+    ///
+    /// # Preconditions
+    /// The profile is a sheet of one face on a plane; `vector` is perpendicular to it within the linear resolution over
+    /// the size of the profile; `taper` is finite and not 0 (without a draft it is [`OperationsWorld::extrude`]); the
+    /// callback names every face.
+    ///
+    /// # Errors
+    /// [`SweepError::TooShort`] as for the straight extrusion; [`SweepError::Unsupported`] for an edge that is neither
+    /// a line nor a circle (a drafted surface over an ellipse or a spline has no type of the geometry yet);
+    /// [`SweepError::DraftCollapses`] where the draft moves an edge to nothing before the end, other than in a loop that
+    /// closes in a point; [`SweepError::DraftCrosses`] where it moves two edges onto each other, also where an outer
+    /// loop closes around a hole. The world is unchanged after an error.
+    ///
+    /// # Cost
+    /// O(objects of the profile) objects, a fit per side edge beside a cone, and O(n²) boxes and an intersection per
+    /// pair of the n moved edges at the end whose boxes meet.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileLoop, ProfileSegment, SweepCell};
+    /// use pm_topology::{Direction, World};
+    ///
+    /// let named = |token, n: u32| Name::numbered(None, token, n);
+    /// let corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    /// let segments = (0..4)
+    ///     .map(|i| {
+    ///         let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    ///         ProfileSegment {
+    ///             curve: Curve::Line(Line::new(a, (b - a) * 0.25)),
+    ///             t0: 0.0,
+    ///             t1: 4.0,
+    ///             direction: Direction::Along,
+    ///             name: named(Token::Line, i as u32 + 1),
+    ///         }
+    ///     })
+    ///     .collect();
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let square = [ProfileLoop { segments, corners: corners.to_vec() }];
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .planar_sheet(plane, &square, named(Token::Region, 1), named(Token::Body, 1))
+    ///     .expect("a square");
+    ///
+    /// // 3 high with each side moving out by 1/3 of the height: the frustum of a pyramid from 4 × 4 to 6 × 6,
+    /// // h/3 · (A₁ + A₂ + √(A₁ A₂)) = 1 · (16 + 36 + 24).
+    /// let extrude = Name::numbered(None, Token::Extrude, 1);
+    /// let solid = world
+    ///     .extrude_drafted(sheet, Vec3::new(0.0, 0.0, 3.0), 1.0 / 3.0, named(Token::Body, 2), |_, cell| match cell {
+    ///         SweepCell::Side(..) | SweepCell::Cap(..) => Some(Name::created(extrude.clone(), Token::Side, vec![])),
+    ///         _ => None,
+    ///     })
+    ///     .expect("the frustum");
+    /// assert_eq!(world.body(solid).faces().count(), 6);
+    /// let volume = world.body(solid).mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - 76.0).abs() < 1e-6, "{volume}");
+    /// ```
+    fn extrude_drafted(
+        &mut self,
+        profile: BodyId,
+        vector: Vec3,
+        taper: f64,
         body: Name,
         name: impl FnMut(&World, SweepCell) -> Option<Name>,
     ) -> Result<BodyId, SweepError>;
@@ -1997,6 +2084,17 @@ impl OperationsWorld for World {
         sweep::extrude(self, profile, vector, body, name)
     }
 
+    fn extrude_drafted(
+        &mut self,
+        profile: BodyId,
+        vector: Vec3,
+        taper: f64,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<BodyId, SweepError> {
+        drafted::extrude_drafted(self, profile, vector, taper, body, name)
+    }
+
     fn revolve(
         &mut self,
         profile: BodyId,
@@ -2220,6 +2318,8 @@ mod boolean_tests;
 mod curve_sweep_tests;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod drafted_tests;
 #[cfg(test)]
 mod extend_tests;
 #[cfg(test)]

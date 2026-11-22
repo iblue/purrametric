@@ -9,12 +9,12 @@ use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
-    CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet, HoleEnd,
-    HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec,
-    ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView,
-    PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed,
-    SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven,
-    Variation, VariedNumber, Vary,
+    CircularDirection, CircularSecond, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec,
+    FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
+    LoftConnectionSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
+    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult,
+    RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -220,6 +220,9 @@ fn blind(regions: Vec<NameId>, length: f64) -> FeatureSpec {
             end: EndCondition::Blind { length },
         },
         flip: false,
+        second_draft: None,
+        draft: None,
+        start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
             operation: ToolOperation::NewBody,
         },
@@ -1048,6 +1051,9 @@ fn surface(profile: Vec<NameId>, length: f64) -> FeatureSpec {
             end: EndCondition::Blind { length },
         },
         flip: false,
+        second_draft: None,
+        draft: None,
+        start: ExtrudeStart::Sketch,
         result: ProfileResult::Surface,
     }
 }
@@ -1120,6 +1126,9 @@ fn an_extrusion_as_a_surface_builds_sheets_of_regions_and_curves_and_survives_th
                     end: EndCondition::Blind { length: 4.0 },
                 },
                 flip: false,
+                second_draft: None,
+                draft: None,
+                start: ExtrudeStart::Sketch,
                 result: ProfileResult::Solid {
                     operation: ToolOperation::NewBody,
                 },
@@ -2088,6 +2097,9 @@ fn two_sides(region: NameId, vertex: NameId) -> FeatureSpec {
             second: EndCondition::UpToVertex { vertex },
         },
         flip: false,
+        second_draft: None,
+        draft: None,
+        start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
             operation: ToolOperation::NewBody,
         },
@@ -2838,6 +2850,9 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
         profile: vec![region],
         extent: ExtrudeExtent::Symmetric { length: 4.0 },
         flip: false,
+        second_draft: None,
+        draft: None,
+        start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
             operation: ToolOperation::Remove { scope },
         },
@@ -2875,6 +2890,9 @@ fn an_extrusion_through_all_fails_with_its_codes_builds_through_the_block_and_su
             end: EndCondition::ThroughAll,
         },
         flip,
+        second_draft: None,
+        draft: None,
+        start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
             operation: ToolOperation::NewBody,
         },
@@ -2941,6 +2959,9 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
         profile: vec![region],
         extent: ExtrudeExtent::OneSide { end },
         flip: false,
+        second_draft: None,
+        draft: None,
+        start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
             operation: ToolOperation::NewBody,
         },
@@ -3036,6 +3057,9 @@ fn an_extrusion_up_to_a_face_survives_the_file() {
             },
         },
         flip: false,
+        second_draft: None,
+        draft: None,
+        start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
             operation: ToolOperation::NewBody,
         },
@@ -3072,6 +3096,133 @@ fn an_extrusion_up_to_a_face_survives_the_file() {
         ));
         assert_eq!(views[0].bodies.len(), 2);
     }
+}
+
+#[test]
+fn drafts_of_two_sides_survive_the_file_and_a_second_draft_without_two_sides_is_refused() {
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let draft = Draft {
+        angle: 0.1,
+        outward: true,
+    };
+    let inward = Draft {
+        angle: 0.05,
+        outward: false,
+    };
+    let spec = |extent: ExtrudeExtent, second_draft: Option<Draft>| FeatureSpec::Extrude {
+        profile: vec![region],
+        extent,
+        flip: false,
+        start: ExtrudeStart::Sketch,
+        draft: Some(draft),
+        second_draft,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
+    };
+    let two = ExtrudeExtent::TwoSides {
+        first: EndCondition::Blind { length: 3.0 },
+        second: EndCondition::Blind { length: 2.0 },
+    };
+    let drafted = spec(two, Some(inward));
+    let (built, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: drafted.clone() },
+        quality: None,
+    }));
+    assert_eq!(built.features[1].status, FeatureStatus::Ok);
+    assert_eq!(built.features[1].spec, drafted);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert_eq!(
+        file["features"][1]["draft"],
+        serde_json::json!({ "angle": 0.1, "outward": true })
+    );
+    assert_eq!(
+        file["features"][1]["secondDraft"],
+        serde_json::json!({ "angle": 0.05, "outward": false })
+    );
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[1].status, FeatureStatus::Ok);
+    assert!(matches!(
+        opened.features[1].spec,
+        FeatureSpec::Extrude {
+            draft: Some(d),
+            second_draft: Some(s),
+            ..
+        } if d == draft && s == inward
+    ));
+
+    let one = ExtrudeExtent::OneSide {
+        end: EndCondition::Blind { length: 3.0 },
+    };
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: spec(one, Some(inward)),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+}
+
+#[test]
+fn an_extrusion_from_a_start_offset_survives_the_file_which_writes_no_start_at_the_sketch() {
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let from = |start: ExtrudeStart| FeatureSpec::Extrude {
+        profile: vec![region],
+        extent: ExtrudeExtent::OneSide {
+            end: EndCondition::Blind { length: 3.0 },
+        },
+        flip: false,
+        second_draft: None,
+        draft: None,
+        start,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
+    };
+    let offset = from(ExtrudeStart::Offset { distance: -2.0 });
+    let (built, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: offset.clone() },
+        quality: None,
+    }));
+    assert_eq!(built.features[1].status, FeatureStatus::Ok);
+    assert_eq!(built.features[1].spec, offset);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert_eq!(
+        file["features"][1]["start"],
+        serde_json::json!({ "type": "offset", "distance": -2.0 })
+    );
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[1].status, FeatureStatus::Ok);
+    assert!(matches!(
+        opened.features[1].spec,
+        FeatureSpec::Extrude {
+            start: ExtrudeStart::Offset { distance },
+            ..
+        } if distance == -2.0
+    ));
+
+    // From the sketch the file has no start, as files written before an extrusion could start elsewhere.
+    let (replaced, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: built.features[1].name,
+            spec: from(ExtrudeStart::Sketch),
+        },
+        quality: None,
+    }));
+    assert_eq!(replaced.features[1].status, FeatureStatus::Ok);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert!(file["features"][1].get("start").is_none(), "{}", file["features"][1]);
 }
 
 #[test]
@@ -4765,6 +4916,9 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 second: EndCondition::Blind { length: 5.0 },
             },
             flip: false,
+            second_draft: None,
+            draft: None,
+            start: ExtrudeStart::Sketch,
             result: ProfileResult::Solid {
                 operation: ToolOperation::Remove {
                     scope: vec![n(5), n(2)],
@@ -4787,6 +4941,9 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 second: EndCondition::UpToBody { body: n(11) },
             },
             flip: false,
+            second_draft: None,
+            draft: None,
+            start: ExtrudeStart::Sketch,
             result: ProfileResult::Solid {
                 operation: ToolOperation::NewBody,
             },
@@ -4971,6 +5128,9 @@ fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
                     end: EndCondition::Blind { length: 5.0 },
                 },
                 flip: true,
+                second_draft: None,
+                draft: None,
+                start: ExtrudeStart::Sketch,
                 result: ProfileResult::Solid {
                     operation: ToolOperation::NewBody,
                 },

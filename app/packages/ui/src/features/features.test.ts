@@ -27,7 +27,9 @@ import {
   newExtrude,
   optionsFor,
   withExtentKind,
+  withExtent,
   withExtrudeResult,
+  withStartKind,
 } from './extrude-feature';
 import { nameListField, optionalNameField, type PickedObject, type SpecOf } from './feature-module';
 import { MIN_LOFT_PROFILE, newLoft } from './loft-feature';
@@ -132,6 +134,46 @@ describe('withOperationKind', () => {
   });
 });
 
+describe('the start of the extrude page', () => {
+  it('starts an offset by the default length and keeps the start of the kind chosen again', () => {
+    const offset = { type: 'offset' as const, distance: -3 };
+    expect(withStartKind({ type: 'sketch' }, 'offset')).toEqual({ type: 'offset', distance: DEFAULT_EXTRUDE_LENGTH });
+    expect(withStartKind(offset, 'offset')).toBe(offset);
+    expect(withStartKind(offset, 'sketch')).toEqual({ type: 'sketch' });
+  });
+});
+
+describe('the drafts of the extrude page', () => {
+  const draft = { angle: 0.1, outward: true };
+  const twoSides = {
+    type: 'twoSides' as const,
+    first: { type: 'blind' as const, length: 3 },
+    second: { type: 'blind' as const, length: 2 },
+  };
+  const spec = {
+    type: 'extrude' as const,
+    profile: [1],
+    extent: twoSides,
+    flip: false,
+    result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
+    start: { type: 'sketch' as const },
+    draft,
+    secondDraft: draft,
+  };
+
+  it('keep the second draft only with two sides', () => {
+    expect(withExtent(spec, twoSides).secondDraft).toBe(draft);
+    const oneSide = withExtent(spec, { type: 'oneSide', end: { type: 'blind', length: 3 } });
+    expect([oneSide.draft, oneSide.secondDraft]).toEqual([draft, null]);
+    expect(withExtent(spec, { type: 'symmetric', length: 4 }).secondDraft).toBeNull();
+  });
+
+  it('are gone from a surface, whose contours have no outside', () => {
+    const surface = withExtrudeResult(spec, 'surface', stateWithFaces([]));
+    expect([surface.draft, surface.secondDraft]).toEqual([null, null]);
+  });
+});
+
 describe('the extent kind of the extrude page', () => {
   const blind = { type: 'oneSide' as const, end: { type: 'blind' as const, length: 7 } };
   const upToVertex = { type: 'oneSide' as const, end: { type: 'upToVertex' as const, vertex: 3 } };
@@ -214,6 +256,9 @@ describe('the feature modules', () => {
     profile: [] as number[],
     extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length: 10 } },
     flip: false,
+    start: { type: 'sketch' as const },
+    draft: null,
+    secondDraft: null,
     result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
   };
 
@@ -528,6 +573,9 @@ describe('newExtrude', () => {
       profile: [6],
       extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
       flip: false,
+      start: { type: 'sketch' },
+      draft: null,
+      secondDraft: null,
       result: { type: 'solid', operation: { type: 'add', scope: [9] } },
     });
   });
@@ -563,6 +611,9 @@ describe('a feature that builds sheets', () => {
     profile: [] as number[],
     extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length: 10 } },
     flip: false,
+    start: { type: 'sketch' as const },
+    draft: null,
+    secondDraft: null,
     result: { type: 'surface' as const },
   };
   const solid = { ...surface, result: { type: 'solid' as const, operation: { type: 'newBody' as const } } };
@@ -664,6 +715,9 @@ describe('a feature that builds sheets', () => {
       profile: [7, 6, 8],
       extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
       flip: false,
+      start: { type: 'sketch' },
+      draft: null,
+      secondDraft: null,
       result: { type: 'surface' },
     });
     // Curves alone are no profile of a solid: the page opens without one.
@@ -1204,6 +1258,9 @@ describe('SPEC_NAMES', () => {
       profile: [1, 2],
       extent: { type: 'twoSides', first: { type: 'upToVertex', vertex: 3 }, second: { type: 'upToVertex', vertex: 4 } },
       flip: true,
+      start: { type: 'sketch' },
+      draft: null,
+      secondDraft: null,
       result: { type: 'solid', operation: { type: 'add', scope: [5] } },
     } as const;
     expect(SPEC_NAMES.names(spec).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);

@@ -1,17 +1,32 @@
-// The extrude feature: the profile of a sketch extruded perpendicular to its plane, with how far (blind, up to the next
-// body, a face, a body or a vertex, through all on one or both sides, symmetric, or two sides), the direction, and what
-// it builds: solids from regions, with what happens to them (a new body, added to, removed from or intersected with
+// The extrude feature: the profile of a sketch extruded perpendicular to its plane, from the plane of the sketch or one
+// offset from it, with how far (blind, up to the next body, a face, a body or a vertex, through all on one or both
+// sides, symmetric, or two sides), the direction, a draft of each side of a solid, and what it builds: solids from regions, with what happens to them (a new body, added to, removed from or intersected with
 // bodies of a scope), or sheets from the contours of regions and curves. Cutting is an extrusion that removes, chosen
 // as its operation, and a surface is an extrusion that builds sheets: there is neither a feature nor a command of
 // their own, so that references to the extrusion's faces survive switching between them.
-import type { EndCondition, ExtrudeExtent, FeatureParameter, Revived } from '@purrametric/protocol';
+import type {
+  Draft,
+  EndCondition,
+  ExtrudeExtent,
+  ExtrudeStart,
+  FeatureParameter,
+  Revived,
+} from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 import type { ReactNode } from 'react';
 
 import { command, inModel, key } from '../commands/command';
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
-import { ChoiceField, type ChoiceOption, DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
+import {
+  CheckField,
+  ChoiceField,
+  type ChoiceOption,
+  DirectionToggle,
+  MeasureField,
+  Section,
+  SelectionBox,
+} from './fields';
 import {
   type FeatureMeasures,
   type FeatureModule,
@@ -58,6 +73,50 @@ export type EndKind = End['type'];
  * both sides however it was chosen, so that one extent has one kind.
  */
 export type ExtentKind = EndKind | 'throughAllBoth' | 'symmetric' | 'twoSides';
+
+/**
+ * The angle of a new draft on the wire, in radians: 3°, a draft common for parts that leave a mould.
+ */
+export const DEFAULT_DRAFT_ANGLE = (3 * Math.PI) / 180;
+
+/** A new draft: by the default angle, inward as a draft is by default. */
+const NEW_DRAFT: Draft = { angle: DEFAULT_DRAFT_ANGLE, outward: false };
+
+/**
+ * The parameters with the extent `extent`: the second draft kept where the extent has two sides, gone otherwise, since
+ * only two sides have a second.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withExtent(spec: ExtrudeSpec, extent: Extent): ExtrudeSpec {
+  return { ...spec, extent, secondDraft: extent.type === 'twoSides' ? spec.secondDraft : null };
+}
+
+/** How the start of an extrusion is chosen: as the kinds of start the kernel has. */
+export type StartKind = ExtrudeStart['type'];
+
+const START_OPTIONS: readonly ChoiceOption<StartKind>[] = [
+  { value: 'sketch', label: 'extrude.start.sketch' },
+  { value: 'offset', label: 'extrude.start.offset' },
+];
+
+/** The start from the plane of the sketch. */
+const FROM_SKETCH: ExtrudeStart = { type: 'sketch' };
+
+/**
+ * The start after the user chose another kind: an offset by the default length, so that the start plane is seen apart
+ * from the sketch; the start unchanged where the kind is the same.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withStartKind(start: ExtrudeStart, kind: StartKind): ExtrudeStart {
+  if (start.type === kind) {
+    return start;
+  }
+  return kind === 'offset' ? { type: 'offset', distance: DEFAULT_EXTRUDE_LENGTH } : FROM_SKETCH;
+}
 
 /** The kinds of ends up to an object the user picks, each with a selection field per end (see `endField`). */
 export type PickedEndKind = Extract<EndKind, 'upToFace' | 'upToBody' | 'upToVertex'>;
@@ -437,8 +496,8 @@ function complete(spec: ExtrudeSpec): boolean {
 
 /**
  * The parameters of a new extrusion that builds `kind`: what the selection holds for its profile (see
- * `selectedProfile`), one side blind by the default length, and sheets, or solids added to every body of the part, or
- * a new body if it has none (see `newResult`).
+ * `selectedProfile`), from the plane of the sketch, one side blind by the default length without a draft, and sheets,
+ * or solids added to every body of the part, or a new body if it has none (see `newResult`).
  *
  * # Preconditions
  * None.
@@ -450,21 +509,26 @@ export function newExtrude(state: AppState, kind: ResultKind): ExtrudeSpec {
     extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
     flip: false,
     result: newResult(state, kind),
+    start: FROM_SKETCH,
+    draft: null,
+    secondDraft: null,
   };
 }
 
 /**
  * The parameters after the user chose what the extrusion builds: the result of the other kind (see `withResultKind`),
- * and for sheets every cutting end (see `CUTTING_ENDS`) blind by a length the extent has.
+ * and for sheets every cutting end (see `CUTTING_ENDS`) blind by a length the extent has and no draft, which a contour
+ * without an area does not have.
  *
  * # Preconditions
  * None.
  */
 export function withExtrudeResult(spec: ExtrudeSpec, kind: ResultKind, state: AppState): ExtrudeSpec {
-  const next = withResultKind(spec, kind, state);
+  const solid = withResultKind(spec, kind, state);
   if (kind !== 'surface') {
-    return next;
+    return solid;
   }
+  const next = { ...solid, draft: null, secondDraft: null };
   const blind: End = { type: 'blind', length: lengthOf(spec.extent) };
   const kept = (end: End): End => (cuts(end.type) ? blind : end);
   const { extent } = spec;
@@ -562,6 +626,62 @@ export function directionShown(kind: ExtentKind): boolean {
   return kind !== 'symmetric' && kind !== 'throughAllBoth';
 }
 
+/** Properties of the editor of the draft of one side. */
+interface DraftEditorProps {
+  readonly label: MessageKey;
+  readonly draft: Draft | null;
+  readonly change: (draft: Draft | null) => void;
+}
+
+/** The draft of one side: on or off, its angle below a right angle, and whether it goes outward. */
+function DraftEditor({ label, draft, change }: DraftEditorProps) {
+  return (
+    <>
+      <CheckField label={label} checked={draft !== null} change={(on) => change(on ? NEW_DRAFT : null)} />
+      {draft !== null && (
+        <>
+          <MeasureField
+            label="extrude.draftAngle"
+            unit="angle"
+            range="acute"
+            value={draft.angle}
+            change={(angle) => change({ ...draft, angle })}
+          />
+          <CheckField
+            label="extrude.draftOutward"
+            checked={draft.outward}
+            change={(outward) => change({ ...draft, outward })}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+/** Where the extrusion starts: the plane of the sketch, or one offset from it by a distance of either sign. */
+function StartSection({ spec, change }: Omit<FeaturePageProps<'extrude'>, 'failure'>) {
+  const { start } = spec;
+  return (
+    <Section title="extrude.startSection" icon="extrude">
+      <ChoiceField
+        label="extrude.start"
+        value={start.type}
+        options={START_OPTIONS}
+        change={(kind) => change({ ...spec, start: withStartKind(start, kind) })}
+      />
+      {start.type === 'offset' && (
+        <MeasureField
+          label="extrude.startOffset"
+          unit="length"
+          range="any"
+          value={start.distance}
+          change={(distance) => change({ ...spec, start: { type: 'offset', distance } })}
+        />
+      )}
+    </Section>
+  );
+}
+
 function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
   const { app, ui } = useUiContext();
   const { extent } = spec;
@@ -583,6 +703,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           );
         }}
       />
+      <StartSection {...props} />
       <Section title="extrude.extentSection" icon="extrude">
         <ChoiceField
           label="extent.label"
@@ -594,7 +715,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
               ui.setState({ activeField: endFieldId('end', next) });
             }
             const nextExtent = withExtentKind(extent, next);
-            change({ ...spec, extent: nextExtent }, withAwaitedEnds(awaiting, awaitedEnds(nextExtent, next)));
+            change(withExtent(spec, nextExtent), withAwaitedEnds(awaiting, awaitedEnds(nextExtent, next)));
           }}
         />
         {(kind === 'blind' || isPicked(kind)) && (
@@ -611,8 +732,21 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
         {kind === 'twoSides' && (
           <>
             <EndEditor {...props} slot="first" choosable leading={atLength ? direction : undefined} />
+            {spec.result.type === 'solid' && (
+              <DraftEditor label="extrude.draft" draft={spec.draft} change={(draft) => change({ ...spec, draft })} />
+            )}
             <EndEditor {...props} slot="second" choosable />
+            {spec.result.type === 'solid' && (
+              <DraftEditor
+                label="extrude.secondDraft"
+                draft={spec.secondDraft}
+                change={(secondDraft) => change({ ...spec, secondDraft })}
+              />
+            )}
           </>
+        )}
+        {kind !== 'twoSides' && spec.result.type === 'solid' && (
+          <DraftEditor label="extrude.draft" draft={spec.draft} change={(draft) => change({ ...spec, draft })} />
         )}
       </Section>
       <OperationSection {...props} scope={SCOPE} />

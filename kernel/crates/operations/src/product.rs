@@ -26,6 +26,7 @@ use pm_topology::{
 };
 
 use crate::align::aligned;
+use crate::drafted::DraftedSide;
 use crate::profile::CurveProfile;
 
 /// An edge of a profile run in a direction: what a lane is in a loop, without its face.
@@ -239,6 +240,17 @@ pub(crate) fn face_profile(world: &World, body: BodyId) -> Option<Profile> {
     })
 }
 
+/// The profile of the sheet `body` of a sweep or a drafted extrusion.
+///
+/// # Preconditions
+/// `body` is a sheet of one face on a plane.
+pub(crate) fn sheet_profile(world: &World, body: BodyId) -> Profile {
+    let Some(p) = face_profile(world, body) else {
+        panic!("the profile {body:?} of a sweep is a sheet of one face on a plane");
+    };
+    p
+}
+
 /// The profile of the curves `curves`: its contours as they are, without a face.
 ///
 /// # Parameters
@@ -346,6 +358,8 @@ pub(crate) enum Swept {
     /// Through the sections of a loft: the rims are the pieces of the first and the last section, the side edges its
     /// rails.
     Lofted(Box<Lofted>),
+    /// Along a translation with a draft: the rims are the edge and its moved copy, the side edges the corners.
+    Drafted(Box<DraftedSide>),
 }
 
 impl Swept {
@@ -356,6 +370,7 @@ impl Swept {
             Swept::Revolved(r) => &r.surface,
             Swept::Along(a) => &a.surface,
             Swept::Lofted(l) => &l.surface,
+            Swept::Drafted(d) => &d.surface,
         }
     }
 
@@ -366,6 +381,7 @@ impl Swept {
             Swept::Revolved(r) => &r.start,
             Swept::Along(a) => &a.start,
             Swept::Lofted(l) => &l.sections[0],
+            Swept::Drafted(d) => &d.start,
         }
     }
 
@@ -376,6 +392,7 @@ impl Swept {
             Swept::Revolved(r) => &r.end,
             Swept::Along(a) => &a.end,
             Swept::Lofted(l) => l.sections.last().expect("a loft has at least two sections"),
+            Swept::Drafted(d) => &d.end,
         }
     }
 
@@ -384,13 +401,14 @@ impl Swept {
     ///
     /// # Preconditions
     /// The surface is swept along a path: a loft has side edges only at the ends of its pieces, its rails
-    /// ([`Lofted::rails`]), not through every point of a section.
+    /// ([`Lofted::rails`]), not through every point of a section, and a drafted side only at its corners.
     pub(crate) fn side(&self, t: f64) -> PCurve {
         match self {
             Swept::Extruded(e) => e.side(t),
             Swept::Revolved(r) => r.side(t),
             Swept::Along(a) => a.side(t),
             Swept::Lofted(_) => panic!("a loft has side edges only at the ends of its pieces, its rails"),
+            Swept::Drafted(_) => panic!("a drafted side has side edges only at its corners"),
         }
     }
 
@@ -402,6 +420,7 @@ impl Swept {
             Swept::Revolved(r) => r.normal_reversed,
             Swept::Along(a) => a.normal_reversed,
             Swept::Lofted(l) => l.normal_reversed,
+            Swept::Drafted(d) => d.normal_reversed,
         }
     }
 }
@@ -435,6 +454,17 @@ pub(crate) enum SideLoops {
     },
     /// A product without copies (a full turn): every side edge, a ring edge, a loop of its own; none for a ring edge.
     Rails(Vec<SidePiece>),
+    /// An edge whose copy at the end is a point, where the product closes (a drafted side that ends at an apex): one
+    /// loop of the copy at the start, the side edge at its end (`ahead`) and the side edge at its start run back
+    /// (`back`), which meet there; for a ring edge the copy at the start alone, the surface closing in a pole.
+    Apex {
+        /// The copy at the start.
+        bottom: SidePiece,
+        /// The side edge at the end of the copy at the start, run to the apex; none for a ring edge.
+        ahead: Vec<SidePiece>,
+        /// The side edge at the start of the copy at the start, run back from the apex; none for a ring edge.
+        back: Vec<SidePiece>,
+    },
 }
 
 impl SideLoops {
@@ -455,6 +485,12 @@ impl SideLoops {
             }
             SideLoops::Rings { bottom, top } => vec![vec![bottom], vec![top]],
             SideLoops::Rails(rails) => rails.into_iter().map(|r| vec![r]).collect(),
+            SideLoops::Apex { bottom, ahead, back } => {
+                let mut lanes = vec![bottom];
+                lanes.extend(ahead);
+                lanes.extend(back);
+                vec![lanes]
+            }
         }
     }
 }
@@ -513,22 +549,25 @@ pub(crate) fn side_facing(lane: Direction, up: bool, swept: &Swept) -> Facing {
     }
 }
 
-/// The copy of the face `face` of a profile on `surface` in `shell`, named `name`: loops of the copies of the edges
-/// (`copy_of`) with the curves of the lanes of the profile, valid because a rigid motion of a plane keeps its
-/// parametrization. `reversed` switches the facing, reverses every loop and switches every direction, as reversing a
-/// shell does.
+/// The copy of the face `face` of a profile on `surface` in `shell`, named `name`: loops of the copies of its lanes
+/// (`copy`), in the order of the profile. A copy under a rigid motion keeps the curves of the lanes, because the motion
+/// keeps the parametrization of a plane, and only replaces the edge. `reversed` switches the facing, reverses every
+/// loop and switches every direction, as reversing a shell does.
 ///
 /// # Parameters
 /// - `world`: the world of the profile and the result.
 /// - `shell`: the shell of the result.
 /// - `face`: the face of the profile.
 /// - `surface`: the plane of the profile, moved where the cap lies.
-/// - `copy_of`: the copy at the cap of an edge of the profile.
+/// - `copy`: the lane of the cap for a lane of the profile (its edge, direction and curve in the parameter plane);
+///   none for the lanes of a loop that has no copy at the cap (a loop that closes before the end of a drafted
+///   extrusion), which the cap leaves out.
 /// - `reversed`: the cap faces the other way than the profile.
 /// - `name`: the name of the cap.
 ///
 /// # Preconditions
-/// `copy_of` gives an edge for every edge of the profile.
+/// `copy` gives a lane for every lane of a loop of the cap, in its direction, on an edge of the result; at least one
+/// loop has a copy.
 ///
 /// # Cost
 /// O(lanes of the profile), a clone of every curve in the parameter plane.
@@ -537,30 +576,30 @@ pub(crate) fn add_cap(
     shell: ShellId,
     face: &ProfileFace,
     surface: Surface,
-    copy_of: impl Fn(EdgeId) -> EdgeId,
+    copy: impl Fn(LaneSpec) -> Option<LaneSpec>,
     reversed: bool,
     name: Name,
 ) {
-    let loops = face
+    let loops: Vec<LoopSpec> = face
         .loops
         .iter()
-        .map(|lanes| {
-            let copy = LoopSpec {
-                lanes: lanes
-                    .iter()
-                    .map(|&l| {
-                        let lane = world.lane(l);
-                        LaneSpec {
-                            edge: copy_of(lane.edge().id()),
-                            direction: lane.direction(),
-                            pcurve: lane.pcurve().clone(),
-                        }
+        .filter_map(|lanes| {
+            let lanes = lanes
+                .iter()
+                .map(|&l| {
+                    let lane = world.lane(l);
+                    copy(LaneSpec {
+                        edge: lane.edge().id(),
+                        direction: lane.direction(),
+                        pcurve: lane.pcurve().clone(),
                     })
-                    .collect(),
-            };
-            if reversed { copy.reversed() } else { copy }
+                })
+                .collect::<Option<Vec<LaneSpec>>>()?;
+            let copy = LoopSpec { lanes };
+            Some(if reversed { copy.reversed() } else { copy })
         })
         .collect();
+    assert!(!loops.is_empty(), "a cap has at least one loop");
     let facing = if reversed { face.facing.reversed() } else { face.facing };
     world.add_face(shell, surface, facing, name, None, loops);
 }
@@ -590,7 +629,9 @@ pub(crate) fn add_side(world: &mut World, shell: ShellId, swept: &Swept, facing:
         .into_iter()
         .map(|pieces| LoopSpec {
             lanes: match swept {
-                Swept::Extruded(_) | Swept::Lofted(_) => aligned(world, &surface, pieces, None, facing),
+                Swept::Extruded(_) | Swept::Lofted(_) | Swept::Drafted(_) => {
+                    aligned(world, &surface, pieces, None, facing)
+                }
                 Swept::Revolved(_) | Swept::Along(_) => pieces.into_iter().map(|(spec, _, _)| spec).collect(),
             },
         })

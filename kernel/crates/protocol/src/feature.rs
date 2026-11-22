@@ -32,6 +32,13 @@ pub enum FeatureSpec {
         flip: bool,
         /// What the extrusion builds.
         result: ProfileResult,
+        /// Where the extrusion starts: every length and end is measured from there.
+        start: ExtrudeStart,
+        /// The draft of the side in the direction of extrusion: of the one side, of the first of two, of both halves of
+        /// a symmetric extent; none without one. Only a solid has drafts.
+        draft: Option<Draft>,
+        /// The draft of the second of two sides; none without one, and for every other extent.
+        second_draft: Option<Draft>,
     },
     /// The profile of a planar sketch turned about an axis in its plane.
     Revolve {
@@ -847,6 +854,32 @@ pub enum ExtrudeExtent {
         /// The total length in millimetres, greater than 0.
         length: f64,
     },
+}
+
+/// Where an extrusion starts: the plane its profile is moved into before it is extruded.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ExtrudeStart {
+    /// In the plane of the sketch.
+    Sketch,
+    /// In the plane parallel to the sketch at `distance` along the direction of extrusion.
+    Offset {
+        /// The distance in millimetres along the direction of extrusion, behind the sketch where negative; finite.
+        distance: f64,
+    },
+}
+
+/// The draft of one side of an extrusion: as the side goes away from the start plane, the boundary of the profile moves
+/// in its plane, perpendicular to itself, by the distance times the tangent of the angle.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Draft {
+    /// The angle between the side faces and the direction of extrusion, in radians, between 0 and a right angle.
+    pub angle: f64,
+    /// The profile grows with the distance from the start plane (draft outward); it shrinks otherwise.
+    pub outward: bool,
 }
 
 /// How far a revolution turns.

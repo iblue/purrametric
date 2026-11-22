@@ -95,6 +95,23 @@ describe('the codes of a chamfer', () => {
   });
 });
 
+describe('the codes of a draft', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Parameter.DraftAngleOutOfRange',
+      'Parameter.DraftOnSurface',
+      'Operation.Sweep.DraftCollapses',
+      'Operation.Sweep.DraftCrosses',
+      'Operation.Sweep.Unsupported',
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+    }
+  });
+});
+
 describe('the codes of a loft', () => {
   it('have a text in both languages', () => {
     const codes = [

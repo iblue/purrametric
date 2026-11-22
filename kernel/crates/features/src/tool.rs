@@ -230,6 +230,19 @@ pub(crate) struct Tool {
 pub(crate) enum ToolMotion<'a> {
     /// Extruded by the vector.
     Extrude(Vec3),
+    /// Extruded by `vector` along the normal of the profile with a draft: its boundary moves outward by `taper` per
+    /// unit of travel, inward where it is negative ([`pm_operations::OperationsWorld::extrude_drafted`]). With
+    /// `reversed` the caps are named from the far end: the tool of the second side of an extrusion runs from the start
+    /// plane against the direction of the extrusion, and its caps keep the names of one prism from the second side to
+    /// the first, the far cap `Start` and the cap at the start plane `End`.
+    Drafted {
+        /// The vector of the travel.
+        vector: Vec3,
+        /// How far the boundary moves outward per unit of travel.
+        taper: f64,
+        /// The caps are named from the far end.
+        reversed: bool,
+    },
     /// Revolved about the axis by the angle in (0, 2π].
     Revolve(&'a Line, f64),
     /// Swept along the path, whose segments are the entities of these names.
@@ -240,7 +253,7 @@ impl<'a> ToolMotion<'a> {
     /// The operation of the motion.
     fn kind(self) -> OperationKind {
         match self {
-            ToolMotion::Extrude(_) => OperationKind::Extrude,
+            ToolMotion::Extrude(_) | ToolMotion::Drafted { .. } => OperationKind::Extrude,
             ToolMotion::Revolve(..) => OperationKind::Revolve,
             ToolMotion::Path(..) => OperationKind::Sweep,
         }
@@ -250,7 +263,21 @@ impl<'a> ToolMotion<'a> {
     fn path_names(self) -> Option<&'a [Name]> {
         match self {
             ToolMotion::Path(_, names) => Some(names),
-            ToolMotion::Extrude(_) | ToolMotion::Revolve(..) => None,
+            ToolMotion::Extrude(_) | ToolMotion::Drafted { .. } | ToolMotion::Revolve(..) => None,
+        }
+    }
+
+    /// The cell `cell` of the sweep as the feature names it: with the caps of a reversed drafted motion swapped.
+    fn named_cell(self, cell: SweepCell) -> SweepCell {
+        match (self, cell) {
+            (ToolMotion::Drafted { reversed: true, .. }, SweepCell::Cap(face, end)) => {
+                let other = match end {
+                    SweepEnd::Start => SweepEnd::End,
+                    SweepEnd::End => SweepEnd::Start,
+                };
+                SweepCell::Cap(face, other)
+            }
+            _ => cell,
         }
     }
 
@@ -259,7 +286,7 @@ impl<'a> ToolMotion<'a> {
     /// none for a closed path.
     fn last_joint(self) -> Option<u32> {
         match self {
-            ToolMotion::Extrude(_) | ToolMotion::Revolve(..) => Some(1),
+            ToolMotion::Extrude(_) | ToolMotion::Drafted { .. } | ToolMotion::Revolve(..) => Some(1),
             ToolMotion::Path(path, _) if path.chain.is_closed() => None,
             ToolMotion::Path(path, _) => {
                 Some(u32::try_from(path.chain.pieces().len()).expect("a path has fewer than 2³² segments"))
@@ -288,7 +315,7 @@ pub(crate) fn swept_tool(
     let creator = ctx.creator().clone();
     let cap = ctx.created(Token::Start, profile.regions.clone());
     let names = motion.path_names();
-    let name = |world: &World, cell| cell_name(&creator, &profile.regions, names, None, world, cell);
+    let name = |world: &World, cell| cell_name(&creator, &profile.regions, names, None, world, motion.named_cell(cell));
     let solid = swept_body(ctx, &loops, plane, motion, cap, name)?;
     let marker = marker(ctx, solid, &profile.regions);
     Ok(Tool {
@@ -327,6 +354,7 @@ pub(crate) fn swept_body(
     let (kind, names) = (motion.kind(), motion.path_names());
     let swept = ctx.operation(kind, |world| match motion {
         ToolMotion::Extrude(vector) => world.extrude(sheet, vector, body, name),
+        ToolMotion::Drafted { vector, taper, .. } => world.extrude_drafted(sheet, vector, taper, body, name),
         ToolMotion::Revolve(axis, angle) => world.revolve(sheet, axis, angle, body, name),
         ToolMotion::Path(path, _) => world.sweep(sheet, path, body, name),
     });
@@ -351,7 +379,8 @@ pub(crate) fn swept_body(
 /// the same name, are told apart there.
 ///
 /// # Preconditions
-/// The contours lie in the plane that `place` carries onto `plane`.
+/// The contours lie in the plane that `place` carries onto `plane`; `motion` has no draft, which a contour without an
+/// area does not know the outside of.
 ///
 /// # Errors
 /// [`FeatureError::Operation`] with the error of the sweep ([`sweep_failure`]), its objects named by the edges of the
@@ -379,6 +408,7 @@ pub(crate) fn swept_sheets(
     let name = |world: &World, cell| cell_name(&creator, &[], names, boundary, world, cell);
     let swept = ctx.operation(kind, |world| match motion {
         ToolMotion::Extrude(vector) => world.extrude_curves(&profile, vector, body, name),
+        ToolMotion::Drafted { .. } => panic!("a profile of curves has no draft: a contour has no outside"),
         ToolMotion::Revolve(axis, angle) => world.revolve_curves(&profile, axis, angle, body, name),
         ToolMotion::Path(path, _) => world.sweep_curves(&profile, path, body, name),
     });
@@ -706,8 +736,10 @@ fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, pat
     let segment = |k: u32| path.map(|p| p[k as usize].clone());
     let objects: Vec<Name> = match error {
         SweepError::TooShort(_) | SweepError::CrossesAxis(_) | SweepError::TwistDoesNotClose => Vec::new(),
-        SweepError::Unsupported(edge, _) => world.edge(edge).name().cloned().into_iter().collect(),
-        SweepError::TouchesAxis(a, b) => [a, b]
+        SweepError::Unsupported(edge, _) | SweepError::DraftCollapses(edge) => {
+            world.edge(edge).name().cloned().into_iter().collect()
+        }
+        SweepError::TouchesAxis(a, b) | SweepError::DraftCrosses(a, b) => [a, b]
             .into_iter()
             .filter_map(|edge| world.edge(edge).name().cloned())
             .collect(),

@@ -6,18 +6,19 @@ use pm_features::{
     AngleFrom as KernelAngleFrom, AngularSpacing as KernelSpacing, AxisChoice as KernelAxisChoice,
     BaseAxis as KernelBaseAxis, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
-    CircularSecond as KernelSecond, DeleteBodyFeature, DeleteFaceFeature, EndCondition as KernelEnd,
-    ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature, FeatureFailure,
-    FeatureParameter as KernelParameter, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature,
-    HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
-    HollowSide as KernelHollowSide, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear,
-    LoftConnection, LoftConnectors, LoftFeature, MirrorFeature, ModifiedInstance as KernelModified,
-    Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
-    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
-    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
-    ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    Seed as KernelSeed, SketchFeature, State, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide,
-    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    CircularSecond as KernelSecond, DeleteBodyFeature, DeleteFaceFeature, Draft as KernelDraft,
+    EndCondition as KernelEnd, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature,
+    ExtrudeStart as KernelStart, Feature, FeatureFailure, FeatureParameter as KernelParameter, FilletFeature,
+    FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape,
+    HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide, KnitFeature,
+    KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors, LoftFeature,
+    MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint,
+    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
+    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
+    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult,
+    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature, State,
+    SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
+    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
@@ -29,13 +30,13 @@ use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
-    ChamferSet as WireChamferSet, CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, FeatureParameter,
-    FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex,
-    InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
-    ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView,
-    PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed,
-    SeedParameterView, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ChamferSet as WireChamferSet, CircularDirection, CircularSecond, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
+    FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
+    InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView,
+    LoftConnectorsView, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
+    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult,
+    RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -175,6 +176,22 @@ fn index(at: usize) -> u32 {
     u32::try_from(at).expect("a part has fewer than u32::MAX features")
 }
 
+/// The draft of a side of an extrusion on the wire.
+fn draft_view(draft: KernelDraft) -> Draft {
+    Draft {
+        angle: draft.angle,
+        outward: draft.outward,
+    }
+}
+
+/// The draft of a side of an extrusion in the kernel.
+fn kernel_draft(draft: Draft) -> KernelDraft {
+    KernelDraft {
+        angle: draft.angle,
+        outward: draft.outward,
+    }
+}
+
 /// The parameters of a feature as the UI sets them.
 pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
     match feature {
@@ -196,6 +213,12 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             },
             flip: f.flip(),
             result: result_view(f.result(), names),
+            start: match f.start() {
+                KernelStart::Sketch => ExtrudeStart::Sketch,
+                KernelStart::Offset(distance) => ExtrudeStart::Offset { distance },
+            },
+            draft: f.draft().map(draft_view),
+            second_draft: f.second_draft().map(draft_view),
         },
         Feature::Revolve(f) => FeatureSpec::Revolve {
             profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
@@ -826,6 +849,9 @@ pub fn build_feature(
             extent,
             flip,
             result,
+            start,
+            draft,
+            second_draft,
         } => {
             let profile = references(
                 profile,
@@ -852,9 +878,19 @@ pub fn build_feature(
                 },
                 ExtrudeExtent::Symmetric { length } => KernelExtent::Symmetric(*length),
             };
-            Ok(Feature::Extrude(ExtrudeFeature::new(
-                name, profile, extent, *flip, result,
-            )))
+            let start = match *start {
+                ExtrudeStart::Sketch => KernelStart::Sketch,
+                ExtrudeStart::Offset { distance } => KernelStart::Offset(distance),
+            };
+            if second_draft.is_some() && !matches!(extent, KernelExtent::TwoSides { .. }) {
+                return Err(Refusal::BadRequest(
+                    "only an extrusion of two sides has a second draft".to_string(),
+                ));
+            }
+            let feature = ExtrudeFeature::new(name, profile, extent, *flip, result)
+                .with_start(start)
+                .with_drafts(draft.map(kernel_draft), second_draft.map(kernel_draft));
+            Ok(Feature::Extrude(feature))
         }
         FeatureSpec::Revolve {
             profile,

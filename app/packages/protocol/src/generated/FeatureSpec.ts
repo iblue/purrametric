@@ -4,7 +4,9 @@ import type { BooleanOperation } from "./BooleanOperation";
 import type { ChamferSet } from "./ChamferSet";
 import type { CircularDirection } from "./CircularDirection";
 import type { CircularSecond } from "./CircularSecond";
+import type { Draft } from "./Draft";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
+import type { ExtrudeStart } from "./ExtrudeStart";
 import type { FilletSet } from "./FilletSet";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
@@ -55,7 +57,20 @@ flip: boolean,
 /**
  * What the extrusion builds.
  */
-result: ProfileResult, } | { "type": "revolve", 
+result: ProfileResult, 
+/**
+ * Where the extrusion starts: every length and end is measured from there.
+ */
+start: ExtrudeStart, 
+/**
+ * The draft of the side in the direction of extrusion: of the one side, of the first of two, of both halves of
+ * a symmetric extent; none without one. Only a solid has drafts.
+ */
+draft: Draft | null, 
+/**
+ * The draft of the second of two sides; none without one, and for every other extent.
+ */
+secondDraft: Draft | null, } | { "type": "revolve", 
 /**
  * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
  */

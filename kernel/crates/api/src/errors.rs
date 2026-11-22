@@ -151,6 +151,12 @@ impl Coded for ParameterError {
             ParameterError::SurfaceCrossesItself => {
                 data.segment("SurfaceCrossesItself");
             }
+            ParameterError::DraftAngleOutOfRange { angle } => {
+                data.segment("DraftAngleOutOfRange").number(*angle);
+            }
+            ParameterError::DraftOnSurface => {
+                data.segment("DraftOnSurface");
+            }
             ParameterError::EndPlaneNotAhead { distance } => {
                 data.segment("EndPlaneNotAhead").number(*distance);
             }
@@ -536,8 +542,8 @@ impl Coded for ProfileError {
     }
 }
 
-/// The edge of `Unsupported` and the edges of `TouchesAxis` come as objects of the failure, which the feature
-/// translated into their names.
+/// The edge of `Unsupported` and `DraftCollapses` and the edges of `TouchesAxis` and `DraftCrosses` come as objects of
+/// the failure, which the feature translated into their names.
 impl Coded for SweepError {
     fn describe(&self, data: &mut ErrorData) {
         match self {
@@ -573,6 +579,12 @@ impl Coded for SweepError {
             }
             SweepError::TouchesAxis(..) => {
                 data.segment("TouchesAxis");
+            }
+            SweepError::DraftCollapses(_) => {
+                data.segment("DraftCollapses");
+            }
+            SweepError::DraftCrosses(..) => {
+                data.segment("DraftCrosses");
             }
         }
     }

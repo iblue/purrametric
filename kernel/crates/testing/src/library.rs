@@ -1065,8 +1065,8 @@ pub(crate) mod tests {
             }
         );
         assert!(matches!(
-            outcome(&block(5.0, ", \"hasDraft\" : true"), BOX),
-            LibraryOutcome::Unsupported { reason } if reason == "extrude hasDraft true"
+            outcome(&block(5.0, ", \"hasOffset\" : true"), BOX),
+            LibraryOutcome::Unsupported { reason } if reason == "extrude hasOffset true"
         ));
         let unknown = block(5.0, "").replace("qSketchRegion(id + \"F0\"", "qSketchRegion(id + \"F7\"");
         assert_eq!(

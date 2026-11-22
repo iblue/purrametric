@@ -69,11 +69,11 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
-    AngleFrom, BasePlane, BugSink, ChamferFeature, ChamferMeasure, ChamferSet, CopyOf, EndCondition, ExtrudeExtent,
-    ExtrudeFeature, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, LoftConnection,
-    LoftFeature, Need, Overflow, ParameterError, Part, PatternFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
-    PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature,
-    State, SweepFeature, ToolOperation,
+    AngleFrom, BasePlane, BugSink, ChamferFeature, ChamferMeasure, ChamferSet, CopyOf, Draft, EndCondition,
+    ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet,
+    Located, LoftConnection, LoftFeature, Need, Overflow, ParameterError, Part, PatternFeature, PlaneChoice,
+    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
+    RevolveFeature, SketchEntry, SketchFeature, State, SweepFeature, ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
@@ -869,10 +869,18 @@ impl Builder<'_> {
     /// - `oppositeDirection` against the normal of the sketch.
     /// - `hasSecondDirection`: a second side with `secondDirectionBound`, `secondDirectionDepth` and the entity of its
     ///   bound (`secondDirectionBoundEntityFace`, …), against the normal unless `secondDirectionOppositeDirection` is
-    ///   false.
+    ///   false. Both depths are measured from the sketch. A second direction on the side of the first bounds the tool
+    ///   on the side of the sketch: the region between its blind depth and the end of the first, the kernel's start
+    ///   offset ([`ExtrudeStart::Offset`]) by the second depth with the first end measured from there.
+    /// - `hasDraft` with `draftAngle` and `draftPullDirection`: the draft of the first side, and of both halves of a
+    ///   symmetric extrude ([`Builder::draft`]); `hasSecondDirectionDraft` with the angle and the pull direction of the
+    ///   second direction the draft of the second side, acting only with `hasSecondDirection`. Both are measured from
+    ///   the sketch, the kernel's from its start plane: beside a second direction on the side of the first they are not
+    ///   translated.
     /// - `operationType` and the scope of the operation ([`Builder::sweep`]).
     /// - `bodyType` `SOLID`, the default, or `SURFACE` ([`Builder::surface`]). The parameters of a surface
-    ///   (`surfaceEntities`, `surfaceOperationType`) are ignored for a solid, as for a revolve.
+    ///   (`surfaceEntities`, `surfaceOperationType`) are ignored for a solid, as for a revolve; a surface has no
+    ///   draft.
     ///
     /// Only the entity of the bound in effect is read; the entities of the other bounds (`endBoundEntityFace` beside
     /// `UP_TO_BODY`, `endBoundEntity` beside `UP_TO_NEXT`, …) are ignored, as `offsetDistance` without `hasOffset`.
@@ -908,6 +916,13 @@ impl Builder<'_> {
                 | "hasSecondDirection"
                 | "secondDirectionDepth"
                 | "secondDirectionOppositeDirection"
+                // Read only with their switches, `hasDraft` and `hasSecondDirectionDraft`.
+                | "draftAngle"
+                | "draftPullDirection"
+                | "secondDirectionDraftAngle"
+                | "secondDirectionDraftPullDirection"
+                | "hasDraft"
+                | "hasSecondDirectionDraft"
                 // Read only for their bound (see above).
                 | "endBoundEntity"
                 | "endBoundEntityFace"
@@ -920,9 +935,7 @@ impl Builder<'_> {
                 "endBound" | "secondDirectionBound" => {
                     matches!(value, Expr::Name(n) if BOUNDS.iter().any(|(bound, _)| n.ends_with(bound)))
                 }
-                "hasDraft" | "hasOffset" | "hasSecondDirectionDraft" | "hasSecondDirectionOffset" => {
-                    *value == Expr::Bool(false)
-                }
+                "hasOffset" | "hasSecondDirectionOffset" => *value == Expr::Bool(false),
                 "surfaceEntities" | "surfaceOperationType" => true,
                 "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID") || n.ends_with(".SURFACE")),
                 _ => false,
@@ -961,8 +974,19 @@ impl Builder<'_> {
         let turns = |bound: Bound, depth: f64| blind(bound) && negative(depth);
         let none = |bound: Bound, depth: f64| blind(bound) && zero(depth);
         let mut flip = flag("oppositeDirection") != turns(first, depth);
+        let mut start = ExtrudeStart::Sketch;
+        let first_draft = self.draft(map, "hasDraft", "draftAngle", "draftPullDirection")?;
+        let second_draft = if flag("hasSecondDirection") {
+            let keys = ("secondDirectionDraftAngle", "secondDirectionDraftPullDirection");
+            self.draft(map, "hasSecondDirectionDraft", keys.0, keys.1)?
+        } else {
+            None
+        };
+        // The drafts of the side along the direction and of the second of two sides, as the extent comes out.
+        let mut drafts = (first_draft, None);
         // A symmetric extrude through all goes through all on both sides: two sides through all.
         let extent = if symmetric && first == Bound::ThroughAll {
+            drafts = (first_draft, first_draft);
             ExtrudeExtent::TwoSides {
                 first: EndCondition::ThroughAll,
                 second: EndCondition::ThroughAll,
@@ -983,16 +1007,44 @@ impl Builder<'_> {
             // at the sketch exactly where the two differ, so they lie on opposite sides only then.
             let second_against = (map.get("secondDirectionOppositeDirection") != Some(&Expr::Bool(false)))
                 != turns(second_bound, second);
-            if second_against == flip {
-                return Err(unsupported("extrude second direction on the side of the first"));
-            }
             // Two directions of which one has the blind depth 0 extrude to the other side only: one side.
-            if none(first, depth) {
-                flip = !flip;
-                ExtrudeExtent::OneSide(self.end_condition(map, "secondDirectionBound", second_bound, second)?)
-            } else if none(second_bound, second) {
+            if none(second_bound, second) {
                 ExtrudeExtent::OneSide(self.end_condition(map, "endBound", first, depth)?)
+            } else if second_against == flip {
+                // On the side of the first, the second direction starts the tool at its depth; the start cap of CADFS
+                // lies there, as the kernel's does at its start plane.
+                if !blind(second_bound) {
+                    return Err(unsupported(
+                        "extrude second direction up to an object on the side of the first",
+                    ));
+                }
+                if first_draft.is_some() || second_draft.is_some() {
+                    return Err(unsupported(
+                        "extrude draft beside a second direction on the side of the first",
+                    ));
+                }
+                let offset = second.abs();
+                let end = if blind(first) {
+                    let beyond = compare_exact(
+                        depth.abs(),
+                        offset,
+                        "two depths as the program gives them: which reaches farther is a datum of the program",
+                    );
+                    if beyond != Ordering::Greater {
+                        return Err(unsupported("extrude second direction beyond the first on its side"));
+                    }
+                    EndCondition::Blind(depth.abs() - offset)
+                } else {
+                    self.end_condition(map, "endBound", first, depth)?
+                };
+                start = ExtrudeStart::Offset(offset);
+                ExtrudeExtent::OneSide(end)
+            } else if none(first, depth) {
+                flip = !flip;
+                drafts = (second_draft, None);
+                ExtrudeExtent::OneSide(self.end_condition(map, "secondDirectionBound", second_bound, second)?)
             } else {
+                drafts = (first_draft, second_draft);
                 ExtrudeExtent::TwoSides {
                     first: self.end_condition(map, "endBound", first, depth)?,
                     second: self.end_condition(map, "secondDirectionBound", second_bound, second)?,
@@ -1001,7 +1053,50 @@ impl Builder<'_> {
         } else {
             ExtrudeExtent::OneSide(self.end_condition(map, "endBound", first, depth)?)
         };
-        self.sweep(id, map, &Sweep::Extrude { extent, flip })
+        let surface = matches!(map.get("bodyType"), Some(Expr::Name(n)) if n.ends_with(".SURFACE"));
+        if surface && (drafts.0.is_some() || drafts.1.is_some()) {
+            return Err(unsupported("extrude draft of a surface"));
+        }
+        self.sweep(
+            id,
+            map,
+            &Sweep::Extrude {
+                extent,
+                flip,
+                start,
+                drafts,
+            },
+        )
+    }
+
+    /// The draft of a side of the extrude `map` where its switch `has` is true: the angle under `angle` and the pull
+    /// direction under `pull`. CADFS grows the profile with the distance by default and shrinks it with
+    /// the pull direction (00052995 grows a circle drafted by 5°, 00137536 shrinks one with the pull direction); a
+    /// negative angle turns the pull direction as well. An angle of 0 is no draft.
+    ///
+    /// # Errors
+    /// [`TranslationError::Syntax`] for a draft without its angle.
+    fn draft(&self, map: &Expr, has: &str, angle: &str, pull: &str) -> Result<Option<Draft>, TranslationError> {
+        if map.get(has) != Some(&Expr::Bool(true)) {
+            return Ok(None);
+        }
+        let angle = map
+            .get(angle)
+            .and_then(Expr::angle)
+            .ok_or_else(|| syntax("the angle of a draft of an extrude"))?;
+        let sign = compare_exact(
+            angle,
+            0.0,
+            "an angle as the program gives it: its sign is a datum of the program, not a measurement",
+        );
+        if sign == Ordering::Equal {
+            return Ok(None);
+        }
+        let pulled = map.get(pull) == Some(&Expr::Bool(true));
+        Ok(Some(Draft {
+            angle: angle.abs(),
+            outward: pulled == (sign == Ordering::Less),
+        }))
     }
 
     /// The end condition of the bound `bound` of the extrude `map` under the key `key` (`endBound` or
@@ -4154,6 +4249,10 @@ enum Sweep {
         extent: ExtrudeExtent,
         /// Against the normal.
         flip: bool,
+        /// Where it starts.
+        start: ExtrudeStart,
+        /// The drafts of the side along the direction and of the second of two sides.
+        drafts: (Option<Draft>, Option<Draft>),
     },
     /// A revolve about an axis.
     Revolve {
@@ -4190,8 +4289,14 @@ impl Sweep {
     /// sheets of regions and curves.
     fn built(&self, name: Name, profile: Vec<Reference>, result: ProfileResult) -> Feature {
         match self {
-            Sweep::Extrude { extent, flip } => {
-                Feature::Extrude(ExtrudeFeature::new(name, profile, extent.clone(), *flip, result))
+            Sweep::Extrude {
+                extent,
+                flip,
+                start,
+                drafts,
+            } => {
+                let feature = ExtrudeFeature::new(name, profile, extent.clone(), *flip, result);
+                Feature::Extrude(feature.with_start(*start).with_drafts(drafts.0, drafts.1))
             }
             Sweep::Revolve { axis, extent, flip } => Feature::Revolve(RevolveFeature::new(
                 name,
@@ -6297,10 +6402,123 @@ mod tests {
         for (first_against, second_against) in [(false, false), (true, true)] {
             assert_eq!(
                 translate(&disc_removed(&bounds(first_against, second_against))).err(),
-                Some(unsupported("extrude second direction on the side of the first")),
+                Some(unsupported(
+                    "extrude second direction up to an object on the side of the first"
+                )),
                 "{first_against} {second_against}"
             );
         }
+    }
+
+    #[test]
+    fn a_draft_tapers_the_side_outward_and_its_pull_direction_or_a_negative_angle_turns_it_inward() {
+        // The rectangle 20 × 10 extruded 5 with a draft of 10°: each side moves by s·tan 10° at the height s, the
+        // area (20 + 2ks)(10 + 2ks) over the height, 1000 + 30·k·25 + 4/3·k²·125.
+        let program = |extra: &str| {
+            format!(
+                "{}\nextrude(context, id + \"F1\", {{\"entities\" : {ALL_REGIONS}, \"depth\" : 5 * mm{extra}}});",
+                rectangle("")
+            )
+        };
+        let k = pm_numerics::tan(10.0_f64.to_radians());
+        let volume = |k: f64| 1000.0 + 30.0 * k * 25.0 + 4.0 / 3.0 * k * k * 125.0;
+        let cases = [
+            (", \"hasDraft\" : true, \"draftAngle\" : 10 * degree", volume(k), true),
+            (
+                ", \"hasDraft\" : true, \"draftAngle\" : 10 * degree, \"draftPullDirection\" : true",
+                volume(-k),
+                false,
+            ),
+            (
+                ", \"hasDraft\" : true, \"draftAngle\" : -10 * degree",
+                volume(-k),
+                false,
+            ),
+        ];
+        for (extra, expected, outward) in cases {
+            let translation = translate(&program(extra)).expect("ok");
+            assert!(
+                translation.result.is_ok(),
+                "{extra}: {:?}",
+                translation.result.err().map(|f| f.error)
+            );
+            assert_volumes(&translation, &[expected]);
+            let Some(Feature::Extrude(extrude)) = translation.part.features().last() else {
+                panic!("the extrude")
+            };
+            assert_eq!(extrude.draft().map(|d| d.outward), Some(outward), "{extra}");
+        }
+        // An angle of 0 is no draft, and the draft of a second direction acts only with one.
+        for extra in [
+            ", \"hasDraft\" : true, \"draftAngle\" : 0 * degree",
+            ", \"hasSecondDirectionDraft\" : true, \"secondDirectionDraftAngle\" : 3 * degree",
+        ] {
+            let translation = translate(&program(extra)).expect("ok");
+            assert_volumes(&translation, &[1000.0]);
+        }
+        // Beside a second direction on the side of the first the drafts would turn about another plane; a surface has
+        // none.
+        let beside = ", \"hasDraft\" : true, \"draftAngle\" : 10 * degree, \"hasSecondDirection\" : true, \
+                      \"secondDirectionOppositeDirection\" : false, \"secondDirectionDepth\" : 2 * mm";
+        assert_eq!(
+            translate(&program(beside)).err(),
+            Some(unsupported(
+                "extrude draft beside a second direction on the side of the first"
+            ))
+        );
+        let surface = ", \"hasDraft\" : true, \"draftAngle\" : 10 * degree, \"bodyType\" : ToolBodyType.SURFACE";
+        assert_eq!(
+            translate(&program(surface)).err(),
+            Some(unsupported("extrude draft of a surface"))
+        );
+    }
+
+    #[test]
+    fn a_second_direction_on_the_side_of_the_first_starts_the_tool_at_its_depth() {
+        // The rectangle 20 × 10 extruded 5 with a second direction of 2 on the same side: the region from 2 to 5.
+        let program = |first: &str, second: &str| {
+            format!(
+                "{}\nextrude(context, id + \"F1\", {{\"entities\" : {ALL_REGIONS}, \"depth\" : {first} * mm, \
+                 \"hasSecondDirection\" : true, \"secondDirectionOppositeDirection\" : false, \
+                 \"secondDirectionDepth\" : {second} * mm}});",
+                rectangle("")
+            )
+        };
+        let translation = translate(&program("5", "2")).expect("ok");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.err().map(|f| f.error)
+        );
+        assert_volumes(&translation, &[600.0]);
+        let Some(Feature::Extrude(extrude)) = translation.part.features().last() else {
+            panic!("the extrude")
+        };
+        assert_eq!(extrude.start(), ExtrudeStart::Offset(2.0));
+        assert_eq!(extrude.extent(), &ExtrudeExtent::OneSide(EndCondition::Blind(3.0)));
+        // A depth of 0 on the side of the first is no second side; one that reaches as far or farther is not built.
+        let translation = translate(&program("5", "0")).expect("ok");
+        assert_volumes(&translation, &[1000.0]);
+        for second in ["5", "7"] {
+            assert_eq!(
+                translate(&program("5", second)).err(),
+                Some(unsupported("extrude second direction beyond the first on its side")),
+                "{second}"
+            );
+        }
+
+        // A disc removed through all from 2 above the bottom of the box 5 high, on the side of the first: the
+        // disc of radius 2 leaves the box beneath it 2 high.
+        let from_two = "\"endBound\" : BoundingType.THROUGH_ALL, \"depth\" : 25 * mm, \"hasSecondDirection\" : true, \
+                        \"secondDirectionBound\" : SecondDirectionBoundingType.BLIND, \
+                        \"secondDirectionOppositeDirection\" : false, \"secondDirectionDepth\" : 2 * mm";
+        let translation = translate(&disc_removed(from_two)).expect("ok");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.err().map(|f| f.error)
+        );
+        assert_volumes(&translation, &[1000.0 - std::f64::consts::PI * 4.0 * 3.0]);
     }
 
     #[test]
