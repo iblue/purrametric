@@ -101,7 +101,7 @@ Die Teile der Library, deren Programm `shell(` ruft (445), nach dem ersten Grund
 | Vertex mit vier Faces, deren Offsets sich nicht in einem Punkt treffen | 5 | eingebettet, mit einer Edge mehr | | offen |
 | Messerkante, Offsets ohne Schnitt nahe der Edge (`EdgeLost`) | 9 | | | offen |
 
-Gemessen mit `library run --out` über die 445 Teile: 226 korrekt (vorher 198), keine Regression. Von den 97, an denen das Hollow-Feature scheiterte, sind 27 korrekt; 56 scheitern weiter am Offset (`SurfaceEnds` 33, `Collapses` 11, `VertexSplits` 7, `LoopsPass` 3, `EdgeLost` 2), eines am Boolean B − O (00474069), die übrigen an späteren Features (Unsupported 6, TranslationFailed 2) oder am Vergleich (Built 3).
+Gemessen mit `library run --out` über die 445 Teile, auf main mit diesem Branch: 237 korrekt (main 209), keine Regression. Von den 105, an denen das Hollow-Feature auf main scheitert, sind 28 korrekt; 66 scheitern weiter am Offset (`SurfaceEnds` 39, `VertexSplits` 11, `Collapses` 11, `LoopsPass` 3, `EdgeLost` 2), eines am Boolean B − O (00474069: der Boolean und das Mergen allein geben einen gültigen Körper, `LoopNotChained` meldet erst die volle Prüfung am Ende des Features), die übrigen an späteren Features oder am Vergleich (Built 3).
 
 ## Offene Punkte
 
@@ -130,5 +130,5 @@ Gemessen mit `library run --out` über die 445 Teile: 226 korrekt (vorher 198), 
 ## Verlauf
 
 - 22.11.: Ohne Feature 0 der 317 Teile korrekt. Erster Lauf mit Offset und Boolean: 124 korrekt. Mit `OFFSET_FACE`/`OFFSET_EDGE` im Translator: 157 korrekt; die übrigen scheitern am Offset (Tabelle der offenen Punkte) oder an anderen Gründen. Lauf über alle 10.000 Teile: 6400 korrekt (vorher 6242), 0 Regressionen. Auf dem Stand von main mit den Queries der echten Abhängigkeit (TDD) und dem Transform: 180 der 317 Teile korrekt; erste Gründe der übrigen: Hollow scheitert am Offset 72 (LoopsPass 16, SurfaceEnds 16, EdgeLost 12, VertexSplits 12, Collapses 9, Steps 7), andere Features 8, Unsupported 35 (z. B. skText 6), TranslationFailed 12, Built 6, Bug 1 (Boolean, Teil 00474069), Timeout 1 (Loft, Teil 00955558).
-- 22.11. (Branch des Regularisierens): Bilder, die übereinstimmen (Abstand 0), Wachstum vom eigenen Bild, die Suche weiterer Edges eines Vertex, Zerlegung an Shells und inneren Loops, Stufen: 226 der 445 Teile mit `shell(` korrekt (vorher 198).
+- 22.11. (Branch des Regularisierens): Bilder, die übereinstimmen (Abstand 0), Wachstum vom eigenen Bild, die Suche weiterer Edges eines Vertex, Zerlegung an Shells und inneren Loops, Stufen: 226 der 445 Teile mit `shell(` korrekt (vorher 198); auf dem neueren main 237 (main 209).
 - Zeit: Bei Lofts bestimmen die Fits der Offsets der NURBS-Flächen und der Boolean die Kosten (Teil 00495736: Plan 17 s, Boolean 17 s, Prüfung auf Durchdringung 0,2 s); Teil 00955558 läuft in die Zeitgrenze.
