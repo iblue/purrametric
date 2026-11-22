@@ -434,6 +434,32 @@ pub trait AnalysisWorld {
     /// queue.
     fn distance(&self, a: Element, b: Element) -> Distance;
 
+    /// Whether the elements `a` and `b` come within `tol` of each other: the search of [`AnalysisWorld::distance`],
+    /// ended at the first two points within `tol` or once no two points can come within it. Where it ends at its
+    /// target instead, the minimum it found decides.
+    ///
+    /// # Preconditions
+    /// As for [`AnalysisWorld::distance`]; `tol` is not negative.
+    ///
+    /// # Cost
+    /// At most that of [`AnalysisWorld::distance`]; elements that touch along a curve or an area, where the minimum
+    /// takes longest, end at the first pair of pieces whose points lie within `tol`.
+    fn come_within(&self, a: Element, b: Element, tol: f64) -> bool;
+
+    /// Whether the solids `a` and `b` touch: they share volume, or two of their faces come within the sum of their
+    /// tolerances ([`AnalysisWorld::come_within`], the tolerance of a face the largest of its edges, at least the
+    /// linear resolution), so that they meet in a face, an edge or a point. Where no faces come that close, one shares
+    /// volume with the other only if it lies in it: a point of a face of each is classified in the other.
+    ///
+    /// # Preconditions
+    /// Both are solids of this world with closed shells.
+    ///
+    /// # Cost
+    /// A box tree of the faces of `b`, a query per face of `a`, and [`AnalysisWorld::come_within`] for each pair of
+    /// faces whose boxes, grown by their tolerances, meet; for solids whose faces lie apart, a classification of a
+    /// point in each.
+    fn bodies_touch(&self, a: BodyId, b: BodyId) -> bool;
+
     /// The shape of `element`: the kind of its geometry and its measures (a plane with its normal out of the
     /// material, a cylinder with its radius and axis, a circle with its centre, a line with its direction, a vertex
     /// with its point), [`Shape::Free`] for a free form.
@@ -634,6 +660,14 @@ impl AnalysisWorld for World {
 
     fn distance(&self, a: Element, b: Element) -> Distance {
         distance::distance(self, a, b)
+    }
+
+    fn come_within(&self, a: Element, b: Element, tol: f64) -> bool {
+        distance::come_within(self, a, b, tol)
+    }
+
+    fn bodies_touch(&self, a: BodyId, b: BodyId) -> bool {
+        distance::bodies_touch(self, a, b)
     }
 
     fn shape(&self, element: Element) -> Shape {

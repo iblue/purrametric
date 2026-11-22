@@ -269,45 +269,17 @@ pub(crate) fn boolean(
             return Err(BooleanError::SheetOperands(if sheet(tool) { tool } else { target }));
         }
     }
-    let mut bodies = vec![target];
+    let batched = op != BoolOp::Intersect && !sheet(target) && !tools.iter().any(|&t| sheet(t));
+    let boxes: Vec<Box3> = if batched {
+        (0..tools.len())
+            .map(|i| faces_space_box(faces_of(i + 1)).expanded(BATCH_GAP))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut overlaps = vec![false; tools.len()];
     let mut edges = BTreeSet::new();
-    let batched = op != BoolOp::Intersect && !sheet(target) && !tools.iter().any(|&t| sheet(t));
-    let (batches, boxes) = if batched {
-        let boxes: Vec<Box3> = (0..tools.len())
-            .map(|i| faces_space_box(faces_of(i + 1)).expanded(BATCH_GAP))
-            .collect();
-        (batches(&boxes), boxes)
-    } else {
-        ((0..tools.len()).map(|i| i..i + 1).collect(), Vec::new())
-    };
-    let mut progress = Progress {
-        overlaps: &mut overlaps,
-        edges: &mut edges,
-        target,
-        set_aside: Vec::new(),
-        grown: 0,
-    };
-    for batch in batches {
-        let round = Round {
-            tools: &tools[batch.clone()],
-            boxes: boxes.get(batch.clone()).unwrap_or_default(),
-            at: Some(batch.start),
-        };
-        step(world, &mut bodies, &round, op, &mut progress)?;
-    }
-    // A body set aside is united again, like a tool, once the bodies have grown since it was set aside: by a tool
-    // that joined them or stayed beside them. Without that it would only touch them again.
-    while let Some(at) = progress.set_aside.iter().position(|&(_, since)| since < progress.grown) {
-        let (tool, _) = progress.set_aside.remove(at);
-        let round = Round {
-            tools: &[tool],
-            boxes: &[],
-            at: tools.iter().position(|&t| t == tool),
-        };
-        step(world, &mut bodies, &round, op, &mut progress)?;
-    }
-    bodies.extend(progress.set_aside.drain(..).map(|(body, _)| body));
+    let bodies = steps(world, target, tools, &boxes, op, &mut overlaps, &mut edges)?;
     let errors = world.check_topology(CheckScope::Operation);
     // A shell left open: the pieces on both sides of a cut were decided differently from what they share, a seam the
     // classification of the regions read the other way than its neighbours. The cuts did not decide the piece.
@@ -334,6 +306,76 @@ pub(crate) fn boolean(
         overlaps,
         edges,
     })
+}
+
+/// The steps of a boolean of `target` with `tools` ([`step`]): the tools in batches ([`batches`]) where `boxes` (one
+/// per tool, grown by [`BATCH_GAP`]) is given, one by one where it is empty; then the bodies a union set aside.
+/// Returns the bodies that remain; `overlaps` (one per tool) and `edges` collect what the steps report.
+///
+/// A body set aside is united again, like a tool, once the bodies have grown since it was set aside: by a tool that
+/// joined them or stayed beside them; without that it would only touch them again. The bodies still set aside after
+/// that only touch the bodies, but may share faces or volume with each other: they are united among themselves by the
+/// steps of a union of their own, and what it leaves joins the bodies. So a union leaves the same bodies whatever the
+/// order in which its tools touch the target.
+///
+/// # Errors
+/// Those of the steps.
+///
+/// # Cost
+/// The steps; for two or more bodies left set aside, the steps of a union of these.
+fn steps(
+    world: &mut World,
+    target: BodyId,
+    tools: &[BodyId],
+    boxes: &[Box3],
+    op: BoolOp,
+    overlaps: &mut [bool],
+    edges: &mut BTreeSet<EdgeId>,
+) -> Result<Vec<BodyId>, BooleanError> {
+    let batches: Vec<Range<usize>> = if boxes.is_empty() {
+        (0..tools.len()).map(|i| i..i + 1).collect()
+    } else {
+        batches(boxes)
+    };
+    let mut bodies = vec![target];
+    let mut progress = Progress {
+        overlaps,
+        edges,
+        target,
+        set_aside: Vec::new(),
+        grown: 0,
+    };
+    for batch in batches {
+        let round = Round {
+            tools: &tools[batch.clone()],
+            boxes: boxes.get(batch.clone()).unwrap_or_default(),
+            at: Some(batch.start),
+        };
+        step(world, &mut bodies, &round, op, &mut progress)?;
+    }
+    while let Some(at) = progress.set_aside.iter().position(|&(_, since)| since < progress.grown) {
+        let (tool, _) = progress.set_aside.remove(at);
+        let round = Round {
+            tools: &[tool],
+            boxes: &[],
+            at: tools.iter().position(|&t| t == tool),
+        };
+        step(world, &mut bodies, &round, op, &mut progress)?;
+    }
+    let aside: Vec<BodyId> = progress.set_aside.drain(..).map(|(body, _)| body).collect();
+    match aside.split_first() {
+        Some((&first, rest)) if !rest.is_empty() => {
+            let mut shared = vec![false; rest.len()];
+            bodies.extend(steps(world, first, rest, &[], op, &mut shared, progress.edges)?);
+            for (body, overlap) in rest.iter().zip(shared) {
+                if let Some(at) = tools.iter().position(|t| t == body) {
+                    progress.overlaps[at] |= overlap;
+                }
+            }
+        }
+        _ => bodies.extend(aside),
+    }
+    Ok(bodies)
 }
 
 /// The tools of one step of a boolean.

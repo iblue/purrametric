@@ -363,3 +363,81 @@ fn centres_measure_between_parallel_axes_or_between_points() {
     assert!((measured.centre_distance.expect("a centre each") - 5.0).abs() < 1e-12);
     assert_eq!(measured.angle, None);
 }
+
+#[test]
+fn elements_come_within_a_distance_where_their_minimum_does() {
+    // The special case against the general one: two parallel squares 1.5 apart, one shifted, and a square against a
+    // segment beside it, decided against distances below and above their minimum.
+    let mut world = World::new();
+    let low = square(&mut world, 0.0, 0.0, 0.0, 2.0, 1);
+    let high = square(&mut world, 1.0, 1.0, 1.5, 2.0, 3);
+    let beside = segment(&mut world, Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 2.0, 2.0));
+    for (a, b) in [
+        (Element::Face(low), Element::Face(high)),
+        (Element::Face(low), Element::Edge(beside)),
+    ] {
+        let minimum = world.distance(a, b).distance;
+        for tol in [0.5 * minimum, 0.99 * minimum, 1.01 * minimum, 2.0 * minimum] {
+            assert_eq!(world.come_within(a, b, tol), minimum <= tol, "{tol} against {minimum}");
+        }
+    }
+}
+
+#[test]
+fn faces_that_touch_along_a_line_come_within_any_distance_at_once() {
+    // Two squares meeting along x = 2 in the plane z = 0: their nearest points form a line, which the minimum
+    // searches longest; within a distance the first pair of points decides.
+    let mut world = World::new();
+    let a = square(&mut world, 0.0, 0.0, 0.0, 2.0, 1);
+    let b = square(&mut world, 2.0, 0.0, 0.0, 2.0, 3);
+    assert!(world.come_within(Element::Face(a), Element::Face(b), pm_numerics::LINEAR_RESOLUTION));
+}
+
+#[test]
+fn a_negative_distance_to_come_within_is_a_bug() {
+    let mut world = World::new();
+    let a = square(&mut world, 0.0, 0.0, 0.0, 2.0, 1);
+    let b = square(&mut world, 3.0, 0.0, 0.0, 2.0, 3);
+    let result = std::panic::catch_unwind(|| world.come_within(Element::Face(a), Element::Face(b), -1.0));
+    assert!(result.is_err());
+}
+
+#[test]
+fn solids_touch_where_they_share_a_face_an_edge_or_a_point_or_volume() {
+    use crate::tests::{solid_ball, solid_box};
+    let mut world = World::new();
+    let (cube, _) = solid_box(&mut world, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+    let face = solid_box(&mut world, Vec3::new(10.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 5.0)).0;
+    let edge = solid_box(&mut world, Vec3::new(10.0, 10.0, 0.0), Vec3::new(5.0, 5.0, 5.0)).0;
+    let corner = solid_box(&mut world, Vec3::new(10.0, 10.0, 10.0), Vec3::new(5.0, 5.0, 5.0)).0;
+    let overlapping = solid_box(&mut world, Vec3::new(8.0, 2.0, 2.0), Vec3::new(5.0, 5.0, 5.0)).0;
+    let inside = solid_box(&mut world, Vec3::new(2.0, 2.0, 2.0), Vec3::new(5.0, 5.0, 5.0)).0;
+    let apart = solid_box(&mut world, Vec3::new(10.5, 10.5, 0.0), Vec3::new(5.0, 5.0, 5.0)).0;
+    for (other, touches) in [
+        (face, true),
+        (edge, true),
+        (corner, true),
+        (overlapping, true),
+        (inside, true),
+        (apart, false),
+    ] {
+        assert_eq!(world.bodies_touch(cube, other), touches, "{other:?}");
+        assert_eq!(world.bodies_touch(other, cube), touches, "{other:?} the other way");
+    }
+    // Balls touching in a point, and apart by a millimetre.
+    let ball = solid_ball(&mut world, Vec3::new(30.0, 0.0, 0.0), 2.0);
+    let touching = solid_ball(&mut world, Vec3::new(34.0, 0.0, 0.0), 2.0);
+    let beyond = solid_ball(&mut world, Vec3::new(30.0, 5.0, 0.0), 2.0);
+    assert!(world.bodies_touch(ball, touching));
+    assert!(!world.bodies_touch(ball, beyond));
+}
+
+#[test]
+fn only_solids_touch_by_sharing_volume() {
+    let mut world = World::new();
+    let (cube, _) = crate::tests::solid_box(&mut world, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+    let sheet = square(&mut world, 0.0, 0.0, 20.0, 2.0, 1);
+    let sheet = world.face(sheet).body().id();
+    let result = std::panic::catch_unwind(|| world.bodies_touch(cube, sheet));
+    assert!(result.is_err());
+}

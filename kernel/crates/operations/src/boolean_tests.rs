@@ -522,6 +522,31 @@ fn a_union_of_two_cubes_touching_along_an_edge_gives_two_bodies_without_pairing_
 }
 
 #[test]
+fn tools_that_only_touch_the_target_are_united_with_each_other() {
+    // Both tools touch the cube along x = y = 10, the lower below z = 5, the upper above: both are set aside, and they
+    // share the face z = 5, so the union leaves the cube and one body of both tools.
+    let mut world = World::new();
+    let target = cube(&mut world);
+    let lower = block(&mut world, 2, Vec3::new(10.0, 10.0, 0.0), Vec3::new(20.0, 20.0, 5.0));
+    let upper = block(&mut world, 3, Vec3::new(10.0, 10.0, 5.0), Vec3::new(20.0, 20.0, 10.0));
+    let r = run(&mut world, target, &[lower, upper], BoolOp::Unite, &[1000.0, 1000.0]);
+    assert_eq!(r.bodies[0], target, "the cube keeps its body");
+    assert_eq!(r.overlaps, vec![false, false]);
+}
+
+#[test]
+fn a_union_leaves_the_same_bodies_whatever_the_order_of_its_tools() {
+    // The tools of the test above in the other order: the upper first. Both are set aside again, and the result is
+    // the same.
+    let mut world = World::new();
+    let target = cube(&mut world);
+    let lower = block(&mut world, 2, Vec3::new(10.0, 10.0, 0.0), Vec3::new(20.0, 20.0, 5.0));
+    let upper = block(&mut world, 3, Vec3::new(10.0, 10.0, 5.0), Vec3::new(20.0, 20.0, 10.0));
+    let r = run(&mut world, target, &[upper, lower], BoolOp::Unite, &[1000.0, 1000.0]);
+    assert_eq!(r.bodies[0], target, "the cube keeps its body");
+}
+
+#[test]
 fn cubes_touching_along_an_edge_that_hang_together_elsewhere_fail() {
     // The second tool removes only the lower half of the quarter at x ≤ 10, y ≥ 10: the cubes below z = 5 touch along
     // x = y = 10 and hang together through the slab above, a wall of no thickness along the line.

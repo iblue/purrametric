@@ -1842,7 +1842,7 @@ fn add_box(world: &mut World, shell: ShellId, min: Vec3, size: Vec3, cavity: boo
 }
 
 /// A solid box from `min` with the sides `size`.
-fn solid_box(world: &mut World, min: Vec3, size: Vec3) -> (BodyId, ShellId) {
+pub(crate) fn solid_box(world: &mut World, min: Vec3, size: Vec3) -> (BodyId, ShellId) {
     let body = world.add_body(BodyKind::Solid, name(6));
     let shell = world.add_shell(body);
     add_box(world, shell, min, size, false);
@@ -1915,7 +1915,7 @@ fn turned_solid_cylinder(world: &mut World, r: f64, h: f64, offset: f64) -> Body
 }
 
 /// A solid ball: one face on a whole sphere, without loops.
-fn solid_ball(world: &mut World, centre: Vec3, r: f64) -> BodyId {
+pub(crate) fn solid_ball(world: &mut World, centre: Vec3, r: f64) -> BodyId {
     let body = world.add_body(BodyKind::Solid, name(8));
     let shell = world.add_shell(body);
     let frame = Frame::new(centre, Vec3::new(0.3, -0.2, 1.0), Vec3::X).expect("not parallel");
