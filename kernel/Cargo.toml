@@ -56,6 +56,10 @@ opt-level = 3
 debug = "line-tables-only"
 incremental = false
 
+# The tests of the server run their own build under gdb, whose printers need the variables and types: full debug info.
+[profile.test.package.pm-server]
+debug = true
+
 # The native kernel under a debugger (`npm run dev:native -- --debug`): without optimization and with full debug info,
 # so that every variable is in memory when the debugger stops and every line is a step. Slower than dev; only for
 # stepping through the code.
