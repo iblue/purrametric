@@ -26,6 +26,7 @@ Der Bericht nennt pro Teil nur den ersten Grund. Hinter jedem Block können weit
 | TDD-Disambiguierung | 70 | Translator | offen |
 | zweite Richtung auf der Seite der ersten | 72 | Kernel: Extrude mit Start-Offset | Zweig Extrude |
 | Rest (Loft-Optionen, Chamfer, Ellipsenbogen ohne Geometrie …) | ~300 | verschieden | offen |
+| falsche Zahl von Bodies | 140 | Translator (Scope eines ADD), [library-bodies.md](library-bodies.md) | Zweig Bodies |
 
 Daneben die Fehlschläge unter den unterstützten Teilen (FeatureFailed 194, Built 136, TranslationFailed 59, ReferenceFailed 26, Bug 6, Invalid 2).
 

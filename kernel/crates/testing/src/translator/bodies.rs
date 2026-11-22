@@ -9,7 +9,8 @@ use std::cmp::Ordering;
 
 use pm_features::{
     AngularSpacing, AxisChoice, BooleanFeature, BooleanSpec, CircularDirection, DeleteBodyFeature, Feature,
-    MirrorFeature, PatternFeature, PatternLayout, PlaneChoice, Seed, ToolOperation,
+    FeatureError, FeatureFailure, MirrorFeature, ParameterError, PatternFeature, PatternLayout, PlaneChoice, Seed,
+    ToolOperation,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::compare_exact;
@@ -24,7 +25,8 @@ impl Builder<'_> {
     /// - `entities`: the bodies to mirror ([`Builder::body_references`]); `mirrorPlane`: a base plane, a planar face or
     ///   a construction plane ([`Builder::plane_object`]).
     /// - `operationType`: `NEW`, the default, every image a body of its own; `ADD`, `REMOVE` or `INTERSECT` the images
-    ///   as the tools of that operation on the bodies of the part, as for an extrude ([`Builder::operation_on_bodies`]).
+    ///   as the tools of that operation on the bodies of the part, as for an extrude ([`Builder::operation_on_bodies`]);
+    ///   `ADD` and `REMOVE` take the mirrored bodies as tools too ([`Builder::insert_copies`]).
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a parameter or a value the kernel does not have, e.g. the faces of
@@ -57,9 +59,9 @@ impl Builder<'_> {
             };
             Feature::Mirror(MirrorFeature::new(name.clone(), plane.clone(), seed, false))
         };
-        let operation = self.operation_on_bodies(kind, &mirror, &all_copies_apart)?;
-        let at = self.part.insert(mirror(operation));
-        Ok(self.part.regenerate(at))
+        let seeds: Vec<Name> = bodies.iter().map(|b| b.name().clone()).collect();
+        let operation = self.operation_on_bodies(kind, &mirror, &all_copies_apart, &seeds)?;
+        self.insert_copies(id, mirror(operation), &bodies)
     }
 
     /// The circular pattern `circularPattern` of the program as the kernel's circular pattern of bodies, as CADFS's
@@ -69,7 +71,8 @@ impl Builder<'_> {
     ///   circular edge or a face of revolution ([`Builder::axis_object`]), turned by `oppositeDirection`.
     /// - `instanceCount` instances, the seed among them; `angle` between neighbouring instances, or with `equalSpace`
     ///   the angle they are spread over ([`AngularSpacing`]). A negative angle turns the other way.
-    /// - `operationType` as for a mirror ([`Builder::mirror`]), with the copies of all instances as the tools.
+    /// - `operationType` as for a mirror ([`Builder::mirror`]), with the copies of all instances as the tools, and for
+    ///   `ADD` and `REMOVE` the patterned bodies too.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a parameter or a value the kernel does not have, e.g. the faces of
@@ -140,9 +143,57 @@ impl Builder<'_> {
                 false,
             ))
         };
-        let operation = self.operation_on_bodies(kind, &pattern, &all_copies_apart)?;
-        let at = self.part.insert(pattern(operation));
-        Ok(self.part.regenerate(at))
+        let seeds: Vec<Name> = bodies.iter().map(|b| b.name().clone()).collect();
+        let operation = self.operation_on_bodies(kind, &pattern, &all_copies_apart, &seeds)?;
+        self.insert_copies(id, pattern(operation), &bodies)
+    }
+
+    /// Inserts and regenerates `copies`, the mirror or pattern of the program `id` of the bodies `seeds`, as CADFS
+    /// builds it: its operation takes the seeds as tools together with their copies. An `Add` has
+    /// the seeds in its scope ([`Builder::operation_on_bodies`]). After a removal the seeds are subtracted from the
+    /// bodies of its scope and are gone, by a subtraction that does not keep its tools, a further feature of `id`;
+    /// where they share no volume with any of them, they are gone all the same, removed by a feature that deletes
+    /// them.
+    ///
+    /// # Cost
+    /// The regeneration of `copies`, after a removal that of one more feature.
+    fn insert_copies(&mut self, id: &str, copies: Feature, seeds: &[Reference]) -> Step {
+        let removed = match &copies {
+            Feature::Mirror(m) => removal_scope(m.seed()),
+            Feature::Pattern(p) => removal_scope(p.seed()),
+            _ => panic!("copies of bodies are a mirror or a pattern"),
+        };
+        let at = self.part.insert(copies);
+        if let Err(failure) = self.part.regenerate(at) {
+            return Ok(Err(failure));
+        }
+        let Some(targets) = removed else {
+            return Ok(Ok(()));
+        };
+        let name = self.part.new_feature_name(Token::Boolean);
+        self.further.entry(id.to_string()).or_default().push(name.clone());
+        let spec = BooleanSpec::Subtract {
+            targets,
+            tools: seeds.to_vec(),
+            keep_tools: false,
+        };
+        let at = self.part.insert(Feature::Boolean(BooleanFeature::new(name, spec)));
+        match self.part.regenerate(at) {
+            Err(FeatureFailure {
+                error: FeatureError::Parameter(ParameterError::NothingRemoved),
+                ..
+            }) => {
+                self.part.remove(at);
+                self.further.entry(id.to_string()).or_default().pop();
+                let name = self.part.new_feature_name(Token::DeleteBody);
+                self.further.entry(id.to_string()).or_default().push(name.clone());
+                let at = self
+                    .part
+                    .insert(Feature::DeleteBody(DeleteBodyFeature::new(name, seeds.to_vec())));
+                Ok(self.part.regenerate(at))
+            }
+            other => Ok(other),
+        }
     }
 
     /// The boolean `booleanBodies` of the program as the kernel's boolean feature, as CADFS's
@@ -289,6 +340,17 @@ pub(super) fn supported_keys(
             describe(value)
         ))),
         None => Ok(()),
+    }
+}
+
+/// The bodies a removal of the copies of `seed` acts on; empty for another seed or operation.
+fn removal_scope(seed: &Seed) -> Option<Vec<Reference>> {
+    match seed {
+        Seed::Bodies {
+            operation: ToolOperation::Remove(scope),
+            ..
+        } => Some(scope.clone()),
+        _ => None,
     }
 }
 
@@ -454,6 +516,83 @@ pub(super) mod tests {
         assert_volumes(&translation, &[2000.0]);
     }
 
+    /// The rectangle `E0`…`E3` of [`rectangle`] from x = `from` to x = `to` (y from 0 to 10) in the sketch `sketch` on
+    /// Top, extruded up by 5 as a new body by the extrude `extrude`; with the query of that body.
+    fn slab(sketch: &str, extrude_id: &str, from: f64, to: f64) -> (String, String) {
+        let statements = format!(
+            "{}\n{}",
+            rectangle("")
+                .replace("F0", sketch)
+                .replace("v(20, ", &format!("v({to:?}, "))
+                .replace("v(0, ", &format!("v({from:?}, ")),
+            extrude(
+                extrude_id,
+                &format!("qUnion([qSketchRegion(id + \"{sketch}\", false)])"),
+                5.0
+            )
+        );
+        let set: Vec<String> = ["E0", "E1", "E2", "E3"]
+            .iter()
+            .map(|e| format!("sQuery(id + \"{sketch}.wireOp\", EDGE, \"{e}\")"))
+            .collect();
+        let body = format!(
+            "makeQuery(id + \"{extrude_id}.opExtrude\", \"SWEPT_BODY\", BODY, {{\"disambiguationData\" : [OSD([{}])]}})",
+            set.join(", ")
+        );
+        (statements, body)
+    }
+
+    /// The mirror `F9` of the body `body` in Right (x = 0), adding its image.
+    fn mirror_adding(body: &str) -> String {
+        mirror_with("ADD", body)
+    }
+
+    /// The mirror `F9` of the body `body` in Right (x = 0) with the operation `operation`.
+    fn mirror_with(operation: &str, body: &str) -> String {
+        format!(
+            "mirror(context, id + \"F9\", {{\"operationType\" : NewBodyOperationType.{operation}, \"entities\" : \
+             qUnion([{body}]), \"mirrorPlane\" : qUnion([qCreatedBy(makeId(\"Right.planeOp\"), FACE)])}});"
+        )
+    }
+
+    #[test]
+    fn a_mirror_that_removes_subtracts_its_seeds_with_their_images_and_they_are_gone() {
+        // The slab A from x = −20 to 20 (2000) and the slab B from 15 to 25 (500), which reaches 5 into A; its image
+        // lies from −25 to −15. Both cut 5 · 10 · 5 = 250 out of A, and B is gone.
+        let (a, _) = slab("F0", "F1", -20.0, 20.0);
+        let (b, b_body) = slab("F2", "F3", 15.0, 25.0);
+        let translation = built(&format!("{a}\n{b}\n{}", mirror_with("REMOVE", &b_body)));
+        assert_volumes(&translation, &[1500.0]);
+        // B from 12 to 22 lies apart from A from −20 to 10: only its image from −22 to −12 cuts A, by 8 · 10 · 5 = 400,
+        // and B is gone all the same.
+        let (a, _) = slab("F0", "F1", -20.0, 10.0);
+        let (b, b_body) = slab("F2", "F3", 12.0, 22.0);
+        let translation = built(&format!("{a}\n{b}\n{}", mirror_with("REMOVE", &b_body)));
+        assert_volumes(&translation, &[1100.0]);
+    }
+
+    #[test]
+    fn a_mirror_that_adds_unites_its_seeds_as_tools_with_the_bodies_they_touch() {
+        // The slab A from x = −10 to 10 (volume 1000), beside it the slab B from 10 to 20 (500) as a body of its own.
+        // The image of B in Right lies from −20 to −10 and touches A: A, B and the image are one body.
+        let (a, _) = slab("F0", "F1", -10.0, 10.0);
+        let (b, b_body) = slab("F2", "F3", 10.0, 20.0);
+        let translation = built(&format!("{a}\n{b}\n{}", mirror_adding(&b_body)));
+        assert_volumes(&translation, &[2000.0]);
+    }
+
+    #[test]
+    fn a_body_a_seed_of_an_added_mirror_touches_joins_it_and_one_only_that_body_touches_stays() {
+        // The slab A from x = 0 to 20 (1000), its image in Right from −20 to 0; the slab O from 20 to 30 (500) touches
+        // only A, the slab P from 30 to 40 (500) only O. A is a tool of the union with its image, so O joins them; P
+        // touches no tool and stays a body of its own.
+        let (a, a_body) = slab("F0", "F1", 0.0, 20.0);
+        let (o, _) = slab("F2", "F3", 20.0, 30.0);
+        let (p, _) = slab("F4", "F5", 30.0, 40.0);
+        let translation = built(&format!("{a}\n{o}\n{p}\n{}", mirror_adding(&a_body)));
+        assert_volumes(&translation, &[500.0, 2500.0]);
+    }
+
     /// [`block`], a circle `E4` of radius 1 about its centre in a sketch `F2` on Top, and the pattern `F3` of the box
     /// about the axis of the circle with the parameters `numbers`.
     fn turned(numbers: &str) -> String {
@@ -535,16 +674,27 @@ pub(super) mod tests {
     #[test]
     fn a_pattern_adds_or_removes_its_copies_as_tools() {
         // The box and its copy turned by a quarter turn about its centre overlap in a square 10 × 10 × 5: added, one
-        // body of 1500; removed, the two ends of the box, 5 × 10 × 5 each.
+        // body of 1500. Removed, the box is a tool as its copy is, and no body is left to remove them from.
         let numbers = "\"angle\" : 90 * degree, \"instanceCount\" : 2";
         let add = built(&turned(&format!(
             "{numbers}, \"operationType\" : NewBodyOperationType.ADD"
         )));
         assert_volumes(&add, &[1500.0]);
-        let remove = built(&turned(&format!(
+        let remove = translate(&turned(&format!(
             "{numbers}, \"operationType\" : NewBodyOperationType.REMOVE"
-        )));
-        assert_volumes(&remove, &[250.0, 250.0]);
+        )))
+        .expect("translated");
+        assert!(
+            matches!(
+                remove.result,
+                Err(FeatureFailure {
+                    error: FeatureError::Parameter(ParameterError::EmptyScope),
+                    ..
+                })
+            ),
+            "{:?}",
+            remove.result.err().map(|f| f.error)
+        );
     }
 
     #[test]
