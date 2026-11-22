@@ -886,7 +886,7 @@ fn within_share(value: f64, expected: f64, tolerance: f64) -> bool {
 }
 
 /// Whether the point `p` lies within the share `tolerance` of the length `size` of `q`.
-fn within_reach(p: [f64; 3], q: [f64; 3], size: f64, tolerance: f64) -> bool {
+pub(crate) fn within_reach(p: [f64; 3], q: [f64; 3], size: f64, tolerance: f64) -> bool {
     compare_exact(
         Vec3::from(p).dist(Vec3::from(q)),
         tolerance * size,

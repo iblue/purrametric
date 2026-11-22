@@ -3634,6 +3634,7 @@ fn stump_on_a_patch_with_a_pole() -> BoundarySpec {
         ),
     ];
     BoundarySpec {
+        sheets: Vec::new(),
         vertices,
         edges,
         solids: vec![BoundarySolid { shells: vec![faces] }],
@@ -3658,7 +3659,7 @@ fn every_edge_of_a_stump_on_a_patch_with_a_pole_rounds_to_a_valid_body() {
     for edge in 0..spec.edges.len() {
         for r in [0.02, 0.05, 0.1] {
             let mut world = World::new();
-            let body = world.import_solids(&spec, named).expect("imports")[0];
+            let body = world.import_bodies(&spec, named).expect("imports")[0];
             let mut edges: Vec<EdgeId> = world.edges().iter().map(|(e, _)| e).collect();
             edges.sort();
             fillet(&mut world, body, &[(vec![edges[edge]], r)])

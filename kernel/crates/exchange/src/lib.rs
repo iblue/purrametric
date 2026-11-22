@@ -3,7 +3,7 @@
 //!
 //! Present are the reading of the solids of a STEP file ([`read_step`]): the exchange structure ([`Part21`]), its
 //! entities mapped onto the geometry of the kernel and a boundary description, built by
-//! `OperationsWorld::import_solids`; and the writing of solids of a world as a STEP file ([`write_step`]), exact where
+//! `OperationsWorld::import_bodies`; and the writing of solids of a world as a STEP file ([`write_step`]), exact where
 //! the file has a form for the geometry and fitted where it has none, which the reader takes back.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 

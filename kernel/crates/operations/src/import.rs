@@ -25,8 +25,8 @@ use pm_trace::{Module, Span, Trace};
 use crate::align::aligned;
 use crate::unnamed;
 
-/// Solids as a file describes them, before they exist in a world. Edges and vertices are shared by index, so that two
-/// faces that meet at an edge refer to the same one.
+/// Solids and sheets as a file describes them, before they exist in a world. Edges and vertices are shared by index,
+/// so that two faces that meet at an edge refer to the same one.
 ///
 /// Invariant: every index refers to an element of its list. Established by the reader.
 #[derive(Clone, Debug, Default)]
@@ -37,6 +37,8 @@ pub struct BoundarySpec {
     pub edges: Vec<BoundaryEdge>,
     /// The solids.
     pub solids: Vec<BoundarySolid>,
+    /// The sheets, each the faces of its one shell, open or closed, oriented as the file gives them.
+    pub sheets: Vec<Vec<BoundaryFace>>,
 }
 
 /// An edge as a file describes it: a curve, and the vertices at its ends in the direction of rising parameter.
@@ -80,11 +82,22 @@ impl BoundarySpec {
     ///     vertices: vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)],
     ///     edges: vec![BoundaryEdge { curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), start: 0, end: 1 }],
     ///     solids: Vec::new(),
+    ///     sheets: Vec::new(),
     /// };
     /// assert_eq!(spec.edge_range(0).expect("an edge with a length").0, (1.0, 3.0));
     /// ```
     pub fn edge_range(&self, i: usize) -> Result<((f64, f64), f64), ImportError> {
         edge_range(self, i)
+    }
+
+    /// The faces of the description in the order [`ImportCell::Face`] counts them: those of the solids, shell by
+    /// shell, then those of the sheets.
+    pub fn faces(&self) -> impl Iterator<Item = &BoundaryFace> {
+        self.solids
+            .iter()
+            .flat_map(|s| &s.shells)
+            .flatten()
+            .chain(self.sheets.iter().flatten())
     }
 }
 
@@ -114,9 +127,10 @@ pub struct BoundaryFace {
 /// What an object of the import arises from, for its name: the index in the description.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ImportCell {
-    /// The solid with this index in [`BoundarySpec::solids`].
+    /// The body with this index: the solids of [`BoundarySpec::solids`], then the sheets of [`BoundarySpec::sheets`].
     Body(usize),
-    /// The face with this index, counted over all solids and shells in their order.
+    /// The face with this index, counted over all solids and shells in their order, then the sheets
+    /// ([`BoundarySpec::faces`]).
     Face(usize),
     /// The edge with this index in [`BoundarySpec::edges`].
     Edge(usize),
@@ -205,8 +219,8 @@ impl EdgeGeometry {
     }
 }
 
-/// See [`crate::OperationsWorld::import_solids`].
-pub(crate) fn import_solids(
+/// See [`crate::OperationsWorld::import_bodies`].
+pub(crate) fn import_bodies(
     world: &mut World,
     spec: &BoundarySpec,
     mut name: impl FnMut(ImportCell) -> Option<Name>,
@@ -214,7 +228,7 @@ pub(crate) fn import_solids(
     Trace::span(Span::Import, Module::Operations, || {
         check_faces(spec)?;
         let bound = world.tolerance_bound();
-        let faces: Vec<&BoundaryFace> = spec.solids.iter().flat_map(|s| &s.shells).flatten().collect();
+        let faces: Vec<&BoundaryFace> = spec.faces().collect();
         let surfaces: Vec<Surface> = faces.iter().map(|face| surface_for_lanes(spec, face)).collect();
         let mut lanes: Vec<Vec<(usize, &Surface)>> = vec![Vec::new(); spec.edges.len()];
         for (f, face) in faces.iter().enumerate() {
@@ -251,13 +265,10 @@ pub(crate) fn import_solids(
                 )
             })
             .collect();
-        let mut bodies = Vec::with_capacity(spec.solids.len());
+        let mut bodies = Vec::with_capacity(spec.solids.len() + spec.sheets.len());
         let mut face_index = 0;
-        for (b, solid) in spec.solids.iter().enumerate() {
-            let body_name = name(ImportCell::Body(b)).unwrap_or_else(|| unnamed(ImportCell::Body(b)));
-            let body = world.add_body(BodyKind::Solid, body_name);
-            for (s, faces) in solid.shells.iter().enumerate() {
-                let shell = world.add_shell(body);
+        let mut add_faces =
+            |world: &mut World, shell, faces: &[BoundaryFace], name: &mut dyn FnMut(ImportCell) -> Option<Name>| {
                 for face in faces {
                     let loops = face
                         .loops
@@ -285,11 +296,26 @@ pub(crate) fn import_solids(
                     world.add_face(shell, surfaces[face_index].clone(), face.facing, face_name, None, loops);
                     face_index += 1;
                 }
+            };
+        for (b, solid) in spec.solids.iter().enumerate() {
+            let body_name = name(ImportCell::Body(b)).unwrap_or_else(|| unnamed(ImportCell::Body(b)));
+            let body = world.add_body(BodyKind::Solid, body_name);
+            for (s, faces) in solid.shells.iter().enumerate() {
+                let shell = world.add_shell(body);
+                add_faces(world, shell, faces, &mut name);
                 let outward = world.shell(shell).points_outward(None);
                 if outward != (s == 0) {
                     world.reverse_shell(shell);
                 }
             }
+            bodies.push(body);
+        }
+        // A sheet has no inside that tells its orientation: its faces face as the file gives them.
+        for (k, faces) in spec.sheets.iter().enumerate() {
+            let cell = ImportCell::Body(spec.solids.len() + k);
+            let body = world.add_body(BodyKind::Sheet, name(cell).unwrap_or_else(|| unnamed(cell)));
+            let shell = world.add_shell(body);
+            add_faces(world, shell, faces, &mut name);
             bodies.push(body);
         }
         for (i, &e) in edges.iter().enumerate() {
@@ -676,8 +702,7 @@ fn natural_range(curve: &Curve) -> Option<(f64, f64)> {
 /// an edge twice, for a face without loops on a surface that does not close by itself (see [`closes_by_itself`]) and
 /// for a point of a face off its surface.
 fn check_faces(spec: &BoundarySpec) -> Result<(), ImportError> {
-    let faces = spec.solids.iter().flat_map(|s| &s.shells).flatten();
-    for (i, face) in faces.enumerate() {
+    for (i, face) in spec.faces().enumerate() {
         if matches!(
             face.surface,
             Surface::Extrusion(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_)
@@ -808,6 +833,7 @@ mod tests {
             })
             .collect();
         BoundarySpec {
+            sheets: Vec::new(),
             vertices,
             edges,
             solids: vec![BoundarySolid { shells: vec![faces] }],
@@ -853,6 +879,7 @@ mod tests {
             },
         ];
         BoundarySpec {
+            sheets: Vec::new(),
             vertices,
             edges,
             solids: vec![BoundarySolid { shells: vec![faces] }],
@@ -867,7 +894,7 @@ mod tests {
     fn a_box_imports_as_a_valid_solid_with_its_volume() {
         let mut world = World::new();
         let bodies = world
-            .import_solids(&block(Vec3::new(2.0, 3.0, 4.0)), named)
+            .import_bodies(&block(Vec3::new(2.0, 3.0, 4.0)), named)
             .expect("imports");
         assert_eq!(bodies.len(), 1);
         assert_eq!(world.deep_check(None), vec![]);
@@ -877,7 +904,7 @@ mod tests {
     #[test]
     fn a_cylinder_with_closed_edges_imports_with_fitted_curves_on_the_mantle() {
         let mut world = World::new();
-        let bodies = world.import_solids(&cylinder(2.0, 3.0), named).expect("imports");
+        let bodies = world.import_bodies(&cylinder(2.0, 3.0), named).expect("imports");
         assert_eq!(world.deep_check(None), vec![]);
         let edge = world.body(bodies[0]).edges().next().expect("an edge");
         assert_eq!((edge.t0(), edge.t1() - edge.t0()), (0.0, TAU));
@@ -898,7 +925,7 @@ mod tests {
             }
         }
         let mut world = World::new();
-        let bodies = world.import_solids(&spec, named).expect("imports");
+        let bodies = world.import_bodies(&spec, named).expect("imports");
         assert_eq!(world.deep_check(None), vec![]);
         assert!((volume(&world, bodies[0]) - 1.0).abs() < 1e-9);
     }
@@ -937,7 +964,7 @@ mod tests {
         }
         spec.solids[0].shells.push(cavity);
         let mut world = World::new();
-        let bodies = world.import_solids(&spec, named).expect("imports");
+        let bodies = world.import_bodies(&spec, named).expect("imports");
         assert_eq!(world.deep_check(None), vec![]);
         assert!((volume(&world, bodies[0]) - 63.0).abs() < 1e-8);
     }
@@ -947,7 +974,7 @@ mod tests {
         let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
         spec.vertices[7] = spec.vertices[7] + Vec3::new(1e-4, 0.0, 0.0);
         let mut world = World::new();
-        let bodies = world.import_solids(&spec, named).expect("imports");
+        let bodies = world.import_bodies(&spec, named).expect("imports");
         assert_eq!(world.deep_check(None), vec![]);
         let tol = world
             .body(bodies[0])
@@ -962,7 +989,7 @@ mod tests {
     fn a_vertex_far_off_its_curve_fails() {
         let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
         spec.vertices[7] = spec.vertices[7] + Vec3::new(0.1, 0.0, 0.0);
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let error = World::new().import_bodies(&spec, named).expect_err("fails");
         assert!(matches!(error, ImportError::VertexOffCurve { .. }), "{error:?}");
     }
 
@@ -979,6 +1006,7 @@ mod tests {
             end: 1,
         };
         BoundarySpec {
+            sheets: Vec::new(),
             vertices: vec![Vec3::Z * r, -Vec3::Z * r],
             edges: vec![edge(-Vec3::X), edge(Vec3::Y)],
             solids: vec![BoundarySolid {
@@ -1031,7 +1059,7 @@ mod tests {
     fn a_seam_fails() {
         let mut spec = cylinder(1.0, 1.0);
         spec.solids[0].shells[0][1].loops[0].push((0, Direction::Along));
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let error = World::new().import_bodies(&spec, named).expect_err("fails");
         assert_eq!(error, ImportError::Seam(1));
     }
 
@@ -1039,7 +1067,7 @@ mod tests {
     fn an_edge_without_length_fails() {
         let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
         spec.vertices[1] = spec.vertices[0];
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let error = World::new().import_bodies(&spec, named).expect_err("fails");
         assert!(matches!(error, ImportError::EmptyEdge(_)), "{error:?}");
     }
 
@@ -1059,6 +1087,7 @@ mod tests {
         let curve = pm_geometry::NurbsCurve::new(std::sync::Arc::new(knots), points, Vec::new()).expect("regular");
         let curve = Curve::Nurbs(std::sync::Arc::new(curve));
         let mut spec = BoundarySpec {
+            sheets: Vec::new(),
             vertices: vec![Vec3::new(0.0, 0.0, 1e-7)],
             edges: vec![BoundaryEdge {
                 curve,
@@ -1086,13 +1115,13 @@ mod tests {
         // The end of an edge a hair beside its start: within the parameter resolution, no length.
         let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
         spec.vertices[1] = spec.vertices[0] + Vec3::new(1e-12, 0.0, 0.0);
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let error = World::new().import_bodies(&spec, named).expect_err("fails");
         assert!(matches!(error, ImportError::EmptyEdge(_)), "{error:?}");
         // On a circle two distinct vertices at the same place, the end a rounding error before the start.
         let mut spec = cylinder(1.0, 1.0);
         spec.vertices.push(spec.vertices[0] - Vec3::new(0.0, 1e-13, 0.0));
         spec.edges[0].end = 2;
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let error = World::new().import_bodies(&spec, named).expect_err("fails");
         assert_eq!(error, ImportError::EmptyEdge(0));
     }
 
@@ -1109,7 +1138,7 @@ mod tests {
             )),
         );
         spec.edges[1].curve = Curve::Surface(std::sync::Arc::new(on_plane));
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let error = World::new().import_bodies(&spec, named).expect_err("fails");
         assert_eq!(error, ImportError::UnsupportedCurve(1));
         let mut spec = block(Vec3::new(1.0, 1.0, 1.0));
         // A circle swept obliquely to its axis: a surface of extrusion.
@@ -1118,7 +1147,7 @@ mod tests {
         let swept = circle.extrude(Vec3::new(1.0, 0.0, 1.0), LINEAR_RESOLUTION).surface;
         assert!(matches!(swept, Surface::Extrusion(_)));
         spec.solids[0].shells[0][2].surface = swept;
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let error = World::new().import_bodies(&spec, named).expect_err("fails");
         assert_eq!(error, ImportError::UnsupportedSurface(2));
     }
 
@@ -1129,7 +1158,7 @@ mod tests {
         let mut spec = block(Vec3::new(2.0, 1.0, 1.0));
         let frame = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
         spec.solids[0].shells[0][1].surface = Surface::Sphere(pm_geometry::Sphere::new(frame, 1.0));
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let error = World::new().import_bodies(&spec, named).expect_err("fails");
         assert!(matches!(error, ImportError::Fit { face: 1, .. }), "{error:?}");
     }
 
@@ -1206,7 +1235,7 @@ mod tests {
         // Twice the largest tolerance out of both faces: the curve stands for the line where the faces meet.
         let (spec, e) = bent(2.0 * MAX_LOCAL_TOL);
         let mut world = World::new();
-        let bodies = world.import_solids(&spec, named).expect("imports");
+        let bodies = world.import_bodies(&spec, named).expect("imports");
         assert_eq!(world.deep_check(None), vec![]);
         assert!((volume(&world, bodies[0]) - 1.0).abs() < 1e-9);
         let edge = world
@@ -1226,7 +1255,7 @@ mod tests {
         let shifted = Line::new(Vec3::new(0.0, -2e-3, 1.0 + 2e-3), Vec3::X);
         spec.edges[e].curve = Curve::Line(shifted);
         let mut world = World::new();
-        let bodies = world.import_solids(&spec, named).expect("imports");
+        let bodies = world.import_bodies(&spec, named).expect("imports");
         assert_eq!(world.deep_check(None), vec![]);
         assert!((volume(&world, bodies[0]) - 1.0).abs() < 1e-9);
     }
@@ -1345,6 +1374,7 @@ mod tests {
             ),
         ];
         let spec = BoundarySpec {
+            sheets: Vec::new(),
             vertices,
             edges,
             solids: vec![BoundarySolid { shells: vec![faces] }],
@@ -1359,7 +1389,7 @@ mod tests {
         // the file is measured against the branch between the vertices.
         let (spec, e) = rounded(2.0 * MAX_LOCAL_TOL);
         let mut world = World::new();
-        let bodies = world.import_solids(&spec, named).expect("imports");
+        let bodies = world.import_bodies(&spec, named).expect("imports");
         assert_eq!(world.deep_check(None), vec![]);
         // The round takes R² / 6 off the profile, R the width of the round there: the corner between the tangents of
         // a parabola and the parabola. Over the edge, the integral of (0.5 + 0.4 u (1 − u))² is 0.322.
@@ -1377,7 +1407,7 @@ mod tests {
         // The same solid with the edge as the file should give it: the general case of the rebuilt one.
         let (spec, _) = rounded(0.0);
         let mut exact = World::new();
-        let bodies = exact.import_solids(&spec, named).expect("imports");
+        let bodies = exact.import_bodies(&spec, named).expect("imports");
         assert_eq!(exact.deep_check(None), vec![]);
         assert!((volume(&exact, bodies[0]) - expected).abs() < 1e-8);
     }
@@ -1438,6 +1468,7 @@ mod tests {
         ];
         let solids = vec![BoundarySolid { shells: vec![faces] }];
         BoundarySpec {
+            sheets: Vec::new(),
             vertices,
             edges,
             solids,
@@ -1450,7 +1481,7 @@ mod tests {
         // pole determines: the curve in the parameter plane takes its limit along the edge. A tetrahedron of base 1 and
         // height 1.
         let mut world = World::new();
-        let ids = world.import_solids(&wedge(), named).expect("imported");
+        let ids = world.import_bodies(&wedge(), named).expect("imported");
         assert_eq!(ids.len(), 1);
         assert!(world.deep_check(Some(ids[0])).is_empty());
         let body = world.body(ids[0]);
@@ -1475,7 +1506,7 @@ mod tests {
         // Its inverse leaves the pole beside the patch, with no limit a fit can follow; the intersection of its two
         // faces runs from the pole, and the edge within the approximation of a file takes that curve.
         let mut world = World::new();
-        let ids = world.import_solids(&spec, named).expect("imported");
+        let ids = world.import_bodies(&spec, named).expect("imported");
         assert!(world.deep_check(Some(ids[0])).is_empty());
     }
 
@@ -1499,7 +1530,7 @@ mod tests {
         let bent = Curve::Nurbs(Arc::new(bent));
         spec.edges[0].curve = bent.clone();
         let mut world = World::new();
-        let ids = world.import_solids(&spec, named).expect("imported");
+        let ids = world.import_bodies(&spec, named).expect("imported");
         assert!(world.deep_check(Some(ids[0])).is_empty());
         let edge = world
             .body(ids[0])
@@ -1524,7 +1555,7 @@ mod tests {
     #[test]
     fn a_curve_farther_from_the_meeting_of_its_faces_than_an_approximation_stays_out_of_tolerance() {
         let (spec, e) = bent(2.0 * MAX_CURVE_APPROXIMATION);
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let error = World::new().import_bodies(&spec, named).expect_err("fails");
         let ImportError::OutOfTolerance { cell, deviation } = error else {
             panic!("out of tolerance, got {error:?}");
         };
@@ -1542,7 +1573,7 @@ mod tests {
         let f = top.frame();
         let lifted = Frame::new(f.origin() + Vec3::new(0.0, 0.0, 10.0 * MAX_LOCAL_TOL), f.z(), f.x());
         spec.solids[0].shells[0][1].surface = Surface::Plane(Plane::new(lifted.expect("not parallel")));
-        let error = World::new().import_solids(&spec, named).expect_err("fails");
+        let error = World::new().import_bodies(&spec, named).expect_err("fails");
         let ImportError::OutOfTolerance { cell, deviation } = error else {
             panic!("out of tolerance, got {error:?}");
         };
@@ -1565,12 +1596,12 @@ mod tests {
         let bound = 10.0 * MAX_LOCAL_TOL;
         let mut world = World::with_tolerance_bound(bound);
         let bodies = world
-            .import_solids(&lifted_by(5.0 * MAX_LOCAL_TOL), named)
+            .import_bodies(&lifted_by(5.0 * MAX_LOCAL_TOL), named)
             .expect("imports");
         assert_eq!(world.deep_check(None), vec![]);
         let largest = world.body(bodies[0]).edges().map(|e| e.tolerance()).fold(0.0, f64::max);
         assert!((largest - 5.0 * MAX_LOCAL_TOL).abs() < 1e-9, "{largest}");
-        let beyond = World::with_tolerance_bound(bound).import_solids(&lifted_by(2.0 * bound), named);
+        let beyond = World::with_tolerance_bound(bound).import_bodies(&lifted_by(2.0 * bound), named);
         assert!(matches!(beyond, Err(ImportError::OutOfTolerance { .. })), "{beyond:?}");
     }
 
@@ -1578,6 +1609,7 @@ mod tests {
     fn a_whole_sphere_has_no_loops_and_its_points_lie_on_it() {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let spec = |surface: Surface, points: Vec<Vec3>| BoundarySpec {
+            sheets: Vec::new(),
             vertices: Vec::new(),
             edges: Vec::new(),
             solids: vec![BoundarySolid {
@@ -1592,11 +1624,11 @@ mod tests {
         let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
         let mut world = World::new();
         let bodies = world
-            .import_solids(&spec(sphere.clone(), vec![Vec3::Z * 2.0]), named)
+            .import_bodies(&spec(sphere.clone(), vec![Vec3::Z * 2.0]), named)
             .expect("a whole sphere with a point on it imports");
         assert_eq!(world.body(bodies[0]).faces().count(), 1);
         assert_eq!(world.body(bodies[0]).vertices().count(), 0);
-        let off = world.import_solids(&spec(sphere, vec![Vec3::Z * 3.0]), named);
+        let off = world.import_bodies(&spec(sphere, vec![Vec3::Z * 3.0]), named);
         assert!(
             matches!(
                 off,
@@ -1607,7 +1639,7 @@ mod tests {
             ),
             "{off:?}"
         );
-        let plane = world.import_solids(&spec(Surface::Plane(Plane::new(frame)), Vec::new()), named);
+        let plane = world.import_bodies(&spec(Surface::Plane(Plane::new(frame)), Vec::new()), named);
         assert_eq!(plane, Err(ImportError::Unbounded(0)));
     }
 
@@ -1615,7 +1647,7 @@ mod tests {
     fn a_body_or_a_face_the_callback_leaves_unnamed_is_a_bug() {
         for left in [ImportCell::Body(0), ImportCell::Face(3)] {
             let payload = pm_errors::Bug::guard(|| {
-                let _ = World::new().import_solids(&block(Vec3::new(1.0, 1.0, 1.0)), |cell| {
+                let _ = World::new().import_bodies(&block(Vec3::new(1.0, 1.0, 1.0)), |cell| {
                     if cell == left { None } else { named(cell) }
                 });
             })

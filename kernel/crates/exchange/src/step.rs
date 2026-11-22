@@ -5,6 +5,8 @@
 //!
 //! - **Solids:** every `MANIFOLD_SOLID_BREP` (one closed shell) and `BREP_WITH_VOIDS` (an outer shell and oriented
 //!   cavities), in the order of their instance numbers, in the coordinates of the part.
+//! - **Sheets:** every shell of a `SHELL_BASED_SURFACE_MODEL`, an `OPEN_SHELL` or a `CLOSED_SHELL` (also oriented), a
+//!   sheet of its own, after the solids.
 //! - **Placements:** a file that places a representation in another one by a transformation other than the
 //!   identity (an assembly: `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`, `MAPPED_ITEM`) is refused
 //!   ([`StepError::Unsupported`]); placements that move nothing, as exporters of single parts write them, are
@@ -42,7 +44,7 @@ use pm_operations::prelude::*;
 use pm_operations::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 use pm_topology::{BodyId, Direction, Facing, World};
 
-use crate::kinks::{KinkedFace, KinkedSurface, SplineNet, allowed_multiplicity, split_faces};
+use crate::kinks::{KinkedFace, KinkedSurface, ShellPlace, SplineNet, allowed_multiplicity, split_faces};
 use crate::part21::{Instance, Parameter, Part21, SyntaxError};
 
 /// Millimetres per metre: the factor of an SI length without prefix.
@@ -57,11 +59,13 @@ mod position {
     pub(super) const OUTER_SHELL: usize = 1;
     /// The cavities of a `BREP_WITH_VOIDS`.
     pub(super) const VOIDS: usize = 2;
-    /// The faces of a `CLOSED_SHELL`.
+    /// The faces of a `CLOSED_SHELL` or an `OPEN_SHELL`.
     pub(super) const SHELL_FACES: usize = 1;
-    /// The shell an `ORIENTED_CLOSED_SHELL` turns.
+    /// The shells of a `SHELL_BASED_SURFACE_MODEL`.
+    pub(super) const MODEL_SHELLS: usize = 1;
+    /// The shell an `ORIENTED_CLOSED_SHELL` or an `ORIENTED_OPEN_SHELL` turns.
     pub(super) const ORIENTED_SHELL: usize = 2;
-    /// The orientation of an `ORIENTED_CLOSED_SHELL`.
+    /// The orientation of an `ORIENTED_CLOSED_SHELL` or an `ORIENTED_OPEN_SHELL`.
     pub(super) const SHELL_ORIENTATION: usize = 3;
     /// The bounds of an `ADVANCED_FACE`.
     pub(super) const FACE_BOUNDS: usize = 1;
@@ -194,8 +198,8 @@ pub enum StepError {
     Unsupported(u64, String),
     /// The units of the file are not a length and an angle the reader knows.
     Units(&'static str),
-    /// The file has no solid.
-    NoSolid,
+    /// The file has neither a solid nor a sheet.
+    NoBody,
     /// A B-spline curve breaks the rules of the kernel for knots and weights.
     Nurbs(u64, NurbsError),
     /// The import of the solids failed.
@@ -203,11 +207,11 @@ pub enum StepError {
 }
 
 /// Reads the solids of a STEP file into `world`; returns their IDs in the order of the file. `name` names the
-/// objects by their index in the boundary description, as for `OperationsWorld::import_solids`: every body and
+/// objects by their index in the boundary description, as for `OperationsWorld::import_bodies`: every body and
 /// every face, edges and vertices optionally.
 ///
 /// # Preconditions
-/// As for `OperationsWorld::import_solids`: `name` names every body and every face.
+/// As for `OperationsWorld::import_bodies`: `name` names every body and every face.
 ///
 /// # Errors
 /// See [`StepError`]. The world may hold objects created before an import failed.
@@ -229,14 +233,17 @@ pub fn read_step(
         vertices: BTreeMap::new(),
         edges: BTreeMap::new(),
         kinked: Vec::new(),
-        shell_at: (0, 0),
+        shell_at: ShellPlace::Solid { solid: 0, shell: 0 },
     };
     reader.refuse_placements()?;
     for (number, instance) in file.instances() {
         match instance.simple_name() {
             Some("MANIFOLD_SOLID_BREP") => {
                 let outer = Attributes::of(&file, number, "MANIFOLD_SOLID_BREP")?.reference(position::OUTER_SHELL)?;
-                reader.shell_at = (reader.spec.solids.len(), 0);
+                reader.shell_at = ShellPlace::Solid {
+                    solid: reader.spec.solids.len(),
+                    shell: 0,
+                };
                 let solid = BoundarySolid {
                     shells: vec![reader.shell(outer, true)?],
                 };
@@ -244,23 +251,35 @@ pub fn read_step(
             }
             Some("BREP_WITH_VOIDS") => {
                 let brep = Attributes::of(&file, number, "BREP_WITH_VOIDS")?;
-                reader.shell_at = (reader.spec.solids.len(), 0);
+                let solid = reader.spec.solids.len();
+                reader.shell_at = ShellPlace::Solid { solid, shell: 0 };
                 let mut shells = vec![reader.shell(brep.reference(position::OUTER_SHELL)?, true)?];
                 for void in brep.references(position::VOIDS)? {
-                    reader.shell_at.1 = shells.len();
+                    reader.shell_at = ShellPlace::Solid {
+                        solid,
+                        shell: shells.len(),
+                    };
                     shells.push(reader.shell(void, true)?);
                 }
                 reader.spec.solids.push(BoundarySolid { shells });
             }
+            Some("SHELL_BASED_SURFACE_MODEL") => {
+                let model = Attributes::of(&file, number, "SHELL_BASED_SURFACE_MODEL")?;
+                for shell in model.references(position::MODEL_SHELLS)? {
+                    reader.shell_at = ShellPlace::Sheet(reader.spec.sheets.len());
+                    let faces = reader.shell(shell, true)?;
+                    reader.spec.sheets.push(faces);
+                }
+            }
             _ => {}
         }
     }
-    if reader.spec.solids.is_empty() {
-        return Err(StepError::NoSolid);
+    if reader.spec.solids.is_empty() && reader.spec.sheets.is_empty() {
+        return Err(StepError::NoBody);
     }
     let kinked = std::mem::take(&mut reader.kinked);
     split_faces(&mut reader.spec, kinked)?;
-    world.import_solids(&reader.spec, name).map_err(StepError::Import)
+    world.import_bodies(&reader.spec, name).map_err(StepError::Import)
 }
 
 /// The net of a B-spline surface as [`Reader::spline_net`] reads it.
@@ -482,8 +501,8 @@ struct Reader<'f> {
     edges: BTreeMap<u64, (usize, bool)>,
     /// The faces on surfaces with kinks, kept apart until all edges are known.
     kinked: Vec<KinkedFace>,
-    /// The solid and the shell being read, as indices in the description.
-    shell_at: (usize, usize),
+    /// The shell being read.
+    shell_at: ShellPlace,
 }
 
 impl Reader<'_> {
@@ -550,16 +569,23 @@ impl Reader<'_> {
         self.frame(number)
     }
 
-    /// The faces of a `CLOSED_SHELL` or an `ORIENTED_CLOSED_SHELL`, turned if `along` is false or the oriented shell
-    /// runs against its shell.
+    /// The faces of a `CLOSED_SHELL`, an `OPEN_SHELL` (of a surface model), or an `ORIENTED_CLOSED_SHELL` or
+    /// `ORIENTED_OPEN_SHELL`, turned if `along` is false or the oriented shell runs against its shell.
     fn shell(&mut self, number: u64, along: bool) -> Result<Vec<BoundaryFace>, StepError> {
         let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
-        if let Some(oriented) = instance.part("ORIENTED_CLOSED_SHELL") {
-            let oriented = Attributes::new(oriented, number, "ORIENTED_CLOSED_SHELL");
-            let inner = oriented.reference(position::ORIENTED_SHELL)?;
-            return self.shell(inner, along == oriented.flag(position::SHELL_ORIENTATION)?);
+        for kind in ["ORIENTED_CLOSED_SHELL", "ORIENTED_OPEN_SHELL"] {
+            if let Some(oriented) = instance.part(kind) {
+                let oriented = Attributes::new(oriented, number, kind);
+                let inner = oriented.reference(position::ORIENTED_SHELL)?;
+                return self.shell(inner, along == oriented.flag(position::SHELL_ORIENTATION)?);
+            }
         }
-        let faces = Attributes::of(self.file, number, "CLOSED_SHELL")?.references(position::SHELL_FACES)?;
+        let kind = if instance.part("OPEN_SHELL").is_some() {
+            "OPEN_SHELL"
+        } else {
+            "CLOSED_SHELL"
+        };
+        let faces = Attributes::of(self.file, number, kind)?.references(position::SHELL_FACES)?;
         let mut read = Vec::with_capacity(faces.len());
         for f in faces {
             read.extend(self.face(f, along)?);
@@ -1920,10 +1946,65 @@ mod tests {
     }
 
     #[test]
+    fn the_shells_of_a_surface_model_are_sheets_closed_or_open() {
+        // The faces of the box as a closed shell of a surface model: a closed sheet of six faces; without its last face
+        // an open sheet of five, whose edges around the gap have one lane.
+        let solid = box_instances(Vec3::new(2.0, 3.0, 4.0), false);
+        let closed = solid
+            .replace("CLOSED_SHELL", "OPEN_SHELL")
+            .replace("MANIFOLD_SOLID_BREP('',#", "SHELL_BASED_SURFACE_MODEL('',(#");
+        let closed = close_model_lists(&closed);
+        let (world, bodies) = read(&file(&closed)).expect("a surface model reads");
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(world.body(bodies[0]).kind(), pm_topology::BodyKind::Sheet);
+        assert_eq!(world.body(bodies[0]).faces().count(), 6);
+        let open = drop_last_shell_face(&closed);
+        let (world, bodies) = read(&file(&open)).expect("an open surface model reads");
+        let sheet = world.body(bodies[0]);
+        assert_eq!((sheet.kind(), sheet.faces().count()), (pm_topology::BodyKind::Sheet, 5));
+        let boundary = sheet.edges().filter(|e| e.lanes().count() == 1).count();
+        assert_eq!(boundary, 4, "the rim of the missing face");
+    }
+
+    /// The text with every `SHELL_BASED_SURFACE_MODEL('',(#n)` closed to a list, `(#n))`.
+    fn close_model_lists(text: &str) -> String {
+        text.lines()
+            .map(|line| match line.find("SHELL_BASED_SURFACE_MODEL('',(#") {
+                Some(_) => line.replacen(");", "));", 1),
+                None => line.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    }
+
+    /// The text with the last face taken out of the list of its `OPEN_SHELL`.
+    fn drop_last_shell_face(text: &str) -> String {
+        text.lines()
+            .map(|line| match line.find("OPEN_SHELL('',(") {
+                Some(at) => {
+                    let start = at + "OPEN_SHELL('',(".len();
+                    let end = line.rfind("))").expect("a list of faces");
+                    let faces: Vec<&str> = line[start..end].split(',').collect();
+                    format!(
+                        "{}{}{}",
+                        &line[..start],
+                        faces[..faces.len() - 1].join(","),
+                        &line[end..]
+                    )
+                }
+                None => line.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    }
+
+    #[test]
     fn a_file_without_solids_and_a_broken_file_fail() {
         assert_eq!(
             read(&file("#1=CARTESIAN_POINT('',(0.,0.,0.));\n")).err(),
-            Some(StepError::NoSolid)
+            Some(StepError::NoBody)
         );
         assert!(matches!(
             read("DATA;\n#1=LINE(;\nENDSEC;").err(),
@@ -2084,7 +2165,7 @@ mod tests {
             vertices: BTreeMap::new(),
             edges: BTreeMap::new(),
             kinked: Vec::new(),
-            shell_at: (0, 0),
+            shell_at: ShellPlace::Solid { solid: 0, shell: 0 },
         }
     }
 

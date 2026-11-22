@@ -617,6 +617,7 @@ fn freeform_block() -> (World, [EdgeId; 4], [EdgeId; 4]) {
         ),
     ];
     let spec = BoundarySpec {
+        sheets: Vec::new(),
         vertices,
         edges,
         solids: vec![BoundarySolid { shells: vec![faces] }],
@@ -624,7 +625,7 @@ fn freeform_block() -> (World, [EdgeId; 4], [EdgeId; 4]) {
     let mut world = World::new();
     let mut n = 0;
     world
-        .import_solids(&spec, |_| {
+        .import_bodies(&spec, |_| {
             n += 1;
             Some(Name::numbered(None, Token::Body, n))
         })
@@ -741,6 +742,7 @@ fn slit_block() -> Option<(World, EdgeId)> {
         ),
     ];
     let spec = BoundarySpec {
+        sheets: Vec::new(),
         vertices,
         edges,
         solids: vec![BoundarySolid { shells: vec![faces] }],
@@ -748,7 +750,7 @@ fn slit_block() -> Option<(World, EdgeId)> {
     let mut world = World::new();
     let mut n = 0;
     let done = catch_unwind(AssertUnwindSafe(|| {
-        world.import_solids(&spec, |_| {
+        world.import_bodies(&spec, |_| {
             n += 1;
             Some(Name::numbered(None, Token::Body, n))
         })

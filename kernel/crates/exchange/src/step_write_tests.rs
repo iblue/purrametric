@@ -811,6 +811,7 @@ fn cube_with_a_nurbs_top() -> BoundarySpec {
         face(plane(Vec3::X, Vec3::X, Vec3::Y), [1, 3, 7, 5]),
     ];
     BoundarySpec {
+        sheets: Vec::new(),
         vertices,
         edges,
         solids: vec![BoundarySolid { shells: vec![faces] }],
@@ -821,7 +822,7 @@ fn cube_with_a_nurbs_top() -> BoundarySpec {
 fn a_nurbs_surface_within_its_knots_is_written_as_it_is() {
     let mut world = World::new();
     let solid = world
-        .import_solids(&cube_with_a_nurbs_top(), import_name)
+        .import_bodies(&cube_with_a_nurbs_top(), import_name)
         .expect("a cube")[0];
     let (written, read, back) = round_trip(&world, &[solid]);
     assert_eq!((written.exact_faces, written.fitted_faces), (6, 0));

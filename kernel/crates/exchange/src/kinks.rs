@@ -61,13 +61,41 @@ struct Strip {
     range: Box2,
 }
 
+/// A shell of a boundary description, where the faces read from it go: the shell `shell` of the solid `solid`, or the
+/// one shell of the sheet `sheet` (indices in [`BoundarySpec::solids`] and [`BoundarySpec::sheets`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShellPlace {
+    /// A shell of a solid.
+    Solid {
+        /// The index of the solid.
+        solid: usize,
+        /// The index of the shell in the solid, 0 for the outer one.
+        shell: usize,
+    },
+    /// The shell of a sheet.
+    Sheet(usize),
+}
+
+impl ShellPlace {
+    /// The faces of this shell in `spec`.
+    ///
+    /// # Preconditions
+    /// The indices refer to a solid and its shell, or a sheet, of `spec`.
+    pub(crate) fn faces(self, spec: &mut BoundarySpec) -> &mut Vec<BoundaryFace> {
+        match self {
+            ShellPlace::Solid { solid, shell } => &mut spec.solids[solid].shells[shell],
+            ShellPlace::Sheet(sheet) => &mut spec.sheets[sheet],
+        }
+    }
+}
+
 /// A face on a surface with kinks, kept apart until the edges of the description are complete.
 #[derive(Clone, Debug)]
 pub(crate) struct KinkedFace {
     /// The instance of the face in the file, for the errors.
     pub number: u64,
-    /// The solid and the shell the face belongs to, as indices in the description.
-    pub shell: (usize, usize),
+    /// The shell the face belongs to.
+    pub shell: ShellPlace,
     /// The surface.
     pub surface: KinkedSurface,
     /// Whether the normal of the surface points out of the material.
@@ -597,8 +625,7 @@ pub(crate) fn split_faces(spec: &mut BoundarySpec, mut pending: Vec<KinkedFace>)
             }
         }
         let faces = strip_faces(spec, &pending[i], &on_kink)?;
-        let (solid, shell) = pending[i].shell;
-        spec.solids[solid].shells[shell].extend(faces);
+        pending[i].shell.faces(spec).extend(faces);
     }
     Ok(())
 }

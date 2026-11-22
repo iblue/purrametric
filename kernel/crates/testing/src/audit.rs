@@ -616,11 +616,12 @@ mod tests {
         let top = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, SIDE))));
         faces.push(face(top, (0..n).map(|i| (n + i, along)).collect()));
         let spec = BoundarySpec {
+            sheets: Vec::new(),
             vertices,
             edges,
             solids: vec![BoundarySolid { shells: vec![faces] }],
         };
-        let bodies = world.import_solids(&spec, reference_name).expect("the prism imports");
+        let bodies = world.import_bodies(&spec, reference_name).expect("the prism imports");
         assert_eq!(world.deep_check(Some(bodies[0])), vec![]);
         bodies[0]
     }

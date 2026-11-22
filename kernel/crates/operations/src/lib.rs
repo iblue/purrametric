@@ -1715,8 +1715,8 @@ pub trait OperationsWorld {
     /// A closed form for the surfaces, and one of curve × surface per lane of the face with the larger ID.
     fn merges_faces(&self, a: FaceId, b: FaceId) -> bool;
 
-    /// New solids in this world from a boundary description, e.g. read from a file, one per solid of `spec`; returns
-    /// their IDs in the order of `spec`. `name` gives the names from the index of the object in `spec` (see
+    /// New solids and sheets in this world from a boundary description, e.g. read from a file, one per solid and per
+    /// sheet of `spec`; returns their IDs in the order of `spec`, the solids first. `name` gives the names from the index of the object in `spec` (see
     /// [`ImportCell`]): every body and every face; for edges and vertices an empty name leaves them unnamed.
     ///
     /// 1. **Ranges.** Every vertex at an edge is projected onto its curve; its parameter bounds the edge. On a
@@ -1727,8 +1727,9 @@ pub trait OperationsWorld {
     ///    parameter plane. An edge between two faces whose curve lies beside them by more than the largest local
     ///    tolerance (or misses its vertices, or cannot be fitted) gets the intersection of their surfaces between its
     ///    vertices instead, with its curves on both, where that lies near the curve: an exporter's approximation of it.
-    /// 3. **Orientation.** The facing and the loops are taken as given; a shell whose faces then point the wrong way
-    ///    (the outer shell inward, a cavity outward) is reversed as a whole, as the file can only be wrong as a whole.
+    /// 3. **Orientation.** The facing and the loops are taken as given; a shell of a solid whose faces then point the
+    ///    wrong way (the outer shell inward, a cavity outward) is reversed as a whole, as the file can only be wrong as
+    ///    a whole. A sheet has no inside to tell its orientation: it stays as given.
     /// 4. **Tolerances.** The deviation of every edge (the curves of its lanes from its curve) and of every vertex
     ///    (from the ends of the curves at it) is measured and becomes its tolerance where it exceeds the linear
     ///    resolution: the file decides how exact its geometry is, the import only measures it.
@@ -1745,7 +1746,7 @@ pub trait OperationsWorld {
     /// Per edge a projection of its two vertices, per lane on a plane O(1) and otherwise a fit, per shell the test of
     /// its orientation, per edge and vertex the measurement of its deviation; per edge replaced by an intersection
     /// the intersection of the two surfaces near it.
-    fn import_solids(
+    fn import_bodies(
         &mut self,
         spec: &BoundarySpec,
         name: impl FnMut(ImportCell) -> Option<Name>,
@@ -2098,12 +2099,12 @@ impl OperationsWorld for World {
         merge::merges_faces(self, a, b)
     }
 
-    fn import_solids(
+    fn import_bodies(
         &mut self,
         spec: &BoundarySpec,
         name: impl FnMut(ImportCell) -> Option<Name>,
     ) -> Result<Vec<BodyId>, ImportError> {
-        import::import_solids(self, spec, name)
+        import::import_bodies(self, spec, name)
     }
 
     fn blend(

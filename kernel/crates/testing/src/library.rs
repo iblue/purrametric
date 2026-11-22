@@ -39,7 +39,7 @@ use zip::ZipArchive;
 
 use crate::SketchSources;
 use crate::runner::{
-    AREA_TOLERANCE, BugFiles, FailedFeature, PLACE_TOLERANCE, SHAPE_DISTANCE, failure, figures, violation,
+    AREA_TOLERANCE, BugFiles, FailedFeature, PLACE_TOLERANCE, SHAPE_DISTANCE, failure, figures, violation, within_reach,
 };
 use crate::test::Expectation;
 use crate::translator::{FeatureScriptTranslator, Translation, TranslationError};
@@ -597,13 +597,13 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
 /// no defect of the data as long as its geometry is right.
 const REFERENCE_TOLERANCE_BOUND: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
-/// The world of the STEP file with its solids, and the solids measured. The file is read with its tolerances up to
+/// The world of the STEP file with its solids and sheets, and the bodies measured. The file is read with its tolerances up to
 /// [`REFERENCE_TOLERANCE_BOUND`]. A solid whose mean thickness 2·V / A lies within the linear resolution of 0 is a
 /// sliver, the remains of a broken export, and the reference fails.
 ///
 /// # Errors
-/// A text for the developer if the file cannot be read, a solid fails the full check, cannot be measured or is a
-/// sliver.
+/// A text for the developer if the file cannot be read, a body fails the full check or cannot be measured, or a solid
+/// is a sliver.
 fn read_reference(reference: &[u8]) -> Result<(World, Vec<BodyId>, Vec<Measured>), String> {
     let mut world = World::with_tolerance_bound(REFERENCE_TOLERANCE_BOUND);
     let bodies = read_step(reference, &mut world, reference_name).map_err(|e| format!("{e:?}"))?;
@@ -614,7 +614,7 @@ fn read_reference(reference: &[u8]) -> Result<(World, Vec<BodyId>, Vec<Measured>
         .iter()
         .map(|&b| measured(world.body(b)).map_err(|f| f.reason))
         .collect::<Result<Vec<Measured>, String>>()?;
-    for s in &solids {
+    for s in solids.iter().filter(|s| s.figures.solid) {
         let (volume, area) = (s.figures.volume, s.figures.area);
         match classify(2.0 * volume / area, LINEAR_RESOLUTION) {
             Comparison::Less | Comparison::Within => {
@@ -680,26 +680,36 @@ pub(crate) fn reference_name(cell: ImportCell) -> Option<Name> {
     Some(Name::linked(base, Link::new(LinkKind::Twin, feature, key, None)))
 }
 
-/// The first difference between our solids and those of the reference: their number, then per solid of the
-/// reference its volume, area and centroid as expectations on one of ours, with the tolerances of the part tests.
-/// Empty if there is none. Each solid of the reference is paired with the first free one of ours that has its
-/// figures, otherwise with the nearest by centroid, whose difference is reported. A reference that repeats all its
-/// solids is taken with the repetition undone (see [`unrepeated`]).
+/// The first difference between our bodies and those of the reference: the number of solids and of sheets, then per
+/// solid of the reference its volume, area and centroid as expectations on one of our solids, and per sheet its area
+/// and place (the centre of its box) on one of our sheets, with the tolerances of the part tests
+/// ([`paired_difference`]). Empty if there is none. A reference that repeats all its solids is taken with the
+/// repetition undone (see [`unrepeated`]).
 fn difference(ours: &[Measured], theirs: &[Measured]) -> Option<String> {
-    let solids: Vec<&Measured> = ours.iter().filter(|b| b.figures.solid).collect();
-    let theirs: Vec<&Measured> = unrepeated(theirs, solids.len())
+    let (solids, sheets): (Vec<&Measured>, Vec<&Measured>) = ours.iter().partition(|b| b.figures.solid);
+    let (their_solids, their_sheets): (Vec<Measured>, Vec<Measured>) =
+        theirs.iter().cloned().partition(|b| b.figures.solid);
+    let their_solids: Vec<&Measured> = unrepeated(&their_solids, solids.len())
         .into_iter()
-        .map(|i| &theirs[i])
+        .map(|i| &their_solids[i])
         .collect();
-    if solids.len() != theirs.len() || solids.len() != ours.len() {
+    if solids.len() != their_solids.len() || sheets.len() != their_sheets.len() {
         return Some(format!(
-            "{} bodies ({} solids) instead of {} solids",
+            "{} bodies ({} solids) instead of {} bodies ({} solids)",
             ours.len(),
             solids.len(),
-            theirs.len()
+            their_solids.len() + their_sheets.len(),
+            their_solids.len()
         ));
     }
-    let mut free: Vec<&Measured> = solids;
+    paired_difference(solids, their_solids).or_else(|| paired_difference(sheets, their_sheets.iter().collect()))
+}
+
+/// The first difference between `ours` and `theirs`, bodies of one kind as many on each side: each of theirs paired
+/// with the first free one of ours that has its figures, otherwise with the nearest by centroid, whose difference is
+/// reported. Empty if there is none.
+fn paired_difference(ours: Vec<&Measured>, theirs: Vec<&Measured>) -> Option<String> {
+    let mut free = ours;
     for reference in theirs {
         let at = Vec3::from(reference.figures.centroid);
         let matching = free.iter().position(|b| figure_difference(b, reference).is_none());
@@ -713,7 +723,7 @@ fn difference(ours: &[Measured], theirs: &[Measured]) -> Option<String> {
                         compare_exact(
                             a.1,
                             b.1,
-                            "the nearest of the candidate solids: a tie takes the first, and the figures decide after",
+                            "the nearest of the candidate bodies: a tie takes the first, and the figures decide after",
                         )
                     })?
                     .0
@@ -727,8 +737,8 @@ fn difference(ours: &[Measured], theirs: &[Measured]) -> Option<String> {
     None
 }
 
-/// The first of the volume, the area and the centroid of `reference` that `body` misses; none if `body` has the
-/// figures of `reference`. The volume and the centroid as the expectations of the part tests on `body` with their
+/// The first of the volume, the area and the centroid (of a sheet the place, [`sheet_place_difference`]) of
+/// `reference` that `body` misses; none if `body` has the figures of `reference`. The volume and the centroid as the expectations of the part tests on `body` with their
 /// tolerances, the area with the tolerance of the part tests plus [`SHAPE_DISTANCE`] times the area sensitivity of
 /// `body`.
 pub(crate) fn figure_difference(body: &Measured, reference: &Measured) -> Option<String> {
@@ -741,9 +751,35 @@ pub(crate) fn figure_difference(body: &Measured, reference: &Measured) -> Option
         body: name,
         centroid: reference.figures.centroid,
     };
+    // A sheet has no centroid: its place is the centre of its box, which the reference gives the same way.
+    let place = || {
+        if body.figures.solid {
+            violation(&centroid, &body.figures)
+        } else {
+            sheet_place_difference(body, reference)
+        }
+    };
     violation(&volume, &body.figures)
         .or_else(|| area_difference(body, reference.figures.area))
-        .or_else(|| violation(&centroid, &body.figures))
+        .or_else(place)
+}
+
+/// Why the sheet `body` misses the place of the sheet `reference`, the centre of its box, with the tolerance of a
+/// centroid ([`PLACE_TOLERANCE`] of the diagonal of the box of `body`); none if it has it.
+fn sheet_place_difference(body: &Measured, reference: &Measured) -> Option<String> {
+    let diagonal = Vec3::from(body.figures.max).dist(Vec3::from(body.figures.min));
+    (!within_reach(
+        body.figures.centroid,
+        reference.figures.centroid,
+        diagonal,
+        PLACE_TOLERANCE,
+    ))
+    .then(|| {
+        format!(
+            "place {:?} instead of {:?} (tolerance {PLACE_TOLERANCE} of the diagonal {diagonal})",
+            body.figures.centroid, reference.figures.centroid
+        )
+    })
 }
 
 /// Why `body` misses the area `area`, with the tolerance of [`figure_difference`]; none if it has it.
@@ -1247,7 +1283,22 @@ pub(crate) mod tests {
         assert!(reason.starts_with("volume 1000"), "{reason}");
         let b = body("b", 8.0, 24.0, [20.0, 0.0, 0.0]);
         let reason = difference(std::slice::from_ref(&a), &[a.clone(), b]).expect("differs");
-        assert_eq!(reason, "1 bodies (1 solids) instead of 2 solids");
+        assert_eq!(reason, "1 bodies (1 solids) instead of 2 bodies (2 solids)");
+    }
+
+    #[test]
+    fn sheets_are_compared_with_the_sheets_of_the_reference() {
+        let solid = body("a", 1000.0, 600.0, [5.0, 5.0, 5.0]);
+        let mut sheet = body("s", 0.0, 50.0, [0.0, 0.0, 20.0]);
+        sheet.figures.solid = false;
+        let ours = [solid.clone(), sheet.clone()];
+        assert_eq!(difference(&ours, &[sheet.clone(), solid.clone()]), None);
+        let reason = difference(&ours, std::slice::from_ref(&solid)).expect("differs");
+        assert_eq!(reason, "2 bodies (1 solids) instead of 1 bodies (1 solids)");
+        let mut larger = sheet;
+        larger.figures.area = 60.0;
+        let reason = difference(&ours, &[solid, larger]).expect("differs");
+        assert!(reason.starts_with("area 50 instead of 60"), "{reason}");
     }
 
     #[test]
@@ -1302,12 +1353,12 @@ pub(crate) mod tests {
         assert_eq!(unrepeated(&[a.clone(), a.clone(), a.clone(), a.clone()], 2).len(), 2);
         // Not every solid repeated as often: the count differs.
         let reason = difference(&ours, &[a.clone(), a.clone(), b.clone(), a.clone()]).expect("differs");
-        assert_eq!(reason, "2 bodies (2 solids) instead of 4 solids");
+        assert_eq!(reason, "2 bodies (2 solids) instead of 4 bodies (4 solids)");
         // Copies in different places are no repetition.
         let mut moved = a.clone();
         moved.figures.min = [1.0; 3];
         let reason = difference(std::slice::from_ref(&a), &[a.clone(), moved]).expect("differs");
-        assert_eq!(reason, "1 bodies (1 solids) instead of 2 solids");
+        assert_eq!(reason, "1 bodies (1 solids) instead of 2 bodies (2 solids)");
     }
 
     #[test]

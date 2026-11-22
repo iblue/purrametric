@@ -201,9 +201,9 @@ pub struct WrittenStep {
 /// #         face(vec![(2, Along), (5, Against), (1, Against)], Vec3::ZERO, -Vec3::X, Vec3::Y),
 /// #         face(vec![(3, Along), (5, Along), (4, Against)], Vec3::X, n, Vec3::Y - Vec3::X),
 /// #     ];
-/// #     let spec = BoundarySpec { vertices: p.to_vec(), edges, solids: vec![BoundarySolid { shells: vec![faces] }] };
+/// #     let spec = BoundarySpec { vertices: p.to_vec(), edges, solids: vec![BoundarySolid { shells: vec![faces] }], sheets: Vec::new() };
 /// #     let name = |_| Some(Name::numbered(None, Token::Body, 1));
-/// #     world.import_solids(&spec, name).expect("a tetrahedron")[0]
+/// #     world.import_bodies(&spec, name).expect("a tetrahedron")[0]
 /// # }
 /// let mut world = World::new();
 /// let body = tetrahedron(&mut world);
