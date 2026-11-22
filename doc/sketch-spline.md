@@ -47,9 +47,30 @@ Abgeglichen mit den B-Splines, die CADFS in die STEP-Dateien der Library schreib
 
 Die übrigen Splines finden keine Kurve gleicher Zahl von Kontrollpunkten in der STEP-Datei: Ihre Edges sind im Ergebnis geteilt oder gehören zu keinem Körper. Bei jeder gefundenen Kurve trifft zentripetal mit natürlichen bzw. gegebenen Enden auf 10⁻¹³ mm; die Ableitungen sind Ableitungen nach dem auf [0, 1] normierten Parameter (zweiter Kontrollpunkt = P₀ + D₀ · t₁ / 3).
 
+## Messung in der Library
+
+Die 542 Teile, deren erster Grund `skFitSpline` war (Ergebnisse von `5997914a`), gebaut mit `library run --ids` außerhalb von `kernel/library`:
+
+| Ergebnis | vorher | Spline-Entity und Extrude | + Revolve | + Schnitte in der Ebene, Selbstschnitt |
+|---|---|---|---|---|
+| Correct | 0 | – | 173 | 212 |
+| Unsupported | 542 | – | 225 | 189 |
+| FeatureFailed | 0 | – | 68 | 64 |
+| ReferenceFailed | 0 | – | 36 | 39 |
+| Invalid | 0 | – | 23 | 19 |
+| TranslationFailed | 0 | – | 8 | 7 |
+| Built | 0 | – | 5 | 6 |
+| Bug | 0 | – | 4 | 4 |
+| Timeout | 0 | – | 0 | 2 (zwei Teile von 60 bis 70 s, unter Last über der Grenze) |
+
+Die neuen ersten Gründe der nicht korrekten Teile (letzte Spalte): Unsupported vor allem `shell` (24), `region query makeQuery CAP_FACE` (18), Imprint-Queries nach der Reihenfolge von Schnitten (17) und mit mehreren Regionen (17), `skText` (15), `face query makeQuery IMPRINT` (14), `extrude surfaceEntities` (11), `transform` (9); FeatureFailed vor allem Sweep `NotNormalToPath` (12) und `UnsupportedPath` (10) entlang Splines, Fillet `TooBig` (8), Sketch `Degenerate` (6, Fit-Punkte innerhalb der linearen Auflösung); Invalid 19 Extrudes, deren Flächenempfindlichkeit nicht konvergiert (siehe unten); ReferenceFailed sind STEP-Dateien der Referenz, die der Import nicht liest.
+
 ## Offene Punkte
 
+- Die Flächenempfindlichkeit (`area_sensitivity`, Toleranz der Fläche im Vergleich der Library) konvergiert auf Extrusionen von Splines mit Wendepunkten nicht: Die Dichte √(2·(κ₁² + κ₂²)) hat einen Knick, wo beide Krümmungen verschwinden, und das sind auf einer Extrusion ganze Linien (die Wendepunkte des Profils); die adaptive Quadratur verfeinert entlang dieser Linien bis zu ihrer Grenze. 19 Teile enden deshalb als `Invalid`. Betroffen ist die Entscheidung, wie die Toleranz der Fläche berechnet wird; eine Regel wäre die Schranke je Zelle der Spans nach Cauchy–Schwarz, ∫ √(2s) dA ≤ √(A · ∫ 2s dA) mit dem glatten s = κ₁² + κ₂², die etwas gröber ist (bei einem Knick wie |x| um etwa 15 %), aber konvergiert. Das ändert die Toleranz jedes Teils und ist nicht gebaut.
+- Sweep entlang einer Spline: `NotNormalToPath` (das Profil steht nicht senkrecht auf dem Pfad, was CADFS nicht verlangt) und `UnsupportedPath` (eine NURBS-Strecke, deren Tangente sich um mehr als einen rechten Winkel dreht); die Strecke könnte an denselben Stellen geteilt werden wie für den Selbstschnitt.
 - Revolve einer Ellipse oder einer rationalen Kurve: weiter keine Fläche (`Sweep.Unsupported`); die Rotation als NURBS gilt nur für B-Splines ohne Gewichte. Eine eigene prozedurale Rotationsfläche würde die Näherung quer ersetzen, kostet aber einen neuen Flächentyp in jedem Algorithmus.
 - Zwei Splines, die fast aufeinander liegen und erst gegen ein Ende auseinanderlaufen (eine Spline und dieselbe ohne ihren letzten Punkt): Der allgemeine Weg ohne Vorzeichen entscheidet den Abschnitt nicht (`Sketch.IntersectionFailed`). Ein vorzeichenbehafteter Abstand von einer Spline bräuchte die Projektion; offen.
 - Projektion von B-Spline-Edges des Modells in einen Sketch (`Convert`) als Spline.
-- Constraints auf der Spline (Punkt auf Kurve, Tangente an den Enden über die Ableitung) und Ableitungen als Griffe im Sketcher.
+- Constraints auf der Spline (Punkt auf Kurve, Tangente an den Enden über die Ableitung) und Ableitungen als Griffe im Sketcher; das Werkzeug im Sketcher setzt nur Fit-Punkte (natürliche Enden).
+- Bugs unter den 542: Projektion auf eine Sweep-Fläche mit unbegrenztem Bereich (2, `Sweep Internal.Unspecified`), Loft (1), Klassifikation im Mirror (1).
