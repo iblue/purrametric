@@ -48,15 +48,15 @@ Stand `b16624b95`, 140 Teile mit falscher Zahl von Bodies. Gruppiert nach dem er
 |---|---|---|---|
 | Mirror/Pattern `ADD`, Seed als Tool | 21 | Seeds nicht Tools der Vereinigung | gebaut (Regel oben) |
 | Circular Pattern `REMOVE`, Seed als Tool | 5 | Seed blieb ein Body | gebaut (Regel oben) |
-| Regionen einer Query: eine Linie liegt auf einer früheren Linie | ≥ 51 | Imprint-Kante einer Entity, die auf einer früheren liegt | offen, siehe unten |
+| Regionen einer Query: eine Linie liegt auf einer früheren Linie | ≥ 51 | Imprint-Kante einer Entity, die auf einer früheren liegt | gebaut, [library-imprint.md](library-imprint.md) |
 | weitere Auswahl von Regionen (unser Volumen größer, meist ein Extrude) | ~30 | Region-Queries | offen |
 | `ADD` mit mehreren Bodies im Scope | 5 | Kernel meldete ein Tool als getrennt, das einen Body nach dem ersten berührt | 1 gebaut (00852609), siehe unten |
 | Kopie eines Mirror/Pattern `ADD`, die nichts berührt | 4 | Kernel scheitert mit `NoContact`, Referenz behält die Kopie | offen |
 | Rest (dünne Tools, Kontakt nur an Kanten, Geometrie) | ~30 | verschieden | offen |
 
-### Offen: Imprint-Kanten einer Entity, die auf einer früheren liegt
+### Imprint-Kanten einer Entity, die auf einer früheren liegt
 
-Liegt eine Linie eines Sketches ganz oder teilweise auf einer früheren Linie, so nennt eine Region-Query mit einer Imprint-Kante `derivedFrom` der späteren Linie in der Referenz die Region auf ihrer Seite nicht (00080756: `E1.bottom` auf `E0.bottom`, die Region über `E2` fehlt in der Referenz; 00067951: die Arme eines Kreuzes, deren Enden auf dem inneren Rechteck liegen). Der Translator lässt dagegen jede zusammenfallende Quelle ihr gemeinsames Stück nennen (Modul-Doku des Translators, Commit `d6c8383f5` für die Originalmodelle). Von den Programmen mit diesem Muster sind 40 korrekt, 51 haben eine falsche Zahl von Bodies und 62 einen anderen Grund in `Built`. Die Regel gehört zum Block IMPRINT-Queries; eine Änderung muss die Originalmodelle mitprüfen. Gemessen in [library-imprint.md](library-imprint.md) („Zusammenfallende Quellen“): Die Regel „nur die Quelle, deren Kurve das Arrangement trägt“ macht aufbereitet 68 Programme mehr korrekt und ursprünglich 70 weniger; die beiden Referenzen widersprechen sich an denselben Programmen.
+Liegt eine Linie eines Sketches ganz oder teilweise auf einer früheren Linie, so nennt eine Region-Query mit einer Imprint-Kante `derivedFrom` der späteren Linie in der Referenz die Region auf ihrer Seite nicht (00080756: `E1.bottom` auf `E0.bottom`, die Region über `E2` fehlt in der Referenz; 00067951: die Arme eines Kreuzes, deren Enden auf dem inneren Rechteck liegen). Der Translator lässt dagegen jede zusammenfallende Quelle ihr gemeinsames Stück nennen (Modul-Doku des Translators, Commit `d6c8383f5` für die Originalmodelle). Von den Programmen mit diesem Muster sind 40 korrekt, 51 haben eine falsche Zahl von Bodies und 62 einen anderen Grund in `Built`. Die Regel gehört zum Block IMPRINT-Queries; eine Änderung muss die Originalmodelle mitprüfen. Gebaut ist die Regel der frühesten Quelle (Entscheidung und Messung in [library-imprint.md](library-imprint.md), „Zusammenfallende Quellen“): Ein gemeinsames Stück ist eine Kante der frühesten Entity, eine spätere nennt dort keine Face; aufbereitet 69 → 139 der Programme mit übereinanderliegenden Linien, ursprünglich 127 → 58 als bekannte Folge der verlorenen Reihenfolge der Originalmodelle.
 
 ### `ADD` mit mehreren Bodies im Scope
 
