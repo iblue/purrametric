@@ -97,6 +97,50 @@ Liegt eine Linie auf einer früheren Linie desselben Sketches und nennt eine Imp
 
 Programme, Sketches und die Reihenfolge der Entities sind in beiden Läufen gleich; nur die Referenzen unterscheiden sich. **Entscheidung (Koordinator, 22.11.): gebaut ist die zweite Regel**, siehe Prinzip. Begründung: Ziel ist der aufbereitete Lauf. Seine Referenzen sind das Ergebnis von CADFS für genau die aufbereiteten Programme, die der Translator liest. Die Referenzen der Originalmodelle stammen aus den nicht aufbereiteten Modellen, deren Reihenfolge und Geschichte der Entities die Aufbereitung verliert; eine Regel, die aus dem Programm gelesen wird, kann nur die aufbereiteten Referenzen erklären. Die Verluste im ursprünglichen Lauf sind die bekannte Folge dieser verlorenen Information, keine Fälle für eigene Regeln; sie stehen unter „Messungen“.
 
+### Wer ein gemeinsames Stück nennt: Kandidaten
+
+Gesucht war eine Regel, die auch die Gegenbeispiele der frühesten Quelle erklärt (00710981, 00711062). Ergebnis: Es gibt keine aus dem Programm lesbare Regel, die alle Fälle erklärt; die früheste Quelle bleibt die beste und ist weiter gebaut.
+
+**Messung.** Ein Scan aller 10.000 Programme findet 1213 Programme mit einer Linie, die ganz oder teilweise auf einer anderen Linie desselben Sketches liegt (keine Konstruktionsgeometrie); in 344 davon nennt eine Imprint-Query eine der beiden (die frühere E oder die spätere L, `derivedFrom` einer `IMPRINT`-Kante). Jedes dieser Programme wurde mit vier globalen Regeln für das gemeinsame Stück P gebaut, Binary gegen Binary auf denselben Teilen, in beiden Läufen:
+
+| Regel: P nennt … | aufbereitet korrekt | ursprünglich korrekt |
+|---|---|---|
+| die früheste Entity (gebaut) | 186 | 91 |
+| keine Entity | 157 | 85 |
+| jede Entity | 95 | 180 |
+| die späteste Entity | 78 | 181 |
+| für jedes Programm die beste der vier (Obergrenze) | 195 | – |
+
+Aus den Regeln, unter denen ein Programm korrekt ist, folgt pro abgefragtem Paar eine Beobachtung: E nennt P, E nennt P nicht, L nennt P, L nennt P nicht (aufbereitet 322 Beobachtungen in 123 Programmen, ursprünglich 350 in 120). Daran gemessen, Beobachtungen erklärt / nicht erklärt:
+
+| Kandidat | aufbereitet | ursprünglich |
+|---|---|---|
+| Reihenfolge im Programm, früheste nennt P | 311 / 11 | 65 / 285 |
+| Reihenfolge der Namen als Zeichenketten | 283 / 39 | 92 / 258 |
+| Reihenfolge einer Hash-Tabelle der Namen | 184 / 138 | – |
+| die längere Entity nennt P | 254 / 68 | 59 / 291 |
+| die kürzere Entity nennt P | 95 / 227 | 278 / 72 |
+| die Entity, die ganz auf P liegt (Gleichstand: früheste / späteste / jede) | 101 / 221, 61 / 261, 73 / 249 | 274 / 76, 292 / 58, 308 / 42 |
+| gleiche Richtung: früheste, entgegengesetzt: späteste / jede | 177 / 145, 213 / 109 | 150 / 200, 180 / 170 |
+| keine Entity nennt P | 240 / 82 | 24 / 326 |
+| jede Entity nennt P | 82 / 240 | 326 / 24 |
+
+Die Reihenfolge im Programm erklärt den aufbereiteten Lauf fast ganz: Eine spätere Linie nennt das gemeinsame Stück nie (230 Beobachtungen, Ausnahme 00710981), die frühere fast immer. Die Reihenfolge der Namen und eine Hash-Ordnung scheiden aus (die Hash-Ordnung liegt beim Zufall). Im ursprünglichen Lauf nennt die spätere das Stück fast immer und die frühere meistens auch.
+
+**Die Ausnahmen des aufbereiteten Laufs** (acht Programme, korrekt nur mit einer anderen Regel): Die frühere E nennt ihr Stück unter der späteren L nicht in 00017467, 00333466, 00711062, 00736806, 00887872 (L liegt ganz auf E) und 00562968, 00643030 (teilweise Überdeckung); die spätere nennt es in 00710981 (`E11.MirrorCS` deckt `E5` genau). Keine Eigenschaft der beiden Entities trennt sie von den Fällen, in denen E ihr Stück nennt (36 Beobachtungen mit L ganz auf E): Paare gleicher Gestalt verhalten sich entgegengesetzt.
+
+| Programm | E, L | Gestalt | E nennt P |
+|---|---|---|---|
+| 00017467 | `E4`, `E6` | L am Anfang von E, gleiche Richtung, am Ende von L beginnt eine Linie, die E verlässt, E auf dem äußeren Rand | nein |
+| 00702748 | `E0.left`, `E5.left` | ebenso | ja |
+| 00573988 | `E0.bottom`, `E1.bottom` | ebenso | ja |
+| 00887872 | `E0.bottom`, `E1.bottom` | Seite eines geschlossenen Rechtecks im Innern der Seite eines anderen, gleiche Richtung | nein |
+| 00778205 | `E0.right`, `E1.right` | ebenso | ja |
+
+Damit scheiden Richtung, Lage der gemeinsamen Enden, Länge, Art und Namen der Entities, ganze oder teilweise Überdeckung und Kopien eines Mirror oder Pattern als Regel aus. Der Scan der Verbindungen ergab einen Kandidaten: In sieben der acht Beobachtungen, in denen E schweigt, ist L mit ihrem Nachbarn im Programm verbunden (Ende von L ist Anfang der nächsten Entity oder Anfang von L Ende der vorigen, ein gezeichneter Linienzug), in keiner der 36, in denen E nennt. Gebaut zur Messung: „liegt eine verbundene spätere Linie ganz auf der frühesten, nennt das Stück keine Entity“. Aufbereitet +4 (00017467, 00333466, 00711062, 00736806), −1 (00971951: `E1` ganz auf `E0`, verbunden mit `E2`, beide abgefragt, die Referenz extrudiert die Region am gemeinsamen Stück); ursprünglich 91 → 95. **Nicht gebaut:** Die Bedingung wäre eine weitere Fallunterscheidung in der Entscheidung über das gemeinsame Stück, begründet mit vier Teilen, mit einem Gegenbeispiel, und ohne bekannten Mechanismus, warum die Nachbarschaft im Programm in CADFS zählt. 00887872, 00562968, 00643030 und 00710981 erklärt auch sie nicht.
+
+**Was bleibt.** Von den 344 Programmen sind 149 unter keiner der vier Regeln korrekt: 112 mit demselben Ergebnis unter allen vier (40 `an imprint edge named by the order of intersections`, 21 `FeatureFailed`, 22 mit falschem Volumen oder falscher Zahl von Bodies, 29 mit verstreuten Gründen), 37 mit einem Ergebnis, das sich mit der Regel ändert, aber unter keiner stimmt (eine Mischung je Stück oder ein weiterer Grund; nicht aufgeteilt). Die etwa 100 Teile, die [library-bodies.md](library-bodies.md) und [library-volumes.md](library-volumes.md) den übereinanderliegenden Linien zuordnen, sind damit überwiegend keine Fälle der Regel für das gemeinsame Stück: Eine andere Wahl, wer es nennt, macht höchstens die acht Ausnahmen korrekt.
+
 ### Bridges sind keine Kanten
 
 Gebaut und gemessen wurde zuerst die Lesart, eine Bridge (ein Stück im Innern einer Region, das keine Fläche begrenzt) sei eine Kante ihrer Region auf beiden Seiten (`Region::bridges` im Kernel). Von 31 Teilen, deren Queries eine Bridge oder ein Stück ohne Region nennen, sind damit 9 korrekt, mit „eine Bridge nennt keine Face“ 14: die Lesart als Kante macht 00199013 (bisher korrekt; die Bridge liegt zugleich auf einer späteren Linie), 00486068, 00627841, 00774601 und 00863248 falsch, und kein Teil braucht sie (00456287 und 00703236 sind in beiden Lesarten korrekt). Gebaut ist darum: Eine Bridge ist keine Imprint-Kante.
@@ -104,7 +148,7 @@ Gebaut und gemessen wurde zuerst die Lesart, eine Bridge (ein Stück im Innern e
 ## Offen
 
 - **Wände eines Hollow.** Eine Kante zwischen einer Face und der Wand eines Hollow (`Offset` einer Face) ist keine Kante eines Sweeps, sondern eine, die der Hollow erzeugt. Sie als Rail oder Cap-Kante der Face zu lesen, deren Offset die Wand ist (Stand `6dee0060b`), machte 00247639 falsch (Kante einer Side mit der Wand einer anderen Side desselben Extrudes, gelesen als Rail) und 00609052 richtig (Kante einer Cap mit der Wand einer Side, gelesen als Cap-Kante). Zwei Fälle mit entgegengesetztem Ergebnis tragen keine Regel; die Lesart ist zurückgenommen, solche Kanten sind Kanten ohne Sweep. 00609052 ist damit wieder unsupported (`a region closed by the face of the sketch`).
-- **Identische Duplikate.** Von 15 Programmen, in denen eine spätere Linie eine frühere genau deckt (gleich oder entgegengesetzt gezeichnet) und eine Query die spätere nennt, bestätigen 14 die Regel der frühesten Quelle; 00710981 widerspricht ihr (`E11.MirrorCS` deckt `E5` in gleicher Richtung, die Referenz extrudiert die Region, die die Query von `E11.MirrorCS` nennt). Weder die Richtung noch die Ordnung der Ids als Zeichenketten erklärt das: Die Ordnung der Ids widerspricht in vier Programmen, die mit der Regel korrekt werden (00198819, 00618622, 00630901, 00676373). 00710981 bleibt die eine Regression des aufbereiteten Laufs.
+- **Identische Duplikate.** Von 15 Programmen, in denen eine spätere Linie eine frühere genau deckt (gleich oder entgegengesetzt gezeichnet) und eine Query die spätere nennt, bestätigen 14 die Regel der frühesten Quelle; 00710981 widerspricht ihr (`E11.MirrorCS` deckt `E5` in gleicher Richtung, die Referenz extrudiert die Region, die die Query von `E11.MirrorCS` nennt). Weder die Richtung noch die Ordnung der Ids als Zeichenketten erklärt das: Die Ordnung der Ids widerspricht in vier Programmen, die mit der Regel korrekt werden (00198819, 00618622, 00630901, 00676373). 00710981 bleibt die eine Regression des aufbereiteten Laufs. Mit den übrigen Ausnahmen der frühesten Quelle gemessen unter „Wer ein gemeinsames Stück nennt: Kandidaten“: keine Regel erklärt sie.
 - **Kanten ohne Sweep.** Ihre Richtung in CADFS ist unbekannt. Wird sie als unbekannt behandelt (`Unknown` statt `Unconstructed`), werden aufbereitet 3 und ursprünglich 5 Teile mehr korrekt, aber in beiden Läufen 5 bisher korrekte Teile (00297916, 00408250, 00439991, 00719594, 00743159: Stücke auf Schnittkanten zweier Features mit Regionen auf beiden Seiten) unsupported – sie sind heute nur korrekt, weil die Richtung der Entity zufällig die von CADFS ist. Gebaut ist das bisherige Verhalten; eine Regel für die Richtung solcher Kanten fehlt.
 - **Cap-Kanten vereinigter Faces, deren Entities entgegengesetzt laufen.** Gemessen wird die Richtung an der Kurve der Kante im Kernel, die nach der Vereinigung der Kurve einer der Entities folgt (der des älteren Bodies). Eine geometrische Prüfung, ob alle Entities gleich entlang der Kante laufen (sonst unbekannt), macht 9 bisher korrekte Teile unsupported (u. a. 00284508, 00417151, 00677248, 00729307, 00841331): CADFS gibt der vereinigten Kante dort die Richtung der älteren Kante. Die Hypothese „eine vereinigte Kante läuft wie die Kante des Bodies, zu dem vereinigt wird“ ist nicht gebaut und nicht geprüft; gebaut ist das bisherige Messen an der Kurve des Kernels.
 - **Imprint fehlt** (`a region closed by the face of the sketch`): Faces, die nicht auf eine Face auflösen.
