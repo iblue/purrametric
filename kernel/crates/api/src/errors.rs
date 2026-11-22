@@ -157,6 +157,9 @@ impl Coded for ParameterError {
             ParameterError::DraftOnSurface => {
                 data.segment("DraftOnSurface");
             }
+            ParameterError::ConicShapeOutOfRange { rho } => {
+                data.segment("ConicShapeOutOfRange").number(*rho);
+            }
             ParameterError::EndPlaneNotAhead { distance } => {
                 data.segment("EndPlaneNotAhead").number(*distance);
             }

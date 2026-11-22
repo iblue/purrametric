@@ -82,7 +82,7 @@ pub use error::{
 pub use extend_surface::ExtendSurfaceFeature;
 pub use extrude::{Draft, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeStart};
 pub use feature::{Feature, FeatureHeader};
-pub use fillet::{FilletFeature, FilletSet, Overflow};
+pub use fillet::{FilletCrossSection, FilletFeature, FilletSet, Overflow};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
 pub use hollow::{HollowFeature, HollowSide};
 pub use index::{IndexEntry, NameIndex};

@@ -1,11 +1,14 @@
 // The fillet feature: sets of edges (or faces, whose edges are rounded) with one radius each, whether edges that
-// continue a chosen edge tangentially are taken along, and what a round does where it overflows a sharp edge.
-import type { FilletSet, Overflow, Revived } from '@purrametric/protocol';
+// continue a chosen edge tangentially are taken along, what a round does where it overflows a sharp edge, and the
+// cross section of the rounds: the arc of the ball or a conic.
+import type { FilletCrossSection, FilletSet, Overflow, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { AddSetButton, newTargets, RemoveSetButton, setField as blendSetField, withSet } from './blend-sets';
-import { CheckField, ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox } from './fields';
+import { useUi } from '../context';
+import { formatNumber } from '../i18n/i18n';
+import { CheckField, ChoiceField, type ChoiceOption, MeasureField, Section, SelectionBox, SliderField } from './fields';
 import {
   type FeatureMeasures,
   type FeatureModule,
@@ -26,6 +29,40 @@ export const DEFAULT_FILLET_RADIUS = 1;
 
 /** The overflow of a new fillet: by the convexity of the overflowed edge, as the kernel's default. */
 export const DEFAULT_FILLET_OVERFLOW: Overflow = 'byConvexity';
+
+/** The cross section of a new fillet: the arc of the rolling ball, as the kernel's default. */
+export const DEFAULT_FILLET_CROSS_SECTION: FilletCrossSection = { type: 'circular' };
+
+/** The place of the shoulder of a conic chosen anew: the parabola, halfway between the chord and the corner. */
+export const DEFAULT_CONIC_RHO = 0.5;
+
+/**
+ * The step of the slider of the place of the shoulder of a conic, and its distance from both ends, which the open range
+ * (0, 1) excludes: a hundredth, finer than the shapes a user tells apart.
+ */
+const CONIC_RHO_STEP = 0.01;
+
+/** The kinds of cross section a user chooses from. */
+type CrossSectionKind = FilletCrossSection['type'];
+
+const CROSS_SECTION_OPTIONS: readonly ChoiceOption<CrossSectionKind>[] = [
+  { value: 'circular', label: 'fillet.crossSection.circular' },
+  { value: 'conic', label: 'fillet.crossSection.conic' },
+];
+
+/**
+ * The cross section of the kind `kind`: the circle, or a conic that keeps the place of the shoulder of `current` if it
+ * is one and starts at the parabola otherwise.
+ *
+ * # Preconditions
+ * None.
+ */
+export function crossSectionOfKind(kind: CrossSectionKind, current: FilletCrossSection): FilletCrossSection {
+  if (kind === 'circular') {
+    return { type: 'circular' };
+  }
+  return current.type === 'conic' ? current : { type: 'conic', rho: DEFAULT_CONIC_RHO };
+}
 
 /** The code of the error of a fillet that cannot keep an overflowed edge. */
 const OVERFLOW_FAILURE = 'Operation.Blend.Overflow';
@@ -65,9 +102,10 @@ function setField(index: number): SelectionField<'fillet'> {
   return blendSetField<RoundSet, FilletSpec>(index, { label: 'fillet.targets', hint: 'fillet.targetsHint' });
 }
 
-/** Whether every set has targets and a positive radius. */
+/** Whether every set has targets and a positive radius, and a conic its shoulder strictly between 0 and 1. */
 function complete(spec: FilletSpec): boolean {
-  return spec.sets.length > 0 && spec.sets.every((set) => set.targets.length > 0 && set.radius > 0);
+  const shaped = spec.crossSection.type === 'circular' || (spec.crossSection.rho > 0 && spec.crossSection.rho < 1);
+  return shaped && spec.sets.length > 0 && spec.sets.every((set) => set.targets.length > 0 && set.radius > 0);
 }
 
 /**
@@ -83,10 +121,13 @@ export function newFillet(state: AppState, on: PickedObject | null = null): Fill
     sets: [{ targets: newTargets(state, on), radius: DEFAULT_FILLET_RADIUS }],
     propagate: true,
     overflow: DEFAULT_FILLET_OVERFLOW,
+    crossSection: DEFAULT_FILLET_CROSS_SECTION,
   };
 }
 
 function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
+  const locale = useUi((state) => state.locale);
+  const section = spec.crossSection;
   return (
     <>
       {spec.sets.map((set, index) => (
@@ -126,6 +167,23 @@ function FilletPage({ spec, change, failure }: FeaturePageProps<'fillet'>) {
           invalid={overflowAtFault(spec, failure)}
           change={(overflow) => change({ ...spec, overflow })}
         />
+        <ChoiceField
+          label="fillet.crossSection"
+          value={section.type}
+          options={CROSS_SECTION_OPTIONS}
+          change={(kind) => change({ ...spec, crossSection: crossSectionOfKind(kind, section) })}
+        />
+        {section.type === 'conic' && (
+          <SliderField
+            label="fillet.rho"
+            value={section.rho}
+            min={CONIC_RHO_STEP}
+            max={1 - CONIC_RHO_STEP}
+            step={CONIC_RHO_STEP}
+            shown={formatNumber(locale, section.rho)}
+            change={(rho) => change({ ...spec, crossSection: { type: 'conic', rho } })}
+          />
+        )}
       </Section>
     </>
   );

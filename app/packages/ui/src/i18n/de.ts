@@ -484,6 +484,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'fillet.overflow.keepEdge': 'Kante behalten',
   'fillet.overflow.keepEdgeOrFallback': 'Kante behalten, sonst überlaufen',
   'fillet.overflow.keepSurface': 'Fläche behalten',
+  'fillet.crossSection': 'Querschnitt',
+  'fillet.crossSection.circular': 'Kreis',
+  'fillet.crossSection.conic': 'Kegelschnitt',
+  'fillet.rho': 'Rho',
   'chamfer.set': 'Kanten',
   'chamfer.targets': 'Kanten und Flächen',
   'chamfer.targetsHint': 'Kanten wählen, oder Flächen, deren Kanten gefast werden.',
@@ -1072,6 +1076,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.DraftAngleOutOfRange': 'Der Winkel der Formschräge muss zwischen 0° und 90° liegen.',
   'error.Parameter.DraftOnSurface':
     'Eine Fläche hat keine Formschräge: Ihre Konturen haben kein Außen. Die Formschräge ausschalten.',
+  'error.Parameter.ConicShapeOutOfRange': 'Rho eines Kegelschnitts als Querschnitt muss zwischen 0 und 1 liegen.',
   'error.Parameter.SurfaceCrossesItself':
     'Die Fläche läuft entlang des Pfads durch sich selbst. Das Profil kürzen oder die Bögen des Pfads weiten.',
   'error.Parameter.EndOnWrongSide':

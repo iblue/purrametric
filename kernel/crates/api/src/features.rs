@@ -8,14 +8,14 @@ use pm_features::{
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
     CircularSecond as KernelSecond, DeleteBodyFeature, DeleteFaceFeature, Draft as KernelDraft,
     EndCondition as KernelEnd, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature,
-    ExtrudeStart as KernelStart, Feature, FeatureFailure, FeatureParameter as KernelParameter, FilletFeature,
-    FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape,
-    HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide, KnitFeature,
-    KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors, LoftFeature,
-    MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint,
-    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
-    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
-    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult,
+    ExtrudeStart as KernelStart, Feature, FeatureFailure, FeatureParameter as KernelParameter, FilletCrossSection,
+    FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
+    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
+    KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
+    LoftFeature, MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion, OffsetSurfaceFeature,
+    OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature,
+    PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
+    PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult,
     ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature, State,
     SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
     ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
@@ -31,12 +31,12 @@ use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
-    FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
-    InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView,
-    LoftConnectorsView, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
-    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult,
-    RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
-    ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FeatureParameter, FeatureSpec, FilletCrossSection as WireCrossSection, FilletSet as WireFilletSet, HoleEnd,
+    HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection,
+    LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, ModifiedInstance, Motion, OutlinePointView, Overflow,
+    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -110,6 +110,22 @@ pub fn wire_overflow(overflow: KernelOverflow) -> Overflow {
         KernelOverflow::KeepEdge => Overflow::KeepEdge,
         KernelOverflow::KeepEdgeOrFallback => Overflow::KeepEdgeOrFallback,
         KernelOverflow::KeepSurface => Overflow::KeepSurface,
+    }
+}
+
+/// The kernel's cross section of the rounds of a fillet.
+pub fn kernel_cross_section(section: WireCrossSection) -> FilletCrossSection {
+    match section {
+        WireCrossSection::Circular => FilletCrossSection::Circular,
+        WireCrossSection::Conic { rho } => FilletCrossSection::Conic { rho },
+    }
+}
+
+/// The wire form of the cross section of the rounds of a fillet.
+pub fn wire_cross_section(section: FilletCrossSection) -> WireCrossSection {
+    match section {
+        FilletCrossSection::Circular => WireCrossSection::Circular,
+        FilletCrossSection::Conic { rho } => WireCrossSection::Conic { rho },
     }
 }
 
@@ -286,6 +302,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 .collect(),
             propagate: f.propagate(),
             overflow: wire_overflow(f.overflow()),
+            cross_section: wire_cross_section(f.cross_section()),
         },
         Feature::Chamfer(f) => FeatureSpec::Chamfer {
             sets: f
@@ -985,6 +1002,7 @@ pub fn build_feature(
             sets,
             propagate,
             overflow,
+            cross_section,
         } => {
             if sets.is_empty() {
                 return Err(Refusal::BadRequest("a fillet has at least one set".to_string()));
@@ -999,7 +1017,9 @@ pub fn build_feature(
                 })
                 .collect::<Result<_, Refusal>>()?;
             Ok(Feature::Fillet(
-                FilletFeature::new(name, sets, *propagate).with_overflow(kernel_overflow(*overflow)),
+                FilletFeature::new(name, sets, *propagate)
+                    .with_overflow(kernel_overflow(*overflow))
+                    .with_cross_section(kernel_cross_section(*cross_section)),
             ))
         }
         FeatureSpec::Chamfer { sets, propagate } => {

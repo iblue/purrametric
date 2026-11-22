@@ -30,12 +30,12 @@ use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
     DeleteFaceFeature, Draft, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
-    FeatureParameter, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature,
-    HollowSide, KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature,
-    ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout,
-    PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint,
-    ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide,
-    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep,
+    FeatureParameter, FilletCrossSection, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape,
+    HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, Look,
+    LookAxis, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
+    PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
+    ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature,
+    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep,
     TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_geometry::CubicEnds;
@@ -419,6 +419,8 @@ enum FeatureFile {
         keeps_edges: bool,
         #[serde(default, skip_serializing_if = "OverflowFile::is_default")]
         overflow: OverflowFile,
+        #[serde(default, skip_serializing_if = "FilletCrossSectionFile::is_default")]
+        cross_section: FilletCrossSectionFile,
     },
     Chamfer {
         name: NameIndex,
@@ -701,6 +703,30 @@ enum OverflowFile {
     KeepEdge,
     KeepEdgeOrFallback,
     KeepSurface,
+}
+
+/// The cross section of the rounds of a fillet. The default, the circle, is not written, so that files written before
+/// the choice existed read as they were, and files that keep the default stay as they were.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum FilletCrossSectionFile {
+    #[default]
+    Circular,
+    Conic {
+        rho: f64,
+    },
+}
+
+impl FilletCrossSectionFile {
+    /// Whether it is the default, which is not written.
+    fn is_default(&self) -> bool {
+        matches!(self, FilletCrossSectionFile::Circular)
+    }
 }
 
 /// Whether a number is exactly 0, the default of a number that is not written then.
@@ -1954,6 +1980,10 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 Overflow::KeepEdge => OverflowFile::KeepEdge,
                 Overflow::KeepEdgeOrFallback => OverflowFile::KeepEdgeOrFallback,
                 Overflow::KeepSurface => OverflowFile::KeepSurface,
+            },
+            cross_section: match f.cross_section() {
+                FilletCrossSection::Circular => FilletCrossSectionFile::Circular,
+                FilletCrossSection::Conic { rho } => FilletCrossSectionFile::Conic { rho },
             },
         },
         Feature::Chamfer(f) => FeatureFile::Chamfer {
@@ -3274,6 +3304,7 @@ impl NameReader<'_> {
                 propagate,
                 keeps_edges,
                 overflow,
+                cross_section,
                 ..
             } => {
                 if sets.is_empty() {
@@ -3290,13 +3321,18 @@ impl NameReader<'_> {
                     })
                     .collect::<Result<_, Refusal>>()?;
                 Feature::Fillet(
-                    FilletFeature::new(self.at(*name)?, sets, *propagate).with_overflow(match overflow {
-                        OverflowFile::ByConvexity if *keeps_edges => Overflow::KeepEdge,
-                        OverflowFile::ByConvexity => Overflow::ByConvexity,
-                        OverflowFile::KeepEdge => Overflow::KeepEdge,
-                        OverflowFile::KeepEdgeOrFallback => Overflow::KeepEdgeOrFallback,
-                        OverflowFile::KeepSurface => Overflow::KeepSurface,
-                    }),
+                    FilletFeature::new(self.at(*name)?, sets, *propagate)
+                        .with_overflow(match overflow {
+                            OverflowFile::ByConvexity if *keeps_edges => Overflow::KeepEdge,
+                            OverflowFile::ByConvexity => Overflow::ByConvexity,
+                            OverflowFile::KeepEdge => Overflow::KeepEdge,
+                            OverflowFile::KeepEdgeOrFallback => Overflow::KeepEdgeOrFallback,
+                            OverflowFile::KeepSurface => Overflow::KeepSurface,
+                        })
+                        .with_cross_section(match *cross_section {
+                            FilletCrossSectionFile::Circular => FilletCrossSection::Circular,
+                            FilletCrossSectionFile::Conic { rho } => FilletCrossSection::Conic { rho },
+                        }),
                 )
             }
             FeatureFile::Chamfer {

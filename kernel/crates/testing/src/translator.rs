@@ -70,10 +70,10 @@ use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
     AngleFrom, BasePlane, BugSink, ChamferFeature, ChamferMeasure, ChamferSet, CopyOf, Draft, EndCondition,
-    ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet,
-    Located, LoftConnection, LoftFeature, Need, Overflow, ParameterError, Part, PatternFeature, PlaneChoice,
-    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
-    RevolveFeature, SketchEntry, SketchFeature, State, SweepFeature, ToolOperation,
+    ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError, FeatureFailure, FilletCrossSection,
+    FilletFeature, FilletSet, Located, LoftConnection, LoftFeature, Need, Overflow, ParameterError, Part,
+    PatternFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult,
+    RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, SweepFeature, ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
@@ -111,6 +111,10 @@ const MAX_INTERSECTION_ORDERS: usize = 24;
 /// The number of the first copy of a pattern in the queries of CADFS, which number the copies of each
 /// pattern from 1, the seed not among them.
 const FIRST_COPY: u32 = 1;
+
+/// The place of the shoulder of a conic fillet whose program does not give `rho`: the default of the fillet of the
+/// system the programs come from, the parabola.
+const DEFAULT_CONIC_RHO: f64 = 0.5;
 
 /// The index of the kernel's instances along the single direction of a pattern of the library: the seed's.
 const FIRST_INDEX: u32 = 1;
@@ -2070,8 +2074,10 @@ impl Builder<'_> {
     /// its two rounds of radius 5 without the parameter are two cylinders in the reference, and propagated they run on
     /// over the arcs of an earlier round into a pocket.
     ///
-    /// A conic cross section, variable radii, a partial fillet and settings per vertex are unsupported, each with its
-    /// own reason; chamfers are another operation.
+    /// `crossSection : FilletCrossSection.CONIC` is the conic of [`FilletCrossSection::Conic`] with the shoulder at
+    /// `rho`, [`DEFAULT_CONIC_RHO`] where the program leaves it out; a `rho` beside the circle shapes nothing. The cross
+    /// section by curvature, variable radii, a partial fillet and settings per vertex are unsupported, each with its own
+    /// reason; chamfers are another operation.
     fn fillet(&mut self, args: &[Expr]) -> Step {
         let (id, _) = args
             .get(1)
@@ -2086,9 +2092,9 @@ impl Builder<'_> {
         for (key, value) in entries {
             let supported = match key.as_str() {
                 "entities" | "radius" | "tangentPropagation" | "allowEdgeOverflow" | "defaultsChanged" => true,
-                "crossSection" => matches!(value, Expr::Name(n) if n.ends_with(".CIRCULAR")),
-                // The shape of a conic cross section, which the cross section reports first.
-                "rho" => !matches!(map.get("crossSection"), Some(Expr::Name(n)) if !n.ends_with(".CIRCULAR")),
+                "crossSection" => matches!(value, Expr::Name(n) if n.ends_with(".CIRCULAR") || n.ends_with(".CONIC")),
+                // The shape of a conic cross section, which an unsupported cross section reports first.
+                "rho" => true,
                 "vertexSettings" => *value == Expr::List(Vec::new()),
                 "isVariable" | "isPartial" => *value == Expr::Bool(false),
                 _ => false,
@@ -2113,7 +2119,18 @@ impl Builder<'_> {
         } else {
             Overflow::ByConvexity
         };
-        let feature = FilletFeature::new(name, vec![FilletSet { targets, radius }], propagate).with_overflow(overflow);
+        let cross_section = match map.get("crossSection") {
+            Some(Expr::Name(n)) if n.ends_with(".CONIC") => FilletCrossSection::Conic {
+                rho: match map.get("rho") {
+                    Some(rho) => rho.number().ok_or_else(|| syntax("the rho of a fillet"))?,
+                    None => DEFAULT_CONIC_RHO,
+                },
+            },
+            _ => FilletCrossSection::Circular,
+        };
+        let feature = FilletFeature::new(name, vec![FilletSet { targets, radius }], propagate)
+            .with_overflow(overflow)
+            .with_cross_section(cross_section);
         let at = self.part.insert(Feature::Fillet(feature));
         Ok(self.part.regenerate(at))
     }
@@ -8035,6 +8052,35 @@ mod tests {
     }
 
     #[test]
+    fn a_conic_fillet_keeps_its_shoulder_and_a_rho_beside_the_circle_shapes_nothing() {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
+        let round = |more: &str| format!("{base}\n{}", fillet(std::slice::from_ref(&cap), 1.0, more));
+        for (more, section) in [
+            (
+                ", \"crossSection\" : FilletCrossSection.CONIC, \"rho\" : 0.3",
+                FilletCrossSection::Conic { rho: 0.3 },
+            ),
+            (
+                ", \"crossSection\" : FilletCrossSection.CONIC",
+                FilletCrossSection::Conic { rho: DEFAULT_CONIC_RHO },
+            ),
+            (
+                ", \"crossSection\" : FilletCrossSection.CIRCULAR, \"rho\" : 0.3",
+                FilletCrossSection::Circular,
+            ),
+            ("", FilletCrossSection::Circular),
+        ] {
+            let translation = translate(&round(more)).expect("translated");
+            assert!(translation.result.is_ok(), "{:?}", translation.result.err());
+            let Feature::Fillet(fillet) = &translation.part.features()[2] else {
+                panic!("the third feature is the fillet");
+            };
+            assert_eq!(fillet.cross_section(), section, "{more}");
+        }
+    }
+
+    #[test]
     fn a_fillet_propagates_only_where_the_program_says_so() {
         let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
         let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
@@ -8642,8 +8688,8 @@ mod tests {
         let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");
         for (more, reason) in [
             (
-                ", \"crossSection\" : FilletCrossSection.CONIC, \"rho\" : 0.5",
-                "fillet crossSection FilletCrossSection.CONIC",
+                ", \"crossSection\" : FilletCrossSection.CURVATURE",
+                "fillet crossSection FilletCrossSection.CURVATURE",
             ),
             (", \"isVariable\" : true", "fillet isVariable true"),
         ] {

@@ -131,6 +131,12 @@ pub enum ParameterError {
     },
     /// Extrude as a surface with a draft: a contour of curves has no outside for its boundary to move to.
     DraftOnSurface,
+    /// Fillet with a conic cross section: the place of its shoulder outside (0, 1), both ends excluded: at 0 the arc
+    /// is the straight chord, at 1 the sharp corner of the tangents.
+    ConicShapeOutOfRange {
+        /// The place of the shoulder between the middle of the contact points (0) and the apex (1).
+        rho: f64,
+    },
     /// Extrude: a blind or symmetric length not above 0; chamfer: a length not above 0; extend surface: a distance
     /// not above 0; linear pattern: a spacing not above 0.
     LengthNotPositive {

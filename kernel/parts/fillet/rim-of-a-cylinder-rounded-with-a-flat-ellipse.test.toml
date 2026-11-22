@@ -1,0 +1,16 @@
+description = "The rim of a cylinder of radius 10 and height 10 rounded with a conic of radius 3 and rho 0.3, an ellipse whose reach the weights of the one rational quadratic bound: the sweep of the arc about the axis."
+
+# Checked by hand: the ellipse of rho 0.3 (w = 3/7) between the contact points 3 from the corner takes A = 2.56330 off
+# it, its centroid 0.76222 from both faces (Green's theorem over the boundary); by Pappus 1000 π - 2 π (10 - 0.76222)
+# · 2.56330 = 2992.812.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 2992.812135608605
+area = 1158.5783626473508
+centroid = [-0.0000000000000003961408273866832, 0.0000000000000004254845923782894, 4.79045045847355]

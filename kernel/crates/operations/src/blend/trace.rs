@@ -62,7 +62,7 @@ use pm_geometric_algorithms::{
 use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
     Circle, ContactCurve, Continuation, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve,
-    PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period,
+    PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, Symmetry, covers_period,
     rest_of_period,
 };
 use pm_numerics::{
@@ -315,13 +315,6 @@ fn surface_failure(edge: EdgeId, why: BlendSurfaceError) -> BlendError {
         BlendSurfaceError::TooNarrow(_) => BlendError::TooSmall(edge),
         BlendSurfaceError::Unsupported => BlendError::Unsupported(BlendUnsupported::Surface(edge)),
     }
-}
-
-/// The box of the places (u, v) of `blended` over the range of u and the whole range of its cross section, which a
-/// question about its domain asks of the surface.
-fn section_box(blended: &Blended, range: (f64, f64)) -> Box2 {
-    let (v0, v1) = blended.section_range();
-    Box2::new(Vec2::new(range.0, v0), Vec2::new(range.1, v1))
 }
 
 /// The surface of the blend of `edge` with the cross section `section` ([`blend_of_edge`]), whose supports become
@@ -713,11 +706,8 @@ impl TracedPiece {
     /// # Cost
     /// The domain of the blend surface over the range and the fits of the contact curves.
     pub fn refit(&mut self, range: (f64, f64)) -> Result<(), BlendError> {
-        let domain = self.blended.surface.domain(section_box(&self.blended, range));
-        for side in [SurfaceSide::UMin, SurfaceSide::UMax] {
-            if let Some(limit) = domain.limit(side) {
-                return Err(BlendError::CannotExtend(ExtendTarget::Edge(self.edge), limit));
-            }
+        if let Some((limit, _)) = self.blended.ends_within(range).into_iter().flatten().next() {
+            return Err(BlendError::CannotExtend(ExtendTarget::Edge(self.edge), limit));
         }
         self.range = range;
         for (side, slot) in [SupportSide::Left, SupportSide::Right]
@@ -1791,8 +1781,10 @@ fn sphere_corner(
         };
     }
     let chain_of = |i: usize| &chains[edges[i].0];
-    // Sections without a ball have no sphere: their mitre goes first, and [`super::chamfer_corner`] cuts its apex off.
-    if !chain_of(here[0].0).section.rolls_a_ball() {
+    // A chord has no sphere: its mitre goes first, and [`super::chamfer_corner`] cuts its apex off. A conic has no
+    // sphere either and no flat corner: where its chains close the corner, they have no constant radius below and the
+    // corner needs the setback patch.
+    if chain_of(here[0].0).section.is_chord() {
         return Ok(None);
     }
     let convex = chain_of(here[0].0).convex;
@@ -4012,23 +4004,19 @@ fn walk_beyond(
             Ok(blended) => {
                 // Beyond the end of the chain the blend may end before the range: the sheet reaches as far as it
                 // does, and the segments decide whether the faces at the vertex cap it before.
-                let domain = blended.surface.domain(section_box(
-                    &blended,
-                    (
-                        smaller_exact(
-                            range_end,
-                            at.t,
-                            "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
-                        ),
-                        larger_exact(
-                            range_end,
-                            at.t,
-                            "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
-                        ),
+                let ends = blended.ends_within((
+                    smaller_exact(
+                        range_end,
+                        at.t,
+                        "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
+                    ),
+                    larger_exact(
+                        range_end,
+                        at.t,
+                        "the ends of a range of u in either order, ordered for its box; a tie changes nothing",
                     ),
                 ));
-                let side = if upper { SurfaceSide::UMax } else { SurfaceSide::UMin };
-                let Some(limit) = domain.limit(side) else {
+                let Some((limit, ended)) = ends[usize::from(upper)] else {
                     out.push(rolled_piece(piece, blended, toward(range_end), supports, rolls_on)?);
                     return Ok(Beyond {
                         pieces: out,
@@ -4040,7 +4028,6 @@ fn walk_beyond(
                 if compare_parameters(range_end, edge_end) != ahead {
                     return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
                 }
-                let ended = if upper { domain.range.max.x } else { domain.range.min.x };
                 let mut last = None;
                 for depth in (1..=BLEND_MARCH_HALVINGS).rev() {
                     let end = ended + (at.t - ended) / f64::from(1u32 << depth);
@@ -4157,11 +4144,8 @@ fn rolled_part(
     supports: [FaceId; 2],
     rolls_on: [Option<EdgeId>; 2],
 ) -> Result<TracedPiece, BlendError> {
-    let domain = blended.surface.domain(section_box(&blended, range));
-    for side in [SurfaceSide::UMin, SurfaceSide::UMax] {
-        if let Some(limit) = domain.limit(side) {
-            return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
-        }
+    if let Some((limit, _)) = blended.ends_within(range).into_iter().flatten().next() {
+        return Err(BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), limit));
     }
     let contact = |side: SupportSide| {
         blended
@@ -4287,7 +4271,7 @@ fn cliff_from_start(
         return Ok(None);
     };
     let chain = &chains[piece.chain];
-    // A chamfer has no ball to roll along an edge: its contact curve overflows and notches.
+    // A chamfer and a conic have no ball to roll along an edge: their contact curves overflow and notch.
     if !chain.section.rolls_a_ball() {
         return Ok(None);
     }
@@ -5734,11 +5718,11 @@ impl<'w> Builder<'w> {
         );
         let window = sheet_window(e.curve(), (t0, t1), range, width);
         let blended = blend.blended.extended(window.0, window.1);
-        let domain = blended.surface.domain(section_box(&blended, range));
         // Where the range of the surface ends before the reach, the sheet reaches as far as it does: whether the
         // contact curves are ended before is decided with the segments, and only then is the end a failure.
-        for (k, side) in [SurfaceSide::UMin, SurfaceSide::UMax].into_iter().enumerate() {
-            if let Some(limit) = domain.limit(side) {
+        let ends = blended.ends_within(range);
+        for (k, end) in ends.into_iter().enumerate() {
+            if let Some((limit, _)) = end {
                 self.bounded.insert((edge, k), limit);
             }
         }
@@ -5763,7 +5747,7 @@ impl<'w> Builder<'w> {
         // Where the range ends with the cross sections, the fit of a contact curve up to that end may fail where the
         // surface degenerates: the end is moved back towards the edge in steps that double, from the depth of the
         // bisection that found it to half the way, as for a blend after a change of support ([`walk_beyond`]).
-        let ended = (domain.range.min.x, domain.range.max.x);
+        let ended = (ends[0].map_or(range.0, |(_, u)| u), ends[1].map_or(range.1, |(_, u)| u));
         let mut contacts = None;
         let mut failure = None;
         for depth in (0..=BLEND_MARCH_HALVINGS).rev() {

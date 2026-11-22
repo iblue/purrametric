@@ -52,6 +52,8 @@ mod blended_tests;
 #[cfg(test)]
 mod chord_tests;
 #[cfg(test)]
+mod conic_tests;
+#[cfg(test)]
 mod contact_tests;
 #[cfg(test)]
 mod course_tests;

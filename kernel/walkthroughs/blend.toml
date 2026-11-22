@@ -265,7 +265,7 @@ title = "Intersection of a piece fails"
 group = "error"
 why = "The sewing asks for a cut the intersection cannot give: its failure is reported with the piece and its partner."
 part = "bugs/crossed-revolved-arc-segments-intersected-base-and-crossing-edges-r8"
-stops = [[28.8, "Built"], [29.0, "Operation.Blend.IntersectionFailed"]]
+stops = [[28.8, "Built"], [30.0, "Operation.Blend.IntersectionFailed"]]
 
 [[case]]
 id = "splits-body"

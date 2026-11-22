@@ -7,6 +7,7 @@ import type { CircularSecond } from "./CircularSecond";
 import type { Draft } from "./Draft";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { ExtrudeStart } from "./ExtrudeStart";
+import type { FilletCrossSection } from "./FilletCrossSection";
 import type { FilletSet } from "./FilletSet";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
@@ -150,7 +151,11 @@ propagate: boolean,
 /**
  * What happens where a round overflows a sharp edge of the opposite convexity.
  */
-overflow: Overflow, } | { "type": "chamfer", 
+overflow: Overflow, 
+/**
+ * The cross section of all rounds.
+ */
+crossSection: FilletCrossSection, } | { "type": "chamfer", 
 /**
  * The sets of edges with their measure; at least one.
  */

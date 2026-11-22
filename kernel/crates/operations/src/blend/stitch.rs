@@ -69,8 +69,8 @@ use pm_naming::Name;
 use pm_numerics::{
     Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING,
     Placement, Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance,
-    consecutive_stops, exceeds_local_tolerance, floored_tolerance, larger_tolerance, largest_tolerance, orient,
-    part_bound, same_parameter, second_order_reach, smaller_exact,
+    consecutive_stops, exceeds_local_tolerance, floored_tolerance, larger_exact, larger_tolerance, largest_tolerance,
+    orient, part_bound, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -2028,8 +2028,10 @@ fn known_contacts(
 ///
 /// The reach of a touch: the blend lies δ²/(2r) above the support at the edge, so it touches the face within the
 /// tolerance only where δ ≤ √(2 · r · tol), the reach of the second order ([`second_order_reach`] of the curvature
-/// 1/r), with r the largest radius of the chain. Only an edge whose boxes of its spans meet the box of the contact
-/// curve grown by the reach is asked at all.
+/// 1/r), with r the radius of curvature of the cross section at its contact, the flattest along the chain: the larger of
+/// the largest radius of the chain and that of the section at the reference ([`pm_geometry::Blended::contact_radius`]),
+/// which differs from the radius of the ball on a conic. Only an edge whose boxes of its spans meet the box of the
+/// contact curve grown by the reach is asked at all.
 ///
 /// # Errors
 /// [`IntersectionError`] if a closest approach fails (only for values that are not numbers).
@@ -2039,10 +2041,16 @@ fn known_contacts(
 /// closest approach of the contact curve to its curve, and where it finds one a projection onto the blend.
 fn touches_beyond(world: &World, piece: &TracedPiece, f: FaceId, tol: f64) -> Result<Vec<Vec3>, IntersectionError> {
     // A section that crosses its supports has no second order against them: it cuts the face beyond, or misses it.
-    if !piece.blended.contacts_tangential() {
+    let Some(contact_radius) = piece.blended.contact_radius() else {
         return Ok(Vec::new());
-    }
-    let reach = second_order_reach(1.0 / piece.radius, tol);
+    };
+    let flattest = larger_exact(
+        piece.radius,
+        contact_radius,
+        "two radii of curvature of the section at its contact, the larger of which bounds the reach; a tie changes \
+         nothing",
+    );
+    let reach = second_order_reach(1.0 / flattest, tol);
     let mut touches = Vec::new();
     for side in 0..2 {
         let support = piece.supports[side];

@@ -233,14 +233,14 @@ const CROSSED_CONSUMED: f64 = 23.9;
 /// The faces of the body with both rounds while the arc face between them is left, and once they consumed it.
 const CROSSED_FACES: (u32, u32) = (7, 6);
 
-/// Radii beyond the sweep at which the fillet fails cleanly, never as a bug: from 29 on an intersection of the sewing
-/// fails. They lie inside the geometry, which the rounds fit up to 31.94: the ball of the round of the base edge touches
-/// the arc of the first segment (R = 64.665, centre Z = 15.716 above the base) at the height Z + R (r − Z) / (R − r),
-/// and the arc face rises no higher inside the second segment than its top, H = 47.787, which the contact reaches at
+/// Radii beyond the sweep at which the fillet fails cleanly, never as a bug: at 28.9 and from 30 to 31 an intersection
+/// of the sewing fails, while 29 and 29.5 build. They lie
+/// inside the geometry, which the rounds fit up to 31.94: the ball of the round of the base edge touches the arc of the
+/// first segment (R = 64.665, centre Z = 15.716 above the base) at the height Z + R (r − Z) / (R − r), and the arc face
+/// rises no higher inside the second segment than its top, H = 47.787, which the contact reaches at
 /// r = R H / (R + H − Z) = 31.944; the ball of the crossing edge has both contacts on their faces beyond that. The
-/// failures are a gap of the kernel, not of the geometry; a radius that builds there moves [`CROSSED_LARGEST`]. 28.9 is
-/// left out: it aborts in the march of an intersection.
-const CROSSED_FAILING: [f64; 3] = [29.0, 30.0, 31.0];
+/// failures are a gap of the kernel, not of the geometry; a radius that builds there moves [`CROSSED_LARGEST`].
+const CROSSED_FAILING: [f64; 3] = [28.9, 30.0, 31.0];
 
 /// Sweeps the crossed rounds in steps of `step` up to the last multiple at or below [`CROSSED_LARGEST`]: they build at
 /// every radius with a falling volume and the faces of [`CROSSED_FACES`], and fail cleanly at the radii of

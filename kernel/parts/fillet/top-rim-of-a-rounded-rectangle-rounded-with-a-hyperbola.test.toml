@@ -1,0 +1,16 @@
+description = "The top rim of an extruded rectangle 20 × 20 with corners of radius 4, one chain of lines and arcs, rounded with a conic of radius 2 and rho 0.7: a hyperbola, extruded along the lines and swept about the arcs, whose pieces meet at the joints."
+
+# Checked by hand: the hyperbola of rho 0.7 at r = 2 takes A = 0.29260 off the corner, its centroid 0.28764 from both
+# faces (Green's theorem over the boundary); along the four lines of 12 and, by Pappus, about the four quarter arcs of
+# radius 4: (400 - (4 - π) 16) · 10 - A · (48 + 2 π (4 - 0.28764)) = 3841.785.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 40
+vertices = 24
+genus = 0
+volume = 3841.7847307020093
+area = 1468.3268835816366
+centroid = [0.000000000000000045718530384849774, -0.00000000000000009143706076969955, 4.974425060354645]

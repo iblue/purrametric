@@ -98,6 +98,8 @@ pub enum FeatureSpec {
         propagate: bool,
         /// What happens where a round overflows a sharp edge of the opposite convexity.
         overflow: Overflow,
+        /// The cross section of all rounds.
+        cross_section: FilletCrossSection,
     },
     /// Edges cut along a straight chord.
     Chamfer {
@@ -1134,6 +1136,21 @@ pub enum Overflow {
     KeepSurface,
 }
 
+/// The cross section of the rounds of a fillet.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum FilletCrossSection {
+    /// The arc of the rolling ball; the default.
+    Circular,
+    /// The conic arc between the contact points of the same ball, tangent to both faces there.
+    Conic {
+        /// Where its shoulder lies between the middle of the contact points (0) and the corner where the tangents meet
+        /// (1), strictly between: below 1/2 an ellipse, at 1/2 a parabola, above a hyperbola.
+        rho: f64,
+    },
+}
+
 /// The shape of a hole.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -1405,16 +1422,36 @@ mod tests {
                 }],
                 propagate: true,
                 overflow,
+                cross_section: FilletCrossSection::Circular,
             };
             let json = serde_json::to_string(&spec).expect("serializes");
             assert_eq!(
                 json,
                 format!(
-                    r#"{{"type":"fillet","sets":[{{"targets":[2],"radius":1.5}}],"propagate":true,"overflow":"{text}"}}"#
+                    r#"{{"type":"fillet","sets":[{{"targets":[2],"radius":1.5}}],"propagate":true,"overflow":"{text}","crossSection":{{"type":"circular"}}}}"#
                 )
             );
             assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
         }
+    }
+
+    #[test]
+    fn a_fillet_carries_its_conic_cross_section_on_the_wire() {
+        let spec = FeatureSpec::Fillet {
+            sets: vec![FilletSet {
+                targets: vec![NameId(2)],
+                radius: 1.5,
+            }],
+            propagate: false,
+            overflow: Overflow::ByConvexity,
+            cross_section: FilletCrossSection::Conic { rho: 0.5 },
+        };
+        let json = serde_json::to_string(&spec).expect("serializes");
+        assert!(
+            json.ends_with(r#""crossSection":{"type":"conic","rho":0.5}}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
     }
 
     #[test]

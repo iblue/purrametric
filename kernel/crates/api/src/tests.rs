@@ -10,11 +10,11 @@ use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
     CircularDirection, CircularSecond, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec,
-    FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection,
-    LoftConnectionSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
-    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult,
-    RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    FilletCrossSection, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
+    LinearDirection, LoftConnectionSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView,
+    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
+    ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -1180,6 +1180,7 @@ fn unsupported_and_wrong_requests_are_refused() {
         sets: Vec::new(),
         propagate: false,
         overflow: Overflow::ByConvexity,
+        cross_section: FilletCrossSection::Circular,
     };
     assert!(matches!(
         ui.refused(RequestBody::Edit {
@@ -1234,6 +1235,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
         }],
         propagate: true,
         overflow: Overflow::ByConvexity,
+        cross_section: FilletCrossSection::Circular,
     };
     let (rounded, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: fillet(2.0) },
@@ -1405,6 +1407,7 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
         }],
         propagate: true,
         overflow,
+        cross_section: FilletCrossSection::Circular,
     };
     let (by_convexity, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -1471,6 +1474,7 @@ fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is
         }],
         propagate: true,
         overflow,
+        cross_section: FilletCrossSection::Circular,
     };
     part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {

@@ -467,6 +467,10 @@ export const en = {
   'fillet.overflow.keepEdge': 'Keep edge',
   'fillet.overflow.keepEdgeOrFallback': 'Keep edge, else overflow',
   'fillet.overflow.keepSurface': 'Keep surface',
+  'fillet.crossSection': 'Cross section',
+  'fillet.crossSection.circular': 'Circular',
+  'fillet.crossSection.conic': 'Conic',
+  'fillet.rho': 'Rho',
   'chamfer.set': 'Edges',
   'chamfer.targets': 'Edges and faces',
   'chamfer.targetsHint': 'Pick edges, or faces whose edges are cut.',
@@ -1036,6 +1040,7 @@ export const en = {
     'vertex or a plane parallel to the sketch.',
   'error.Parameter.DraftAngleOutOfRange': 'The draft angle must lie between 0° and 90°.',
   'error.Parameter.DraftOnSurface': 'A surface has no draft: its contours have no outside. Turn the draft off.',
+  'error.Parameter.ConicShapeOutOfRange': 'Rho of a conic cross section must lie between 0 and 1.',
   'error.Parameter.SurfaceCrossesItself':
     'The surface runs through itself along the path. Shorten the profile or widen the bends of the path.',
   'error.Parameter.EndOnWrongSide':

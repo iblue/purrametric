@@ -10,8 +10,8 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 use crate::prelude::*;
 use crate::tests::{block, circle, extrude_with, face_reference, sketch_on};
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletFeature, FilletSet,
-    OperationError, Overflow, ParameterError, ParameterGeometry, Part, PlaneChoice, ReferenceError,
+    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletCrossSection, FilletFeature,
+    FilletSet, OperationError, Overflow, ParameterError, ParameterGeometry, Part, PlaneChoice, ReferenceError,
 };
 use pm_operations::OverflowPolicy;
 
@@ -375,4 +375,56 @@ fn the_lid_of_the_block_is_the_same_whatever_the_overflow() {
         assert_eq!(other.0, volumes[0].0);
         assert!((other.1 - volumes[0].1).abs() < LINEAR_RESOLUTION, "{volumes:?}");
     }
+}
+
+#[test]
+fn a_conic_fillet_takes_its_shoulder_from_rho_and_refuses_one_outside_the_open_range() {
+    // The lid of the block of 20 × 10 × 5 rounded with the parabola of r = 2: each of its four edges loses r²/6 instead
+    // of the spandrel of the circle, and a shoulder at 0 or 1 is no conic.
+    let build = |section: FilletCrossSection| {
+        let mut block = block();
+        let lid = face_reference(&block.part, 1, Token::End);
+        let name = block.part.new_feature_name(Token::Fillet);
+        let sets = vec![FilletSet {
+            targets: vec![lid],
+            radius: 2.0,
+        }];
+        let fillet = FilletFeature::new(name, sets, true).with_cross_section(section);
+        let at = block.part.insert(Feature::Fillet(fillet));
+        block.part.regenerate(at).map(|()| volume(&block.part, at))
+    };
+    let circle = build(FilletCrossSection::Circular).expect("the circle builds");
+    let parabola = build(FilletCrossSection::Conic { rho: 0.5 }).expect("the parabola builds");
+    assert!(
+        parabola > circle,
+        "a parabola is fuller than the circle at a right angle: {parabola} {circle}"
+    );
+    for rho in [0.0, 1.0, -0.5, f64::NAN] {
+        let failure = build(FilletCrossSection::Conic { rho }).expect_err("no conic");
+        assert!(
+            matches!(
+                failure.error,
+                FeatureError::Parameter(ParameterError::ConicShapeOutOfRange { .. })
+            ),
+            "{rho}: {:?}",
+            failure.error
+        );
+    }
+}
+
+#[test]
+fn a_fillet_keeps_its_cross_section_with_another_radius() {
+    let name = Part::new(std::sync::Arc::new(crate::tests::Collect::default())).new_feature_name(Token::Fillet);
+    let sets = vec![FilletSet {
+        targets: Vec::new(),
+        radius: 1.0,
+    }];
+    let plain = FilletFeature::new(name, sets, true);
+    assert_eq!(plain.cross_section(), FilletCrossSection::Circular);
+    let conic = plain.clone().with_cross_section(FilletCrossSection::Conic { rho: 0.4 });
+    assert_eq!(
+        conic.with_radius(2.0).cross_section(),
+        FilletCrossSection::Conic { rho: 0.4 }
+    );
+    assert_eq!(conic.with_cross_section(FilletCrossSection::Circular), plain);
 }
