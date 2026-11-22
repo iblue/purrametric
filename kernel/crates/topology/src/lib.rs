@@ -54,6 +54,7 @@ mod world;
 
 pub use chains::EdgeChain;
 pub use check::{CheckError, CheckScope};
+pub use copy::BodyCopy;
 pub use handles::{
     BodyMut, BodyRef, EdgeMut, EdgeRef, FaceMut, FaceRef, GenusError, LaneMut, LaneRef, LoopRef, ShellRef, VertexMut,
     VertexRef,

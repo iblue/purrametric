@@ -1408,7 +1408,7 @@ fn corners_that_meet_only_within_a_tolerance_above_the_largest_fail() {
 }
 
 /// A solid ball named after `n`: one face on a whole sphere, without loops.
-fn ball(world: &mut World, n: u32, centre: Vec3, r: f64) -> BodyId {
+pub(crate) fn ball(world: &mut World, n: u32, centre: Vec3, r: f64) -> BodyId {
     let body = world.add_body(pm_topology::BodyKind::Solid, name(Token::Body, n));
     let shell = world.add_shell(body);
     let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");

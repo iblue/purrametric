@@ -7,14 +7,16 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{Curve, Cylinder, Frame, Plane, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec2, Vec3, sqrt};
+use pm_numerics::{Vec2, Vec3, acos, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, World};
 
+use crate::boolean_tests::extruded_from;
 use crate::boolean_tests::{block, column, extruded, name_all};
 use crate::prelude::*;
+use crate::tests::segment as side;
 use crate::tests::{segment, slot};
-use crate::{BoolOp, ProfileLoop, SkinCell, SkinError};
+use crate::{BoolOp, ProfileLoop, SkinCell, SkinError, SolidOffsetError};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -412,13 +414,51 @@ fn solid_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> f6
             SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
         })
         .expect("the solid has an offset");
+    let [offset] = offset.as_slice() else {
+        panic!("one solid, got {offset:?}");
+    };
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
-    assert_eq!(world.body(offset.body).kind(), BodyKind::Solid);
-    assert_eq!(counts(world, offset.body), before, "the topology stays");
+    assert_eq!(world.body(*offset).kind(), BodyKind::Solid);
+    assert_eq!(counts(world, *offset), before, "the topology stays");
     assert_eq!(counts(world, body), before, "the solid given stays");
     name_all(world);
-    assert_eq!(world.deep_check(Some(offset.body)), vec![], "the full check");
-    offset.body
+    assert_eq!(world.deep_check(Some(*offset)), vec![], "the full check");
+    *offset
+}
+
+/// The regularized offset of the solid `body` with the distance `distance` per face, checked: valid solids, the solid
+/// given unchanged and no piece of the decomposition left. Its solids.
+fn regular_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> f64) -> Vec<BodyId> {
+    name_all(world);
+    let before = counts(world, body);
+    let bodies_before = world.bodies().iter().count();
+    let offset = world
+        .offset_solid(body, distance, |cell| match cell {
+            SkinCell::Body => name(Token::Body, 9),
+            SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
+        })
+        .expect("the solid has an offset");
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(counts(world, body), before, "the solid given stays");
+    assert_eq!(
+        world.bodies().iter().count(),
+        bodies_before + offset.len(),
+        "the pieces are gone"
+    );
+    name_all(world);
+    for &b in &offset {
+        assert_eq!(world.body(b).kind(), BodyKind::Solid);
+        assert_eq!(world.deep_check(Some(b)), vec![], "the full check");
+    }
+    offset
+}
+
+/// The skin of all faces of the solid `body` at `distance`, without a decomposition, taken back: whether the raw
+/// offset keeps the topology of the solid and runs into nothing.
+fn raw_skin(world: &mut World, body: BodyId, distance: f64) -> Result<(), SkinError> {
+    let skin = crate::skin::solid_skin(world, body, |_| distance, |_| name(Token::Body, 9))?;
+    world.remove_body(skin.body);
+    Ok(())
 }
 
 /// The face of `body` whose normal at its inner point is `normal`.
@@ -471,40 +511,61 @@ fn faces_tangent_to_each_other_that_move_apart_have_no_offset() {
         |face| if face == flat { 0.0 } else { -0.5 },
         |_| name(Token::Body, 9),
     );
-    assert!(matches!(failed, Err(SkinError::Steps(_))), "{failed:?}");
+    assert!(
+        matches!(failed, Err(SolidOffsetError::Skin(SkinError::Steps(_)))),
+        "{failed:?}"
+    );
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
 }
 
 #[test]
-fn a_hole_that_grows_past_the_offset_of_a_wall_passes_the_loop_of_the_top() {
+fn a_hole_that_grows_past_the_offset_of_a_wall_is_cut_from_the_offset_of_the_box() {
     // The box 20 × 20 × 10 with a hole of radius 2 about (16, 10), 2 from the wall at x = 20: moved inwards by 3,
-    // the hole has the radius 5 and reaches x = 21, beyond the wall at x = 17. On the top and the bottom its circle
-    // passes the outer loop.
+    // the hole has the radius 5 and reaches x = 21, beyond the wall at x = 17, so the loops of the top and the bottom
+    // pass each other. The offset is that of the box without the hole, (3, 3, 3) to (17, 17, 7), minus the grown
+    // hole: the disc of radius 5 cut at 1 from its centre loses the segment 25 · acos(0.2) − √24.
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
     let tool = column(&mut world, 2, 16.0, 10.0, 2.0, -1.0, 12.0);
     let holed = world.boolean(body, &[tool], BoolOp::Subtract).expect("a hole").bodies[0];
-    name_all(&mut world);
-    let before = sizes(&world);
-    let failed = world.offset_solid(holed, |_| -3.0, |_| name(Token::Body, 9));
-    assert!(matches!(failed, Err(SkinError::LoopsPass(_))), "{failed:?}");
-    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+    let raw = raw_skin(&mut world, holed, -3.0);
+    assert!(matches!(raw, Err(SkinError::LoopsPass(_))), "{raw:?}");
+    let offset = regular_offset(&mut world, holed, |_| -3.0);
+    assert_eq!(offset.len(), 1);
+    let disc = PI * 25.0 - (25.0 * acos(0.2) - sqrt(24.0));
+    let expected = 14.0 * 14.0 * 4.0 - disc * 4.0;
+    assert!(
+        near(volume(&world, offset[0]), expected),
+        "{}",
+        volume(&world, offset[0])
+    );
 }
 
 #[test]
-fn a_cavity_that_grows_into_the_offset_of_a_wall_runs_through_it() {
+fn a_cavity_that_grows_into_the_offset_of_a_wall_is_cut_from_it() {
     // The cube of 20 with the cavity (14, 8, 8) to (18, 12, 12), 2 from the wall at x = 20: moved inwards by 3, the
-    // cavity reaches x = 21, beyond the wall at x = 17. Their faces share no edge: the offset runs through itself.
+    // cavity reaches x = 21, beyond the wall at x = 17. Their faces share no edge, the raw offset runs through itself;
+    // the offset is the cube (3, 3, 3) to (17, 17, 17) minus the grown cavity (11, 5, 5) to (21, 15, 15).
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0));
     let tool = block(&mut world, 2, Vec3::new(14.0, 8.0, 8.0), Vec3::new(18.0, 12.0, 12.0));
     let hollow = world.boolean(body, &[tool], BoolOp::Subtract).expect("a cavity").bodies[0];
     assert_eq!(world.body(hollow).shells().count(), 2);
-    name_all(&mut world);
-    let before = sizes(&world);
-    let failed = world.offset_solid(hollow, |_| -3.0, |_| name(Token::Body, 9));
-    assert!(matches!(failed, Err(SkinError::Crosses(..))), "{failed:?}");
-    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+    let raw = raw_skin(&mut world, hollow, -3.0);
+    assert!(matches!(raw, Err(SkinError::Crosses(..))), "{raw:?}");
+    let offset = regular_offset(&mut world, hollow, |_| -3.0);
+    assert_eq!(offset.len(), 1);
+    assert_eq!(
+        world.body(offset[0]).shells().count(),
+        1,
+        "the cavity opened into the wall"
+    );
+    let expected = 14.0 * 14.0 * 14.0 - 6.0 * 10.0 * 10.0;
+    assert!(
+        near(volume(&world, offset[0]), expected),
+        "{}",
+        volume(&world, offset[0])
+    );
     // By 1 the cavity stays inside: the offset has both shells.
     let inner = solid_offset(&mut world, hollow, |_| -1.0);
     assert_eq!(world.body(inner).shells().count(), 2);
@@ -516,6 +577,19 @@ fn a_cavity_that_grows_into_the_offset_of_a_wall_runs_through_it() {
 }
 
 #[test]
+fn a_ring_thinner_than_twice_the_distance_has_no_offset() {
+    // The ring of radii 13 and 16, 10 high, open at its top, moved inwards by 3: the hole grows to the radius 16, the
+    // outside shrinks to 13. The ring is the disc minus the hole, and of their offsets nothing is left.
+    let mut world = World::new();
+    let body = column(&mut world, 1, 0.0, 0.0, 16.0, 0.0, 10.0);
+    let tool = column(&mut world, 2, 0.0, 0.0, 13.0, -1.0, 12.0);
+    let ring = world.boolean(body, &[tool], BoolOp::Subtract).expect("a ring").bodies[0];
+    let top = face_facing(&world, ring, Vec3::Z);
+    let offset = regular_offset(&mut world, ring, |face| if face == top { 0.0 } else { -3.0 });
+    assert_eq!(offset, vec![]);
+}
+
+#[test]
 fn a_plate_thinner_than_twice_the_distance_turns_its_side_inside_out() {
     // A disc of radius 10 and 3 thick moved inwards by 2: its top would lie at z = 1, below its bottom at z = 2, and
     // the two circles of its side pass each other.
@@ -524,6 +598,96 @@ fn a_plate_thinner_than_twice_the_distance_turns_its_side_inside_out() {
     name_all(&mut world);
     let before = sizes(&world);
     let failed = world.offset_solid(body, |_| -2.0, |_| name(Token::Body, 9));
-    assert!(matches!(failed, Err(SkinError::LoopsPass(_))), "{failed:?}");
+    assert!(
+        matches!(failed, Err(SolidOffsetError::Skin(SkinError::LoopsPass(_)))),
+        "{failed:?}"
+    );
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+#[test]
+fn edges_and_a_vertex_between_faces_that_stay_are_their_own_images() {
+    // The box 20 × 10 × 30 whose faces at x = 20, y = 10 and z = 30 stay and whose other faces move inwards by 2:
+    // the box from (2, 2, 2) to (20, 10, 30), with the corner (20, 10, 30) of the three faces that stay.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 30.0));
+    let stay = [Vec3::X, Vec3::Y, Vec3::Z].map(|n| face_facing(&world, body, n));
+    let inner = solid_offset(&mut world, body, |face| if stay.contains(&face) { 0.0 } else { -2.0 });
+    assert!(
+        near(volume(&world, inner), 18.0 * 8.0 * 28.0),
+        "{}",
+        volume(&world, inner)
+    );
+    assert!(has_vertex(&world, inner, Vec3::new(20.0, 10.0, 30.0)));
+}
+
+#[test]
+fn a_face_that_stays_grows_up_to_the_offsets_of_its_neighbours() {
+    // The box 20 × 10 × 30 moved outwards by 2 but at one face, which stays and grows by 2 to every side to meet the
+    // offsets of its neighbours: the box grown by 2 but on that side. Each face in turn, so that it is the first lane
+    // of some of its edges and the second of others.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 30.0));
+    for normal in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
+        let open = face_facing(&world, body, normal);
+        let outer = solid_offset(&mut world, body, |face| if face == open { 0.0 } else { 2.0 });
+        let grown = |size: f64, along: f64| size + 4.0 - 2.0 * along.abs();
+        let expected = grown(20.0, normal.x) * grown(10.0, normal.y) * grown(30.0, normal.z);
+        assert!(
+            near(volume(&world, outer), expected),
+            "{normal:?}: {}",
+            volume(&world, outer)
+        );
+    }
+}
+
+#[test]
+fn an_edge_that_runs_on_beyond_the_distance_still_meets_its_vertex() {
+    // The prism along x from 0 to 30 over the profile (y, z) = (6, 0), (20, 0), (20, 8), (0, 8), whose side from (0, 8)
+    // to (6, 0) leans with the normal (0, −0.8, −0.6). Its top stays, every other face moves inwards by 4. At the
+    // corner of the top, the leaning side and the end x = 0 the edge between the top and the end runs 5 along y, more
+    // than the distance: the section is (8, 4), (16, 4), (16, 8), (5, 8), of the area 38, over x from 4 to 26.
+    let mut world = World::new();
+    let corners = [(6.0, 0.0), (20.0, 0.0), (20.0, 8.0), (0.0, 8.0)].map(|(y, z)| Vec3::new(0.0, y, z));
+    let profile = ProfileLoop {
+        segments: (0..4)
+            .map(|i| side(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners: corners.to_vec(),
+    };
+    let frame = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+    let body = extruded_from(&mut world, 1, frame, &[profile], 30.0);
+    let top = face_facing(&world, body, Vec3::Z);
+    let inner = solid_offset(&mut world, body, |face| if face == top { 0.0 } else { -4.0 });
+    assert!(near(volume(&world, inner), 38.0 * 22.0), "{}", volume(&world, inner));
+    assert!(has_vertex(&world, inner, Vec3::new(4.0, 5.0, 8.0)));
+}
+
+#[test]
+fn a_curved_face_grows_to_meet_a_face_that_stays_at_a_flat_angle() {
+    // The ball of radius 50 cut at x = −44.75, where the normals of the sphere and of the cut meet at about 26°. The
+    // sphere moves inwards by 1.5, the cut stays: the offset is the ball of radius 48.5 cut at the same place, and the
+    // sphere grows beyond its own rim to the cut by more than the mitre of its tangent plane, which its bending adds.
+    let mut world = World::new();
+    let ball = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 50.0);
+    let cut = block(
+        &mut world,
+        2,
+        Vec3::new(-100.0, -100.0, -100.0),
+        Vec3::new(-44.75, 100.0, 100.0),
+    );
+    let cap = world
+        .boolean(ball, &[cut], BoolOp::Subtract)
+        .expect("a cut ball")
+        .bodies[0];
+    let flat = face_facing(&world, cap, -Vec3::X);
+    let inner = solid_offset(&mut world, cap, |face| if face == flat { 0.0 } else { -1.5 });
+    let (r, h) = (48.5, 48.5 - 44.75);
+    let expected = 4.0 / 3.0 * PI * r * r * r - PI * h * h * (3.0 * r - h) / 3.0;
+    let measured = world
+        .body(inner)
+        .mass_properties(1e-9 * expected)
+        .expect("converges")
+        .volume;
+    assert!((measured - expected).abs() < 1e-6 * expected, "{measured}");
 }

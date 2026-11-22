@@ -8,6 +8,18 @@ use crate::ids::{BodyId, FaceId};
 use crate::spec::{LaneSpec, LoopSpec};
 use crate::world::World;
 
+/// A copy of a body ([`World::copy_body_mapped`]).
+///
+/// Invariant: `faces` pairs every face of the original, in the order of their IDs, with its copy in `body`.
+/// Established by [`World::copy_body_mapped`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BodyCopy {
+    /// The copy.
+    pub body: BodyId,
+    /// Per face of the original its copy.
+    pub faces: Vec<(FaceId, FaceId)>,
+}
+
 impl World {
     /// A new body of the same kind with a copy of every shell, face, loop, lane, edge and vertex of `body`, in the same
     /// order and with the same connections. The copy shares all geometry (geometry is immutable and shared, and a
@@ -22,6 +34,15 @@ impl World {
     /// O(objects of the body), about 11 objects per face, no geometry; plus O(faces of the world) for finding the
     /// faces and the maps of the IDs, O(objects) large, freed afterwards.
     pub fn copy_body(&mut self, body: BodyId) -> BodyId {
+        self.copy_body_mapped(body).body
+    }
+
+    /// The copy of [`World::copy_body`], with the copy of every face of `body`: what a caller needs that changes
+    /// some faces of the copy.
+    ///
+    /// # Cost
+    /// That of [`World::copy_body`], and a pair of IDs per face.
+    pub fn copy_body_mapped(&mut self, body: BodyId) -> BodyCopy {
         let original = self.bodies.get(body).clone();
         let faces: Vec<FaceId> = self.body(body).faces().map(|f| f.id()).collect();
         let (edges, vertices) = self.edges_and_vertices(&faces);
@@ -44,6 +65,7 @@ impl World {
             self.edges.get_mut(new).smooth = data.smooth;
             edge_map.insert(e, new);
         }
+        let mut face_map = Vec::with_capacity(faces.len());
         for face in faces {
             let data = self.faces.get(face).clone();
             let loops = data
@@ -66,7 +88,7 @@ impl World {
                         .collect(),
                 })
                 .collect();
-            self.add_face(
+            let new = self.add_face(
                 shell_map[&data.shell],
                 data.surface,
                 data.facing,
@@ -74,8 +96,12 @@ impl World {
                 data.blend,
                 loops,
             );
+            face_map.push((face, new));
         }
-        copy
+        BodyCopy {
+            body: copy,
+            faces: face_map,
+        }
     }
 
     /// Compacts every arena and rewrites every reference to the new IDs. All IDs change, and the new world shares

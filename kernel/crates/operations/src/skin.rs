@@ -11,13 +11,13 @@
 //! | Edge | Its new curve |
 //! |---|---|
 //! | on the boundary of the faces (one face) | its image: the curve with the same curve in the parameter plane on the offset of the surface |
-//! | smooth, between two faces whose normals agree along it, moved by one distance | its image, which is the same on both offsets |
+//! | between two faces moved by one distance whose images of it agree: they are tangent along it, or the distance is 0 | its image, which is the same on both offsets |
 //! | smooth, between two faces moved by different distances | none: the offsets lie apart along it ([`SkinError::Steps`]) |
 //! | sharp | the intersection of the two offsets: towards the convex side the faces grow up to it, towards the concave side they are cut at it |
 //!
 //! | Vertex | Its new point |
 //! |---|---|
-//! | all its faces have one normal there and move by one distance | its image P + d · n |
+//! | all its faces move by one distance and their images of it agree: one normal there, or the distance 0 | its image P + d · n |
 //! | otherwise | the common point of its new edges: the two that meet most steeply give it, every other one runs through it |
 //!
 //! An edge that has to run on beyond its old end to its new vertex runs on along its curve. What does not work out
@@ -208,10 +208,11 @@ fn normal_at(face: FaceRef<'_>, uv: Vec2) -> Vec3 {
     face.surface().normal(uv.x, uv.y) * facing_sign(face)
 }
 
-/// Whether two unit normals agree for an offset by up to `lever`: they differ by less than moves a point at that
-/// distance by the linear resolution.
+/// Whether two unit normals agree for an offset by up to `lever`: a point moved by that distance along either lands
+/// at one place within the linear resolution, |a − b| · lever ≤ the resolution. Any two normals agree for a lever of
+/// zero: a point that does not move is its own image on both faces.
 fn agree(a: Vec3, b: Vec3, lever: f64) -> bool {
-    a.is_same_direction_within(b, lever.abs(), LINEAR_RESOLUTION)
+    (a * lever.abs()).coincides(b * lever.abs(), LINEAR_RESOLUTION)
 }
 
 /// Whether two faces move by the same distance: the distances as given, which are the same number where the caller
@@ -319,9 +320,72 @@ fn image(curve: &Curve, (t0, t1): (f64, f64), base: &Surface, plan: &FacePlan, o
     }
 }
 
+/// The bending of the offset by `signed` along the normal of `surface` at (u, v), as the growth of a face needs it
+/// ([`face_plans`]).
+struct Bending {
+    /// How much longer a length on the surface is than its image on the offset: along a principal direction of
+    /// curvature k (positive where the surface bends towards its normal) the offset scales lengths by
+    /// 1 − signed · k, so a length on the offset needs 1 / (1 − signed · k) of it on the surface. The larger over both
+    /// principal directions, and at least 1.
+    stretch: f64,
+    /// The largest principal curvature of the offset in magnitude, |k| / (1 − signed · k) over both directions.
+    curvature: f64,
+}
+
+/// The [`Bending`] of the offset of `surface` at (u, v) by `signed`; none where the distance reaches a centre of
+/// curvature within the linear resolution, where the offset has no length there. A point without a normal or second
+/// derivatives bends nothing that is known: 1 and 0. A plane bends nowhere, which the general case gives as well.
+///
+/// # Cost
+/// One evaluation of the surface with its second derivatives; nothing for a plane.
+fn bending(surface: &Surface, uv: Vec2, signed: f64) -> Option<Bending> {
+    let mut bent = Bending {
+        stretch: 1.0,
+        curvature: 0.0,
+    };
+    if let Surface::Plane(_) = surface {
+        return Some(bent);
+    }
+    let at = surface.derivatives(uv.x, uv.y, 2);
+    let (Some(_), Some(forms)) = (at.normal(), at.fundamental_forms()) else {
+        return Some(bent);
+    };
+    let principal = forms.principal();
+    for curvature in [principal.k1, principal.k2] {
+        let towards = compare_exact(
+            curvature * signed,
+            0.0,
+            "the product of a curvature and a distance: positive where the offset moves towards the centre",
+        ) == Ordering::Greater;
+        let scale = if towards {
+            let radius = 1.0 / curvature.abs();
+            match compare_with_tolerance(signed.abs(), radius, LINEAR_RESOLUTION) {
+                Comparison::Less => {}
+                Comparison::Within | Comparison::Greater => return None,
+            }
+            (radius - signed.abs()) / radius
+        } else {
+            1.0 + (curvature * signed).abs()
+        };
+        bent.stretch = larger_exact(
+            bent.stretch,
+            1.0 / scale,
+            "the factors of both principal directions, the larger of which bounds the stretch",
+        );
+        bent.curvature = larger_exact(
+            bent.curvature,
+            curvature.abs() / scale,
+            "the curvatures of the offset in both principal directions, the larger of which bounds its bending",
+        );
+    }
+    Some(bent)
+}
+
 /// The offsets of the faces ([`FacePlan`]), each at its distance in `distances` (same index as `faces`) over the box
 /// of its face grown by what its sharp edges may make it grow: at a sharp edge the distance from the image of the
-/// edge to the mitre there ([`mitre`]), d · tan(θ / 2) for one distance d and the angle θ between the normals.
+/// edge to the mitre there ([`mitre`]), d · tan(θ / 2) for one distance d and the angle θ between the normals, and
+/// what the bending of both offsets adds to it; that length lies on the offset, and on the surface of the face it is
+/// longer where the offset moves towards a centre of curvature ([`Bending`]).
 ///
 /// # Errors
 /// [`SkinError::SurfaceEnds`] for a face whose surface has no offset over that region.
@@ -344,22 +408,43 @@ fn face_plans(
             let [first, second] = lanes.as_slice() else {
                 continue;
             };
-            let (da, db) = (
-                distances[index[&first.face().id()]],
-                distances[index[&second.face().id()]],
-            );
+            // This face first: the mitre is measured from the image of the edge on its own offset.
+            let (own_lane, other_lane) = if first.face().id() == id {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            let (da, db) = (distance, distances[index[&other_lane.face().id()]]);
             for k in 0..=EDGE_PLACES {
                 let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
                 let (a, b) = (
-                    normal_at(first.face(), first.pcurve().eval(t)),
-                    normal_at(second.face(), second.pcurve().eval(t)),
+                    normal_at(own_lane.face(), own_lane.pcurve().eval(t)),
+                    normal_at(other_lane.face(), other_lane.pcurve().eval(t)),
                 );
                 let p = edge.curve().eval(t);
                 // Faces that lie apart along the edge do not meet: the edge fails when it is planned.
                 let Some(meet) = mitre(p, a, b, da, db) else {
                     continue;
                 };
-                let reach = meet.dist(p + a * da);
+                let other_signed = db * facing_sign(other_lane.face());
+                let (Some(own), Some(other)) = (
+                    bending(surface, own_lane.pcurve().eval(t), signed),
+                    bending(other_lane.face().surface(), other_lane.pcurve().eval(t), other_signed),
+                ) else {
+                    // The distance reaches a centre of curvature: the offset of the surface fails below.
+                    continue;
+                };
+                // The mitre is where the tangent planes of the offsets meet; the offsets bend away from them by up to
+                // κ · L² / 2 over the length L, which moves their meeting along the face by that over the sine of
+                // the angle between the normals.
+                let along = meet.dist(p + a * da);
+                let sine = a.cross(b).length();
+                let bent = (own.curvature + other.curvature) * along * along / 2.0;
+                let beyond = match classify(sine, ANGULAR_RESOLUTION) {
+                    Comparison::Greater => bent / sine,
+                    Comparison::Less | Comparison::Within => 0.0,
+                };
+                let reach = (along + beyond) * own.stretch;
                 growth = larger_exact(
                     growth,
                     reach,
@@ -505,8 +590,8 @@ fn edge_plan(
         .surface
         .intersect(&b.surface, &region, &Hints::default(), tol)
         .map_err(|_| lost)?;
-    // The branch that passes the mitre in the middle of the edge nearest, within the distance: a branch farther
-    // from the edge than its faces moved is another meeting of the two surfaces.
+    // The branch that passes the mitre in the middle of the edge nearest, within the distance and the tolerance: a
+    // branch farther from the edge than its faces moved is another meeting of the two surfaces.
     let middle = (range.0 + range.1) / 2.0;
     let target = mitre_at(middle)?;
     let mut nearest: Option<(usize, f64, f64)> = None;
@@ -524,13 +609,9 @@ fn edge_plan(
         }
     }
     let (k, at_middle, off) = nearest.ok_or(lost)?;
-    if compare_exact(
-        off,
-        reach,
-        "the distance of a branch from the mitre against the distance of the offset, the bound of the search",
-    ) == Ordering::Greater
-    {
-        return Err(lost);
+    match compare_with_tolerance(off, reach, tol) {
+        Comparison::Less | Comparison::Within => {}
+        Comparison::Greater => return Err(lost),
     }
     let branch = &found.branches[k];
     let along = edge.curve().derivatives(middle, 1).at(1);
@@ -586,10 +667,42 @@ fn around(curve: &Curve, at: f64, reach: f64) -> Option<(f64, f64)> {
     curve.domain(at - by, at + by).range.map(|range| range.ends())
 }
 
-/// The new place of `vertex` ([`VertexPlan`]). Where all its faces of the skin have one normal there, its image.
-/// Otherwise the point where the new curves of the two edges that meet most steeply at it come closest, searched
-/// along both from where they were, over a reach that grows until they meet ([`MEET_REACH_FIRST`]); every other edge
-/// of the vertex has to pass that point within its tolerance.
+/// The point of `curve` nearest to `point` around its parameter `at`: searched over the length `reach` on either side
+/// of `at`, which grows as the search of [`vertex_plan`] does ([`MEET_REACH_GROWTH`], [`MEET_REACH_ATTEMPTS`]) while
+/// the nearest point lies at an end of the range searched and the curve goes on beyond it. The parameter and the
+/// distance; none where the curve is not defined at `at`.
+///
+/// # Cost
+/// Up to [`MEET_REACH_ATTEMPTS`] projections onto the curve.
+fn nearest_around(curve: &Curve, at: f64, point: Vec3, reach: f64) -> Option<(f64, f64)> {
+    let mut reach = reach;
+    let mut nearest = None;
+    for _ in 0..MEET_REACH_ATTEMPTS {
+        let Some((lo, hi)) = around(curve, at, reach) else {
+            break;
+        };
+        let (t, d) = curve.project(point, lo, hi);
+        nearest = Some((t, d));
+        let at_end = |end: f64| compare_parameters(t, end) == Comparison::Within;
+        // A nearest point at an end of the range lies there because the range ends, unless the curve ends there.
+        let grown = around(curve, at, reach * MEET_REACH_GROWTH);
+        let goes_on = grown.is_some_and(|(glo, ghi)| {
+            (at_end(lo) && compare_parameters(glo, lo) == Comparison::Less)
+                || (at_end(hi) && compare_parameters(ghi, hi) == Comparison::Greater)
+        });
+        if !goes_on {
+            break;
+        }
+        reach *= MEET_REACH_GROWTH;
+    }
+    nearest
+}
+
+/// The new place of `vertex` ([`VertexPlan`]). Where all its faces of the skin move by one distance and their images
+/// of it agree, its image. Otherwise the point where the new curves of the two edges that meet most steeply at it
+/// come closest, searched along both from where they were, over a reach that grows until they meet
+/// ([`MEET_REACH_FIRST`]); every other edge of the vertex has to pass that point within its tolerance, searched along
+/// it the same way ([`nearest_around`]).
 ///
 /// # Errors
 /// [`SkinError::VertexSplits`] where the two edges do not meet within their tolerances, or another edge does not pass
@@ -694,8 +807,8 @@ fn vertex_plan(
             continue;
         }
         let other = plan(k);
-        let over = around(&other.curve, guess(*edge, *end), reach).ok_or(splits)?;
-        let (at, off) = other.curve.project(point, over.0, over.1);
+        let (at, off) =
+            nearest_around(&other.curve, guess(*edge, *end), point, MEET_REACH_FIRST * reach_of).ok_or(splits)?;
         match compare_with_tolerance(off, 0.0, other.tol + within) {
             Comparison::Less | Comparison::Within => {}
             Comparison::Greater => return Err(splits),
@@ -1020,8 +1133,21 @@ pub(crate) fn offset_faces(
     Ok(built(world, &plan, BodyKind::Sheet, name))
 }
 
-/// See [`crate::OperationsWorld::offset_solid`].
-pub(crate) fn offset_solid(
+/// The skin of all faces of the solid `body`, each moved by its own distance (`distance`), as a new solid: the plan
+/// ([`planned`]) built ([`built`]) and checked for faces apart that cut each other. The first step of
+/// [`crate::OperationsWorld::offset_solid`], which holds where the raw offset keeps the topology of the solid.
+///
+/// # Preconditions
+/// `body` is a solid; every distance is finite, and not all are zero.
+///
+/// # Errors
+/// Those of [`planned`]; [`SkinError::Crosses`] where two faces of the new solid that share no edge and no vertex cut
+/// each other. The world is unchanged then.
+///
+/// # Cost
+/// That of the plan for all faces of the solid, and the check of the new solid for faces that cut each other
+/// ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`]).
+pub(crate) fn solid_skin(
     world: &mut World,
     body: BodyId,
     distance: impl Fn(FaceId) -> f64,
