@@ -1141,6 +1141,11 @@ impl SurfaceEval for NurbsSurface {
 
     /// The range of the knots and the extension as far as it is regular (`Folds` beyond); a side with a pole ends at
     /// the range (`Pole`); periodic directions are periodic.
+    /// The range of the knots ([`NurbsSurface::knot_range`]), without the extension.
+    fn defined_region(&self) -> Option<Box2> {
+        Some(self.knot_range())
+    }
+
     fn domain(&self, within: Box2) -> Domain {
         let RegularRange { length } = self.regular_range();
         let mut range = within;

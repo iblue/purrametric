@@ -67,7 +67,7 @@
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 use std::fmt;
 use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
@@ -2966,6 +2966,13 @@ impl SurfaceEval for BlendSurface {
     /// In u the data of the fit ([`BlendSurface::data_range`]), with why they end on each side
     /// ([`DomainLimit::EndOfData`] at the end of their outermost chunk, beyond which nobody asked); in v unbounded on a
     /// circle and up to [`CHORD_PLACE_REACH`] on a chord. A closed edge is unbounded in u.
+    /// The range of the data in u ([`BlendSurface::data_range`]) times the cross section in v, a turn about the
+    /// middle of a circle or the reach of a chord, as the domain holds it.
+    fn defined_region(&self) -> Option<Box2> {
+        let (lo, hi) = self.data_range();
+        Some(self.domain(Box2::new(Vec2::new(lo, -PI), Vec2::new(hi, PI))).range)
+    }
+
     fn domain(&self, within: Box2) -> Domain {
         let mut domain = Domain::unlimited(within);
         if self.is_chord() {

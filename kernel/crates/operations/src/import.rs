@@ -718,7 +718,11 @@ fn check_faces(spec: &BoundarySpec) -> Result<(), ImportError> {
             return Err(ImportError::Unbounded(i));
         }
         if !face.points.is_empty() {
-            let whole = face.surface.principal_region(Box2::unbounded());
+            // A surface without an inverse in closed form over the region its definition gives, not its continuation.
+            let whole = face
+                .surface
+                .defined_region()
+                .unwrap_or_else(|| face.surface.principal_region(Box2::unbounded()));
             for &point in &face.points {
                 let (_, deviation) = face.surface.project(point, whole);
                 checked_tolerance(deviation, ImportCell::Face(i), MAX_LOCAL_TOL)?;

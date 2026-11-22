@@ -7,7 +7,9 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use pm_numerics::{ANGULAR_RESOLUTION, Box2, Box3, Range, Transform, UpperBound, Vec2, Vec3, compare_exact};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box2, Box3, MODEL_EXTENT, Range, Transform, UpperBound, Vec2, Vec3, compare_exact,
+};
 
 use crate::analytic_box::{box3, plus3, sweep3};
 use crate::approximation::HigherDerivativeBounds;
@@ -241,6 +243,13 @@ impl SurfaceEval for ExtrusionSurface {
 
     /// In u the domain of the profile with its reasons, in v unbounded. An empty request asks the profile nothing: it
     /// has no range in u to ask over.
+    /// The range of the profile in u ([`Curve::defined_range`], a period from 0) times [`MODEL_EXTENT`] to both sides
+    /// in v.
+    fn defined_region(&self) -> Option<Box2> {
+        let (u0, u1) = self.profile().defined_range(0.0);
+        Some(Box2::new(Vec2::new(u0, -MODEL_EXTENT), Vec2::new(u1, MODEL_EXTENT)))
+    }
+
     fn domain(&self, within: Box2) -> Domain {
         if within.is_empty() {
             return Domain::unlimited(Box2::empty());

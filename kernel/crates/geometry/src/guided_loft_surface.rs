@@ -2084,6 +2084,11 @@ impl SurfaceEval for GuidedLoftSurface {
     /// ([`CurveChain::regular_range`], the pole of the map of a piece alone), [`DomainLimit::Singular`] there. Where
     /// the map degenerates (the guides meet, a target chord turns against its chord) the surface is not regular, which
     /// the creator checks over the face.
+    /// [`GuidedLoftSurface::defined_range`], that of its loft.
+    fn defined_region(&self) -> Option<Box2> {
+        Some(self.defined_range())
+    }
+
     fn domain(&self, within: Box2) -> Domain {
         let mut domain = self.loft.domain(within);
         if domain.range.is_empty() {

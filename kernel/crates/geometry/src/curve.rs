@@ -5,8 +5,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, Placement, Quadrature, Range, SolveError, Transform,
-    UpperBound, Vec3, classify, compare_exact, cos_sin_derivative, same_parameter, smaller_exact, sqrt,
+    Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Quadrature, Range, SolveError,
+    Transform, UpperBound, Vec3, classify, compare_exact, cos_sin_derivative, same_parameter, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
 
@@ -390,6 +390,36 @@ impl CurveEval for Curve {
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
 /// application.
 impl Curve {
+    /// The range of the curve that a search for its nearest point covers where the search has no start value, as a
+    /// surface made from the curve searches it ([`SurfaceEval::defined_region`] of an extrusion or a sweep): one period
+    /// [start, start + P] of a periodic curve (e.g. from the place of the profile on the spine of a sweep, which a
+    /// twist does not close); otherwise its domain within [`MODEL_EXTENT`] to both sides of the origin of its
+    /// parameter, which holds the whole curve the model can reach where the curve is unbounded (a line, a spline
+    /// continued beyond its knots), and `start` is not used.
+    ///
+    /// # Cost
+    /// One call of `domain`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, Line};
+    /// use pm_numerics::{MODEL_EXTENT, Vec3};
+    ///
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// assert_eq!(circle.defined_range(1.0), (1.0, 1.0 + std::f64::consts::TAU));
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// assert_eq!(line.defined_range(1.0), (-MODEL_EXTENT, MODEL_EXTENT));
+    /// ```
+    pub fn defined_range(&self, start: f64) -> (f64, f64) {
+        match self.period() {
+            Some(period) => (start, start + period),
+            None => self
+                .domain(-MODEL_EXTENT, MODEL_EXTENT)
+                .range
+                .map_or((-MODEL_EXTENT, MODEL_EXTENT), |d| (d.lo(), d.hi())),
+        }
+    }
+
     /// The identifier of the variant as in the source (e.g. `"Nurbs"`): the kind of the curve for the trace
     /// and the tools of developers, without its data.
     ///

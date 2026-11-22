@@ -783,6 +783,18 @@ pub trait SurfaceEval {
         self.domain(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))).range
     }
 
+    /// The region of the parameter plane that the definition of a surface without an inverse in closed form gives:
+    /// what a search for the nearest point covers where it has no start value, and beyond which the surface has no
+    /// points of its own. A NURBS surface the range of its knots, a loft its sections and nodes, a blend the range of
+    /// its data, an extrusion and a sweep the ranges of their curves ([`crate::Curve::defined_range`]). Empty (the
+    /// default) for a surface with an inverse in closed form, which is searched as a whole without bounds.
+    ///
+    /// # Cost
+    /// O(1) or a call of `domain`.
+    fn defined_region(&self) -> Option<Box2> {
+        None
+    }
+
     /// The region of a search about the box `about` of the parameter plane, e.g. the box of a curve on the surface:
     /// the same part of the surface, where a face on it would have its range. Per periodic direction the range of
     /// `about` moved by whole periods so that it begins in [0, P), and one period [0, P] where `about` is as wide as

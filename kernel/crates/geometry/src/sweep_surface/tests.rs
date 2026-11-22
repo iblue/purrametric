@@ -719,3 +719,34 @@ fn the_enclosures_of_the_derivatives_hold_them_by_sign_and_shrink_with_the_regio
         check_enclosures_shrink(&s, region, 3);
     }
 }
+
+#[test]
+fn the_defined_region_of_a_sweep_is_that_of_its_profile_and_spine() {
+    // A ring about a spline that continues beyond its knots: the profile one turn, the spine its domain within the
+    // model, which is finite although the domain of the surface is not.
+    let points = [Vec3::ZERO, Vec3::new(4.0, 1.0, 0.0), Vec3::new(8.0, -1.0, 0.0)];
+    let nodes = crate::centripetal_nodes(&points);
+    let spine = Curve::Nurbs(Arc::new(
+        NurbsCurve::interpolating(&nodes, &points, crate::CubicEnds::Open([None, None])).expect("regular"),
+    ));
+    let profile = ring_about(&spine, Vec3::Z, 0.0, 0.5);
+    let s = SweepSurface::new(profile.clone(), spine.clone(), Vec3::Z, 0.0, Twist::Rate(0.0));
+    let region = s.defined_region().expect("a sweep has no inverse in closed form");
+    assert!(region.is_finite(), "{region:?}");
+    let ((u0, u1), (v0, v1)) = (profile.defined_range(profile.period_start()), spine.defined_range(0.0));
+    assert_eq!(region, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+    assert_eq!(u1 - u0, TAU);
+    // Along a closed spine one run from the place of the profile.
+    let circle = circle_spine();
+    let s = SweepSurface::new(
+        ring_about(&circle, Vec3::Z, 0.7, 0.4),
+        circle,
+        Vec3::Z,
+        0.7,
+        Twist::Rate(1.0),
+    );
+    let region = s.defined_region().expect("a sweep has no inverse in closed form");
+    assert_eq!((region.min.y, region.max.y), (0.7, 0.7 + TAU));
+    // The general case, a plane with its inverse in closed form, has no defined region.
+    assert_eq!(crate::Plane::new(plane_frame()).defined_region(), None);
+}

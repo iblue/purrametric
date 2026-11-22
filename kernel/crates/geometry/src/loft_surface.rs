@@ -2003,6 +2003,11 @@ impl SurfaceEval for LoftSurface {
 
     /// In u the range in which every section is defined and regular ([`LoftSection::domain`]), each with its reason;
     /// in v everything, the weights continuing without a fold. An empty request asks nothing.
+    /// [`LoftSurface::defined_range`]: [0, 1] × [v₀, vₙ].
+    fn defined_region(&self) -> Option<Box2> {
+        Some(self.defined_range())
+    }
+
     fn domain(&self, within: Box2) -> Domain {
         if within.is_empty() {
             return Domain::unlimited(Box2::empty());

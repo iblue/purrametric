@@ -1295,6 +1295,15 @@ impl SurfaceEval for SweepSurface {
     }
 
     /// In u the domain of the profile, in v that of the spine, each with its reasons. An empty request asks nothing.
+    /// The range of the profile in u times that of the spine in v ([`Curve::defined_range`]): of a closed profile a
+    /// period from its start, of a closed spine one run from the place of the profile ([`SweepSurface::at`]), which a
+    /// twist need not close.
+    fn defined_region(&self) -> Option<Box2> {
+        let profile = self.profile().defined_range(self.profile().period_start());
+        let ((u0, u1), (v0, v1)) = (profile, self.spine().defined_range(self.at()));
+        Some(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)))
+    }
+
     fn domain(&self, within: Box2) -> Domain {
         if within.is_empty() {
             return Domain::unlimited(Box2::empty());

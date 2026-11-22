@@ -18,9 +18,9 @@ use pm_geometry::{
     SurfaceEval, SweepSurface, Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, MODEL_EXTENT, SolveError, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact, part_bound,
-    same_parameter, sin_cos, smaller_exact,
+    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact, part_bound, same_parameter,
+    sin_cos, smaller_exact,
 };
 
 use crate::curve_distance::is_longer_than;
@@ -1589,10 +1589,9 @@ fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
 /// the table of [`unrolled`] steps along it; without `near` (the start of the table) from the nearest point over the
 /// range of the knots, which may lie on the continuation of the surface ([`foot_on_continuation`]), or that nearest
 /// point itself at a pole; where Newton from `near` finds no foot in the domain (the point lies beside a side that
-/// the surface does not continue), the nearest point over the range of the knots. A loft, a blend and an extrusion
-/// surface alike over the range their definitions give ([`defined_range`]). A sweep surface alike, its nearest point
-/// over the whole domain from its cross sections ([`surface_distance::project_sweep`], which needs no finite range
-/// where the spine is a line); it has no pole.
+/// the surface does not continue), the nearest point over the range of the knots. A loft, a blend, an extrusion and a
+/// sweep surface alike over the region their definitions give ([`SurfaceEval::defined_region`]); a sweep is searched
+/// there from its cross sections ([`surface_distance::project_sweep`]).
 ///
 /// Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole plane), not by
 /// those of a search window about `near`: a foot beside a side the surface does not continue stops at that end or
@@ -1606,13 +1605,18 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
     let uv = match (surface, near) {
         // Newton has no direction along a pole to go by: no search for a foot starts there.
         (Surface::Nurbs(_), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => {
-            surface_distance::project(surface, p, range_to_invert(surface)).0
+            surface_distance::project(surface, p, region_to_invert(surface)).0
         }
         (
-            Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Blend(_) | Surface::Extrusion(_),
+            Surface::Nurbs(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_)
+            | Surface::Blend(_)
+            | Surface::Extrusion(_)
+            | Surface::Sweep(_),
             None,
         ) => {
-            let start = surface_distance::project(surface, p, range_to_invert(surface)).0;
+            let start = surface_distance::project(surface, p, region_to_invert(surface)).0;
             if surface.is_pole(start, LINEAR_RESOLUTION) {
                 start
             } else {
@@ -1620,7 +1624,12 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
             }
         }
         (
-            Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Blend(_) | Surface::Extrusion(_),
+            Surface::Nurbs(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_)
+            | Surface::Blend(_)
+            | Surface::Extrusion(_)
+            | Surface::Sweep(_),
             Some(near),
         ) => {
             match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
@@ -1630,7 +1639,7 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
                 // direction continues: a point beside the ruled side of a surface and near its end in the other
                 // direction would otherwise jump to the defined range, and the fit never close that jump.
                 Err(_) => {
-                    let defined = range_to_invert(surface);
+                    let defined = region_to_invert(surface);
                     let (reach_u, reach_v) = (defined.max.x - defined.min.x, defined.max.y - defined.min.y);
                     let wider = Box2::new(
                         Vec2::new(defined.min.x - reach_u, defined.min.y - reach_v),
@@ -1640,20 +1649,6 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
                     surface.unrolled(surface_distance::project(surface, p, held).0, near)
                 }
             }
-        }
-        (Surface::Sweep(sweep), near) => {
-            let domain = surface.domain(Box2::unbounded()).range;
-            let polished = near.and_then(|near| {
-                surface
-                    .foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET)
-                    .ok()
-            });
-            let uv = polished.unwrap_or_else(|| surface_distance::project_sweep(surface, sweep, p, domain).0);
-            // No pole: the frame of a sweep is regular wherever it is defined.
-            return match near {
-                Some(near) => surface.unrolled(uv, near),
-                None => uv,
-            };
         }
         (_, _) => surface
             .uv_of(p, reference)
@@ -1786,47 +1781,11 @@ fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
     pa + (pb - pa) * ((t - a) / (b - a))
 }
 
-/// The range the definition of a surface without an inverse in closed form gives, which the search of the nearest
-/// point of a point in [`inverse_at`] covers where Newton has no foot to start from: the range of the knots of a
-/// NURBS surface; [0, 1] × [v₀, vₙ] of a loft surface, guided or not ([`pm_geometry::LoftSurface::defined_range`]);
-/// the range of the data of a blend surface in u ([`pm_geometry::BlendSurface::data_range`]) times its cross section
-/// in v, a turn about the middle of a circle or the reach of a chord ([`SurfaceEval::domain`]); the range of the
-/// profile of an extrusion in u (a period of a closed one) times [`MODEL_EXTENT`] to both sides in v.
-///
-/// Empty for a surface with an inverse in closed form (a plane, a cylinder, a cone, a sphere, a torus, a sweep), whose
-/// definition gives no range.
-fn defined_range(surface: &Surface) -> Option<Box2> {
-    Some(match surface {
-        Surface::Nurbs(n) => n.knot_range(),
-        Surface::Loft(l) => l.defined_range(),
-        Surface::GuidedLoft(l) => l.defined_range(),
-        Surface::Blend(b) => {
-            let (lo, hi) = b.data_range();
-            surface.domain(Box2::new(Vec2::new(lo, -PI), Vec2::new(hi, PI))).range
-        }
-        Surface::Extrusion(e) => {
-            let profile = e.profile();
-            let (u0, u1) = match profile.period() {
-                Some(period) => (0.0, period),
-                None => profile
-                    .domain(-MODEL_EXTENT, MODEL_EXTENT)
-                    .range
-                    .map_or((-MODEL_EXTENT, MODEL_EXTENT), |d| (d.lo(), d.hi())),
-            };
-            Box2::new(Vec2::new(u0, -MODEL_EXTENT), Vec2::new(u1, MODEL_EXTENT))
-        }
-        Surface::Plane(_)
-        | Surface::Cylinder(_)
-        | Surface::Cone(_)
-        | Surface::Sphere(_)
-        | Surface::Torus(_)
-        | Surface::Sweep(_) => return None,
-    })
-}
-
-/// [`defined_range`] of a surface that is inverted from a foot, which has one.
-fn range_to_invert(surface: &Surface) -> Box2 {
-    defined_range(surface).expect("only surfaces without an inverse in closed form are inverted over a range")
+/// [`SurfaceEval::defined_region`] of a surface that is inverted from a foot, which has one.
+fn region_to_invert(surface: &Surface) -> Box2 {
+    surface
+        .defined_region()
+        .expect("only surfaces without an inverse in closed form are inverted over a region")
 }
 
 /// The largest distance of the curve at the parameters `ts` (ascending, within [t0, t1]) from the whole `surface`,
@@ -1899,7 +1858,7 @@ pub(crate) fn uv_box_on(
     let uv = Box2::from_points(table.iter().map(|&(_, uv)| uv).chain(tops_between_samples(&table)));
     let grown = Box2::new(uv.min - grow, uv.max + grow);
     // The points of the surface near the curve: where its definition gives a range, it has none of its own beyond.
-    Ok(match defined_range(surface) {
+    Ok(match surface.defined_region() {
         Some(defined) => grown.intersection(&defined).union(&uv),
         None => grown,
     })
@@ -2850,6 +2809,34 @@ mod tests {
                 curve.eval(t)
             );
         }
+    }
+
+    #[test]
+    fn a_curve_on_a_sweep_along_a_continued_spline_is_found_over_the_range_of_its_definition() {
+        // A ring of radius 0.5 swept along a spline that continues beyond its knots, without end in its domain: the
+        // ring at the start of the spine lies on the surface, and its curve there is sought without a start value.
+        let points = [Vec3::ZERO, Vec3::new(4.0, 1.0, 0.0), Vec3::new(8.0, -1.0, 0.0)];
+        let nodes = pm_geometry::centripetal_nodes(&points);
+        let spine = Curve::Nurbs(Arc::new(
+            NurbsCurve::interpolating(&nodes, &points, pm_geometry::CubicEnds::Open([None, None])).expect("regular"),
+        ));
+        assert!(
+            spine
+                .domain(f64::NEG_INFINITY, f64::INFINITY)
+                .range
+                .is_none_or(|d| !d.hi().is_finite())
+        );
+        let profile = ring(&spine, 0.0, false);
+        let sweep = Surface::Sweep(Arc::new(SweepSurface::new(
+            profile.clone(),
+            spine,
+            Vec3::Z,
+            0.0,
+            Twist::Rate(0.0),
+        )));
+        let (pcurve, error) = profile.pcurve_on(&sweep, 0.0, TAU, true).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY);
+        follows(&profile, &sweep, &pcurve, 0.0, TAU);
     }
 
     #[test]
