@@ -1753,14 +1753,28 @@ impl Pair<'_> {
             }
         }
         // On a closed curve over a whole period the last and the first point may be one touch across the seam; the
-        // first stays.
+        // first stays. Over more than a period the first point a period later may lie before the last one, the same
+        // touch found again: the curves are checked between the two in their order.
         // A range of a period within the parameter resolution is a whole period.
         if let Some(period) = self.a.period()
             && compare_parameters(self.t1, self.t0 + period) != Comparison::Less
             && joined.len() > 1
         {
             let (first, last) = (joined[0].t, joined[joined.len() - 1].t);
-            if within(last, first + period) {
+            let again = first + period;
+            let (from, to) = (
+                smaller_exact(
+                    last,
+                    again,
+                    "the last point and the first a period later, in their order",
+                ),
+                larger_exact(
+                    last,
+                    again,
+                    "the last point and the first a period later, in their order",
+                ),
+            );
+            if within(from, to) {
                 joined.pop();
                 joined[0].contact = Contact::Tangential;
             }
@@ -4499,5 +4513,47 @@ mod tests {
         assert_eq!(contact(&|| Some(on.clone())), Contact::Transversal);
         let upwards = continued(dir(1.0, 1.0));
         assert_eq!(contact(&|| Some(upwards.clone())), Contact::Tangential);
+    }
+
+    #[test]
+    fn the_check_across_the_seam_takes_the_first_point_a_period_later_in_either_order() {
+        // A closed spline through five points over [0.25, 1.75] periods and the secant through its points at 0.3 and
+        // 0.6 periods. With the first crossing at 0.3 and the last at 1.6 periods, the first a period later (1.3) lies
+        // before the last: they are two crossings, the curves part between them, and both stay.
+        let points = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(4.0, 1.0, 0.0),
+            Vec3::new(6.0, 5.0, 0.0),
+            Vec3::new(2.0, 7.0, 0.0),
+            Vec3::new(-1.0, 3.0, 0.0),
+        ];
+        let mut chain = points.to_vec();
+        chain.push(points[0]);
+        let nodes = pm_geometry::centripetal_nodes(&chain);
+        let spline = Curve::Nurbs(Arc::new(
+            pm_geometry::NurbsCurve::interpolating(&nodes, &points, pm_geometry::CubicEnds::Closed).expect("regular"),
+        ));
+        let period = spline.period().expect("a closed spline");
+        let (p, q) = (spline.eval(0.3 * period), spline.eval(0.6 * period));
+        let length = p.dist(q);
+        let line = Curve::Line(Line::new(p, (q - p).normalized().expect("apart")));
+        let pair = Pair {
+            a: &spline,
+            b: &line,
+            t0: 0.25 * period,
+            t1: 1.75 * period,
+            s0: -1.0,
+            s1: length + 1.0,
+            tol: TOL,
+            plane: None,
+            beyond: [&nothing_beyond; 2],
+        };
+        let found = vec![
+            pair.point((0.3 * period, 0.0), Contact::Transversal),
+            pair.point((1.6 * period, length), Contact::Transversal),
+        ];
+        let joined = pair.join_shallow(found);
+        let at: Vec<f64> = joined.iter().map(|point| point.t / period).collect();
+        assert_eq!(at, [0.3, 1.6]);
     }
 }
