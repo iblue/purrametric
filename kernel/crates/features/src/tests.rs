@@ -1661,6 +1661,80 @@ fn an_extrusion_without_effect_fails() {
 }
 
 #[test]
+fn each_tool_of_an_add_joins_the_body_of_the_scope_it_overlaps_also_beside_the_first() {
+    // The block A from (0, 0) to (20, 10), 5 high, and the block B from (20, 0) to (30, 10) in the plane of its top,
+    // 5 high: B touches A only along the top edge of A at x = 20. A disc of radius 2 about (4, 5) and one about
+    // (25, 5), extruded by 8 from Top: the first stands in A and 3 above it, the second 5 below B and in it. Each
+    // joins the block it stands in, and no tool stays apart, whichever body the union of B with its disc carries the
+    // name of.
+    let mut block = block();
+    let top_face = face_reference(&block.part, 1, Token::End);
+    let beside = sketch_on(
+        &mut block.part,
+        PlaneChoice::On(top_face),
+        &rectangle(20.0, 0.0, 10.0, 10.0),
+    );
+    let b = extrude_with(
+        &mut block.part,
+        beside,
+        ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
+        false,
+    )
+    .expect("the second block regenerates");
+    let mut discs = circle(4.0, 5.0, 2.0);
+    discs.push(SketchEdit::AddPoint {
+        position: Vec3::new(25.0, 5.0, 0.0),
+    });
+    discs.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Circle(CircleEntity {
+            center: created(2),
+            radius: 2.0,
+        }),
+        construction: false,
+    });
+    let sketch = sketch_on(&mut block.part, PlaneChoice::Base(BasePlane::Top), &discs);
+    let state = block.part.state_after(b).expect("computed");
+    let scope: Vec<Reference> = state
+        .bodies()
+        .iter()
+        .map(|&body| Reference::new(state, state.world().body(body).name().clone()).expect("the body exists"))
+        .collect();
+    assert_eq!(scope.len(), 2);
+    let blind = ExtrudeExtent::OneSide(EndCondition::Blind(8.0));
+    let at = extrude_into(
+        &mut block.part,
+        sketch,
+        &[0, 1],
+        blind,
+        false,
+        ToolOperation::Add(scope),
+    )
+    .expect("both bosses join a block");
+    let state = block.part.state_after(at).expect("computed");
+    let (above, below) = (std::f64::consts::PI * 4.0 * 3.0, std::f64::consts::PI * 4.0 * 5.0);
+    let mut volumes: Vec<f64> = state
+        .bodies()
+        .iter()
+        .map(|&body| {
+            state
+                .world()
+                .body(body)
+                .measure()
+                .expect("measured")
+                .mass
+                .expect("a solid")
+                .volume
+        })
+        .collect();
+    volumes.sort_by(f64::total_cmp);
+    assert_eq!(volumes.len(), 2, "{volumes:?}");
+    assert!(
+        near(volumes[0], 500.0 + below) && near(volumes[1], 1000.0 + above),
+        "{volumes:?}"
+    );
+}
+
+#[test]
 fn a_boss_is_added_and_two_profiles_intersect_into_two_bodies() {
     let mut block = block();
     let top_face = face_reference(&block.part, 1, Token::End);

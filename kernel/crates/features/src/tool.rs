@@ -19,7 +19,7 @@ use pm_numerics::{Box3, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3};
 use pm_operations::prelude::*;
 use pm_operations::{BoolOp, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
 use pm_sketch::{EntityId, SketchContour, SketchLoop, SketchProfile, SketchSegment};
-use pm_topology::{BodyId, BodyKind, Direction, World};
+use pm_topology::{BodyId, BodyKind, Direction, FaceRef, World};
 
 use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -727,30 +727,43 @@ fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, pat
     })
 }
 
-/// `Add`: one union of the first body of the scope with the other bodies and the tools. A tool that stays a body of
-/// its own keeps its name after it (the name `Body()` of the feature for the tool of a profile, the name of the copy for
-/// a copy of a body), and is recognised by that name and its marker.
+/// `Add`: one union of the first body of the scope with the other bodies and the tools. A body of the result with no
+/// face of a body of the scope holds only tools: they stay apart, each recognised by its marker. A face of the result
+/// comes from a face of the scope if one of its roots ([`Name::roots`]) is the root of the name that face had before
+/// the union: a piece of a face keeps its name, and a face the union merges with a face of a tool is named after both.
+/// Whichever operand's name a body of the result carries does not decide.
 ///
 /// # Errors
 /// [`ParameterError::NoContact`] with the regions of the profiles, or the names of the copies, whose tools stay
 /// separate; the errors of the boolean.
+///
+/// # Cost
+/// The boolean, the sorted roots of the names of the faces of the scope, and a binary search per root of a face of the
+/// bodies of the result.
 fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
     let others: Vec<BodyId> = targets[1..]
         .iter()
         .copied()
         .chain(tools.iter().map(|t| t.body))
         .collect();
-    let names: Vec<Name> = tools
+    let world = ctx.state().world();
+    let mut scope_faces: Vec<Name> = targets
         .iter()
-        .map(|t| ctx.state().world().body(t.body).name().clone())
+        .flat_map(|&b| world.body(b).faces().map(|f| f.name().root()))
         .collect();
+    scope_faces.sort();
+    scope_faces.dedup();
     let result = ctx.boolean(targets[0], &others, BoolOp::Unite)?;
     let world = ctx.state().world();
     let mut regions: Vec<Name> = Vec::new();
     for &b in &result.bodies {
         let body = world.body(b);
-        for (tool, name) in tools.iter().zip(&names) {
-            if body.name() == name && body.faces().any(|f| *f.name() == tool.marker) {
+        let of_scope = |f: FaceRef<'_>| f.name().roots().iter().any(|r| scope_faces.binary_search(r).is_ok());
+        if body.faces().any(of_scope) {
+            continue;
+        }
+        for tool in tools {
+            if body.faces().any(|f| *f.name() == tool.marker) {
                 regions.extend(tool.regions.iter().cloned());
             }
         }
