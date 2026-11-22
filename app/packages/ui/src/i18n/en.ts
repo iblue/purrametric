@@ -426,7 +426,7 @@ export const en = {
   'extrude.secondBody': 'Body of direction 2',
   'extrude.bodyHint': 'Pick a face of the body.',
   'revolve.axis': 'Axis',
-  'revolve.axisHint': 'Pick a line of a sketch or a straight edge.',
+  'revolve.axisHint': 'Pick a line or circle of a sketch, a straight or circular edge, or a face of revolution.',
   'revolve.extentSection': 'Angle',
   'revolve.angle': 'Angle',
   'revolve.totalAngle': 'Total angle',
@@ -1101,7 +1101,6 @@ export const en = {
   'error.Image': 'Mirror image, {o0}: {error}',
   'error.Parameter.AngleNotPositive': 'The angle must be greater than 0.',
   'error.Parameter.AngleAboveFullTurn': 'The angle must be at most a full turn (360°).',
-  'error.Parameter.AxisNotStraight': '{o0} is not straight. Choose a line or a straight edge as the axis.',
   'error.Parameter.TooFewSections': 'A loft needs regions or curves of at least two sketches, one section per sketch.',
   'error.Parameter.SectionNotConnected':
     'What is chosen in {o0} forms more than one profile or chain, or holds both regions and curves. A section is ' +

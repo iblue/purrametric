@@ -234,14 +234,21 @@ fn failures_of_the_revolution() {
         FeatureError::Operation(f) => assert_eq!(f.error, OperationError::Sweep(SweepError::CrossesAxis(0))),
         other => panic!("{other:?}"),
     }
-    // A circle as the axis.
+    // An ellipse as the axis gives no line.
     let mut part = Part::new(Arc::new(Collect::default()));
     let mut edits = rectangle(5.0, 0.0, 10.0, 10.0);
-    edits.push(SketchEdit::AddPoint { position: Vec3::ZERO });
+    for position in [
+        Vec3::new(0.0, 20.0, 0.0),
+        Vec3::new(3.0, 20.0, 0.0),
+        Vec3::new(0.0, 21.0, 0.0),
+    ] {
+        edits.push(SketchEdit::AddPoint { position });
+    }
     edits.push(SketchEdit::AddEntity {
-        geometry: EntityGeometry::Circle(CircleEntity {
+        geometry: EntityGeometry::Ellipse(EllipseEntity {
             center: created(15),
-            radius: 1.0,
+            major: created(16),
+            minor: created(17),
         }),
         construction: true,
     });
@@ -249,7 +256,7 @@ fn failures_of_the_revolution() {
     let feature = RevolveFeature::new(
         part.new_feature_name(Token::Revolve),
         vec![region(&part, 0)],
-        reference(&part, &names[16][0]),
+        reference(&part, &names[18][0]),
         RevolveExtent::OneSide(1.0),
         false,
         ProfileResult::Solid(ToolOperation::NewBody),
@@ -258,8 +265,56 @@ fn failures_of_the_revolution() {
     let (_, error) = failure(&mut part, 1);
     assert!(matches!(
         error,
-        FeatureError::Parameter(ParameterError::AxisNotStraight { .. })
+        FeatureError::Parameter(ParameterError::NoAxisLine { .. })
     ));
+}
+
+#[test]
+fn the_axis_of_a_circle_turns_a_revolution_as_the_line_through_its_centre_along_its_normal() {
+    // The general case: the construction line along the y axis of Top, flipped to run along −y. The circle on Front
+    // about the origin has the normal of Front, −y, through the same point.
+    let (mut along_line, _) = revolved(5.0, 10.0, RevolveExtent::OneSide(1.0), true);
+    along_line
+        .regenerate(1)
+        .expect("the revolution about the line regenerates");
+    let mut part = Part::new(Arc::new(Collect::default()));
+    sketch_on(&mut part, BasePlane::Top, &rectangle(5.0, 0.0, 10.0, 10.0));
+    let profile = region(&part, 0);
+    let circle = [
+        SketchEdit::AddPoint { position: Vec3::ZERO },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Circle(CircleEntity {
+                center: created(0),
+                radius: 1.0,
+            }),
+            construction: true,
+        },
+    ];
+    let names = sketch_on(&mut part, BasePlane::Front, &circle);
+    let feature = RevolveFeature::new(
+        part.new_feature_name(Token::Revolve),
+        vec![profile],
+        reference(&part, &names[1][0]),
+        RevolveExtent::OneSide(1.0),
+        false,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    );
+    part.insert(Feature::Revolve(feature));
+    part.regenerate(2).expect("the revolution about the circle regenerates");
+    assert_close(volume(&part), volume(&along_line));
+    assert_close(volume(&part), 0.5 * (225.0 - 25.0) * 10.0);
+    let bounds = |part: &Part| {
+        let state = part.state_after(part.features().len() - 1).expect("computed");
+        state
+            .world()
+            .body(state.bodies()[0])
+            .bounding_box(&pm_numerics::Transform::IDENTITY)
+    };
+    let (a, b) = (bounds(&part), bounds(&along_line));
+    assert!(
+        a.min.dist(b.min) < 1e-9 && a.max.dist(b.max) < 1e-9,
+        "{a:?} against {b:?}"
+    );
 }
 
 /// The edits of a path on Top: a line from `start` along +y by 10, then a quarter arc of radius 5 to the right,

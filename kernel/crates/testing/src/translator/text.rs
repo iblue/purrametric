@@ -69,13 +69,15 @@ impl Builder<'_> {
 
     /// `skSetInitialGuess`: places every text of the open sketch the guess names, by the rule of the module: `origin`
     /// at (x, y), `top` at (x, y) + h · (−dy, dx) / |(dx, dy)|, both in millimetres and turned into the kernel's frame
-    /// as every point; the content is the string set in its font. The guesses of other entities are start values the
-    /// kernel's solver does not need.
+    /// as every point; the content is the string set in its font. Then every arc of an ellipse the guess names
+    /// ([`super::elliptical_arc::place_elliptical_arcs`]). The guesses of other entities are start values the kernel's
+    /// solver does not need.
     ///
     /// # Errors
     /// [`super::TranslationError::Syntax`] outside a sketch, for a guess that is no map, or for the guess of a text
-    /// that is not five numbers; [`super::TranslationError::Unsupported`] for a font the fonts lack or cannot read, a
-    /// text they cannot set, or a direction of length zero.
+    /// that is not five numbers, and as [`super::elliptical_arc::place_elliptical_arcs`];
+    /// [`super::TranslationError::Unsupported`] for a font the fonts lack or cannot read, a text they cannot set, or a
+    /// direction of length zero.
     pub(super) fn initial_guess(&mut self, args: &[Expr]) -> Step {
         let fonts = self.fonts;
         let sketch = self
@@ -128,6 +130,7 @@ impl Builder<'_> {
                 construction: false,
             });
         }
+        super::elliptical_arc::place_elliptical_arcs(sketch, guess)?;
         Ok(Ok(()))
     }
 }

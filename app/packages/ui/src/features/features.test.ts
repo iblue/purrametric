@@ -773,22 +773,31 @@ describe('newRevolve', () => {
     });
   });
 
-  it('awaits the axis if no line is selected', () => {
-    expect(newRevolve(stateWithFaces([6, 8]), 'solid').axis).toBeNull();
+  it('awaits the axis if no line or circle is selected', () => {
+    expect(newRevolve(stateWithFaces([6, 10]), 'solid').axis).toBeNull();
+    expect(newRevolve(stateWithFaces([6, 8]), 'solid').axis).toBe(8);
   });
 });
 
 describe('the axis of a revolution', () => {
-  it('is a line of a sketch or a straight edge, nothing else', () => {
+  it('is a line or a circle of a sketch or an edge, of the curves', () => {
     const state = stateWithFaces([]);
-    expect(isAxis(state, 7)).toBe(true);
-    expect(isAxis(state, 5)).toBe(true);
-    for (const other of [8, 10, 1, 6, 99]) {
+    for (const axis of [7, 8, 5]) {
+      expect(isAxis(state, axis)).toBe(true);
+    }
+    for (const other of [10, 11, 1, 6, 99]) {
       expect(isAxis(state, other)).toBe(false);
     }
   });
 
-  it('is replaced by a new pick, removed by picking it again, and refuses what is no line', () => {
+  it('takes a picked face, which the kernel turns about where it is a face of revolution', () => {
+    const state = stateWithFaces([]);
+    const spec = newRevolve(stateWithFaces([6]), 'solid');
+    const axis = FEATURES.revolve.fields(spec).find((field) => field.id === 'axis');
+    expect(axis?.pick(spec, { kind: 'face', name: 1 }, state)?.axis).toBe(1);
+  });
+
+  it('is replaced by a new pick, removed by picking it again, and refuses what gives no axis', () => {
     const state = stateWithFaces([]);
     const spec = newRevolve(stateWithFaces([6]), 'solid');
     const axis = FEATURES.revolve.fields(spec).find((field) => field.id === 'axis');
@@ -796,7 +805,7 @@ describe('the axis of a revolution', () => {
     expect(picked?.axis).toBe(7);
     expect(picked && axis?.pick(picked, { kind: 'edge', name: 5 }, state)?.axis).toBe(5);
     expect(picked && axis?.pick(picked, { kind: 'sketchCurve', name: 7 }, state)?.axis).toBeNull();
-    expect(axis?.pick(spec, { kind: 'sketchCurve', name: 8 }, state)).toBeNull();
+    expect(axis?.pick(spec, { kind: 'sketchCurve', name: 10 }, state)).toBeNull();
     expect(picked && axis?.remove(picked, { kind: 'name', name: 7 }).axis).toBeNull();
   });
 

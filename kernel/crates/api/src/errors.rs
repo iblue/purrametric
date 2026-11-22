@@ -185,9 +185,6 @@ impl Coded for ParameterError {
             ParameterError::AngleAboveFullTurn { angle } => {
                 data.segment("AngleAboveFullTurn").number(*angle);
             }
-            ParameterError::AxisNotStraight { axis } => {
-                data.segment("AxisNotStraight").objects([axis]);
-            }
             ParameterError::TooFewSections => {
                 data.segment("TooFewSections");
             }

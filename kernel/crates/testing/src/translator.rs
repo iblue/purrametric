@@ -94,6 +94,7 @@ use pm_font::FontSource;
 
 mod bodies;
 mod dependency;
+mod elliptical_arc;
 mod face_profile;
 mod hole;
 mod shell;
@@ -380,6 +381,8 @@ struct OpenSketch {
     first_start: Option<usize>,
     /// The texts whose place the initial guess has not given yet.
     texts: Vec<text::PendingText>,
+    /// The arcs of ellipses whose place the initial guess has not given yet.
+    elliptical_arcs: Vec<elliptical_arc::PendingEllipticalArc>,
     /// The ids of the texts placed so far, whose strokes queries name.
     placed_texts: Vec<String>,
 }
@@ -440,6 +443,7 @@ impl Builder<'_> {
             "skSolve" => self.solve(),
             "skSetInitialGuess" => self.initial_guess(&call.args),
             "skText" => self.text(&call.args),
+            "skEllipticalArc" => self.elliptical_arc(&call.args),
             "skLineSegment" | "skArc" | "skCircle" | "skPoint" | "skEllipse" | "skFitSpline" => {
                 self.entity(f, &call.args)
             }
@@ -507,6 +511,7 @@ impl Builder<'_> {
             first_start: None,
             texts: Vec::new(),
             placed_texts: Vec::new(),
+            elliptical_arcs: Vec::new(),
         });
         Ok(Ok(()))
     }
@@ -583,6 +588,9 @@ impl Builder<'_> {
         let open = self.open.take().ok_or_else(|| syntax("skSolve outside a sketch"))?;
         if !open.texts.is_empty() {
             return Err(unsupported("skText without an initial guess"));
+        }
+        if !open.elliptical_arcs.is_empty() {
+            return Err(unsupported("skEllipticalArc without an initial guess"));
         }
         (self.started)(self.part.features().len());
         let name = self.part.new_feature_name(Token::Sketch);
@@ -1277,16 +1285,14 @@ impl Builder<'_> {
         self.sweep(id, map, &Sweep::Revolve { axis, extent, flip })
     }
 
-    /// The reference to the axis of a revolve its query names: a line of a sketch (`sQuery`), or the one straight edge
-    /// an edge query names ([`Builder::edge_names`]).
-    ///
-    /// CADFS also takes the axis of a circle, an arc or a cylindrical face, its line through the centre
-    /// along the normal; the kernel's revolve takes lines only, so these are unsupported, not failed.
+    /// The reference to the axis of a revolve its query names: an entity of a sketch (`sQuery`), or the one edge or face
+    /// a query of the model names ([`Builder::edge_names`], [`Builder::face_names`]). The kernel's revolve turns about
+    /// the line the object gives, as CADFS does: a line or a straight edge, the axis of a circle, an arc
+    /// or a circular edge, the axis of a face of revolution; it fails for an object that gives none.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if the query names no entity a sketch has, or no edge;
-    /// [`TranslationError::Unsupported`] for an entity or an edge that is not straight, for another query, e.g. of a
-    /// face, and for an edge query that names several edges.
+    /// [`TranslationError::Query`] if the query names no entity a sketch has, no edge or no face;
+    /// [`TranslationError::Unsupported`] for a query of another kind and for one that names several edges or faces.
     fn revolve_axis(&self, query: &Expr) -> Result<Reference, TranslationError> {
         if let Some((sketch, entity)) = sketch_entity(query) {
             let name = self
@@ -1295,36 +1301,23 @@ impl Builder<'_> {
                 .and_then(|entities| entities.get(entity))
                 .cloned()
                 .ok_or_else(|| query_error("an axis a sketch has", query))?;
-            let solved = &self.sketch_entry(sketch)?.sketch;
-            let Ok(SketchObject::Entity(entity)) = solved.object(&name) else {
-                return Err(query_error("an entity of a sketch", query));
-            };
-            if !matches!(solved.entity(entity).geometry, EntityGeometry::Line(_)) {
-                return Err(unsupported("a revolve axis of a sketch curve that is no line"));
-            }
             return reference(self.state(), name);
         }
-        let edge = matches!(query, Expr::Call(_, args) if args.get(2) == Some(&Expr::Name("EDGE".to_string())));
-        if !edge {
-            return Err(TranslationError::Unsupported(format!(
-                "revolve axis {}",
-                describe(query)
-            )));
-        }
-        let name = match self.edge_names(query)?.as_slice() {
-            [one] => one.clone(),
-            [] => return Err(query_error("an axis named so", query)),
-            [_, _, ..] => return Err(unsupported("a revolve axis named by several edges")),
+        let names = match query {
+            Expr::Call(_, args) if args.get(2) == Some(&Expr::Name("EDGE".to_string())) => self.edge_names(query)?,
+            Expr::Call(_, args) if args.get(2) == Some(&Expr::Name("FACE".to_string())) => self.face_names(query)?,
+            _ => {
+                return Err(TranslationError::Unsupported(format!(
+                    "revolve axis {}",
+                    describe(query)
+                )));
+            }
         };
-        let world = self.state().world();
-        let straight = world
-            .edges()
-            .iter()
-            .any(|(_, e)| e.name() == Some(&name) && matches!(e.curve(), Curve::Line(_)));
-        if !straight {
-            return Err(unsupported("a revolve axis of an edge that is not straight"));
+        match names.as_slice() {
+            [one] => reference(self.state(), one.clone()),
+            [] => Err(query_error("an axis named so", query)),
+            [_, _, ..] => Err(unsupported("a revolve axis named by several objects")),
         }
-        reference(self.state(), name)
     }
 
     /// Inserts the construction plane `cPlane` of the program as a plane feature and regenerates it. The objects of its
@@ -9058,6 +9051,45 @@ mod tests {
     }
 
     #[test]
+    fn a_revolve_turns_about_the_axis_of_a_circle_or_of_a_cylindrical_face() {
+        use std::f64::consts::PI;
+        // A circle of radius 1 on Front about (-5, 0), extruded into a cylinder along y, and the rectangle 0..20 x 0..10
+        // on Top turned a full turn about the axis of the circle or of the side of the cylinder: the same line, x = -5
+        // along y, so the same ring of the radii 5 and 25 and the height 10 beside the cylinder.
+        let program = |axis: &str| {
+            format!(
+                "var sketch = newSketch(context, id + \"F0\", {{\"sketchPlane\" : qUnion([{FRONT}])}});\n\
+                 skCircle(sketch, \"E0\", {{\"center\": v(-5, 0) * mm, \"radius\": 1 * mm}});\n\
+                 skSolve(sketch);\n{}\n\
+                 var sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([{TOP}])}});\n\
+                 skLineSegment(sketch, \"E1\", {{\"start\": v(0, 0) * mm, \"end\": v(20, 0) * mm}});\n\
+                 skLineSegment(sketch, \"E2\", {{\"start\": v(20, 0) * mm, \"end\": v(20, 10) * mm}});\n\
+                 skLineSegment(sketch, \"E3\", {{\"start\": v(20, 10) * mm, \"end\": v(0, 10) * mm}});\n\
+                 skLineSegment(sketch, \"E4\", {{\"start\": v(0, 10) * mm, \"end\": v(0, 0) * mm}});\n\
+                 skSolve(sketch);\n{}",
+                extrude("F1", ALL_REGIONS, 5.0),
+                revolve(
+                    "F3",
+                    "qUnion([qSketchRegion(id + \"F2\", false)])",
+                    axis,
+                    "RevolveType.FULL"
+                )
+            )
+        };
+        let swept_face = "makeQuery(id + \"F1.opExtrude\", \"SWEPT_FACE\", FACE, {\"disambiguationData\" : \
+                          [OSD([sQuery(id + \"F0.wireOp\", EDGE, \"E0\")])]})";
+        for axis in [line("E0"), swept_face.to_string()] {
+            let translation = translate(&program(&axis)).expect("translated");
+            assert!(
+                translation.result.is_ok(),
+                "{:?}",
+                translation.result.as_ref().err().map(|f| &f.error)
+            );
+            assert_volumes(&translation, &[PI * 5.0, PI * (625.0 - 25.0) * 10.0]);
+        }
+    }
+
+    #[test]
     fn a_revolve_ignores_the_parameters_of_a_surface_and_refuses_what_the_kernel_lacks() {
         let full = |more: &str| {
             format!(
@@ -9074,13 +9106,6 @@ mod tests {
             &translate(&hidden).expect("translated"),
             &[ring(2.0 * std::f64::consts::PI)],
         );
-        let circle = beside_axis().replace(
-            "skSolve(sketch);",
-            "skCircle(sketch, \"E5\", {\"center\": v(40, 40) * mm, \"radius\": 1 * mm});\nskSolve(sketch);",
-        );
-        let block = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
-        let swept_face = "makeQuery(id + \"F1.opExtrude\", \"SWEPT_FACE\", FACE, {\"disambiguationData\" : \
-                          [OSD([sQuery(id + \"F0.wireOp\", EDGE, \"E0\")])]})";
         for (program, reason) in [
             (full(", \"defaultScope\" : false"), "revolve defaultScope false"),
             (
@@ -9103,20 +9128,6 @@ mod tests {
                     )
                 ),
                 "revolve two directions by more than a full turn",
-            ),
-            (
-                format!(
-                    "{circle}\n{}",
-                    revolve("F1", ALL_REGIONS, &line("E5"), "RevolveType.FULL")
-                ),
-                "a revolve axis of a sketch curve that is no line",
-            ),
-            (
-                format!(
-                    "{block}\n{}",
-                    revolve("F2", ALL_REGIONS, swept_face, "RevolveType.FULL")
-                ),
-                "revolve axis makeQuery SWEPT_FACE",
             ),
         ] {
             assert_eq!(

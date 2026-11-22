@@ -1,4 +1,5 @@
-// The revolve feature: the profile of a sketch turned about an axis (a line of a sketch or a straight edge), with how
+// The revolve feature: the profile of a sketch turned about an axis (a line or a circle of a sketch, an edge, a face of
+// revolution: what gives a line, which the kernel decides), with how
 // far (one side, symmetric, or two sides, each by an angle), the direction of the turn, and what it builds: solids from
 // regions, with what happens to them (a new body, added to, removed from or intersected with bodies of a scope), or
 // sheets from the contours of regions and curves.
@@ -134,26 +135,36 @@ function validExtent(extent: Extent): boolean {
 }
 
 /**
- * Whether an object of the main view can be the axis: a line of a sketch or a straight edge.
+ * Whether a curve of the main view can be the axis: a line or a circle (an arc too) of a sketch or an edge, whose line
+ * or axis the kernel turns about. A face can be the axis too where it is a face of revolution, which only the kernel
+ * knows: the field of the axis takes faces as they are picked, a selection does not make one the axis.
  *
  * # Preconditions
  * None.
  */
 export function isAxis(state: AppState, name: NameId): boolean {
   const object = viewObjects(inputView(state)).get(name);
-  return object !== undefined && object.kind !== 'face' && object.kind !== 'vertex' && object.curve === 'line';
+  return (
+    object !== undefined &&
+    object.kind !== 'face' &&
+    object.kind !== 'vertex' &&
+    (object.curve === 'line' || object.curve === 'circle')
+  );
 }
 
 const PROFILE = profileFields<RevolveSpec>();
 
 const SCOPE: SelectionField<'revolve'> = scopeField<RevolveSpec>();
 
-/** The field of the axis: one line, which a new pick replaces. */
+/** The field of the axis: one curve or face, which a new pick replaces. */
 const AXIS: SelectionField<'revolve'> = optionalNameField(
-  { id: 'axis', label: 'revolve.axis', hint: 'revolve.axisHint', kinds: ['sketchCurve', 'edge'] },
+  { id: 'axis', label: 'revolve.axis', hint: 'revolve.axisHint', kinds: ['sketchCurve', 'edge', 'face'] },
   (spec) => spec.axis,
   (spec, axis) => ({ ...spec, axis }),
-  (hit, _, state) => (hit.kind !== 'basePlane' && hit.kind !== 'origin' && isAxis(state, hit.name) ? hit.name : null),
+  (hit, _, state) =>
+    hit.kind === 'face' || (hit.kind !== 'basePlane' && hit.kind !== 'origin' && isAxis(state, hit.name))
+      ? hit.name
+      : null,
 );
 
 /** Whether the parameters describe a revolution the kernel can build. */
@@ -162,7 +173,7 @@ function complete(spec: RevolveSpec): boolean {
 }
 
 /**
- * The parameters of a new revolution that builds `kind`: the first selected line as the axis (none if no line is
+ * The parameters of a new revolution that builds `kind`: the first selected line or circle as the axis (none if none is
  * selected), what else the selection holds for its profile (see `selectedProfile`), a full turn to one side, and
  * sheets, or solids added to every body of the part, or a new body if it has none (see `newResult`).
  *

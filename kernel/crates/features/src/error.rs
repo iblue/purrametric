@@ -155,11 +155,6 @@ pub enum ParameterError {
         /// Their sum, in rad.
         angle: f64,
     },
-    /// Revolve: the axis is no straight line (an arc or a circle of a sketch, an edge on a curve).
-    AxisNotStraight {
-        /// The axis.
-        axis: Name,
-    },
     /// Loft: the profile lies in fewer than two sketches. A loft takes one section per sketch and needs two at least.
     TooFewSections,
     /// Loft: the regions chosen in this sketch form more than one profile, its curves more than one chain, or it has
@@ -258,8 +253,8 @@ pub enum ParameterError {
         /// The object.
         object: Name,
     },
-    /// Circular pattern, transform by a rotation: the object chosen as the axis gives no line: it is a planar face or a
-    /// construction plane, which gives only a normal, or gives no direction at all.
+    /// Circular pattern, transform by a rotation, revolve: the object chosen as the axis gives no line: it is a planar
+    /// face or a construction plane, which gives only a normal, or gives no direction at all (e.g. an ellipse).
     NoAxisLine {
         /// The object.
         object: Name,

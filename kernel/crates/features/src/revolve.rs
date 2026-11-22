@@ -8,11 +8,12 @@ use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line, Plane};
-use pm_naming::{EntityKind, Reference};
+use pm_naming::Reference;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, compare_exact, compare_with_tolerance,
 };
 
+use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
@@ -53,9 +54,11 @@ pub struct RevolveFeature {
 }
 
 impl RevolveFeature {
-    /// A revolution named `name` (e.g. Revolve 1), not suppressed. `axis` is a line of a sketch (often a
-    /// construction line of the same sketch) or a straight edge; the turn goes counterclockwise looking against its
-    /// direction (from the start to the end of the line, along the edge), the other way with `flip`.
+    /// A revolution named `name` (e.g. Revolve 1), not suppressed. `axis` is an object that gives a line, as an axis of
+    /// a pattern ([`AxisChoice::chosen`]): a line of a sketch (often a construction line of the same sketch) or a
+    /// straight edge, a circle, an arc or a circular edge, a face of revolution; the turn goes counterclockwise looking
+    /// against the direction of the line (from the start to the end of a line, along an edge, along the normal of a
+    /// circle), the other way with `flip`.
     ///
     /// `profile` holds the references to the regions and, for a surface, to the curves ([`ProfileResult`]).
     ///
@@ -164,8 +167,9 @@ impl RevolveFeature {
     /// 1. **Profile:** every reference resolved with [`Need::Many`] to regions or, for a surface, to regions or curves;
     ///    all hits must lie in the same sketch.
     /// 2. **Scope** of a solid: as for the extrusion ([`crate::ToolOperation`]).
-    /// 3. **Axis:** resolved with [`Need::One`] to an entity of a sketch or an edge; its curve must be a line, the
-    ///    axis runs along it (reversed with `flip`).
+    /// 3. **Axis:** resolved with [`Need::One`] to what an axis of a pattern may be ([`AxisChoice::KINDS`]); the line
+    ///    it gives ([`AxisChoice::chosen`]: a line or a straight edge along it, the axis of a circle, an arc or a
+    ///    circular edge, the axis of a face of revolution), reversed with `flip`.
     /// 4. **Angles:** the start a and the total angle w from the extent: `OneSide(angle)` 0 and angle,
     ///    `TwoSides(first, second)` −second and first + second, `Symmetric(angle)` −angle / 2 and angle. Every angle
     ///    must be above 0; a total within the angular resolution of a full turn is one (exactly 2π: no caps), above it
@@ -185,9 +189,9 @@ impl RevolveFeature {
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a reference of the profile (a curve in the profile of a solid is of the wrong
-    /// kind), the axis (also [`crate::ReferenceError::WrongKind`] for anything but an entity or an edge) or a body of
-    /// the scope; [`ParameterError::ProfileFromDifferentSketches`];
-    /// [`ParameterError::AxisNotStraight`]; [`ParameterError::AngleNotPositive`];
+    /// kind), the axis (also [`crate::ReferenceError::WrongKind`] for anything but an edge, an entity of a sketch, a
+    /// face or a construction plane) or a body of the scope; [`ParameterError::ProfileFromDifferentSketches`];
+    /// [`ParameterError::NoAxisLine`] for an axis that gives no line; [`ParameterError::AngleNotPositive`];
     /// [`ParameterError::AngleAboveFullTurn`]; [`FeatureError::Sketch`] if no profile or contour can be formed or the
     /// entity of the axis gives no curve; [`FeatureError::Operation`] with the errors of the revolution a valid
     /// feature can cause ([`pm_operations::SweepError::CrossesAxis`],
@@ -250,7 +254,7 @@ impl RevolveFeature {
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for the profile or the axis; [`ParameterError::ProfileFromDifferentSketches`];
-    /// [`ParameterError::AxisNotStraight`]; [`FeatureError::Sketch`] if the entity of the axis gives no curve.
+    /// [`ParameterError::NoAxisLine`]; [`FeatureError::Sketch`] if the entity of the axis gives no curve.
     ///
     /// # Cost
     /// The resolution of the profile and the axis, a box per segment of the outer loops of the regions and one per
@@ -281,18 +285,15 @@ impl RevolveFeature {
         Ok(locations.into_iter().flatten().collect())
     }
 
-    /// The axis in space, along its line, reversed with `flip`.
+    /// The axis in space, the line its object gives ([`AxisChoice::chosen`]), reversed with `flip`.
     fn resolve_axis(&self, ctx: &mut Regeneration<'_>) -> Result<Line, FeatureError> {
         let index = self.axis_index();
-        let kind = self.axis.kind();
-        if !matches!(kind, EntityKind::SketchEntity | EntityKind::Edge) {
-            return Err(FeatureError::Reference(index, crate::ReferenceError::WrongKind));
-        }
-        let resolution = ctx.resolve(index, kind, Need::One)?;
-        let hit = resolution.hits[0];
-        let Some((Curve::Line(line), ..)) = ctx.input().curve_of(hit)? else {
-            return Err(FeatureError::Parameter(ParameterError::AxisNotStraight {
-                axis: ctx.input().name_of(hit),
+        let input = ctx.input();
+        let (chosen, object) = AxisChoice::On(self.axis.clone())
+            .chosen(input, |_| ctx.resolve_among(index, &AxisChoice::KINDS, Need::One))?;
+        let Some(line) = chosen.and_then(|axis| axis.line()) else {
+            return Err(FeatureError::Parameter(ParameterError::NoAxisLine {
+                object: object.expect("an object of the model chosen as the axis has a name"),
             }));
         };
         Ok(if self.flip {

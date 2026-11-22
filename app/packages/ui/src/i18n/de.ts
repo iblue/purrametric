@@ -440,7 +440,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'extrude.secondBody': 'Körper der Richtung 2',
   'extrude.bodyHint': 'Eine Fläche des Körpers wählen.',
   'revolve.axis': 'Achse',
-  'revolve.axisHint': 'Eine Linie einer Skizze oder eine gerade Kante wählen.',
+  'revolve.axisHint':
+    'Eine Linie oder einen Kreis eines Sketches, eine gerade oder kreisförmige Kante oder eine Rotationsfläche wählen.',
   'revolve.extentSection': 'Winkel',
   'revolve.angle': 'Winkel',
   'revolve.totalAngle': 'Gesamtwinkel',
@@ -1141,7 +1142,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Image': 'Spiegelbild, {o0}: {error}',
   'error.Parameter.AngleNotPositive': 'Der Winkel muss größer als 0 sein.',
   'error.Parameter.AngleAboveFullTurn': 'Der Winkel darf höchstens eine volle Umdrehung (360°) sein.',
-  'error.Parameter.AxisNotStraight': '{o0} ist nicht gerade. Eine Linie oder eine gerade Kante als Achse wählen.',
   'error.Parameter.TooFewSections':
     'Eine Ausformung braucht Bereiche oder Kurven von mindestens zwei Skizzen, einen Querschnitt je Skizze.',
   'error.Parameter.SectionNotConnected':
