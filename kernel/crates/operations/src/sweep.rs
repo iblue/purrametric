@@ -49,8 +49,8 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneSpec, ShellId
 use pm_trace::{Module, Span, Trace};
 
 use crate::product::{
-    Profile, ProfileFace, SideLoops, Step, Swept, add_cap, add_side, curves_profile, face_profile, is_smooth,
-    rail_directions, rim_directions, sheet_bodies, side_facing, tolerance,
+    Profile, ProfileFace, SideLoops, Step, Swept, add_cap, add_side, curves_profile, is_smooth, rail_directions,
+    rim_directions, sheet_bodies, sheet_profile, side_facing, tolerance,
 };
 use crate::profile::CurveProfile;
 use crate::unnamed;
@@ -124,6 +124,13 @@ pub enum SweepError {
     /// edges off the axis: the sheets they sweep would touch in that point alone. A solid holds there, because its caps
     /// close it around the point.
     TouchesAxis(EdgeId, EdgeId),
+    /// A drafted extrusion moves this edge of the profile to nothing before the end, or backwards: a line between two
+    /// corners or an arc no longer than the minimum size, a circle shrunk to its centre, or a corner after this edge
+    /// whose two moved edges stop crossing.
+    DraftCollapses(EdgeId),
+    /// A drafted extrusion moves these two edges of the profile onto each other: at the end their moved copies meet
+    /// elsewhere than at a corner between them.
+    DraftCrosses(EdgeId, EdgeId),
 }
 
 /// The path of a sweep: a chain of segments in the direction of travel ([`CurveChain`]), each beginning where the one
@@ -994,17 +1001,6 @@ struct Sweep {
     orbits: Orbits,
 }
 
-/// The profile of the sheet `body` of a sweep.
-///
-/// # Preconditions
-/// `body` is a sheet of one face on a plane.
-fn sheet_profile(world: &World, body: BodyId) -> Profile {
-    let Some(p) = face_profile(world, body) else {
-        panic!("the profile {body:?} of a sweep is a sheet of one face on a plane");
-    };
-    p
-}
-
 /// See [`crate::OperationsWorld::extrude`].
 pub(crate) fn extrude(
     world: &mut World,
@@ -1618,7 +1614,10 @@ impl Sweep {
             self.shell,
             face,
             surface,
-            |e| self.edge_copy[&(e, joint)],
+            |lane| LaneSpec {
+                edge: self.edge_copy[&(lane.edge, joint)],
+                ..lane
+            },
             reversed,
             name,
         );

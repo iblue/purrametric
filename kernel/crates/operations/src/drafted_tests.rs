@@ -1,0 +1,271 @@
+//! Tests of the drafted extrusion: for every kind of corner (two lines, a line and an arc, two arcs, a tangential
+//! join) and for holes, outward and inward, up and down, the result checked, tessellated and measured against the
+//! volume of its cross sections, which the rule of the draft gives in closed form; and the failures: an edge or a
+//! corner that the draft moves to nothing, moved edges that meet, an edge without a drafted surface.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+use pm_geometry::{Circle, Curve, Ellipse, Frame, Surface};
+use pm_naming::Token;
+use pm_numerics::{Vec3, acos, sqrt, tan};
+use pm_topology::{Direction, World};
+
+use crate::prelude::*;
+use crate::sweep_tests::{assert_volume, checked, half_disc, polygon};
+use crate::tests::{circle, entity, faces_only, name, rectangle, segment, sheet};
+use crate::{ProfileLoop, ProfileSegment, SweepError};
+
+/// The intervals of Simpson's rule over the height: the areas of the cross sections are smooth in the height, so the
+/// rule is exact to the last digits that [`assert_volume`] compares.
+const SIMPSON_INTERVALS: usize = 2000;
+
+/// The integral of `area` over [0, h] by Simpson's rule with [`SIMPSON_INTERVALS`] intervals.
+fn integrated(area: impl Fn(f64) -> f64, h: f64) -> f64 {
+    let n = SIMPSON_INTERVALS;
+    let step = h / n as f64;
+    let inner: f64 = (1..n)
+        .map(|i| {
+            let weight = if i % 2 == 1 { 4.0 } else { 2.0 };
+            weight * area(i as f64 * step)
+        })
+        .sum();
+    (area(0.0) + inner + area(h)) * step / 3.0
+}
+
+/// Extrudes `loops` by `height` along z with `taper`; the volume and the number of faces of the checked result, and
+/// the kinds of its side faces and side edges.
+fn drafted(loops: &[ProfileLoop], height: f64, taper: f64) -> Result<(f64, usize, World), SweepError> {
+    let mut world = World::new();
+    let sheet = sheet(&mut world, loops);
+    let solid = world.extrude_drafted(
+        sheet,
+        Vec3::new(0.0, 0.0, height),
+        taper,
+        name(Token::Body, 2),
+        faces_only,
+    )?;
+    let (volume, faces) = checked(&mut world, sheet, solid);
+    Ok((volume, faces, world))
+}
+
+/// The number of faces of `world` on cones and of edges on NURBS curves (the conics of the corners beside arcs).
+fn cones_and_conics(world: &World) -> (usize, usize) {
+    let cones = world
+        .faces()
+        .iter()
+        .filter(|(_, f)| matches!(f.surface(), Surface::Cone(_)))
+        .count();
+    let conics = world
+        .edges()
+        .iter()
+        .filter(|(_, e)| matches!(e.curve(), Curve::Nurbs(_)))
+        .count();
+    (cones, conics)
+}
+
+#[test]
+fn a_square_drafted_outward_or_inward_is_a_frustum_of_a_pyramid() {
+    // A side 4, 3 high, each side moving by 1: from 4 × 4 to 6 × 6 or to 2 × 2, h/3 · (A₁ + A₂ + √(A₁ A₂)).
+    for height in [3.0, -3.0] {
+        let (outward, faces, world) = drafted(&[rectangle(4.0, 4.0)], height, 1.0 / 3.0).expect("a frustum");
+        assert_volume(outward, 16.0 + 36.0 + 24.0);
+        assert_eq!((faces, cones_and_conics(&world)), (6, (0, 0)), "planes, lines");
+        let (inward, _, _) = drafted(&[rectangle(4.0, 4.0)], height, -1.0 / 3.0).expect("a frustum");
+        assert_volume(inward, 16.0 + 4.0 + 8.0);
+    }
+}
+
+#[test]
+fn a_circle_drafted_is_a_frustum_of_a_cone() {
+    let k = tan(10.0_f64.to_radians());
+    for taper in [k, -k] {
+        let (volume, faces, world) =
+            drafted(&[circle(Vec3::ZERO, 2.0, Direction::Along)], 3.0, taper).expect("a frustum");
+        let r = 2.0 + 3.0 * taper;
+        assert_volume(volume, PI * 3.0 / 3.0 * (4.0 + 2.0 * r + r * r));
+        assert_eq!((faces, cones_and_conics(&world).0), (3, 1));
+    }
+}
+
+#[test]
+fn a_hole_moves_against_its_face_and_narrows_where_the_face_grows() {
+    let outer = circle(Vec3::ZERO, 3.0, Direction::Along);
+    let hole = circle(Vec3::ZERO, 1.0, Direction::Against);
+    for taper in [0.2, -0.2] {
+        let (volume, faces, _) = drafted(&[outer.clone(), hole.clone()], 2.0, taper).expect("a ring");
+        let area = |s: f64| {
+            let (outer, inner) = (3.0 + taper * s, 1.0 - taper * s);
+            PI * (outer * outer - inner * inner)
+        };
+        assert_volume(volume, integrated(area, 2.0));
+        assert_eq!(faces, 4);
+    }
+}
+
+/// The stadium of two half circles of radius `r` about (0, 0) and (`l`, 0) joined tangentially by two lines.
+fn stadium(l: f64, r: f64) -> ProfileLoop {
+    let arc = |centre: Vec3, from: f64, n: u32| {
+        let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+        ProfileSegment {
+            curve: Curve::Circle(Circle::new(frame, r)),
+            t0: from,
+            t1: from + PI,
+            direction: Direction::Along,
+            name: entity(n),
+        }
+    };
+    let corners = vec![
+        Vec3::new(0.0, -r, 0.0),
+        Vec3::new(l, -r, 0.0),
+        Vec3::new(l, r, 0.0),
+        Vec3::new(0.0, r, 0.0),
+    ];
+    ProfileLoop {
+        segments: vec![
+            segment(corners[0], corners[1], 1),
+            arc(Vec3::new(l, 0.0, 0.0), -FRAC_PI_2, 2),
+            segment(corners[2], corners[3], 3),
+            arc(Vec3::ZERO, FRAC_PI_2, 4),
+        ],
+        corners,
+    }
+}
+
+#[test]
+fn a_stadium_keeps_its_tangential_joins_as_generators() {
+    // Convex without corners: the moved boundary is the parallel curve, of the area A + P·δ + π·δ² (Steiner).
+    let (l, r) = (4.0, 1.0);
+    let (area, perimeter) = (2.0 * r * l + PI * r * r, 2.0 * l + TAU * r);
+    for taper in [0.25, -0.25] {
+        let (volume, faces, world) = drafted(&[stadium(l, r)], 2.0, taper).expect("a drafted stadium");
+        let at = |s: f64| {
+            let d = taper * s;
+            area + perimeter * d + PI * d * d
+        };
+        assert_volume(volume, integrated(at, 2.0));
+        assert_eq!(
+            (faces, cones_and_conics(&world)),
+            (6, (2, 0)),
+            "two cones, the joins along generators"
+        );
+        let smooth = world.edges().iter().filter(|(_, e)| e.is_smooth()).count();
+        assert_eq!(smooth, 4, "the side edges at the tangential joins");
+    }
+}
+
+#[test]
+fn a_half_disc_meets_its_diameter_in_parabolas() {
+    // The half disc x ≥ 0 of radius 2: at a distance δ moved outward, the disc of radius 2 + δ beyond the line x = −δ,
+    // R²·acos(−δ/R) + δ·√(R² − δ²); the same formula holds inward with δ < 0.
+    for taper in [0.3, -0.3] {
+        let (volume, faces, world) = drafted(&[half_disc(2.0)], 2.0, taper).expect("a drafted half disc");
+        let at = |s: f64| {
+            let d = taper * s;
+            let r = 2.0 + d;
+            r * r * acos(-d / r) + d * sqrt(r * r - d * d)
+        };
+        assert_volume(volume, integrated(at, 2.0));
+        assert_eq!(
+            (faces, cones_and_conics(&world)),
+            (4, (1, 2)),
+            "a cone and a plane meet in conics"
+        );
+    }
+}
+
+/// The lens where the discs of radius `r` about (−a, 0) and (a, 0) overlap: the arc of the first disc on the right,
+/// that of the second on the left, meeting at (0, ±√(r² − a²)).
+fn lens(a: f64, r: f64) -> ProfileLoop {
+    let y = sqrt(r * r - a * a);
+    let half = acos(a / r);
+    let arc = |centre: Vec3, middle: f64, n: u32| {
+        let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+        ProfileSegment {
+            curve: Curve::Circle(Circle::new(frame, r)),
+            t0: middle - half,
+            t1: middle + half,
+            direction: Direction::Along,
+            name: entity(n),
+        }
+    };
+    ProfileLoop {
+        segments: vec![arc(Vec3::new(-a, 0.0, 0.0), 0.0, 1), arc(Vec3::new(a, 0.0, 0.0), PI, 2)],
+        corners: vec![Vec3::new(0.0, -y, 0.0), Vec3::new(0.0, y, 0.0)],
+    }
+}
+
+#[test]
+fn two_arcs_meet_in_conics_of_the_plane_where_their_cones_meet() {
+    // The moved lens is the overlap of the moved discs of radius R at the distance 2a: 2R²·acos(a/R) − 2a·√(R² − a²).
+    let (a, r) = (1.0, 3.0);
+    for taper in [0.4, -0.4] {
+        let (volume, faces, world) = drafted(&[lens(a, r)], 2.0, taper).expect("a drafted lens");
+        let at = |s: f64| {
+            let big = r + taper * s;
+            2.0 * big * big * acos(a / big) - 2.0 * a * sqrt(big * big - a * a)
+        };
+        assert_volume(volume, integrated(at, 2.0));
+        assert_eq!((faces, cones_and_conics(&world)), (4, (2, 2)));
+    }
+}
+
+#[test]
+fn a_draft_that_moves_an_edge_or_a_corner_to_nothing_fails_with_the_edge() {
+    // A square of side 2 moved inward by 1 at the height 1: its sides shrink to nothing.
+    let square = drafted(&[rectangle(2.0, 2.0)], 2.0, -0.5).map(|(v, ..)| v);
+    assert!(matches!(square, Err(SweepError::DraftCollapses(_))), "{square:?}");
+    // A circle of radius 1 shrunk by 2.
+    let disc = drafted(&[circle(Vec3::ZERO, 1.0, Direction::Along)], 2.0, -1.0).map(|(v, ..)| v);
+    assert!(matches!(disc, Err(SweepError::DraftCollapses(_))), "{disc:?}");
+    // The diameter of a half disc of radius 2 moved inward by 2: the moved line misses the moved circle.
+    let half = drafted(&[half_disc(2.0)], 2.0, -1.0).map(|(v, ..)| v);
+    assert!(matches!(half, Err(SweepError::DraftCollapses(_))), "{half:?}");
+}
+
+#[test]
+fn moved_edges_that_meet_fail_with_both() {
+    // A ring of side 10 around a cavity of 6 × 6, open through a neck 1 wide at the top: moved outward by 1, the walls of
+    // the neck pass each other, while every edge keeps a length.
+    let c = polygon(&[
+        Vec3::ZERO,
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(5.5, 10.0, 0.0),
+        Vec3::new(5.5, 8.0, 0.0),
+        Vec3::new(8.0, 8.0, 0.0),
+        Vec3::new(8.0, 2.0, 0.0),
+        Vec3::new(2.0, 2.0, 0.0),
+        Vec3::new(2.0, 8.0, 0.0),
+        Vec3::new(4.5, 8.0, 0.0),
+        Vec3::new(4.5, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, 0.0),
+    ]);
+    let crossing = drafted(std::slice::from_ref(&c), 2.0, 0.5).map(|(v, ..)| v);
+    assert!(matches!(crossing, Err(SweepError::DraftCrosses(..))), "{crossing:?}");
+    // Moved by 1/4, the neck stays half as wide: the area grows by the perimeter 66 times δ, less δ² at each of the four
+    // concave and more δ² at each of the eight convex corners of the mitred boundary.
+    let (volume, faces, _) = drafted(&[c], 2.0, 0.125).expect("the neck stays open");
+    let at = |s: f64| {
+        let d = 0.125 * s;
+        (100.0 - 36.0 - 2.0) + 66.0 * d + 4.0 * d * d
+    };
+    assert_volume(volume, integrated(at, 2.0));
+    assert_eq!(faces, 14);
+}
+
+#[test]
+fn an_ellipse_has_no_drafted_surface() {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let ellipse = ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve: Curve::Ellipse(Ellipse::new(frame, 3.0, 2.0)),
+            t0: 0.0,
+            t1: TAU,
+            direction: Direction::Along,
+            name: entity(1),
+        }],
+        corners: vec![],
+    };
+    let refused = drafted(&[ellipse], 2.0, 0.1).map(|(v, ..)| v);
+    assert!(matches!(refused, Err(SweepError::Unsupported(_, 0))), "{refused:?}");
+}

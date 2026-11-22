@@ -21,6 +21,8 @@ function extrusion(extent: SpecOf<'extrude'>['extent']): SpecOf<'extrude'> {
     extent,
     flip: false,
     start: { type: 'sketch' },
+    draft: null,
+    secondDraft: null,
     result: { type: 'solid', operation: { type: 'newBody' } },
   };
 }

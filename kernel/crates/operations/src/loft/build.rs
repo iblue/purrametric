@@ -977,7 +977,10 @@ fn build(
             shell,
             s.profile.face(),
             s.profile.face().plane.clone(),
-            |e| cells.copies.edges[&(e, end)],
+            |lane| LaneSpec {
+                edge: cells.copies.edges[&(lane.edge, end)],
+                ..lane
+            },
             reversed,
             cap,
         );

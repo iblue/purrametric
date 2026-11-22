@@ -29,7 +29,7 @@ use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
-    DeleteFaceFeature, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
+    DeleteFaceFeature, Draft, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
     FeatureParameter, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature,
     HollowSide, KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature,
     ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout,
@@ -354,6 +354,13 @@ enum FeatureFile {
         /// refuses a file with it as an unknown field instead of misreading it.
         #[serde(default, skip_serializing_if = "StartFile::is_sketch")]
         start: StartFile,
+        /// The draft of the side along the direction. Absent in files written before an extrusion could have drafts,
+        /// and not written where it has none, as the start.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        draft: Option<DraftFile>,
+        /// The draft of the second of two sides, absent as `draft`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        second_draft: Option<DraftFile>,
     },
     Revolve {
         name: NameIndex,
@@ -1197,6 +1204,32 @@ enum ExtentFile {
     Symmetric { length: f64 },
 }
 
+/// The draft of one side of an extrusion: the angle in radians and whether the profile grows.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DraftFile {
+    angle: f64,
+    outward: bool,
+}
+
+impl DraftFile {
+    /// The draft as the file holds it.
+    fn of(draft: Draft) -> DraftFile {
+        DraftFile {
+            angle: draft.angle,
+            outward: draft.outward,
+        }
+    }
+
+    /// The draft of the kernel.
+    fn draft(self) -> Draft {
+        Draft {
+            angle: self.angle,
+            outward: self.outward,
+        }
+    }
+}
+
 /// Where an extrusion starts.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(
@@ -1835,6 +1868,8 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                     ExtrudeStart::Sketch => StartFile::Sketch,
                     ExtrudeStart::Offset(distance) => StartFile::Offset { distance },
                 },
+                draft: f.draft().map(DraftFile::of),
+                second_draft: f.second_draft().map(DraftFile::of),
             }
         }
         Feature::Revolve(f) => FeatureFile::Revolve {
@@ -3111,6 +3146,8 @@ impl NameReader<'_> {
                 flip,
                 operation,
                 start,
+                draft,
+                second_draft,
                 ..
             } => {
                 let (regions, result) = self.profile(regions, operation, "an extrusion")?;
@@ -3126,8 +3163,15 @@ impl NameReader<'_> {
                     StartFile::Sketch => ExtrudeStart::Sketch,
                     StartFile::Offset { distance } => ExtrudeStart::Offset(distance),
                 };
-                let feature = ExtrudeFeature::new(self.at(*name)?, regions, extent, *flip, result);
-                Feature::Extrude(feature.with_start(start))
+                if second_draft.is_some() && !matches!(extent, ExtrudeExtent::TwoSides { .. }) {
+                    return Err(Refusal::BadRequest(
+                        "a second draft of an extrusion without two sides".to_string(),
+                    ));
+                }
+                let feature = ExtrudeFeature::new(self.at(*name)?, regions, extent, *flip, result)
+                    .with_start(start)
+                    .with_drafts(draft.map(DraftFile::draft), second_draft.map(DraftFile::draft));
+                Feature::Extrude(feature)
             }
             FeatureFile::Revolve {
                 name,

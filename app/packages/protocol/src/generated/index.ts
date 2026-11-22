@@ -51,6 +51,7 @@ export * from './DimensionGeometryView';
 export * from './DimensionView';
 export * from './DirectionTarget';
 export * from './DirectionView';
+export * from './Draft';
 export * from './EdgeContinuityKind';
 export * from './EdgeContinuityView';
 export * from './EndCondition';

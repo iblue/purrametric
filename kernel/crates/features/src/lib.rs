@@ -80,7 +80,7 @@ pub use error::{
     OperationError, OperationFailure, OperationKind, ParameterError,
 };
 pub use extend_surface::ExtendSurfaceFeature;
-pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeStart};
+pub use extrude::{Draft, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeStart};
 pub use feature::{Feature, FeatureHeader};
 pub use fillet::{FilletFeature, FilletSet, Overflow};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
@@ -132,6 +132,8 @@ mod consumption_tests;
 mod delete_tests;
 #[cfg(test)]
 mod extend_tests;
+#[cfg(test)]
+mod extrude_draft_tests;
 #[cfg(test)]
 mod extrude_start_tests;
 #[cfg(test)]

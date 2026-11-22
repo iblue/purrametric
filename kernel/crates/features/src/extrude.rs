@@ -2,9 +2,11 @@
 //! regions give one tool body per profile, which becomes a body of its own or is united with, subtracted from or
 //! intersected with the bodies of a scope ([`ToolOperation`]); as a surface, the contours of the chosen regions and
 //! curves give sheets ([`ProfileResult`]). The extrusion starts in the plane of the sketch or in a plane parallel to it
-//! ([`ExtrudeStart`]). A side ends at a length, or for a solid where the profile meets a plane or the faces of bodies.
+//! ([`ExtrudeStart`]). A side ends at a length, or for a solid where the profile meets a plane or the faces of bodies;
+//! a side of a solid may taper ([`Draft`]).
 
 use std::cmp::Ordering;
+use std::f64::consts::FRAC_PI_2;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
@@ -14,7 +16,7 @@ use pm_geometry::{Curve, DomainLimit, Frame, Line, Plane, Sphere, Surface, Surfa
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, classify, compare_exact,
-    compare_parameters, smaller_exact,
+    compare_parameters, smaller_exact, tan,
 };
 use pm_operations::prelude::*;
 use pm_operations::{BoolOp, BooleanError};
@@ -161,12 +163,94 @@ impl ExtrudeStart {
     }
 }
 
+/// The draft of one side of an extrusion: as the side goes away from the start plane, the boundary of the profile moves in
+/// its plane, perpendicular to itself, by the distance times the tangent of `angle`, away from the regions (outward)
+/// or into them (inward). A corner stays a corner and a tangential join tangential; the side face of a line is a tilted
+/// plane, that of an arc or a circle a cone ([`pm_operations::OperationsWorld::extrude_drafted`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Draft {
+    /// The angle between the side faces and the direction of the extrusion, in rad: in (0, π/2) for a valid draft.
+    pub angle: f64,
+    /// True if the profile grows with the distance, false if it shrinks.
+    pub outward: bool,
+}
+
+impl Draft {
+    /// How far the boundary moves outward per unit of distance from the start plane: tan(angle), negative inward.
+    ///
+    /// # Preconditions
+    /// The angle is finite; this is checked when the feature regenerates, as the lengths are.
+    ///
+    /// # Errors
+    /// [`ParameterError::DraftAngleOutOfRange`] for an angle outside (0, π/2), both ends excluded: at 0 there is no
+    /// draft, and at a right angle the side would lie in the start plane.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{Draft, ParameterError};
+    ///
+    /// let inward = Draft { angle: std::f64::consts::FRAC_PI_4, outward: false };
+    /// assert!((inward.taper().expect("a valid angle") + 1.0).abs() < 1e-12);
+    /// let flat = Draft { angle: 0.0, outward: true };
+    /// assert_eq!(flat.taper(), Err(ParameterError::DraftAngleOutOfRange { angle: 0.0 }));
+    /// ```
+    pub fn taper(self) -> Result<f64, ParameterError> {
+        let angle = self.angle;
+        assert!(
+            angle.is_finite(),
+            "the draft angle of an extrusion is finite, got {angle}"
+        );
+        let inside = compare_exact(
+            angle,
+            0.0,
+            "an angle as the user gave it, checked against the rule of the parameter: at 0 there is no draft",
+        ) == Ordering::Greater
+            && compare_exact(
+                angle,
+                FRAC_PI_2,
+                "an angle as the user gave it, checked against the rule of the parameter: at a right angle the side \
+                 lies in the start plane",
+            ) == Ordering::Less;
+        if !inside {
+            return Err(ParameterError::DraftAngleOutOfRange { angle });
+        }
+        let rate = tan(angle);
+        Ok(if self.outward { rate } else { -rate })
+    }
+}
+
+/// How far the boundary of the profile moves outward per unit of distance on each side of the start plane, as the
+/// drafts of the sides give it ([`Draft::taper`]); none on a side without a draft.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Tapers {
+    /// The side along the direction n.
+    along: Option<f64>,
+    /// The side against it.
+    against: Option<f64>,
+}
+
+impl Tapers {
+    /// True if no side has a draft.
+    fn straight(&self) -> bool {
+        self.along.is_none() && self.against.is_none()
+    }
+
+    /// The taper of `side`.
+    fn of(&self, side: Side) -> Option<f64> {
+        match side {
+            Side::Along => self.along,
+            Side::Against => self.against,
+        }
+    }
+}
+
 /// The profile of a planar sketch extruded perpendicular to its plane.
 ///
 /// Lengths are finished numbers: expressions with variables of the part are evaluated by the application before it
 /// regenerates the feature.
 ///
-/// Invariant: at least one reference of the profile. Established by [`ExtrudeFeature::new`].
+/// Invariant: at least one reference of the profile, established by [`ExtrudeFeature::new`]; a second draft only with
+/// two sides, established by [`ExtrudeFeature::with_drafts`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtrudeFeature {
     header: FeatureHeader,
@@ -175,12 +259,14 @@ pub struct ExtrudeFeature {
     flip: bool,
     result: ProfileResult,
     start: ExtrudeStart,
+    draft: Option<Draft>,
+    second_draft: Option<Draft>,
 }
 
 impl ExtrudeFeature {
     /// An extrusion named `name` (e.g. Extrude 1, drawn with [`crate::Part::new_feature_name`]), not suppressed, from
-    /// the plane of the sketch ([`ExtrudeFeature::with_start`] moves the start). `flip` extrudes against the normal of
-    /// the sketch instead of along it.
+    /// the plane of the sketch ([`ExtrudeFeature::with_start`] moves the start), without drafts
+    /// ([`ExtrudeFeature::with_drafts`]). `flip` extrudes against the normal of the sketch instead of along it.
     ///
     /// `profile` holds the references to the regions and, for a surface, to the curves ([`ProfileResult`]).
     ///
@@ -205,6 +291,8 @@ impl ExtrudeFeature {
             flip,
             result,
             start: ExtrudeStart::Sketch,
+            draft: None,
+            second_draft: None,
         }
     }
 
@@ -214,6 +302,25 @@ impl ExtrudeFeature {
     /// The distance of an offset is finite; this is checked when the feature regenerates, as the lengths are.
     pub fn with_start(self, start: ExtrudeStart) -> ExtrudeFeature {
         ExtrudeFeature { start, ..self }
+    }
+
+    /// The same extrusion with the drafts of its sides: `draft` for the side along the direction (the one side, the
+    /// first of two, both halves of a symmetric extent), `second_draft` for the second of two sides; none for a side
+    /// without a draft.
+    ///
+    /// # Preconditions
+    /// `second_draft` only for an extent of two sides. The angles are finite; this is checked when the feature
+    /// regenerates.
+    pub fn with_drafts(self, draft: Option<Draft>, second_draft: Option<Draft>) -> ExtrudeFeature {
+        assert!(
+            second_draft.is_none() || matches!(self.extent, ExtrudeExtent::TwoSides { .. }),
+            "only an extrusion of two sides has a second draft"
+        );
+        ExtrudeFeature {
+            draft,
+            second_draft,
+            ..self
+        }
     }
 
     /// The name and whether the feature is suppressed.
@@ -280,6 +387,35 @@ impl ExtrudeFeature {
     /// Where the extrusion starts.
     pub fn start(&self) -> ExtrudeStart {
         self.start
+    }
+
+    /// The draft of the side along the direction: of the one side, of the first of two, of both halves of a symmetric
+    /// extent.
+    pub fn draft(&self) -> Option<Draft> {
+        self.draft
+    }
+
+    /// The draft of the second of two sides.
+    pub fn second_draft(&self) -> Option<Draft> {
+        self.second_draft
+    }
+
+    /// The tapers of both sides ([`Draft::taper`]): `draft` on the side along n, and against it `second_draft` of two
+    /// sides or `draft` of a symmetric extent.
+    ///
+    /// # Errors
+    /// [`ParameterError::DraftAngleOutOfRange`].
+    fn tapers(&self) -> Result<Tapers, FeatureError> {
+        let taper = |draft: Option<Draft>| draft.map(Draft::taper).transpose().map_err(FeatureError::Parameter);
+        let against = match self.extent {
+            ExtrudeExtent::OneSide(_) => None,
+            ExtrudeExtent::TwoSides { .. } => self.second_draft,
+            ExtrudeExtent::Symmetric(_) => self.draft,
+        };
+        Ok(Tapers {
+            along: taper(self.draft)?,
+            against: taper(against)?,
+        })
     }
 
     /// The end conditions in the order of the references: `end` or `first`, then `second`.
@@ -350,18 +486,21 @@ impl ExtrudeFeature {
     ///    - **Bodies** of an end up to the next body (every body of the state before the feature, solid or sheet) or
     ///      up to a body: the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond the far side of their box. Without
     ///      a body ahead the side has no end.
-    /// 6. **Tools, per profile.** The special case, where both sides end at lengths: the loops carried from the sketch
-    ///    into space and moved by a · n, a planar sheet from them on the moved plane of the sketch, the sheet extruded
-    ///    by (b − a) · n ([`swept_tool`]), with a and b the distances of start and end along n, a < b. The faces are
-    ///    named `Side(entity)`, `Start(regions)` and `End(regions)`. Otherwise every side is a tool of its own from the
-    ///    sketch to its length or reach, along n for the first and from −reach to the sketch for the second, so that
-    ///    the caps of both keep their names, and is cut where it ends ([`bounded_tools`]): at a plane by a sheet on it,
-    ///    at bodies by their faces, keeping the pieces that touch the sketch, without those that meet no face beside
-    ///    others in a cut or an intersection up to next; the pieces of both sides are united. The
-    ///    faces where a side ends are named as its cap, `End(regions)` along n and `Start(regions)` against it. The
-    ///    special case gives the same as the general one, with one prism instead of a union of two.
+    /// 6. **Tools, per profile.** The special case, where both sides end at lengths and neither has a draft: the loops
+    ///    carried from the sketch into space and moved by a · n, a planar sheet from them on the moved plane of the
+    ///    sketch, the sheet extruded by (b − a) · n ([`swept_tool`]), with a and b the distances of start and end
+    ///    along n, a < b. The faces are named `Side(entity)`, `Start(regions)` and `End(regions)`. Otherwise every side
+    ///    is a tool of its own from the sketch to its length or reach, along n for the first and from −reach to the
+    ///    sketch for the second, so that the caps of both keep their names, and is cut where it ends
+    ///    ([`bounded_tools`]): at a plane by a sheet on it, at bodies by their faces, keeping the pieces that touch the
+    ///    sketch, without those that meet no face beside others in a cut or an intersection up to next; the pieces of
+    ///    both sides are united. A side with a draft is the drafted extrusion of the profile from the sketch along the
+    ///    side ([`Draft`], [`drafted_prism`]), its caps named as those of the straight tool. The faces where a side ends
+    ///    are named as its cap, `End(regions)` along n and `Start(regions)` against it. The special case gives the same
+    ///    as the general one, with one prism instead of a union of two.
     ///    **Sheets** of a surface: both sides must end at lengths, since an end at a plane tilted against the sketch,
-    ///    at a curved face or at bodies would have to cut the sheet. The contours carried from the sketch into space
+    ///    at a curved face or at bodies would have to cut the sheet, and have no draft, since a contour of curves has
+    ///    no outside. The contours carried from the sketch into space
     ///    and moved by a · n, their curves extruded by (b − a) · n ([`swept_sheets`]): a sheet per connected piece,
     ///    each a new body. The faces are named `Side(entity)` as those of the solid, the edges at the start and the end
     ///    `StartEdge(entity)` and `EndEdge(entity)`, the edges beside an open contour `SideEdge(point)`.
@@ -385,6 +524,7 @@ impl ExtrudeFeature {
     /// [`ParameterError::ProfileFromDifferentSketches`]; [`ParameterError::EmptyScope`]; [`ParameterError::NotSolid`]
     /// for a sheet in the scope; [`FeatureError::Sketch`] if no profile or contour can be
     /// formed; [`ParameterError::EndTrimsSurface`] for a surface with an end that is no length;
+    /// [`ParameterError::DraftOnSurface`] for a surface with a draft; [`ParameterError::DraftAngleOutOfRange`];
     /// [`ParameterError::LengthNotPositive`] for a blind or symmetric length not above 0;
     /// [`ParameterError::EndOnWrongSide`] for a vertex behind the sketch and [`ParameterError::EndInSketchPlane`] for
     /// one in its plane; [`ParameterError::EndFaceUnsupported`] for an end up to a curved face whose region cannot be
@@ -395,7 +535,9 @@ impl ExtrudeFeature {
     /// [`ParameterError::NoBodyToGoThrough`] for an end through all of a new body in a part without bodies,
     /// [`ParameterError::BodiesBehindSketch`] for one side through all, or two, that find nothing to go through;
     /// [`FeatureError::Operation`] with [`pm_operations::SweepError::TooShort`] if the height lies below the minimum
-    /// size, or with the error of a boolean; [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`] and
+    /// size, with [`pm_operations::SweepError::DraftCollapses`], [`pm_operations::SweepError::DraftCrosses`] or
+    /// [`pm_operations::SweepError::Unsupported`] for a draft that moves an edge to nothing, two edges onto each other,
+    /// or an edge without a drafted surface (an ellipse, a spline), or with the error of a boolean; [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`] and
     /// [`ParameterError::NoOverlap`] for an operation without effect. The other failures of the operations a valid
     /// feature cannot cause; they are bugs.
     ///
@@ -419,18 +561,22 @@ impl ExtrudeFeature {
         let frame = sketch.transformed(&shift);
         match &self.result {
             ProfileResult::Solid(operation) => {
+                let tapers = self.tapers()?;
                 let profiles = entry.sketch.profiles(&profile.regions).map_err(FeatureError::Sketch)?;
                 let sides = self.sides(ctx, &frame, &shift, normal, &profile.regions, &targets)?;
                 let mut tools = Vec::with_capacity(profiles.len());
                 for profile in &profiles {
                     match sides.lengths() {
-                        Some((a, b)) => tools.push(prism(ctx, profile, &frame, normal, a, b)?),
-                        None => tools.extend(bounded_tools(ctx, profile, &frame, normal, &sides)?),
+                        Some((a, b)) if tapers.straight() => tools.push(prism(ctx, profile, &frame, normal, a, b)?),
+                        _ => tools.extend(bounded_tools(ctx, profile, &frame, normal, &sides, &tapers)?),
                     }
                 }
                 operation.apply(ctx, &targets, &tools)
             }
             ProfileResult::Surface => {
+                if self.draft.is_some() || self.second_draft.is_some() {
+                    return Err(FeatureError::Parameter(ParameterError::DraftOnSurface));
+                }
                 let contours = entry
                     .sketch
                     .contours(&profile.regions, &profile.entities)
@@ -1135,6 +1281,30 @@ fn prism(
     swept_tool(ctx, profile, &place, plane, ToolMotion::Extrude(normal * (b - a)))
 }
 
+/// The drafted tool of `profile` of the sketch in `frame` on `side`: from the sketch to `reach` along the side, its
+/// boundary moving outward by `taper` per unit of distance ([`ToolMotion::Drafted`]). Its caps are named as those of
+/// one prism from the second side to the first: `End(regions)` at the far end along n and `Start(regions)` at the
+/// sketch, the other way round against n.
+///
+/// # Errors
+/// Those of [`swept_tool`], among them the failures of the draft.
+fn drafted_prism(
+    ctx: &mut Regeneration<'_>,
+    profile: &SketchProfile,
+    frame: &Frame,
+    normal: Vec3,
+    side: Side,
+    reach: f64,
+    taper: f64,
+) -> Result<Tool, FeatureError> {
+    let motion = ToolMotion::Drafted {
+        vector: side.direction(normal) * reach,
+        taper,
+        reversed: side == Side::Against,
+    };
+    swept_tool(ctx, profile, &frame.to_world(), Plane::new(*frame), motion)
+}
+
 /// Where a profile of the sketch in `frame` lies after it is moved by `a` along `normal`: the transform that carries
 /// it from the sketch into space there, and the plane of the sketch moved with it.
 fn moved_along(frame: &Frame, normal: Vec3, a: f64) -> (Transform, Plane) {
@@ -1180,13 +1350,15 @@ impl Side {
 }
 
 /// The tools of `profile` of the sketch in `frame` whose sides end as `sides` says, at least one of them at a surface
-/// or at bodies (step 6 of [`ExtrudeFeature::regenerate`]): every side a prism of its own from the sketch ([`prism`]
-/// over [`Side::range`]), cut where it ends ([`side_pieces`]); the pieces of both sides united into one tool, or
-/// several where they lie apart. A side that finds nothing to go through has no prism.
+/// or at bodies, or with a draft as `tapers` says (step 6 of [`ExtrudeFeature::regenerate`]): every side a prism of its
+/// own from the sketch ([`prism`] over [`Side::range`], or [`drafted_prism`]), cut where it ends ([`side_pieces`]); the
+/// pieces of both sides united into one tool, or several where they lie apart. A side that finds nothing to go through
+/// has no prism.
 ///
-/// A side up to a surface beside a side at a length (or none) is one prism from the far end of the other side, cut by
-/// the sheet alone, which lies ahead of the sketch and so cuts only its own side. A side up to bodies stays a tool of
-/// its own, since bodies may lie on both sides of the sketch.
+/// A side up to a surface beside a side at a length (or none), neither with a draft, is one prism from the far end of
+/// the other side, cut by the sheet alone, which lies ahead of the sketch and so cuts only its own side. A side up to
+/// bodies stays a tool of its own, since bodies may lie on both sides of the sketch, and so does a side with a draft,
+/// whose neutral plane is the sketch.
 ///
 /// # Errors
 /// Those of [`side_pieces`] and of the union.
@@ -1200,6 +1372,7 @@ fn bounded_tools(
     frame: &Frame,
     normal: Vec3,
     sides: &Sides,
+    tapers: &Tapers,
 ) -> Result<Vec<Tool>, FeatureError> {
     let length = |end: Option<&SideEnd>| match end {
         None | Some(SideEnd::Nothing { .. }) => Some(0.0),
@@ -1210,17 +1383,45 @@ fn bounded_tools(
     // A sheet ahead of the sketch cuts only its own side: beside a side at a length both are one prism, from the far
     // end of that side, and only the sheet cuts it.
     let mut pieces = Vec::new();
+    let straight = tapers.straight();
     match (along, against) {
-        (Some(end @ SideEnd::Surface { .. }), other) if let Some(behind) = length(other) => {
-            pieces.extend(side_pieces(ctx, profile, frame, normal, Side::Along, end, behind)?);
+        (Some(end @ SideEnd::Surface { .. }), other) if straight && let Some(behind) = length(other) => {
+            pieces.extend(side_pieces(
+                ctx,
+                profile,
+                frame,
+                normal,
+                Side::Along,
+                end,
+                behind,
+                None,
+            )?);
         }
-        (other, Some(end @ SideEnd::Surface { .. })) if let Some(behind) = length(other) => {
-            pieces.extend(side_pieces(ctx, profile, frame, normal, Side::Against, end, behind)?);
+        (other, Some(end @ SideEnd::Surface { .. })) if straight && let Some(behind) = length(other) => {
+            pieces.extend(side_pieces(
+                ctx,
+                profile,
+                frame,
+                normal,
+                Side::Against,
+                end,
+                behind,
+                None,
+            )?);
         }
         _ => {
             for (side, end) in [(Side::Along, along), (Side::Against, against)] {
                 if let Some(end) = end {
-                    pieces.extend(side_pieces(ctx, profile, frame, normal, side, end, 0.0)?);
+                    pieces.extend(side_pieces(
+                        ctx,
+                        profile,
+                        frame,
+                        normal,
+                        side,
+                        end,
+                        0.0,
+                        tapers.of(side),
+                    )?);
                 }
             }
         }
@@ -1241,12 +1442,20 @@ fn bounded_tools(
 }
 
 /// The pieces of the tool of `profile` on the side `side` that ends as `end`, starting `behind` behind the sketch
-/// (0, or the length of the other side that the tool takes along): none for a side that finds nothing to go through;
-/// the prism up to a length; the prism up to the reach of a surface or of bodies, cut where the side ends by a sheet on
-/// the surface or by the bodies ([`cut_at_bodies`]), its faces there named as the cap of the side.
+/// (0, or the length of the other side that the tool takes along), drafted by `taper` where it has one: none for a side
+/// that finds nothing to go through; the prism up to a length; the prism up to the reach of a surface or of bodies, cut
+/// where the side ends by a sheet on the surface or by the bodies ([`cut_at_bodies`]), its faces there named as the
+/// cap of the side. A drafted prism is [`drafted_prism`].
+///
+/// # Preconditions
+/// A side with a draft starts at the sketch: `behind` is 0.
 ///
 /// # Errors
-/// Those of [`prism`] and [`cut_at_bodies`].
+/// Those of [`prism`], [`drafted_prism`] and [`cut_at_bodies`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the side, its end and its draft are the parameters of one tool"
+)]
 fn side_pieces(
     ctx: &mut Regeneration<'_>,
     profile: &SketchProfile,
@@ -1255,10 +1464,18 @@ fn side_pieces(
     side: Side,
     end: &SideEnd,
     behind: f64,
+    taper: Option<f64>,
 ) -> Result<Vec<BodyId>, FeatureError> {
+    assert!(
+        taper.is_none() || compare_exact(behind, 0.0, "a length taken along, 0 where none is") == Ordering::Equal,
+        "a drafted side starts at the sketch, its neutral plane"
+    );
     let reaching = |ctx: &mut Regeneration<'_>, reach: f64| {
         let (a, b) = side.range(reach, behind);
-        let tool = prism(ctx, profile, frame, normal, a, b)?.body;
+        let tool = match taper {
+            Some(taper) => drafted_prism(ctx, profile, frame, normal, side, reach, taper)?.body,
+            None => prism(ctx, profile, frame, normal, a, b)?.body,
+        };
         let direction = side.direction(normal);
         let at = Cut {
             start: frame.origin() - direction * behind,

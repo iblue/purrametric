@@ -63,7 +63,7 @@ Die Ecke am Ende ist der Punkt, an dem die Side Edge die Ebene am Ende trifft. E
 
 Eine Seite ohne Draft ist das Prisma wie bisher. Der Spezialfall eines Prismas durch beide Seiten gilt nur, wo keine Seite einen Draft hat; eine Seite mit Draft ist immer ein Tool für sich, die Tools beider Seiten werden vereinigt (wie bei Enden an Flächen und Bodies). Das deckt sich mit den Referenzen: 00568407 (Symmetric, 45°) hat zehn ebene Faces, die vier Seiten sind an der Ebene des Sketches geteilt.
 
-Endet eine Seite mit Draft nicht an einer Länge (Up To Face, Up To Next, Up To Body, Through All), reicht ihr Tool so weit wie das gerade Tool (bis zur Reichweite der Seite) und wird dort geschnitten wie dieses; der Draft gilt bis zur Reichweite. Ein Draft nach innen, der das Profil vor der Reichweite schließt, scheitert dann, auch wenn das Ende näher läge.
+Endet eine Seite mit Draft nicht an einer Länge (Up To Face, Up To Next, Up To Body, Through All), reicht ihr Tool so weit wie das gerade Tool (bis zur Reichweite der Seite) und wird dort geschnitten wie dieses; der Draft gilt bis zur Reichweite. Ein Draft nach innen, der das Profil vor der Reichweite schließt, scheitert dann, auch wenn das Ende näher läge (siehe Offene Punkte).
 
 Ein Surface (Sheets aus Konturen) hat keinen Draft: Eine offene Kontur hat kein Außen und kein Innen (`DraftOnSurface`).
 
@@ -73,7 +73,7 @@ Ein Surface (Sheets aus Konturen) hat keinen Draft: Eine offene Kontur hat kein 
 |---|---|
 | α nicht in (0°, 90°) | `ParameterError::DraftAngleOutOfRange` |
 | Draft eines Surface | `ParameterError::DraftOnSurface` |
-| eine Edge, die weder Line noch Kreis ist | `SweepError::Unsupported(edge)` |
+| eine Edge, die weder Line noch Kreis ist | `SweepError::Unsupported(edge)`, derselbe Code wie für eine Edge, die sich nicht drehen lässt: Es gibt keine Fläche dafür |
 | eine Edge schrumpft bis zum Ende auf nichts oder kehrt sich um (Line zwischen zwei Ecken, Arc), ein Kreis schließt sich, oder zwei benachbarte gewanderte Edges treffen sich nicht mehr | `SweepError::DraftCollapses(edge)` |
 | das gewanderte Profil am Ende kreuzt sich selbst oder einen anderen Loop | `SweepError::DraftCrosses(edge, edge)` |
 
@@ -97,6 +97,13 @@ Draft: `hasDraft` mit `draftAngle` (Vorgabe 3°) und `draftPullDirection` (false
 
 ## Offene Punkte
 
-- From: Surface/Face/Plane und From: Vertex (Startebene an einem Objekt) sind nicht gebaut; drei Teile der Library brauchen sie.
-- Draft über Ellipsen und Splines braucht eine Fläche konstanten Drafts über einer beliebigen ebenen Kurve.
+- **Ein Loop, den der Draft vor dem Ende schließt.** CADFS baut dann bis dorthin, wo der gewanderte Loop keine Fläche mehr umschließt: ein Quadrat nach innen wird zur Pyramide mit Spitze (00166866: 8 ebene Faces, Spitzen bei ±5/tan 12°), ein Rechteck zum Walm mit First, ein Kreis zum Kegel mit Spitze, ein Loch, das zuwächst, endet als Kegelspitze im Material (00324043, 00213824). Das ist das letzte Ereignis des Straight Skeletons des Profils; Edges, die vorher einzeln verschwinden, sind weitere Ereignisse davor. Der Kernel baut beides noch nicht und scheitert sauber mit `DraftCollapses` (15 der 105 Teile mit Draft). Die Regel dafür wäre: Der Querschnitt in der Höhe h ist der gewanderte Loop, solange er eine Fläche umschließt; wo er sie verliert, endet der Loop in dem, was von ihm bleibt (Punkt oder First), und seine Side Faces treffen sich dort.
+- **Through All mit Draft nach innen** reicht bis zur Diagonale der Box der Bodies; ein Draft nach innen schließt das Profil dort früher als nötig. Die Reichweite einer Seite durch alles auf die ferne Seite der Box entlang der Seite zu verkürzen, wäre eine Regel für alle Extrudes durch alles.
+- From: Surface/Face/Plane und From: Vertex (Startebene an einem Objekt) sind nicht gebaut; vier Teile der Library brauchen sie (zweite Richtung bis zu einem Objekt auf der Seite der ersten).
+- Draft über Ellipsen und Splines braucht eine Fläche konstanten Drafts über einer beliebigen ebenen Kurve (2 Teile).
 - Ein Draft zusammen mit einem Start-Offset aus der zweiten Richtung von CADFS: dessen neutrale Ebene ist der Sketch, nicht die Startebene; nicht übersetzt.
+
+## Verlauf
+
+- 22.11.: Start-Offset gebaut. Die 75 Teile, die mit „extrude second direction on the side of the first“ abgelehnt waren: 51 korrekt, 5 gebaut mit Abweichung, 5 scheitern an späteren Features, 1 Referenz, 1 Übersetzung, 12 aus anderen Gründen nicht übersetzt (4 davon die zweite Richtung bis zu einem Objekt).
+- 22.11.: Draft gebaut. Die 105 Teile mit `hasDraft` oder `hasSecondDirectionDraft` als erstem Grund: 46 korrekt, 2 gebaut mit Abweichung, 30 gescheitert (15 `DraftCollapses`, siehe oben; 2 Ellipsen; der Rest spätere Features), 1 Bug, 1 Übersetzung (ein Winkel aus `atan`, den der Leser nicht rechnet), 25 aus anderen Gründen nicht übersetzt (13 `shell`). Die Richtung ist belegt: Vorgabe nach außen, `draftPullDirection` nach innen, ebenso für die zweite Richtung (00132029); Schnitte (`REMOVE`) wie neue Bodies (00812539, 00878171); Symmetric zieht beide Hälften von der Ebene des Sketches weg (00568407).

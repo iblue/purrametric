@@ -401,6 +401,10 @@ export const en = {
   'extrude.start.sketch': 'Sketch plane',
   'extrude.start.offset': 'Offset',
   'extrude.startOffset': 'Offset distance',
+  'extrude.draft': 'Draft',
+  'extrude.secondDraft': 'Draft of direction 2',
+  'extrude.draftAngle': 'Draft angle',
+  'extrude.draftOutward': 'Draft outward',
   'extrude.vertex': 'Vertex',
   'extrude.firstVertex': 'Vertex of direction 1',
   'extrude.secondVertex': 'Vertex of direction 2',
@@ -1030,6 +1034,8 @@ export const en = {
   'error.Parameter.EndTrimsSurface':
     'A surface cannot end at this face or body yet: it would have to be cut there. Give a length, or end it at a ' +
     'vertex or a plane parallel to the sketch.',
+  'error.Parameter.DraftAngleOutOfRange': 'The draft angle must lie between 0° and 90°.',
+  'error.Parameter.DraftOnSurface': 'A surface has no draft: its contours have no outside. Turn the draft off.',
   'error.Parameter.SurfaceCrossesItself':
     'The surface runs through itself along the path. Shorten the profile or widen the bends of the path.',
   'error.Parameter.EndOnWrongSide':
@@ -1164,7 +1170,12 @@ export const en = {
     'path: the path must run perpendicular to the profile there.',
   'error.Operation.Sweep.CrossesAxis': 'The profile crosses the axis. Keep it on one side of the axis.',
   'error.Operation.Sweep.Unsupported':
-    '{o0} cannot be turned about an axis yet: only lines, circles and arcs of circles are turned.',
+    'No surface can be built from {o0} yet: only lines, circles and arcs of circles are turned about an axis or ' +
+    'drafted.',
+  'error.Operation.Sweep.DraftCollapses':
+    'The draft moves {o0} to nothing before the end. Make the draft angle or the depth smaller.',
+  'error.Operation.Sweep.DraftCrosses':
+    'The draft moves {o0} and {o1} onto each other. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.UnsupportedPath':
     'The profile cannot be swept along a curve of the path: it may consist of lines, arcs and ellipses in one plane.',
   'error.Operation.Sweep.PathCorner': 'The path has a corner. Its curves must meet tangentially.',

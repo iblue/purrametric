@@ -124,6 +124,13 @@ pub enum ParameterError {
     EndTrimsSurface,
     /// Sweep as a surface: a sheet along a path of several segments runs through itself.
     SurfaceCrossesItself,
+    /// Extrude: a draft angle outside (0, π/2), both ends excluded.
+    DraftAngleOutOfRange {
+        /// The angle, in rad.
+        angle: f64,
+    },
+    /// Extrude as a surface with a draft: a contour of curves has no outside for its boundary to move to.
+    DraftOnSurface,
     /// Extrude: a blind or symmetric length not above 0; chamfer: a length not above 0; extend surface: a distance
     /// not above 0; linear pattern: a spacing not above 0.
     LengthNotPositive {

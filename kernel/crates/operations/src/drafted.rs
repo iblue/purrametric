@@ -1,0 +1,843 @@
+//! The extrusion of a planar profile with drafted sides: the profile moved along the normal of its plane while every
+//! edge of its boundary moves in its plane along its own normal, away from the face (outward) or into it (inward), by
+//! the distance travelled times the taper (the tangent of the draft angle). Neighbouring edges are extended or cut back
+//! to where they meet again, so that a corner stays a corner and a tangential join stays tangential. The cells are
+//! those of the straight extrusion ([`SweepCell`]), with other geometry:
+//!
+//! | Cell | Geometry |
+//! |---|---|
+//! | side face of a line | the plane through the line, tilted by the draft angle against the direction |
+//! | side face of an arc or a circle | the cone about the axis of the circle with the draft angle as its half opening angle |
+//! | side edge at a tangential join | the common generator of both faces, a line |
+//! | side edge between two lines | the line in which their planes meet |
+//! | side edge between a line and an arc, or two arcs | the conic in which their surfaces meet, exact as a rational quadratic curve: a plane meets a cone in a conic of the plane, and two cones with parallel axes and the same angle meet in a plane, because the squares of the height cancel in the difference of their equations |
+//! | copy of an edge at the start | the edge as it is |
+//! | copy of an edge at the end | the edge moved along its normal: a parallel line, a concentric circle of the radius grown or shrunk, cut where the side edges reach the end |
+//! | caps | the face of the profile, and the face of the moved edges at the end |
+//!
+//! **One rule for every corner.** At height s the corner is the crossing of the two moved edges next to it. In the
+//! frame of the corner its point is v + s·m + (η(s) − η(0))·w with η(s) = ε·√D(s) for a quadratic D: two lines give a
+//! constant D (a line), a line and a circle a linear D (a parabola in the plane of the line), two circles a quadratic
+//! D (a conic in the plane where the cones meet), a tangential join a constant D along the common generator. The sign
+//! ε picks the crossing the corner starts in at the vertex and keeps while D stays positive: where D reaches 0 the two
+//! crossings meet and the corner is lost.
+//!
+//! **Checked at the end.** A drafted body is valid where its end is: the length of a line between two corners and the
+//! radius of a circle are linear in the height, so positive between two positive values; a corner exists over the
+//! whole height where D does (its minimum over the height in closed form); a boundary that overlaps itself somewhere
+//! overlaps further, because every edge moves at the same rate in the same sense relative to the face.
+//!
+//! **Cost:** O(objects of the profile) objects and, at each corner beside a cone, a fit of the curve of the side edge in
+//! the parameter plane of the cone; O(n²) boxes and an intersection per pair of the n edges at the end whose boxes meet,
+//! to check that they do not cross.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::f64::consts::TAU;
+use std::sync::Arc;
+
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{
+    AnalyticSurface, Circle, Cone, Curve, CurveEval, Frame, KnotVector, Line, Line2, NurbsCurve, PCurve, PCurveEval,
+    Plane, Surface, SurfaceEval, unroll,
+};
+use pm_naming::Name;
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3, atan, atan2,
+    classify, compare_exact, compare_with_tolerance, cos, largest_tolerance, smallest_exact, sqrt,
+};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, LaneSpec, VertexId, World};
+use pm_trace::{Module, Span, Trace};
+
+use crate::planar::{CurveSpan, SpanJoint, first_meeting};
+use crate::product::{
+    Profile, SideLoops, Step, Swept, add_cap, add_side, is_smooth, rail_directions, rim_directions, sheet_profile,
+    side_facing, tolerance,
+};
+use crate::sweep::{SweepCell, SweepEnd, SweepError};
+use crate::unnamed;
+
+/// The surface a drafted side face lies on, with the curves of its rims in its parameter plane, in the parameter of the
+/// edge of the profile: what [`Swept::Drafted`] holds.
+///
+/// Invariant: `start` is the copy of the edge at the start on `surface`, `end` the moved copy at the end; both run with
+/// the parameter of the edge (a moved line and a concentric circle keep it). Established by [`drafted_edge`].
+#[derive(Clone, Debug)]
+pub(crate) struct DraftedSide {
+    /// The plane or the cone.
+    pub(crate) surface: Surface,
+    /// The copy of the edge at the start, in the parameter plane.
+    pub(crate) start: PCurve,
+    /// The moved copy at the end, in the parameter plane.
+    pub(crate) end: PCurve,
+    /// True if the normal of the surface points against the tangent of the edge times the direction.
+    pub(crate) normal_reversed: bool,
+}
+
+/// What an edge of the profile is, for the corners beside it: where its moved copies lie at every height.
+#[derive(Clone, Copy, Debug)]
+enum Shape {
+    /// A line along the unit vector `direction`, moving along its outward normal `outward`.
+    Line { direction: Vec3, outward: Vec3 },
+    /// A circle about `centre` of `radius`, whose radius grows by `rate` per unit of height (`taper` where the face lies
+    /// inside the circle, −`taper` where it lies outside).
+    Circle { centre: Vec3, radius: f64, rate: f64 },
+}
+
+/// An edge of the profile with what the draft makes of it.
+#[derive(Clone, Debug)]
+struct DraftedEdge {
+    /// Where its moved copies lie.
+    shape: Shape,
+    /// Its side face.
+    side: DraftedSide,
+    /// Its moved copy at the end, over the whole curve: a line or a circle in the parameter of the edge.
+    end_curve: Curve,
+}
+
+/// Where the corner at a vertex lies at every height s from the start: origin + s·along, moved across by a bend where
+/// a circle meets it.
+///
+/// Invariant: `along` has a component 1 along the direction of travel. Established by [`corner_track`].
+#[derive(Clone, Copy, Debug)]
+struct Track {
+    /// The vertex.
+    origin: Vec3,
+    /// How far the corner moves per unit of height, without the bend.
+    along: Vec3,
+    /// How the corner moves across; none where it moves straight (two lines, a tangential join).
+    bend: Option<Bend>,
+}
+
+/// The bend of a [`Track`]: (η(s) − η(0))·across with η(s) = sign·√D(s), D(s) = a·s² + b·s + c.
+///
+/// Invariant: `across` is a unit vector perpendicular to the `along` of its track; D(0) > 0; `sign` is ±1. Established
+/// by [`corner_track`].
+#[derive(Clone, Copy, Debug)]
+struct Bend {
+    across: Vec3,
+    quadratic: [f64; 3],
+    sign: f64,
+}
+
+impl Bend {
+    /// D(s).
+    fn discriminant(&self, s: f64) -> f64 {
+        let [a, b, c] = self.quadratic;
+        (a * s + b) * s + c
+    }
+
+    /// η(s) − η(0): how far the corner has moved across at height s.
+    ///
+    /// # Preconditions
+    /// D(s) ≥ 0.
+    fn moved(&self, s: f64) -> f64 {
+        self.sign * (sqrt(self.discriminant(s)) - sqrt(self.discriminant(0.0)))
+    }
+
+    /// The slope dη/ds at height s.
+    ///
+    /// # Preconditions
+    /// D(s) > 0.
+    fn slope(&self, s: f64) -> f64 {
+        let [a, b, _] = self.quadratic;
+        self.sign * (2.0 * a * s + b) / (2.0 * sqrt(self.discriminant(s)))
+    }
+
+    /// The smallest value of D over [0, h]: at an end, or at the vertex of the parabola D where it lies inside (a
+    /// maximum there is no smaller than the ends, so it may stand among them).
+    fn smallest(&self, h: f64) -> f64 {
+        let [a, b, _] = self.quadratic;
+        let ends = [self.discriminant(0.0), self.discriminant(h)];
+        // A leading coefficient of exactly 0 is a D linear by construction; a parabola however flat has its vertex
+        // where the formula puts it, inside or far outside the height.
+        let flat = compare_exact(
+            a,
+            0.0,
+            "the leading coefficient as constructed: exactly 0 for a linear D",
+        ) == Ordering::Equal;
+        let vertex = (!flat).then(|| -b / (2.0 * a)).filter(|&s| {
+            compare_exact(
+                s,
+                0.0,
+                "the vertex of a parabola against the start of the height, exact as computed",
+            ) == Ordering::Greater
+                && compare_exact(
+                    s,
+                    h,
+                    "the vertex of a parabola against the end of the height, exact as computed",
+                ) == Ordering::Less
+        });
+        smallest_exact(
+            ends.into_iter().chain(vertex.map(|s| self.discriminant(s))),
+            f64::INFINITY,
+            "values of one polynomial, the smallest of which bounds it over the height",
+        )
+    }
+}
+
+impl Track {
+    /// The point of the corner at height s.
+    fn point(&self, s: f64) -> Vec3 {
+        let moved = self.bend.map_or(Vec3::ZERO, |bend| bend.across * bend.moved(s));
+        self.origin + self.along * s + moved
+    }
+}
+
+/// The corner at a vertex as it reaches the end at height `h`: its side edge and its point there.
+#[derive(Clone, Debug)]
+struct Corner {
+    /// The curve of the side edge from the vertex to `top`, over [`Corner::range`].
+    curve: Curve,
+    /// The range of the curve.
+    range: (f64, f64),
+    /// Its point at the end.
+    top: Vec3,
+    /// True if the edges join tangentially there.
+    smooth: bool,
+}
+
+/// See [`crate::OperationsWorld::extrude_drafted`].
+pub(crate) fn extrude_drafted(
+    world: &mut World,
+    profile_body: BodyId,
+    vector: Vec3,
+    taper: f64,
+    body: Name,
+    mut name: impl FnMut(&World, SweepCell) -> Option<Name>,
+) -> Result<BodyId, SweepError> {
+    Trace::span(Span::Extrude, Module::Operations, || {
+        let p = sheet_profile(world, profile_body);
+        assert!(
+            taper.is_finite() && compare_exact(taper, 0.0, "a taper as given, checked as given") != Ordering::Equal,
+            "the taper of a drafted extrusion is finite and not 0 (without a draft it is the straight extrusion), got \
+             {taper}"
+        );
+        let height = vector.dot(p.normal);
+        let off = (vector - p.normal * height).length();
+        assert!(
+            matches!(classify(off, LINEAR_RESOLUTION), Comparison::Less | Comparison::Within),
+            "a drafted extrusion goes along the normal of its profile, got {vector:?} for {:?}",
+            p.normal
+        );
+        let tol = tolerance(world, &p);
+        // A height within the tolerance of the minimum size does not surely reach it, and fails as below it.
+        match compare_with_tolerance(height.abs(), MIN_FEATURE_FACTOR * tol, tol) {
+            Comparison::Less | Comparison::Within => return Err(SweepError::TooShort(height)),
+            Comparison::Greater => {}
+        }
+        let up = compare_exact(height, 0.0, "a height beyond the minimum size, which is not zero") == Ordering::Greater;
+        let draft = Draft {
+            normal: p.normal,
+            direction: if up { p.normal } else { -p.normal },
+            height: height.abs(),
+            taper,
+            up,
+            tol,
+        };
+        built(world, &p, &draft, body, &mut name)
+    })
+}
+
+/// What the corners and the faces of a drafted extrusion are derived from.
+#[derive(Clone, Copy, Debug)]
+struct Draft {
+    /// The normal of the profile: the material of the face lies left of its lanes seen from it.
+    normal: Vec3,
+    /// The unit direction of travel, ± the normal.
+    direction: Vec3,
+    /// How far it travels, above the minimum size.
+    height: f64,
+    /// How far the boundary moves outwards per unit of travel; negative inwards.
+    taper: f64,
+    /// True if it travels along the normal.
+    up: bool,
+    /// The tolerance of the decisions about the profile.
+    tol: f64,
+}
+
+/// The body of the drafted extrusion of `p` (see [`extrude_drafted`]).
+///
+/// # Errors
+/// As [`crate::OperationsWorld::extrude_drafted`].
+fn built(
+    world: &mut World,
+    p: &Profile,
+    draft: &Draft,
+    body: Name,
+    name: &mut impl FnMut(&World, SweepCell) -> Option<Name>,
+) -> Result<BodyId, SweepError> {
+    let face = p.face();
+    let up = draft.up;
+    let mut edges: BTreeMap<EdgeId, DraftedEdge> = BTreeMap::new();
+    for &e in &p.edges {
+        edges.insert(e, drafted_edge(world, e, p.direction_of(e), draft)?);
+    }
+    let mut corners: BTreeMap<VertexId, Corner> = BTreeMap::new();
+    for &v in &p.vertices {
+        let (incoming, outgoing) = p.joins[&v]
+            .through()
+            .expect("a vertex of the face of a sheet lies inside a closed loop");
+        corners.insert(v, corner(world, v, (incoming, outgoing), &edges, draft)?);
+    }
+    let mut ends: BTreeMap<EdgeId, (f64, f64)> = BTreeMap::new();
+    for &e in &p.edges {
+        ends.insert(e, end_range(world, e, &edges[&e], &corners, draft)?);
+    }
+    check_end(p, &edges, &ends, &corners, draft)?;
+
+    let mut face_name = |world: &World, cell: SweepCell| name(world, cell).unwrap_or_else(|| unnamed(cell));
+    let start_cap = face_name(world, SweepCell::Cap(face.face, SweepEnd::Start));
+    let end_cap = face_name(world, SweepCell::Cap(face.face, SweepEnd::End));
+    let sides: Vec<(EdgeId, Name)> = p
+        .edges
+        .iter()
+        .map(|&e| (e, face_name(world, SweepCell::Side(e, 0))))
+        .collect();
+    let result = world.add_body(BodyKind::Solid, body);
+    let shell = world.add_shell(result);
+    let mut bottom_vertex = BTreeMap::new();
+    let mut top_vertex = BTreeMap::new();
+    for &v in &p.vertices {
+        let (point, vertex_tol) = (world.vertex(v).point(), world.vertex(v).tol());
+        let at_start = name(world, SweepCell::VertexCopy(v, 0));
+        bottom_vertex.insert(v, world.add_vertex(point, vertex_tol, at_start));
+        let at_end = name(world, SweepCell::VertexCopy(v, 1));
+        top_vertex.insert(v, world.add_vertex(corners[&v].top, vertex_tol, at_end));
+    }
+    let mut bottom_edge = BTreeMap::new();
+    let mut top_edge = BTreeMap::new();
+    for &e in &p.edges {
+        let data = world.edge(e).data().clone();
+        let at = |vertices: &BTreeMap<VertexId, VertexId>, v: Option<VertexId>| v.map(|v| vertices[&v]);
+        let start = (at(&bottom_vertex, data.start()), at(&bottom_vertex, data.end()));
+        let copy = name(world, SweepCell::EdgeCopy(e, 0));
+        let bottom = world.add_edge(
+            data.curve().clone(),
+            data.t0(),
+            data.t1(),
+            start.0,
+            start.1,
+            data.tol(),
+            copy,
+        );
+        bottom_edge.insert(e, bottom);
+        let (t0, t1) = ends[&e];
+        let end = (at(&top_vertex, data.start()), at(&top_vertex, data.end()));
+        let moved = name(world, SweepCell::EdgeCopy(e, 1));
+        let top = world.add_edge(edges[&e].end_curve.clone(), t0, t1, end.0, end.1, data.tol(), moved);
+        top_edge.insert(e, top);
+    }
+    // Per vertex its side edge, and its curve in the parameter plane of the side face of each edge beside it.
+    let mut rail = BTreeMap::new();
+    let mut rail_pcurves: BTreeMap<(VertexId, EdgeId), PCurve> = BTreeMap::new();
+    for &v in &p.vertices {
+        let c = &corners[&v];
+        let (incoming, outgoing) = p.joins[&v].through().expect("a vertex inside a closed loop");
+        let mut deviation = draft.tol;
+        for (step, at_vertex) in [(incoming, incoming.range(world).1), (outgoing, outgoing.range(world).0)] {
+            let (pcurve, fitted) = rail_pcurve(c, &edges[&step.edge].side, at_vertex).expect(
+                "a side edge on a cone between two positive radii stays away from its apex, where the fit converges",
+            );
+            deviation = largest_tolerance([deviation, fitted]);
+            rail_pcurves.insert((v, step.edge), pcurve);
+        }
+        let cell = name(world, SweepCell::Rail(v, 0));
+        let (r0, r1) = c.range;
+        let edge = world.add_edge(
+            c.curve.clone(),
+            r0,
+            r1,
+            Some(bottom_vertex[&v]),
+            Some(top_vertex[&v]),
+            Some(deviation),
+            cell,
+        );
+        if c.smooth {
+            world.edge_mut(edge).set_smooth(true);
+        }
+        rail.insert(v, edge);
+    }
+    add_cap(
+        world,
+        shell,
+        face,
+        face.plane.clone(),
+        |lane| LaneSpec {
+            edge: bottom_edge[&lane.edge],
+            ..lane
+        },
+        up,
+        start_cap,
+    );
+    let shift = Transform::from_translation(draft.direction * draft.height);
+    let top_plane = face.plane.transformed(&shift);
+    let Surface::Plane(top) = top_plane.clone() else {
+        unreachable!("the plane of the face moved is a plane");
+    };
+    add_cap(
+        world,
+        shell,
+        face,
+        top_plane,
+        |lane| {
+            let (t0, t1) = ends[&lane.edge];
+            LaneSpec {
+                edge: top_edge[&lane.edge],
+                direction: lane.direction,
+                pcurve: edges[&lane.edge].end_curve.on_plane(&top, t0, t1).0,
+            }
+        },
+        !up,
+        end_cap,
+    );
+    for (e, side_name) in sides {
+        let step = Step {
+            edge: e,
+            direction: p.direction_of(e),
+        };
+        let drafted = &edges[&e];
+        let swept = Swept::Drafted(Box::new(drafted.side.clone()));
+        let data = world.edge(e).data().clone();
+        let (bottom, top) = rim_directions(step.direction, up);
+        let (ahead, back) = rail_directions(false);
+        let lane = |edge, direction, pcurve: PCurve| LaneSpec {
+            edge,
+            direction,
+            pcurve,
+        };
+        let (t0, t1) = ends[&e];
+        let start_piece = (
+            lane(bottom_edge[&e], bottom, drafted.side.start.clone()),
+            data.t0(),
+            data.t1(),
+        );
+        let end_piece = (lane(top_edge[&e], top, drafted.side.end.clone()), t0, t1);
+        let loops = match (data.start(), data.end()) {
+            (Some(start), Some(end)) => {
+                let (a, b) = bottom.ordered(start, end);
+                let side_edge = |v: VertexId, direction: Direction| {
+                    let (r0, r1) = corners[&v].range;
+                    (lane(rail[&v], direction, rail_pcurves[&(v, e)].clone()), r0, r1)
+                };
+                SideLoops::Between {
+                    bottom: start_piece,
+                    ahead: vec![side_edge(b, ahead)],
+                    top: end_piece,
+                    back: vec![side_edge(a, back)],
+                }
+            }
+            _ => SideLoops::Rings {
+                bottom: start_piece,
+                top: end_piece,
+            },
+        };
+        let facing = side_facing(step.direction, up, &swept);
+        add_side(world, shell, &swept, facing, loops, side_name);
+    }
+    Ok(result)
+}
+
+/// The outward normal of the boundary at the parameter `t` of the edge `e`, whose lane in the face runs `direction`:
+/// the tangent of the lane times the normal of the profile, since the face lies left of its lanes seen from it.
+fn outward(world: &World, e: EdgeId, direction: Direction, t: f64, normal: Vec3) -> Vec3 {
+    let tangent = world.edge(e).tangent_along(direction, t);
+    tangent
+        .cross(normal)
+        .normalized()
+        .expect("the tangent of an edge in the plane of the profile is not along its normal")
+}
+
+/// The edge `e` of the profile, whose lane runs `direction`, under the draft: its shape, its side face and its moved
+/// copy.
+///
+/// # Errors
+/// [`SweepError::Unsupported`] for an edge that is neither a line nor a circle; [`SweepError::DraftCollapses`] for a
+/// circle that shrinks to its centre or beyond before the end.
+fn drafted_edge(world: &World, e: EdgeId, direction: Direction, draft: &Draft) -> Result<DraftedEdge, SweepError> {
+    let edge = world.edge(e);
+    let n = draft.direction;
+    let k = draft.taper;
+    let h = draft.height;
+    let middle = 0.5 * (edge.t0() + edge.t1());
+    match edge.curve() {
+        Curve::Line(line) => {
+            let out = outward(world, e, direction, middle, draft.normal);
+            let travel = n + out * k;
+            let z = line
+                .direction()
+                .cross(travel)
+                .normalized()
+                .expect("the travel of a moved line leaves the line");
+            let frame = Frame::new(line.origin(), z, line.direction()).expect("the line runs across the normal");
+            let plane = Plane::new(frame);
+            let end_curve = Curve::Line(Line::new(line.origin() + travel * h, line.direction()));
+            let shape = Shape::Line {
+                direction: line.direction(),
+                outward: out,
+            };
+            let start = edge.curve().on_plane(&plane, edge.t0(), edge.t1()).0;
+            let end = end_curve.on_plane(&plane, edge.t0(), edge.t1()).0;
+            let side = side_of(Surface::Plane(plane), start, end, edge.curve(), middle, n);
+            Ok(DraftedEdge { shape, side, end_curve })
+        }
+        Curve::Circle(circle) => {
+            let frame = circle.frame();
+            let axis = frame.z();
+            // The circle lies in the plane of the profile: its axis is the normal or the normal turned.
+            let along_normal = match classify(axis.dot(draft.normal), ANGULAR_RESOLUTION) {
+                Comparison::Greater => true,
+                Comparison::Less => false,
+                Comparison::Within => panic!("a circle of a planar face lies in the plane of the face"),
+            };
+            // The face lies inside the circle where its lane runs counterclockwise about the normal.
+            let inside = along_normal == (direction == Direction::Along);
+            let rate = if inside { k } else { -k };
+            let end_radius = circle.radius() + rate * h;
+            match classify(end_radius, draft.tol) {
+                Comparison::Greater => {}
+                Comparison::Within | Comparison::Less => return Err(SweepError::DraftCollapses(e)),
+            }
+            let widening = compare_exact(rate, 0.0, "a taper as given, which is not 0") == Ordering::Greater;
+            let cone_axis = if widening { n } else { -n };
+            let cone_frame =
+                Frame::new(frame.origin(), cone_axis, frame.x()).expect("the x axis of a circle is across");
+            let half_angle = atan(rate.abs());
+            let cone = Cone::new(cone_frame, circle.radius(), half_angle);
+            // u runs with the angle of the circle where both axes agree, against it otherwise: the axis of the cone is
+            // the direction of travel where it widens, which is the normal where the extrusion goes up. v is the length
+            // along the generator, cos α of it in height, positive towards the wider end.
+            let cone_along_normal = widening == draft.up;
+            let u_rate = if cone_along_normal == along_normal { 1.0 } else { -1.0 };
+            let end_v = if widening { h } else { -h } / cos(half_angle);
+            let start = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(u_rate, 0.0)));
+            let end = PCurve::Line2(Line2::new(Vec2::new(0.0, end_v), Vec2::new(u_rate, 0.0)));
+            let moved = frame.transformed(&Transform::from_translation(n * h));
+            let end_curve = Curve::Circle(Circle::new(moved, end_radius));
+            let shape = Shape::Circle {
+                centre: frame.origin(),
+                radius: circle.radius(),
+                rate,
+            };
+            let side = side_of(Surface::Cone(cone), start, end, edge.curve(), middle, n);
+            Ok(DraftedEdge { shape, side, end_curve })
+        }
+        Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => Err(SweepError::Unsupported(e, 0)),
+    }
+}
+
+/// The side face on `surface` with the rims `start` and `end` of the edge on `curve`, its normal compared at the middle
+/// `t` of the edge with the tangent of the edge times the direction `n`.
+fn side_of(surface: Surface, start: PCurve, end: PCurve, curve: &Curve, t: f64, n: Vec3) -> DraftedSide {
+    let uv = start.eval(t);
+    let normal = surface.normal(uv.x, uv.y);
+    let rule = curve.derivative(t).cross(n);
+    // The side face is tilted by less than a right angle from the straight one: its normal is never across the rule.
+    let normal_reversed = match classify(normal.dot(rule), ANGULAR_RESOLUTION * rule.length()) {
+        Comparison::Greater => false,
+        Comparison::Less => true,
+        Comparison::Within => panic!("a draft below a right angle tilts a side face by less than a right angle"),
+    };
+    DraftedSide {
+        surface,
+        start,
+        end,
+        normal_reversed,
+    }
+}
+
+/// The corner at the vertex `v` between the step `incoming` that ends there and the step `outgoing` that starts there,
+/// moved by the draft to the end: where it runs ([`corner_track`]), its side edge ([`rail_curve`]) and its point at the
+/// end.
+///
+/// # Errors
+/// [`SweepError::DraftCollapses`] with the incoming edge where the two moved edges stop crossing before the end: their
+/// two crossings come within the tolerance of each other, D within its square.
+fn corner(
+    world: &World,
+    v: VertexId,
+    (incoming, outgoing): (Step, Step),
+    edges: &BTreeMap<EdgeId, DraftedEdge>,
+    draft: &Draft,
+) -> Result<Corner, SweepError> {
+    let smooth = is_smooth(world, v, (incoming, outgoing));
+    let track = corner_track(world, v, (incoming, outgoing), edges, draft, smooth)?;
+    if let Some(bend) = &track.bend {
+        // The two crossings lie 2·√D apart along `across`: within the tolerance they are one, and the corner is lost.
+        match classify(bend.smallest(draft.height), draft.tol * draft.tol) {
+            Comparison::Greater => {}
+            Comparison::Within | Comparison::Less => return Err(SweepError::DraftCollapses(incoming.edge)),
+        }
+    }
+    let (curve, range) = rail_curve(&track, draft.height, draft.tol);
+    Ok(Corner {
+        curve,
+        range,
+        top: track.point(draft.height),
+        smooth,
+    })
+}
+
+/// Where the corner at `v` runs (see [`Track`] and the rule of the module):
+///
+/// | Corner | along | bend |
+/// |---|---|---|
+/// | tangential (`smooth`) | n + k·N, N the outward normal there | none |
+/// | two lines with outward normals Nₐ, N_b | n + k·(Nₐ + N_b)/(1 + Nₐ·N_b), where both moved lines meet | none |
+/// | a line (unit direction d, outward N) and a circle (centre c, radius r growing by ρ′) | n + k·N | across d, D(s) = β² + λ·s with β = d·(c − v), λ = 2·(k·N·(c − v) + ρ′·r), the sign against β |
+/// | two circles (centres cₐ, c_b, radii rₐ, r_b growing by ρ′ₐ, ρ′_b) | n + a₁·û, û from cₐ to c_b | across ŵ = N × û, D(s) = ρₐ(s)² − a(s)², a(s) = a₀ + a₁·s the distance of the crossings from cₐ along û, the sign that of v − cₐ along ŵ |
+///
+/// with n the direction of travel, N the normal of the profile and k the taper. A line and a circle cross where the
+/// point at τ along the moved line lies on the moved circle: τ² − 2βτ − λs = 0, its root τ = β + sign·√D through τ = 0
+/// at the start. Two circles cross at a(s) along û and ±√D across, and ρₐ² − ρ_b² is linear in s (both radii change at
+/// the rate of the taper), so a(s) is too. The sign of β, and of v − cₐ along ŵ, is that of a quantity a sharp corner
+/// keeps away from 0: it is 0 only where the line or the second circle is tangent to the circle at v.
+///
+/// # Errors
+/// [`SweepError::DraftCollapses`] with the incoming edge for two lines that turn back on each other, whose moved lines
+/// do not meet.
+fn corner_track(
+    world: &World,
+    v: VertexId,
+    (incoming, outgoing): (Step, Step),
+    edges: &BTreeMap<EdgeId, DraftedEdge>,
+    draft: &Draft,
+    smooth: bool,
+) -> Result<Track, SweepError> {
+    let origin = world.vertex(v).point();
+    let (n, k) = (draft.direction, draft.taper);
+    let straight = |along: Vec3| Track {
+        origin,
+        along,
+        bend: None,
+    };
+    if smooth {
+        let normal = outward(
+            world,
+            incoming.edge,
+            incoming.direction,
+            incoming.range(world).1,
+            draft.normal,
+        );
+        return Ok(straight(n + normal * k));
+    }
+    let sign = |c: Vec3, along: Vec3| {
+        let side = compare_exact(
+            c.dot(along),
+            0.0,
+            "the side of a sharp corner a centre lies on, which only a tangential join puts on the line",
+        );
+        if side == Ordering::Greater { 1.0 } else { -1.0 }
+    };
+    match (edges[&incoming.edge].shape, edges[&outgoing.edge].shape) {
+        (Shape::Line { outward: a, .. }, Shape::Line { outward: b, .. }) => {
+            let opening = 1.0 + a.dot(b);
+            // The normals of two lines that turn back on each other are opposite: their moved lines never meet.
+            match classify(opening, ANGULAR_RESOLUTION) {
+                Comparison::Greater => Ok(straight(n + (a + b) * (k / opening))),
+                Comparison::Within | Comparison::Less => Err(SweepError::DraftCollapses(incoming.edge)),
+            }
+        }
+        (Shape::Line { direction, outward }, Shape::Circle { centre, radius, rate })
+        | (Shape::Circle { centre, radius, rate }, Shape::Line { direction, outward }) => {
+            let c = centre - origin;
+            let beta = direction.dot(c);
+            let lambda = 2.0 * (k * outward.dot(c) + rate * radius);
+            Ok(Track {
+                origin,
+                along: n + outward * k,
+                bend: Some(Bend {
+                    across: direction,
+                    quadratic: [0.0, lambda, beta * beta],
+                    sign: -sign(c, direction),
+                }),
+            })
+        }
+        (
+            Shape::Circle {
+                centre: ca,
+                radius: ra,
+                rate: pa,
+            },
+            Shape::Circle {
+                centre: cb,
+                radius: rb,
+                rate: pb,
+            },
+        ) => {
+            let between = cb - ca;
+            let distance = between.length();
+            assert!(
+                classify(distance, draft.tol) == Comparison::Greater,
+                "two circles that meet at a corner that is not tangential have different centres"
+            );
+            let u = between * (1.0 / distance);
+            let w = draft.normal.cross(u);
+            let a0 = (distance * distance + ra * ra - rb * rb) / (2.0 * distance);
+            let a1 = (pa * ra - pb * rb) / distance;
+            Ok(Track {
+                origin,
+                along: n + u * a1,
+                bend: Some(Bend {
+                    across: w,
+                    quadratic: [pa * pa - a1 * a1, 2.0 * (pa * ra - a0 * a1), ra * ra - a0 * a0],
+                    sign: sign(origin - ca, w),
+                }),
+            })
+        }
+    }
+}
+
+/// The side edge of `track` over the height `h`: a line from the vertex to the corner at the end where the corner moves
+/// straight or its bend stays within `tol` of the chord at half the height (the special case of a conic that is flat
+/// within the tolerance), over its length; otherwise the conic as one rational quadratic piece over [0, 1].
+///
+/// The conic is built in the plane of the track with the coordinates (ξ, η) of origin + ξ·along + η·across, an affine
+/// map that keeps conics, tangents and barycentric coordinates: the ends (0, 0) and (h, η(h)), their tangents of slope
+/// η′ meeting at the middle control point, and the weight w = b₁ / (2·√(b₀·b₂)) from the barycentric coordinates of
+/// the point at h/2 in the triangle of the control points, the one weight a conic through it has.
+///
+/// # Cost
+/// O(1): three points of the track and a 2 × 2 solve.
+fn rail_curve(track: &Track, h: f64, tol: f64) -> (Curve, (f64, f64)) {
+    let (start, end) = (track.point(0.0), track.point(h));
+    let chord = end - start;
+    let length = chord.length();
+    let line = || {
+        let direction = chord * (1.0 / length);
+        (Curve::Line(Line::new(start, direction)), (0.0, length))
+    };
+    let Some(bend) = track.bend else {
+        return line();
+    };
+    let middle = track.point(0.5 * h);
+    let sagitta = (middle - start).cross(chord).length() / length;
+    match classify(sagitta, tol) {
+        Comparison::Less | Comparison::Within => return line(),
+        Comparison::Greater => {}
+    }
+    let (rise, s0, s2) = (bend.moved(h), bend.slope(0.0), bend.slope(h));
+    // The tangents η = s₀·ξ at the start and η = rise + s₂·(ξ − h) at the end meet at the middle control point.
+    let xi = (rise - s2 * h) / (s0 - s2);
+    let control = Vec2::new(xi, s0 * xi);
+    let far = Vec2::new(h, rise);
+    let through = Vec2::new(0.5 * h, bend.moved(0.5 * h));
+    // through = b₁·control + b₂·far (the start is the origin), b₀ = 1 − b₁ − b₂.
+    let det = control.x * far.y - control.y * far.x;
+    let b1 = (through.x * far.y - through.y * far.x) / det;
+    let b2 = (control.x * through.y - control.y * through.x) / det;
+    let b0 = 1.0 - b1 - b2;
+    let weight = b1 / (2.0 * sqrt(b0 * b2));
+    let place = |p: Vec2| track.origin + track.along * p.x + bend.across * p.y;
+    let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("a Bézier piece"));
+    let conic = NurbsCurve::new(knots, vec![start, place(control), end], vec![1.0, weight, 1.0])
+        .expect("three control points with positive weights of a conic arc inside the triangle of its tangents");
+    (Curve::Nurbs(Arc::new(conic)), (0.0, 1.0))
+}
+
+/// The curve of the side edge of `corner` in the parameter plane of the side face `side`, whose edge has the parameter
+/// `at_vertex` at the vertex, with the deviation of the curve: exact on a plane
+/// ([`GeometricAlgorithmsCurve::on_plane`]), fitted on a cone from the parameters of its points unrolled next to the
+/// vertex ([`Surface::fit_pcurve`]).
+///
+/// # Errors
+/// [`pm_numerics::SolveError`] where the fit does not converge.
+fn rail_pcurve(corner: &Corner, side: &DraftedSide, at_vertex: f64) -> Result<(PCurve, f64), pm_numerics::SolveError> {
+    let (r0, r1) = corner.range;
+    match &side.surface {
+        Surface::Plane(plane) => Ok(corner.curve.on_plane(plane, r0, r1)),
+        Surface::Cone(cone) => {
+            let near = side.start.eval(at_vertex);
+            side.surface
+                .fit_pcurve(vec![r0, r1], None, |t| Ok(cone.uv_of(corner.curve.eval(t), near)))
+        }
+        other => panic!("a drafted side face lies on a plane or a cone, not on {other:?}"),
+    }
+}
+
+/// The range of the moved copy of the edge `e` at the end, between the corners at its vertices: a line from the
+/// projection of the one corner to that of the other, an arc between their angles unrolled next to those of the edge;
+/// the range of the edge for a ring.
+///
+/// # Errors
+/// [`SweepError::DraftCollapses`] where the moved copy is no longer than the minimum size, or runs backwards.
+fn end_range(
+    world: &World,
+    e: EdgeId,
+    drafted: &DraftedEdge,
+    corners: &BTreeMap<VertexId, Corner>,
+    draft: &Draft,
+) -> Result<(f64, f64), SweepError> {
+    let edge = world.edge(e);
+    let (Some(start), Some(end)) = (edge.start(), edge.end()) else {
+        return Ok((edge.t0(), edge.t1()));
+    };
+    let (from, to) = (corners[&start.id()].top, corners[&end.id()].top);
+    let (t0, t1, length) = match &drafted.end_curve {
+        Curve::Line(line) => {
+            let at = |p: Vec3| (p - line.origin()).dot(line.direction());
+            let (t0, t1) = (at(from), at(to));
+            (t0, t1, t1 - t0)
+        }
+        Curve::Circle(circle) => {
+            let frame = circle.frame();
+            let angle = |p: Vec3| {
+                let local = frame.local(p);
+                atan2(local.y, local.x)
+            };
+            let (t0, t1) = (unroll(angle(from), edge.t0(), TAU), unroll(angle(to), edge.t1(), TAU));
+            (t0, t1, (t1 - t0) * circle.radius())
+        }
+        other => panic!("the moved copy of an edge is a line or a circle, not {other:?}"),
+    };
+    match compare_with_tolerance(length, MIN_FEATURE_FACTOR * draft.tol, draft.tol) {
+        Comparison::Greater => Ok((t0, t1)),
+        Comparison::Within | Comparison::Less => Err(SweepError::DraftCollapses(e)),
+    }
+}
+
+/// Checks that the moved copies of the edges at the end bound a face: no two of them meet elsewhere than at the corner
+/// between two that follow each other in a loop ([`first_meeting`]).
+///
+/// # Errors
+/// [`SweepError::DraftCrosses`] with the first two edges whose moved copies meet.
+///
+/// # Cost
+/// As [`first_meeting`] for the edges of the profile.
+fn check_end(
+    p: &Profile,
+    edges: &BTreeMap<EdgeId, DraftedEdge>,
+    ends: &BTreeMap<EdgeId, (f64, f64)>,
+    corners: &BTreeMap<VertexId, Corner>,
+    draft: &Draft,
+) -> Result<(), SweepError> {
+    let spans: Vec<CurveSpan<'_>> = p
+        .edges
+        .iter()
+        .map(|e| CurveSpan {
+            curve: &edges[e].end_curve,
+            t0: ends[e].0,
+            t1: ends[e].1,
+            tol: draft.tol,
+        })
+        .collect();
+    let index = |e: EdgeId| p.edges.iter().position(|&x| x == e).expect("an edge of the profile");
+    let joints: Vec<SpanJoint> = p
+        .vertices
+        .iter()
+        .map(|v| {
+            let (incoming, outgoing) = p.joins[v].through().expect("a vertex inside a closed loop");
+            SpanJoint {
+                first: index(incoming.edge),
+                second: index(outgoing.edge),
+                point: corners[v].top,
+                tol: draft.tol,
+            }
+        })
+        .collect();
+    match first_meeting(&spans, &joints) {
+        Some((i, j)) => Err(SweepError::DraftCrosses(p.edges[i], p.edges[j])),
+        None => Ok(()),
+    }
+}

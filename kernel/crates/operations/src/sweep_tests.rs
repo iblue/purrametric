@@ -73,7 +73,7 @@ pub(crate) fn by_cell(world: &World, cell: SweepCell) -> Option<Name> {
 
 /// Removes the profile, checks the topology, names and deep-checks the result, tessellates it (see
 /// [`assert_mesh_encloses`]) and returns its exact volume and the number of its faces.
-fn checked(world: &mut World, profile: BodyId, solid: BodyId) -> (f64, usize) {
+pub(crate) fn checked(world: &mut World, profile: BodyId, solid: BodyId) -> (f64, usize) {
     world.remove_body(profile);
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     name_edges_and_vertices(world);
@@ -97,7 +97,7 @@ fn revolved(profile: &[ProfileLoop], angle: f64) -> (f64, usize) {
     checked(&mut world, sheet, solid)
 }
 
-fn assert_volume(volume: f64, exact: f64) {
+pub(crate) fn assert_volume(volume: f64, exact: f64) {
     assert!(
         (volume - exact).abs() <= 1e-8 * exact,
         "volume {volume} against {exact}"

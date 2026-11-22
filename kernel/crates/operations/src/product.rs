@@ -26,6 +26,7 @@ use pm_topology::{
 };
 
 use crate::align::aligned;
+use crate::drafted::DraftedSide;
 use crate::profile::CurveProfile;
 
 /// An edge of a profile run in a direction: what a lane is in a loop, without its face.
@@ -239,6 +240,17 @@ pub(crate) fn face_profile(world: &World, body: BodyId) -> Option<Profile> {
     })
 }
 
+/// The profile of the sheet `body` of a sweep or a drafted extrusion.
+///
+/// # Preconditions
+/// `body` is a sheet of one face on a plane.
+pub(crate) fn sheet_profile(world: &World, body: BodyId) -> Profile {
+    let Some(p) = face_profile(world, body) else {
+        panic!("the profile {body:?} of a sweep is a sheet of one face on a plane");
+    };
+    p
+}
+
 /// The profile of the curves `curves`: its contours as they are, without a face.
 ///
 /// # Parameters
@@ -346,6 +358,8 @@ pub(crate) enum Swept {
     /// Through the sections of a loft: the rims are the pieces of the first and the last section, the side edges its
     /// rails.
     Lofted(Box<Lofted>),
+    /// Along a translation with a draft: the rims are the edge and its moved copy, the side edges the corners.
+    Drafted(Box<DraftedSide>),
 }
 
 impl Swept {
@@ -356,6 +370,7 @@ impl Swept {
             Swept::Revolved(r) => &r.surface,
             Swept::Along(a) => &a.surface,
             Swept::Lofted(l) => &l.surface,
+            Swept::Drafted(d) => &d.surface,
         }
     }
 
@@ -366,6 +381,7 @@ impl Swept {
             Swept::Revolved(r) => &r.start,
             Swept::Along(a) => &a.start,
             Swept::Lofted(l) => &l.sections[0],
+            Swept::Drafted(d) => &d.start,
         }
     }
 
@@ -376,6 +392,7 @@ impl Swept {
             Swept::Revolved(r) => &r.end,
             Swept::Along(a) => &a.end,
             Swept::Lofted(l) => l.sections.last().expect("a loft has at least two sections"),
+            Swept::Drafted(d) => &d.end,
         }
     }
 
@@ -384,13 +401,14 @@ impl Swept {
     ///
     /// # Preconditions
     /// The surface is swept along a path: a loft has side edges only at the ends of its pieces, its rails
-    /// ([`Lofted::rails`]), not through every point of a section.
+    /// ([`Lofted::rails`]), not through every point of a section, and a drafted side only at its corners.
     pub(crate) fn side(&self, t: f64) -> PCurve {
         match self {
             Swept::Extruded(e) => e.side(t),
             Swept::Revolved(r) => r.side(t),
             Swept::Along(a) => a.side(t),
             Swept::Lofted(_) => panic!("a loft has side edges only at the ends of its pieces, its rails"),
+            Swept::Drafted(_) => panic!("a drafted side has side edges only at its corners"),
         }
     }
 
@@ -402,6 +420,7 @@ impl Swept {
             Swept::Revolved(r) => r.normal_reversed,
             Swept::Along(a) => a.normal_reversed,
             Swept::Lofted(l) => l.normal_reversed,
+            Swept::Drafted(d) => d.normal_reversed,
         }
     }
 }
@@ -513,22 +532,22 @@ pub(crate) fn side_facing(lane: Direction, up: bool, swept: &Swept) -> Facing {
     }
 }
 
-/// The copy of the face `face` of a profile on `surface` in `shell`, named `name`: loops of the copies of the edges
-/// (`copy_of`) with the curves of the lanes of the profile, valid because a rigid motion of a plane keeps its
-/// parametrization. `reversed` switches the facing, reverses every loop and switches every direction, as reversing a
-/// shell does.
+/// The copy of the face `face` of a profile on `surface` in `shell`, named `name`: loops of the copies of its lanes
+/// (`copy`), in the order of the profile. A copy under a rigid motion keeps the curves of the lanes, because the motion
+/// keeps the parametrization of a plane, and only replaces the edge. `reversed` switches the facing, reverses every
+/// loop and switches every direction, as reversing a shell does.
 ///
 /// # Parameters
 /// - `world`: the world of the profile and the result.
 /// - `shell`: the shell of the result.
 /// - `face`: the face of the profile.
 /// - `surface`: the plane of the profile, moved where the cap lies.
-/// - `copy_of`: the copy at the cap of an edge of the profile.
+/// - `copy`: the lane of the cap for a lane of the profile (its edge, direction and curve in the parameter plane).
 /// - `reversed`: the cap faces the other way than the profile.
 /// - `name`: the name of the cap.
 ///
 /// # Preconditions
-/// `copy_of` gives an edge for every edge of the profile.
+/// `copy` gives a lane for every lane of the profile, in its direction, on an edge of the result.
 ///
 /// # Cost
 /// O(lanes of the profile), a clone of every curve in the parameter plane.
@@ -537,7 +556,7 @@ pub(crate) fn add_cap(
     shell: ShellId,
     face: &ProfileFace,
     surface: Surface,
-    copy_of: impl Fn(EdgeId) -> EdgeId,
+    copy: impl Fn(LaneSpec) -> LaneSpec,
     reversed: bool,
     name: Name,
 ) {
@@ -550,11 +569,11 @@ pub(crate) fn add_cap(
                     .iter()
                     .map(|&l| {
                         let lane = world.lane(l);
-                        LaneSpec {
-                            edge: copy_of(lane.edge().id()),
+                        copy(LaneSpec {
+                            edge: lane.edge().id(),
                             direction: lane.direction(),
                             pcurve: lane.pcurve().clone(),
-                        }
+                        })
                     })
                     .collect(),
             };
@@ -590,7 +609,9 @@ pub(crate) fn add_side(world: &mut World, shell: ShellId, swept: &Swept, facing:
         .into_iter()
         .map(|pieces| LoopSpec {
             lanes: match swept {
-                Swept::Extruded(_) | Swept::Lofted(_) => aligned(world, &surface, pieces, None, facing),
+                Swept::Extruded(_) | Swept::Lofted(_) | Swept::Drafted(_) => {
+                    aligned(world, &surface, pieces, None, facing)
+                }
                 Swept::Revolved(_) | Swept::Along(_) => pieces.into_iter().map(|(spec, _, _)| spec).collect(),
             },
         })

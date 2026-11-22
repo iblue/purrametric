@@ -2263,6 +2263,8 @@ describe('Shell after a reload', () => {
             extent: { type: 'oneSide', end: { type: 'blind', length: 7 } },
             flip: false,
             start: { type: 'sketch' },
+            draft: null,
+            secondDraft: null,
             result: { type: 'solid', operation: { type: 'newBody' } },
           },
           target: null,

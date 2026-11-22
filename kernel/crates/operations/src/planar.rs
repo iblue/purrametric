@@ -371,36 +371,92 @@ fn chained(pieces: &[Piece], loose: std::ops::Range<usize>) -> Result<Vec<Ring>,
     Ok(rings)
 }
 
-/// The first two pieces of `rings` that meet elsewhere than where they follow each other in a loop: they cross, touch
-/// or lie on each other, or their intersection cannot be decided. Each pair of pieces whose boxes meet is
-/// intersected once, within the sum of the tolerances of the two.
+/// The first two pieces of `rings` that meet elsewhere than where they follow each other in a loop
+/// ([`first_meeting`]).
 ///
 /// # Cost
-/// O(n²) boxes for n pieces, and an intersection of two curves per pair whose boxes meet.
+/// As [`first_meeting`] for the pieces.
 fn crossing(pieces: &[Piece], rings: &[Ring]) -> Option<(usize, usize)> {
     // Where two pieces follow each other: the corner between them.
-    let mut joints: Vec<(usize, usize, Corner)> = Vec::new();
+    let mut joints: Vec<SpanJoint> = Vec::new();
     for ring in rings {
         let n = ring.steps.len();
-        for (k, &corner) in ring.corners.iter().enumerate() {
-            joints.push((ring.steps[(k + n - 1) % n].0, ring.steps[k].0, corner));
+        for (k, corner) in ring.corners.iter().enumerate() {
+            joints.push(SpanJoint {
+                first: ring.steps[(k + n - 1) % n].0,
+                second: ring.steps[k].0,
+                point: corner.point,
+                tol: corner.tol,
+            });
         }
     }
-    let boxes: Vec<Box3> = pieces.iter().map(|p| p.curve.bounding_box(p.t0, p.t1)).collect();
-    for i in 0..pieces.len() {
-        for j in i + 1..pieces.len() {
-            let (a, b) = (&pieces[i], &pieces[j]);
+    let spans: Vec<CurveSpan<'_>> = pieces
+        .iter()
+        .map(|p| CurveSpan {
+            curve: &p.curve,
+            t0: p.t0,
+            t1: p.t1,
+            tol: p.tol,
+        })
+        .collect();
+    first_meeting(&spans, &joints)
+}
+
+/// A range [t0, t1] of a curve with its tolerance: what [`first_meeting`] intersects.
+///
+/// Invariant: t0 < t1; `tol` ≥ 0. Established by the caller.
+pub(crate) struct CurveSpan<'a> {
+    /// The curve.
+    pub(crate) curve: &'a Curve,
+    /// The start of the range.
+    pub(crate) t0: f64,
+    /// The end of the range.
+    pub(crate) t1: f64,
+    /// The tolerance of the curve.
+    pub(crate) tol: f64,
+}
+
+/// Where two spans follow each other in a loop: their indices, the corner between them and how far their ends lie
+/// from it.
+///
+/// Invariant: both indices are those of spans. Established by the caller.
+pub(crate) struct SpanJoint {
+    /// The span that ends at the corner.
+    pub(crate) first: usize,
+    /// The span that starts at the corner.
+    pub(crate) second: usize,
+    /// The corner.
+    pub(crate) point: Vec3,
+    /// How far the ends of the spans lie from it at most.
+    pub(crate) tol: f64,
+}
+
+/// The first two spans that meet elsewhere than where they follow each other in a loop (`joints`): they cross, touch
+/// or lie on each other, or their intersection cannot be decided. Each pair of spans whose boxes meet is intersected
+/// once, within the sum of the tolerances of the two, at least the linear resolution. A single span that crosses
+/// itself is not found.
+///
+/// # Returns
+/// The indices of the two spans, the smaller first; none if no two meet.
+///
+/// # Cost
+/// O(n²) boxes for n spans, and an intersection of two curves per pair whose boxes meet.
+pub(crate) fn first_meeting(spans: &[CurveSpan<'_>], joints: &[SpanJoint]) -> Option<(usize, usize)> {
+    let boxes: Vec<Box3> = spans.iter().map(|s| s.curve.bounding_box(s.t0, s.t1)).collect();
+    for i in 0..spans.len() {
+        for j in i + 1..spans.len() {
+            let (a, b) = (&spans[i], &spans[j]);
             let tol = larger_tolerance(a.tol + b.tol, LINEAR_RESOLUTION);
             if !boxes[i].expanded(tol).intersects(&boxes[j]) {
                 continue;
             }
-            let Ok(found) = a.curve.intersect_curve(&b.curve, a.t0, a.t1, b.t0, b.t1, tol) else {
+            let Ok(found) = a.curve.intersect_curve(b.curve, a.t0, a.t1, b.t0, b.t1, tol) else {
                 return Some((i, j));
             };
             let at_joint = |point: Vec3| {
-                joints.iter().any(|&(first, second, corner)| {
-                    ((first, second) == (i, j) || (first, second) == (j, i))
-                        && corner.point.coincides(point, tol + corner.tol)
+                joints.iter().any(|joint| {
+                    ((joint.first, joint.second) == (i, j) || (joint.first, joint.second) == (j, i))
+                        && joint.point.coincides(point, tol + joint.tol)
                 })
             };
             if !found.overlaps.is_empty() || found.points.iter().any(|hit| !at_joint(hit.position)) {

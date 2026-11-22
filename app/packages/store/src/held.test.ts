@@ -23,6 +23,8 @@ const EDITING: HeldMode = {
     extent: { type: 'symmetric', length: 4 },
     flip: false,
     start: { type: 'sketch' },
+    draft: null,
+    secondDraft: null,
     result: { type: 'solid', operation: { type: 'newBody' } },
   },
   target: null,

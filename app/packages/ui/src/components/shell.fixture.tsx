@@ -126,6 +126,8 @@ const FEATURES: readonly FeatureView[] = [
       extent: { type: 'oneSide', end: { type: 'blind', length: 5 } },
       flip: false,
       start: { type: 'sketch' },
+      draft: null,
+      secondDraft: null,
       result: { type: 'solid', operation: { type: 'newBody' } },
     },
     suppressed: false,
