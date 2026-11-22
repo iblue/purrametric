@@ -399,7 +399,7 @@ pub(crate) fn thicken(
         if zero(distance) {
             return Ok(None);
         }
-        skin::planned(world, &faces, distance)
+        skin::planned(world, &faces, &vec![distance; faces.len()])
             .map(Some)
             .map_err(ThickenError::Skin)
     };
@@ -432,7 +432,7 @@ pub(crate) fn thicken(
         .enumerate()
         .map(|(k, plan)| {
             plan.as_ref().map(|plan| {
-                skin::built(world, plan, |cell| match cell {
+                skin::built(world, plan, BodyKind::Sheet, |cell| match cell {
                     SkinCell::Body => body_name.clone(),
                     SkinCell::Face(source) if k == 0 => name(ThickenCell::Front(source)),
                     SkinCell::Face(source) => name(ThickenCell::Behind(source)),

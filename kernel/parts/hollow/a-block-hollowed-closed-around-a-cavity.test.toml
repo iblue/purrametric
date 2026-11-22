@@ -1,0 +1,15 @@
+description = "The block of 20 by 10 by 10 hollowed closed, with walls of 2 around a cavity."
+
+# Checked by hand: the block 2000 around the cavity (2, 2, 2) to (18, 8, 8), 16 · 6 · 6 = 576, leaves 1424, as
+# two shells of six faces each: 1000 outside and 2 · 96 + 2 · 96 + 2 · 36 = 456 inside, 1456.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 2
+faces = 12
+edges = 24
+vertices = 16
+genus = 0
+volume = 1424.0000000000011
+area = 1456.000000000001
+centroid = [10.0, 5.0, 5.0]

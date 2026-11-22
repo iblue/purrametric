@@ -1480,6 +1480,73 @@ pub trait OperationsWorld {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Skin, SkinError>;
 
+    /// The offset of the solid `body`: every face moved along its normal by its own distance (`distance` per face,
+    /// positive towards the side the face faces, 0 for a face that stays where it is), as a new solid. The rules are
+    /// those of [`OperationsWorld::offset_faces`] with a distance per face: every face lies on the offset of its
+    /// surface, every edge where the offsets of its faces meet, every vertex where its edges meet; a smooth edge
+    /// between faces that move by different distances has no new curve. The solid given stays as it is.
+    ///
+    /// # Parameters
+    /// - `body`: the solid.
+    /// - `distance`: the signed distance of each face of the solid, in mm.
+    /// - `name`: the name of the new solid and of each new face ([`SkinCell`]); edges and vertices get none.
+    ///
+    /// # Returns
+    /// The new solid, with the shells its faces make, and the image of every face, edge and vertex ([`Skin`]).
+    ///
+    /// # Preconditions
+    /// `body` is a solid; every distance is finite, and not all are zero.
+    ///
+    /// # Errors
+    /// Those of [`OperationsWorld::offset_faces`]; [`SkinError::Steps`] where the faces of a smooth edge move by
+    /// different distances; [`SkinError::Crosses`] where the offsets of two faces apart cut each other, so that the
+    /// offset would run through itself. The world is unchanged then.
+    ///
+    /// # Cost
+    /// That of [`OperationsWorld::offset_faces`] for all faces of the solid, and the check of the new solid for faces
+    /// that cut each other ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::SkinCell;
+    /// use pm_operations::prelude::*;
+    /// use pm_oriented_geometry::prelude::*;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// // A plate of 10 × 10 × 3 whose faces move inwards by 1, all but the top, which stays: a plate of 8 × 8 × 2.
+    /// let name = |n: u32| Name::numbered(None, Token::Hollow, n);
+    /// let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .surface_sheet(Surface::Plane(ground), &[corners.to_vec()], Facing::Outward, name(1), name(2))
+    ///     .expect("corners apart");
+    /// let plate = world.thicken(sheet, 2.0, 1.0, |_| name(3)).expect("a flat sheet").body;
+    /// let top = world.body(plate).faces().find(|f| f.normal(f.inner_point()).z > 0.5).expect("a top").id();
+    ///
+    /// let offset = world
+    ///     .offset_solid(plate, |face| if face == top { 0.0 } else { -1.0 }, |cell| match cell {
+    ///         SkinCell::Body => name(4),
+    ///         SkinCell::Face(_) => name(5),
+    ///     })
+    ///     .expect("a box has an offset");
+    /// let inner = world.body(offset.body);
+    /// assert_eq!((inner.kind(), inner.faces().count()), (BodyKind::Solid, 6));
+    /// let volume = inner.mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - 128.0).abs() < 1e-6);
+    /// ```
+    fn offset_solid(
+        &mut self,
+        body: BodyId,
+        distance: impl Fn(FaceId) -> f64,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Skin, SkinError>;
+
     /// Thickens the sheet `sheet`: the solid between two skins of it ([`OperationsWorld::offset_faces`]), the one in
     /// front of its faces by `front` and the one behind them by `behind` (a skin at 0 is the sheet itself), closed by
     /// a side face per boundary edge: the ruled surface the normal of the face sweeps along the edge. The solid takes
@@ -2024,6 +2091,15 @@ impl OperationsWorld for World {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Skin, SkinError> {
         skin::offset_faces(self, faces, distance, name)
+    }
+
+    fn offset_solid(
+        &mut self,
+        body: BodyId,
+        distance: impl Fn(FaceId) -> f64,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Skin, SkinError> {
+        skin::offset_solid(self, body, distance, name)
     }
 
     fn thicken(

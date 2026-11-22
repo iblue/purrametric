@@ -30,13 +30,13 @@ use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
     DeleteFaceFeature, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, Feature, FeatureParameter,
-    FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, KnitFeature, KnitResult,
-    LinearDirection, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, ModifiedInstance, Motion,
-    OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice,
-    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
-    RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide,
+    KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature,
+    ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout,
+    PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint,
+    ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide,
+    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep,
+    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -520,6 +520,14 @@ enum FeatureFile {
         thickness: f64,
         side: ThickenSideFile,
     },
+    Hollow {
+        name: NameIndex,
+        suppressed: bool,
+        faces: Vec<ReferenceFile>,
+        bodies: Vec<ReferenceFile>,
+        thickness: f64,
+        side: HollowSideFile,
+    },
     Hole {
         name: NameIndex,
         suppressed: bool,
@@ -730,6 +738,14 @@ enum ThickenSideFile {
     Front,
     Behind,
     Both,
+}
+
+/// On which side of the faces of its solids a hollow feature lays its walls.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum HollowSideFile {
+    Inside,
+    Outside,
 }
 
 /// What a boolean feature does with which bodies.
@@ -1996,6 +2012,17 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 ThickenSide::Front => ThickenSideFile::Front,
                 ThickenSide::Behind => ThickenSideFile::Behind,
                 ThickenSide::Both => ThickenSideFile::Both,
+            },
+        },
+        Feature::Hollow(f) => FeatureFile::Hollow {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            faces: f.faces().iter().map(|r| reference(r, table)).collect(),
+            bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
+            thickness: f.thickness(),
+            side: match f.side() {
+                HollowSide::Inside => HollowSideFile::Inside,
+                HollowSide::Outside => HollowSideFile::Outside,
             },
         },
         Feature::Hole(f) => FeatureFile::Hole {
@@ -3398,6 +3425,30 @@ impl NameReader<'_> {
                 };
                 Feature::Thicken(ThickenFeature::new(self.at(*name)?, sheets, *thickness, side))
             }
+            FeatureFile::Hollow {
+                name,
+                faces,
+                bodies,
+                thickness,
+                side,
+                ..
+            } => {
+                if faces.is_empty() && bodies.is_empty() {
+                    return Err(Refusal::BadRequest(
+                        "a hollow feature without a face or a solid".to_string(),
+                    ));
+                }
+                let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                let bodies = bodies
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let side = match side {
+                    HollowSideFile::Inside => HollowSide::Inside,
+                    HollowSideFile::Outside => HollowSide::Outside,
+                };
+                Feature::Hollow(HollowFeature::new(self.at(*name)?, faces, bodies, *thickness, side))
+            }
             FeatureFile::Hole {
                 name,
                 locations,
@@ -3463,6 +3514,7 @@ impl NameReader<'_> {
         | FeatureFile::PlanarSurface { suppressed, .. }
         | FeatureFile::Knit { suppressed, .. }
         | FeatureFile::Thicken { suppressed, .. }
+        | FeatureFile::Hollow { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

@@ -9,6 +9,7 @@ import type { FilletSet } from "./FilletSet";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
 import type { HoleStart } from "./HoleStart";
+import type { HollowSide } from "./HollowSide";
 import type { InstanceIndex } from "./InstanceIndex";
 import type { KnitResult } from "./KnitResult";
 import type { LinearDirection } from "./LinearDirection";
@@ -330,4 +331,21 @@ motion: Motion,
 /**
  * Each body stays and its image is a new body; otherwise each body itself moves.
  */
-copy: boolean, };
+copy: boolean, } | { "type": "hollow", 
+/**
+ * The faces to open; every solid one of them lies on is hollowed. May be empty if `bodies` is not.
+ */
+faces: Array<NameId>, 
+/**
+ * Solids to hollow closed, around a cavity, where no face of `faces` lies on them. May be empty if `faces` is
+ * not.
+ */
+bodies: Array<NameId>, 
+/**
+ * The thickness of the walls, in mm; above 0.
+ */
+thickness: number, 
+/**
+ * On which side of the faces of the solids the walls lie.
+ */
+side: HollowSide, };

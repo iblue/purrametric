@@ -1,0 +1,16 @@
+description = "The block of 20 by 10 by 10 open at its top, with walls of 2 inside it."
+
+# Checked by hand: the block 2000 minus its offset (2, 2, 2) to (18, 8, 10), 16 · 6 · 8 = 768, leaves 1232.
+# Faces: five outer walls (800), their five offsets (96 + 2 · 16 · 8 + 2 · 6 · 8 = 448) and the rim on the
+# top (200 − 96 = 104), 1352. The centroid lies at (2000 · 5 − 768 · 6) / 1232 = 4.3766 up.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 16
+genus = 0
+volume = 1232.0000000000014
+area = 1352.000000000001
+centroid = [10.0, 5.0, 4.376623376623376]

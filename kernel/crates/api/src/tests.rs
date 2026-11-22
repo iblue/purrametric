@@ -10,11 +10,11 @@ use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
     CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet, HoleEnd,
-    HoleHead, HoleShape, HoleStart, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, ModifiedInstance,
-    Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice,
-    PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView,
-    ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
-    Vary,
+    HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec,
+    ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView,
+    PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed,
+    SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven,
+    Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -4203,6 +4203,61 @@ fn walls_are_thickened_into_a_solid_by_a_feature_that_survives_the_file() {
         panic!("a file")
     };
     assert!(content.contains(r#""type":"thicken""#) && content.contains(r#""side":"both""#));
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 3);
+    assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
+#[test]
+fn a_block_is_hollowed_by_a_feature_that_survives_the_file() {
+    // The block 20 × 10 × 10 open at one face, walls of 1 inside: one solid of eleven faces under its name.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, face) = (views[0].bodies[0].name, views[0].bodies[0].faces[0]);
+    let hollow = |faces: Vec<NameId>, bodies: Vec<NameId>, thickness: f64| FeatureSpec::Hollow {
+        faces,
+        bodies,
+        thickness,
+        side: HollowSide::Inside,
+    };
+
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: hollow(vec![face], Vec::new(), 0.0),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("{:?}", failed.features[2].status);
+    };
+    assert_eq!(error.code, "Parameter.LengthNotPositive");
+
+    let spec = hollow(vec![face], Vec::new(), 1.0);
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].spec, spec);
+    assert_eq!(ui.text(built.features[2].name), "Hollow 1");
+    assert_eq!(views[0].bodies.len(), 1);
+    assert!(views[0].bodies[0].solid);
+    assert_eq!(views[0].bodies[0].name, body);
+    assert_eq!(views[0].bodies[0].faces.len(), 11);
+
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: hollow(Vec::new(), Vec::new(), 1.0),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"hollow""#) && content.contains(r#""side":"inside""#));
     let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(reopened.features.len(), 3);
     assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");

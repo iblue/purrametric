@@ -1,38 +1,43 @@
-//! The skin of faces: their offset by a distance along their normals, as a new sheet. The offset keeps the topology
-//! and replaces the geometry:
+//! The skin of faces: their offset along their normals, each face by its own distance d (one distance for all in the
+//! offset of a sheet, the thickness on the kept faces and 0 on the open ones in a hollow), as a new body. The offset
+//! keeps the topology and replaces the geometry:
 //!
 //! 1. **Every face lies on the offset of its surface**, the surface of the points S(u, v) + d · n(u, v)
-//!    ([`GeometricAlgorithmsSurface::offset`]), with the parameters of the surface up to a fixed move.
+//!    ([`GeometricAlgorithmsSurface::offset`]), with the parameters of the surface up to a fixed move; at d = 0 on
+//!    the surface itself.
 //! 2. **Every edge lies where the offsets of its faces meet.**
 //! 3. **Every vertex lies where its edges meet.**
 //!
 //! | Edge | Its new curve |
 //! |---|---|
 //! | on the boundary of the faces (one face) | its image: the curve with the same curve in the parameter plane on the offset of the surface |
-//! | smooth, between two faces whose normals agree along it | its image, which is the same on both offsets |
+//! | smooth, between two faces whose normals agree along it, moved by one distance | its image, which is the same on both offsets |
+//! | smooth, between two faces moved by different distances | none: the offsets lie apart along it ([`SkinError::Steps`]) |
 //! | sharp | the intersection of the two offsets: towards the convex side the faces grow up to it, towards the concave side they are cut at it |
 //!
 //! | Vertex | Its new point |
 //! |---|---|
-//! | all its faces have one normal there | its image P + d · n |
+//! | all its faces have one normal there and move by one distance | its image P + d · n |
 //! | otherwise | the common point of its new edges: the two that meet most steeply give it, every other one runs through it |
 //!
 //! An edge that has to run on beyond its old end to its new vertex runs on along its curve. What does not work out
 //! fails ([`SkinError`]); the topology never changes: no face vanishes and none appears.
 //!
-//! The plan of all new geometry is made before the world changes ([`planned`]), then the sheet is built from it.
+//! The plan of all new geometry is made before the world changes ([`planned`]), then the body is built from it: a sheet of the faces given, or a solid of all faces of a solid.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, Hints, SearchRegion};
 use pm_geometry::{Circle, Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify, compare_exact, compare_parameters,
-    compare_with_tolerance, floored_tolerance, larger_exact, larger_tolerance, part_bound,
+    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, equal_exact, floored_tolerance, larger_exact, larger_tolerance,
+    part_bound,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -49,8 +54,18 @@ pub enum SkinError {
     /// The edge would keep no length or turn around: its new vertices pass each other (the middle one of three walls,
     /// 20 wide, cut by 12 from both sides).
     Collapses(EdgeId),
+    /// The two faces of the smooth edge move by different distances: their offsets lie apart along it and meet
+    /// nowhere near it, so no edge joins them.
+    Steps(EdgeId),
+    /// The offsets of the two faces, which share no edge and no vertex, cut each other: the offset of a solid would
+    /// run through itself, e.g. where a hole near a wall grows into the offset of the wall.
+    Crosses(FaceId, FaceId),
     /// The new edges of the vertex do not meet in one point: an edge or a face would have to appear there.
     VertexSplits(VertexId),
+    /// Two loops of the face pass each other: a point of one lies on the other side of the other than before, so the
+    /// face would turn inside out (the two circles of a short cylinder whose ends move past each other, the plate of
+    /// 3 hollowed by 2 from both sides).
+    LoopsPass(FaceId),
     /// The offsets of the two faces of the sharp edge do not meet near it, their intersection cannot be found, or a
     /// curve the edge has to run on along ends before its new vertex.
     EdgeLost(EdgeId),
@@ -59,19 +74,19 @@ pub enum SkinError {
 /// What of a skin gets a name from the caller.
 #[derive(Clone, Copy, Debug)]
 pub enum SkinCell<'a> {
-    /// The new sheet.
+    /// The new body.
     Body,
     /// The face that is the offset of the face of this name.
     Face(&'a Name),
 }
 
-/// A skin built by [`crate::OperationsWorld::offset_faces`].
+/// A skin built by [`crate::OperationsWorld::offset_faces`] or [`crate::OperationsWorld::offset_solid`].
 ///
 /// Invariant: every face, edge and vertex of the faces given has exactly one image in `body`, and the maps list them
 /// in the order of the faces given, each object where it first occurs in their loops. Established by the operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skin {
-    /// The new sheet.
+    /// The new body: a sheet, or a solid for the offset of a solid.
     pub body: BodyId,
     /// Per face given its image.
     pub faces: Vec<(FaceId, FaceId)>,
@@ -106,6 +121,8 @@ struct FacePlan {
     shift: Vec2,
     /// The region of the offset the face may use.
     region: Box2,
+    /// The distance along the normal of the face, as given.
+    distance: f64,
     /// The distance along the normal of the surface.
     signed: f64,
     /// How far the offset may lie from the exact one.
@@ -188,16 +205,37 @@ fn normal_at(face: FaceRef<'_>, uv: Vec2) -> Vec3 {
     face.surface().normal(uv.x, uv.y) * facing_sign(face)
 }
 
-/// Whether two unit normals agree for an offset by `distance`: they differ by less than moves a point at the distance
-/// by the linear resolution.
-fn agree(a: Vec3, b: Vec3, distance: f64) -> bool {
-    a.is_same_direction_within(b, distance.abs(), LINEAR_RESOLUTION)
+/// Whether two unit normals agree for an offset by up to `lever`: they differ by less than moves a point at that
+/// distance by the linear resolution.
+fn agree(a: Vec3, b: Vec3, lever: f64) -> bool {
+    a.is_same_direction_within(b, lever.abs(), LINEAR_RESOLUTION)
 }
 
-/// The point at the distance `distance` from the two tangent planes of the unit normals `a` and `b` through `p`
-/// that lies nearest to `p`: where the offsets of two faces that meet at `p` meet, to first order.
-fn mitre(p: Vec3, a: Vec3, b: Vec3, distance: f64) -> Vec3 {
-    p + (a + b) * (distance / (1.0 + a.dot(b)))
+/// Whether two faces move by the same distance: the distances as given, which are the same number where the caller
+/// gave one distance to both.
+fn same_distance(a: f64, b: f64) -> bool {
+    equal_exact(
+        &a,
+        &b,
+        "distances of faces as the caller gave them: one distance given to both is the same number",
+    )
+}
+
+/// The point at the distance `da` from the tangent plane of the unit normal `a` through `p` and at `db` from that of
+/// `b`, the one nearest to `p`: where the offsets of two faces that meet at `p` meet, to first order. It lies in the
+/// plane of the normals, p + α · a + β · b with α + β · c = da and α · c + β = db for c = a · b; with the mean m and
+/// the half difference h of the distances that is p + m · (a + b) / (1 + c) + h · (a − b) / (1 − c), the mitre of one
+/// distance plus what the difference adds. None where the distances differ and the normals agree: the planes are
+/// parallel and apart.
+fn mitre(p: Vec3, a: Vec3, b: Vec3, da: f64, db: f64) -> Option<Vec3> {
+    let c = a.dot(b);
+    let (m, h) = ((da + db) / 2.0, (da - db) / 2.0);
+    let common = p + (a + b) * (m / (1.0 + c));
+    if same_distance(da, db) {
+        return Some(common);
+    }
+    let apart = (a - b) * (h / (1.0 - c));
+    apart.is_finite().then(|| common + apart)
 }
 
 /// The lanes of `edge` in the faces of the plan, in the order of the lanes of the edge.
@@ -278,9 +316,9 @@ fn image(curve: &Curve, (t0, t1): (f64, f64), base: &Surface, plan: &FacePlan, o
     }
 }
 
-/// The offsets of the faces ([`FacePlan`]), each over the box of its face grown by what its sharp edges may make it
-/// grow: at a sharp edge a face grows by d · tan(θ / 2) for the angle θ between the normals, the length of the mitre
-/// there.
+/// The offsets of the faces ([`FacePlan`]), each at its distance in `distances` (same index as `faces`) over the box
+/// of its face grown by what its sharp edges may make it grow: at a sharp edge the distance from the image of the
+/// edge to the mitre there ([`mitre`]), d · tan(θ / 2) for one distance d and the angle θ between the normals.
 ///
 /// # Errors
 /// [`SkinError::SurfaceEnds`] for a face whose surface has no offset over that region.
@@ -288,10 +326,10 @@ fn face_plans(
     world: &World,
     faces: &[FaceId],
     index: &BTreeMap<FaceId, usize>,
-    distance: f64,
+    distances: &[f64],
 ) -> Result<Vec<(FaceId, FacePlan)>, SkinError> {
     let mut plans = Vec::with_capacity(faces.len());
-    for &id in faces {
+    for (&id, &distance) in faces.iter().zip(distances) {
         let face = world.face(id);
         let surface = face.surface();
         let signed = distance * facing_sign(face);
@@ -303,6 +341,10 @@ fn face_plans(
             let [first, second] = lanes.as_slice() else {
                 continue;
             };
+            let (da, db) = (
+                distances[index[&first.face().id()]],
+                distances[index[&second.face().id()]],
+            );
             for k in 0..=EDGE_PLACES {
                 let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
                 let (a, b) = (
@@ -310,7 +352,11 @@ fn face_plans(
                     normal_at(second.face(), second.pcurve().eval(t)),
                 );
                 let p = edge.curve().eval(t);
-                let reach = mitre(p, a, b, distance).dist(p + a * distance);
+                // Faces that lie apart along the edge do not meet: the edge fails when it is planned.
+                let Some(meet) = mitre(p, a, b, da, db) else {
+                    continue;
+                };
+                let reach = meet.dist(p + a * da);
                 growth = larger_exact(
                     growth,
                     reach,
@@ -336,6 +382,7 @@ fn face_plans(
                 region: region.translated(found.shift),
                 surface: found.surface,
                 shift: found.shift,
+                distance,
                 signed,
                 deviation: found.deviation,
             },
@@ -344,38 +391,56 @@ fn face_plans(
     Ok(plans)
 }
 
-/// Whether the faces of the two lanes `first` and `second` of `edge` are tangent along it for an offset by
-/// `distance`: the edge is stored as smooth, or their normals agree at every place of it ([`agree`]).
-fn is_smooth(edge: EdgeRef<'_>, first: LaneRef<'_>, second: LaneRef<'_>, distance: f64) -> bool {
+/// Whether the faces of the two lanes `first` and `second` of `edge` are tangent along it for an offset by up to
+/// `lever`: the edge is stored as smooth, or their normals agree at every place of it ([`agree`]).
+fn is_smooth(edge: EdgeRef<'_>, first: LaneRef<'_>, second: LaneRef<'_>, lever: f64) -> bool {
     edge.is_smooth()
         || (0..=EDGE_PLACES).all(|k| {
             let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
             agree(
                 normal_at(first.face(), first.pcurve().eval(t)),
                 normal_at(second.face(), second.pcurve().eval(t)),
-                distance,
+                lever,
             )
         })
 }
 
+/// The longer of two distances, as a lever: how far the offset of either face moves a point.
+fn lever(da: f64, db: f64) -> f64 {
+    larger_exact(
+        da.abs(),
+        db.abs(),
+        "lengths as given, the longer of which is how far a point moves",
+    )
+}
+
 /// The new geometry of `edge` ([`EdgePlan`]): its image for an edge of one face of the skin or between two faces that
-/// are tangent along it, the intersection of the offsets of its two faces for a sharp one.
+/// are tangent along it and move by one distance, the intersection of the offsets of its two faces for a sharp one.
 ///
 /// # Errors
-/// [`SkinError::EdgeLost`] where the offsets of the faces of a sharp edge do not meet near it or their intersection
-/// fails.
+/// [`SkinError::Steps`] where the faces of a smooth edge move by different distances; [`SkinError::EdgeLost`] where
+/// the offsets of the faces of a sharp edge do not meet near it or their intersection fails.
 fn edge_plan(
     edge: EdgeRef<'_>,
     index: &BTreeMap<FaceId, usize>,
     faces: &[(FaceId, FacePlan)],
-    distance: f64,
 ) -> Result<EdgePlan, SkinError> {
     let lanes = lanes_in(edge, index);
     let plan_of = |face: FaceId| &faces[index[&face]].1;
     let range = (edge.t0(), edge.t1());
     let moved = |lane: &LaneRef<'_>| lane.pcurve().shifted(plan_of(lane.face().id()).shift);
     let sharp = match lanes.as_slice() {
-        [first, second] if first.face().id() != second.face().id() => !is_smooth(edge, *first, *second, distance),
+        [first, second] if first.face().id() != second.face().id() => {
+            let (da, db) = (
+                plan_of(first.face().id()).distance,
+                plan_of(second.face().id()).distance,
+            );
+            let sharp = !is_smooth(edge, *first, *second, lever(da, db));
+            if !sharp && !same_distance(da, db) {
+                return Err(SkinError::Steps(edge.id()));
+            }
+            sharp
+        }
         _ => false,
     };
     if !sharp {
@@ -404,14 +469,17 @@ fn edge_plan(
     let lost = SkinError::EdgeLost(edge.id());
     let (first, second) = (lanes[0], lanes[1]);
     let (a, b) = (plan_of(first.face().id()), plan_of(second.face().id()));
+    let reach = lever(a.distance, b.distance);
     // Where the offsets meet to first order: the mitre of the two normals along the edge.
     let mitre_at = |t: f64| {
         mitre(
             edge.curve().eval(t),
             normal_at(first.face(), first.pcurve().eval(t)),
             normal_at(second.face(), second.pcurve().eval(t)),
-            distance,
+            a.distance,
+            b.distance,
         )
+        .ok_or(lost)
     };
     // Where both offsets have points: they meet nowhere else.
     let space = a
@@ -437,7 +505,7 @@ fn edge_plan(
     // The branch that passes the mitre in the middle of the edge nearest, within the distance: a branch farther
     // from the edge than its faces moved is another meeting of the two surfaces.
     let middle = (range.0 + range.1) / 2.0;
-    let target = mitre_at(middle);
+    let target = mitre_at(middle)?;
     let mut nearest: Option<(usize, f64, f64)> = None;
     for (k, branch) in found.branches.iter().enumerate() {
         let (t, d) = branch.curve.project(target, branch.t0, branch.t1);
@@ -455,7 +523,7 @@ fn edge_plan(
     let (k, at_middle, off) = nearest.ok_or(lost)?;
     if compare_exact(
         off,
-        distance.abs(),
+        reach,
         "the distance of a branch from the mitre against the distance of the offset, the bound of the search",
     ) == Ordering::Greater
     {
@@ -485,7 +553,11 @@ fn edge_plan(
             [branch.t0, branch.t1]
         }
     } else {
-        [range.0, range.1].map(|t| branch.curve.project(mitre_at(t), branch.t0, branch.t1).0)
+        let mut at = [range.0, range.1];
+        for t in &mut at {
+            *t = branch.curve.project(mitre_at(*t)?, branch.t0, branch.t1).0;
+        }
+        at
     };
     // The curves of the intersection, laid where the moved curves of the lanes lie on periodic surfaces.
     let laid = |plan: &FacePlan, pcurve: &PCurve, lane: &LaneRef<'_>| {
@@ -522,8 +594,8 @@ fn around(curve: &Curve, at: f64, reach: f64) -> Option<(f64, f64)> {
 fn vertex_plan(
     vertex: VertexRef<'_>,
     index: &BTreeMap<FaceId, usize>,
+    faces: &[(FaceId, FacePlan)],
     edges: &BTreeMap<EdgeId, &EdgePlan>,
-    distance: f64,
 ) -> Result<VertexPlan, SkinError> {
     let splits = SkinError::VertexSplits(vertex.id());
     let p = vertex.point();
@@ -537,18 +609,23 @@ fn vertex_plan(
             }
         }
     }
-    // The normals of the faces of the skin around the vertex.
-    let mut normals: Vec<Vec3> = Vec::new();
+    // The normals of the faces of the skin around the vertex, with the distances of the faces.
+    let mut normals: Vec<(Vec3, f64)> = Vec::new();
     for (edge, _, t) in &uses {
         for lane in lanes_in(*edge, index) {
-            normals.push(normal_at(lane.face(), lane.pcurve().eval(*t)));
+            let distance = faces[index[&lane.face().id()]].1.distance;
+            normals.push((normal_at(lane.face(), lane.pcurve().eval(*t)), distance));
         }
     }
-    let first = *normals
+    let (first, distance) = *normals
         .first()
         .expect("a vertex of the skin lies on an edge with a lane in it");
+    let reach_of = normals.iter().fold(0.0, |most, (_, d)| lever(most, *d));
     let guess = |edge: EdgeRef<'_>, end: usize| edges[&edge.id()].at[end];
-    if normals.iter().all(|n| agree(first, *n, distance)) {
+    if normals
+        .iter()
+        .all(|(n, d)| same_distance(distance, *d) && agree(first, *n, reach_of))
+    {
         // Every curve at the vertex is an image, with the parameter of the old one.
         return Ok(VertexPlan {
             point: p + first * distance,
@@ -586,7 +663,7 @@ fn vertex_plan(
     let (at_first, at_second) = (guess(uses[i].0, uses[i].1), guess(uses[j].0, uses[j].1));
     let within = first.tol + second.tol;
     let mut met = None;
-    let mut reach = MEET_REACH_FIRST * distance.abs();
+    let mut reach = MEET_REACH_FIRST * reach_of;
     for _ in 0..MEET_REACH_ATTEMPTS {
         let (Some(over_first), Some(over_second)) = (
             around(&first.curve, at_first, reach),
@@ -626,24 +703,29 @@ fn vertex_plan(
     Ok(VertexPlan { point, tol, on })
 }
 
-/// The plan of the skin of `faces` at `distance`, read from the world without changing it
-/// ([`crate::OperationsWorld::offset_faces`] names the rule and the failures).
+/// The plan of the skin of `faces`, each at its distance in `distances` (same index), read from the world without
+/// changing it ([`crate::OperationsWorld::offset_faces`] names the rule and the failures).
 ///
 /// # Preconditions
-/// Those of [`crate::OperationsWorld::offset_faces`].
-pub(crate) fn planned(world: &World, faces: &[FaceId], distance: f64) -> Result<Plan, SkinError> {
+/// At least one face, each named once; as many distances as faces, all finite and not all zero.
+///
+/// # Cost
+/// Per face an offset of its surface over its box, per sharp edge an intersection of two offsets, per vertex where
+/// faces meet sharply a closest approach of two curves.
+pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Result<Plan, SkinError> {
     assert!(!faces.is_empty(), "a skin is the offset of at least one face");
     assert!(
         faces.iter().enumerate().all(|(k, face)| !faces[..k].contains(face)),
         "the faces of a skin are named once each"
     );
+    let zero = |d: &f64| compare_exact(*d, 0.0, "a distance as given, checked as the precondition") == Ordering::Equal;
     assert!(
-        distance.is_finite()
-            && compare_exact(distance, 0.0, "a distance as given, checked as the precondition") != Ordering::Equal,
-        "a skin lies at a finite distance that is not zero, got {distance}"
+        distances.len() == faces.len() && distances.iter().all(|d| d.is_finite()) && !distances.iter().all(zero),
+        "a skin has a finite distance per face, not all zero, got {distances:?} for {} faces",
+        faces.len()
     );
     let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
-    let face_plans = face_plans(world, faces, &index, distance)?;
+    let face_plans = face_plans(world, faces, &index, distances)?;
     // The edges and the vertices in the order they first occur in the loops of the faces.
     let mut edge_ids: Vec<EdgeId> = Vec::new();
     let mut vertex_ids: Vec<VertexId> = Vec::new();
@@ -662,23 +744,216 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distance: f64) -> Result<
     }
     let mut edge_plans = Vec::with_capacity(edge_ids.len());
     for &id in &edge_ids {
-        edge_plans.push((id, edge_plan(world.edge(id), &index, &face_plans, distance)?));
+        edge_plans.push((id, edge_plan(world.edge(id), &index, &face_plans)?));
     }
     let by_edge: BTreeMap<EdgeId, &EdgePlan> = edge_plans.iter().map(|(id, plan)| (*id, plan)).collect();
     let mut vertex_plans = Vec::with_capacity(vertex_ids.len());
     for &id in &vertex_ids {
-        vertex_plans.push((id, vertex_plan(world.vertex(id), &index, &by_edge, distance)?));
+        vertex_plans.push((id, vertex_plan(world.vertex(id), &index, &face_plans, &by_edge)?));
     }
     let by_vertex: BTreeMap<VertexId, &VertexPlan> = vertex_plans.iter().map(|(id, v)| (*id, v)).collect();
     let mut ranges = Vec::with_capacity(edge_plans.len());
     for (id, edge) in &edge_plans {
         ranges.push(new_range(world.edge(*id), edge, &by_vertex)?);
     }
-    Ok(Plan {
+    let plan = Plan {
         faces: face_plans,
         edges: edge_plans,
         vertices: vertex_plans,
         ranges,
+    };
+    for &face in faces {
+        if !loops_keep_sides(world.face(face), &plan, &index) {
+            return Err(SkinError::LoopsPass(face));
+        }
+    }
+    Ok(plan)
+}
+
+/// The places along a lane at which a loop is tested against the other loops of its face: its start and its middle.
+const LOOP_PLACES: [f64; 2] = [0.0, 0.5];
+
+/// A lane as the side test of loops reads it ([`side_of`]): the curve of its edge, its curve on the surface, its range
+/// and whether it runs along the curve.
+struct SideLane<'a> {
+    curve: &'a Curve,
+    pcurve: &'a PCurve,
+    range: (f64, f64),
+    along: bool,
+}
+
+impl SideLane<'_> {
+    /// The parameter at the part `part` of the lane in its direction (0 its start, 1 its end).
+    fn at(&self, part: f64) -> f64 {
+        let (t0, t1) = self.range;
+        if self.along {
+            t0 + (t1 - t0) * part
+        } else {
+            t1 - (t1 - t0) * part
+        }
+    }
+}
+
+/// On which side of the loop `lanes` (in the order of the loop) on the surface `surface` (with the normal of the
+/// face, `sign` against that of the surface) the point `p` lies, seen at the point q of the loop nearest to it. The
+/// face lies left of every lane, in the direction normal × tangent; the part of p − q in the tangent plane at q,
+/// measured along that direction against the linear resolution, tells the side:
+///
+/// | q lies | p is on the side of the face where it lies |
+/// |---|---|
+/// | inside a lane | left of the lane |
+/// | at the corner of two lanes that turns left (towards the face) | left of both |
+/// | at the corner of two lanes that turns right | left of either |
+/// | at a corner without a turn (the lanes run on into each other) | left of the lane before it |
+///
+/// Greater on the side of the face, Less on the other; Equal for a point on the loop within the linear resolution, which
+/// lies on neither side, and for a loop without lanes.
+///
+/// # Cost
+/// A projection onto the curve of every lane of the loop.
+fn side_of(lanes: &[SideLane<'_>], surface: &Surface, sign: f64, p: Vec3) -> Ordering {
+    let mut nearest: Option<(usize, f64, f64)> = None;
+    for (k, lane) in lanes.iter().enumerate() {
+        let (t, d) = lane.curve.project(p, lane.range.0, lane.range.1);
+        let nearer = nearest.is_none_or(|(_, _, least)| {
+            compare_exact(
+                d,
+                least,
+                "distances of a point from the lanes of a loop, the least of which is taken",
+            ) == Ordering::Less
+        });
+        if nearer {
+            nearest = Some((k, t, d));
+        }
+    }
+    let Some((k, t, _)) = nearest else {
+        return Ordering::Equal;
+    };
+    let lane = &lanes[k];
+    let q = lane.curve.eval(t);
+    let uv = lane.pcurve.eval(t);
+    let normal = surface.normal(uv.x, uv.y) * sign;
+    let off = p - q;
+    let across = off - normal * off.dot(normal);
+    // The unit tangent of a lane at the parameter `at` in the direction of the loop; none where it has no direction.
+    let tangent = |lane: &SideLane<'_>, at: f64| {
+        let direction = lane.curve.derivatives(at, 1).at(1).normalized()?;
+        Some(if lane.along { direction } else { -direction })
+    };
+    // The side of p across a lane of that tangent: its distance from the lane along the direction into the face.
+    let left_of = |tangent: Option<Vec3>| match tangent {
+        Some(tangent) => match classify(across.dot(normal.cross(tangent)), LINEAR_RESOLUTION) {
+            Comparison::Greater => Ordering::Greater,
+            Comparison::Less => Ordering::Less,
+            Comparison::Within => Ordering::Equal,
+        },
+        None => Ordering::Equal,
+    };
+    let n = lanes.len();
+    let at_end = |part: f64| match compare_parameters(t, lane.at(part)) {
+        Comparison::Within => true,
+        Comparison::Less | Comparison::Greater => false,
+    };
+    let corner = if at_end(1.0) {
+        Some((k, (k + 1) % n))
+    } else if at_end(0.0) {
+        Some(((k + n - 1) % n, k))
+    } else {
+        None
+    };
+    let Some((before, after)) = corner.filter(|(before, after)| before != after) else {
+        return left_of(tangent(lane, t));
+    };
+    let (incoming, outgoing) = (
+        tangent(&lanes[before], lanes[before].at(1.0)),
+        tangent(&lanes[after], lanes[after].at(0.0)),
+    );
+    let (a, b) = (left_of(incoming), left_of(outgoing));
+    if a == Ordering::Equal || b == Ordering::Equal {
+        return Ordering::Equal;
+    }
+    let inside = |side: Ordering| side == Ordering::Greater;
+    // The sine of the turn of the loop at the corner, against the angular resolution.
+    let turn = match (incoming, outgoing) {
+        (Some(incoming), Some(outgoing)) => classify(incoming.cross(outgoing).dot(normal), ANGULAR_RESOLUTION),
+        _ => Comparison::Within,
+    };
+    let on_the_face = match turn {
+        Comparison::Greater => inside(a) && inside(b),
+        Comparison::Less => inside(a) || inside(b),
+        Comparison::Within => inside(a),
+    };
+    if on_the_face { Ordering::Greater } else { Ordering::Less }
+}
+
+/// Whether the loops of `face` keep their sides in `plan`: every point at [`LOOP_PLACES`] of each lane of one loop
+/// lies on the same side of every other loop ([`side_of`]) on the offset as on the face. A loop that crosses another
+/// between those points is not seen.
+///
+/// # Cost
+/// For a face of k loops of n lanes, O(k · n²) projections onto curves; nothing for a face of one loop.
+fn loops_keep_sides(face: FaceRef<'_>, plan: &Plan, index: &BTreeMap<FaceId, usize>) -> bool {
+    let loops: Vec<Vec<LaneRef<'_>>> = face.loops().map(|l| l.lanes().collect()).collect();
+    if loops.len() < 2 {
+        return true;
+    }
+    let face_plan = &plan.faces[index[&face.id()]].1;
+    let edge_at = |edge: EdgeId| {
+        plan.edges
+            .iter()
+            .position(|(id, _)| *id == edge)
+            .expect("an edge of the faces of the plan")
+    };
+    let along = |direction: Direction| direction == Direction::Along;
+    let old: Vec<Vec<SideLane<'_>>> = loops
+        .iter()
+        .map(|lanes| {
+            lanes
+                .iter()
+                .map(|lane| SideLane {
+                    curve: lane.edge().curve(),
+                    pcurve: lane.pcurve(),
+                    range: (lane.edge().t0(), lane.edge().t1()),
+                    along: along(lane.direction()),
+                })
+                .collect()
+        })
+        .collect();
+    let new: Vec<Vec<SideLane<'_>>> = loops
+        .iter()
+        .map(|lanes| {
+            lanes
+                .iter()
+                .map(|lane| {
+                    let at = edge_at(lane.edge().id());
+                    let edge = &plan.edges[at].1;
+                    let pcurve = &edge
+                        .lanes
+                        .iter()
+                        .find(|(id, _)| *id == lane.id())
+                        .expect("every lane of the faces of the plan has its curve")
+                        .1;
+                    SideLane {
+                        curve: &edge.curve,
+                        pcurve,
+                        range: plan.ranges[at],
+                        along: along(lane.direction()) != edge.reversed,
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let sign = facing_sign(face);
+    (0..loops.len()).all(|i| {
+        (0..loops.len()).filter(|&j| j != i).all(|j| {
+            old[j].iter().zip(&new[j]).all(|(was, is)| {
+                LOOP_PLACES.iter().all(|&part| {
+                    let before = side_of(&old[i], face.surface(), sign, was.curve.eval(was.at(part)));
+                    let after = side_of(&new[i], &face_plan.surface, sign, is.curve.eval(is.at(part)));
+                    before == after
+                })
+            })
+        })
     })
 }
 
@@ -738,20 +1013,53 @@ pub(crate) fn offset_faces(
     distance: f64,
     name: impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<Skin, SkinError> {
-    let plan = planned(world, faces, distance)?;
-    Ok(built(world, &plan, name))
+    let plan = planned(world, faces, &vec![distance; faces.len()])?;
+    Ok(built(world, &plan, BodyKind::Sheet, name))
 }
 
-/// Builds the sheet of `plan`: a new body with the topology of the faces the plan was made for, on its geometry.
+/// See [`crate::OperationsWorld::offset_solid`].
+pub(crate) fn offset_solid(
+    world: &mut World,
+    body: BodyId,
+    distance: impl Fn(FaceId) -> f64,
+    name: impl Fn(SkinCell<'_>) -> Name,
+) -> Result<Skin, SkinError> {
+    assert!(
+        world.body(body).kind() == BodyKind::Solid,
+        "the offset of a solid is taken of a solid"
+    );
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let distances: Vec<f64> = faces.iter().map(|&face| distance(face)).collect();
+    let plan = planned(world, &faces, &distances)?;
+    let skin = built(world, &plan, BodyKind::Solid, name);
+    // The plan holds every face, edge and vertex where its neighbours put it; faces apart may still run into each
+    // other. Such a body is no solid: it is taken back.
+    if let Some(pair) = world.body(skin.body).crossing_faces() {
+        let source = |new: FaceId| {
+            skin.faces
+                .iter()
+                .find(|(_, image)| *image == new)
+                .expect("every face of the offset is the image of a face")
+                .0
+        };
+        world.remove_body(skin.body);
+        return Err(SkinError::Crosses(source(pair.0), source(pair.1)));
+    }
+    Ok(skin)
+}
+
+/// Builds the body of `plan`, of the kind `kind`: a new body with the topology of the faces the plan was made for, on
+/// its geometry.
 ///
 /// # Preconditions
-/// The world is the one the plan was made in, unchanged in those faces since.
+/// The world is the one the plan was made in, unchanged in those faces since; a solid is built of all faces of a
+/// solid.
 ///
 /// # Cost
 /// O(objects of the faces).
-pub(crate) fn built(world: &mut World, plan: &Plan, name: impl Fn(SkinCell<'_>) -> Name) -> Skin {
-    // Everything is known: the sheet is built.
-    let body = world.add_body(BodyKind::Sheet, name(SkinCell::Body));
+pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl Fn(SkinCell<'_>) -> Name) -> Skin {
+    // Everything is known: the body is built.
+    let body = world.add_body(kind, name(SkinCell::Body));
     let shell = world.add_shell(body);
     let mut vertices = Vec::with_capacity(plan.vertices.len());
     let mut vertex_of = BTreeMap::new();

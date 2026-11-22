@@ -66,7 +66,7 @@ pub(crate) fn circle(c: Vec3, r: f64, direction: Direction) -> ProfileLoop {
 }
 
 /// A slot: two lines joined by two half circles, tangent at all four corners.
-fn slot() -> ProfileLoop {
+pub(crate) fn slot() -> ProfileLoop {
     let (a, b, c, d) = (
         Vec3::new(0.0, 0.0, 0.0),
         Vec3::new(4.0, 0.0, 0.0),

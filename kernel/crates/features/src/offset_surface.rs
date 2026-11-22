@@ -8,7 +8,7 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::compare_exact;
 use pm_operations::prelude::*;
 use pm_operations::{SkinCell, SkinError};
-use pm_topology::FaceId;
+use pm_topology::{FaceId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
@@ -154,18 +154,27 @@ impl OffsetSurfaceFeature {
         })
         .map(|_| ())
         .map_err(|error| {
-            let world = ctx.state().world();
-            let object = match error {
-                SkinError::SurfaceEnds(face) => world.face_name(face),
-                SkinError::Collapses(edge) | SkinError::EdgeLost(edge) => world.edge_name(edge),
-                SkinError::VertexSplits(vertex) => world.vertex_name(vertex),
-            };
             FeatureError::Operation(OperationFailure {
                 operation: OperationKind::OffsetFaces,
                 error: OperationError::Skin(error),
-                objects: object.into_iter().collect(),
+                objects: skin_objects(ctx.state().world(), error),
                 position: None,
             })
         })
     }
+}
+
+/// The names of the objects a failed skin names ([`SkinError`]): the face whose surface has no offset, the edge that
+/// collapses, is lost or steps, the vertex that splits, the two faces whose offsets cut each other; those without a
+/// name yet are left out.
+pub(crate) fn skin_objects(world: &World, error: SkinError) -> Vec<Name> {
+    let named = match error {
+        SkinError::SurfaceEnds(face) | SkinError::LoopsPass(face) => vec![world.face_name(face)],
+        SkinError::Collapses(edge) | SkinError::EdgeLost(edge) | SkinError::Steps(edge) => {
+            vec![world.edge_name(edge)]
+        }
+        SkinError::VertexSplits(vertex) => vec![world.vertex_name(vertex)],
+        SkinError::Crosses(a, b) => vec![world.face_name(a), world.face_name(b)],
+    };
+    named.into_iter().flatten().collect()
 }

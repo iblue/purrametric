@@ -7,11 +7,12 @@ use std::cmp::Ordering;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::compare_exact;
 use pm_operations::prelude::*;
-use pm_operations::{SkinError, ThickenCell, ThickenError};
+use pm_operations::{ThickenCell, ThickenError};
 use pm_topology::{BodyId, BodyKind};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::offset_surface::skin_objects;
 use crate::regeneration::Regeneration;
 
 /// On which side of a sheet a thicken feature adds its thickness.
@@ -179,18 +180,15 @@ impl ThickenFeature {
                 }
                 Err(error) => {
                     let world = ctx.state().world();
-                    let object = match error {
-                        ThickenError::Skin(SkinError::SurfaceEnds(face)) => world.face_name(face),
-                        ThickenError::Skin(SkinError::Collapses(edge) | SkinError::EdgeLost(edge))
-                        | ThickenError::SideFails(edge) => world.edge_name(edge),
-                        ThickenError::Skin(SkinError::VertexSplits(vertex)) | ThickenError::SidesDoNotClose(vertex) => {
-                            world.vertex_name(vertex)
-                        }
+                    let objects = match error {
+                        ThickenError::Skin(error) => skin_objects(world, error),
+                        ThickenError::SideFails(edge) => world.edge_name(edge).into_iter().collect(),
+                        ThickenError::SidesDoNotClose(vertex) => world.vertex_name(vertex).into_iter().collect(),
                     };
                     return Err(FeatureError::Operation(OperationFailure {
                         operation: OperationKind::Thicken,
                         error: OperationError::Thicken(error),
-                        objects: object.into_iter().collect(),
+                        objects,
                         position: None,
                     }));
                 }

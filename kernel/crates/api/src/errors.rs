@@ -449,6 +449,9 @@ impl Coded for OperationFailure {
                     SkinError::Collapses(_) => "Collapses",
                     SkinError::VertexSplits(_) => "VertexSplits",
                     SkinError::EdgeLost(_) => "EdgeLost",
+                    SkinError::Steps(_) => "Steps",
+                    SkinError::Crosses(..) => "Crosses",
+                    SkinError::LoopsPass(_) => "LoopsPass",
                 });
             }
             OperationError::Thicken(error) => {
@@ -457,6 +460,9 @@ impl Coded for OperationFailure {
                     ThickenError::Skin(SkinError::Collapses(_)) => "Collapses",
                     ThickenError::Skin(SkinError::VertexSplits(_)) => "VertexSplits",
                     ThickenError::Skin(SkinError::EdgeLost(_)) => "EdgeLost",
+                    ThickenError::Skin(SkinError::Steps(_)) => "Steps",
+                    ThickenError::Skin(SkinError::Crosses(..)) => "Crosses",
+                    ThickenError::Skin(SkinError::LoopsPass(_)) => "LoopsPass",
                     ThickenError::SidesDoNotClose(_) => "SidesDoNotClose",
                     ThickenError::SideFails(_) => "SideFails",
                 });

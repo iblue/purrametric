@@ -13,6 +13,7 @@ use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
 use crate::hole::HoleFeature;
+use crate::hollow::HollowFeature;
 use crate::knit::KnitFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::mirror::MirrorFeature;
@@ -116,6 +117,8 @@ pub enum Feature {
     Thicken(ThickenFeature),
     /// Bodies moved by a rigid motion, in place or as copies.
     Transform(TransformFeature),
+    /// Solids hollowed into walls of a thickness, open at the faces chosen.
+    Hollow(HollowFeature),
 }
 
 impl Feature {
@@ -143,6 +146,7 @@ impl Feature {
             Feature::Knit(f) => f.header(),
             Feature::Thicken(f) => f.header(),
             Feature::Transform(f) => f.header(),
+            Feature::Hollow(f) => f.header(),
         }
     }
 
@@ -175,6 +179,7 @@ impl Feature {
             Feature::Knit(_) => Token::Knit,
             Feature::Thicken(_) => Token::Thicken,
             Feature::Transform(_) => Token::Transform,
+            Feature::Hollow(_) => Token::Hollow,
         }
     }
 
@@ -207,6 +212,7 @@ impl Feature {
             Feature::Knit(f) => f.header_mut(),
             Feature::Thicken(f) => f.header_mut(),
             Feature::Transform(f) => f.header_mut(),
+            Feature::Hollow(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -241,6 +247,7 @@ impl Feature {
             | Feature::PlanarSurface(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
+            | Feature::Hollow(_)
             | Feature::Knit(_) => false,
         }
     }
@@ -297,6 +304,7 @@ impl Feature {
             Feature::Knit(f) => f.references(),
             Feature::Thicken(f) => f.references(),
             Feature::Transform(f) => f.references(),
+            Feature::Hollow(f) => f.references(),
         }
     }
 
@@ -328,6 +336,7 @@ impl Feature {
             Feature::Knit(f) => f.set_reference(index, reference),
             Feature::Thicken(f) => f.set_reference(index, reference),
             Feature::Transform(f) => f.set_reference(index, reference),
+            Feature::Hollow(f) => f.set_reference(index, reference),
         }
     }
 
@@ -412,7 +421,8 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::Knit(_)
-            | Feature::Thicken(_) => None,
+            | Feature::Thicken(_)
+            | Feature::Hollow(_) => None,
         }
     }
 
@@ -443,7 +453,8 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::Knit(_)
-            | Feature::Thicken(_) => {}
+            | Feature::Thicken(_)
+            | Feature::Hollow(_) => {}
         }
     }
 
@@ -472,7 +483,8 @@ impl Feature {
             | Feature::PlanarSurface(_)
             | Feature::Knit(_)
             | Feature::Thicken(_)
-            | Feature::Transform(_) => Vec::new(),
+            | Feature::Transform(_)
+            | Feature::Hollow(_) => Vec::new(),
         }
     }
 
@@ -565,6 +577,7 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
+            | Feature::Hollow(_)
             | Feature::Knit(_) => Vec::new(),
         };
         let mut sketches: Vec<Name> = objects
@@ -610,6 +623,7 @@ impl Feature {
             Feature::Knit(f) => f.regenerate(ctx),
             Feature::Thicken(f) => f.regenerate(ctx),
             Feature::Transform(f) => f.regenerate(ctx),
+            Feature::Hollow(f) => f.regenerate(ctx),
         }
     }
 
@@ -652,6 +666,7 @@ impl Feature {
             | Feature::PlanarSurface(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
+            | Feature::Hollow(_)
             | Feature::Knit(_) => Ok(Vec::new()),
         }
     }

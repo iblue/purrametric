@@ -885,6 +885,13 @@ pub trait FaceAlgorithmsBodyRef {
     /// the first that cuts.
     fn crosses_itself(self) -> bool;
 
+    /// The first pair of faces of the body that cut each other as [`FaceAlgorithmsBodyRef::crosses_itself`] decides,
+    /// in the order of the faces of the body; none where it does not run through itself.
+    ///
+    /// # Cost
+    /// That of [`FaceAlgorithmsBodyRef::crosses_itself`].
+    fn crossing_faces(self) -> Option<(FaceId, FaceId)>;
+
     /// Whether `p` lies in the material of the solid. The nearest hit decides, not the parity: a segment from `p` to
     /// the inner point of a face meets the boundary of the body first at a place h; pointing along the normal there it
     /// comes from inside. Faces are tried by the distance of their box from `p`; a hit on a boundary, a grazing hit or
@@ -1168,7 +1175,11 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
 impl FaceAlgorithmsBodyRef for BodyRef<'_> {
     fn crosses_itself(self) -> bool {
-        body::crosses_itself(self)
+        body::crossing_faces(self).is_some()
+    }
+
+    fn crossing_faces(self) -> Option<(FaceId, FaceId)> {
+        body::crossing_faces(self)
     }
 
     fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {
