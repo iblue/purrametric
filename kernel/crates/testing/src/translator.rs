@@ -318,6 +318,7 @@ impl FeatureScriptTranslator {
             lofts: BTreeMap::new(),
             own_regions: BTreeMap::new(),
             face_edges: BTreeMap::new(),
+            placements: BTreeMap::new(),
             hole_points: BTreeMap::new(),
             open: None,
             started,
@@ -393,6 +394,9 @@ struct Builder<'a> {
     own_regions: BTreeMap<String, Vec<Region>>,
     /// Per id of such a sketch the edges of its face (see [`Builder::runs_against_face`]).
     face_edges: BTreeMap<String, FaceEdges>,
+    /// Per id of a sketch of the program where it lies and the turn of its coordinates, so that a sketch on one of its
+    /// imprint faces lies there too ([`Builder::new_sketch`]).
+    placements: BTreeMap<String, (PlaneChoice, PlaneTurn)>,
     /// Per id of a hole of the program the names of its points in the order of its locations, by which queries into
     /// the hole name its instances (see [`Builder::hole_face`]).
     hole_points: BTreeMap<String, Vec<Name>>,
@@ -447,9 +451,10 @@ impl Builder<'_> {
             .and_then(|m| m.get("sketchPlane"))
             .and_then(single)
             .ok_or_else(|| syntax("the plane of a sketch"))?;
-        let (placement, turn) = match base_plane(plane) {
-            Some(base) => (PlaneChoice::Base(base), PlaneTurn::NONE),
-            None => {
+        let (placement, turn) = match (base_plane(plane), self.sketch_plane(plane)?) {
+            (_, Some(placed)) => placed,
+            (Some(base), None) => (PlaneChoice::Base(base), PlaneTurn::NONE),
+            (None, None) => {
                 let face = match self.construction_plane_of(plane)? {
                     Some(on) => on,
                     None => self.face(plane)?,
@@ -590,6 +595,8 @@ impl Builder<'_> {
         if let Some(own) = own {
             self.own_regions.insert(open.id.clone(), own);
         }
+        self.placements
+            .insert(open.id.clone(), (open.placement.clone(), open.turn));
         self.features.insert(open.id, name.clone());
         let feature = SketchFeature::new(name, open.placement, false, sketch);
         let at = self.part.insert(Feature::Sketch(feature));
@@ -1231,7 +1238,8 @@ impl Builder<'_> {
         Ok(self.part.regenerate(at))
     }
 
-    /// The object of an entity of a construction plane, by the type of entity its query names.
+    /// The object of an entity of a construction plane, by the type of entity its query names. An imprint face of a
+    /// sketch is the plane the sketch lies on ([`Builder::sketch_plane`]).
     ///
     /// # Errors
     /// Those of the queries of faces, edges and vertices; [`TranslationError::Unsupported`] for another query.
@@ -1244,6 +1252,9 @@ impl Builder<'_> {
         }
         if let Some(plane) = self.construction_plane_of(query)? {
             return Ok(PlaneObject::Plane(PlaneChoice::On(plane)));
+        }
+        if let Some((placement, _)) = self.sketch_plane(query)? {
+            return Ok(PlaneObject::Plane(placement));
         }
         let Expr::Call(f, args) = query else {
             return Err(query_error("an entity of a plane", query));
@@ -1280,6 +1291,23 @@ impl Builder<'_> {
             "plane entity {}",
             describe(query)
         )))
+    }
+
+    /// Where the sketch whose imprint face a query names lies, and the turn of its coordinates: an imprint face of a
+    /// sketch, a region of it, lies in the plane of the sketch, and a sketch on it has its frame. Empty for another
+    /// query.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for an imprint face of a sketch the program has not made.
+    fn sketch_plane(&self, query: &Expr) -> Result<Option<(PlaneChoice, PlaneTurn)>, TranslationError> {
+        imprint_face_sketch(query)
+            .map(|of| {
+                self.placements
+                    .get(of)
+                    .cloned()
+                    .ok_or_else(|| query_error("the plane of a sketch the program has made", query))
+            })
+            .transpose()
     }
 
     /// The reference to the construction plane a query names, `qCreatedBy(id + "F0.planeOp", FACE)`; empty for another
@@ -3003,6 +3031,9 @@ impl Builder<'_> {
         if f != "qUnion" {
             return Err(syntax("a union of regions"));
         }
+        // A union in the union names what its queries name.
+        let queries = flattened_union(queries);
+        let queries = queries.as_slice();
         let mut ordered = BTreeMap::new();
         let first = self.region_groups(queries, &BTreeMap::new(), &mut ordered);
         let mut all = vec![first];
@@ -3378,12 +3409,18 @@ impl Builder<'_> {
         };
         let mut edges = Vec::new();
         for (edge, sense) in topology(data).ok_or_else(|| query_error("the edges of an imprint", query))? {
-            let entity = imprinted_entity(edge).ok_or_else(|| {
-                TranslationError::Unsupported(format!("imprint of model geometry {}", describe(edge)))
-            })?;
-            // An entity the sketch does not have has no imprint edges.
-            let Some(entity) = entities.get(entity).cloned() else {
-                return Ok(None);
+            let entity = match imprinted_entity(edge) {
+                // An entity the sketch does not have has no imprint edges.
+                Some(id) => match entities.get(id) {
+                    Some(entity) => entity.clone(),
+                    None => return Ok(None),
+                },
+                // An edge of the model that the face of the sketch imprints: the entity its projection made of it.
+                None => imprint_source(edge)
+                    .and_then(|model| self.projected_entity(sketch, model))
+                    .ok_or_else(|| {
+                        TranslationError::Unsupported(format!("imprint of model geometry {}", describe(edge)))
+                    })?,
             };
             let reversed = self.source_reversed(&entity)?;
             let edge_data = match edge {
@@ -4901,6 +4938,33 @@ fn single(union: &Expr) -> Option<&Expr> {
     }
 }
 
+/// The queries of a union with the queries of every union in it in its place, in their order.
+fn flattened_union(queries: &[Expr]) -> Vec<Expr> {
+    queries
+        .iter()
+        .flat_map(|q| match q {
+            Expr::Call(f, args) if f == "qUnion" => match args.as_slice() {
+                [Expr::List(inner)] => flattened_union(inner),
+                _ => vec![q.clone()],
+            },
+            _ => vec![q.clone()],
+        })
+        .collect()
+}
+
+/// The sketch whose imprint face `makeQuery(id + "F0.imprint", "IMPRINT", FACE, …)` names, `F0`; empty for another
+/// query.
+fn imprint_face_sketch(query: &Expr) -> Option<&str> {
+    let Expr::Call(f, args) = query else {
+        return None;
+    };
+    let (sketch, "imprint") = args.first().and_then(Expr::feature_id)? else {
+        return None;
+    };
+    (f == "makeQuery" && kind_of(args) == Some("IMPRINT") && matches!(args.get(2), Some(Expr::Name(n)) if n == "FACE"))
+        .then_some(sketch)
+}
+
 /// The kind of a `makeQuery(id, kind, …)`, e.g. `IMPRINT`.
 fn kind_of(args: &[Expr]) -> Option<&str> {
     match args.get(1) {
@@ -5138,14 +5202,19 @@ fn sketch_wires(query: &Expr) -> Option<&str> {
 /// The entity an imprint edge derives from: `makeQuery(…, "IMPRINT", EDGE, {"derivedFrom": sQuery(…), …})`; empty if
 /// it derives from geometry of the model.
 fn imprinted_entity(edge: &Expr) -> Option<&str> {
+    sketch_entity(imprint_source(edge)?).map(|(_, entity)| entity)
+}
+
+/// The query an imprint edge derives from, `derivedFrom` of `makeQuery(…, "IMPRINT", EDGE, {…})`: an entity of the
+/// sketch (`sQuery`) or an edge of the model the face of the sketch imprints; empty for another query.
+fn imprint_source(edge: &Expr) -> Option<&Expr> {
     let Expr::Call(f, args) = edge else {
         return None;
     };
     if f != "makeQuery" || kind_of(args) != Some("IMPRINT") {
         return None;
     }
-    let derived = args.get(3)?.get("derivedFrom")?;
-    sketch_entity(derived).map(|(_, entity)| entity)
+    args.get(3)?.get("derivedFrom")
 }
 
 /// Per pair of entities whose intersections a query names by their order (`OD(k)`): which of the intersections,
