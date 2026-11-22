@@ -22,6 +22,7 @@ const EDITING: HeldMode = {
     profile: [2],
     extent: { type: 'symmetric', length: 4 },
     flip: false,
+    start: { type: 'sketch' },
     result: { type: 'solid', operation: { type: 'newBody' } },
   },
   target: null,

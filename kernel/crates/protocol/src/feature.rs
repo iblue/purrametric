@@ -32,6 +32,8 @@ pub enum FeatureSpec {
         flip: bool,
         /// What the extrusion builds.
         result: ProfileResult,
+        /// Where the extrusion starts: every length and end is measured from there.
+        start: ExtrudeStart,
     },
     /// The profile of a planar sketch turned about an axis in its plane.
     Revolve {
@@ -846,6 +848,20 @@ pub enum ExtrudeExtent {
     Symmetric {
         /// The total length in millimetres, greater than 0.
         length: f64,
+    },
+}
+
+/// Where an extrusion starts: the plane its profile is moved into before it is extruded.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ExtrudeStart {
+    /// In the plane of the sketch.
+    Sketch,
+    /// In the plane parallel to the sketch at `distance` along the direction of extrusion.
+    Offset {
+        /// The distance in millimetres along the direction of extrusion, behind the sketch where negative; finite.
+        distance: f64,
     },
 }
 

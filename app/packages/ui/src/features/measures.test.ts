@@ -20,6 +20,7 @@ function extrusion(extent: SpecOf<'extrude'>['extent']): SpecOf<'extrude'> {
     profile: [5],
     extent,
     flip: false,
+    start: { type: 'sketch' },
     result: { type: 'solid', operation: { type: 'newBody' } },
   };
 }

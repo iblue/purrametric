@@ -2262,6 +2262,7 @@ describe('Shell after a reload', () => {
             profile: [12],
             extent: { type: 'oneSide', end: { type: 'blind', length: 7 } },
             flip: false,
+            start: { type: 'sketch' },
             result: { type: 'solid', operation: { type: 'newBody' } },
           },
           target: null,

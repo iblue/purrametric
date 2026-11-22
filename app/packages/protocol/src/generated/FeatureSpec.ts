@@ -5,6 +5,7 @@ import type { ChamferSet } from "./ChamferSet";
 import type { CircularDirection } from "./CircularDirection";
 import type { CircularSecond } from "./CircularSecond";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
+import type { ExtrudeStart } from "./ExtrudeStart";
 import type { FilletSet } from "./FilletSet";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
@@ -55,7 +56,11 @@ flip: boolean,
 /**
  * What the extrusion builds.
  */
-result: ProfileResult, } | { "type": "revolve", 
+result: ProfileResult, 
+/**
+ * Where the extrusion starts: every length and end is measured from there.
+ */
+start: ExtrudeStart, } | { "type": "revolve", 
 /**
  * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
  */

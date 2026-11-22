@@ -28,6 +28,7 @@ import {
   optionsFor,
   withExtentKind,
   withExtrudeResult,
+  withStartKind,
 } from './extrude-feature';
 import { nameListField, optionalNameField, type PickedObject, type SpecOf } from './feature-module';
 import { MIN_LOFT_PROFILE, newLoft } from './loft-feature';
@@ -132,6 +133,15 @@ describe('withOperationKind', () => {
   });
 });
 
+describe('the start of the extrude page', () => {
+  it('starts an offset by the default length and keeps the start of the kind chosen again', () => {
+    const offset = { type: 'offset' as const, distance: -3 };
+    expect(withStartKind({ type: 'sketch' }, 'offset')).toEqual({ type: 'offset', distance: DEFAULT_EXTRUDE_LENGTH });
+    expect(withStartKind(offset, 'offset')).toBe(offset);
+    expect(withStartKind(offset, 'sketch')).toEqual({ type: 'sketch' });
+  });
+});
+
 describe('the extent kind of the extrude page', () => {
   const blind = { type: 'oneSide' as const, end: { type: 'blind' as const, length: 7 } };
   const upToVertex = { type: 'oneSide' as const, end: { type: 'upToVertex' as const, vertex: 3 } };
@@ -214,6 +224,7 @@ describe('the feature modules', () => {
     profile: [] as number[],
     extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length: 10 } },
     flip: false,
+    start: { type: 'sketch' as const },
     result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
   };
 
@@ -528,6 +539,7 @@ describe('newExtrude', () => {
       profile: [6],
       extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
       flip: false,
+      start: { type: 'sketch' },
       result: { type: 'solid', operation: { type: 'add', scope: [9] } },
     });
   });
@@ -563,6 +575,7 @@ describe('a feature that builds sheets', () => {
     profile: [] as number[],
     extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length: 10 } },
     flip: false,
+    start: { type: 'sketch' as const },
     result: { type: 'surface' as const },
   };
   const solid = { ...surface, result: { type: 'solid' as const, operation: { type: 'newBody' as const } } };
@@ -664,6 +677,7 @@ describe('a feature that builds sheets', () => {
       profile: [7, 6, 8],
       extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
       flip: false,
+      start: { type: 'sketch' },
       result: { type: 'surface' },
     });
     // Curves alone are no profile of a solid: the page opens without one.
@@ -1204,6 +1218,7 @@ describe('SPEC_NAMES', () => {
       profile: [1, 2],
       extent: { type: 'twoSides', first: { type: 'upToVertex', vertex: 3 }, second: { type: 'upToVertex', vertex: 4 } },
       flip: true,
+      start: { type: 'sketch' },
       result: { type: 'solid', operation: { type: 'add', scope: [5] } },
     } as const;
     expect(SPEC_NAMES.names(spec).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);

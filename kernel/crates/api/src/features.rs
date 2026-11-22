@@ -7,9 +7,9 @@ use pm_features::{
     BaseAxis as KernelBaseAxis, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
     CircularSecond as KernelSecond, DeleteBodyFeature, DeleteFaceFeature, EndCondition as KernelEnd,
-    ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature, FeatureFailure,
-    FeatureParameter as KernelParameter, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature,
-    HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
+    ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature, ExtrudeStart as KernelStart, Feature,
+    FeatureFailure, FeatureParameter as KernelParameter, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd,
+    HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
     HollowSide as KernelHollowSide, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear,
     LoftConnection, LoftConnectors, LoftFeature, MirrorFeature, ModifiedInstance as KernelModified,
     Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
@@ -29,13 +29,13 @@ use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
-    ChamferSet as WireChamferSet, CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, FeatureParameter,
-    FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex,
-    InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
-    ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView,
-    PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed,
-    SeedParameterView, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ChamferSet as WireChamferSet, CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, ExtrudeStart,
+    FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
+    InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView,
+    LoftConnectorsView, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
+    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult,
+    RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -196,6 +196,10 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             },
             flip: f.flip(),
             result: result_view(f.result(), names),
+            start: match f.start() {
+                KernelStart::Sketch => ExtrudeStart::Sketch,
+                KernelStart::Offset(distance) => ExtrudeStart::Offset { distance },
+            },
         },
         Feature::Revolve(f) => FeatureSpec::Revolve {
             profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
@@ -826,6 +830,7 @@ pub fn build_feature(
             extent,
             flip,
             result,
+            start,
         } => {
             let profile = references(
                 profile,
@@ -852,9 +857,13 @@ pub fn build_feature(
                 },
                 ExtrudeExtent::Symmetric { length } => KernelExtent::Symmetric(*length),
             };
-            Ok(Feature::Extrude(ExtrudeFeature::new(
-                name, profile, extent, *flip, result,
-            )))
+            let start = match *start {
+                ExtrudeStart::Sketch => KernelStart::Sketch,
+                ExtrudeStart::Offset { distance } => KernelStart::Offset(distance),
+            };
+            Ok(Feature::Extrude(
+                ExtrudeFeature::new(name, profile, extent, *flip, result).with_start(start),
+            ))
         }
         FeatureSpec::Revolve {
             profile,

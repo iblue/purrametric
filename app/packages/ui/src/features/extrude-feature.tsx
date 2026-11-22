@@ -1,10 +1,10 @@
-// The extrude feature: the profile of a sketch extruded perpendicular to its plane, with how far (blind, up to the next
-// body, a face, a body or a vertex, through all on one or both sides, symmetric, or two sides), the direction, and what
-// it builds: solids from regions, with what happens to them (a new body, added to, removed from or intersected with
+// The extrude feature: the profile of a sketch extruded perpendicular to its plane, from the plane of the sketch or one
+// offset from it, with how far (blind, up to the next body, a face, a body or a vertex, through all on one or both
+// sides, symmetric, or two sides), the direction, and what it builds: solids from regions, with what happens to them (a new body, added to, removed from or intersected with
 // bodies of a scope), or sheets from the contours of regions and curves. Cutting is an extrusion that removes, chosen
 // as its operation, and a surface is an extrusion that builds sheets: there is neither a feature nor a command of
 // their own, so that references to the extrusion's faces survive switching between them.
-import type { EndCondition, ExtrudeExtent, FeatureParameter, Revived } from '@purrametric/protocol';
+import type { EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 import type { ReactNode } from 'react';
 
@@ -58,6 +58,31 @@ export type EndKind = End['type'];
  * both sides however it was chosen, so that one extent has one kind.
  */
 export type ExtentKind = EndKind | 'throughAllBoth' | 'symmetric' | 'twoSides';
+
+/** How the start of an extrusion is chosen: as the kinds of start the kernel has. */
+export type StartKind = ExtrudeStart['type'];
+
+const START_OPTIONS: readonly ChoiceOption<StartKind>[] = [
+  { value: 'sketch', label: 'extrude.start.sketch' },
+  { value: 'offset', label: 'extrude.start.offset' },
+];
+
+/** The start from the plane of the sketch. */
+const FROM_SKETCH: ExtrudeStart = { type: 'sketch' };
+
+/**
+ * The start after the user chose another kind: an offset by the default length, so that the start plane is seen apart
+ * from the sketch; the start unchanged where the kind is the same.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withStartKind(start: ExtrudeStart, kind: StartKind): ExtrudeStart {
+  if (start.type === kind) {
+    return start;
+  }
+  return kind === 'offset' ? { type: 'offset', distance: DEFAULT_EXTRUDE_LENGTH } : FROM_SKETCH;
+}
 
 /** The kinds of ends up to an object the user picks, each with a selection field per end (see `endField`). */
 export type PickedEndKind = Extract<EndKind, 'upToFace' | 'upToBody' | 'upToVertex'>;
@@ -437,8 +462,8 @@ function complete(spec: ExtrudeSpec): boolean {
 
 /**
  * The parameters of a new extrusion that builds `kind`: what the selection holds for its profile (see
- * `selectedProfile`), one side blind by the default length, and sheets, or solids added to every body of the part, or
- * a new body if it has none (see `newResult`).
+ * `selectedProfile`), from the plane of the sketch, one side blind by the default length, and sheets, or solids added
+ * to every body of the part, or a new body if it has none (see `newResult`).
  *
  * # Preconditions
  * None.
@@ -450,6 +475,7 @@ export function newExtrude(state: AppState, kind: ResultKind): ExtrudeSpec {
     extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
     flip: false,
     result: newResult(state, kind),
+    start: FROM_SKETCH,
   };
 }
 
@@ -562,6 +588,30 @@ export function directionShown(kind: ExtentKind): boolean {
   return kind !== 'symmetric' && kind !== 'throughAllBoth';
 }
 
+/** Where the extrusion starts: the plane of the sketch, or one offset from it by a distance of either sign. */
+function StartSection({ spec, change }: Omit<FeaturePageProps<'extrude'>, 'failure'>) {
+  const { start } = spec;
+  return (
+    <Section title="extrude.startSection" icon="extrude">
+      <ChoiceField
+        label="extrude.start"
+        value={start.type}
+        options={START_OPTIONS}
+        change={(kind) => change({ ...spec, start: withStartKind(start, kind) })}
+      />
+      {start.type === 'offset' && (
+        <MeasureField
+          label="extrude.startOffset"
+          unit="length"
+          range="any"
+          value={start.distance}
+          change={(distance) => change({ ...spec, start: { type: 'offset', distance } })}
+        />
+      )}
+    </Section>
+  );
+}
+
 function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
   const { app, ui } = useUiContext();
   const { extent } = spec;
@@ -583,6 +633,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           );
         }}
       />
+      <StartSection {...props} />
       <Section title="extrude.extentSection" icon="extrude">
         <ChoiceField
           label="extent.label"

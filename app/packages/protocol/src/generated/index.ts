@@ -58,6 +58,7 @@ export * from './EntitySpec';
 export * from './ErrorView';
 export * from './EvidenceView';
 export * from './ExtrudeExtent';
+export * from './ExtrudeStart';
 export * from './F32Buffer';
 export * from './F32Tag';
 export * from './FaceCurvatureView';

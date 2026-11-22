@@ -29,9 +29,9 @@ use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
-    DeleteFaceFeature, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, Feature, FeatureParameter,
-    FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide,
-    KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature,
+    DeleteFaceFeature, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
+    FeatureParameter, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature,
+    HollowSide, KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature,
     ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout,
     PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint,
     ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide,
@@ -349,6 +349,11 @@ enum FeatureFile {
         extent: ExtentFile,
         flip: bool,
         operation: OperationFile,
+        /// Where the extrusion starts. Absent in files written before an extrusion could start elsewhere than at its
+        /// sketch, and not written where it starts there, so that such files stay as they were; an older kernel
+        /// refuses a file with it as an unknown field instead of misreading it.
+        #[serde(default, skip_serializing_if = "StartFile::is_sketch")]
+        start: StartFile,
     },
     Revolve {
         name: NameIndex,
@@ -1192,6 +1197,29 @@ enum ExtentFile {
     Symmetric { length: f64 },
 }
 
+/// Where an extrusion starts.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum StartFile {
+    /// In the plane of the sketch.
+    #[default]
+    Sketch,
+    /// In the plane parallel to the sketch at the distance in mm along the direction of the extrusion.
+    Offset { distance: f64 },
+}
+
+impl StartFile {
+    /// Whether the extrusion starts at its sketch, which is not written.
+    fn is_sketch(&self) -> bool {
+        matches!(self, StartFile::Sketch)
+    }
+}
+
 /// How far a revolution turns, the angles in radians.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
@@ -1803,6 +1831,10 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 },
                 flip: f.flip(),
                 operation: result_file(f.result(), table),
+                start: match f.start() {
+                    ExtrudeStart::Sketch => StartFile::Sketch,
+                    ExtrudeStart::Offset(distance) => StartFile::Offset { distance },
+                },
             }
         }
         Feature::Revolve(f) => FeatureFile::Revolve {
@@ -3078,6 +3110,7 @@ impl NameReader<'_> {
                 extent,
                 flip,
                 operation,
+                start,
                 ..
             } => {
                 let (regions, result) = self.profile(regions, operation, "an extrusion")?;
@@ -3089,7 +3122,12 @@ impl NameReader<'_> {
                     },
                     ExtentFile::Symmetric { length } => ExtrudeExtent::Symmetric(*length),
                 };
-                Feature::Extrude(ExtrudeFeature::new(self.at(*name)?, regions, extent, *flip, result))
+                let start = match *start {
+                    StartFile::Sketch => ExtrudeStart::Sketch,
+                    StartFile::Offset { distance } => ExtrudeStart::Offset(distance),
+                };
+                let feature = ExtrudeFeature::new(self.at(*name)?, regions, extent, *flip, result);
+                Feature::Extrude(feature.with_start(start))
             }
             FeatureFile::Revolve {
                 name,

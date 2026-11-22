@@ -157,6 +157,7 @@ describe('the marks of the open page', () => {
     profile: [5],
     extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length: 7 } },
     flip: false,
+    start: { type: 'sketch' as const },
     result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
   };
   const editing = (parameters: readonly Revived<ParameterView>[]): Mode => ({

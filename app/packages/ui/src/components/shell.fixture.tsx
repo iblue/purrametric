@@ -125,6 +125,7 @@ const FEATURES: readonly FeatureView[] = [
       profile: [12],
       extent: { type: 'oneSide', end: { type: 'blind', length: 5 } },
       flip: false,
+      start: { type: 'sketch' },
       result: { type: 'solid', operation: { type: 'newBody' } },
     },
     suppressed: false,
