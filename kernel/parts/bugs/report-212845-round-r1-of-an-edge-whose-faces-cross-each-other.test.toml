@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-09-212845: a loft whose sides cross each other along the edge rounded with r = 1 (Fillet 1): they open to one side up to x = 48.46 and to the other side beyond it, and the round failed with RunOut. Phase A splits the edge where the opening changes its sign, and each piece is a blend of its own side that runs out in the point where both meet."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 23
+vertices = 15
+genus = 0
+volume = 315120.3051745622
+area = 43945.45691870677
+centroid = [37.59215662798555, 3.5116562149976036, -5.85144421610829]
