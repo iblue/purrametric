@@ -1,8 +1,10 @@
+import type { SplineEndsSpec } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
   constrainedNames,
   entityPoints,
+  hasTwoEnds,
   lookupSketch,
   outsideKind,
   piecesThrough,
@@ -69,6 +71,22 @@ const through = (derivation: number | null) =>
     }),
   );
 
+const OPEN: SplineEndsSpec = { type: 'open', start: null, end: null };
+
+/** A spline through the points 1, 2 and 3. */
+const spline = (ends: SplineEndsSpec) =>
+  ({ type: 'interpolatingSpline', points: [1, 2, 3], ends, nodes: null }) as const;
+
+/** A sketch of such a spline alone. */
+const withSpline = (ends: SplineEndsSpec) =>
+  lookupSketch({
+    ...TEST_SKETCH,
+    entities: [
+      { name: 80, geometry: spline(ends), construction: false, derivation: null, defined: false, polylines: [] },
+    ],
+    constraints: [],
+  });
+
 describe('piecesThrough', () => {
   it('lists the lines and arcs the relations of a point keep it on, each once', () => {
     expect(through(null)).toEqual([LINE_1]);
@@ -80,8 +98,27 @@ describe('piecesThrough', () => {
     expect(piecesThrough(10, lookup)).toEqual([]);
   });
 
+  it('lists the spline a point is a fit point of between its ends', () => {
+    expect([1, 2, 3].map((point) => piecesThrough(point, withSpline(OPEN)))).toEqual([[], [80], []]);
+    expect(piecesThrough(2, withSpline({ type: 'closed' }))).toEqual([]);
+  });
+
   it('lists nothing of a derivation', () => {
     expect(through(70)).toEqual([]);
+  });
+});
+
+describe('hasTwoEnds', () => {
+  it('holds for lines, arcs and open splines, not for closed curves, points and texts', () => {
+    expect(hasTwoEnds({ type: 'line', start: 1, end: 2 })).toBe(true);
+    expect(hasTwoEnds({ type: 'arc', center: 1, start: 2, mid: 3, end: 4 })).toBe(true);
+    expect(hasTwoEnds({ type: 'ellipticalArc', center: 1, major: 2, minor: 3, start: 4, mid: 5, end: 6 })).toBe(true);
+    expect(hasTwoEnds(spline(OPEN))).toBe(true);
+    expect(hasTwoEnds(spline({ type: 'closed' }))).toBe(false);
+    expect(hasTwoEnds({ type: 'point', point: 1 })).toBe(false);
+    expect(hasTwoEnds({ type: 'circle', center: 1, radius: 3 })).toBe(false);
+    expect(hasTwoEnds({ type: 'ellipse', center: 1, major: 2, minor: 3 })).toBe(false);
+    expect(hasTwoEnds({ type: 'text', origin: 1, top: 2, text: 'a', font: 'f' })).toBe(false);
   });
 });
 

@@ -75,8 +75,8 @@ pub enum SketchOp {
         /// The point that goes.
         remove: SketchRef,
     },
-    /// Split a line or an arc into two pieces. Creates the pieces in the order along it, then its new points, the one
-    /// between the pieces first if it is new, then its new constraints.
+    /// Split a curve with two ends into two pieces. Creates the pieces in the order along it, then its new points, the
+    /// one between the pieces first if it is new, then its new constraints.
     Split {
         /// The entity.
         entity: SketchRef,
@@ -346,12 +346,16 @@ pub enum EntitySpec<R> {
         end: R,
     },
     /// A spline through fit points: the cubic B-spline through `points` in their order, its parameter running from 0
-    /// at the first point to 1 at the last by the square roots of the distances between consecutive points.
+    /// at the first point to 1 at the last by the square roots of the distances between consecutive points, or by
+    /// `nodes`.
     InterpolatingSpline {
         /// The fit points in their order along the spline, at least two (three for a closed one), none twice.
         points: Vec<R>,
         /// How the ends are fixed.
         ends: SplineEndsSpec,
+        /// The parameters at the fit points of an open spline that has its own, e.g. a piece of another spline: one per
+        /// point, ascending from 0 to 1.
+        nodes: Option<Vec<f64>>,
     },
     /// A text set in a font: its curves are the pieces of the outlines of its glyphs. `origin` lies on the baseline of
     /// the first line at the start of the first character, `top` above it by the height of the text, perpendicular to

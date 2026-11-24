@@ -149,7 +149,7 @@ pub enum SketchEdit {
         /// The point that goes.
         remove: SketchRef,
     },
-    /// Split a line or an arc at a point on it into two pieces.
+    /// Split a curve with two ends at a point on it into two pieces.
     Split {
         /// The entity.
         entity: SketchRef,
@@ -336,22 +336,22 @@ impl Sketch {
         })
     }
 
-    /// Splits a line or an arc at `at` into two pieces and returns their names in the order along the entity. The
-    /// pieces are named after the original with a link `Piece` and a new number from the counter of pieces; the
-    /// original is deleted. Its points stay; two line pieces get `Collinear`; constraints on the carrier go to the
+    /// Splits a curve with two ends (a line, an arc, an arc of an ellipse, an open spline) at `at` into two pieces of the
+    /// same shape and returns their names in the order along the entity. The pieces are named after the original with a
+    /// link `Piece` and a new number from the counter of pieces; the original is deleted. Its points stay; two line pieces get `Collinear`; constraints on the carrier go to the
     /// first piece, those at an end point to the piece that has it; `EqualLength`, `Midpoint` and `ArcAngle` on the
     /// original, whose extent no piece has, go.
     ///
     /// # Parameters
-    /// - `entity`: the line or arc.
+    /// - `entity`: the curve.
     /// - `at`: a point on it, or a position whose nearest point on it becomes a new point.
     ///
     /// # Returns
     /// The sketch and the names of the two pieces.
     ///
     /// # Errors
-    /// [`SketchError::WrongEntityKind`] for a circle (it has no ends to split between), a point entity, an ellipse, an
-    /// arc of one, a spline or a text; [`SketchError::Derived`] for an entity of a derivation;
+    /// [`SketchError::WrongEntityKind`] for a closed curve (it has no ends to split between), a point entity or a text;
+    /// [`SketchError::Derived`] for an entity of a derivation;
     /// [`SketchError::NotOnEntity`] if the point lies farther than the linear resolution from the entity;
     /// [`SketchError::Degenerate`] if it lies, or the nearest point, at an end; those of the solve.
     ///
@@ -387,13 +387,13 @@ impl Sketch {
         Ok((sketch, names))
     }
 
-    /// Cuts the entity at its intersections with every other entity and deletes the piece nearest to `pick`; the
-    /// new ends get `PointOnCurve` on the entity that cuts there.
+    /// Cuts the entity at its intersections with every other entity and with itself and deletes the piece nearest to
+    /// `pick`; what stays keeps its shape. The new ends get `PointOnCurve` on the entity that cuts there, if it takes
+    /// that constraint.
     ///
     /// # Errors
-    /// [`SketchError::WrongEntityKind`] for a point entity; [`SketchError::Derived`] for an entity of a derivation;
-    /// [`SketchError::NoIntersection`] if no other entity cuts a line or an arc between its ends, or a circle in two
-    /// points; [`SketchError::IntersectionFailed`]; those of the solve.
+    /// [`SketchError::WrongEntityKind`] for a point entity or a text; [`SketchError::Derived`] for an entity of a
+    /// derivation; [`SketchError::NoIntersection`] if nothing cuts a curve with ends between them, or a closed one in two places; [`SketchError::IntersectionFailed`]; those of the solve.
     pub fn trim(&self, entity: &Name, pick: Vec3) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::Trim {
             entity: SketchRef::Name(entity.clone()),

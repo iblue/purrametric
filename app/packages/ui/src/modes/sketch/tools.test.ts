@@ -540,7 +540,12 @@ describe('SPLINE_TOOL', () => {
       { type: 'addPoint', position: [8, 0, 0] },
       {
         type: 'addEntity',
-        geometry: { type: 'interpolatingSpline', points: [created(0), created(1), created(2)], ends: open },
+        geometry: {
+          type: 'interpolatingSpline',
+          points: [created(0), created(1), created(2)],
+          ends: open,
+          nodes: null,
+        },
         construction: false,
       },
     ]);
@@ -555,7 +560,12 @@ describe('SPLINE_TOOL', () => {
     ]);
     expect(batch(effects).at(-1)).toEqual({
       type: 'addEntity',
-      geometry: { type: 'interpolatingSpline', points: [name(2), created(0), created(1)], ends: { type: 'closed' } },
+      geometry: {
+        type: 'interpolatingSpline',
+        points: [name(2), created(0), created(1)],
+        ends: { type: 'closed' },
+        nodes: null,
+      },
       construction: false,
     });
   });
@@ -566,7 +576,7 @@ describe('SPLINE_TOOL', () => {
     expect(instance.handle({ type: 'enter' }, context())).toEqual([]);
     instance.handle(event('down', free(0, 0)), context());
     expect(instance.draft(free(5, 2), context())?.at(-1)).toMatchObject({
-      geometry: { type: 'interpolatingSpline', points: [created(0), created(1)], ends: open },
+      geometry: { type: 'interpolatingSpline', points: [created(0), created(1)], ends: open, nodes: null },
     });
     expect(instance.draft(free(0, 0), context())).toBeNull();
   });

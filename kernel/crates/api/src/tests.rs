@@ -7147,6 +7147,7 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
         geometry: EntitySpec::InterpolatingSpline {
             points: vec![created(0), created(1), created(2)],
             ends: open,
+            nodes: None,
         },
         construction: false,
     });
@@ -7161,20 +7162,53 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
         geometry: EntitySpec::InterpolatingSpline {
             points: vec![created(3), created(4), created(5)],
             ends: SplineEndsSpec::Closed,
+            nodes: None,
         },
         construction: false,
     });
     let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
-    let splines = |view: &SketchView| -> Vec<(usize, SplineEndsSpec)> {
+    type Spline = (usize, SplineEndsSpec, Option<Vec<f64>>);
+    let splines = |view: &SketchView| -> Vec<Spline> {
         view.entities
             .iter()
             .filter_map(|e| match &e.geometry {
-                EntitySpec::InterpolatingSpline { points, ends } => Some((points.len(), *ends)),
+                EntitySpec::InterpolatingSpline { points, ends, nodes } => Some((points.len(), *ends, nodes.clone())),
                 _ => None,
             })
             .collect()
     };
-    assert_eq!(splines(&drawn), vec![(3, open), (3, SplineEndsSpec::Closed)]);
+    assert_eq!(
+        splines(&drawn),
+        vec![(3, open, None), (3, SplineEndsSpec::Closed, None)]
+    );
+    assert_eq!(drawn.regions.len(), 2);
+    // Split at its fit point: the pieces have the parameters of the original, which the file keeps.
+    let (entity, at) = drawn
+        .entities
+        .iter()
+        .find_map(|e| match &e.geometry {
+            EntitySpec::InterpolatingSpline { points, ends, .. } if *ends == open => Some((e.name, points[1])),
+            _ => None,
+        })
+        .expect("the open spline");
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::Split {
+            entity: SketchRef::Name { name: entity },
+            at: SplitPlaceSpec::At {
+                point: SketchRef::Name { name: at },
+            },
+        }],
+    }));
+    let pieces: Vec<Spline> = splines(&drawn)
+        .into_iter()
+        .filter(|(_, ends, _)| *ends != SplineEndsSpec::Closed)
+        .collect();
+    assert_eq!(pieces.len(), 2);
+    assert!(
+        pieces
+            .iter()
+            .all(|(points, _, nodes)| *points == 2 && *nodes == Some(vec![0.0, 1.0]))
+    );
     assert_eq!(drawn.regions.len(), 2);
     part(ui.send(RequestBody::FinishSketch { quality: None }));
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {

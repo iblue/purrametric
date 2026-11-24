@@ -1,5 +1,7 @@
 //! Split, trim and extend: how an entity is cut into pieces and what becomes of its constraints.
 //!
+//! - **A piece is the entity of the same curve over a part of its range** ([`Sketch::piece`]): cutting decides which parts
+//!   of a curve stay, whatever kind it is, and changes the shape of none.
 //! - **The original is deleted, its pieces are new entities** named after it with a link `Piece` and a stored
 //!   number, so references to faces from the original still find the faces from its pieces.
 //! - **Every point stays.** Points of the original that no entity and no constraint uses afterwards (a trimmed end,
@@ -14,25 +16,33 @@
 //! - **Constraints on the extent of the original** (`EqualLength`, `Midpoint`, `ArcAngle`) refer to a length no
 //!   piece has; they go.
 //!
-//! A cut that falls within the linear resolution of an end point of the cutting entity uses that point instead of a
-//! new one, the same tolerance at which `regions` joins points into one node.
+//! A cut that falls within the linear resolution of a point that exists uses that point instead of a new one, the same
+//! tolerance at which `regions` joins points into one node: a point of the curve at the parameter of the cut (a fit point
+//! of a spline), an end point of the cutting entity, or the point of another cut of the same operation (where a spline
+//! crosses itself).
+//!
+//! Places on one curve are told apart by their parameters, not by their positions: a spline that crosses itself passes
+//! one position at two parameters.
 
 use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, representative_from};
+use pm_geometry::{CubicEnds, CurveEval, representative_from};
 use pm_naming::Name;
 use std::cmp::Ordering;
 
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify, compare_exact, compare_with_tolerance,
-    consecutive_stops,
+    consecutive_stops, smaller_exact,
 };
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::curve::{EntityCurve, NamedCurve};
+use crate::curve::{EntityCurve, NamedCurve, spline_nodes};
 use crate::edit::SplitPlace;
-use crate::entity::{ArcEntity, EntityGeometry, LineEntity};
+use crate::entity::{
+    ArcEntity, CircleEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity,
+    unit_nodes,
+};
 use crate::error::SketchError;
 use crate::graph::intersections;
 use crate::id::{EntityId, SketchPointId};
@@ -52,8 +62,19 @@ struct Cut {
     t: f64,
     /// The point.
     position: Vec3,
-    /// The entity that cuts there.
+    /// The entity that cuts there, the entity itself where it crosses itself.
     other: EntityId,
+}
+
+/// An end of a piece.
+#[derive(Clone, Copy, Debug)]
+struct PieceEnd {
+    /// The parameter on the original.
+    t: f64,
+    /// The point there.
+    point: SketchPointId,
+    /// Whether the original was cut there; else it ends there.
+    cut: bool,
 }
 
 /// The names an operation creates, kept apart so they come out pieces first, then points, then constraints.
@@ -61,38 +82,41 @@ struct Cut {
 struct Created {
     points: Vec<Name>,
     constraints: Vec<Name>,
+    /// The points of the cuts so far, new and existing ones.
+    cuts: Vec<SketchPointId>,
 }
 
 impl Sketch {
-    /// Splits a line or an arc at `at` (see the module for the constraints) and returns the names of the pieces,
-    /// then the new point between them if there is one, then the new mid points of arc pieces, then the new
-    /// constraints. An ellipse, an arc of one and a spline are not split (yet).
+    /// Splits a curve with two ends at `at` (see the module for the constraints) and returns the names of the pieces, then
+    /// the new point between them if there is one, then the new mid points of arc pieces, then the new constraints.
     pub(crate) fn split_entity(
         &mut self,
         entity: EntityId,
         at: SplitPlace<SketchPointId>,
     ) -> Result<Vec<Name>, SketchError> {
         let e = self.entity(entity).clone();
-        let (Some((start, end)), false) = (
-            e.geometry.ends(),
-            matches!(
-                e.geometry,
-                EntityGeometry::EllipticalArc(_) | EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_)
-            ),
-        ) else {
+        let curve = self.curve_of(entity)?;
+        let Some([start, end]) = self.curve_ends(&e.geometry, &curve) else {
             return Err(SketchError::WrongEntityKind(e.name));
         };
         if let SplitPlace::At(at) = at
-            && (at == start || at == end)
+            && (at == start.point || at == end.point)
         {
             return Err(SketchError::Degenerate(e.name));
         }
-        let curve = self.curve_of(entity)?;
         let position = match at {
             SplitPlace::At(at) => self.point(at).position,
             SplitPlace::Nearest(position) => in_plane(position),
         };
-        let (t, distance) = curve.curve.project(position, curve.t0, curve.t1);
+        // A fit point lies at its parameter, also where the spline passes it at another one again.
+        let node = match at {
+            SplitPlace::At(at) => self.fit_points(&e.geometry).into_iter().find(|&(_, p)| p == at),
+            SplitPlace::Nearest(_) => None,
+        };
+        let (t, distance) = match node {
+            Some((node, _)) => (node, 0.0),
+            None => curve.curve.project(position, curve.t0, curve.t1),
+        };
         // A distance is never less than 0; within the linear resolution the point lies on the entity.
         if let SplitPlace::At(at) = at
             && classify(distance, LINEAR_RESOLUTION) == Comparison::Greater
@@ -102,56 +126,35 @@ impl Sketch {
                 entity: e.name,
             });
         }
-        let q = curve.curve.eval(t);
-        if q.coincides(self.point(start).position, LINEAR_RESOLUTION)
-            || q.coincides(self.point(end).position, LINEAR_RESOLUTION)
-        {
+        if same_place(&curve, t, curve.t0) || same_place(&curve, t, curve.t1) {
             return Err(SketchError::Degenerate(e.name));
         }
         let mut created = Created::default();
-        let at = match at {
-            SplitPlace::At(at) => at,
-            SplitPlace::Nearest(_) => {
-                let (point, name) = self.insert_point(q);
+        let own = self.own_point(&e.geometry, &curve, t);
+        let middle = match (at, own) {
+            (SplitPlace::At(point), own) => PieceEnd {
+                t: own.map_or(t, |own| own.t),
+                point,
+                cut: true,
+            },
+            (SplitPlace::Nearest(_), Some(own)) => own,
+            (SplitPlace::Nearest(_), None) => {
+                let (point, name) = self.insert_point(curve.curve.eval(t));
                 created.points.push(name);
-                point
+                PieceEnd { t, point, cut: true }
             }
         };
-        let pieces = match &e.geometry {
-            EntityGeometry::Line(_) => vec![line(start, at), line(at, end)],
-            EntityGeometry::Arc(a) => {
-                let first = self.mid_point(&curve, curve.t0, t, &mut created);
-                let second = self.mid_point(&curve, t, curve.t1, &mut created);
-                vec![arc(a.center, start, first, at), arc(a.center, at, second, end)]
-            }
-            EntityGeometry::Point(_)
-            | EntityGeometry::Circle(_)
-            | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => unreachable!("only lines and arcs are split"),
-        };
-        let names = self.replace_with_pieces(entity, pieces, &mut created);
-        Ok(output(names, created))
+        let first = self.piece(&e.geometry, &curve, [start, middle], &mut created);
+        let second = self.piece(&e.geometry, &curve, [middle, end], &mut created);
+        self.replace_with_pieces(entity, vec![first, second], created)
     }
 
-    /// Trims a line, an arc or a circle: cuts it at its intersections with every other entity (construction
-    /// geometry included, point entities not) and deletes the piece nearest to `pick`. Of the rest of a line or an
-    /// arc, at most the piece before and the piece after the deleted one remain, uncut; of a circle, the arc around
-    /// the other way. Returns the names of the remaining pieces, then the new points, then the new constraints. An
-    /// ellipse, an arc of one or a spline is not trimmed (yet); it cuts others as any curve.
+    /// Trims a curve: cuts it at its intersections with every other entity (construction geometry included, point
+    /// entities not) and with itself, and deletes the piece nearest to `pick`. Of the rest of a curve with ends, at most
+    /// the piece before and the piece after the deleted one remain, uncut; of a closed one, the piece around the other
+    /// way. Returns the names of the remaining pieces, then the new points, then the new constraints.
     pub(crate) fn trim_entity(&mut self, entity: EntityId, pick: Vec3) -> Result<Vec<Name>, SketchError> {
         let e = self.entity(entity).clone();
-        if matches!(
-            e.geometry,
-            EntityGeometry::Point(_)
-                | EntityGeometry::Ellipse(_)
-                | EntityGeometry::EllipticalArc(_)
-                | EntityGeometry::InterpolatingSpline(_)
-                | EntityGeometry::Text(_)
-        ) {
-            return Err(SketchError::WrongEntityKind(e.name));
-        }
         let curve = self.curve_of(entity)?;
         let cuts = self.cuts(entity, &curve)?;
         let enough = if curve.closed {
@@ -189,63 +192,38 @@ impl Sketch {
             }
         }
         let mut created = Created::default();
-        let pieces = match &e.geometry {
-            EntityGeometry::Line(l) => {
-                let mut pieces = Vec::new();
+        let mut pieces = Vec::new();
+        match self.curve_ends(&e.geometry, &curve) {
+            Some([start, end]) => {
                 if picked > 0 {
-                    let c = self.cut_point(&cuts[picked - 1], &mut created);
-                    pieces.push(line(l.start, c));
+                    let cut = self.cut_end(&e.geometry, &curve, &cuts[picked - 1], &mut created);
+                    pieces.push(self.piece(&e.geometry, &curve, [start, cut], &mut created));
                 }
                 if picked < cuts.len() {
-                    let c = self.cut_point(&cuts[picked], &mut created);
-                    pieces.push(line(c, l.end));
+                    let cut = self.cut_end(&e.geometry, &curve, &cuts[picked], &mut created);
+                    pieces.push(self.piece(&e.geometry, &curve, [cut, end], &mut created));
                 }
-                pieces
             }
-            EntityGeometry::Arc(a) => {
-                let mut pieces = Vec::new();
-                if picked > 0 {
-                    let cut = &cuts[picked - 1];
-                    let c = self.cut_point(cut, &mut created);
-                    let mid = self.mid_point(&curve, curve.t0, cut.t, &mut created);
-                    pieces.push(arc(a.center, a.start, mid, c));
-                }
-                if picked < cuts.len() {
-                    let cut = &cuts[picked];
-                    let c = self.cut_point(cut, &mut created);
-                    let mid = self.mid_point(&curve, cut.t, curve.t1, &mut created);
-                    pieces.push(arc(a.center, c, mid, a.end));
-                }
-                pieces
-            }
-            EntityGeometry::Circle(c) => {
+            None => {
                 let (before, after) = (&cuts[picked], &cuts[(picked + 1) % cuts.len()]);
-                let (from, mut to) = (after.t, before.t);
-                // The parameters of the cuts are sorted exactly and lie apart: the arc from the cut after the deleted
-                // piece to the one before it wraps past t0 unless the deleted piece is the last one.
+                let from = self.cut_end(&e.geometry, &curve, after, &mut created);
+                // The ends of one piece are two points, also where they meet (one loop of an eight).
+                created.cuts.clear();
+                let mut to = self.cut_end(&e.geometry, &curve, before, &mut created);
+                // The parameters of the cuts are sorted exactly and lie apart: the piece from the cut after the deleted
+                // one to the one before it wraps past t0 unless the deleted piece is the last one.
                 if compare_exact(
-                    to,
-                    from,
+                    to.t,
+                    from.t,
                     "parameters of the cuts of one curve, sorted exactly and apart",
                 ) != Ordering::Greater
                 {
-                    to += period;
+                    to.t += period;
                 }
-                let start = self.cut_point(after, &mut created);
-                let end = self.cut_point(before, &mut created);
-                let mid = self.mid_point(&curve, from, to, &mut created);
-                vec![arc(c.center, start, mid, end)]
+                pieces.push(self.piece(&e.geometry, &curve, [from, to], &mut created));
             }
-            EntityGeometry::Point(_)
-            | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => {
-                unreachable!("point entities, ellipses and splines were rejected above")
-            }
-        };
-        let names = self.replace_with_pieces(entity, pieces, &mut created);
-        Ok(output(names, created))
+        }
+        self.replace_with_pieces(entity, pieces, created)
     }
 
     /// Extends a line or an arc at `end` to its nearest intersection with `target` beyond that end and keeps the end
@@ -369,11 +347,95 @@ impl Sketch {
         Some(self.insert_constraint(on).1)
     }
 
-    /// The curve of a line, circle or arc.
+    /// The curve of an entity.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] for a point entity, which has none, and a text, which has many;
+    /// [`SketchError::Degenerate`] as for [`Sketch::entity_curve`].
     fn curve_of(&self, entity: EntityId) -> Result<EntityCurve, SketchError> {
-        Ok(self
-            .entity_curve(entity)?
-            .expect("lines, circles and arcs have curves; point entities and texts are rejected before"))
+        self.entity_curve(entity)?
+            .ok_or_else(|| SketchError::WrongEntityKind(self.entity(entity).name.clone()))
+    }
+
+    /// The two ends of a curve; none for a closed one.
+    fn curve_ends(&self, geometry: &EntityGeometry<SketchPointId>, curve: &EntityCurve) -> Option<[PieceEnd; 2]> {
+        let (start, end) = geometry.ends()?;
+        let at = |t, point| PieceEnd { t, point, cut: false };
+        Some([at(curve.t0, start), at(curve.t1, end)])
+    }
+
+    /// The fit points of a spline with their parameters; none for any other kind, whose points mark no place along it.
+    ///
+    /// # Preconditions
+    /// The entity has a curve at the positions of its points.
+    fn fit_points(&self, geometry: &EntityGeometry<SketchPointId>) -> Vec<(f64, SketchPointId)> {
+        let EntityGeometry::InterpolatingSpline(spline) = geometry.map(|&p| self.point(p).position) else {
+            return Vec::new();
+        };
+        let nodes = spline_nodes(&spline).expect("the curve of the spline was built from its nodes");
+        nodes.into_iter().zip(geometry.points()).collect()
+    }
+
+    /// The fit point of the curve at the parameter `t` within the linear resolution along it, as the end of a piece cut
+    /// there.
+    fn own_point(&self, geometry: &EntityGeometry<SketchPointId>, curve: &EntityCurve, t: f64) -> Option<PieceEnd> {
+        let mut points = self.fit_points(geometry).into_iter();
+        let (t, point) = points.find(|&(node, _)| same_place(curve, node, t))?;
+        Some(PieceEnd { t, point, cut: true })
+    }
+
+    /// The piece of a curve from one place on it to another: the entity of the same curve over that part of its range.
+    ///
+    /// | Curve | Piece |
+    /// |---|---|
+    /// | line | a line |
+    /// | arc, circle | an arc around the same centre, with a new point in its middle |
+    /// | ellipse, arc of one | an arc of the ellipse on the same centre and ends of its semi-axes, with a new point in its middle |
+    /// | spline | an open spline through the ends and the fit points between them, at the parameters they have |
+    ///
+    /// A clamped cubic spline is the only one through its points at its nodes with its derivatives at the ends, and the
+    /// piece has those of the original: so it is the original there. At a cut its derivative is given; where the original
+    /// ends, the end stays fixed as it was.
+    ///
+    /// # Preconditions
+    /// `from` lies before `to` on the curve, of a closed curve at most a period before it.
+    fn piece(
+        &mut self,
+        geometry: &EntityGeometry<SketchPointId>,
+        curve: &EntityCurve,
+        [from, to]: [PieceEnd; 2],
+        created: &mut Created,
+    ) -> EntityGeometry<SketchPointId> {
+        let (start, end) = (from.point, to.point);
+        match geometry {
+            EntityGeometry::Line(_) => EntityGeometry::Line(LineEntity { start, end }),
+            EntityGeometry::Arc(ArcEntity { center, .. }) | EntityGeometry::Circle(CircleEntity { center, .. }) => {
+                EntityGeometry::Arc(ArcEntity {
+                    center: *center,
+                    start,
+                    mid: self.mid_point(curve, from.t, to.t, created),
+                    end,
+                })
+            }
+            EntityGeometry::Ellipse(EllipseEntity { center, major, minor })
+            | EntityGeometry::EllipticalArc(EllipticalArcEntity {
+                center, major, minor, ..
+            }) => EntityGeometry::EllipticalArc(EllipticalArcEntity {
+                center: *center,
+                major: *major,
+                minor: *minor,
+                start,
+                mid: self.mid_point(curve, from.t, to.t, created),
+                end,
+            }),
+            EntityGeometry::InterpolatingSpline(spline) => {
+                let fit = self.fit_points(geometry);
+                EntityGeometry::InterpolatingSpline(spline_piece(spline, &fit, curve, [from, to]))
+            }
+            EntityGeometry::Point(_) | EntityGeometry::Text(_) => {
+                unreachable!("a point entity and a text have no curve to cut")
+            }
+        }
     }
 
     /// The points where every other curve entity cuts `entity`, ascending by parameter (for a closed curve within
@@ -395,22 +457,25 @@ impl Sketch {
             }
         }
         let (hits, _) = intersections(&curves, 1)?;
-        let mut cuts: Vec<Cut> = hits
-            .iter()
-            .map(|h| Cut {
-                t: h.t,
+        let mut cuts = Vec::with_capacity(hits.len());
+        for h in &hits {
+            let cut = |t| Cut {
+                t,
                 position: h.position,
                 other: ids[h.b],
-            })
-            .collect();
-        let period = curve.t1 - curve.t0;
+            };
+            cuts.push(cut(h.t));
+            if h.b == h.a {
+                // Where the curve crosses itself it is cut at both parameters.
+                cuts.push(cut(h.s));
+            }
+        }
         if curve.closed {
             for c in &mut cuts {
-                c.t = representative_from(c.t, curve.t0, period);
+                c.t = representative_from(c.t, curve.t0, curve.t1 - curve.t0);
             }
         } else {
-            let (s, e) = (curve.curve.eval(curve.t0), curve.curve.eval(curve.t1));
-            cuts.retain(|c| !c.position.coincides(s, LINEAR_RESOLUTION) && !c.position.coincides(e, LINEAR_RESOLUTION));
+            cuts.retain(|c| !same_place(curve, c.t, curve.t0) && !same_place(curve, c.t, curve.t1));
         }
         cuts.sort_by(|a, b| {
             compare_exact(
@@ -423,7 +488,7 @@ impl Sketch {
         let mut unique: Vec<Cut> = Vec::with_capacity(cuts.len());
         for c in cuts {
             match unique.last_mut() {
-                Some(last) if last.position.coincides(c.position, LINEAR_RESOLUTION) => {
+                Some(last) if same_place(curve, last.t, c.t) => {
                     if c.other < last.other {
                         last.other = c.other;
                     }
@@ -431,34 +496,50 @@ impl Sketch {
                 _ => unique.push(c),
             }
         }
-        if curve.closed
-            && unique.len() > 1
-            && unique[0]
-                .position
-                .coincides(unique[unique.len() - 1].position, LINEAR_RESOLUTION)
-        {
+        if curve.closed && unique.len() > 1 && same_place(curve, unique[0].t, unique[unique.len() - 1].t) {
             unique.pop();
         }
         Ok(unique)
     }
 
-    /// The point a cut becomes: an end point of the cutting entity within the linear resolution, otherwise a new point
-    /// kept on the cutting entity ([`Sketch::hold_on`]).
-    fn cut_point(&mut self, cut: &Cut, created: &mut Created) -> SketchPointId {
-        let existing = self
-            .entity(cut.other)
-            .geometry
-            .ends()
-            .into_iter()
-            .flat_map(|(a, b)| [a, b])
-            .find(|&p| self.point(p).position.coincides(cut.position, LINEAR_RESOLUTION));
-        if let Some(p) = existing {
-            return p;
-        }
-        let (point, name) = self.insert_point(cut.position);
-        created.points.push(name);
-        created.constraints.extend(self.hold_on(point, cut.other));
-        point
+    /// The end a cut becomes, at an existing point within the linear resolution if there is one (see the module): a fit
+    /// point of the curve there, the point of another cut, or an end point of the cutting entity; otherwise at a new
+    /// point kept on the cutting entity ([`Sketch::hold_on`]). Those points lie within the resolution of each other, so
+    /// which one it is makes no difference to the shape.
+    fn cut_end(
+        &mut self,
+        geometry: &EntityGeometry<SketchPointId>,
+        curve: &EntityCurve,
+        cut: &Cut,
+        created: &mut Created,
+    ) -> PieceEnd {
+        let end = match self.own_point(geometry, curve, cut.t) {
+            Some(own) => own,
+            None => {
+                // A fit point of the curve at this position lies at another parameter, where it passes it again.
+                let own: Vec<SketchPointId> = self.fit_points(geometry).into_iter().map(|(_, p)| p).collect();
+                let ends = self.entity(cut.other).geometry.ends();
+                let existing = ends
+                    .into_iter()
+                    .flat_map(|(a, b)| [a, b])
+                    .filter(|p| !own.contains(p))
+                    .chain(created.cuts.iter().copied())
+                    .find(|&p| self.point(p).position.coincides(cut.position, LINEAR_RESOLUTION));
+                let point = existing.unwrap_or_else(|| {
+                    let (point, name) = self.insert_point(cut.position);
+                    created.points.push(name);
+                    created.constraints.extend(self.hold_on(point, cut.other));
+                    point
+                });
+                PieceEnd {
+                    t: cut.t,
+                    point,
+                    cut: true,
+                }
+            }
+        };
+        created.cuts.push(end.point);
+        end
     }
 
     /// A new point on `curve` in the middle of [a, b], the mid point of an arc piece.
@@ -470,17 +551,23 @@ impl Sketch {
 
     /// Replaces `original` by `pieces` (in the order along it): names the pieces, ties them to the same carrier,
     /// carries the constraints over by the rules of the module, deletes the original and its points that nothing uses
-    /// any more. Returns the names of the pieces.
+    /// any more. Returns the names of the pieces, then of the new points, then of the new constraints.
     ///
     /// # Preconditions
-    /// The pieces lie on the carrier of the original and are not degenerate; there are one or two.
+    /// The pieces lie on the carrier of the original; there are one or two.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the original if a piece uses one point twice where it needs two.
     fn replace_with_pieces(
         &mut self,
         original: EntityId,
         pieces: Vec<EntityGeometry<SketchPointId>>,
-        created: &mut Created,
-    ) -> Vec<Name> {
+        mut created: Created,
+    ) -> Result<Vec<Name>, SketchError> {
         let e = self.entity(original).clone();
+        if pieces.iter().any(EntityGeometry::is_degenerate) {
+            return Err(SketchError::Degenerate(e.name));
+        }
         let mut ids = Vec::with_capacity(pieces.len());
         let mut names = Vec::with_capacity(pieces.len());
         for geometry in pieces.iter().cloned() {
@@ -558,32 +645,67 @@ impl Sketch {
         let points = e.geometry.points();
         self.remove_entity_only(original);
         self.remove_unused(&points);
-        names
+        names.extend(created.points);
+        names.extend(created.constraints);
+        Ok(names)
     }
 }
 
-/// The names in the order an edit returns them: pieces, points, constraints.
-fn output(pieces: Vec<Name>, created: Created) -> Vec<Name> {
-    let mut names = pieces;
-    names.extend(created.points);
-    names.extend(created.constraints);
-    names
+/// Whether two parameters of a curve are one place on it: they differ by at most what the linear resolution covers along
+/// it, around a closed curve the shorter way.
+fn same_place(curve: &EntityCurve, a: f64, b: f64) -> bool {
+    let apart = (a - b).abs();
+    let apart = if curve.closed {
+        smaller_exact(
+            apart,
+            curve.t1 - curve.t0 - apart,
+            "the two ways around a closed curve: the shorter one",
+        )
+    } else {
+        apart
+    };
+    match compare_with_tolerance(apart, 0.0, curve.curve.parameter_reach(a, LINEAR_RESOLUTION)) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    }
 }
 
-fn line(start: SketchPointId, end: SketchPointId) -> EntityGeometry<SketchPointId> {
-    EntityGeometry::Line(LineEntity { start, end })
-}
-
-fn arc(
-    center: SketchPointId,
-    start: SketchPointId,
-    mid: SketchPointId,
-    end: SketchPointId,
-) -> EntityGeometry<SketchPointId> {
-    EntityGeometry::Arc(ArcEntity {
-        center,
-        start,
-        mid,
-        end,
-    })
+/// The piece of a spline with the fit points `fit` at their parameters (see [`Sketch::piece`]).
+fn spline_piece(
+    spline: &InterpolatingSplineEntity<SketchPointId>,
+    fit: &[(f64, SketchPointId)],
+    curve: &EntityCurve,
+    [from, to]: [PieceEnd; 2],
+) -> InterpolatingSplineEntity<SketchPointId> {
+    let period = curve.t1 - curve.t0;
+    // A closed spline passes its fit points again in the next period, into which a piece over its start reaches.
+    let again: &[(f64, SketchPointId)] = if curve.closed { fit } else { &[] };
+    let passed = fit.iter().copied().chain(again.iter().map(|&(t, p)| (t + period, p)));
+    let reach = |end: PieceEnd| curve.curve.parameter_reach(end.t, LINEAR_RESOLUTION);
+    let between = |t: f64| {
+        // A fit point at an end of the piece is that end.
+        compare_with_tolerance(t, from.t, reach(from)) == Comparison::Greater
+            && compare_with_tolerance(t, to.t, reach(to)) == Comparison::Less
+    };
+    let mut stops = vec![(from.t, from.point)];
+    stops.extend(passed.filter(|&(t, _)| between(t)));
+    stops.push((to.t, to.point));
+    let (parameters, points): (Vec<f64>, Vec<SketchPointId>) = stops.into_iter().unzip();
+    let (nodes, size) = unit_nodes(&parameters);
+    let given = match spline.ends {
+        CubicEnds::Open(given) => given,
+        CubicEnds::Closed => [None, None],
+    };
+    let derivative = |end: PieceEnd, given: Option<Vec3>| {
+        if end.cut {
+            Some(in_plane(curve.curve.derivative(end.t)) * size)
+        } else {
+            given.map(|d| d * size)
+        }
+    };
+    InterpolatingSplineEntity {
+        points,
+        ends: CubicEnds::Open([derivative(from, given[0]), derivative(to, given[1])]),
+        nodes: Some(nodes),
+    }
 }

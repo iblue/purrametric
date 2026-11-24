@@ -258,7 +258,7 @@ export const en = {
   'tip.tool.point': 'Place a point.',
   'tip.tool.dimension': 'Add a distance, radius, diameter or angle with its value.',
   'tip.tool.trim': 'Remove the piece of an entity between its intersections.',
-  'tip.tool.split': 'Split a line or an arc into two pieces.',
+  'tip.tool.split': 'Split a curve with two ends into two pieces.',
   'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
@@ -808,7 +808,7 @@ export const en = {
     'Click a circle or arc, two points, a point and a line, or two lines; for a line’s length click it and then ' +
     'beside it.',
   'hint.tool.trim': 'Click the piece of an entity to remove.',
-  'hint.tool.split': 'Click a line or an arc where to split it, or a point to split what it lies on.',
+  'hint.tool.split': 'Click a line, an arc or an open spline where to split it, or a point to split what it lies on.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
 
   'status.coordinates': 'X {x}   Y {y}',

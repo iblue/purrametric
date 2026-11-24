@@ -2,6 +2,7 @@
 
 use std::f64::consts::PI;
 
+use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::{Vec3, Vector};
 
@@ -1037,4 +1038,116 @@ fn a_point_on_an_ellipse_lands_on_it_and_the_axes_stay_perpendicular() {
     assert_eq!(s.analysis().degrees_of_freedom, 6);
     let curve = s.entity_curve(e).expect("valid").expect("a curve");
     assert!(curve.closed);
+}
+
+/// An ellipse around (1, 1) with the semi-axes 4 and 2, turned, its names (centre, major, minor, ellipse), and two
+/// lines across it.
+fn cut_ellipse() -> (Sketch, Vec<Vec<Name>>) {
+    let (cos, sin) = (0.8, 0.6);
+    let mut edits: Vec<SketchEdit> = [(0.0, 0.0), (4.0 * cos, 4.0 * sin), (-2.0 * sin, 2.0 * cos)]
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(1.0 + x, 1.0 + y, 0.0),
+        })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Ellipse(EllipseEntity {
+            center: created(0, 0),
+            major: created(1, 0),
+            minor: created(2, 0),
+        }),
+        construction: false,
+    });
+    edits.extend(line_edits(4, 2.0, -9.0, 2.0, 9.0));
+    edits.extend(line_edits(7, 0.5, -9.0, 0.5, 9.0));
+    build(&edits)
+}
+
+/// How far the curve of an entity runs off the ellipse of [`cut_ellipse`], in mm at most.
+fn off_the_ellipse(s: &Sketch, name: &Name) -> f64 {
+    let (cos, sin) = (0.8, 0.6);
+    let curve = s.entity_curve(entity_id(s, name)).expect("valid").expect("a curve");
+    (0..=50)
+        .map(|i| {
+            let p = curve.curve.eval(curve.t0 + (curve.t1 - curve.t0) * f64::from(i) / 50.0) - Vec3::new(1.0, 1.0, 0.0);
+            let (x, y) = ((p.x * cos + p.y * sin) / 4.0, (p.y * cos - p.x * sin) / 2.0);
+            (x * x + y * y - 1.0).abs()
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn an_ellipse_is_trimmed_to_arcs_of_it_which_are_split_and_trimmed_on() {
+    let (s, c) = cut_ellipse();
+    let ellipse = &c[3][0];
+    assert_eq!(
+        s.split(ellipse, SplitPlace::Nearest(Vec3::new(5.0, 4.0, 0.0))).err(),
+        Some(SketchError::WrongEntityKind(ellipse.clone()))
+    );
+    // Right of the line at x = 2; what stays runs across the start of the parameter.
+    let pick = Vec3::new(4.2, 3.4, 0.0);
+    let (rest, created) = s
+        .edit(&[SketchEdit::Trim {
+            entity: named(ellipse),
+            pick,
+        }])
+        .expect("trims");
+    let arc = &created[0][0];
+    let EntityGeometry::EllipticalArc(geometry) = &rest.entity(entity_id(&rest, arc)).geometry else {
+        panic!("an arc of the ellipse");
+    };
+    let name = |p| rest.point(p).name.clone();
+    assert_eq!(
+        [name(geometry.center), name(geometry.major), name(geometry.minor)],
+        [0, 1, 2].map(|i| c[i][0].clone())
+    );
+    assert!(off_the_ellipse(&rest, arc) < 1e-9);
+    let at = |p| rest.point(p).position;
+    assert!((at(geometry.start).x - 2.0).abs() < SOLVED && (at(geometry.end).x - 2.0).abs() < SOLVED);
+    assert!(at(geometry.mid).x < 1.0);
+    // The arc again, split and trimmed at the other line.
+    let (split, pieces) = rest
+        .split(arc, SplitPlace::Nearest(Vec3::new(-2.0, -1.0, 0.0)))
+        .expect("splits");
+    assert_eq!(pieces.len(), 2);
+    assert!(pieces.iter().all(|piece| off_the_ellipse(&split, piece) < 1e-9));
+    let (two, created) = rest
+        .edit(&[SketchEdit::Trim {
+            entity: named(arc),
+            pick: Vec3::new(-2.2, -1.4, 0.0),
+        }])
+        .expect("trims");
+    for piece in &created[0][..2] {
+        assert!(off_the_ellipse(&two, piece) < 1e-9);
+        let curve = two
+            .entity_curve(entity_id(&two, piece))
+            .expect("valid")
+            .expect("a curve");
+        let (a, b) = (curve.curve.eval(curve.t0).x, curve.curve.eval(curve.t1).x);
+        assert!(a.min(b) > 0.5 - SOLVED && a.max(b) < 2.0 + SOLVED);
+    }
+}
+
+#[test]
+fn a_constraint_on_an_ellipse_stays_with_its_piece() {
+    let (s, c) = cut_ellipse();
+    let mut edits = vec![SketchEdit::AddPoint {
+        position: Vec3::new(-2.0, -1.2, 0.0),
+    }];
+    edits.push(condition(G::PointOnCurve {
+        point: created(0, 0),
+        curve: named(&c[3][0]),
+    }));
+    let (s, added) = s.edit(&edits).expect("adds");
+    let (rest, trimmed) = s
+        .edit(&[SketchEdit::Trim {
+            entity: named(&c[3][0]),
+            pick: Vec3::new(4.2, 3.4, 0.0),
+        }])
+        .expect("trims");
+    let on = rest.constraint(rest.constraint_id(&added[1][0]).expect("it stays"));
+    let Constraint::Geometric(G::PointOnCurve { curve, .. }) = &on.constraint else {
+        panic!("a point on a curve");
+    };
+    assert_eq!(*curve, entity_id(&rest, &trimmed[0][0]));
 }

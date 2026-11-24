@@ -270,7 +270,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.point': 'Einen Punkt setzen.',
   'tip.tool.dimension': 'Einen Abstand, Radius, Durchmesser oder Winkel mit seinem Wert hinzufügen.',
   'tip.tool.trim': 'Das Stück eines Elements zwischen seinen Schnittpunkten entfernen.',
-  'tip.tool.split': 'Eine Linie oder einen Bogen in zwei Stücke teilen.',
+  'tip.tool.split': 'Eine Kurve mit zwei Enden in zwei Stücke teilen.',
   'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
   'tip.constraint.vertical': 'Linien senkrecht machen oder Punkte übereinander bringen.',

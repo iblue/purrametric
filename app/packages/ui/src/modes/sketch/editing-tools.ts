@@ -13,7 +13,7 @@ import {
   placementOps,
 } from './dimensions';
 import { norm, onPlane, sub } from './planar';
-import { entityPoints, isOpenPiece, piecesThrough, type SketchLookup } from './sketch-model';
+import { entityPoints, hasTwoEnds, isExtendable, piecesThrough, type SketchLookup } from './sketch-model';
 import type { SketchHit, Snap } from './snap';
 import { NO_PREVIEW, relate, send, type SketchTool, snapPoint, type ToolEffect, type ToolStep } from './tools';
 
@@ -242,9 +242,9 @@ export interface SplitState {
 }
 
 /**
- * The batch that splits what is under the pointer, or none if there is nothing to split: a line or an arc at its point
+ * The batch that splits what is under the pointer, or none if there is nothing to split: a curve with two ends at its point
  * nearest to the snapped position, with the relations of the snap but for those with the curve itself, which the split
- * replaces by its pieces; or, at a point of the sketch, every line and arc the point lies on.
+ * replaces by its pieces; or, at a point of the sketch, every such curve the point lies on.
  */
 function splitBatch(hit: SketchHit | null, snapped: Snap | null, lookup: SketchLookup): SketchBatch | null {
   const batch = new SketchBatch();
@@ -254,7 +254,7 @@ function splitBatch(hit: SketchHit | null, snapped: Snap | null, lookup: SketchL
     }
   } else if (hit?.kind === 'curve') {
     const entity = lookup.entity(hit.name);
-    if (entity && isOpenPiece(entity.geometry)) {
+    if (entity && hasTwoEnds(entity.geometry)) {
       const position = snapped?.position ?? hit.position;
       const between = batch.add(
         { type: 'split', entity: named(hit.name), at: { type: 'nearest', position } },
@@ -268,7 +268,7 @@ function splitBatch(hit: SketchHit | null, snapped: Snap | null, lookup: SketchL
   return batch.ops.length > 0 ? batch : null;
 }
 
-/** Splits the line or arc of the sketch under the pointer there, or every one a point under the pointer lies on. */
+/** Splits the curve with two ends of the sketch under the pointer there, or every one a point under the pointer lies on. */
 export const SPLIT_TOOL: SketchTool<SplitState> = {
   id: 'split',
   initial: () => ({ splits: false }),
@@ -309,7 +309,7 @@ const NO_END: ExtendState = { picked: null, target: null };
 function pickedEnd(hit: SketchHit | null, lookup: SketchLookup): PickedEnd | null {
   if (hit?.kind === 'point') {
     const ending = lookup.sketch.entities.filter(
-      ({ geometry }) => isOpenPiece(geometry) && (geometry.start === hit.name || geometry.end === hit.name),
+      ({ geometry }) => isExtendable(geometry) && (geometry.start === hit.name || geometry.end === hit.name),
     );
     const [entity] = ending;
     return entity && ending.length === 1 ? { entity: entity.name, end: hit.name } : null;
@@ -318,7 +318,7 @@ function pickedEnd(hit: SketchHit | null, lookup: SketchLookup): PickedEnd | nul
     return null;
   }
   const geometry = lookup.entity(hit.name)?.geometry;
-  if (!geometry || !isOpenPiece(geometry)) {
+  if (!geometry || !isExtendable(geometry)) {
     return null;
   }
   const distance = (point: NameId) => {

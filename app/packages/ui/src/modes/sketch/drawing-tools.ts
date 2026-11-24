@@ -609,7 +609,7 @@ function splineBatch(fit: Clicks, closed: boolean, context: ToolContext): Sketch
   const batch = new SketchBatch();
   const points = fit.map((click) => pointRef(click, batch));
   const ends = closed ? ({ type: 'closed' } as const) : ({ type: 'open', start: null, end: null } as const);
-  addEntity(batch, { type: 'interpolatingSpline', points, ends }, context);
+  addEntity(batch, { type: 'interpolatingSpline', points, ends, nodes: null }, context);
   return batch;
 }
 

@@ -34,6 +34,7 @@ fn arch() -> Vec<SketchEdit> {
         geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
             points: (0..ARCH.len()).map(created).collect(),
             ends: CubicEnds::Open([None, None]),
+            nodes: None,
         }),
         construction: false,
     });
@@ -113,6 +114,7 @@ fn a_closed_spline_extrudes_into_a_cylinder_of_its_shape() {
         geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
             points: (0..points.len()).map(created).collect(),
             ends: CubicEnds::Closed,
+            nodes: None,
         }),
         construction: false,
     });
@@ -132,10 +134,11 @@ fn a_closed_spline_extrudes_into_a_cylinder_of_its_shape() {
     );
 }
 
-/// Revolves the arch about its line by `angle` into a new body of a new part; the part and the index of the sketch.
-fn revolved_arch(angle: f64) -> (Part, usize) {
+/// Revolves the only region of a sketch about the first line of it by `angle` into a new body of a new part; the part
+/// and the index of the sketch.
+fn revolved(edits: &[SketchEdit], angle: f64) -> (Part, usize) {
     let mut part = new_part();
-    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &arch());
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), edits);
     let axis = {
         let state = part.state_after(sketch).expect("computed");
         let entry = state.sketches().last().expect("a sketch");
@@ -155,7 +158,7 @@ fn revolved_arch(angle: f64) -> (Part, usize) {
         false,
         ProfileResult::Solid(ToolOperation::NewBody),
     )));
-    part.regenerate(at).expect("the arch revolves");
+    part.regenerate(at).expect("the region revolves");
     (part, sketch)
 }
 
@@ -164,13 +167,55 @@ fn a_region_bounded_by_a_spline_revolves_about_its_line_with_poles_at_the_ends_o
     // The ends of the arch lie on its line, the axis: the surface of the spline closes at both poles. Its solid about
     // the x axis: π ∫ y² dx over x from 0 to 10, along the arch; a half turn half of it.
     for (angle, share) in [(TAU, 1.0), (PI, 0.5)] {
-        let (part, sketch) = revolved_arch(angle);
+        let (part, sketch) = revolved(&arch(), angle);
         let expected = share * PI * along_spline(&part, sketch, |_, y| y * y);
         let state = last(&part);
         let body = state.world().body(state.bodies()[0]);
         let volume = body.mass_properties(LINEAR_RESOLUTION).expect("converges").volume;
         assert!((volume - expected).abs() < 1e-6 * volume, "{volume} against {expected}");
     }
+}
+
+#[test]
+fn the_half_of_a_spline_trimmed_at_its_axis_revolves_to_the_solid_of_the_spline() {
+    // A natural spline over the axis x = 0, trimmed there to its right half, and the corner (0, 0) to close the profile.
+    let mut edits: Vec<SketchEdit> = [(-30.0, 0.0), (0.0, 30.0), (30.0, 0.0), (0.0, 0.0)]
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: (0..3).map(created).collect(),
+            ends: CubicEnds::Open([None, None]),
+            nodes: None,
+        }),
+        construction: false,
+    });
+    for (start, end) in [(3, 1), (2, 3)] {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(start),
+                end: created(end),
+            }),
+            construction: false,
+        });
+    }
+    edits.push(SketchEdit::Trim {
+        entity: created(4),
+        pick: Vec3::new(-15.0, 20.6, 0.0),
+    });
+    let (part, _) = revolved(&edits, TAU);
+    let state = last(&part);
+    let body = state.world().body(state.bodies()[0]);
+    let volume = body.mass_properties(LINEAR_RESOLUTION).expect("converges").volume;
+    // With v = 1 − x / 30 the right half is y = 30 (1.5 v − 0.5 v³), so 2π ∫ x y dx = 2π · 30³ · 0.225.
+    let expected = TAU * 27_000.0 * 0.225;
+    assert!(
+        (volume - expected).abs() < 1e-6 * expected,
+        "{volume} against {expected}"
+    );
 }
 
 #[test]

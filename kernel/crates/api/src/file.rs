@@ -1506,6 +1506,9 @@ enum GeometryFile {
     InterpolatingSpline {
         points: Vec<NameIndex>,
         ends: SplineEndsFile,
+        /// Added without a new version of the format: an older kernel refuses a file with it as an unknown field.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        nodes: Option<Vec<f64>>,
     },
     /// Added without a new version of the format, as the spline. The string and the name of the font; the outline is
     /// set again from the font when the file is read.
@@ -2588,6 +2591,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     EntityGeometry::InterpolatingSpline(s) => GeometryFile::InterpolatingSpline {
                         points: s.points.iter().map(|p| table.name(p)).collect(),
                         ends: SplineEndsFile::of(s.ends),
+                        nodes: s.nodes.clone(),
                     },
                     EntityGeometry::Text(t) => GeometryFile::Text {
                         origin: table.name(&t.origin),
@@ -3897,10 +3901,11 @@ impl NameReader<'_> {
                             mid: r(mid)?,
                             end: r(end)?,
                         }),
-                        GeometryFile::InterpolatingSpline { points, ends } => {
+                        GeometryFile::InterpolatingSpline { points, ends, nodes } => {
                             EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
                                 points: points.iter().map(r).collect::<Result<_, _>>()?,
                                 ends: ends.ends(),
+                                nodes: nodes.clone(),
                             })
                         }
                         GeometryFile::Text {

@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
+import type { Op } from '@purrametric/store';
 
 import { appUrl, expect, snapshot, test } from './fixtures';
 import {
@@ -198,6 +199,7 @@ test('a point of a spline and a drawn point are deleted, and the spline goes on'
           type: 'interpolatingSpline',
           points: positions.map((_, op) => ({ type: 'created' as const, op, index: 0 })),
           ends: { type: 'open', start: null, end: null },
+          nodes: null,
         },
         construction: false,
       },
@@ -216,6 +218,62 @@ test('a point of a spline and a drawn point are deleted, and the spline goes on'
   await expect.poll(async () => (await openSketchView(page)).points.length).toBe(4);
   const [spline] = (await openSketchView(page)).entities;
   expect(spline?.geometry.type === 'interpolatingSpline' && spline.geometry.points).toHaveLength(3);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+/** The object of the operation `op` of the batch itself. */
+const created = (op: number) => ({ type: 'created' as const, op, index: 0 });
+
+/**
+ * Halfway between the first two fit points (-30, 0) and (0, 30) of the natural spline that goes on to (30, 0): x runs
+ * evenly, y as 30 (3u - u³) / 2 up to the middle.
+ */
+const ON_SPLINE: Position = [-15, 20.625];
+
+test('a spline is split where it is clicked and trimmed at a line through its fit point', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  const points: readonly Position[] = [
+    [-30, 0],
+    [0, 30],
+    [30, 0],
+    [0, 10],
+  ];
+  await page.evaluate(
+    async (batch) => {
+      await window.purrametric?.actions.editSketch(batch);
+    },
+    [
+      ...points.map(([x, y]): Op => ({ type: 'addPoint', position: [x, y, 0] })),
+      {
+        type: 'addEntity',
+        geometry: {
+          type: 'interpolatingSpline',
+          points: [created(0), created(1), created(2)],
+          ends: { type: 'open', start: null, end: null },
+          nodes: null,
+        },
+        construction: false,
+      } satisfies Op,
+      {
+        type: 'addEntity',
+        geometry: { type: 'line', start: created(3), end: created(1) },
+        construction: false,
+      } satisfies Op,
+    ],
+  );
+  const splines = async () =>
+    (await openSketchView(page)).entities.flatMap(({ geometry }) =>
+      geometry.type === 'interpolatingSpline' ? [geometry.points.length] : [],
+    );
+  await choose(page, 'tool.split');
+  await clickAt(page, toPage, [0, 30]);
+  await expect.poll(splines).toEqual([2, 2]);
+  await page.evaluate(() => window.purrametric?.actions.undoSketch());
+  await expect.poll(splines).toEqual([3]);
+  await choose(page, 'tool.trim');
+  await clickAt(page, toPage, ON_SPLINE);
+  await expect.poll(splines).toEqual([2]);
   expect((await snapshot(page)).notices).toEqual([]);
 });
 

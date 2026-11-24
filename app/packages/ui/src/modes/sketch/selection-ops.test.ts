@@ -28,7 +28,7 @@ function withSpline(ends: SplineEndsSpec): SketchLookup {
       ...TEST_SKETCH.entities,
       {
         name: 510,
-        geometry: { type: 'interpolatingSpline', points: [500, 501, 502, 5], ends },
+        geometry: { type: 'interpolatingSpline', points: [500, 501, 502, 5], ends, nodes: null },
         construction: false,
         defined: false,
         polylines: [],

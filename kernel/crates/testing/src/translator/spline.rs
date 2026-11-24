@@ -77,6 +77,7 @@ impl OpenSketch {
         Ok(EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
             points: references,
             ends,
+            nodes: None,
         }))
     }
 }

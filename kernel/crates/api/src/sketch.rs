@@ -749,10 +749,11 @@ fn entity_of<R, Q, X>(
             mid: r(mid)?,
             end: r(end)?,
         }),
-        EntitySpec::InterpolatingSpline { points, ends } => {
+        EntitySpec::InterpolatingSpline { points, ends, nodes } => {
             EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
                 points: points.iter().map(&mut r).collect::<Result<_, _>>()?,
                 ends: spline_ends_of(*ends),
+                nodes: nodes.clone(),
             })
         }
         EntitySpec::Text {
@@ -902,6 +903,7 @@ fn entity_spec<Q, R>(geometry: &EntityGeometry<Q>, mut r: impl FnMut(&Q) -> R) -
         EntityGeometry::InterpolatingSpline(s) => EntitySpec::InterpolatingSpline {
             points: s.points.iter().map(&mut r).collect(),
             ends: spline_ends_spec(s.ends),
+            nodes: s.nodes.clone(),
         },
         EntityGeometry::Text(t) => EntitySpec::Text {
             origin: r(&t.origin),

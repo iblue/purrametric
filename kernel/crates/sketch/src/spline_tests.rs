@@ -1,5 +1,6 @@
 //! Tests of splines through fit points: their curves, the regions they bound, and the edits they refuse.
 
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CubicEnds, Curve, CurveEval};
 use pm_naming::{Name, RegionSide};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
@@ -12,6 +13,10 @@ use crate::sketch::Sketch;
 use crate::test_support::{
     SOLVED, build, condition, created, dimension, empty, entity_id, line_edits, named, position, spline_edits,
 };
+
+/// How far a piece may lie from the curve it was cut from, in mm: far below the linear resolution, as its nodes and its
+/// derivatives are those of the curve up to rounding.
+const EXACT: f64 = 1e-10;
 
 /// The natural ends of an open spline.
 const NATURAL: CubicEnds<Vec3> = CubicEnds::Open([None, None]);
@@ -168,6 +173,7 @@ fn a_spline_with_a_point_twice_or_too_few_points_is_degenerate() {
         geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
             points: vec![created(0, 0), created(1, 0), created(0, 0)],
             ends: NATURAL,
+            nodes: None,
         }),
         construction: false,
     });
@@ -185,24 +191,224 @@ fn fit_points_within_the_linear_resolution_give_no_curve() {
 }
 
 #[test]
-fn a_spline_takes_no_point_and_is_not_split_trimmed_or_offset() {
-    let mut edits = spline_edits(0, &[(0.0, 0.0), (5.0, 3.0), (10.0, 0.0)], NATURAL);
-    edits.extend(line_edits(4, 5.0, -2.0, 5.0, 6.0));
-    let (s, c) = build(&edits);
+fn a_spline_takes_no_point_on_it() {
+    let (s, c) = build(&spline_edits(0, &[(0.0, 0.0), (5.0, 3.0), (10.0, 0.0)], NATURAL));
     let spline = c[3][0].clone();
     let on = s.edit(&[condition(GeometricConstraint::PointOnCurve {
-        point: named(&c[4][0]),
+        point: named(&c[0][0]),
         curve: named(&spline),
     })]);
-    assert_eq!(on.err(), Some(SketchError::WrongEntityKind(spline.clone())));
-    assert_eq!(
-        s.trim(&spline, Vec3::new(1.0, 1.0, 0.0)).err(),
-        Some(SketchError::WrongEntityKind(spline.clone()))
+    assert_eq!(on.err(), Some(SketchError::WrongEntityKind(spline)));
+}
+
+/// The spline the tests of pieces cut: open, with a derivative given at its start.
+fn bent() -> (Sketch, Vec<Vec<Name>>) {
+    let start = Some(Vec3::new(3.0, 20.0, 0.0));
+    build(&spline_edits(
+        0,
+        &[(0.0, 0.0), (4.0, 3.0), (9.0, 1.0), (12.0, 5.0)],
+        CubicEnds::Open([start, None]),
+    ))
+}
+
+/// The largest distance of the curve of `piece` across the curve `whole` of `of`: what a projection, exact to the linear
+/// resolution along a curve, leaves along it does not count.
+fn off(piece: &Sketch, name: &Name, of: &Sketch, whole: &Name) -> f64 {
+    let curve = |s: &Sketch, name: &Name| s.entity_curve(entity_id(s, name)).expect("valid").expect("a curve");
+    let (part, whole) = (curve(piece, name), curve(of, whole));
+    (0..=200)
+        .map(|i| {
+            let p = part.curve.eval(part.t0 + (part.t1 - part.t0) * f64::from(i) / 200.0);
+            let (t, _) = whole.curve.project(p, whole.t0, whole.t1);
+            let along = whole.curve.derivative(t);
+            (p - whole.curve.eval(t)).cross(along).length() / along.length()
+        })
+        .fold(0.0, f64::max)
+}
+
+/// A sketch with an entity trimmed at `pick`, and the names of the pieces that stay.
+fn trimmed(s: &Sketch, entity: &Name, pick: Vec3) -> (Sketch, Vec<Name>) {
+    let edit = SketchEdit::Trim {
+        entity: named(entity),
+        pick,
+    };
+    let (rest, created) = s.edit(&[edit]).expect("trims");
+    let is_piece = |name: &&Name| rest.entities().any(|(_, e)| e.name == **name);
+    let pieces = created[0].iter().filter(is_piece).cloned().collect();
+    (rest, pieces)
+}
+
+/// The length of the curve of an entity, by a polygon fine enough to tell pieces apart.
+fn length(s: &Sketch, name: &Name) -> f64 {
+    let c = s.entity_curve(entity_id(s, name)).expect("valid").expect("a curve");
+    let at = |i: u32| c.curve.eval(c.t0 + (c.t1 - c.t0) * f64::from(i) / 2000.0);
+    (0..2000).map(|i| at(i).dist(at(i + 1))).sum()
+}
+
+#[test]
+fn the_pieces_of_a_spline_are_the_spline_wherever_it_is_split() {
+    let (s, c) = bent();
+    let spline = &c[4][0];
+    for pick in [(1.0, 2.5), (4.5, 3.5), (6.5, 2.0), (11.5, 4.0)] {
+        let place = SplitPlace::Nearest(Vec3::new(pick.0, pick.1, 0.0));
+        let (split, pieces) = s.split(spline, place).expect("splits");
+        assert_eq!(pieces.len(), 2);
+        assert!(split.object(spline).is_err());
+        assert_eq!(split.points().count(), s.points().count() + 1);
+        for piece in &pieces {
+            assert!(off(&split, piece, &s, spline) < EXACT, "{pick:?}");
+        }
+        let lengths: f64 = pieces.iter().map(|piece| length(&split, piece)).sum();
+        assert!((lengths - length(&s, spline)).abs() < 1e-4);
+        let (first, second) = (fit_points(&split, &pieces[0]), fit_points(&split, &pieces[1]));
+        assert_eq!(first.last(), second.first(), "the pieces share the new point");
+        // A piece of a piece is the spline as well.
+        let place = SplitPlace::Nearest(Vec3::new(8.0, 1.2, 0.0));
+        for piece in &pieces {
+            if let Ok((again, parts)) = split.split(piece, place.clone()) {
+                for part in &parts {
+                    assert!(off(&again, part, &s, spline) < EXACT);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_spline_is_split_at_its_fit_point_without_a_new_one() {
+    let (s, c) = bent();
+    let near = Vec3::new(9.0 + 1e-9, 1.0, 0.0);
+    for place in [SplitPlace::At(c[2][0].clone()), SplitPlace::Nearest(near)] {
+        let (split, pieces) = s.split(&c[4][0], place).expect("splits");
+        assert_eq!(split.points().count(), s.points().count());
+        assert_eq!(fit_points(&split, &pieces[0]), [0, 1, 2].map(|i| c[i][0].clone()));
+        assert_eq!(fit_points(&split, &pieces[1]), [2, 3].map(|i| c[i][0].clone()));
+        assert!(pieces.iter().all(|piece| off(&split, piece, &s, &c[4][0]) < EXACT));
+    }
+    for end in [0, 3] {
+        assert_eq!(
+            s.split(&c[4][0], SplitPlace::At(c[end][0].clone())).err(),
+            Some(SketchError::Degenerate(c[4][0].clone()))
+        );
+    }
+}
+
+#[test]
+fn pieces_stay_tangent_where_they_meet_when_their_point_moves() {
+    let (s, c) = bent();
+    let (split, pieces) = s
+        .split(&c[4][0], SplitPlace::Nearest(Vec3::new(6.5, 2.0, 0.0)))
+        .expect("splits");
+    let joint = fit_points(&split, &pieces[0]).last().expect("an end").clone();
+    let moved = split.drag(&joint, Vec3::new(7.0, 4.0, 0.0)).expect("moves");
+    let curve = |name: &Name| {
+        moved
+            .entity_curve(entity_id(&moved, name))
+            .expect("valid")
+            .expect("a curve")
+    };
+    let (a, b) = (curve(&pieces[0]), curve(&pieces[1]));
+    assert!(a.curve.eval(a.t1).dist(b.curve.eval(b.t0)) < EXACT);
+    assert!(a.curve.eval(a.t1).dist(Vec3::new(7.0, 4.0, 0.0)) < SOLVED);
+    let (u, v) = (a.curve.derivative(a.t1), b.curve.derivative(b.t0));
+    assert!(u.cross(v).length() < 1e-9 * u.length() * v.length() && u.dot(v) > 0.0);
+}
+
+#[test]
+fn a_spline_is_trimmed_at_the_line_from_its_fit_point() {
+    // The half of a symmetric spline, e.g. to be revolved about its axis.
+    let mut edits = spline_edits(0, &[(-30.0, 0.0), (0.0, 30.0), (30.0, 0.0)], NATURAL);
+    edits.push(SketchEdit::AddPoint { position: Vec3::ZERO });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(4, 0),
+            end: created(1, 0),
+        }),
+        construction: false,
+    });
+    let (s, c) = build(&edits);
+    let (rest, pieces) = trimmed(&s, &c[3][0], Vec3::new(-25.0, 12.0, 0.0));
+    let [piece] = &pieces[..] else {
+        panic!("one piece, got {pieces:?}");
+    };
+    assert_eq!(fit_points(&rest, piece), [1, 2].map(|i| c[i][0].clone()));
+    assert!(off(&rest, piece, &s, &c[3][0]) < EXACT);
+    assert!(rest.object(&c[0][0]).is_err(), "the trimmed end goes");
+}
+
+#[test]
+fn the_middle_of_a_spline_between_two_lines_is_trimmed() {
+    let (s, c) = bent();
+    let mut edits = line_edits(0, 2.0, -5.0, 2.0, 9.0);
+    edits.extend(line_edits(3, 7.0, -5.0, 7.0, 9.0));
+    let (s, _) = s.edit(&edits).expect("adds");
+    let (rest, pieces) = trimmed(&s, &c[4][0], Vec3::new(4.0, 3.0, 0.0));
+    assert_eq!(pieces.len(), 2);
+    for piece in &pieces {
+        assert!(off(&rest, piece, &s, &c[4][0]) < EXACT);
+    }
+    // The ends lie on the lines, which keep them there; the fit point of the deleted piece is gone.
+    assert_eq!(rest.constraints().count(), s.constraints().count() + 2);
+    assert!(rest.object(&c[1][0]).is_err());
+}
+
+#[test]
+fn a_closed_spline_is_trimmed_also_across_its_start_and_is_not_split() {
+    let points = [(10.0, 0.0), (0.0, 8.0), (-10.0, 0.0), (0.0, -6.0)];
+    for (line, pick) in [
+        // The piece that stays runs across the start of the spline, or not.
+        ((3.0, -20.0, 3.0, 20.0), (-10.0, 0.0)),
+        ((3.0, -20.0, 3.0, 20.0), (10.0, 0.0)),
+        // A cut at the start itself.
+        ((10.0, 0.0, -20.0, 0.5), (0.0, 8.0)),
+    ] {
+        let (s, c) = build(&spline_edits(0, &points, CubicEnds::Closed));
+        let spline = &c[4][0];
+        assert_eq!(
+            s.split(spline, SplitPlace::At(c[1][0].clone())).err(),
+            Some(SketchError::WrongEntityKind(spline.clone()))
+        );
+        let (s, _) = s.edit(&line_edits(0, line.0, line.1, line.2, line.3)).expect("adds");
+        let (rest, pieces) = trimmed(&s, spline, Vec3::new(pick.0, pick.1, 0.0));
+        let [piece] = &pieces[..] else {
+            panic!("one piece, got {pieces:?}");
+        };
+        assert!(off(&rest, piece, &s, spline) < EXACT, "{line:?} {pick:?}");
+        assert!(length(&rest, piece) < length(&s, spline) - 1.0);
+        let id = entity_id(&rest, piece);
+        let curve = rest.entity_curve(id).expect("valid").expect("a curve");
+        let (_, distance) = curve.curve.project(Vec3::new(pick.0, pick.1, 0.0), curve.t0, curve.t1);
+        assert!(distance > 1.0, "the picked side is gone");
+    }
+}
+
+#[test]
+fn a_spline_that_crosses_itself_is_trimmed_at_its_crossing() {
+    let points = [(-10.0, 0.0), (6.0, 6.0), (0.0, 12.0), (-6.0, 6.0), (10.0, 0.0)];
+    let (s, c) = build(&spline_edits(0, &points, NATURAL));
+    let spline = &c[5][0];
+    // The loop goes: the two ends meet at the crossing, in one point.
+    let (rest, pieces) = trimmed(&s, spline, Vec3::new(0.0, 12.0, 0.0));
+    assert_eq!(pieces.len(), 2);
+    let ends = (fit_points(&rest, &pieces[0]), fit_points(&rest, &pieces[1]));
+    assert_eq!(ends.0.last(), ends.1.first());
+    // The common point lies on the one branch, and within the resolution on the other.
+    assert!(
+        pieces
+            .iter()
+            .all(|piece| off(&rest, piece, &s, spline) < LINEAR_RESOLUTION)
     );
-    assert_eq!(
-        s.split(&spline, SplitPlace::At(c[1][0].clone())).err(),
-        Some(SketchError::WrongEntityKind(spline.clone()))
-    );
+    // An end goes: the rest keeps the loop, and loses the other end next. The loop is left, with two ends.
+    let (one, pieces) = trimmed(&s, spline, Vec3::new(-10.0, 0.0, 0.0));
+    assert_eq!(pieces.len(), 1);
+    let (two, loops) = trimmed(&one, &pieces[0], Vec3::new(10.0, 0.0, 0.0));
+    assert_eq!(loops.len(), 1);
+    assert!(off(&two, &loops[0], &s, spline) < LINEAR_RESOLUTION);
+    let points = fit_points(&two, &loops[0]);
+    let at = |name: &Name| two.point(two.point_id(name).expect("a point")).position;
+    let (first, last) = (points.first().expect("a start"), points.last().expect("an end"));
+    assert_ne!(first, last);
+    assert!(at(first).dist(at(last)) < LINEAR_RESOLUTION);
 }
 
 /// The names of the fit points of a spline.

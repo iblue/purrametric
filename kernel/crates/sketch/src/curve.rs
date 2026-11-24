@@ -207,15 +207,15 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
     }
 }
 
-/// The curve of a spline whose fit points lie at the given positions, by the table of the module.
+/// The parameters at the fit points of a spline that lie at the given positions: its own nodes, or the centripetal ones;
+/// of a closed spline one more, the end of its period.
 ///
 /// # Errors
 /// [`Degenerate`] for consecutive fit points (of a closed spline also the last and the first) within the linear
-/// resolution of each other, which give no interval of the parameter, or a curve that is not regular.
-fn spline_curve(spline: &InterpolatingSplineEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
-    let closed = spline.is_closed();
+/// resolution of each other, which give no interval of the parameter.
+pub(crate) fn spline_nodes(spline: &InterpolatingSplineEntity<Vec3>) -> Result<Vec<f64>, Degenerate> {
     let mut chain = spline.points.clone();
-    if closed {
+    if spline.is_closed() {
         chain.push(spline.points[0]);
     }
     if chain
@@ -224,13 +224,22 @@ fn spline_curve(spline: &InterpolatingSplineEntity<Vec3>) -> Result<PlacedCurve,
     {
         return Err(Degenerate);
     }
-    let nodes = centripetal_nodes(&chain);
+    Ok(spline.nodes.clone().unwrap_or_else(|| centripetal_nodes(&chain)))
+}
+
+/// The curve of a spline whose fit points lie at the given positions, by the table of the module.
+///
+/// # Errors
+/// [`Degenerate`] for consecutive fit points (of a closed spline also the last and the first) within the linear
+/// resolution of each other, which give no interval of the parameter, or a curve that is not regular.
+fn spline_curve(spline: &InterpolatingSplineEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
+    let nodes = spline_nodes(spline)?;
     let curve = NurbsCurve::interpolating(&nodes, &spline.points, spline.ends).map_err(|_| Degenerate)?;
     Ok(PlacedCurve {
         curve: Curve::Nurbs(Arc::new(curve)),
         t0: 0.0,
         t1: 1.0,
-        closed,
+        closed: spline.is_closed(),
     })
 }
 

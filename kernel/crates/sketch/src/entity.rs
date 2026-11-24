@@ -4,11 +4,12 @@
 //! immutable curves of the geometry (`Line`, `Circle`) into which they are translated for regions and profiles.
 //! Different things have different names.
 
+use std::cmp::Ordering;
 use std::convert::Infallible;
 
 use pm_geometry::CubicEnds;
 use pm_naming::{Name, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, compare_exact, equal_exact};
 
 use crate::curve::beyond_resolution;
 use crate::id::{DerivationId, SketchPointId};
@@ -151,9 +152,10 @@ pub struct EllipticalArcEntity<P> {
     pub end: P,
 }
 
-/// A spline through fit points: the cubic B-spline through `points` in their order, C2 everywhere, its parameter
-/// running from 0 at the first point to 1 at the last by the centripetal nodes of the points
-/// ([`pm_geometry::centripetal_nodes`]), its ends fixed by `ends` (see the curves of the entities).
+/// A spline through fit points: the cubic B-spline through `points` in their order at its parameters, C2 everywhere,
+/// its ends fixed by `ends` (see the curves of the entities). Its parameter runs from 0 at the first point to 1 at the
+/// last, by the centripetal nodes of the points ([`pm_geometry::centripetal_nodes`]) or by nodes of its own: a piece of
+/// another spline keeps that one's, as the same curve has no other ones.
 ///
 /// The fit points are points of the sketch like any other, which other entities share and constraints hold; the
 /// spline adds no equation of its own to the solver, it follows its points. The end derivatives are given vectors in
@@ -169,12 +171,48 @@ pub struct InterpolatingSplineEntity<P> {
     /// How the ends are fixed: open, with a derivative given at an end or a natural end (no second derivative), or
     /// closed. A derivative lies in the plane of the sketch (z = 0).
     pub ends: CubicEnds<Vec3>,
+    /// The parameters at the fit points, one each, ascending from 0 to 1, of an open spline that has its own; empty for
+    /// the centripetal ones, which follow the points as they move.
+    pub nodes: Option<Vec<f64>>,
 }
 
 impl<P> InterpolatingSplineEntity<P> {
     /// True for a closed spline.
     pub fn is_closed(&self) -> bool {
         matches!(self.ends, CubicEnds::Closed)
+    }
+
+    /// True if the spline has the centripetal nodes, or nodes of its own as it may have them: open, one per fit point,
+    /// ascending from 0 to 1.
+    ///
+    /// # Cost
+    /// O(nodes).
+    pub fn has_valid_nodes(&self) -> bool {
+        let Some(nodes) = &self.nodes else {
+            return true;
+        };
+        if self.is_closed() || nodes.len() != self.points.len() || !nodes.iter().all(|node| node.is_finite()) {
+            return false;
+        }
+        let ascending = nodes.windows(2).all(|pair| {
+            compare_exact(
+                pair[0],
+                pair[1],
+                "nodes as given, checked against the rule that they ascend",
+            ) == Ordering::Less
+        });
+        let spans = |first: &f64, last: &f64| {
+            equal_exact(
+                first,
+                &0.0,
+                "a node as given, checked against the rule that the first is 0",
+            ) && equal_exact(
+                last,
+                &1.0,
+                "a node as given, checked against the rule that the last is 1",
+            )
+        };
+        ascending && nodes.first().zip(nodes.last()).is_some_and(|(a, b)| spans(a, b))
     }
 
     /// The fewest fit points of a spline of its kind: [`OPEN_SPLINE_POINTS`] for an open spline,
@@ -186,6 +224,22 @@ impl<P> InterpolatingSplineEntity<P> {
             OPEN_SPLINE_POINTS
         }
     }
+}
+
+/// Parameters of a part of a spline as nodes of a spline of its own, from 0 at the first to 1 at the last, and the size
+/// of their range, by which a derivative by the parameters becomes one by the nodes.
+///
+/// # Preconditions
+/// At least two parameters, ascending.
+pub(crate) fn unit_nodes(parameters: &[f64]) -> (Vec<f64>, f64) {
+    let (Some(&first), Some(&last)) = (parameters.first(), parameters.last()) else {
+        panic!("a part of a spline has two ends");
+    };
+    let size = last - first;
+    let mut nodes: Vec<f64> = parameters.iter().map(|t| (t - first) / size).collect();
+    let end = nodes.len() - 1;
+    nodes[end] = 1.0;
+    (nodes, size)
 }
 
 /// The fewest fit points of an open spline: its two ends.
@@ -410,6 +464,7 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::InterpolatingSpline(s) => EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
                 points: s.points.iter().map(&mut f).collect::<Result<_, _>>()?,
                 ends: s.ends,
+                nodes: s.nodes.clone(),
             }),
             EntityGeometry::Text(t) => EntityGeometry::Text(TextEntity {
                 origin: f(&t.origin)?,
@@ -433,7 +488,8 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
     /// mid and end of an arc, the centre and the ends of the semi-axes of an ellipse, or start, mid and end of an arc
     /// of it, any two fit points of a spline, the origin and the top of a text), a spline has fewer fit points than
     /// its kind needs
-    /// ([`InterpolatingSplineEntity::fewest_points`]), or a circle has no radius above the linear resolution.
+    /// ([`InterpolatingSplineEntity::fewest_points`]) or nodes it cannot have
+    /// ([`InterpolatingSplineEntity::has_valid_nodes`]), or a circle has no radius above the linear resolution.
     ///
     /// # Cost
     /// O(1); for a spline of n fit points O(n²) comparisons of references and one allocation of n references.
@@ -450,14 +506,18 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
                 repeats(&[&e.center, &e.major, &e.minor]) || repeats(&[&e.center, &e.start, &e.mid, &e.end])
             }
             EntityGeometry::InterpolatingSpline(s) => {
-                s.points.len() < s.fewest_points() || repeats(&s.points.iter().collect::<Vec<_>>())
+                s.points.len() < s.fewest_points()
+                    || !s.has_valid_nodes()
+                    || repeats(&s.points.iter().collect::<Vec<_>>())
             }
         }
     }
 
     /// The entity that remains when one of its points is taken away: a spline goes on through its other fit points as
     /// long as they are enough for its kind ([`InterpolatingSplineEntity::fewest_points`]); every other kind needs each
-    /// of its points. A derivative given at an end goes with the point at that end: the new end is natural.
+    /// of its points. A derivative given at an end goes with the point at that end: the new end is natural. Nodes of its
+    /// own the spline keeps at the other points; after an end they run from 0 to 1 over less of the curve, and a
+    /// derivative at the other end, which is by that parameter, is scaled with them.
     ///
     /// # Parameters
     /// - `point`: the point taken away.
@@ -478,7 +538,7 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
     ///
     /// let spline = |points: &[u32]| {
     ///     let (points, ends) = (points.to_vec(), CubicEnds::Open([None, None]));
-    ///     EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity { points, ends })
+    ///     EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity { points, ends, nodes: None })
     /// };
     /// assert_eq!(spline(&[1, 2, 3]).without_point(&2), Some(spline(&[1, 3])));
     /// // An open spline needs two fit points, a line both its ends.
@@ -495,17 +555,26 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
                 if s.points.len() <= s.fewest_points() {
                     return None;
                 }
+                let kept = || s.points.iter().enumerate().filter(|(_, p)| *p != point);
+                let nodes: Option<Vec<f64>> = s.nodes.as_ref().map(|nodes| kept().map(|(i, _)| nodes[i]).collect());
+                let (nodes, size) = match nodes {
+                    Some(nodes) => {
+                        let (nodes, size) = unit_nodes(&nodes);
+                        (Some(nodes), size)
+                    }
+                    None => (None, 1.0),
+                };
                 let ends = match s.ends {
                     CubicEnds::Open([start, end]) => CubicEnds::Open([
-                        start.filter(|_| s.points.first() != Some(point)),
-                        end.filter(|_| s.points.last() != Some(point)),
+                        start.filter(|_| s.points.first() != Some(point)).map(|d| d * size),
+                        end.filter(|_| s.points.last() != Some(point)).map(|d| d * size),
                     ]),
                     CubicEnds::Closed => CubicEnds::Closed,
                 };
-                let points = s.points.iter().filter(|p| *p != point).cloned().collect();
                 Some(EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
-                    points,
+                    points: kept().map(|(_, p)| p.clone()).collect(),
                     ends,
+                    nodes,
                 }))
             }
             EntityGeometry::Point(_)
@@ -547,7 +616,53 @@ mod tests {
         EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
             points: points.to_vec(),
             ends,
+            nodes: None,
         })
+    }
+
+    /// A spline through `points` at `nodes`.
+    fn spline_at(points: &[u32], ends: CubicEnds<Vec3>, nodes: &[f64]) -> EntityGeometry<u32> {
+        EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: points.to_vec(),
+            ends,
+            nodes: Some(nodes.to_vec()),
+        })
+    }
+
+    #[test]
+    fn nodes_run_from_0_to_1_one_per_point_of_an_open_spline() {
+        let natural = CubicEnds::Open([None, None]);
+        assert!(!spline_at(&[1, 2, 3], natural, &[0.0, 0.2, 1.0]).is_degenerate());
+        for nodes in [
+            &[0.0, 1.0][..],
+            &[0.0, 0.5, 0.5, 1.0],
+            &[0.0, 0.0, 1.0],
+            &[0.0, 1.0, 1.0],
+            &[0.1, 0.5, 1.0],
+            &[0.0, 0.5, 0.9],
+            &[0.0, 1.5, 1.0],
+            &[0.0, f64::NAN, 1.0],
+            &[],
+        ] {
+            assert!(spline_at(&[1, 2, 3], natural, nodes).is_degenerate(), "{nodes:?}");
+        }
+        assert!(spline_at(&[1, 2, 3], CubicEnds::Closed, &[0.0, 0.5, 1.0]).is_degenerate());
+    }
+
+    #[test]
+    fn a_spline_keeps_its_nodes_without_a_point_and_scales_a_derivative_after_an_end() {
+        let given = |start, end| CubicEnds::Open([start, end]);
+        let (d, e) = (Some(Vec3::X), Some(Vec3::Y));
+        let s = spline_at(&[1, 2, 3, 4], given(d, e), &[0.0, 0.5, 0.75, 1.0]);
+        let without = |point| s.without_point(&point).expect("goes on");
+        assert_eq!(without(2), spline_at(&[1, 3, 4], given(d, e), &[0.0, 0.75, 1.0]));
+        let half = Some(Vec3::Y * 0.5);
+        assert_eq!(without(1), spline_at(&[2, 3, 4], given(None, half), &[0.0, 0.5, 1.0]));
+        let most = Some(Vec3::X * 0.75);
+        assert_eq!(
+            without(4),
+            spline_at(&[1, 2, 3], given(most, None), &[0.0, 0.5 / 0.75, 1.0])
+        );
     }
 
     #[test]

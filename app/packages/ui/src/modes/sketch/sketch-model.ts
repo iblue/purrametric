@@ -170,19 +170,54 @@ export function letsGoOf(points: ReadonlySet<NameId>, geometry: ViewGeometry): b
   }
 }
 
-/** The kinds of entities that have two ends between which they can be split, and beyond which they can be extended. */
-export function isOpenPiece(
+/** The kinds of entities that can be extended beyond their ends. */
+export function isExtendable(
   geometry: ViewGeometry,
 ): geometry is Extract<ViewGeometry, { readonly type: 'line' | 'arc' }> {
   return geometry.type === 'line' || geometry.type === 'arc';
 }
 
+/** Whether an entity is a curve with two ends, between which it can be split. */
+export function hasTwoEnds(geometry: ViewGeometry): boolean {
+  switch (geometry.type) {
+    case 'line':
+    case 'arc':
+    case 'ellipticalArc':
+      return true;
+    case 'interpolatingSpline':
+      return geometry.ends.type === 'open';
+    case 'point':
+    case 'circle':
+    case 'ellipse':
+    case 'text':
+      return false;
+  }
+}
+
+/** The points of the geometry of a curve with two ends that lie on it between them. */
+function pointsBetweenEnds(geometry: ViewGeometry): readonly NameId[] {
+  switch (geometry.type) {
+    case 'arc':
+    case 'ellipticalArc':
+      return [geometry.mid];
+    case 'interpolatingSpline':
+      return geometry.points.slice(1, -1);
+    case 'point':
+    case 'line':
+    case 'circle':
+    case 'ellipse':
+    case 'text':
+      return [];
+  }
+}
+
 /**
- * The lines and arcs of the user a point of the sketch lies on, as far as the sketch says so: those a `PointOnCurve` or
- * a `Midpoint` keeps it on, and the arc it is the middle of; each once. Not those of a derivation, which are not cut.
+ * The curves of the user with two ends a point of the sketch lies on between them, as far as the sketch says so: those a
+ * `PointOnCurve` or a `Midpoint` keeps it on, the arc it is the middle of, and the spline it is a fit point of; each
+ * once. Not those of a derivation, which are not cut.
  *
  * # Cost
- * O(entities + constraints).
+ * O(entities with their points + constraints).
  */
 export function piecesThrough(point: NameId, lookup: SketchLookup): readonly NameId[] {
   const pieces = new Set<NameId>();
@@ -194,13 +229,13 @@ export function piecesThrough(point: NameId, lookup: SketchLookup): readonly Nam
     }
   }
   for (const { name, geometry } of lookup.sketch.entities) {
-    if (geometry.type === 'arc' && geometry.mid === point) {
+    if (pointsBetweenEnds(geometry).includes(point)) {
       pieces.add(name);
     }
   }
   return [...pieces].filter((name) => {
     const entity = lookup.entity(name);
-    return entity !== null && entity.derivation === null && isOpenPiece(entity.geometry);
+    return entity !== null && entity.derivation === null && hasTwoEnds(entity.geometry);
   });
 }
 

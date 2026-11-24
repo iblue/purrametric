@@ -169,6 +169,7 @@ pub(crate) fn spline_edits(first: usize, points: &[(f64, f64)], ends: CubicEnds<
         geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
             points: (0..points.len()).map(|i| created(first + i, 0)).collect(),
             ends,
+            nodes: None,
         }),
         construction: false,
     });
