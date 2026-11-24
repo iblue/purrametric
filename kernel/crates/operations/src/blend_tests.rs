@@ -2098,6 +2098,63 @@ fn a_wall_flush_with_the_cross_section_at_the_end_grows_over_the_end_face() {
     assert_valid_with_volume(&mut world, body, 4000.0 - spandrel(2.0) * 10.0);
 }
 
+#[test]
+fn a_wall_flush_beside_one_rim_ends_the_blend_where_another_face_lies_beyond_the_other_rim() {
+    // A block 10 × 10 × 5 and behind it, from y = 10, a taller one of height 8 whose side widens from (10, 10) to
+    // (15, 20) and whose top edge over that side is chamfered by 3, down to the height of the block. Five edges meet in
+    // (10, 10, 5), where the edge to blend ends: the chamfer lies between the wall y = 10, which rises flush with the
+    // cross section from the top of the block, and the side of the taller block, which lies beyond the side of the
+    // block. The wall grows over the end face and keeps its ID and name, so the blend adds one face only. The body
+    // loses the cross section of the blend over the length 10 of the edge.
+    const R: f64 = 1.0;
+    for rounded in [true, false] {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 5.0));
+        let tall = prism_at(
+            &mut world,
+            2,
+            &[(0.0, 10.0), (10.0, 10.0), (15.0, 20.0), (0.0, 20.0)],
+            0.0,
+            8.0,
+        );
+        let top = edge_between(&world, tall, Vec3::new(10.0, 10.0, 8.0), Vec3::new(15.0, 20.0, 8.0));
+        chamfer(&mut world, tall, vec![top], 3.0, 3.0).expect("the chamfer down to the height of the block");
+        world.boolean(body, &[tall], BoolOp::Unite).expect("the taller block");
+        name_all(&mut world);
+        let corner = Vec3::new(10.0, 10.0, 5.0);
+        let edges_at_corner = world
+            .body(body)
+            .vertices()
+            .find(|v| v.point().dist(corner) < 1e-9)
+            .map(|v| v.edges().count())
+            .expect("the vertex where the edge ends");
+        assert_eq!(edges_at_corner, 5, "the chamfer ends in the vertex");
+        let edge = edge_between(&world, body, Vec3::new(10.0, 0.0, 5.0), corner);
+        let flush = |world: &World| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| {
+                    matches!(f.surface(), Surface::Plane(p) if (p.frame().origin().y - 10.0).abs() < 1e-9
+                        && p.frame().z().cross(Vec3::Y).length() < 1e-9)
+                })
+                .map(|f| (f.id(), f.name().clone()))
+                .expect("the wall at y = 10")
+        };
+        let before = flush(&world);
+        let (result, taken) = if rounded {
+            (fillet(&mut world, body, &[(vec![edge], R)]), spandrel(R))
+        } else {
+            (chamfer(&mut world, body, vec![edge], R, R), R * R / 2.0)
+        };
+        let result = result.expect("the blend ends in the wall");
+        assert_eq!(result.faces.len(), 1, "the blend only: the wall takes the end face");
+        assert_eq!(flush(&world), before, "the wall keeps its ID and name");
+        let chamfered = 3.0 * 3.0 / 2.0 * sqrt(125.0);
+        assert_valid_with_volume(&mut world, body, 1500.0 - chamfered - taken * 10.0);
+    }
+}
+
 /// The vertex of [`saddle_of_two_blocks`] with four edges.
 const SADDLE: Vec3 = Vec3::new(5.0, 0.0, 10.0);
 

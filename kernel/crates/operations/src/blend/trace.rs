@@ -2829,6 +2829,14 @@ struct SectionEnd {
 }
 
 impl SectionEnd {
+    /// True if a face flush with the cross section grows over this end face beside a rim of it, and no one face lies
+    /// beyond both rims. A face beyond both (the side of a block whose top edge is rounded up to the corner) caps the
+    /// blend as any face at the vertex does, and the search for a cap finds it; a face flush beside one rim only cuts
+    /// the blend in its cross section, which ends the band there whatever lies beyond the other rim.
+    fn grows_beside_a_rim_of_another_face(&self) -> bool {
+        self.grows.iter().any(Option::is_some) && !matches!(self.grows, [Some(a), Some(b)] if a == b)
+    }
+
     /// True if this end at a wall that grows over one side only ([`Builder::flush_end`]) does not end the `piece`
     /// because another blend of the operation takes part at it: an edge of a chain through its vertex (the wall itself
     /// is rounded there, also by a later round of the operation), or the contact curve on the support it stays on lying
@@ -2912,7 +2920,8 @@ fn rims_passing_each_other(world: &World, sections: &BTreeMap<(usize, usize), Se
 enum SectionAsked {
     /// After the search for a cap found none: a contact curve stays on its support up to the end of the sheet.
     Fallback,
-    /// Before the loops: both contact curves leave their supports at the vertex, onto faces flush with the section.
+    /// Before the loops: both contact curves leave their supports at the vertex, at least one of them onto a face flush
+    /// with the section.
     Flush,
     /// Before the loops: one contact curve leaves its support at the vertex, the other lies inside its support there,
     /// whatever ends it farther on ([`Builder::flush_end`]).
@@ -8803,11 +8812,14 @@ impl<'w> Builder<'w> {
     /// The end `k` of the piece `index` at the vertex `v` where its chain ends, if a plane face at `v` lies flush with
     /// the cross section and no cap of the blend lies nearer. Two cases, decided before the loops as a [`SectionEnd`]:
     ///
-    /// - Both contact curves leave their supports right there, and a face beyond their edges lies flush with the cross
-    ///   section. No face caps such a blend: two faces on one plane meet in v (the walls of an arm and of the column on
-    ///   it, at the foot of the column), the cross section of the blend lies in that plane, and the spandrel between it
-    ///   and v closes the plane between them. The search for a cap finds nothing wrong there, since the contact curves
-    ///   do leave their supports, and the faces find no path around the spandrel in C5.
+    /// - Both contact curves leave their supports right there, and a face beyond one of their edges lies flush with
+    ///   the cross section, but no one face lies beyond both ([`SectionEnd::grows_beside_a_rim_of_another_face`]). The
+    ///   plane of the flush face crosses the whole band at its end, and no closure lies nearer: both contact curves lie
+    ///   on their supports up to there. The spandrel between the cross section and v closes the plane between the rims:
+    ///   two faces on one plane meet in v (the walls of an arm and of the column on it, at the foot of the column), or
+    ///   the face beyond the other edge lies in another plane and keeps its boundary. The search for a cap finds nothing
+    ///   wrong there, since the contact curves do leave their supports, and the faces find no path around the spandrel
+    ///   in C5.
     /// - One contact curve leaves its support right there into a wall that grows over the end face, and the other lies
     ///   inside its support there, whatever ends it farther on: the wall and the material behind it go on beyond the
     ///   vertex, on both sides of the support the first curve left.
@@ -8837,19 +8849,17 @@ impl<'w> Builder<'w> {
             _ => false,
         };
         let flush_faces = self.world.vertex(v).faces().filter(across).count();
-        if flush_faces >= 2 {
-            match self.end_at_cross_section((index, piece), k, v, meets, SectionAsked::Flush) {
-                Ok(section) => {
-                    if let Some(section) = section.filter(|s| matches!(s.grows, [Some(a), Some(b)] if a != b)) {
-                        return Ok(Some(section));
-                    }
-                }
-                Err(BlendError::NoCap(_)) => {}
-                Err(other) => return Err(other),
-            }
-        }
         if flush_faces == 0 {
             return Ok(None);
+        }
+        match self.end_at_cross_section((index, piece), k, v, meets, SectionAsked::Flush) {
+            Ok(section) => {
+                if let Some(section) = section.filter(SectionEnd::grows_beside_a_rim_of_another_face) {
+                    return Ok(Some(section));
+                }
+            }
+            Err(BlendError::NoCap(_)) => {}
+            Err(other) => return Err(other),
         }
         // A plain cap: the face meets both supports along edges towards their contact points. Most ends stop here. The
         // contact points at the end of the sheet: at the vertex, or where the piece ends before it (its cross sections

@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-223257: a revolved part rounded and chamfered, a block extruded onto it (Extrude 2), then the top edge of the block rounded with r = 1 (Fillet 4). At the far end of the edge both contact curves leave their supports right at the cross section, across straight edges through the vertex: the one on the top of the block onto a plane face that lies in the plane of the cross section, the one on the side onto the face of Chamfer 1, which leans away from the band, so that its cut with the blend lies on its continuation only. The round failed with Unclosed: the end was taken for a cap by the faces at the vertex, and the chamfer face found no path. Expected: the end at the cross section, the end face grown into the flush face."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 20
+edges = 42
+vertices = 23
+genus = 1
+volume = 626220.7850549584
+area = 65004.79261880329
+centroid = [-3.609372538414729, -0.09191972739706, 18.201328879987447]

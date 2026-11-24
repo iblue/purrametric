@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-223311: the part of report 223257, the same top edge of the block chamfered with equal distances 1 (Chamfer 2) instead of rounded. At the far end of the edge both rims of the chamfer leave their supports right at the cross section, onto a plane face in the plane of the cross section and onto the face of Chamfer 1, which leans away from the band. The chamfer failed with Unclosed as the round did. Expected: the end at the cross section, the end face grown into the flush face."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 20
+edges = 42
+vertices = 23
+genus = 1
+volume = 626212.324638135
+area = 65000.72163524412
+centroid = [-3.610360813004528, -0.09193014013689144, 18.201088587348043]
