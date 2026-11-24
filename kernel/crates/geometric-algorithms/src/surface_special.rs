@@ -7,7 +7,7 @@
 //! | plane × cone | oblique, not through the apex | an ellipse where the plane meets every generator of the half cone (by Dandelin's spheres in the plane of symmetry); a parabola or a hyperbola traced from its vertex, which the closed form gives, without a search for start points |
 //! | plane × cone | through the apex | none, one (`Tangential`) or two generators, ending at the apex in a point `Junction`; or only the apex, `Touching` |
 //! | plane × torus | the axis in the plane | the two circles of the tube rotated into the plane (about the axis moved into it, within the tolerance), lines of constant u; on a spindle torus the arcs end at its points on the axis in points `Junction` |
-//! | cone × cone | common apex | the common generators: directions at the half angle of each cone from its axis, none, one (`Tangential`) or two, ending at the apex in a point `Junction` |
+//! | cone × cone | apices within the tolerance of each other | the common generators: directions at the half angle of each cone from its axis, none, one (`Tangential`) or two, lines from the apex of the first cone, ending there in a point `Junction`; each states how far it runs from the generators of both cones |
 //! | cylinder × cylinder | equal radii, axes crossing in O | every common point has equal distances from both axes, so lies in one of the planes (p − O) · (d₁ ∓ d₂) = 0: two ellipses (plane × cylinder each), crossing at O ± r · (d₁ × d₂) / \|d₁ × d₂\| where the cylinders touch; there each is split, the four arcs ending in two points `Junction` |
 //!
 //! Lines and circles have exact curves in the parameter planes (generators and circles of the tube are parameter
@@ -18,7 +18,7 @@ use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
     Circle, Cone, Curve, CurveEval, Cylinder, DomainLimit, Ellipse, Frame, Line, Line2, PCurve, PCurveEval, Plane,
-    Surface, Torus,
+    Surface, SurfaceEval, Torus,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact,
@@ -128,10 +128,28 @@ fn plane_cylinder(pair: Pair<'_>, plane: &Plane, cylinder: &Cylinder, tol: f64) 
     Ok(Some(geometry))
 }
 
+/// The lift of `line` onto `cone` along a generator, over the parameters from 0 to `reach`: the line of constant u at
+/// the azimuth of its direction about the axis (0 for a direction along the axis), from v at the apex, and the largest
+/// distance of the line from that generator at the same parameter. The line and the generator are both affine in the
+/// parameter, so their distance is convex and largest at an end of the range: at 0 the distance of the start of the
+/// line from the apex, at `reach` that of the two after their directions have run apart over it. For a line from the
+/// apex along a generator both vanish up to the rounding; any other line is told how far it runs from the generator.
+///
+/// # Cost
+/// Two evaluations of the cone.
+fn along_generator(cone: &Cone, line: &Line, reach: f64) -> (Lift, f64) {
+    let u = cone.frame().local_vector(line.direction()).azimuth();
+    let v = cone.apex_v();
+    let apart = |t: f64| line.eval(t).dist(cone.eval(u, v + t));
+    let lift = Lift::Exact(PCurve::Line2(Line2::new(Vec2::new(u, v), Vec2::Y)));
+    (lift, larger_tolerance(apart(0.0), apart(reach)))
+}
+
 /// The generators of a cone in the directions `ds` from its apex, each a line from the apex (shared as the point
 /// `apex`) along the generator: on the cone the line of constant u from v at the apex, on `other` the curve of `lift`.
-/// A direction decided as a touch within a tolerance misses the cone by a small angle ε, |d · z − cos α| / sin α; its
-/// line then deviates from the cone by ε over its reach, which its deviation states (at least the linear resolution).
+/// A direction decided as a touch within a tolerance misses the cone by a small angle; the deviation of its line
+/// states how far it runs from its generator over its reach ([`along_generator`]), and from `other` what the lift
+/// there gives.
 fn generators(
     pair: Pair<'_>,
     cone_is_a: bool,
@@ -141,7 +159,6 @@ fn generators(
     contact: Contact,
     geometry: &mut Geometry,
 ) -> Result<(), Unclosed> {
-    let f = cone.frame();
     let top = cone.apex();
     let point = geometry.points.len();
     geometry.points.push(IntersectionPoint {
@@ -156,15 +173,10 @@ fn generators(
         hint: None,
     });
     let reach = pair.region.space.diagonal() + pair.region.space.center().dist(top);
-    let (sin, cos) = sin_cos(cone.half_angle());
     for &d in ds {
-        let off = (d.dot(f.z()) - cos).abs() / sin;
-        let line = Curve::Line(Line::new(top, d));
-        let local = f.local_vector(d).xy();
-        let on_cone = Lift::Exact(PCurve::Line2(Line2::new(
-            Vec2::new(local.azimuth(), cone.apex_v()),
-            Vec2::Y,
-        )));
+        let line = Line::new(top, d);
+        let (on_cone, own) = along_generator(cone, &line, reach);
+        let line = Curve::Line(line);
         let (on_other, shift) = other(&line, reach)?;
         let lifts = if cone_is_a {
             [&on_cone, &on_other]
@@ -177,7 +189,7 @@ fn generators(
             lifts,
             stops: &[Stop::Shared(0.0, point)],
             contact,
-            deviation: larger_tolerance(off * reach, shift),
+            deviation: larger_tolerance(own, shift),
         };
         emit(pair, &lifted, geometry)?;
     }
@@ -443,7 +455,10 @@ fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result
     Ok(Some(geometry))
 }
 
-/// Two cones with a common apex, not about a common axis: their common generators.
+/// Two cones whose apices lie within the tolerance of each other, not about a common axis: their common generators, as
+/// lines from the apex of the first. On the second cone a line lies along the generator at its azimuth from the apex
+/// of that cone, off it by the distance of the apices and by what its direction misses that generator
+/// ([`along_generator`]).
 fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (zx, zy) = (x.frame().z(), y.frame().z());
     if !x.apex().coincides(y.apex(), tol) || zx.is_parallel_within(zy, size(pair.region), tol) {
@@ -453,17 +468,11 @@ fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry
     let (_, cy) = sin_cos(y.half_angle());
     let (ds, contact) = common_directions(zx, cx, zy, cy, ANGULAR_RESOLUTION);
     let mut geometry = Geometry::default();
-    let on_y = |line: &Curve, _reach: f64| -> Result<(Lift, f64), Unclosed> {
+    let on_y = |line: &Curve, reach: f64| -> Result<(Lift, f64), Unclosed> {
         let Curve::Line(l) = line else {
             unreachable!("a generator is a line")
         };
-        let local = y.frame().local_vector(l.direction()).xy();
-        // A generator of the other cone: its line of constant u, which moves no point.
-        let lift = Lift::Exact(PCurve::Line2(Line2::new(
-            Vec2::new(local.azimuth(), y.apex_v()),
-            Vec2::Y,
-        )));
-        Ok((lift, 0.0))
+        Ok(along_generator(y, l, reach))
     };
     generators(pair, true, x, &ds, on_y, contact, &mut geometry)?;
     Ok(Some(geometry))
@@ -559,6 +568,40 @@ mod tests {
             .expect("a closed form");
         on_both(a, b, &x);
         x
+    }
+
+    /// What the rounding of the evaluations may add to a measured distance of points of the tests, which lie within
+    /// 40 of the origin: a few hundred spacings of `f64` numbers there.
+    const MEASURED: f64 = 1e-12;
+
+    /// Every branch lies within the deviation it states of its images on both surfaces, the points of its curves in
+    /// the parameter planes at the same parameter, up to the rounding of the measurement.
+    fn within_its_deviation(a: &Surface, b: &Surface, x: &SurfaceIntersection) {
+        for br in &x.branches {
+            for k in 0..=16 {
+                let t = br.t0 + (br.t1 - br.t0) * k as f64 / 16.0;
+                let p = br.curve.eval(t);
+                for (s, uv) in [(a, br.pcurve_a.eval(t)), (b, br.pcurve_b.eval(t))] {
+                    let d = s.eval(uv.x, uv.y).dist(p);
+                    assert!(
+                        d <= br.deviation + MEASURED,
+                        "{d} off {s:?} at {t}, stated {}",
+                        br.deviation
+                    );
+                }
+            }
+        }
+    }
+
+    /// The cone of [`cone`] turned to the axis `w` about the common apex and moved by `offset`.
+    fn cone_about(w: Vec3, offset: Vec3) -> Surface {
+        let height = 2.0;
+        let radius = height * pm_numerics::tan(std::f64::consts::FRAC_PI_6);
+        Surface::Cone(Cone::new(
+            frame(w * height + offset, w),
+            radius,
+            std::f64::consts::FRAC_PI_6,
+        ))
     }
 
     #[test]
@@ -786,6 +829,121 @@ mod tests {
         assert_eq!(x.branches.len(), 2, "the cones cross along two generators");
         for br in &x.branches {
             assert!(matches!(br.curve, Curve::Line(_)));
+        }
+    }
+
+    #[test]
+    fn a_line_beside_a_generator_lies_off_it_by_the_larger_distance_of_its_ends() {
+        let Surface::Cone(k) = cone() else {
+            unreachable!("the fixture is a cone")
+        };
+        let reach = 12.0;
+        // The generator at u = 0.7 and the normal of the cone along it: a line turned towards the normal keeps its
+        // azimuth, so it is lifted onto this generator.
+        let g = k.eval(0.7, k.apex_v() + 1.0) - k.apex();
+        let n = k.normal(0.7, 0.0);
+        // The distance of a line from its lift at 65 places over the reach: the general way.
+        let sampled = |line: &Line, lift: &Lift| -> Vec<f64> {
+            let Lift::Exact(pcurve) = lift else {
+                panic!("a generator is a parameter line, got {lift:?}")
+            };
+            (0..=64)
+                .map(|i| {
+                    let t = reach * i as f64 / 64.0;
+                    let uv = pcurve.eval(t);
+                    k.eval(uv.x, uv.y).dist(line.eval(t))
+                })
+                .collect()
+        };
+        let largest = |distances: &[f64]| distances.iter().copied().fold(0.0, f64::max);
+
+        // The generator itself: on it.
+        let on = Line::new(k.apex(), g.normalized().expect("a generator has a direction"));
+        let (lift, deviation) = along_generator(&k, &on, reach);
+        assert!(deviation < MEASURED, "{deviation}");
+        assert!(largest(&sampled(&on, &lift)) < MEASURED);
+
+        // From beside the apex, running away from the generator: farthest at the end of the reach.
+        let start = k.apex() + Vec3::new(3e-4, -2e-4, 1e-4);
+        let away = (g + Vec3::new(0.3, -0.5, 0.2) * 1e-3)
+            .normalized()
+            .expect("near the generator");
+        let leaving = Line::new(start, away);
+        let (lift, deviation) = along_generator(&k, &leaving, reach);
+        let distances = sampled(&leaving, &lift);
+        assert!((deviation - largest(&distances)).abs() < MEASURED);
+        assert!((deviation - distances[64]).abs() < MEASURED, "largest at the end");
+        assert!(
+            deviation > 2.0 * distances[0],
+            "{deviation} against {} at the start",
+            distances[0]
+        );
+
+        // From beside the apex along the normal, running towards the generator and half way to it over the reach:
+        // farthest at the start, the distance from the apex.
+        let beside = 4e-4;
+        let towards = (g - n * (beside / (2.0 * reach)))
+            .normalized()
+            .expect("near the generator");
+        let nearing = Line::new(k.apex() + n * beside, towards);
+        let (lift, deviation) = along_generator(&k, &nearing, reach);
+        let distances = sampled(&nearing, &lift);
+        assert!((deviation - largest(&distances)).abs() < MEASURED);
+        assert!(
+            (deviation - beside).abs() < MEASURED,
+            "largest at the start: {deviation}"
+        );
+        assert!(distances[64] < 0.75 * beside, "{} at the end", distances[64]);
+    }
+
+    #[test]
+    fn the_generators_of_two_cones_whose_apices_lie_apart_within_the_tolerance_state_how_far_they_run_from_both() {
+        // The cones of `two_cones_with_a_common_apex_meet_in_common_generators`, the tilted one moved across by 0.6 of
+        // the tolerance: the apices are one within the tolerance, the lines start at the apex of the first cone and run
+        // along generators of the second beside them, the distance of the apices away. Whichever cone is first.
+        let tol = 100.0 * LINEAR_RESOLUTION;
+        let apart = 0.6 * tol;
+        let a = cone();
+        let w = Vec3::new(0.0, 1.0, 1.0).normalized().expect("not zero");
+        let b = cone_about(w, Vec3::X * apart);
+        for (first, second) in [(&a, &b), (&b, &a)] {
+            let x = first
+                .intersect(second, &region(first, second), &Hints::default(), tol)
+                .expect("a closed form");
+            assert_eq!(x.branches.len(), 2, "the cones cross along two generators");
+            within_its_deviation(first, second, &x);
+            for br in &x.branches {
+                assert!(matches!(br.curve, Curve::Line(_)));
+                assert!(
+                    (br.deviation - apart).abs() < MEASURED,
+                    "{} stated, the apices {apart} apart",
+                    br.deviation
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_generator_along_which_two_cones_touch_states_how_far_it_runs_from_both() {
+        // Half angles of 30° and the axes 60° apart: the cones touch along the generator between the axes. The second
+        // moved across that generator by 0.6 of the tolerance.
+        let tol = 100.0 * LINEAR_RESOLUTION;
+        let apart = 0.6 * tol;
+        let a = cone();
+        let (sin, cos) = sin_cos(std::f64::consts::FRAC_PI_3);
+        let b = cone_about(Vec3::new(sin, 0.0, cos), Vec3::Y * apart);
+        for (first, second) in [(&a, &b), (&b, &a)] {
+            let x = first
+                .intersect(second, &region(first, second), &Hints::default(), tol)
+                .expect("a closed form");
+            assert_eq!(x.branches.len(), 1, "the cones touch along one generator");
+            assert_eq!(x.branches[0].contact, Contact::Tangential);
+            within_its_deviation(first, second, &x);
+            assert!(
+                (x.branches[0].deviation - apart).abs() < MEASURED,
+                "{} stated, the apices {apart} apart",
+                x.branches[0].deviation
+            );
         }
     }
 
