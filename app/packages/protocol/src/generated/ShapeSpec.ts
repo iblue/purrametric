@@ -84,4 +84,16 @@ center: R,
 /**
  * A position on the circle, which sets its radius.
  */
-on: [number, number, number], };
+on: [number, number, number], } | { "type": "ellipse", 
+/**
+ * Centre point.
+ */
+center: R, 
+/**
+ * The end of one semi-axis.
+ */
+major: R, 
+/**
+ * A position whose distance from the line of that semi-axis is the length of the other.
+ */
+width: [number, number, number], };

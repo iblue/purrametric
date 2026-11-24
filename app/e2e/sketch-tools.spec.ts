@@ -1,0 +1,179 @@
+// The tools and relations of the sketcher that change what is drawn, as a user meets them: the ellipse, split, extend,
+// collinear and symmetric. Checked against what the kernel reported (the sketch in the store), never against pixels.
+import type { Page } from '@playwright/test';
+
+import { appUrl, expect, snapshot, test } from './fixtures';
+import {
+  addCircle,
+  addLine,
+  clickAt,
+  constraintTypes,
+  measureView,
+  openSketch,
+  openSketchView,
+  type Position,
+  SOLVED,
+  type ToPage,
+} from './sketch';
+
+/** Chooses a command of the sketcher by its id, in the command toolbar. */
+async function choose(page: Page, command: string): Promise<void> {
+  await page.locator(`.cm-btn[data-command="${command}"]`).click();
+}
+
+/** The positions of the ends of every line of the open sketch. */
+async function lines(page: Page): Promise<readonly (readonly [Position, Position])[]> {
+  const { points, entities } = await openSketchView(page);
+  const at = (name: number): Position => {
+    const point = points.find((candidate) => candidate.name === name);
+    if (!point) {
+      throw new Error('a line lies on points of the sketch');
+    }
+    return point.position;
+  };
+  return entities.flatMap(({ geometry }) =>
+    geometry.type === 'line' ? [[at(geometry.start), at(geometry.end)] as const] : [],
+  );
+}
+
+/** Expects a position, as solved. */
+function expectAt(actual: Position | undefined, [x, y]: Position): void {
+  if (!actual) {
+    throw new Error('a position');
+  }
+  expect(Math.hypot(actual[0] - x, actual[1] - y)).toBeLessThan(SOLVED);
+}
+
+/** Adds what lies at a position of the sketch to the selection. */
+async function addToSelection(page: Page, toPage: ToPage, at: Position): Promise<void> {
+  const { x, y } = toPage(at);
+  await page.mouse.move(x, y, { steps: 3 });
+  await page.keyboard.down('Control');
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.keyboard.up('Control');
+}
+
+test('an ellipse is drawn from its centre, the end of a semi-axis and its width', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await choose(page, 'tool.ellipse');
+  await clickAt(page, toPage, [10, 10]);
+  await clickAt(page, toPage, [40, 10]);
+  await clickAt(page, toPage, [20, 25]);
+  const { points, entities } = await openSketchView(page);
+  const geometry = entities.at(-1)?.geometry;
+  if (geometry?.type !== 'ellipse') {
+    throw new Error('an ellipse was drawn');
+  }
+  const at = (name: number) => points.find((point) => point.name === name)?.position ?? [0, 0];
+  const [center, major, minor] = [at(geometry.center), at(geometry.major), at(geometry.minor)];
+  const along = [major[0] - center[0], major[1] - center[1]] as const;
+  const across = [minor[0] - center[0], minor[1] - center[1]] as const;
+  expect(Math.abs(along[0] * across[0] + along[1] * across[1])).toBeLessThan(SOLVED);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('a line is split where it is clicked, and at the crossing of two lines on both', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addLine(page, [-30, 10], [40, 10]);
+  await choose(page, 'tool.split');
+  await clickAt(page, toPage, [-25, 10]);
+  expect(await lines(page)).toHaveLength(2);
+  expect(await constraintTypes(page)).toEqual(['collinear']);
+  // Off the middle of the piece it crosses, which would snap first, and off the axes of the origin.
+  await addLine(page, [20, -20], [20, 60]);
+  // At the crossing: the horizontal line is split, its new point on the vertical one.
+  await clickAt(page, toPage, [20, 10], [2, 0]);
+  const pieces = await lines(page);
+  expect(pieces).toHaveLength(4);
+  const crossing = pieces.find(([start]) => Math.hypot(start[0] - 20, start[1] - 10) < 1);
+  expectAt(crossing?.[0], [20, 10]);
+  expect((await constraintTypes(page)).toSorted()).toEqual(['collinear', 'collinear', 'pointOnCurve']);
+  // The new point now splits the vertical line it lies on.
+  await clickAt(page, toPage, [20, 10]);
+  expect(await lines(page)).toHaveLength(5);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('a line is extended at the clicked end to the clicked curve, with a preview over it', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addLine(page, [-30, 10], [0, 10]);
+  await addLine(page, [35, -20], [35, 50]);
+  await choose(page, 'tool.extend');
+  await clickAt(page, toPage, [-5, 10]);
+  // Beside the curve nothing changes; over it the kernel previews the extension.
+  const { x, y } = toPage([35, 30]);
+  await page.mouse.move(x, y, { steps: 3 });
+  await expect.poll(async () => (await lines(page))[0]?.[1][0]).toBeCloseTo(35, 6);
+  const beside = toPage([20, 35]);
+  await page.mouse.move(beside.x, beside.y, { steps: 3 });
+  await expect.poll(async () => (await lines(page))[0]?.[1][0]).toBeCloseTo(0, 6);
+  await clickAt(page, toPage, [35, 30]);
+  const [extended] = await lines(page);
+  expectAt(extended?.[0], [-30, 10]);
+  expectAt(extended?.[1], [35, 10]);
+  expect(await constraintTypes(page)).toEqual(['pointOnCurve']);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('an extension that meets its target nowhere is refused with a message', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addLine(page, [-30, 10], [0, 10]);
+  await addCircle(page, [30, 40], 10);
+  await choose(page, 'tool.extend');
+  await clickAt(page, toPage, [-5, 10]);
+  await clickAt(page, toPage, [30, 30]);
+  expectAt((await lines(page))[0]?.[1], [0, 10]);
+  expect((await snapshot(page)).notices).toHaveLength(1);
+});
+
+test('two lines become collinear', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addLine(page, [-30, 10], [-10, 12]);
+  await addLine(page, [10, 14], [30, 12]);
+  await choose(page, 'tool.select');
+  await addToSelection(page, toPage, [-22, 10.8]);
+  await addToSelection(page, toPage, [23, 12.7]);
+  await choose(page, 'constraint.collinear');
+  await expect.poll(() => constraintTypes(page)).toEqual(['collinear']);
+  const [first, second] = await lines(page);
+  if (!first || !second) {
+    throw new Error('two lines were added');
+  }
+  const [start, end] = first;
+  const [dx, dy] = [end[0] - start[0], end[1] - start[1]];
+  for (const [x, y] of second) {
+    expect(Math.abs(dx * (y - start[1]) - dy * (x - start[0])) / Math.hypot(dx, dy)).toBeLessThan(SOLVED);
+  }
+});
+
+test('two points become mirror images at a line', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  // The axis, and a line on each side whose upper ends are mirrored.
+  await addLine(page, [0, -30], [0, 45]);
+  await addLine(page, [-30, 5], [-22, 30]);
+  await addLine(page, [28, 5], [18, 33]);
+  await choose(page, 'tool.select');
+  await addToSelection(page, toPage, [-22, 30]);
+  await addToSelection(page, toPage, [18, 33]);
+  await addToSelection(page, toPage, [0, 20]);
+  await choose(page, 'constraint.symmetric');
+  await expect.poll(() => constraintTypes(page)).toEqual(['symmetric']);
+  const [axis, left, right] = await lines(page);
+  if (!axis || !left || !right) {
+    throw new Error('three lines were added');
+  }
+  const [a, b] = [left[1], right[1]];
+  const along = [axis[1][0] - axis[0][0], axis[1][1] - axis[0][1]] as const;
+  const length = Math.hypot(along[0], along[1]);
+  const across = [b[0] - a[0], b[1] - a[1]] as const;
+  expect(Math.abs(across[0] * along[0] + across[1] * along[1]) / length).toBeLessThan(SOLVED);
+  const middle = [(a[0] + b[0]) / 2 - axis[0][0], (a[1] + b[1]) / 2 - axis[0][1]] as const;
+  expect(Math.abs(along[0] * middle[1] - along[1] * middle[0]) / length).toBeLessThan(SOLVED);
+});

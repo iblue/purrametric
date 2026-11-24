@@ -6,7 +6,7 @@ use pm_naming::Name;
 use pm_numerics::{Vec3, Vector};
 
 use crate::constraint::{Constraint, GeometricConstraint as G, ValueConstraint as V};
-use crate::edit::SketchEdit;
+use crate::edit::{SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{EllipseEntity, EllipticalArcEntity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
@@ -355,7 +355,7 @@ fn splitting_a_line_gives_two_collinear_pieces() {
     }));
     edits.push(condition(G::HorizontalLine { line: created(2, 0) }));
     let (s, c) = build(&edits);
-    let (split, pieces) = s.split(&c[2][0], &c[3][0]).expect("splits");
+    let (split, pieces) = s.split(&c[2][0], SplitPlace::At(c[3][0].clone())).expect("splits");
     assert_eq!(pieces.len(), 2);
     assert_eq!(pieces[0].to_text(), "Sketch 1 / Line 1 ‹Sketch 1: Piece, Stored 1›");
     assert_eq!(pieces[1].root(), c[2][0]);
@@ -370,8 +370,110 @@ fn splitting_a_line_gives_two_collinear_pieces() {
     assert!(kinds[0].starts_with("Geometric(HorizontalLine"));
     assert!(kinds[1].starts_with("Geometric(Collinear"));
     assert_eq!(split.analysis().degrees_of_freedom, 4);
-    let not_on = s.split(&c[2][0], &c[0][0]);
-    assert!(matches!(not_on, Err(SketchError::Degenerate(_))));
+    let at_an_end = s.split(&c[2][0], SplitPlace::At(c[0][0].clone()));
+    assert!(matches!(at_an_end, Err(SketchError::Degenerate(_))));
+}
+
+#[test]
+fn a_line_is_split_at_the_point_of_it_nearest_to_a_position() {
+    let (s, c) = build(&line_edits(0, 0.0, 0.0, 8.0, 6.0));
+    // 5 along the line and 0.5 beside it.
+    let (split, created) = s
+        .edit(&[SketchEdit::Split {
+            entity: named(&c[2][0]),
+            at: SplitPlace::Nearest(Vec3::new(4.0 - 0.3, 3.0 + 0.4, 7.0)),
+        }])
+        .expect("splits");
+    // Two pieces, the point between them, Collinear.
+    assert_eq!(created[0].len(), SPLIT_PIECES + 2);
+    assert!(position(&split, &created[0][SPLIT_PIECES]).coincides(Vec3::new(4.0, 3.0, 0.0), SOLVED));
+    let between = split.point_id(&created[0][SPLIT_PIECES]).expect("a point");
+    let ends: Vec<_> = created[0][..SPLIT_PIECES]
+        .iter()
+        .map(|name| split.entity(entity_id(&split, name)).geometry.ends().expect("a line"))
+        .collect();
+    assert_eq!((ends[0].1, ends[1].0), (between, between));
+    // A later edit of the batch takes the new point: the split of a line at its crossing with another.
+    let crossing = [line_edits(0, 0.0, 0.0, 10.0, 0.0), line_edits(3, 4.0, -2.0, 4.0, 2.0)].concat();
+    let (s, c) = build(&crossing);
+    let (split, created) = s
+        .edit(&[
+            SketchEdit::Split {
+                entity: named(&c[2][0]),
+                at: SplitPlace::Nearest(Vec3::new(4.01, 0.0, 0.0)),
+            },
+            condition(G::PointOnCurve {
+                point: SketchRef::Created {
+                    edit: 0,
+                    index: SPLIT_PIECES,
+                },
+                curve: named(&c[5][0]),
+            }),
+        ])
+        .expect("splits");
+    let between = position(&split, &created[0][SPLIT_PIECES]);
+    assert!((between.y - position(&split, &c[0][0]).y).abs() < SOLVED);
+    assert!((between.x - position(&split, &c[3][0]).x).abs() < SOLVED);
+}
+
+#[test]
+fn a_split_at_the_nearest_point_is_the_split_at_that_point() {
+    let mut s = empty();
+    let c = point(&mut s, 0.0, 0.0);
+    let a = point(&mut s, 2.0, 0.0);
+    let m = point(&mut s, 0.0, 2.0);
+    let b = point(&mut s, -2.0, 0.0);
+    let on = Vec3::new(2.0 * pm_numerics::cos(1.0), 2.0 * pm_numerics::sin(1.0), 0.0);
+    let at = point(&mut s, on.x, on.y);
+    arc(&mut s, c, a, m, b);
+    let (s, _) = s.edit(&[]).expect("solves");
+    let arc_name = s.entities().next().expect("the arc").1.name.clone();
+    let at_point = s
+        .split(&arc_name, SplitPlace::At(s.point(at).name.clone()))
+        .expect("splits");
+    let nearest = s.split(&arc_name, SplitPlace::Nearest(on * 1.5)).expect("splits");
+    assert_eq!(at_point.1, nearest.1);
+    for (one, other) in at_point.1.iter().zip(&nearest.1) {
+        let curve = |s: &Sketch, name: &Name| s.entity_curve(entity_id(s, name)).expect("valid").expect("a curve");
+        let (one, other) = (curve(&at_point.0, one), curve(&nearest.0, other));
+        assert!((one.t0 - other.t0).abs() < SOLVED && (one.t1 - other.t1).abs() < SOLVED);
+    }
+}
+
+#[test]
+fn a_split_at_the_nearest_point_needs_one_between_the_ends() {
+    let (s, c) = build(&line_edits(0, 0.0, 0.0, 10.0, 0.0));
+    for beyond in [-3.0, 0.0, 10.0, 13.0] {
+        let split = s.split(&c[2][0], SplitPlace::Nearest(Vec3::new(beyond, 1.0, 0.0)));
+        assert_eq!(split.err(), Some(SketchError::Degenerate(c[2][0].clone())));
+    }
+    let (s, c) = build(&circle_edits(0, 0.0, 0.0, 2.0));
+    let split = s.split(&c[1][0], SplitPlace::Nearest(Vec3::new(2.0, 0.0, 0.0)));
+    assert_eq!(split.err(), Some(SketchError::WrongEntityKind(c[1][0].clone())));
+}
+
+#[test]
+fn a_point_on_two_lines_splits_both() {
+    let mut edits = line_edits(0, 0.0, 0.0, 10.0, 0.0);
+    edits.extend(line_edits(3, 3.0, -2.0, 5.0, 2.5));
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(4.1, 0.2, 0.0),
+    });
+    for at in [2, 5] {
+        edits.push(condition(G::PointOnCurve {
+            point: created(6, 0),
+            curve: created(at, 0),
+        }));
+    }
+    let (s, c) = build(&edits);
+    // Where the solve put the point on both lines.
+    let split = |line: usize| SketchEdit::Split {
+        entity: named(&c[line][0]),
+        at: SplitPlace::At(named(&c[6][0])),
+    };
+    let (split, _) = s.edit(&[split(2), split(5)]).expect("splits both");
+    let point = split.point_id(&c[6][0]).expect("the point stays");
+    assert_eq!(split.entities_on_point(point).len(), 2 * SPLIT_PIECES);
 }
 
 #[test]
@@ -385,7 +487,9 @@ fn splitting_an_arc_keeps_its_circle() {
     arc(&mut s, c, a, m, b);
     let (s, _) = s.edit(&[]).expect("solves");
     let arc_name = s.entities().next().expect("the arc").1.name.clone();
-    let (split, pieces) = s.split(&arc_name, &s.point(at).name).expect("splits");
+    let (split, pieces) = s
+        .split(&arc_name, SplitPlace::At(s.point(at).name.clone()))
+        .expect("splits");
     assert_eq!(pieces.len(), 2);
     assert_eq!(split.entities().count(), 2);
     // The old mid point is unused and gone; both pieces have new ones in their middle.
@@ -461,6 +565,18 @@ fn extending_a_line_reaches_its_target() {
     assert_eq!(backwards.err(), Some(SketchError::NoIntersection(c[2][0].clone())));
     let not_an_end = s.extend(&c[2][0], &c[3][0], &c[5][0]);
     assert!(matches!(not_an_end, Err(SketchError::NotOnEntity { .. })));
+}
+
+#[test]
+fn an_end_held_where_it_is_is_not_extended() {
+    let mut edits = line_edits(0, -3.0, 0.0, 2.0, 0.0);
+    edits.extend(line_edits(3, 5.0, -1.0, 5.0, 1.0));
+    let (s, c) = build(&edits);
+    // The end of the line becomes the origin, which stays at (0, 0).
+    let origin = s.point(s.origin()).name.clone();
+    let s = s.merge_points(&origin, &c[1][0]).expect("merges");
+    let held = s.extend(&c[2][0], &origin, &c[5][0]);
+    assert_eq!(held.err(), Some(SketchError::Origin));
 }
 
 #[test]

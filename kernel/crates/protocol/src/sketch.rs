@@ -74,12 +74,13 @@ pub enum SketchOp {
         /// The point that goes.
         remove: SketchRef,
     },
-    /// Split an entity at a point on it into two pieces.
+    /// Split a line or an arc into two pieces. Creates the pieces in the order along it, then its new points, the one
+    /// between the pieces first if it is new, then its new constraints.
     Split {
         /// The entity.
         entity: SketchRef,
-        /// The point.
-        at: SketchRef,
+        /// Where.
+        at: SplitPlaceSpec<SketchRef>,
     },
     /// Split an entity at all its intersections and delete the piece nearest to `pick`.
     Trim {
@@ -88,7 +89,8 @@ pub enum SketchOp {
         /// Where the user clicked, in the sketch's coordinates.
         pick: [f64; 3],
     },
-    /// Extend an entity at one end up to `target`.
+    /// Extend a line or an arc at one end up to `target`. Creates the constraint that keeps the end on the target, if the
+    /// target takes one.
     Extend {
         /// The entity.
         entity: SketchRef,
@@ -382,6 +384,23 @@ pub enum SplineEndsSpec {
     Closed,
 }
 
+/// Where an entity is split, on references `R` to points.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SplitPlaceSpec<R> {
+    /// At a point that lies on the entity.
+    At {
+        /// The point.
+        point: R,
+    },
+    /// At a new point: the point of the entity nearest to a position.
+    Nearest {
+        /// Where the user clicked, in the sketch's coordinates.
+        position: [f64; 3],
+    },
+}
+
 /// What one gesture draws, on references `R` to points; one variant per shape of the kernel's sketch. Positions are in
 /// the sketch's coordinates. Clicks that determine no shape are refused.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -449,6 +468,15 @@ pub enum ShapeSpec<R> {
         center: R,
         /// A position on the circle, which sets its radius.
         on: [f64; 3],
+    },
+    /// An ellipse around `center` with a semi-axis to `major`, the other one across it, with a new point at its end.
+    Ellipse {
+        /// Centre point.
+        center: R,
+        /// The end of one semi-axis.
+        major: R,
+        /// A position whose distance from the line of that semi-axis is the length of the other.
+        width: [f64; 3],
     },
 }
 

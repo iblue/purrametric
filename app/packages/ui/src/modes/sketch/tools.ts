@@ -20,6 +20,7 @@ export type SketchToolId =
   | 'centerRect'
   | 'slot'
   | 'circle'
+  | 'ellipse'
   | 'arc'
   | 'threePointArc'
   | 'tangentArc'
@@ -27,7 +28,9 @@ export type SketchToolId =
   | 'text'
   | 'point'
   | 'dimension'
-  | 'trim';
+  | 'trim'
+  | 'split'
+  | 'extend';
 
 /** What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on. */
 export interface LineOrigin {
@@ -240,17 +243,27 @@ function existingPoint({ target }: Snap): Ref | null {
 /**
  * Adds to a batch the relations a snap implies for a point of the sketch that lies where it is not yet related:
  * `Midpoint` on a line's middle, `PointOnCurve` on a curve, on what the kernel's points lie on and on the extension of a
- * line, horizontal or vertical with the centre of a quadrant and with every point it is aligned with.
+ * line, horizontal or vertical with the centre of a quadrant and with every point it is aligned with. No relation is
+ * made with the curve `without`, if one is given.
  *
  * # Preconditions
  * `snapped` stands for no existing point.
  */
-function relate(point: Ref, snapped: Snap, batch: SketchBatch): void {
+export function relate(point: Ref, snapped: Snap, batch: SketchBatch, without: NameId | null = null): void {
   const constrain = (constraint: OpConstraint) => batch.add({ type: 'addConstraint', constraint });
-  const onCurve = (curve: NameId) => constrain({ type: 'pointOnCurve', point, curve: named(curve) });
+  const onCurve = (curve: NameId) => {
+    if (curve !== without) {
+      constrain({ type: 'pointOnCurve', point, curve: named(curve) });
+    }
+  };
+  const middleOf = (line: NameId) => {
+    if (line !== without) {
+      constrain({ type: 'midpoint', point, line: named(line) });
+    }
+  };
   const { target, alignments, paths } = snapped;
   if (target.kind === 'midpoint') {
-    constrain({ type: 'midpoint', point, line: named(target.line) });
+    middleOf(target.line);
   } else if (target.kind === 'curve') {
     onCurve(target.curve);
   } else if (target.kind === 'offered') {
@@ -271,7 +284,7 @@ function relate(point: Ref, snapped: Snap, batch: SketchBatch): void {
         onCurve(offered.curve);
         break;
       case 'midpoint':
-        constrain({ type: 'midpoint', point, line: named(offered.curve) });
+        middleOf(offered.curve);
         break;
       case 'center':
       case 'arcMiddle':

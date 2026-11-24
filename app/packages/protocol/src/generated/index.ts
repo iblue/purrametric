@@ -160,6 +160,7 @@ export * from './SnapPointView';
 export * from './Snapshot';
 export * from './SolidPropertiesView';
 export * from './SplineEndsSpec';
+export * from './SplitPlaceSpec';
 export * from './SurfaceKind';
 export * from './TestFailure';
 export * from './TestOutcome';

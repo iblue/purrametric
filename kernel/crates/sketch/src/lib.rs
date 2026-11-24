@@ -88,7 +88,7 @@ pub use contours::SketchContour;
 pub use curve::{EntityCurve, NamedCurve};
 pub use derivation::{Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint};
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
-pub use edit::{FIRST_YIELDED, SketchEdit, SketchRef};
+pub use edit::{FIRST_YIELDED, SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
 pub use entity::{
     ArcEntity, CLOSED_SPLINE_POINTS, CircleEntity, EllipseEntity, EllipticalArcEntity, Entity, EntityGeometry,
     InterpolatingSplineEntity, LineEntity, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint,

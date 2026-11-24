@@ -256,6 +256,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.centerRect': 'Ein Rechteck aus Mittelpunkt und einer Ecke zeichnen.',
   'tip.tool.slot': 'Ein Langloch aus den Mittelpunkten seiner Enden und seiner Breite zeichnen.',
   'tip.tool.circle': 'Einen Kreis aus Mittelpunkt und einem Punkt darauf zeichnen.',
+  'tip.tool.ellipse': 'Eine Ellipse aus Mittelpunkt, Ende einer Halbachse und Länge der anderen zeichnen.',
   'tip.tool.arc': 'Einen Bogen aus Mittelpunkt, Anfang und Ende zeichnen.',
   'tip.tool.tangentArc': 'Eine Kurve mit einem Bogen fortsetzen, der entlang ihrer Tangente abgeht.',
   'tip.tool.spline': 'Eine glatte Kurve durch Punkte zeichnen.',
@@ -264,10 +265,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.point': 'Einen Punkt setzen.',
   'tip.tool.dimension': 'Einen Abstand, Radius, Durchmesser oder Winkel mit seinem Wert hinzufügen.',
   'tip.tool.trim': 'Das Stück eines Elements zwischen seinen Schnittpunkten entfernen.',
+  'tip.tool.split': 'Eine Linie oder einen Bogen in zwei Stücke teilen.',
+  'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
   'tip.constraint.vertical': 'Linien senkrecht machen oder Punkte übereinander bringen.',
   'tip.constraint.parallel': 'Linien parallel machen.',
   'tip.constraint.perpendicular': 'Zwei Linien rechtwinklig zueinander machen.',
+  'tip.constraint.collinear': 'Linien auf eine gemeinsame Gerade legen.',
   'tip.constraint.tangent': 'Zwei Kurven tangential machen.',
   'tip.constraint.equalLength': 'Linien gleich lang machen.',
   'tip.constraint.equalRadius': 'Kreisen oder Bögen denselben Radius geben.',
@@ -277,6 +281,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Punkte zu einem machen, z. B. einen Punkt in den Ursprung, oder einen Punkt auf den Mittelpunkt eines ' +
     'Kreises oder Bogens legen.',
   'tip.constraint.midpoint': 'Einen Punkt in die Mitte einer Linie legen.',
+  'tip.constraint.symmetric': 'Zwei Punkte zu Spiegelbildern an einer Linie machen.',
   'tip.constraint.concentric': 'Kreisen oder Bögen denselben Mittelpunkt geben.',
 
   'tool.select': 'Wählen',
@@ -285,6 +290,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.centerRect': 'Mittelpunkt-Rechteck',
   'tool.slot': 'Langloch',
   'tool.circle': 'Kreis',
+  'tool.ellipse': 'Ellipse',
   'tool.arc': 'Bogen',
   'tool.tangentArc': 'Tangentialbogen',
   'tool.spline': 'Spline',
@@ -293,6 +299,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.point': 'Punkt',
   'tool.dimension': 'Bemaßung',
   'tool.trim': 'Trimmen',
+  'tool.split': 'Teilen',
+  'tool.extend': 'Verlängern',
 
   'constraint.horizontal': 'Waagerecht',
   'constraint.vertical': 'Senkrecht',
@@ -802,6 +810,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.centerRect': 'Mittelpunkt klicken, dann eine Ecke.',
   'hint.tool.slot': 'Die Mittelpunkte beider Enden klicken, dann einen Punkt, der die Breite bestimmt.',
   'hint.tool.circle': 'Mittelpunkt klicken, dann einen Punkt auf dem Kreis.',
+  'hint.tool.ellipse':
+    'Mittelpunkt und Ende einer Halbachse klicken, dann einen Punkt, der die Länge der anderen bestimmt.',
   'hint.tool.arc': 'Mittelpunkt, Anfang und Ende klicken. Die Bewegung des Zeigers bestimmt die Richtung.',
   'hint.tool.tangentArc':
     'Das Ende einer Linie oder eines Bogens oder eine beliebige Stelle einer Kurve klicken, dann das Ende des Bogens.',
@@ -817,6 +827,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Kreis oder Bogen, zwei Punkte, Punkt und Linie oder zwei Linien klicken; für die Länge einer Linie sie und dann ' +
     'daneben klicken.',
   'hint.tool.trim': 'Das Stück eines Elements klicken, das entfernt wird.',
+  'hint.tool.split':
+    'Eine Linie oder einen Bogen an der Teilungsstelle klicken, oder einen Punkt, um zu teilen, worauf er liegt.',
+  'hint.tool.extend':
+    'Eine Linie oder einen Bogen nahe dem Ende klicken, das verlängert wird, dann die Kurve, bis zu der es reichen soll.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'busy.working': 'Rechnet… {seconds} s',
@@ -1497,12 +1511,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.OutOfRange.BelowFullTurn': 'Der Öffnungswinkel eines Bogens muss zwischen 0° und 360° liegen.',
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
-  'error.Sketch.NoIntersection': '{o0} hat keinen Schnittpunkt, an dem getrimmt werden könnte.',
+  'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',
   'error.Sketch.PlanarOnly': 'Nur eine ebene Skizze hat Bereiche.',
   'error.Sketch.IntersectionFailed': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
   'error.Sketch.Crowded': 'End- und Schnittpunkte von {objects} liegen zu dicht beieinander.',
   'error.Sketch.BelowMinimumSize': 'Ein Stück des Rands von {objects} ist kürzer als die Mindestgröße.',
-  'error.Sketch.Origin': 'Der Ursprung der Skizze kann nicht gelöscht werden.',
+  'error.Sketch.Origin': 'Der Ursprung der Skizze kann weder gelöscht noch verschoben werden.',
   'error.Sketch.Derived':
     '{o0} ist aus dem Modell übernommen und folgt ihm; ändern lässt es sich nur über das, woraus es übernommen ist.',
   'error.Sketch.Lost':

@@ -245,6 +245,7 @@ export const en = {
   'tip.tool.centerRect': 'Draw a rectangle from its centre and a corner.',
   'tip.tool.slot': 'Draw a straight slot from the centres of its ends and its width.',
   'tip.tool.circle': 'Draw a circle from its centre and a point on it.',
+  'tip.tool.ellipse': 'Draw an ellipse from its centre, the end of one semi-axis and the length of the other.',
   'tip.tool.arc': 'Draw an arc from its centre, its start and its end.',
   'tip.tool.tangentArc': 'Continue a curve with an arc that leaves along its tangent.',
   'tip.tool.spline': 'Draw a smooth curve through points.',
@@ -253,10 +254,13 @@ export const en = {
   'tip.tool.point': 'Place a point.',
   'tip.tool.dimension': 'Add a distance, radius, diameter or angle with its value.',
   'tip.tool.trim': 'Remove the piece of an entity between its intersections.',
+  'tip.tool.split': 'Split a line or an arc into two pieces.',
+  'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
   'tip.constraint.parallel': 'Make lines parallel.',
   'tip.constraint.perpendicular': 'Make two lines perpendicular.',
+  'tip.constraint.collinear': 'Put lines on one straight line.',
   'tip.constraint.tangent': 'Make two curves tangent.',
   'tip.constraint.equalLength': 'Give lines the same length.',
   'tip.constraint.equalRadius': 'Give circles or arcs the same radius.',
@@ -265,6 +269,7 @@ export const en = {
   'tip.constraint.coincident':
     'Make points one, e.g. a point on the origin, or put a point on the centre of a circle or arc.',
   'tip.constraint.midpoint': 'Put a point on the middle of a line.',
+  'tip.constraint.symmetric': 'Make two points mirror images of each other at a line.',
   'tip.constraint.concentric': 'Give circles or arcs the same centre.',
 
   'tool.select': 'Select',
@@ -273,6 +278,7 @@ export const en = {
   'tool.centerRect': 'Centre rectangle',
   'tool.slot': 'Slot',
   'tool.circle': 'Circle',
+  'tool.ellipse': 'Ellipse',
   'tool.arc': 'Arc',
   'tool.tangentArc': 'Tangent arc',
   'tool.spline': 'Spline',
@@ -281,6 +287,8 @@ export const en = {
   'tool.point': 'Point',
   'tool.dimension': 'Dimension',
   'tool.trim': 'Trim',
+  'tool.split': 'Split',
+  'tool.extend': 'Extend',
 
   'constraint.horizontal': 'Horizontal',
   'constraint.vertical': 'Vertical',
@@ -777,6 +785,7 @@ export const en = {
   'hint.tool.centerRect': 'Click the centre, then a corner.',
   'hint.tool.slot': 'Click the centres of both ends, then a point that sets the width.',
   'hint.tool.circle': 'Click the centre, then a point on the circle.',
+  'hint.tool.ellipse': 'Click the centre, the end of one semi-axis, then a point that sets the length of the other.',
   'hint.tool.arc': 'Click the centre, the start and the end. The pointer’s motion sets the direction.',
   'hint.tool.tangentArc': 'Click the end of a line or an arc, or anywhere on a curve, then the end of the arc.',
   'hint.tool.spline':
@@ -791,6 +800,8 @@ export const en = {
     'Click a circle or arc, two points, a point and a line, or two lines; for a line’s length click it and then ' +
     'beside it.',
   'hint.tool.trim': 'Click the piece of an entity to remove.',
+  'hint.tool.split': 'Click a line or an arc where to split it, or a point to split what it lies on.',
+  'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'busy.working': 'Working… {seconds} s',
@@ -1424,12 +1435,12 @@ export const en = {
   'error.Sketch.OutOfRange.BelowFullTurn': 'The opening angle of an arc must lie between 0° and 360°.',
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
-  'error.Sketch.NoIntersection': '{o0} has no intersection to trim at.',
+  'error.Sketch.NoIntersection': '{o0} meets nothing there to be trimmed at or extended to.',
   'error.Sketch.PlanarOnly': 'Only a planar sketch has regions.',
   'error.Sketch.IntersectionFailed': 'The intersection of {o0} and {o1} failed.',
   'error.Sketch.Crowded': 'End and intersection points of {objects} lie too close together.',
   'error.Sketch.BelowMinimumSize': 'A piece of the boundary of {objects} is shorter than the minimum size.',
-  'error.Sketch.Origin': 'The origin of the sketch cannot be deleted.',
+  'error.Sketch.Origin': 'The origin of the sketch cannot be deleted or moved.',
   'error.Sketch.Derived': '{o0} is taken from the model and follows it; change it through what it is taken from.',
   'error.Sketch.Lost':
     'The model no longer yields {objects}, but the sketch still uses them. Remove what uses them or choose the ' +

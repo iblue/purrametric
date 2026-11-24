@@ -125,6 +125,40 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
   }
 }
 
+/** The kinds of entities that have two ends between which they can be split, and beyond which they can be extended. */
+export function isOpenPiece(
+  geometry: ViewGeometry,
+): geometry is Extract<ViewGeometry, { readonly type: 'line' | 'arc' }> {
+  return geometry.type === 'line' || geometry.type === 'arc';
+}
+
+/**
+ * The lines and arcs of the user a point of the sketch lies on, as far as the sketch says so: those a `PointOnCurve` or
+ * a `Midpoint` keeps it on, and the arc it is the middle of; each once. Not those of a derivation, which are not cut.
+ *
+ * # Cost
+ * O(entities + constraints).
+ */
+export function piecesThrough(point: NameId, lookup: SketchLookup): readonly NameId[] {
+  const pieces = new Set<NameId>();
+  for (const { constraint } of lookup.sketch.constraints) {
+    if (constraint.type === 'pointOnCurve' && constraint.point === point) {
+      pieces.add(constraint.curve);
+    } else if (constraint.type === 'midpoint' && constraint.point === point) {
+      pieces.add(constraint.line);
+    }
+  }
+  for (const { name, geometry } of lookup.sketch.entities) {
+    if (geometry.type === 'arc' && geometry.mid === point) {
+      pieces.add(name);
+    }
+  }
+  return [...pieces].filter((name) => {
+    const entity = lookup.entity(name);
+    return entity !== null && entity.derivation === null && isOpenPiece(entity.geometry);
+  });
+}
+
 /** The kinds of entities that are ellipses or arcs of them. */
 export function isElliptical(geometry: ViewGeometry): boolean {
   return geometry.type === 'ellipse' || geometry.type === 'ellipticalArc';

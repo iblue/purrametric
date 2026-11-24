@@ -380,6 +380,10 @@ const BODIES = {
     `<path d="M12 12L17.66 6.34" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4 1.4"/>` +
     `<circle cx="12" cy="12" r="8" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  ellipse:
+    `<path d="M12 12H20.5M12 12V6.5" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4 1.4"/>` +
+    `<ellipse cx="12" cy="12" rx="8.5" ry="5.5" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   arc:
     `<path d="M12 17L4 17M12 17L19.66 9.5" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"` +
     ` stroke-dasharray="1.4 1.4"/><path d="M4 17A8 8 0 0 1 17.66 11.34" stroke="${A}" stroke-width="${ACTION}"/>` +
@@ -412,6 +416,17 @@ const BODIES = {
     `<path d="M14 12h6.5" stroke="${ERR}" stroke-width="1.4" stroke-dasharray="1.6 1.6"/>` +
     `<path d="M15.5 15.5l3.5 3.5M19 15.5l-3.5 3.5" stroke="${ERR}" stroke-width="1.6"/>` +
     `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  split:
+    `<path d="M3.5 17.5L10.6 12.9" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M13.4 11.1L20.5 6.5" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M8.5 5.5L15.5 18.5" stroke="${REFERENCE}" stroke-width="1.3" stroke-dasharray="1.6 1.6"/>` +
+    `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  extend:
+    `<path d="M19 3.5v17" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<path d="M3 12h7" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<path d="M10 12h6.5" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M18.2 12L14.6 14.1L14.6 9.9Z" fill="${A}" stroke="none"/>` +
+    `<circle cx="10" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   dimension:
     `<path d="M4 20V7M20 20V7" stroke="${REFERENCE}" stroke-width="1.3"/>` +
     `<path d="M6 11H18" stroke="${A}" stroke-width="1.5"/>` +
@@ -477,6 +492,12 @@ const BODIES = {
     `<path d="M4 19.5h16" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M10 19.5V4" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<path d="M10 15h4.5v4.5" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  collinear:
+    `<path d="M2.5 12h19" stroke="${REFERENCE}" stroke-width="1.3" stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M3.5 12H9.5" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<path d="M14.5 12H20.5" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="9.5" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="14.5" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   tangent:
     `<circle cx="10" cy="14" r="6" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M7.88 3.39L20.61 16.12" stroke="${A}" stroke-width="${ACTION}"/>` +
@@ -500,6 +521,11 @@ const BODIES = {
     `<path d="M3.5 15h17" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M7.5 12.5v5M16.5 12.5v5" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<circle cx="12" cy="15" r="2.6" fill="${A}" stroke="${PAPER}" stroke-width="1"/>`,
+  symmetric:
+    `<path d="M12 3v18" stroke="${REFERENCE}" stroke-width="1.6" stroke-dasharray="3 1.8"/>` +
+    `<path d="M5.5 12H18.5" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4 1.4"/>` +
+    `<circle cx="5.5" cy="12" r="2.4" fill="${INK}" stroke="${PAPER}" stroke-width="1"/>` +
+    `<circle cx="18.5" cy="12" r="2.6" fill="${A}" stroke="${PAPER}" stroke-width="1"/>`,
   concentric:
     `<circle cx="12" cy="12" r="8.5" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<circle cx="12" cy="12" r="4.5" stroke="${A}" stroke-width="${ACTION}"/>` +

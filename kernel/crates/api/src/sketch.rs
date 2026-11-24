@@ -23,13 +23,14 @@ use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionView,
     EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView,
     SketchOp, SketchPointView, SketchRef as WireRef, SketchView, SnapAxisView, SnapKindView, SnapPointView,
-    SplineEndsSpec,
+    SplineEndsSpec, SplitPlaceSpec,
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry,
     EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G,
     InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
-    SketchObject, SketchRef, SnapAxis, SnapCurve, SnapKind, TextContent, TextEntity, ValueConstraint as V, snap_points,
+    SketchObject, SketchRef, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V,
+    snap_points,
 };
 
 use crate::errors::Refusal;
@@ -123,8 +124,9 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<N
             | SketchOp::RemoveDerivation { derivation: r }
             | SketchOp::SetDerivationKind { derivation: r, .. }
             | SketchOp::SetText { entity: r, .. } => nested.push(*r),
-            SketchOp::MergePoints { keep: a, remove: b } | SketchOp::Split { entity: a, at: b } => {
-                nested.extend([*a, *b]);
+            SketchOp::MergePoints { keep, remove } => nested.extend([*keep, *remove]),
+            SketchOp::Split { entity, at } => {
+                let (Ok(()), Ok(_)) = (collect(entity), split_place_of(at, &mut collect));
             }
             SketchOp::Extend { entity, end, target } => nested.extend([*entity, *end, *target]),
             SketchOp::AddPoint { .. } | SketchOp::Derive { .. } => {}
@@ -216,7 +218,7 @@ impl<'a> Translation<'a> {
             },
             SketchOp::Split { entity, at } => SketchEdit::Split {
                 entity: r(entity)?,
-                at: r(at)?,
+                at: split_place_of(at, r)?,
             },
             SketchOp::Trim { entity, pick } => SketchEdit::Trim {
                 entity: r(entity)?,
@@ -644,15 +646,12 @@ pub fn snap_point_views(
         .collect())
 }
 
-/// How many objects an operation creates, if that is known before the sketch applies it: one for the additions and
-/// for `Extend` (the constraint on the target), as many as its kind says for a shape, none for the operations that only
-/// change or remove; `Split`, `Trim` and `Derive` create as many objects as the geometry gives.
+/// How many objects an operation creates, if that is known before the sketch applies it: one for the additions, as many
+/// as its kind says for a shape, none for the operations that only change or remove; `Split`, `Trim`, `Extend` and
+/// `Derive` create as many objects as the geometry gives.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
-        SketchOp::AddPoint { .. }
-        | SketchOp::AddEntity { .. }
-        | SketchOp::AddConstraint { .. }
-        | SketchOp::Extend { .. } => Some(1),
+        SketchOp::AddPoint { .. } | SketchOp::AddEntity { .. } | SketchOp::AddConstraint { .. } => Some(1),
         SketchOp::AddShape { shape, .. } => {
             let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()));
             Some(shape.created() as u32)
@@ -666,7 +665,7 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::RemoveDerivation { .. }
         | SketchOp::SetDerivationKind { .. }
         | SketchOp::SetText { .. } => Some(0),
-        SketchOp::Split { .. } | SketchOp::Trim { .. } | SketchOp::Derive { .. } => None,
+        SketchOp::Split { .. } | SketchOp::Trim { .. } | SketchOp::Extend { .. } | SketchOp::Derive { .. } => None,
     }
 }
 
@@ -790,6 +789,14 @@ pub(crate) fn spline_ends_spec(ends: CubicEnds<Vec3>) -> SplineEndsSpec {
     }
 }
 
+/// The kernel's place of a split of a place of the wire, with `r` translating the reference to a point.
+fn split_place_of<R, Q, X>(spec: &SplitPlaceSpec<R>, r: impl FnOnce(&R) -> Result<Q, X>) -> Result<SplitPlace<Q>, X> {
+    Ok(match spec {
+        SplitPlaceSpec::At { point } => SplitPlace::At(r(point)?),
+        SplitPlaceSpec::Nearest { position } => SplitPlace::Nearest(Vec3::from(*position)),
+    })
+}
+
 /// The kernel's shape of a shape of the wire, with `r` translating each reference to a point.
 fn shape_of<R, Q, X>(spec: &ShapeSpec<R>, mut r: impl FnMut(&R) -> Result<Q, X>) -> Result<Shape<Q>, X> {
     Ok(match spec {
@@ -832,6 +839,11 @@ fn shape_of<R, Q, X>(spec: &ShapeSpec<R>, mut r: impl FnMut(&R) -> Result<Q, X>)
         ShapeSpec::Circle { center, on } => Shape::Circle {
             center: r(center)?,
             on: Vec3::from(*on),
+        },
+        ShapeSpec::Ellipse { center, major, width } => Shape::Ellipse {
+            center: r(center)?,
+            major: r(major)?,
+            width: Vec3::from(*width),
         },
     })
 }

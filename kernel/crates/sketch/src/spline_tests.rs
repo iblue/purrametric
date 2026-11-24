@@ -5,7 +5,7 @@ use pm_naming::RegionSide;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::constraint::{GeometricConstraint, ValueConstraint};
-use crate::edit::SketchEdit;
+use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
 use crate::test_support::{
@@ -199,7 +199,25 @@ fn a_spline_takes_no_point_and_is_not_split_trimmed_or_offset() {
         Some(SketchError::WrongEntityKind(spline.clone()))
     );
     assert_eq!(
-        s.split(&spline, &c[1][0]).err(),
+        s.split(&spline, SplitPlace::At(c[1][0].clone())).err(),
         Some(SketchError::WrongEntityKind(spline.clone()))
     );
+}
+
+#[test]
+fn a_line_is_extended_to_a_spline_and_its_end_is_free_there() {
+    let mut edits = spline_edits(0, &[(5.0, -3.0), (6.0, 0.0), (5.0, 3.0)], NATURAL);
+    edits.extend(line_edits(4, 0.0, 0.0, 2.0, 0.0));
+    let (s, c) = build(&edits);
+    let (extended, created) = s
+        .edit(&[SketchEdit::Extend {
+            entity: named(&c[6][0]),
+            end: named(&c[5][0]),
+            target: named(&c[3][0]),
+        }])
+        .expect("extends");
+    assert!(position(&extended, &c[5][0]).dist(Vec3::new(6.0, 0.0, 0.0)) < SOLVED);
+    // No constraint holds a point on a spline, so none is created.
+    assert!(created[0].is_empty());
+    assert_eq!(extended.constraints().count(), s.constraints().count());
 }

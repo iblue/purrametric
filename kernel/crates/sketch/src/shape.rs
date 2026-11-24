@@ -15,7 +15,7 @@ use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::edit::{SketchEdit, SketchRef};
-use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, LineEntity};
+use crate::entity::{ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -36,6 +36,9 @@ const RECTANGLE_NAMES: usize = 10;
 /// Names a [`Shape::CenterRectangle`] creates: those of a rectangle, its two diagonals, the corner opposite to the given
 /// one and the `Midpoint` of the centre.
 const CENTER_RECTANGLE_NAMES: usize = 14;
+
+/// Names a [`Shape::Ellipse`] creates: the ellipse and the end of its second semi-axis.
+const ELLIPSE_NAMES: usize = 2;
 
 /// What one gesture draws, on references `R` to points of the sketch. Positions are in the sketch's coordinates; their
 /// z is discarded. Every shape creates names in this order: its entities, then its new points, then its constraints.
@@ -112,6 +115,17 @@ pub enum Shape<R> {
         /// A position on the circle, which sets its radius.
         on: Vec3,
     },
+    /// An ellipse around `center` with a semi-axis to `major`, its second semi-axis ending in a new point across the
+    /// first, on the side of `width` and as far from the centre as `width` lies from the line of the first. Which of
+    /// the two is the longer one does not matter.
+    Ellipse {
+        /// Centre point.
+        center: R,
+        /// The end of one semi-axis.
+        major: R,
+        /// A position whose distance from the line of that semi-axis is the length of the other.
+        width: Vec3,
+    },
 }
 
 impl<R> Shape<R> {
@@ -128,6 +142,7 @@ impl<R> Shape<R> {
             Shape::Rectangle { .. } => RECTANGLE_NAMES,
             Shape::CenterRectangle { .. } => CENTER_RECTANGLE_NAMES,
             Shape::Circle { .. } => 1,
+            Shape::Ellipse { .. } => ELLIPSE_NAMES,
         }
     }
 
@@ -173,6 +188,11 @@ impl<R> Shape<R> {
             Shape::Circle { center, on } => Shape::Circle {
                 center: f(center)?,
                 on: *on,
+            },
+            Shape::Ellipse { center, major, width } => Shape::Ellipse {
+                center: f(center)?,
+                major: f(major)?,
+                width: *width,
             },
         })
     }
@@ -420,6 +440,15 @@ impl ShapeBuilder<'_> {
         )
         .map(drop)
     }
+
+    /// See [`Shape::Ellipse`].
+    fn ellipse(&mut self, center: SketchPointId, major: SketchPointId, width: Vec2) -> Result<(), SketchError> {
+        let at = self.at(center);
+        let (side, length) = beside_line(at, self.at(major), width)?;
+        let minor = self.point(at + side * length);
+        let geometry = EntityGeometry::Ellipse(EllipseEntity { center, major, minor });
+        self.entity(geometry, self.construction).map(drop)
+    }
 }
 
 impl Sketch {
@@ -468,6 +497,7 @@ impl Sketch {
             Shape::Rectangle { first, opposite } => builder.rectangle(first, opposite).map(drop)?,
             Shape::CenterRectangle { center, corner } => builder.center_rectangle(center, corner)?,
             Shape::Circle { center, on } => builder.circle(center, on.xy())?,
+            Shape::Ellipse { center, major, width } => builder.ellipse(center, major, width.xy())?,
         }
         let mut names = builder.entities;
         names.extend(builder.points);
@@ -805,6 +835,67 @@ mod tests {
         assert_near(position(&sketch, &names, 7), 0.0, -2.0);
     }
 
+    /// The ellipse around a centre with a semi-axis to a point.
+    fn ellipse(center: (f64, f64), major: (f64, f64), width: Vec3) -> Result<(Sketch, Vec<Name>), SketchError> {
+        let (sketch, points) = with_points(&[center, major]);
+        let shape = Shape::Ellipse {
+            center: points[0].clone(),
+            major: points[1].clone(),
+            width,
+        };
+        sketch.add_shape(shape, false)
+    }
+
+    #[test]
+    fn an_ellipse_takes_its_second_semi_axis_across_the_first_from_the_distance_of_the_width_point() {
+        // The width point lies 2 left of the axis along (3, 4), and beyond its end: only the distance counts.
+        let (sketch, names) =
+            ellipse((1.0, 1.0), (4.0, 5.0), at(1.0 + 6.0 - 1.6, 1.0 + 8.0 + 1.2)).expect("an ellipse");
+        assert_near(position(&sketch, &names, 1), 1.0 - 1.6, 1.0 + 1.2);
+        let EntityGeometry::Ellipse(e) = geometry(&sketch, &names, 0) else {
+            panic!("an ellipse");
+        };
+        assert_eq!(e.minor, sketch.point_id(&names[1]).expect("a point"));
+        let curve = sketch
+            .entity_curve(entity(&sketch, &names, 0))
+            .expect("valid")
+            .expect("a curve");
+        let pm_geometry::Curve::Ellipse(curve) = &curve.curve else {
+            panic!("an ellipse");
+        };
+        assert!((curve.major() - 5.0).abs() < CLOSE && (curve.minor() - 2.0).abs() < CLOSE);
+    }
+
+    #[test]
+    fn an_ellipse_may_be_wider_than_long_or_round() {
+        // The second semi-axis the longer one, and both equal: a circle as an ellipse.
+        for width in [8.0, 5.0] {
+            let (sketch, names) = ellipse((0.0, 0.0), (5.0, 0.0), at(0.0, -width)).expect("an ellipse");
+            assert_near(position(&sketch, &names, 1), 0.0, -width);
+            let curve = sketch
+                .entity_curve(entity(&sketch, &names, 0))
+                .expect("valid")
+                .expect("a curve");
+            let pm_geometry::Curve::Ellipse(curve) = &curve.curve else {
+                panic!("an ellipse");
+            };
+            assert!((curve.major() - width).abs() < CLOSE && (curve.minor() - 5.0).abs() < CLOSE);
+            assert_eq!(sketch.regions().expect("regions").len(), 1);
+        }
+    }
+
+    #[test]
+    fn an_ellipse_needs_two_semi_axes() {
+        // The end of the first semi-axis on the centre; the width point on the line of the first semi-axis.
+        assert_eq!(
+            ellipse((0.0, 0.0), (0.0, 0.0), at(0.0, 5.0)).err(),
+            Some(SketchError::NoShape)
+        );
+        for width in [at(3.0, 0.0), at(9.0, LINEAR_RESOLUTION / 2.0)] {
+            assert_eq!(ellipse((0.0, 0.0), (5.0, 0.0), width).err(), Some(SketchError::NoShape));
+        }
+    }
+
     #[test]
     fn a_slot_joins_its_lines_and_arcs_by_tangents_and_equal_radii() {
         let (sketch, names) = slot((0.0, 0.0), (10.0, 0.0), at(3.0, 2.0)).expect("a slot");
@@ -994,6 +1085,11 @@ mod tests {
             Shape::Circle {
                 center: r(0),
                 on: at(3.0, 0.0),
+            },
+            Shape::Ellipse {
+                center: r(0),
+                major: r(1),
+                width: at(3.0, 2.0),
             },
         ];
         for shape in shapes {

@@ -5,6 +5,7 @@ import type { EntitySpec } from "./EntitySpec";
 import type { NameId } from "./NameId";
 import type { ShapeSpec } from "./ShapeSpec";
 import type { SketchRef } from "./SketchRef";
+import type { SplitPlaceSpec } from "./SplitPlaceSpec";
 
 /**
  * An operation on the open sketch, one per structural editing method of the kernel's sketch. Dragging is not an
@@ -60,9 +61,9 @@ remove: SketchRef, } | { "type": "split",
  */
 entity: SketchRef, 
 /**
- * The point.
+ * Where.
  */
-at: SketchRef, } | { "type": "trim", 
+at: SplitPlaceSpec<SketchRef>, } | { "type": "trim", 
 /**
  * The entity.
  */

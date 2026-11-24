@@ -245,6 +245,19 @@ impl Sketch {
         id == self.origin || self.point(id).derivation.is_some()
     }
 
+    /// Why a point cannot be deleted or moved by an edit, as an error: [`SketchError::Origin`] for the origin,
+    /// [`SketchError::Derived`] with its name for a point of a derivation; nothing for a point that is not held
+    /// ([`Sketch::is_held`]).
+    pub(crate) fn refuse_held(&self, id: SketchPointId) -> Result<(), SketchError> {
+        if id == self.origin {
+            return Err(SketchError::Origin);
+        }
+        match self.point(id).derivation {
+            Some(_) => Err(SketchError::Derived(self.point(id).name.clone())),
+            None => Ok(()),
+        }
+    }
+
     /// The derivation the entity belongs to, as an error for the editing methods that change an entity on its own:
     /// [`SketchError::Derived`] if it belongs to one, otherwise nothing.
     pub(crate) fn refuse_derived(&self, id: EntityId) -> Result<(), SketchError> {

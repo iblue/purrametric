@@ -767,6 +767,22 @@ mod tests {
     }
 
     #[test]
+    fn a_line_is_not_extended_at_a_derived_point() {
+        let mut edits = vec![convert(diagonal())];
+        edits.extend(line_edits(1, 0.0, 0.0, 9.0, 0.0));
+        edits.extend(line_edits(4, 20.0, -1.0, 20.0, 1.0));
+        let (s, c) = build(&edits);
+        let (s, _) = s
+            .edit(&[SketchEdit::MergePoints {
+                keep: named(&c[0][2]),
+                remove: named(&c[2][0]),
+            }])
+            .expect("solves");
+        let extended = s.extend(&c[3][0], &c[0][2], &c[6][0]);
+        assert_eq!(extended.err(), Some(SketchError::Derived(c[0][2].clone())));
+    }
+
+    #[test]
     fn a_point_merged_with_a_derived_point_becomes_it_and_stays_when_the_derivation_goes() {
         let mut edits = vec![convert(diagonal())];
         edits.extend(line_edits(1, 0.0, 0.0, 9.0, 1.0));

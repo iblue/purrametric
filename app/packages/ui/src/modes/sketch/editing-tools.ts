@@ -1,4 +1,4 @@
-// The tools that work on what exists: selecting and dragging, trimming, and dimensioning.
+// The tools that work on what exists: selecting and dragging, trimming, splitting, extending, and dimensioning.
 import type { NameId } from '@purrametric/protocol';
 import { named, SketchBatch, type SketchPosition } from '@purrametric/store';
 import { type ScreenPoint, staysClick } from '@purrametric/viewer/api';
@@ -12,10 +12,10 @@ import {
   OFFSET_PAGE,
   placementOps,
 } from './dimensions';
-import { onPlane, sub } from './planar';
-import { entityPoints, type SketchLookup } from './sketch-model';
+import { norm, onPlane, sub } from './planar';
+import { entityPoints, isOpenPiece, piecesThrough, type SketchLookup } from './sketch-model';
 import type { SketchHit, Snap } from './snap';
-import { NO_PREVIEW, send, type SketchTool, snapPoint, type ToolEffect, type ToolStep } from './tools';
+import { NO_PREVIEW, relate, send, type SketchTool, snapPoint, type ToolEffect, type ToolStep } from './tools';
 
 /**
  * What the selection tool pressed: a point or an entity, which a drag moves (from the position it was grabbed at), or
@@ -224,6 +224,163 @@ export const TRIM_TOOL: SketchTool<null> = {
     return { state, effects: [send(batch)] };
   },
   preview: () => NO_PREVIEW,
+  anchor: () => null,
+  marksSnap: () => false,
+};
+
+/** How many pieces a split creates; the new point between them is the next object it creates. */
+const SPLIT_PIECES = 2;
+
+/** The state of the split tool: whether a click would split something, so that what it snaps to is marked. */
+export interface SplitState {
+  readonly splits: boolean;
+}
+
+/**
+ * The batch that splits what is under the pointer, or none if there is nothing to split: a line or an arc at its point
+ * nearest to the snapped position, with the relations of the snap but for those with the curve itself, which the split
+ * replaces by its pieces; or, at a point of the sketch, every line and arc the point lies on.
+ */
+function splitBatch(hit: SketchHit | null, snapped: Snap | null, lookup: SketchLookup): SketchBatch | null {
+  const batch = new SketchBatch();
+  if (hit?.kind === 'point') {
+    for (const entity of piecesThrough(hit.name, lookup)) {
+      batch.add({ type: 'split', entity: named(entity), at: { type: 'at', point: named(hit.name) } });
+    }
+  } else if (hit?.kind === 'curve') {
+    const entity = lookup.entity(hit.name);
+    if (entity && isOpenPiece(entity.geometry)) {
+      const position = snapped?.position ?? hit.position;
+      const between = batch.add(
+        { type: 'split', entity: named(hit.name), at: { type: 'nearest', position } },
+        SPLIT_PIECES,
+      );
+      if (snapped) {
+        relate(between, snapped, batch, hit.name);
+      }
+    }
+  }
+  return batch.ops.length > 0 ? batch : null;
+}
+
+/** Splits the line or arc of the sketch under the pointer there, or every one a point under the pointer lies on. */
+export const SPLIT_TOOL: SketchTool<SplitState> = {
+  id: 'split',
+  initial: () => ({ splits: false }),
+  handle(state, event, { lookup }): ToolStep<SplitState> {
+    if (event.type === 'escape') {
+      return { state, effects: [{ type: 'exitTool' }] };
+    }
+    if (event.type !== 'down' && event.type !== 'move') {
+      return { state, effects: [] };
+    }
+    const batch = splitBatch(event.input.hit, event.input.snap, lookup);
+    return { state: { splits: batch !== null }, effects: batch && event.type === 'down' ? [send(batch)] : [] };
+  },
+  preview: () => NO_PREVIEW,
+  anchor: () => null,
+  marksSnap: ({ splits }) => splits,
+};
+
+/** An end of a line or an arc of the sketch. */
+interface PickedEnd {
+  readonly entity: NameId;
+  /** The point at that end. */
+  readonly end: NameId;
+}
+
+/** The state of the extend tool: the end to extend, and what the pointer says to extend it to. */
+export interface ExtendState {
+  readonly picked: PickedEnd | null;
+  readonly target: NameId | null;
+}
+
+const NO_END: ExtendState = { picked: null, target: null };
+
+/**
+ * The end of a line or an arc that is meant under the pointer: of a curve its end nearer to the pointer; at a point of
+ * the sketch that of the only line or arc that ends there. None if no end is meant.
+ */
+function pickedEnd(hit: SketchHit | null, lookup: SketchLookup): PickedEnd | null {
+  if (hit?.kind === 'point') {
+    const ending = lookup.sketch.entities.filter(
+      ({ geometry }) => isOpenPiece(geometry) && (geometry.start === hit.name || geometry.end === hit.name),
+    );
+    const [entity] = ending;
+    return entity && ending.length === 1 ? { entity: entity.name, end: hit.name } : null;
+  }
+  if (hit?.kind !== 'curve') {
+    return null;
+  }
+  const geometry = lookup.entity(hit.name)?.geometry;
+  if (!geometry || !isOpenPiece(geometry)) {
+    return null;
+  }
+  const distance = (point: NameId) => {
+    const at = lookup.position(point);
+    return at ? norm(sub(onPlane(at), onPlane(hit.position))) : Infinity;
+  };
+  return { entity: hit.name, end: distance(geometry.start) < distance(geometry.end) ? geometry.start : geometry.end };
+}
+
+/**
+ * What the pointer says to extend to: another curve, of the sketch or of the model before it. The end itself, which the
+ * preview puts on the target under the pointer, leaves what it was extended to.
+ */
+function extendTarget({ picked, target }: ExtendState, hit: SketchHit | null): NameId | null {
+  if (picked === null || hit === null) {
+    return null;
+  }
+  if (hit.kind === 'curve') {
+    return hit.name === picked.entity ? null : hit.name;
+  }
+  return hit.kind === 'point' && hit.name === picked.end ? target : null;
+}
+
+/** The batch that extends the picked end to the target, or none before both are known. */
+function extendBatch({ picked, target }: ExtendState): SketchBatch | null {
+  if (picked === null || target === null) {
+    return null;
+  }
+  const batch = new SketchBatch();
+  batch.add({ type: 'extend', entity: named(picked.entity), end: named(picked.end), target: named(target) });
+  return batch;
+}
+
+/**
+ * Extends a line or an arc of the sketch: the first click picks the end (see `pickedEnd`), the second the curve to
+ * extend it to, with a preview of the kernel over every curve. A click on the picked curve picks its end there instead.
+ * Escape drops the end, then the tool.
+ */
+export const EXTEND_TOOL: SketchTool<ExtendState> = {
+  id: 'extend',
+  initial: () => NO_END,
+  handle(state, event, { lookup }): ToolStep<ExtendState> {
+    switch (event.type) {
+      case 'escape':
+        return { state: NO_END, effects: state.picked ? [] : [{ type: 'exitTool' }] };
+      case 'applied':
+        return { state: NO_END, effects: [] };
+      case 'move':
+        return { state: { ...state, target: extendTarget(state, event.input.hit) }, effects: [] };
+      case 'down': {
+        const { hit } = event.input;
+        const next = { ...state, target: extendTarget(state, hit) };
+        const batch = extendBatch(next);
+        return batch
+          ? { state: next, effects: [send(batch)] }
+          : { state: { picked: pickedEnd(hit, lookup) ?? state.picked, target: null }, effects: [] };
+      }
+      case 'up':
+      case 'doubleClick':
+      case 'enter':
+      case 'refused':
+      case 'candidates':
+        return { state, effects: [] };
+    }
+  },
+  draft: (state) => extendBatch(state),
+  preview: ({ picked }) => (picked ? { ...NO_PREVIEW, picked: [picked.entity, picked.end] } : NO_PREVIEW),
   anchor: () => null,
   marksSnap: () => false,
 };

@@ -16,11 +16,13 @@ export type ConstraintKind =
   | 'vertical'
   | 'parallel'
   | 'perpendicular'
+  | 'collinear'
   | 'tangent'
   | 'equalLength'
   | 'equalRadius'
   | 'pointOnCurve'
   | 'midpoint'
+  | 'symmetric'
   | 'concentric'
   | 'fix';
 
@@ -31,11 +33,13 @@ export const CONSTRAINT_KINDS: readonly ConstraintKind[] = [
   'vertical',
   'parallel',
   'perpendicular',
+  'collinear',
   'tangent',
   'equalLength',
   'equalRadius',
   'pointOnCurve',
   'midpoint',
+  'symmetric',
   'concentric',
   'fix',
 ];
@@ -92,13 +96,14 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  *   the origin, stays, else the first point); or a point and a circle or arc, whose centre becomes the point;
  * - horizontal, vertical: one or more lines of the sketch (each), or two or more points, all level with one of them
  *   (e.g. a point and the origin: the point on an axis);
- * - parallel, equal length: two or more lines, each related to one of them;
+ * - parallel, collinear, equal length: two or more lines, each related to one of them;
  * - perpendicular: two lines;
  * - tangent: two curves, at least one of them round;
  * - equal radius, concentric: two or more circles or arcs, each related to one of them;
  * - point on curve: one or more points and a curve, an ellipse among them (which takes no other constraint), each
  *   point on the curve;
  * - midpoint: a point and a line;
+ * - symmetric: two points and a line, the points mirror images of each other at the straight line through it;
  * - fix: one or more points of the sketch (each), not the origin, which is fixed.
  *
  * A kind that relates more than two objects relates each to the same one, the pivot (see `pivotPairs`), so that `n`
@@ -195,6 +200,7 @@ function conditions(
     case 'vertical':
       return lines.some((line) => outside.has(line)) ? [] : alignment(kind, points, lines, pairsOf);
     case 'parallel':
+    case 'collinear':
     case 'equalLength':
       return pairsOf(lines).map(([a, b]) => ({ type: kind, lineA: named(a), lineB: named(b) }));
     case 'perpendicular':
@@ -228,6 +234,17 @@ function conditions(
     case 'midpoint': {
       return points.length === 1 && lines.length === 1 && point !== undefined && lineA !== undefined
         ? [{ type: 'midpoint', point: named(point), line: named(lineA) }]
+        : [];
+    }
+    case 'symmetric': {
+      const [, mirrored] = points;
+      return points.length === 2 &&
+        lines.length === 1 &&
+        selection.length === 3 &&
+        point !== undefined &&
+        mirrored !== undefined &&
+        lineA !== undefined
+        ? [{ type: 'symmetric', a: named(point), b: named(mirrored), line: named(lineA) }]
         : [];
     }
     case 'fix':

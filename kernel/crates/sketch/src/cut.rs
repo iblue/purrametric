@@ -31,6 +31,7 @@ use pm_numerics::{
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::curve::{EntityCurve, NamedCurve};
+use crate::edit::SplitPlace;
 use crate::entity::{ArcEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
 use crate::graph::intersections;
@@ -64,9 +65,13 @@ struct Created {
 
 impl Sketch {
     /// Splits a line or an arc at `at` (see the module for the constraints) and returns the names of the pieces,
-    /// then the new mid points of arc pieces, then the new constraints. An arc of an ellipse and a spline are not split
-    /// (yet).
-    pub(crate) fn split_entity(&mut self, entity: EntityId, at: SketchPointId) -> Result<Vec<Name>, SketchError> {
+    /// then the new point between them if there is one, then the new mid points of arc pieces, then the new
+    /// constraints. An ellipse, an arc of one and a spline are not split (yet).
+    pub(crate) fn split_entity(
+        &mut self,
+        entity: EntityId,
+        at: SplitPlace<SketchPointId>,
+    ) -> Result<Vec<Name>, SketchError> {
         let e = self.entity(entity).clone();
         let (Some((start, end)), false) = (
             e.geometry.ends(),
@@ -77,14 +82,21 @@ impl Sketch {
         ) else {
             return Err(SketchError::WrongEntityKind(e.name));
         };
-        if at == start || at == end {
+        if let SplitPlace::At(at) = at
+            && (at == start || at == end)
+        {
             return Err(SketchError::Degenerate(e.name));
         }
         let curve = self.curve_of(entity)?;
-        let p = self.point(at).position;
-        let (t, distance) = curve.curve.project(p, curve.t0, curve.t1);
+        let position = match at {
+            SplitPlace::At(at) => self.point(at).position,
+            SplitPlace::Nearest(position) => in_plane(position),
+        };
+        let (t, distance) = curve.curve.project(position, curve.t0, curve.t1);
         // A distance is never less than 0; within the linear resolution the point lies on the entity.
-        if classify(distance, LINEAR_RESOLUTION) == Comparison::Greater {
+        if let SplitPlace::At(at) = at
+            && classify(distance, LINEAR_RESOLUTION) == Comparison::Greater
+        {
             return Err(SketchError::NotOnEntity {
                 point: self.point(at).name.clone(),
                 entity: e.name,
@@ -97,6 +109,14 @@ impl Sketch {
             return Err(SketchError::Degenerate(e.name));
         }
         let mut created = Created::default();
+        let at = match at {
+            SplitPlace::At(at) => at,
+            SplitPlace::Nearest(_) => {
+                let (point, name) = self.insert_point(q);
+                created.points.push(name);
+                point
+            }
+        };
         let pieces = match &e.geometry {
             EntityGeometry::Line(_) => vec![line(start, at), line(at, end)],
             EntityGeometry::Arc(a) => {
@@ -229,9 +249,12 @@ impl Sketch {
     }
 
     /// Extends a line or an arc at `end` to its nearest intersection with `target` beyond that end and keeps the end
-    /// there with `PointOnCurve`. An arc keeps its centre and grows around it, short of closing on its other end; its
-    /// mid point moves to the middle. Other entities that share the end point move with it. Returns the name of the
-    /// new constraint.
+    /// there with `PointOnCurve` if the target takes it ([`Sketch::hold_on`]). An arc keeps its centre and grows around
+    /// it, short of closing on its other end; its mid point moves to the middle. Other entities that share the end
+    /// point move with it. Returns the name of the new constraint, if there is one.
+    ///
+    /// # Preconditions
+    /// The end is not held ([`Sketch::refuse_held`]).
     pub(crate) fn extend_entity(
         &mut self,
         entity: EntityId,
@@ -334,11 +357,16 @@ impl Sketch {
             let (from, to) = if at_end { (curve.t0, t) } else { (t, curve.t1) };
             self.set_position(a.mid, curve.curve.eval((from + to) / 2.0));
         }
-        let (_, name) = self.insert_constraint(Constraint::Geometric(GeometricConstraint::PointOnCurve {
-            point: end,
-            curve: target,
-        }));
-        Ok(vec![name])
+        Ok(self.hold_on(end, target).into_iter().collect())
+    }
+
+    /// Keeps a point of an edit on a curve with `PointOnCurve` if the curve takes that constraint
+    /// ([`Sketch::check_constraint`]); on a spline or a text, which take none, the point is free. Returns the name of
+    /// the new constraint, if there is one.
+    fn hold_on(&mut self, point: SketchPointId, curve: EntityId) -> Option<Name> {
+        let on = Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve });
+        self.check_constraint(&on).ok()?;
+        Some(self.insert_constraint(on).1)
     }
 
     /// The curve of a line, circle or arc.
@@ -415,8 +443,7 @@ impl Sketch {
     }
 
     /// The point a cut becomes: an end point of the cutting entity within the linear resolution, otherwise a new point
-    /// with `PointOnCurve` on the cutting entity where the entity takes that constraint
-    /// ([`Sketch::check_constraint`]); on a spline or a text, which take none, the new point is free.
+    /// kept on the cutting entity ([`Sketch::hold_on`]).
     fn cut_point(&mut self, cut: &Cut, created: &mut Created) -> SketchPointId {
         let existing = self
             .entity(cut.other)
@@ -430,14 +457,7 @@ impl Sketch {
         }
         let (point, name) = self.insert_point(cut.position);
         created.points.push(name);
-        let on = Constraint::Geometric(GeometricConstraint::PointOnCurve {
-            point,
-            curve: cut.other,
-        });
-        if self.check_constraint(&on).is_ok() {
-            let (_, name) = self.insert_constraint(on);
-            created.constraints.push(name);
-        }
+        created.constraints.extend(self.hold_on(point, cut.other));
         point
     }
 

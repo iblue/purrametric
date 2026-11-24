@@ -7,6 +7,7 @@ import {
   CENTER_RECTANGLE_TOOL,
   type Clicks,
   CIRCLE_TOOL,
+  ELLIPSE_TOOL,
   LINE_TOOL,
   POINT_TOOL,
   RECTANGLE_TOOL,
@@ -16,7 +17,7 @@ import {
   TEXT_TOOL,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
-import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
+import { DIMENSION_TOOL, EXTEND_TOOL, SELECT_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
 import { NO_OUTSIDE_CURVES } from './guides';
 import { type Candidate, OFFSET_PAGE } from './dimensions';
 import { lookupSketch } from './sketch-model';
@@ -341,6 +342,53 @@ describe('CIRCLE_TOOL', () => {
   });
 });
 
+describe('ELLIPSE_TOOL', () => {
+  it('has the kernel construct an ellipse from its centre, the end of a semi-axis and its width', () => {
+    const { effects } = run(ELLIPSE_TOOL, [
+      event('down', free(1, 1)),
+      event('down', free(9, 2)),
+      event('down', free(4, 5)),
+    ]);
+    expect(batch(effects)).toEqual([
+      { type: 'addPoint', position: [1, 1, 0] },
+      { type: 'addPoint', position: [9, 2, 0] },
+      shapeOn({ type: 'ellipse', center: created(0), major: created(1), width: [4, 5, 0] }),
+    ]);
+  });
+
+  it('keeps a semi-axis on the horizontal it was placed on, and is built on existing points', () => {
+    const { effects } = run(ELLIPSE_TOOL, [
+      event('down', snapped(0, 0, { kind: 'point', point: 50 })),
+      event('down', free(8, 0, { kind: 'horizontal' })),
+      event('down', free(4, 5)),
+    ]);
+    expect(batch(effects)).toEqual([
+      { type: 'addPoint', position: [8, 0, 0] },
+      { type: 'addConstraint', constraint: { type: 'horizontalPoints', a: name(50), b: created(0) } },
+      shapeOn({ type: 'ellipse', center: name(50), major: created(0), width: [4, 5, 0] }),
+    ]);
+  });
+
+  it('shows the semi-axis itself, offers the ellipse as a draft, and keeps its clicks when it is refused', () => {
+    const { instance } = run(ELLIPSE_TOOL, [event('down', free(0, 0))]);
+    expect(instance.preview(free(8, 0))).toMatchObject({
+      segments: [
+        [
+          [0, 0, 0],
+          [8, 0, 0],
+        ],
+      ],
+    });
+    instance.handle(event('down', free(8, 0)), context());
+    const draft = instance.draft(free(4, 5), context());
+    expect(batch(instance.handle(event('down', free(4, 5)), context()))).toEqual(draft);
+    instance.handle({ type: 'refused' }, context());
+    expect(instance.draft(free(4, 5), context())).toEqual(draft);
+    instance.handle({ type: 'applied', created: [] }, context());
+    expect(instance.draft(free(4, 5), context())).toBeNull();
+  });
+});
+
 /** The operation of an arc on two new points 0 and 1. */
 function centerArc(fields: object) {
   return shapeOn({ type: 'centerArc', center: created(0), start: created(1), end: null, ...fields });
@@ -555,6 +603,158 @@ describe('TRIM_TOOL', () => {
   it('trims no edge of the model, which is no entity of the sketch', () => {
     const hit: SketchHit = { kind: 'curve', name: MODEL.line, position: [3, 9, 0] };
     expect(run(TRIM_TOOL, [event('down', free(3, 9), hit)], modelContext()).effects).toEqual([]);
+  });
+});
+
+/** The test sketch with a point 60 on line 1000 at (4, 0), the middle of line 4 as well. */
+const WITH_POINT_ON_LINES = lookupSketch({
+  ...TEST_SKETCH,
+  points: [...TEST_SKETCH.points, { name: 60, position: [4, 0, 0], defined: false, derivation: null }],
+  constraints: [
+    ...TEST_SKETCH.constraints,
+    { name: 61, constraint: { type: 'pointOnCurve', point: 60, curve: LINE_1 }, dimension: null },
+    { name: 62, constraint: { type: 'midpoint', point: 60, line: 4 }, dimension: null },
+    { name: 63, constraint: { type: 'pointOnCurve', point: 60, curve: 6 }, dimension: null },
+  ],
+});
+
+/** The new point between the two pieces of the split that is operation 0. */
+const between = { type: 'created', op: 0, index: 2 } as const;
+/** The split of line 1000 at a position. */
+const splitLine = (position: SketchPosition) => ({
+  type: 'split',
+  entity: name(LINE_1),
+  at: { type: 'nearest', position },
+});
+/** A click on line 1000 with the pointer snapped. */
+const onLine = (snap: Snap) => event('down', snap, curve(LINE_1));
+
+/** What a click on line 1000 sends, snapped to a target. */
+const splitSnappedTo = (target: SnapTarget) => batch(run(SPLIT_TOOL, [onLine(snapped(5, 0, target))]).effects);
+
+describe('SPLIT_TOOL', () => {
+  it('splits a line where it is clicked, and an arc', () => {
+    expect(batch(run(SPLIT_TOOL, [onLine(free(3, 0.2))]).effects)).toEqual([splitLine([3, 0.2, 0])]);
+    expect(batch(run(SPLIT_TOOL, [event('down', free(30, 2), curve(8))]).effects)).toEqual([
+      { type: 'split', entity: name(8), at: { type: 'nearest', position: [30, 2, 0] } },
+    ]);
+  });
+
+  it('keeps what the point between the pieces snapped to, but nothing with the curve that is split', () => {
+    const line = splitLine([5, 0, 0]);
+    expect(splitSnappedTo({ kind: 'curve', curve: LINE_1 })).toEqual([line]);
+    expect(splitSnappedTo({ kind: 'midpoint', line: LINE_1 })).toEqual([line]);
+    for (const [curveA, curveB] of [
+      [LINE_1, 4],
+      [4, LINE_1],
+    ] as const) {
+      expect(splitSnappedTo(offered({ type: 'intersection', curveA, curveB }))).toEqual([
+        line,
+        { type: 'addConstraint', constraint: { type: 'pointOnCurve', point: between, curve: name(4) } },
+      ]);
+    }
+  });
+
+  it('splits at a point every line the point lies on, but no circle', () => {
+    const tools = { ...context(), lookup: WITH_POINT_ON_LINES };
+    expect(batch(run(SPLIT_TOOL, [event('down', free(4, 0), point(60))], tools).effects)).toEqual([
+      { type: 'split', entity: name(LINE_1), at: { type: 'at', point: name(60) } },
+      { type: 'split', entity: name(4), at: { type: 'at', point: name(60) } },
+    ]);
+    // The middle of the arc 8 lies on it; the ends of line 1000 do not lie between its ends.
+    expect(batch(run(SPLIT_TOOL, [event('down', free(30, 2), point(11))]).effects)).toEqual([
+      { type: 'split', entity: name(8), at: { type: 'at', point: name(11) } },
+    ]);
+    expect(run(SPLIT_TOOL, [event('down', free(0, 0), point(1))]).effects).toEqual([]);
+  });
+
+  it('splits no circle, no edge of the model and nothing beside the entities, and marks no snap there', () => {
+    for (const hit of [curve(6), curve(MODEL.line), null]) {
+      const { effects, instance } = run(SPLIT_TOOL, [event('move', free(3, 9), hit)], modelContext());
+      expect(instance.marksSnap()).toBe(false);
+      expect([...effects, ...instance.handle(event('down', free(3, 9), hit), modelContext())]).toEqual([]);
+    }
+    expect(run(SPLIT_TOOL, [event('move', free(3, 0), curve(LINE_1))]).instance.marksSnap()).toBe(true);
+  });
+
+  it('is left on Escape', () => {
+    expect(run(SPLIT_TOOL, [{ type: 'escape' }]).effects).toEqual([{ type: 'exitTool' }]);
+  });
+});
+
+/** A click on a line along the x axis at x, line 1000 if none is named. */
+const near = (x: number, value = LINE_1): ToolEvent =>
+  event('down', free(x, 0), { kind: 'curve', name: value, position: [x, 0, 0] });
+/** The extension of line 1000 at an end to a target. */
+const extend = (end: number, target: number) => ({
+  type: 'extend',
+  entity: name(LINE_1),
+  end: name(end),
+  target: name(target),
+});
+
+describe('EXTEND_TOOL', () => {
+  it('extends the end of a line nearer to the first click to the curve of the second', () => {
+    expect(batch(run(EXTEND_TOOL, [near(8), event('down', free(5, 5), curve(4))]).effects)).toEqual([extend(2, 4)]);
+    expect(batch(run(EXTEND_TOOL, [near(1), event('down', free(5, 5), curve(6))]).effects)).toEqual([extend(1, 6)]);
+  });
+
+  it('extends to an edge of the model', () => {
+    const { effects } = run(EXTEND_TOOL, [near(8), event('down', free(20, 9), curve(MODEL.circle))], modelContext());
+    expect(batch(effects)).toEqual([extend(2, MODEL.circle)]);
+  });
+
+  it('picks an end by its point where only one line or arc ends', () => {
+    const { effects } = run(EXTEND_TOOL, [event('down', free(10, 0), point(2)), event('down', free(5, 5), curve(4))]);
+    expect(batch(effects)).toEqual([extend(2, 4)]);
+    // Lines 1000 and 4 both end in point 2: neither is meant.
+    const shared = lookupSketch({
+      ...TEST_SKETCH,
+      entities: TEST_SKETCH.entities.map((entity) =>
+        entity.name === 4 ? { ...entity, geometry: { type: 'line', start: 2, end: 5 } } : entity,
+      ),
+    });
+    const tools = { ...context(), lookup: shared };
+    const { instance } = run(EXTEND_TOOL, [event('down', free(10, 0), point(2))], tools);
+    expect(instance.preview(null)).toEqual(NO_PREVIEW);
+  });
+
+  it('picks no end of a circle or an edge of the model', () => {
+    for (const hit of [curve(6), curve(MODEL.line)]) {
+      const { instance } = run(EXTEND_TOOL, [event('down', free(3, 9), hit)], modelContext());
+      expect(instance.preview(null)).toEqual(NO_PREVIEW);
+    }
+  });
+
+  it('picks the other end on a click on the picked curve, and keeps the end on a click on nothing', () => {
+    const { instance } = run(EXTEND_TOOL, [near(8), near(1), event('down', free(5, 9))]);
+    expect(instance.preview(null)).toEqual({ ...NO_PREVIEW, picked: [LINE_1, 1] });
+  });
+
+  it('offers the extension to the curve under the pointer as a draft, also while the end lies there', () => {
+    const { instance } = run(EXTEND_TOOL, [near(8)]);
+    const draft = () => instance.draft(free(5, 5), context());
+    expect(draft()).toBeNull();
+    instance.handle(event('move', free(5, 5), curve(4)), context());
+    expect(draft()).toEqual([extend(2, 4)]);
+    instance.handle(event('move', free(5, 5), point(2)), context());
+    expect(draft()).toEqual([extend(2, 4)]);
+    expect(batch(instance.handle(event('down', free(5, 5), point(2)), context()))).toEqual([extend(2, 4)]);
+    instance.handle(event('move', free(5, 9)), context());
+    expect(draft()).toBeNull();
+    instance.handle(event('move', free(5, 0), curve(LINE_1)), context());
+    expect(draft()).toBeNull();
+  });
+
+  it('keeps the end when the kernel refuses, drops it when it applied, and is left on the second Escape', () => {
+    const { instance } = run(EXTEND_TOOL, [near(8), event('down', free(5, 5), curve(4))]);
+    instance.handle({ type: 'refused' }, context());
+    expect(instance.preview(null).picked).toEqual([LINE_1, 2]);
+    instance.handle({ type: 'applied', created: [[70]] }, context());
+    expect(instance.preview(null)).toEqual(NO_PREVIEW);
+    instance.handle(near(8), context());
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([]);
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
   });
 });
 

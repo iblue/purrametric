@@ -24,9 +24,10 @@ use pm_protocol::part::{
 };
 use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef, SketchView, SnapKindView,
-    SnapPointView,
+    SnapPointView, SplitPlaceSpec,
 };
 use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
+use pm_sketch::SPLIT_PIECES;
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod evaluate;
@@ -1783,7 +1784,7 @@ fn a_bug_in_a_request_is_internal_and_changes_nothing() {
             },
             SketchOp::Split {
                 entity: SketchRef::Name { name: line },
-                at: created(0),
+                at: SplitPlaceSpec::At { point: created(0) },
             },
             SketchOp::RemoveEntity {
                 entity: SketchRef::Created { op: 1, index: 99 },
@@ -2912,6 +2913,116 @@ fn a_shape_on_a_vertex_of_the_model_takes_its_reference_geometry() {
         }],
     }));
     assert_eq!(drawn.derivations.len(), before.derivations.len() + 1);
+}
+
+#[test]
+fn an_ellipse_is_drawn_from_its_centre_the_end_of_a_semi_axis_and_its_width() {
+    let mut ui = Ui::new();
+    let (before, _) = sketch_beside_a_block(&mut ui);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [40.0, 40.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [50.0, 40.0, 0.0],
+            },
+            SketchOp::AddShape {
+                shape: ShapeSpec::Ellipse {
+                    center: created(0),
+                    major: created(1),
+                    width: [47.0, 44.0, 0.0],
+                },
+                construction: false,
+            },
+        ],
+    }));
+    assert_eq!(drawn.entities.len(), before.entities.len() + 1);
+    let [ellipse, minor] = drawn.created[2][..] else {
+        panic!(
+            "the ellipse and the end of its second semi-axis, got {:?}",
+            drawn.created[2]
+        );
+    };
+    let entity = drawn.entities.iter().find(|e| e.name == ellipse).expect("the ellipse");
+    let expected = EntitySpec::Ellipse {
+        center: drawn.created[0][0],
+        major: drawn.created[1][0],
+        minor,
+    };
+    assert_eq!(entity.geometry, expected);
+    let end = drawn.points.iter().find(|p| p.name == minor).expect("the end");
+    assert_eq!(end.position, [40.0, 44.0, 0.0]);
+}
+
+#[test]
+fn a_line_is_split_where_the_user_clicked_beside_it() {
+    let mut ui = Ui::new();
+    block(&mut ui, 10.0);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+        quality: None,
+    }));
+    let line = opened.entities[0].name;
+    let (split, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::Split {
+            entity: SketchRef::Name { name: line },
+            at: SplitPlaceSpec::Nearest {
+                position: [8.0, 0.25, 0.0],
+            },
+        }],
+    }));
+    assert_eq!(split.entities.len(), opened.entities.len() + 1);
+    let between = split.created[0][SPLIT_PIECES];
+    let between = split.points.iter().find(|p| p.name == between).expect("the new point");
+    assert_eq!(between.position, [8.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_line_is_extended_to_an_edge_of_the_model() {
+    let mut ui = Ui::new();
+    let (before, end) = sketch_beside_a_block(&mut ui);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [60.0, 5.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [50.0, 5.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: created(0),
+                    end: created(1),
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let (from, line) = (drawn.created[1][0], drawn.created[2][0]);
+    // Every edge of the face in the plane of the sketch is tried: the line meets those across it.
+    let reached: Vec<f64> = end
+        .edges
+        .iter()
+        .filter_map(|edge| {
+            let reply = ui.send_raw(RequestBody::PreviewSketch {
+                ops: vec![SketchOp::Extend {
+                    entity: SketchRef::Name { name: line },
+                    end: SketchRef::Name { name: from },
+                    target: SketchRef::Name { name: edge.edge },
+                }],
+            });
+            let ReplyResult::Ok { body } = reply.0.result else {
+                return None;
+            };
+            let (sketch, _) = sketch(body);
+            assert_eq!(sketch.derivations.len(), before.derivations.len() + 1);
+            sketch.points.iter().find(|p| p.name == from).map(|p| p.position[0])
+        })
+        .collect();
+    assert_eq!(reached.len(), 2, "the two edges across the line, {reached:?}");
+    assert!(reached.iter().all(|&x| x < 50.0));
 }
 
 #[test]

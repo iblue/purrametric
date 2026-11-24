@@ -49,11 +49,52 @@ pub enum SketchRef {
 /// itself comes first, at 0, then what it yields (see [`SketchEdit`]).
 pub const FIRST_YIELDED: usize = 1;
 
+/// Where a split cuts an entity. `P` refers to a point, as in [`EntityGeometry`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum SplitPlace<P> {
+    /// At a point that lies on the entity.
+    At(P),
+    /// At a new point: the point of the entity nearest to a position in the coordinates of the sketch, e.g. where the
+    /// user picked; its z is discarded.
+    Nearest(Vec3),
+}
+
+impl<P> SplitPlace<P> {
+    /// The same place with its point translated by `f`, or the error of `f`.
+    ///
+    /// # Parameters
+    /// - `f`: translates a point.
+    ///
+    /// # Returns
+    /// The place.
+    ///
+    /// # Errors
+    /// The error of `f`; none for a position, which `f` is not called for.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::SplitPlace;
+    ///
+    /// assert_eq!(SplitPlace::At(1).try_map(|p| Ok::<_, ()>(p + 1)), Ok(SplitPlace::At(2)));
+    /// assert_eq!(SplitPlace::At(1).try_map(|_| Err::<i32, _>("unknown")), Err("unknown"));
+    /// let nearest: SplitPlace<i32> = SplitPlace::Nearest(Vec3::ZERO);
+    /// assert_eq!(nearest.try_map(|_| Err::<i32, _>("unknown")), Ok(SplitPlace::Nearest(Vec3::ZERO)));
+    /// ```
+    pub fn try_map<Q, X>(&self, f: impl FnOnce(&P) -> Result<Q, X>) -> Result<SplitPlace<Q>, X> {
+        Ok(match self {
+            SplitPlace::At(point) => SplitPlace::At(f(point)?),
+            SplitPlace::Nearest(position) => SplitPlace::Nearest(*position),
+        })
+    }
+}
+
 /// One edit of a batch. Each creates names, in this order: `AddPoint`, `AddEntity` and `AddConstraint` their object;
 /// `AddDerivation` the derivation, then its entities and its points in the order of what it yields; `Split` and `Trim`
-/// the pieces in the order along the entity, then the new points, then the new constraints; `AddShape` its entities,
-/// then its new points, then its constraints; `Extend` the constraint that keeps the new end on the target; the others
-/// nothing.
+/// the pieces in the order along the entity, then the new points, then the new constraints (of a split at the nearest
+/// point the first new point is the one between the [`SPLIT_PIECES`] pieces); `AddShape` its entities, then its new
+/// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one;
+/// the others nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
     /// A new point; its z is discarded.
@@ -111,8 +152,8 @@ pub enum SketchEdit {
     Split {
         /// The entity.
         entity: SketchRef,
-        /// The point, which lies on the entity.
-        at: SketchRef,
+        /// Where.
+        at: SplitPlace<SketchRef>,
     },
     /// Cut an entity at its intersections with every other entity and delete the piece nearest to `pick`.
     Trim {
@@ -294,20 +335,51 @@ impl Sketch {
         })
     }
 
-    /// Splits a line or an arc at the point `at`, which lies on it, into two pieces and returns their names in the
-    /// order along the entity. The pieces are named after the original with a link `Piece` and a new number from the
-    /// counter of pieces; the original is deleted. Its points stay; two line pieces get `Collinear`; constraints on
-    /// the carrier go to the first piece, those at an end point to the piece that has it; `EqualLength`, `Midpoint`
-    /// and `ArcAngle` on the original, whose extent no piece has, go.
+    /// Splits a line or an arc at `at` into two pieces and returns their names in the order along the entity. The
+    /// pieces are named after the original with a link `Piece` and a new number from the counter of pieces; the
+    /// original is deleted. Its points stay; two line pieces get `Collinear`; constraints on the carrier go to the
+    /// first piece, those at an end point to the piece that has it; `EqualLength`, `Midpoint` and `ArcAngle` on the
+    /// original, whose extent no piece has, go.
+    ///
+    /// # Parameters
+    /// - `entity`: the line or arc.
+    /// - `at`: a point on it, or a position whose nearest point on it becomes a new point.
+    ///
+    /// # Returns
+    /// The sketch and the names of the two pieces.
     ///
     /// # Errors
-    /// [`SketchError::WrongEntityKind`] for a circle (it has no ends to split between) or a point entity;
-    /// [`SketchError::Derived`] for an entity of a derivation; [`SketchError::NotOnEntity`] if `at` lies farther than
-    /// the linear resolution from the entity; [`SketchError::Degenerate`] if `at` lies at an end; those of the solve.
-    pub fn split(&self, entity: &Name, at: &Name) -> Result<(Sketch, Vec<Name>), SketchError> {
+    /// [`SketchError::WrongEntityKind`] for a circle (it has no ends to split between), a point entity, an ellipse, an
+    /// arc of one, a spline or a text; [`SketchError::Derived`] for an entity of a derivation;
+    /// [`SketchError::NotOnEntity`] if the point lies farther than the linear resolution from the entity;
+    /// [`SketchError::Degenerate`] if it lies, or the nearest point, at an end; those of the solve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::{EntityGeometry, LineEntity, Sketch, SplitPlace};
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("x is not parallel to z");
+    /// let sketch = Sketch::new(Name::numbered(None, Token::Sketch, 1), frame);
+    /// let (sketch, start) = sketch.add_point(Vec3::ZERO)?;
+    /// let (sketch, end) = sketch.add_point(Vec3::new(10.0, 0.0, 0.0))?;
+    /// let (sketch, line) = sketch.add_entity(EntityGeometry::Line(LineEntity { start, end }), false)?;
+    /// // Picked beside the line: the point of the line nearest to the pick becomes the end of both pieces.
+    /// let (split, pieces) = sketch.split(&line, SplitPlace::Nearest(Vec3::new(4.0, 0.1, 0.0)))?;
+    /// assert_eq!(pieces.len(), 2);
+    /// assert_eq!(split.points().count(), sketch.points().count() + 1);
+    /// # Ok::<(), pm_sketch::SketchError>(())
+    /// ```
+    pub fn split(&self, entity: &Name, at: SplitPlace<Name>) -> Result<(Sketch, Vec<Name>), SketchError> {
+        let at = match at {
+            SplitPlace::At(point) => SplitPlace::At(SketchRef::Name(point)),
+            SplitPlace::Nearest(position) => SplitPlace::Nearest(position),
+        };
         let (sketch, mut created) = self.edit(&[SketchEdit::Split {
             entity: SketchRef::Name(entity.clone()),
-            at: SketchRef::Name(at.clone()),
+            at,
         }])?;
         let mut names = created.remove(0);
         names.truncate(SPLIT_PIECES);
@@ -329,11 +401,12 @@ impl Sketch {
     }
 
     /// Extends a line or an arc at `end` up to its nearest intersection with `target`; the new end gets
-    /// `PointOnCurve` on `target`.
+    /// `PointOnCurve` on `target` where the target takes that constraint: on a spline, which takes none, it is free.
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] if the entity is no line or arc or the target no curve;
-    /// [`SketchError::Derived`] for an entity of a derivation; [`SketchError::NotOnEntity`] if `end` is no end of the
+    /// [`SketchError::Derived`] for an entity of a derivation, or with the end if that is a point of one;
+    /// [`SketchError::Origin`] if the end is the origin; [`SketchError::NotOnEntity`] if `end` is no end of the
     /// entity; [`SketchError::NoIntersection`] if the extension meets the target nowhere; those of the solve.
     pub fn extend(&self, entity: &Name, end: &Name, target: &Name) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::Extend {
@@ -437,7 +510,7 @@ impl Sketch {
                 Ok(Vec::new())
             }
             SketchEdit::Split { entity: e, at } => {
-                let (e, at) = (entity(self, e)?, point(self, at)?);
+                let (e, at) = (entity(self, e)?, at.try_map(|p| point(self, p))?);
                 self.refuse_derived(e)?;
                 self.split_entity(e, at)
             }
@@ -449,6 +522,7 @@ impl Sketch {
             SketchEdit::Extend { entity: e, end, target } => {
                 let (e, end, target) = (entity(self, e)?, point(self, end)?, entity(self, target)?);
                 self.refuse_derived(e)?;
+                self.refuse_held(end)?;
                 self.extend_entity(e, end, target)
             }
             SketchEdit::SetValue { constraint, value } => {
@@ -571,12 +645,7 @@ impl Sketch {
     /// [`SketchError::Derived`] for a point of a derivation, [`SketchError::Origin`] for the origin: both are held
     /// where they are ([`Sketch::is_held`]).
     fn delete_point(&mut self, id: SketchPointId) -> Result<(), SketchError> {
-        if id == self.origin() {
-            return Err(SketchError::Origin);
-        }
-        if self.point(id).derivation.is_some() {
-            return Err(SketchError::Derived(self.point(id).name.clone()));
-        }
+        self.refuse_held(id)?;
         for e in self.entities_on_point(id) {
             self.delete_entity(e);
         }
@@ -695,5 +764,6 @@ impl Sketch {
     }
 }
 
-/// Number of pieces a split creates.
-const SPLIT_PIECES: usize = 2;
+/// Number of pieces a split creates, which are the first names its edit creates; the new point between them, if it
+/// creates one, is the next (see [`SketchEdit`]).
+pub const SPLIT_PIECES: usize = 2;

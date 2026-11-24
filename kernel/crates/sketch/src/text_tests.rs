@@ -5,7 +5,7 @@ use pm_naming::RegionSide;
 use pm_numerics::Vec3;
 
 use crate::constraint::ValueConstraint;
-use crate::edit::SketchEdit;
+use crate::edit::{SketchEdit, SplitPlace};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::test_support::{build, created, dimension, empty, entity_id, line_edits, position, sample_text, text_edits};
@@ -130,7 +130,7 @@ fn a_text_is_neither_split_trimmed_nor_extended_to() {
     edits.extend(line_edits(3, -2.0, 3.0, -1.0, 3.0));
     let (s, c) = build(&edits);
     assert_eq!(
-        s.split(&c[2][0], &c[0][0]).err(),
+        s.split(&c[2][0], SplitPlace::At(c[0][0].clone())).err(),
         Some(SketchError::WrongEntityKind(c[2][0].clone()))
     );
     assert_eq!(

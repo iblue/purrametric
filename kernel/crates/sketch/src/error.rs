@@ -55,13 +55,13 @@ pub enum SketchError {
     /// `path`: the chosen entities form no single chain: they branch at a point, fall apart, or a closed entity is
     /// chosen together with others. The chosen entities, sorted.
     NotAChain(Vec<Name>),
-    /// The object belongs to a derivation and follows what it is derived from: it cannot be deleted, split, trimmed or
-    /// extended on its own, and two of its points (or one and the origin) cannot be merged.
+    /// The object belongs to a derivation and follows what it is derived from: it cannot be deleted, split, trimmed,
+    /// extended or moved on its own, and two of its points (or one and the origin) cannot be merged.
     Derived(Name),
     /// The offset of the entity taken from this source degenerates: an arc or a circle whose radius would not stay above
     /// the linear resolution, a line cut back to nothing at a corner, or neighbours whose offsets cross nowhere.
     NotOffsettable(Name),
-    /// The operation would delete the origin of the sketch, which is held at (0, 0) and always stays.
+    /// The operation would delete or move the origin of the sketch, which is held at (0, 0) and always stays.
     Origin,
     /// Objects a derivation no longer yields (its source changed, e.g. an edge left the face it was converted from)
     /// while constraints or entities of the user still use them. Sorted.

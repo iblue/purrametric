@@ -5,14 +5,13 @@
 import type { Page } from '@playwright/test';
 
 import { appUrl, expect, snapshot, test } from './fixtures';
-
-/** How long the page may take to connect to the kernel, in ms: the worker compiles the module first. */
-const CONNECT_TIMEOUT = 30_000;
+import { openSketch, viewCentre } from './sketch';
 
 /** The tools and how many clicks each takes before the pointer alone shapes the last parameter. */
 const TOOLS = [
   { label: 'Circle', clicks: 1 },
   { label: 'Slot', clicks: 2 },
+  { label: 'Ellipse', clicks: 2 },
   { label: 'Arc', clicks: 2 },
   { label: '3-point arc', clicks: 2 },
 ] as const;
@@ -40,15 +39,6 @@ const TIMED_PREVIEWS = 20;
  */
 const PREVIEW_BUDGET = 500;
 
-/** The centre of the 3D view in page coordinates. */
-async function viewCentre(page: Page): Promise<{ x: number; y: number }> {
-  const box = await page.locator('section.viewport canvas').first().boundingBox();
-  if (!box) {
-    throw new Error('the 3D view has a canvas');
-  }
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
-
 /** Moves to an offset from the centre of the 3D view, as a hand would. */
 async function moveTo(page: Page, offset: { readonly x: number; readonly y: number }): Promise<void> {
   const centre = await viewCentre(page);
@@ -58,18 +48,6 @@ async function moveTo(page: Page, offset: { readonly x: number; readonly y: numb
 /** The number of curves of the open sketch as the kernel reported it, previews included. */
 function curves(page: Page): Promise<number> {
   return page.evaluate(() => window.purrametric?.store.getState().sketch?.entities.length ?? 0);
-}
-
-/** Opens the page, starts a new part and a sketch on Top. */
-async function openSketch(page: Page, url: string): Promise<void> {
-  await page.goto(url);
-  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'New', exact: true }).click();
-  await expect.poll(async () => (await snapshot(page)).features).toEqual([]);
-  await page.getByRole('button', { name: 'Sketch', exact: true }).click();
-  await page.locator('.pm-ok').click();
-  await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
 }
 
 /** Clicks the 3D view at an offset from its centre. */

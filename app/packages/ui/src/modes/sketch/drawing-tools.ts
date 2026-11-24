@@ -1,6 +1,6 @@
-// The tools that draw: line (as a chain), rectangle (from two corners, or from its centre), straight slot, circle, arc
-// (from its centre, through three points, or continuing a curve along its tangent), spline through fit points, text,
-// and point.
+// The tools that draw: line (as a chain), rectangle (from two corners, or from its centre), straight slot, circle,
+// ellipse, arc (from its centre, through three points, or continuing a curve along its tangent), spline through fit
+// points, text, and point.
 // Each collects clicks and says which batch a click at the pointer would send: the points the snaps stand for, the
 // entity or the shape the kernel constructs from them, and the relations the snaps implied. The kernel previews that
 // batch at every position of the pointer and applies it on the last click, so that what the tool shows is what it
@@ -312,8 +312,19 @@ export const CENTER_RECTANGLE_TOOL = shapeTool<readonly [Snap]>('centerRect', 1,
 });
 
 /**
+ * Keeps the second of two points of a shape on the horizontal or vertical of the first (`HorizontalPoints`,
+ * `VerticalPoints`) if the click that placed it was inferred there.
+ */
+function keepOnAxis(first: Ref, second: Ref, { inference }: Snap, batch: SketchBatch): void {
+  if (inference?.kind === 'horizontal' || inference?.kind === 'vertical') {
+    const type = inference.kind === 'horizontal' ? 'horizontalPoints' : 'verticalPoints';
+    batch.add({ type: 'addConstraint', constraint: { type, a: first, b: second } });
+  }
+}
+
+/**
  * A straight slot from the centres of its ends and a point that sets its width (see `ShapeSpec`). A second centre
- * placed on the horizontal or vertical of the first gets `HorizontalPoints` or `VerticalPoints`.
+ * placed on the horizontal or vertical of the first stays there (see `keepOnAxis`).
  */
 export const SLOT_TOOL = shapeTool<readonly [Snap, Snap]>(
   'slot',
@@ -322,11 +333,7 @@ export const SLOT_TOOL = shapeTool<readonly [Snap, Snap]>(
     const batch = new SketchBatch();
     const first = pointRef(firstCentre, batch);
     const second = pointRef(secondCentre, batch);
-    const { inference } = secondCentre;
-    if (inference?.kind === 'horizontal' || inference?.kind === 'vertical') {
-      const type = inference.kind === 'horizontal' ? 'horizontalPoints' : 'verticalPoints';
-      batch.add({ type: 'addConstraint', constraint: { type, a: first, b: second } });
-    }
+    keepOnAxis(first, second, secondCentre, batch);
     addShape(batch, { type: 'slot', first, second, width: last.position }, context);
     return batch;
   },
@@ -344,6 +351,25 @@ export const CIRCLE_TOOL = shapeTool<readonly [Snap]>(
     return batch;
   },
   { preview: rubberBand, lastSetsValue: true },
+);
+
+/**
+ * An ellipse from its centre, the end of one semi-axis, and a point that sets the length of the other one (see
+ * `ShapeSpec`). The end of the semi-axis placed on the horizontal or vertical of the centre stays there (see
+ * `keepOnAxis`).
+ */
+export const ELLIPSE_TOOL = shapeTool<readonly [Snap, Snap]>(
+  'ellipse',
+  2,
+  ([middle, end], last, context) => {
+    const batch = new SketchBatch();
+    const center = pointRef(middle, batch);
+    const major = pointRef(end, batch);
+    keepOnAxis(center, major, end, batch);
+    addShape(batch, { type: 'ellipse', center, major, width: last.position }, context);
+    return batch;
+  },
+  { preview: rubberBand, anchor: firstClick, lastSetsValue: true },
 );
 
 /** The state of the arc tool: centre, start, and the angle swept by the pointer since the start. */

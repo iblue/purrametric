@@ -32,15 +32,17 @@ export class SketchBatch {
   }
 
   /**
-   * Appends an operation and returns the reference to the first object it creates (a point, an entity or a
-   * constraint; operations that create nothing are added the same way and their reference is not used).
+   * Appends an operation and returns the reference to an object it creates (a point, an entity or a constraint): the
+   * first, or the one at `index` in the order in which it creates them. Operations that create nothing are added the
+   * same way and their reference is not used.
    *
    * # Preconditions
-   * References in `op` to objects of this batch were returned by earlier calls.
+   * References in `op` to objects of this batch were returned by earlier calls; the operation creates more than
+   * `index` objects if the reference is used.
    */
-  add(op: Op): Ref {
+  add(op: Op, index = 0): Ref {
     this.#ops.push(op);
-    return { type: 'created', op: this.#ops.length - 1, index: 0 };
+    return { type: 'created', op: this.#ops.length - 1, index };
   }
 }
 

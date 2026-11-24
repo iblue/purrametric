@@ -553,6 +553,24 @@ describe('constraintOps', () => {
     expect(constraints('concentric', [6, LINE_1])).toEqual([]);
   });
 
+  it('puts lines on one straight line, each with the first', () => {
+    expect(constraints('collinear', [LINE_1, 4])).toEqual([{ type: 'collinear', lineA: ref(LINE_1), lineB: ref(4) }]);
+    expect(constraints('collinear', [LINE_1])).toEqual([]);
+    expect(constraints('collinear', [LINE_1, 6])).toEqual([]);
+    expect(constraints('collinear', [LINE_1, 4, 3])).toEqual([]);
+  });
+
+  it('mirrors two points at a line, whatever the order they are chosen in', () => {
+    const symmetric = [{ type: 'symmetric', a: ref(3), b: ref(7), line: ref(LINE_1) }];
+    expect(constraints('symmetric', [3, 7, LINE_1])).toEqual(symmetric);
+    expect(constraints('symmetric', [LINE_1, 3, 7])).toEqual(symmetric);
+    expect(constraints('symmetric', [3, 7])).toEqual([]);
+    expect(constraints('symmetric', [3, LINE_1])).toEqual([]);
+    expect(constraints('symmetric', [3, 5, 7, LINE_1])).toEqual([]);
+    expect(constraints('symmetric', [3, 7, LINE_1, 4])).toEqual([]);
+    expect(constraints('symmetric', [3, 7, 6])).toEqual([]);
+  });
+
   it('does not fix the origin, which is fixed', () => {
     expect(constraints('fix', [50, 2])).toEqual([]);
   });
@@ -684,6 +702,15 @@ describe('constraintOps with the model before the sketch', () => {
     ]);
     expect(withModel('pointOnCurve', [3, MODEL.line])).toEqual([
       { type: 'pointOnCurve', point: { type: 'name', name: 3 }, curve: { type: 'name', name: MODEL.line } },
+    ]);
+  });
+
+  it('puts a line on the straight line of an edge, and mirrors points at one', () => {
+    expect(withModel('collinear', [LINE_1, MODEL.line])).toEqual([
+      { type: 'collinear', lineA: ref(LINE_1), lineB: ref(MODEL.line) },
+    ]);
+    expect(withModel('symmetric', [3, MODEL.vertex, MODEL.line])).toEqual([
+      { type: 'symmetric', a: ref(3), b: ref(MODEL.vertex), line: ref(MODEL.line) },
     ]);
   });
 

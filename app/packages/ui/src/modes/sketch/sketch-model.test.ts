@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { constrainedNames, entityPoints, outsideKind, type ViewConstraint } from './sketch-model';
+import {
+  constrainedNames,
+  entityPoints,
+  lookupSketch,
+  outsideKind,
+  piecesThrough,
+  type ViewConstraint,
+} from './sketch-model';
+import { LINE_1, TEST_SKETCH } from './sketch.fixture';
 
 describe('constrainedNames', () => {
   it('lists the objects of a relation in the order of its fields', () => {
@@ -42,6 +50,38 @@ describe('entityPoints', () => {
     expect(entityPoints({ type: 'ellipticalArc', center: 1, major: 2, minor: 3, start: 4, mid: 5, end: 6 })).toEqual([
       1, 2, 3, 4, 5, 6,
     ]);
+  });
+});
+
+/** The pieces through point 60, which lies on line 1000 twice over and on the circle 6. */
+const through = (derivation: number | null) =>
+  piecesThrough(
+    60,
+    lookupSketch({
+      ...TEST_SKETCH,
+      entities: TEST_SKETCH.entities.map((entity) => (entity.name === LINE_1 ? { ...entity, derivation } : entity)),
+      constraints: [
+        { name: 61, constraint: { type: 'pointOnCurve', point: 60, curve: LINE_1 }, dimension: null },
+        { name: 62, constraint: { type: 'midpoint', point: 60, line: LINE_1 }, dimension: null },
+        { name: 63, constraint: { type: 'pointOnCurve', point: 60, curve: 6 }, dimension: null },
+        { name: 64, constraint: { type: 'pointOnCurve', point: 3, curve: 4 }, dimension: null },
+      ],
+    }),
+  );
+
+describe('piecesThrough', () => {
+  it('lists the lines and arcs the relations of a point keep it on, each once', () => {
+    expect(through(null)).toEqual([LINE_1]);
+  });
+
+  it('lists the arc a point is the middle of, not those it ends', () => {
+    const lookup = lookupSketch(TEST_SKETCH);
+    expect(piecesThrough(11, lookup)).toEqual([8]);
+    expect(piecesThrough(10, lookup)).toEqual([]);
+  });
+
+  it('lists nothing of a derivation', () => {
+    expect(through(70)).toEqual([]);
   });
 });
 
