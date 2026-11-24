@@ -143,7 +143,7 @@ fn intersect_within(
     let hints_used = if related.branches.is_empty() {
         hints
     } else {
-        extended = related.as_hints(hints, tol);
+        extended = related.as_hints((a, b), hints, tol);
         &extended
     };
     let geometry = match closed_form(a, b, region, hints_used, tol) {
@@ -641,7 +641,7 @@ fn assemble(
 /// On a closed branch the feet are parameters modulo the period, and a foot on the seam may come back at either end
 /// of the range: a known branch covers the arc from one end through the foot of its middle to the other, which may
 /// run across the seam.
-fn uncovered(
+pub(crate) fn uncovered(
     (a, b): (&Surface, &Surface),
     raw: &Raw,
     known: &[IntersectionBranch],

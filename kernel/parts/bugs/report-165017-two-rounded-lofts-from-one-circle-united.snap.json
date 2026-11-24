@@ -1,0 +1,137 @@
+{
+  "test": "bugs/report-165017-two-rounded-lofts-from-one-circle-united",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 9,
+      "edges": 13,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 333949.33484673395,
+      "area": 27756.102089698274,
+      "centroid": [
+        -2.8407320004988912e-8,
+        -0.2882116619944205,
+        54.6510616941539
+      ],
+      "min": [
+        -56.96328505539873,
+        -57.85317357364437,
+        -0.27802860092560927
+      ],
+      "max": [
+        56.96328505539873,
+        73.76750474407311,
+        96.18607409311952
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))",
+        "Fillet 2 · Blend(Edge(Loft 2 · Side(Sketch 1 / Circle 2, Sketch 2 / Circle 1), Loft 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))",
+        "Fillet 2 · Blend(Edge(Loft 2 · Side(Sketch 1 / Circle 2, Sketch 2 / Circle 1), Loft 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 2 Left)›)))",
+        "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1)",
+        "Loft 2 · Side(Sketch 1 / Circle 2, Sketch 2 / Circle 1)",
+        "Loft 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 2 Left)›)",
+        "Merged(Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Loft 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 226,
+        "Projections": 1,
+        "QuadratureIntervals": 24,
+        "SurfaceEvaluations": 134
+      }
+    },
+    {
+      "feature": "Loft 2",
+      "counters": {
+        "CurveEvaluations": 226,
+        "Projections": 1,
+        "QuadratureIntervals": 24,
+        "SurfaceEvaluations": 134
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 677,
+        "Classifications": 16,
+        "CurveEvaluations": 39098,
+        "Fits": 2,
+        "LeafCopies": 7,
+        "NewtonSolves": 1504,
+        "NewtonSteps": 1204,
+        "Projections": 272,
+        "QuadratureIntervals": 646,
+        "RootSteps": 62,
+        "SurfaceEvaluations": 41314
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BlendSections": 676,
+        "Classifications": 16,
+        "CurveEvaluations": 39061,
+        "Fits": 2,
+        "LeafCopies": 7,
+        "NewtonSolves": 1502,
+        "NewtonSteps": 1212,
+        "Projections": 280,
+        "QuadratureIntervals": 644,
+        "RootSteps": 68,
+        "SurfaceEvaluations": 41212
+      }
+    },
+    {
+      "feature": "Boolean 2",
+      "counters": {
+        "BandParts": 258,
+        "CandidatePairs": 21,
+        "Classifications": 230,
+        "CurveEvaluations": 545609,
+        "CurveSurfaceIntersections": 81,
+        "FaceIntersections": 8,
+        "Fits": 2,
+        "IsolationParts": 2240,
+        "LeafCopies": 17,
+        "MarchingSteps": 566,
+        "NewtonSolves": 63671,
+        "NewtonSteps": 58690,
+        "NotConverged": 166,
+        "Projections": 109910,
+        "QuadratureIntervals": 1302,
+        "RootSteps": 146704,
+        "SubdivisionPairs": 26498,
+        "SurfaceEvaluations": 669795,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

@@ -61,12 +61,12 @@ use pm_geometry::{
     ParameterAxis, SupportSide, Surface, SurfaceCurve, SurfaceEval, representative_from,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, classify, compare_exact, equal_exact,
-    is_sliver, larger_exact, larger_tolerance, part_bounds, same_parameter, smaller_exact, sqrt,
+    Box2, Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, compare_exact, equal_exact, is_sliver, larger_exact,
+    larger_tolerance, part_bounds, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::curve_distance::is_longer_than;
-use crate::surface_surface::Raw;
+use crate::surface_surface::{Raw, uncovered};
 use crate::{
     BranchEnds, Contact, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, Hints, IntersectionBranch,
     PointKind, SearchRegion, SurfaceIntersection,
@@ -150,43 +150,45 @@ impl Related {
         self.blend_first
     }
 
-    /// `hints` with the branches of the relation added as known branches, their ends as points of `through` after
-    /// those of `hints`: what the search takes where the relation is not all the region holds, so that it need not find
-    /// the touch, which it cannot trace. A branch of the relation that a known branch of `hints` covers at its ends and
-    /// its middle (within the tolerance and that of the known branch) is left out: the caller knew it. Unchanged where
-    /// nothing is added.
+    /// `hints` with the branches of the relation of `a` and `b` added as known branches: what the search takes where
+    /// the relation is not all the region holds, so that it need not find the touch, which it cannot trace. A branch of
+    /// the relation is assembled with the known branches of `hints` as every branch of a closed form or of the search
+    /// is ([`uncovered`]): where a known branch runs along it, that piece is the caller's, and only the pieces no known
+    /// branch covers are added. Each end of an added piece is the point of `through` within the tolerance of it, the
+    /// end of the known branch it continues or an end of another piece, or else a point of its own after those of
+    /// `hints`. Unchanged where nothing is added.
     ///
     /// # Cost
-    /// Per branch of the relation and known branch of `hints`, three projections onto the known branch.
-    pub(crate) fn as_hints(&self, hints: &Hints, tol: f64) -> Hints {
+    /// Per branch of the relation and known branch of `hints`, up to five projections; per end of a piece a pass over
+    /// the points of `through`.
+    pub(crate) fn as_hints(&self, (a, b): (&Surface, &Surface), hints: &Hints, tol: f64) -> Hints {
         let mut out = hints.clone();
         for r in &self.branches {
-            let covered = hints.known.iter().any(|k| {
-                [r.t0, (r.t0 + r.t1) / 2.0, r.t1].into_iter().all(|t| {
-                    let (_, distance) = k.curve.project(r.curve.eval(t), k.t0, k.t1);
-                    classify(distance, tol + k.tolerance()) == Comparison::Within
-                })
-            });
-            if covered {
-                continue;
+            let period = r.curve.period().filter(|_| r.closed);
+            for (t0, t1, closed) in uncovered((a, b), r, &hints.known, period, tol) {
+                let ends = if closed {
+                    BranchEnds::Closed
+                } else {
+                    let mut point = |t: f64| {
+                        let p = r.curve.eval(t);
+                        out.through.iter().position(|q| q.coincides(p, tol)).unwrap_or_else(|| {
+                            out.through.push(p);
+                            out.through.len() - 1
+                        })
+                    };
+                    BranchEnds::Open(point(t0), point(t1))
+                };
+                out.known.push(IntersectionBranch {
+                    curve: r.curve.clone(),
+                    pcurve_a: r.pcurve_a.clone(),
+                    pcurve_b: r.pcurve_b.clone(),
+                    t0,
+                    t1,
+                    ends,
+                    contact: r.contact,
+                    deviation: r.deviation,
+                });
             }
-            let ends = if r.closed {
-                BranchEnds::Closed
-            } else {
-                out.through.push(r.curve.eval(r.t0));
-                out.through.push(r.curve.eval(r.t1));
-                BranchEnds::Open(out.through.len() - 2, out.through.len() - 1)
-            };
-            out.known.push(IntersectionBranch {
-                curve: r.curve.clone(),
-                pcurve_a: r.pcurve_a.clone(),
-                pcurve_b: r.pcurve_b.clone(),
-                t0: r.t0,
-                t1: r.t1,
-                ends,
-                contact: r.contact,
-                deviation: r.deviation,
-            });
         }
         out
     }
@@ -1610,6 +1612,114 @@ mod tests {
         let r = related(&round, &mantle, &region, &[], TOL);
         assert!(!r.complete && r.branches.len() == 1);
         same_as_the_search(&round, &mantle, &region, &r.branches);
+    }
+
+    /// The round of [`rim_blend`] against its mantle over the region of the test above, its relation, and the piece of
+    /// its contact curve over [`MIDDLE`] as a branch the caller knows, with both ends as its points `through`: an edge
+    /// of a face on the mantle lying on the round over part of the region, as the questions of edges give it.
+    fn round_on_its_mantle_with_a_known_piece() -> (Surface, Surface, SearchRegion, Related, Hints) {
+        let round = rim_blend();
+        let mantle = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.6, -1.2), Vec2::new(1.9, 1.2)),
+            uv_b: Box2::new(Vec2::new(0.0, -10.0), Vec2::new(TAU, 10.0)),
+            space: Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)),
+        };
+        let r = related(&round, &mantle, &region, &[], TOL);
+        let contact = &r.branches[0];
+        let (t0, t1) = MIDDLE;
+        let known = IntersectionBranch {
+            curve: contact.curve.clone(),
+            pcurve_a: contact.pcurve_a.clone(),
+            pcurve_b: contact.pcurve_b.clone(),
+            t0,
+            t1,
+            ends: BranchEnds::Open(0, 1),
+            contact: Contact::Tangential,
+            deviation: contact.deviation,
+        };
+        let hints = Hints {
+            through: vec![contact.curve.eval(t0), contact.curve.eval(t1)],
+            known: vec![known],
+            ..Hints::default()
+        };
+        (round, mantle, region, r, hints)
+    }
+
+    /// The range of the contact curve of [`round_on_its_mantle_with_a_known_piece`] that the caller knows: inside the
+    /// range of the region of the round, [0.6, 1.9], away from both of its ends.
+    const MIDDLE: (f64, f64) = (0.9, 1.5);
+
+    #[test]
+    fn a_branch_of_the_relation_adds_to_the_hints_only_its_pieces_beyond_a_known_branch() {
+        let (round, mantle, _, r, hints) = round_on_its_mantle_with_a_known_piece();
+        let contact = &r.branches[0];
+        assert!(contact.t0 < MIDDLE.0 && MIDDLE.1 < contact.t1, "{contact:?}");
+        let out = r.as_hints((&round, &mantle), &hints, TOL);
+        // The known branch stays first; the relation adds the two pieces of its contact curve on both sides of it.
+        assert_eq!(out.known.len(), 3);
+        assert_eq!(out.known[0].t0, MIDDLE.0);
+        let (before, after) = (&out.known[1], &out.known[2]);
+        assert!(
+            (before.t0 - contact.t0).abs() < 1e-12 && (before.t1 - MIDDLE.0).abs() < 1e-6,
+            "{before:?}"
+        );
+        assert!(
+            (after.t0 - MIDDLE.1).abs() < 1e-6 && (after.t1 - contact.t1).abs() < 1e-12,
+            "{after:?}"
+        );
+        // Each continues the known branch at its point; their far ends are points of their own.
+        let (BranchEnds::Open(s0, e0), BranchEnds::Open(s1, e1)) = (before.ends, after.ends) else {
+            panic!("open pieces: {before:?}, {after:?}");
+        };
+        assert_eq!((e0, s1), (0, 1));
+        assert_eq!((s0, e1), (2, 3));
+        assert_eq!(out.through.len(), 4);
+        // A known branch that covers the whole contact curve leaves nothing to add: the caller knew it.
+        let whole = Hints {
+            through: vec![contact.curve.eval(contact.t0), contact.curve.eval(contact.t1)],
+            known: vec![IntersectionBranch {
+                t0: contact.t0,
+                t1: contact.t1,
+                ..hints.known[0].clone()
+            }],
+            ..Hints::default()
+        };
+        let unchanged = r.as_hints((&round, &mantle), &whole, TOL);
+        assert_eq!(unchanged.known.len(), 1);
+        assert_eq!(unchanged.through.len(), 2);
+    }
+
+    #[test]
+    fn an_intersection_with_a_known_piece_of_a_contact_curve_has_the_rest_of_it_once_beside_it() {
+        // The general case of the pieces the relation adds: the intersection of the surfaces with the known piece holds
+        // it first, then the contact curve beside it over the rest of the region, no branch along the known piece a
+        // second time.
+        let (round, mantle, region, r, hints) = round_on_its_mantle_with_a_known_piece();
+        let contact = &r.branches[0];
+        let x = crate::surface_surface::intersect(&round, &mantle, &region, &hints, TOL).expect("the intersection");
+        assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+        assert_eq!(x.branches[0].t0, MIDDLE.0);
+        assert_eq!(x.branches[0].t1, MIDDLE.1);
+        let mut covered = vec![(MIDDLE.0, MIDDLE.1)];
+        for b in &x.branches[1..] {
+            for k in 0..=8 {
+                let p = b.curve.eval(b.t0 + (b.t1 - b.t0) * f64::from(k) / 8.0);
+                let (t, distance) = contact.curve.project(p, contact.t0, contact.t1);
+                assert!(distance <= TOL + contact.deviation, "{p:?} lies on the contact curve");
+                assert!(
+                    !(MIDDLE.0 + 1e-3 < t && t < MIDDLE.1 - 1e-3),
+                    "{p:?} lies on the known piece again"
+                );
+            }
+            covered.push((b.t0, b.t1));
+        }
+        // Together they hold the contact curve over the whole region.
+        covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+        assert!((covered[0].0 - contact.t0).abs() < 1e-6 && (covered[covered.len() - 1].1 - contact.t1).abs() < 1e-6);
+        for w in covered.windows(2) {
+            assert!((w[0].1 - w[1].0).abs() < 1e-6, "{covered:?}");
+        }
     }
 
     /// The round of radius 1 along the rim of a cylinder of radius 5 about z under its top z = 3 from u = 0 over a

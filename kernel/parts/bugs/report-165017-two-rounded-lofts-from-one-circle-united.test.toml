@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-17-165017: the two lofts of report 164854 (one circle of radius 40 at a height of 96 to two circles on the ground), each rounded with r = 4 at both ends, united. The two tops lie on each other in the plane of the common circle, and each round touches that plane, the support of its own top, along its contact curve, the part of which inside the other top is an edge lying on it, known to the intersection. The relation of the round with the plane gave its contact curve cut to the box of the other top, longer than the known edge at both ends, and was added whole beside the known edge instead of only its pieces beyond it: the same curve twice, the second along the rim of the round, and the boolean failed with an intersection that did not converge."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 9
+edges = 13
+vertices = 6
+genus = 0
+volume = 333949.33484673395
+area = 27756.102089698274
+centroid = [-0.000000028407320004988912, -0.2882116619944205, 54.6510616941539]
