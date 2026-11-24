@@ -866,7 +866,9 @@ fn lofted(
                         )?;
                     }
                     let lofted = match (followed, guidance) {
-                        (Some(f), Some(g)) => pm_geometric_algorithms::guided_loft(&pieces, &nodes, f, g.ends, tol),
+                        (Some(f), Some(g)) => {
+                            pm_geometric_algorithms::guided_loft(&pieces, &nodes, f, g.ends, Range::new(lo, hi), tol)
+                        }
                         _ => pm_geometric_algorithms::loft(&pieces, &nodes, tol),
                     }
                     .map_err(|_| LoftError::NotConverged(at))?;

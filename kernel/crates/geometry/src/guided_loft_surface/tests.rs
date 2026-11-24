@@ -816,6 +816,33 @@ fn the_surface_is_c1_at_a_joint_and_the_guides_alone_make_it_smooth_and_the_same
 }
 
 #[test]
+fn the_whole_guidance_of_a_part_is_that_of_the_loft_and_holds_the_sections_the_part_misses() {
+    let s = chained();
+    let blend = s.loft().blend();
+    let joints = s.guidance().joints(blend, &[LINEAR_RESOLUTION]);
+    let first = alone_at(&s, joints[0] / 2.0);
+    let whole = GuidedLoftSurface::new(s.loft().clone(), first.guidance().whole());
+    assert_eq!(first.guidance().whole(), *s.guidance(), "alone on a piece and back");
+    assert_eq!(s.guidance().whole(), *s.guidance(), "a whole guidance stays as it is");
+    // The part along the first line misses the last section, which the piece alone continued runs past; the whole
+    // guidance holds it, as the loft without guides has it. Beside the node: the surface is the section at it exactly.
+    let top = s.loft().sections()[1].point(0.0);
+    let beside = 4.0 - 1e-6;
+    assert!(first.eval(0.0, beside).dist(top) > 1.0, "the part beyond its range");
+    assert!(
+        whole.eval(0.0, beside).dist(top) < 1e-5,
+        "the whole beside the last section"
+    );
+    for k in 0..=8 {
+        let v = joints[0] * f64::from(k) / 8.0;
+        assert!(
+            whole.eval(0.4, v).dist(first.eval(0.4, v)) < 1e-12,
+            "the same over the part at {v}"
+        );
+    }
+}
+
+#[test]
 fn a_piece_alone_whose_map_has_a_pole_ends_the_domain_there() {
     // A line up the z axis to height 1, a quarter of the ellipse about (−3, 0, 1) with the half axes 3 along x and 1
     // along z, and a line along −x: the ellipse runs at different speeds at its ends, so its map has a pole, and its

@@ -1,0 +1,96 @@
+{
+  "test": "bugs/loft-between-two-slots-along-a-guide-of-two-lines-and-two-arcs",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 8 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 22,
+      "edges": 45,
+      "vertices": 25,
+      "genus": 0,
+      "volume": 657842.0353243075,
+      "area": 46031.68524864879,
+      "centroid": [
+        4.731461167810714,
+        -5.359875222602145,
+        42.93520258087358
+      ],
+      "min": [
+        -77.83197375535738,
+        -94.82400249693715,
+        -2.2160903452507242e-12
+      ],
+      "max": [
+        95.71231158789035,
+        70.02469013594153,
+        90.00000000010169
+      ],
+      "faceNames": [
+        "Loft 8 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Right, Sketch 3 / Line 2 Right, Sketch 3 / Arc 1 Right, Sketch 3 / Arc 2 Right)›)",
+        "Loft 8 · Side(Sketch 3 / Arc 1, Sketch 4 / Line 2, Sketch 5 / Arc 1)",
+        "Loft 8 · Side(Sketch 3 / Arc 1, Sketch 4 / Line 2, Sketch 5 / Arc 2)",
+        "Loft 8 · Side(Sketch 3 / Arc 1, Sketch 4 / Line 2, Sketch 5 / Line 2)",
+        "Loft 8 · Side(Sketch 3 / Arc 1, Sketch 4 / Line 2, Sketch 5 / Line 3)",
+        "Loft 8 · Side(Sketch 3 / Arc 2, Sketch 4 / Line 1, Sketch 5 / Arc 1) ‹Loft 8: Twin, Around(Loft 8 · Side(Sketch 3 / Line 1, Sketch 4 / Arc 1, Sketch 5 / Arc 1))›",
+        "Loft 8 · Side(Sketch 3 / Arc 2, Sketch 4 / Line 1, Sketch 5 / Arc 1) ‹Loft 8: Twin, Around(Loft 8 · Side(Sketch 3 / Line 2, Sketch 4 / Arc 2, Sketch 5 / Arc 1))›",
+        "Loft 8 · Side(Sketch 3 / Arc 2, Sketch 4 / Line 1, Sketch 5 / Arc 2) ‹Loft 8: Twin, Around(Loft 8 · Side(Sketch 3 / Line 1, Sketch 4 / Arc 1, Sketch 5 / Arc 2))›",
+        "Loft 8 · Side(Sketch 3 / Arc 2, Sketch 4 / Line 1, Sketch 5 / Arc 2) ‹Loft 8: Twin, Around(Loft 8 · Side(Sketch 3 / Line 2, Sketch 4 / Arc 2, Sketch 5 / Arc 2))›",
+        "Loft 8 · Side(Sketch 3 / Arc 2, Sketch 4 / Line 1, Sketch 5 / Line 2) ‹Loft 8: Twin, Around(Loft 8 · Side(Sketch 3 / Line 1, Sketch 4 / Arc 1, Sketch 5 / Line 2))›",
+        "Loft 8 · Side(Sketch 3 / Arc 2, Sketch 4 / Line 1, Sketch 5 / Line 2) ‹Loft 8: Twin, Around(Loft 8 · Side(Sketch 3 / Line 2, Sketch 4 / Arc 2, Sketch 5 / Line 2))›",
+        "Loft 8 · Side(Sketch 3 / Arc 2, Sketch 4 / Line 1, Sketch 5 / Line 3) ‹Loft 8: Twin, Around(Loft 8 · Side(Sketch 3 / Line 1, Sketch 4 / Arc 1, Sketch 5 / Line 3))›",
+        "Loft 8 · Side(Sketch 3 / Arc 2, Sketch 4 / Line 1, Sketch 5 / Line 3) ‹Loft 8: Twin, Around(Loft 8 · Side(Sketch 3 / Line 2, Sketch 4 / Arc 2, Sketch 5 / Line 3))›",
+        "Loft 8 · Side(Sketch 3 / Line 1, Sketch 4 / Arc 1, Sketch 5 / Arc 1)",
+        "Loft 8 · Side(Sketch 3 / Line 1, Sketch 4 / Arc 1, Sketch 5 / Arc 2)",
+        "Loft 8 · Side(Sketch 3 / Line 1, Sketch 4 / Arc 1, Sketch 5 / Line 2)",
+        "Loft 8 · Side(Sketch 3 / Line 1, Sketch 4 / Arc 1, Sketch 5 / Line 3)",
+        "Loft 8 · Side(Sketch 3 / Line 2, Sketch 4 / Arc 2, Sketch 5 / Arc 1)",
+        "Loft 8 · Side(Sketch 3 / Line 2, Sketch 4 / Arc 2, Sketch 5 / Arc 2)",
+        "Loft 8 · Side(Sketch 3 / Line 2, Sketch 4 / Arc 2, Sketch 5 / Line 2)",
+        "Loft 8 · Side(Sketch 3 / Line 2, Sketch 4 / Arc 2, Sketch 5 / Line 3)",
+        "Loft 8 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Arc 1 Right, Sketch 4 / Arc 2 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 23,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 5,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Loft 8",
+      "counters": {
+        "CurveEvaluations": 44643,
+        "Fits": 25,
+        "Projections": 54,
+        "QuadratureIntervals": 82,
+        "RootSteps": 37096,
+        "SurfaceEvaluations": 27388
+      }
+    }
+  ]
+}

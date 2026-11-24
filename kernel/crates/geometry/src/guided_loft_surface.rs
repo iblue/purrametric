@@ -269,6 +269,30 @@ impl LoftGuide {
         }
     }
 
+    /// The guide along its whole chain, without a piece alone: what [`LoftGuide::alone_at`] narrows. A surface that
+    /// follows it holds every section, and over the part of the loft where the guide runs on one piece it is the
+    /// surface that follows that piece alone.
+    ///
+    /// # Cost
+    /// A clone of the chain and the parameters.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, CurveChain, Line, LoftGuide};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let chain = CurveChain::single(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 2.0);
+    /// let alone = LoftGuide { chain, parameters: vec![0.0, 2.0], alone: Some(0) };
+    /// assert_eq!(alone.whole(), LoftGuide { alone: None, ..alone.clone() });
+    /// ```
+    pub fn whole(&self) -> LoftGuide {
+        LoftGuide {
+            chain: self.chain.clone(),
+            parameters: self.parameters.clone(),
+            alone: None,
+        }
+    }
+
     /// The chain the guide runs along between the sections: the piece alone where it has one, the whole chain
     /// otherwise.
     ///
@@ -447,13 +471,27 @@ impl LoftGuidance {
     /// # Cost
     /// A clone of the guidance with one piece per guide.
     pub fn alone_at(&self, blend: &LoftBlend, v: f64) -> LoftGuidance {
+        self.with_guides(|g| g.alone_at(blend, v))
+    }
+
+    /// The same guidance with every guide along its whole chain ([`LoftGuide::whole`]): the surface of the whole loft,
+    /// which the surface of every part between two joints ([`LoftGuidance::alone_at`]) follows over its range.
+    ///
+    /// # Cost
+    /// A clone of the guidance.
+    pub fn whole(&self) -> LoftGuidance {
+        self.with_guides(LoftGuide::whole)
+    }
+
+    /// The same guidance with every guide replaced by `replaced` of it, the rest cloned.
+    fn with_guides(&self, replaced: impl Fn(&LoftGuide) -> LoftGuide) -> LoftGuidance {
         match self {
             LoftGuidance::Ring {
                 guide,
                 centres,
                 normals,
             } => LoftGuidance::Ring {
-                guide: guide.alone_at(blend, v),
+                guide: replaced(guide),
                 centres: centres.clone(),
                 normals: normals.clone(),
             },
@@ -466,7 +504,7 @@ impl LoftGuidance {
                 anchors: anchors
                     .iter()
                     .map(|a| match a {
-                        LoftAnchor::Guide(g) => LoftAnchor::Guide(g.alone_at(blend, v)),
+                        LoftAnchor::Guide(g) => LoftAnchor::Guide(replaced(g)),
                         LoftAnchor::Kept(points) => LoftAnchor::Kept(points.clone()),
                     })
                     .collect(),

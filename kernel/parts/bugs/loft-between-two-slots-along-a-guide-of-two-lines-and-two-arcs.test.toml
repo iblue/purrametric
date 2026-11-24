@@ -1,0 +1,18 @@
+# Checked as far as it goes: one shell of genus 0 (V − E + F = 25 − 45 + 22 = 2, the caps of five edges each, three
+# joints of the guide across the five pieces, so four parts per piece). An independent integration of the faces exported
+# as STEP gives the same volume 657842.035 and finds the shape valid. The loft without
+# the guide has the volume 660245.870. That the guided faces follow the reference in shape is not checked; the exact
+# values are only those the kernel computed.
+
+description = "Bug report 2026-11-18-182439: a loft from a slot 90 above Top to a slot on Top along one guide of a line, two arcs and a line tangent to each other (Loft 8), cut at the three joints of the guide where its curvature jumps. The surface of the part along the first line runs on along that line beyond its joint and misses the upper section, on which the curve of that section was fitted: the fit did not converge. The loft builds now; only the sections in the range of a part are fitted on its surface."
+
+[[bodies]]
+name = "Loft 8 · Body()"
+shells = 1
+faces = 22
+edges = 45
+vertices = 25
+genus = 0
+volume = 657842.0353243075
+area = 46031.68524864879
+centroid = [4.731461167810714, -5.359875222602145, 42.93520258087358]
