@@ -1,12 +1,12 @@
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { PROTOCOL_VERSION, type Request } from '@purrametric/protocol';
-import { createApp, memoryLibrary, type PartLibrary } from '@purrametric/store';
+import { createApp, memoryFonts, memoryLibrary, type PartLibrary } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { SPEC_NAMES } from '../features/registry';
 import { translate } from '../i18n/i18n';
 import { createUiStore } from '../ui-store';
-import type { OpenedFile, UiEnvironment } from './command';
+import type { OpenedFile, OpenedFont, UiEnvironment } from './command';
 import { currentCommandContext } from './current-context';
 import {
   askName,
@@ -64,6 +64,9 @@ class Environment implements UiEnvironment {
   openFile(): Promise<OpenedFile> {
     return Promise.resolve(this.opened);
   }
+  openFont(): Promise<OpenedFont> {
+    return Promise.resolve({ kind: 'cancelled' });
+  }
   saveFile(content: string, fileName: string): void {
     this.saved.push({ content, fileName });
   }
@@ -87,6 +90,7 @@ async function started(
     transport,
     storage: null,
     library,
+    fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
   });

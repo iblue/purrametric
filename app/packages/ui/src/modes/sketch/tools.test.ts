@@ -35,10 +35,14 @@ import {
   type ToolEvent,
 } from './tools';
 
+/** The text the text tool places. */
+const NEW_TEXT = { text: 'Text', font: DEFAULT_TEXT_FONT, height: 10 };
+
 function context(construction = false): ToolContext {
   return {
     construction,
-    text: { text: '', font: DEFAULT_TEXT_FONT },
+    text: NEW_TEXT,
+    selection: [],
     polygonSides: DEFAULT_POLYGON_SIDES,
     lookup: TEST_LOOKUP,
     outside: NO_OUTSIDE_CURVES,
@@ -49,7 +53,8 @@ function context(construction = false): ToolContext {
 function modelContext(): ToolContext {
   return {
     construction: false,
-    text: { text: '', font: DEFAULT_TEXT_FONT },
+    text: NEW_TEXT,
+    selection: [],
     polygonSides: DEFAULT_POLYGON_SIDES,
     lookup: MODEL_LOOKUP,
     outside: NO_OUTSIDE_CURVES,
@@ -568,37 +573,65 @@ describe('SPLINE_TOOL', () => {
 });
 
 describe('TEXT_TOOL', () => {
-  const words = { ...context(), text: { text: 'Ab\nc', font: 'Tinos-Bold.ttf' } };
-
-  it('places the text from the start of its baseline to the point above it, with the string and the font of the page', () => {
-    const { effects } = run(
-      TEXT_TOOL,
-      [event('down', snapped(0, 0, { kind: 'point', point: 2 })), event('down', free(0, 5))],
-      words,
-    );
-    expect(batch(effects)).toEqual([
-      { type: 'addPoint', position: [0, 5, 0] },
+  /** The test sketch with a text 530. */
+  const lookup = lookupSketch({
+    ...TEST_SKETCH,
+    entities: [
+      ...TEST_SKETCH.entities,
       {
-        type: 'addEntity',
-        geometry: { type: 'text', origin: name(2), top: created(0), text: 'Ab\nc', font: 'Tinos-Bold.ttf' },
+        name: 530,
+        geometry: { type: 'text', origin: 3, top: 5, text: 'Ab', font: DEFAULT_TEXT_FONT },
         construction: false,
+        defined: false,
+        polylines: [],
+        derivation: null,
       },
+    ],
+  });
+  const onText: SketchHit = { kind: 'curve', name: 530, position: [1, 5, 0] };
+  const withText = (selection: readonly number[]) => ({ ...context(), lookup, selection });
+
+  it('places a text with one click, as it drafts it, and lets the user type it', () => {
+    const instance = instantiate(TEXT_TOOL);
+    const placed = [
+      { type: 'addPoint', position: [1, 2, 0] },
+      shapeOn({ type: 'text', origin: created(0), ...NEW_TEXT }),
+    ];
+    expect(instance.draft(free(1, 2), context())).toEqual(placed);
+    expect(instance.preview(free(1, 2))).toEqual(NO_PREVIEW);
+    expect(batch(instance.handle(event('down', free(1, 2)), context()))).toEqual(placed);
+    // Nothing is drafted on top of what is being placed.
+    expect(instance.draft(free(1, 2), context())).toBeNull();
+    expect(instance.handle({ type: 'applied', created: [[70], [71, 72]] }, context())).toEqual([
+      { type: 'editText', text: 71 },
     ]);
   });
 
-  it('drafts the text at the pointer after the first click, and nothing without a string or at the first click', () => {
-    const instance = instantiate<Snap | null>(TEXT_TOOL);
-    expect(instance.draft(free(1, 1), words)).toBeNull();
-    instance.handle(event('down', free(0, 0)), words);
-    expect(instance.draft(free(0, 3), words)?.at(-1)).toMatchObject({ geometry: { type: 'text', text: 'Ab\nc' } });
-    expect(instance.draft(free(0, 0), words)).toBeNull();
-    expect(instance.draft(free(0, 3), context())).toBeNull();
-    expect(instance.preview(free(0, 3)).segments).toEqual([
-      [
-        [0, 0, 0],
-        [0, 3, 0],
-      ],
-    ]);
+  it('begins on an existing point', () => {
+    const { effects } = run(TEXT_TOOL, [event('down', snapped(10, 0, { kind: 'point', point: 2 }))]);
+    expect(batch(effects)).toEqual([shapeOn({ type: 'text', origin: name(2), ...NEW_TEXT })]);
+  });
+
+  it('can place again after the kernel refused a text', () => {
+    const instance = instantiate(TEXT_TOOL);
+    instance.handle(event('down', free(1, 2)), context());
+    instance.handle({ type: 'refused' }, context());
+    expect(instance.draft(free(1, 2), context())).not.toBeNull();
+  });
+
+  it('lets the user type a text that is clicked, and ends that with a click or Escape without placing another', () => {
+    const instance = instantiate(TEXT_TOOL);
+    const none = { type: 'select', names: [], toggle: false };
+    expect(instance.handle(event('down', free(1, 5), onText), withText([]))).toEqual([{ type: 'editText', text: 530 }]);
+    expect(instance.draft(free(8, 8), withText([530]))).toBeNull();
+    expect(instance.handle(event('down', free(8, 8)), withText([530]))).toEqual([none]);
+    expect(instance.handle({ type: 'escape' }, withText([530]))).toEqual([none]);
+    expect(instance.handle({ type: 'escape' }, withText([]))).toEqual([{ type: 'exitTool' }]);
+  });
+
+  it('is what a double click on a text with the selection does', () => {
+    const { effects } = run(SELECT_TOOL, [event('doubleClick', free(1, 5), onText)], withText([]));
+    expect(effects).toEqual([{ type: 'editText', text: 530 }]);
   });
 });
 
@@ -976,7 +1009,8 @@ describe('SELECT_TOOL', () => {
     expect(
       run(SELECT_TOOL, [click], {
         construction: false,
-        text: { text: '', font: DEFAULT_TEXT_FONT },
+        text: NEW_TEXT,
+        selection: [],
         polygonSides: DEFAULT_POLYGON_SIDES,
         lookup: offset,
         outside: NO_OUTSIDE_CURVES,

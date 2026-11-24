@@ -26,7 +26,7 @@ use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef, SketchView, SnapKindView,
     SnapPointView, SplitPlaceSpec,
 };
-use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
+use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
 use pm_sketch::SPLIT_PIECES;
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
@@ -59,7 +59,6 @@ impl Ui {
         let session = Session::new(SessionConfig {
             sink: Arc::new(Count::default()),
             build: "test".to_string(),
-            fonts: Arc::new(pm_font::test_support::SampleFonts),
         });
         Ui {
             session,
@@ -7194,12 +7193,21 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
     assert_eq!(again.regions.len(), 2);
 }
 
+/// The request that gives the session the sample font under a name.
+fn add_font(name: &str) -> RequestBody {
+    RequestBody::AddFont {
+        name: name.to_string(),
+        data: Bytes(pm_font::test_support::FontBuilder::sample().build()),
+    }
+}
+
 #[test]
 fn a_text_arrives_over_the_wire_bounds_regions_changes_and_survives_the_part_file() {
     let mut ui = Ui::new();
     ui.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
+    ui.send(add_font("Sample.ttf"));
     ui.send(RequestBody::NewPart { quality: None });
     let (part_view, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -7267,6 +7275,16 @@ fn a_text_arrives_over_the_wire_bounds_regions_changes_and_survives_the_part_fil
     fresh.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
+    // Without the font the file is refused; the session goes on, and opens it once it has the font.
+    let open = RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    };
+    let RequestError::Refused { error } = fresh.refused(open) else {
+        panic!("a refusal")
+    };
+    assert_eq!(error.code, "Font.Missing");
+    fresh.send(add_font("Sample.ttf"));
     let (opened, _) = part(fresh.send(RequestBody::OpenPart {
         content: content.clone(),
         quality: None,
@@ -7277,9 +7295,58 @@ fn a_text_arrives_over_the_wire_bounds_regions_changes_and_survives_the_part_fil
     }));
     assert_eq!(texts(&again), texts(&changed));
     assert_eq!(again.regions.len(), 2);
-    // Without the font the file is refused, and so is a text in a font the session lacks.
-    assert!(matches!(
-        crate::file::read_part(&content, &pm_font::NoFonts),
-        Err(crate::errors::Refusal::Font(pm_font::FontError::Missing(_)))
-    ));
+}
+
+#[test]
+fn a_text_is_placed_by_its_origin_and_height_in_a_font_the_session_was_given() {
+    let mut ui = Ui::new();
+    sketch_beside_a_block(&mut ui);
+    let place = |font: &str| RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [40.0, 40.0, 0.0],
+            },
+            SketchOp::AddShape {
+                shape: ShapeSpec::Text {
+                    origin: created(0),
+                    height: 7.2,
+                    text: "AO".to_string(),
+                    font: font.to_string(),
+                },
+                construction: false,
+            },
+        ],
+    };
+    let refused = |ui: &mut Ui, body: RequestBody| {
+        let RequestError::Refused { error } = ui.refused(body) else {
+            panic!("a refusal")
+        };
+        error.code
+    };
+    assert_eq!(refused(&mut ui, place("Sample.ttf")), "Font.Missing");
+    assert_eq!(ui.send(add_font("Sample.ttf")), ReplyBody::FontAdded);
+    // The same font again changes nothing; another one of its name and a file that is no font are refused.
+    assert_eq!(ui.send(add_font("Sample.ttf")), ReplyBody::FontAdded);
+    let add = |name: &str, data: Vec<u8>| RequestBody::AddFont {
+        name: name.to_string(),
+        data: Bytes(data),
+    };
+    assert_eq!(refused(&mut ui, add("Sample.ttf", vec![1, 2, 3])), "Font.Taken");
+    assert_eq!(refused(&mut ui, add("Other.ttf", vec![1, 2, 3])), "Font.Malformed");
+    let huge = vec![0; pm_font::MAX_FONT_BYTES + 1];
+    assert_eq!(refused(&mut ui, add("Other.ttf", huge)), "Font.TooLarge");
+    let (drawn, _) = sketch(ui.send(place("Sample.ttf")));
+    let [text, top] = drawn.created[1][..] else {
+        panic!("the text and its top, got {:?}", drawn.created[1]);
+    };
+    let entity = drawn.entities.iter().find(|e| e.name == text).expect("the text");
+    let expected = EntitySpec::Text {
+        origin: drawn.created[0][0],
+        top,
+        text: "AO".to_string(),
+        font: "Sample.ttf".to_string(),
+    };
+    assert_eq!(entity.geometry, expected);
+    let above = drawn.points.iter().find(|p| p.name == top).expect("the top");
+    assert_eq!(above.position, [40.0, 47.2, 0.0]);
 }

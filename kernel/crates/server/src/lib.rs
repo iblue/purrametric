@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pm_api::file::write_bug;
-use pm_api::{BugFile, BugId, BugSink, FontSource, Session, SessionConfig};
+use pm_api::{BugFile, BugId, BugSink, Session, SessionConfig};
 
 /// The port the server listens on unless the command line names another: the port the development server of the web
 /// app forwards `/api` to. Above the well-known ports and away from the common ports of development servers (3000,
@@ -105,16 +105,14 @@ impl BugSink for DirectorySink {
 /// Invariant: every session was opened by a handshake under its ID. Established by [`Sessions::handle`].
 pub struct Sessions {
     sink: Arc<dyn BugSink>,
-    fonts: Arc<dyn FontSource>,
     sessions: BTreeMap<String, Session>,
 }
 
 impl Sessions {
-    /// No sessions; new ones write their reproduction files into `sink` and take the fonts of texts from `fonts`.
-    pub fn new(sink: Arc<dyn BugSink>, fonts: Arc<dyn FontSource>) -> Sessions {
+    /// No sessions; new ones write their reproduction files into `sink`.
+    pub fn new(sink: Arc<dyn BugSink>) -> Sessions {
         Sessions {
             sink,
-            fonts,
             sessions: BTreeMap::new(),
         }
     }
@@ -130,10 +128,7 @@ impl Sessions {
             if !Session::opens_session(request) {
                 return Session::lost(request);
             }
-            let session = Session::new(SessionConfig {
-                fonts: self.fonts.clone(),
-                ..SessionConfig::new(self.sink.clone())
-            });
+            let session = Session::new(SessionConfig::new(self.sink.clone()));
             self.sessions.insert(id.to_string(), session);
         }
         self.sessions
@@ -182,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_handshake_opens_a_session_and_other_requests_need_one() {
-        let mut sessions = Sessions::new(Arc::new(Unused), Arc::new(pm_api::NoFonts));
+        let mut sessions = Sessions::new(Arc::new(Unused));
         assert!(header(&sessions.handle("a", NEW_PART)).contains(r#""type":"sessionLost""#));
         assert!(sessions.is_empty());
         assert!(header(&sessions.handle("a", &hello())).contains(r#""type":"hello""#));

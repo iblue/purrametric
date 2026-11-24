@@ -91,18 +91,21 @@ export type ToolEffect =
   | { readonly type: 'dimension'; readonly draft: DimensionDraft; readonly place: ValuePlace }
   /** Ask the kernel for the dimensions a pick allows; the tool gets them as `candidates`. */
   | { readonly type: 'measure'; readonly picks: readonly NameId[] }
+  /** Let the user type the string of a text, which becomes the selection. */
+  | { readonly type: 'editText'; readonly text: NameId }
   /** Leave the tool for the selection. */
   | { readonly type: 'exitTool' };
 
-/** The text the text tool places: its string (lines separated by a line feed) and the name of its font. */
+/** The text the text tool places: its string, the name of its font, and its height in mm. */
 export interface TextDraft {
   readonly text: string;
   readonly font: string;
+  readonly height: number;
 }
 
 /**
- * The font a new text is set in until the user names another: Open Sans, an open font of the Latin, Greek and Cyrillic
- * scripts that the kernel's fonts are expected to have.
+ * The font a new text is set in until the user chooses another: Open Sans, an open font of the Latin, Greek and Cyrillic
+ * scripts, which comes with the application.
  */
 export const DEFAULT_TEXT_FONT = 'OpenSans-Regular.ttf';
 
@@ -115,6 +118,9 @@ export const MAX_POLYGON_SIDES = 100;
 /** The sides a polygon has until the user chooses another number: a hexagon, as bolt heads and nuts have. */
 export const DEFAULT_POLYGON_SIDES = 6;
 
+/** The height a new text has until the user chooses another, in mm. */
+export const DEFAULT_TEXT_HEIGHT = 10;
+
 /** What a tool may read. */
 export interface ToolContext {
   /** Whether new entities are construction geometry. */
@@ -123,6 +129,8 @@ export interface ToolContext {
   readonly text: TextDraft;
   /** The number of sides of the polygon the polygon tool draws. */
   readonly polygonSides: number;
+  /** The selected objects. */
+  readonly selection: readonly NameId[];
   readonly lookup: SketchLookup;
   /** What the lookup does not hold of the curves outside the sketch. */
   readonly outside: OutsideCurves;

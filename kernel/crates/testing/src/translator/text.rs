@@ -116,6 +116,9 @@ impl Builder<'_> {
                 FontError::Unsupported(what) => unsupported(&format!("skText with a font of {what}")),
                 FontError::Malformed(table) => unsupported(&format!("skText with a malformed font ({table})")),
                 FontError::RightToLeft(_) => unsupported("skText right to left"),
+                FontError::TooLarge => unsupported("skText with a font file beyond the limit"),
+                FontError::TooComplex => unsupported("skText of too many pieces"),
+                FontError::Taken(_) => unreachable!("only adding a font finds its name taken"),
             })?;
             let origin = sketch.point((x, y));
             let top = sketch.point((x + up.0, y + up.1));

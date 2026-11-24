@@ -2,6 +2,24 @@
 // browser's confirmation dialog, the clipboard.
 import type { UiEnvironment } from './commands/command';
 
+/** The extension of the font files the kernel reads: TrueType. */
+const FONT_FILE_EXTENSION = '.ttf';
+
+/** The largest font file the kernel takes, in bytes. */
+const MAX_FONT_BYTES = 32 * 1024 * 1024;
+
+/** Lets the user choose a file with an extension; none if they cancelled. */
+function chosenFile(accept: string): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.addEventListener('change', () => resolve(input.files?.[0] ?? null));
+    input.addEventListener('cancel', () => resolve(null));
+    input.click();
+  });
+}
+
 /**
  * The environment of a browser page.
  *
@@ -10,25 +28,28 @@ import type { UiEnvironment } from './commands/command';
  */
 export function browserEnvironment(accept: string): UiEnvironment {
   return {
-    openFile() {
-      return new Promise((resolve) => {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = accept;
-        input.addEventListener('change', () => {
-          const file = input.files?.[0];
-          if (!file) {
-            resolve({ kind: 'cancelled' });
-            return;
-          }
-          file.text().then(
-            (content) => resolve({ kind: 'read', name: file.name, content }),
-            () => resolve({ kind: 'unreadable' }),
-          );
-        });
-        input.addEventListener('cancel', () => resolve({ kind: 'cancelled' }));
-        input.click();
-      });
+    async openFile() {
+      const file = await chosenFile(accept);
+      if (file === null) {
+        return { kind: 'cancelled' };
+      }
+      return file.text().then(
+        (content) => ({ kind: 'read', name: file.name, content }),
+        () => ({ kind: 'unreadable' }),
+      );
+    },
+    async openFont() {
+      const file = await chosenFile(FONT_FILE_EXTENSION);
+      if (file === null) {
+        return { kind: 'cancelled' };
+      }
+      if (file.size > MAX_FONT_BYTES) {
+        return { kind: 'tooLarge' };
+      }
+      return file.arrayBuffer().then(
+        (buffer) => ({ kind: 'read', name: file.name, bytes: new Uint8Array(buffer) }),
+        () => ({ kind: 'unreadable' }),
+      );
     },
     saveFile(content, fileName) {
       const url = URL.createObjectURL(new Blob([content], { type: 'application/octet-stream' }));

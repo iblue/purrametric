@@ -3,7 +3,7 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { composeView, EMPTY_VIEW, type FeatureParameter } from '@purrametric/protocol';
 import { change, mesh } from '@purrametric/protocol/testing';
-import { type AppState, createApp, memoryLibrary } from '@purrametric/store';
+import { type AppState, createApp, memoryFonts, memoryLibrary } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import type { PickedObject, SpecOf } from './feature-module';
@@ -57,6 +57,7 @@ function stateWithBody(): AppState {
     transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
     storage: null,
     library: memoryLibrary(() => 0),
+    fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
   }).store.getState();

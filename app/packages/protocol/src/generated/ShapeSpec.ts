@@ -88,7 +88,23 @@ corner: R,
 /**
  * The number of sides.
  */
-sides: number, } | { "type": "circle", 
+sides: number, } | { "type": "text", 
+/**
+ * The start of the baseline of the first line.
+ */
+origin: R, 
+/**
+ * The height.
+ */
+height: number, 
+/**
+ * The string, with `\n` between its lines.
+ */
+text: string, 
+/**
+ * The name of the font it is set in.
+ */
+font: string, } | { "type": "circle", 
 /**
  * Centre point.
  */

@@ -5,6 +5,7 @@ import { type ErrorView, type FeatureView, PROTOCOL_VERSION, type Request } from
 import { describe, expect, it } from 'vitest';
 
 import { createApp } from './app-store';
+import { memoryFonts } from './fonts';
 import { memoryLibrary } from './part-library';
 import { createBugReporter, kernelBugsIn } from './bug-reports';
 import { REGION_NAMES } from './held.fixture';
@@ -91,6 +92,7 @@ async function setup(capture = true, failure: Error | null = null, autosave: str
     transport: new ScriptedTransport(kernel(capture)),
     storage: { load: () => (autosave === null ? null : { content: autosave, label: null }), save: () => true },
     library: memoryLibrary(() => 0),
+    fonts: memoryFonts(),
     now: () => 0,
     specNames: REGION_NAMES,
   });

@@ -3,7 +3,16 @@
 // values shown as they are, selection boxes that take objects picked in the 3D view, and lists of objects the page only
 // shows.
 import type { NameId } from '@purrametric/protocol';
-import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useId, useState } from 'react';
+import {
+  type ChangeEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { formatNumber, type MessageKey } from '../i18n/i18n';
@@ -258,25 +267,53 @@ export interface TextFieldProps {
   readonly value: string;
   /** Whether the string may have several lines (Enter begins a new one). */
   readonly multiline?: boolean;
+  /** Whether the user types in the field now: it takes the focus with its whole string selected when this becomes true. */
+  readonly focused?: boolean;
   readonly change: (value: string) => void;
+  /** The user leaves the field, other than by Escape. */
+  readonly leave?: () => void;
+  /** The user leaves the field by Escape. */
+  readonly cancel?: () => void;
 }
 
 /** A string the user types, e.g. the text of a sketch, with its label. */
-export function TextField({ label, value, multiline = false, change }: TextFieldProps) {
+export function TextField({ label, value, multiline = false, focused = false, change, leave, cancel }: TextFieldProps) {
   const t = useTranslate();
   const id = useId();
+  const [field, setField] = useState<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  /** Whether Escape is what leaves the field now. */
+  const escaped = useRef(false);
+  useEffect(() => {
+    if (focused) {
+      field?.focus();
+      field?.select();
+    }
+  }, [focused, field]);
+  const properties = {
+    id,
+    className: 'pm-input',
+    value,
+    ref: setField,
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => change(event.target.value),
+    onBlur: () => {
+      const left = escaped.current ? cancel : leave;
+      escaped.current = false;
+      left?.();
+    },
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && cancel !== undefined) {
+        event.stopPropagation();
+        escaped.current = true;
+        field?.blur();
+      }
+    },
+  };
   return (
     <div className="pm-row">
       <label className="pm-label" htmlFor={id}>
         {t(label)}
       </label>
-      <span className="pm-field">
-        {multiline ? (
-          <textarea id={id} className="pm-input" value={value} onChange={(event) => change(event.target.value)} />
-        ) : (
-          <input id={id} className="pm-input" value={value} onChange={(event) => change(event.target.value)} />
-        )}
-      </span>
+      <span className="pm-field">{multiline ? <textarea {...properties} /> : <input {...properties} />}</span>
     </div>
   );
 }

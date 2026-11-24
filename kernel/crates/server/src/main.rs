@@ -1,4 +1,4 @@
-//! The debug server: `pm-server [--port <port>] [--bugs <directory>] [--fonts <directory>]`.
+//! The debug server: `pm-server [--port <port>] [--bugs <directory>]`.
 //!
 //! Listens on the loopback interface only (it is a tool for the developer's machine, without authentication) and
 //! handles one request at a time, as the UI sends them. Every request is logged to standard error with its session,
@@ -10,7 +10,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use pm_api::{FontDirectory, FontSource, NoFonts};
 use pm_server::{DEFAULT_PORT, DirectorySink, KERNEL_PATH, SESSION_HEADER, Sessions};
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 
@@ -42,8 +41,6 @@ const STATUS_METHOD_NOT_ALLOWED: u16 = 405;
 struct Options {
     port: u16,
     bugs: PathBuf,
-    /// The directory of the fonts of texts; without one a text is refused, as its font is missing.
-    fonts: Option<PathBuf>,
 }
 
 /// Reads the command line.
@@ -54,7 +51,6 @@ fn options() -> Result<Options, String> {
     let mut options = Options {
         port: DEFAULT_PORT,
         bugs: std::env::temp_dir().join(BUG_DIRECTORY),
-        fonts: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -65,10 +61,9 @@ fn options() -> Result<Options, String> {
                 options.port = port.parse().map_err(|_| format!("{port} is no port"))?;
             }
             "--bugs" => options.bugs = PathBuf::from(value()?),
-            "--fonts" => options.fonts = Some(PathBuf::from(value()?)),
             _ => {
                 return Err(format!(
-                    "unknown option {arg}; usage: pm-server [--port <port>] [--bugs <directory>] [--fonts <directory>]"
+                    "unknown option {arg}; usage: pm-server [--port <port>] [--bugs <directory>]"
                 ));
             }
         }
@@ -105,11 +100,7 @@ fn main() {
         pm_api::KERNEL_VERSION,
         options.bugs.display()
     );
-    let fonts: Arc<dyn FontSource> = match &options.fonts {
-        Some(directory) => Arc::new(FontDirectory::new(directory)),
-        None => Arc::new(NoFonts),
-    };
-    let mut sessions = Sessions::new(Arc::new(sink), fonts);
+    let mut sessions = Sessions::new(Arc::new(sink));
     for mut request in server.incoming_requests() {
         let response = respond(&mut sessions, &mut request);
         if let Err(error) = request.respond(response) {

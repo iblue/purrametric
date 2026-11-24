@@ -10,7 +10,7 @@ import { named, type Ref, resolveRef, SketchBatch, type SketchPosition } from '@
 
 import { leavingCurves, leavingPoint, type Leaving } from './guides';
 import { dot, norm, onPlane, type Planar, signedAngle, sub, X_DIRECTION } from './planar';
-import { CLOSED_SPLINE_POINTS, OPEN_SPLINE_POINTS } from './sketch-model';
+import { CLOSED_SPLINE_POINTS, OPEN_SPLINE_POINTS, selectedText } from './sketch-model';
 import type { OpConstraint, OpGeometry, OpShape } from './sketch-model';
 import { type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
 import {
@@ -21,6 +21,7 @@ import {
   type SketchTool,
   type SketchToolId,
   type ToolContext,
+  type ToolEffect,
   type ToolEvent,
   type ToolPreview,
   type LineOrigin,
@@ -673,41 +674,39 @@ export const SPLINE_TOOL: SketchTool<Clicks> = {
   anchor: (state) => state.at(-1)?.position ?? null,
 };
 
-/**
- * The batch of a text from `origin` to `top` (the start of its baseline, and the point above it by its height) with the
- * string and the font of the context; none for an empty string or two clicks at one place.
- */
-function textBatch(origin: Snap, top: Snap, context: ToolContext): SketchBatch | null {
-  if (context.text.text.length === 0 || samePosition(origin.position, top.position)) {
-    return null;
-  }
+/** The batch of the text of the context that begins at `origin` (see `ShapeSpec`). */
+function textBatch(origin: Snap, context: ToolContext): SketchBatch {
   const batch = new SketchBatch();
-  const geometry: OpGeometry = {
-    type: 'text',
-    origin: pointRef(origin, batch),
-    top: pointRef(top, batch),
-    text: context.text.text,
-    font: context.text.font,
-  };
-  addEntity(batch, geometry, context);
+  addShape(batch, { type: 'text', origin: pointRef(origin, batch), ...context.text }, context);
   return batch;
 }
 
+/** The text tool places a text, or nothing while its batch is on its way. */
+type TextState = 'ready' | 'placing';
+
 /**
- * A text: the first click places the start of its baseline, the second the point above it by its height, which also
- * turns the text; the string and the font come from the page of the tool. The kernel previews the text between the
- * clicks, as the font sets it; the tool draws only the line of its height.
+ * A text: a click places it, upright, with the font and the height of the page of the tool, as the kernel previews it at
+ * the pointer; then the user types its string. A click on a text lets the user type that one. While a text is selected,
+ * a click elsewhere only ends that, so that it does not place another one.
  */
-export const TEXT_TOOL: SketchTool<Snap | null> = {
+export const TEXT_TOOL: SketchTool<TextState> = {
   id: 'text',
-  initial: () => null,
+  initial: () => 'ready',
   handle(state, event, context) {
+    const selected = selectedText(context.selection, context.lookup);
     switch (event.type) {
       case 'escape':
-        return escape(state !== null, null);
-      case 'applied':
-        return stay(null);
+        return selected
+          ? { state, effects: [{ type: 'select', names: [], toggle: false }] }
+          : { state, effects: [{ type: 'exitTool' }] };
+      case 'applied': {
+        // The text is the first object the last operation of its batch created.
+        const text = event.created.at(-1)?.[0];
+        const effects: ToolEffect[] = state === 'placing' && text !== undefined ? [{ type: 'editText', text }] : [];
+        return { state: 'ready', effects };
+      }
       case 'refused':
+        return stay('ready');
       case 'move':
       case 'up':
       case 'enter':
@@ -717,20 +716,20 @@ export const TEXT_TOOL: SketchTool<Snap | null> = {
       case 'down':
         break;
     }
-    const snapped = event.input.snap;
-    if (!snapped) {
-      return stay(state);
+    const { hit, snap } = event.input;
+    const under = hit?.kind === 'curve' ? selectedText([hit.name], context.lookup) : null;
+    if (under) {
+      return { state, effects: [{ type: 'editText', text: under.name }] };
     }
-    if (state === null) {
-      return stay(snapped);
+    if (selected) {
+      return { state, effects: [{ type: 'select', names: [], toggle: false }] };
     }
-    const batch = textBatch(state, snapped, context);
-    return batch ? { state, effects: [send(batch)] } : stay(state);
+    return snap ? { state: 'placing', effects: [send(textBatch(snap, context))] } : stay(state);
   },
-  draft: (state, cursor, context) => (state ? textBatch(state, cursor, context) : null),
-  preview: (state, cursor) =>
-    state && cursor ? { ...NO_PREVIEW, segments: [[state.position, cursor.position]] } : NO_PREVIEW,
-  anchor: (state) => state?.position ?? null,
+  draft: (state, cursor, context) =>
+    state === 'ready' && !selectedText(context.selection, context.lookup) ? textBatch(cursor, context) : null,
+  preview: () => NO_PREVIEW,
+  anchor: () => null,
 };
 
 /** A point entity: a point that means something on its own, e.g. the centre of a hole. */

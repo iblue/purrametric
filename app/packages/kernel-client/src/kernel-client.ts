@@ -143,6 +143,14 @@ export function changedPart(request: RequestBody['type'], reply: Revived<ReplyBo
   return reply.type === 'part' || reply.type === 'sketchClosed' ? reply.part : null;
 }
 
+/** A font for the texts of the parts. */
+export interface FontFile {
+  /** The name texts refer to the font by. */
+  readonly name: string;
+  /** The bytes of its file (TrueType), in Base64. */
+  readonly data: string;
+}
+
 /** Options of a request. */
 export interface RequestOptions {
   /** A queued request with the same tag is superseded by this one, which takes its place in the queue. */
@@ -166,6 +174,7 @@ export class KernelClient {
   readonly #listener: ClientListener;
   readonly #now: () => number;
   readonly #restoreQuality: () => Revived<MeshQualityView> | null;
+  readonly #fonts: () => readonly FontFile[];
   readonly #log = new RequestLog();
   #queue: Job[] = [];
   #running: Job | null = null;
@@ -192,7 +201,8 @@ export class KernelClient {
   /**
    * Creates the client. It sends nothing before `connect`. `restoreQuality` tells the quality of the meshes the views
    * are asked at when the client opens the kept part, whenever it does (none for the kernel's default): the views
-   * show what the application looks at then, which the client does not know.
+   * show what the application looks at then, which the client does not know. `fonts` tells the fonts the client gives
+   * every session before it opens the kept part, whose texts need them.
    *
    * # Preconditions
    * `now` is monotonic, e.g. `performance.now`.
@@ -203,12 +213,14 @@ export class KernelClient {
     listener: ClientListener,
     now: () => number,
     restoreQuality: () => Revived<MeshQualityView> | null,
+    fonts: () => readonly FontFile[],
   ) {
     this.#transport = transport;
     this.#storage = storage;
     this.#listener = listener;
     this.#now = now;
     this.#restoreQuality = restoreQuality;
+    this.#fonts = fonts;
     const kept = storage?.load() ?? null;
     this.#autosave = kept?.content ?? null;
     this.#label = kept?.label ?? null;
@@ -276,9 +288,9 @@ export class KernelClient {
   }
 
   /**
-   * Opens the kept part in the session: the autosaved part, or an empty part if nothing is kept or the kept part does
-   * not open. The listener gets `restored` with the reply. Resolves once the session holds the part, or once the
-   * client gave up (the listener got `unreachable`).
+   * Gives the session the fonts and opens the kept part in it: the autosaved part, or an empty part if nothing is kept
+   * or the kept part does not open. The listener gets `restored` with the reply. Resolves once the session holds the
+   * part, or once the client gave up (the listener got `unreachable`).
    *
    * # Preconditions
    * `connect` succeeded, and the client is not opening the kept part already.
@@ -347,8 +359,21 @@ export class KernelClient {
     return true;
   }
 
-  /** Puts a job into the queue, superseding a waiting one with the same tag. */
+  /** Puts a job into the queue, superseding a waiting one with the same tag, and runs it if none runs. */
   #enqueue(
+    body: Revived<RequestBody>,
+    tag: string | null,
+    purpose: RequestPurpose,
+    where: 'front' | 'back',
+    label: string | null = null,
+  ): Promise<RequestOutcome> {
+    const outcome = this.#insert(body, tag, purpose, where, label);
+    void this.#pump();
+    return outcome;
+  }
+
+  /** Puts a job into the queue as `#enqueue` does, to run with the next `#pump`. */
+  #insert(
     body: Revived<RequestBody>,
     tag: string | null,
     purpose: RequestPurpose,
@@ -388,7 +413,6 @@ export class KernelClient {
       this.#queue.push(job);
     }
     this.#emitLog();
-    void this.#pump();
     return job.done.promise;
   }
 
@@ -575,7 +599,8 @@ export class KernelClient {
   }
 
   /**
-   * Opens the kept part in the session, after the handshake of a new session if `handshake`. If the first attempt
+   * Opens the kept part in the session, after the handshake of a new session if `handshake`, and after the fonts,
+   * which a session is given once: a new one, and the first one before its first part. If the first attempt
    * fails (the kept content kills the kernel or does not open), the client opens an empty part instead; if even that
    * fails, it gives up and reports the kernel unreachable. Resolves once the part is open or the client gave up.
    */
@@ -592,10 +617,17 @@ export class KernelClient {
     const quality = this.#restoreQuality();
     const body: Revived<RequestBody> =
       content === null ? { type: 'newPart', quality } : { type: 'openPart', content, quality };
-    void this.#enqueue(body, null, 'restore', 'front');
-    if (handshake) {
-      void this.#enqueue({ type: 'hello', version: PROTOCOL_VERSION }, null, 'handshake', 'front');
+    // From the last to the first, as each goes to the front.
+    void this.#insert(body, null, 'restore', 'front');
+    if (handshake || what === 'autosave') {
+      for (const { name, data } of this.#fonts().toReversed()) {
+        void this.#insert({ type: 'addFont', name, data }, null, 'fonts', 'front');
+      }
     }
+    if (handshake) {
+      void this.#insert({ type: 'hello', version: PROTOCOL_VERSION }, null, 'handshake', 'front');
+    }
+    void this.#pump();
     return restored.promise;
   }
 

@@ -3,13 +3,10 @@
 // `?kernel=worker` a page takes the kernel as WebAssembly instead). The kernel runs in the dev profile, so a debugger
 // can attach to it. Ctrl+C ends both; if one of them ends, the other is ended too.
 //
-//   node scripts/dev-native.mjs [--kernel-port <port>] [--web-port <port>] [--fonts <directory>] [--debug]
+//   node scripts/dev-native.mjs [--kernel-port <port>] [--web-port <port>] [--debug]
 //
 // Without options both use their default ports (the kernel's 7001, which the web app's proxy expects by default, and
 // Vite's own). The end-to-end tests pass other ports, so that they run next to a developer's servers.
-//
-// With `--fonts` the kernel takes the fonts of texts from that directory (TrueType files by their names); without it
-// a text is refused, as its font is missing.
 //
 // With `--debug` the kernel is built without optimization (profile `debugging`) and the development server runs it
 // under gdb, so that the Debug tab of the UI can stop and step it; gdb loads the Rust pretty printers of the toolchain.
@@ -24,7 +21,6 @@ const { values } = parseArgs({
   options: {
     'kernel-port': { type: 'string' },
     'web-port': { type: 'string' },
-    fonts: { type: 'string' },
     debug: { type: 'boolean' },
   },
 });
@@ -36,10 +32,7 @@ const DEBUG_PROFILE = 'debugging';
 const profile = values.debug ? ['--profile', DEBUG_PROFILE] : [];
 execFileSync('cargo', ['build', '--manifest-path', manifest, '-p', 'pm-server', ...profile], { stdio: 'inherit' });
 
-const kernelArgs = [
-  ...(values['kernel-port'] === undefined ? [] : ['--port', values['kernel-port']]),
-  ...(values.fonts === undefined ? [] : ['--fonts', values.fonts]),
-];
+const kernelArgs = values['kernel-port'] === undefined ? [] : ['--port', values['kernel-port']];
 const webArgs = values['web-port'] === undefined ? [] : ['--', '--port', values['web-port'], '--strictPort'];
 // The pages talk to the native kernel this script starts, unless their address asks for another.
 const env = { ...process.env, VITE_KERNEL: 'http' };

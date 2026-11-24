@@ -103,9 +103,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.curvatureMap': 'Krümmungskarte',
   'log.request.curvatureAt': 'Krümmung an einem Punkt',
   'error.Measure.Area': 'Die Oberfläche von {o0} konvergiert nicht.',
-  'error.Font.Missing': 'Die Schrift des Textes steht dem Kernel nicht zur Verfügung.',
+  'error.Font.Missing':
+    'Der Text benutzt eine Schrift, die nicht geladen ist. Beim Text-Werkzeug lässt sie sich laden.',
   'error.Font.Unsupported': 'Die Schrift des Textes hat Umrisse oder Tabellen, die der Kernel nicht liest (z. B. CFF).',
   'error.Font.Malformed': 'Die Schriftdatei des Textes ist beschädigt.',
+  'error.Font.TooLarge': 'Die Schriftdatei ist zu groß (höchstens 32 MB).',
+  'error.Font.TooComplex': 'Der Text hat in dieser Schrift zu viele Linien.',
+  'error.Font.Taken': 'Eine andere Schrift mit diesem Dateinamen ist schon geladen.',
   'error.Font.RightToLeft':
     'Der Text enthält ein Zeichen einer Schrift von rechts nach links, die der Kernel noch nicht setzt.',
   'error.Measure.MassProperties': 'Die Masseeigenschaften von {o0} konvergieren nicht.',
@@ -391,6 +395,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.polygonSides': 'Seiten',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Schrift',
+  'sketch.textHeight': 'Höhe',
+  'sketch.newText': 'Text',
+  'sketch.loadFont': 'Schrift laden…',
   'sketch.gridSnap': 'Am Raster fangen',
   'sketch.angleRaster': 'In Schritten von 15° fangen',
   'sketch.snapHint': 'Strg halten, um frei zu platzieren: kein Fangen, keine Relationen.',
@@ -820,9 +827,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.tangentArc':
     'Das Ende einer Linie oder eines Bogens oder eine beliebige Stelle einer Kurve klicken, dann das Ende des Bogens.',
   'hint.tool.threePointArc': 'Anfang und Ende klicken, dann einen Punkt, durch den der Bogen läuft.',
-  'hint.tool.text':
-    'Text und Schrift unten eingeben, dann den Anfang der Grundlinie und einen Punkt darüber klicken, der Höhe und ' +
-    'Richtung festlegt.',
+  'hint.tool.text': 'Klicken, wo der Text beginnt, dann tippen. Der Punkt über dem Anfang dreht und skaliert den Text.',
   'hint.tool.spline':
     'Die Punkte klicken, durch die die Kurve läuft; Doppelklick oder Enter beendet sie, ein Klick auf den ersten ' +
     'Punkt schließt sie.',
@@ -976,6 +981,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.purpose.handshake': 'Handshake',
   'log.purpose.autosave': 'Autosave',
   'log.purpose.restore': 'Wiederherstellen',
+  'log.purpose.fonts': 'Schriften',
   'log.status.queued': 'Wartet',
   'log.status.running': 'Läuft',
   'log.status.ok': 'Fertig',
@@ -1003,6 +1009,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'notice.libraryFailed.write':
     'Der Browser hat die Änderung nicht gespeichert; sein Speicher ist eventuell voll oder deaktiviert.',
   'notice.fileUnreadable': 'Die Datei ließ sich nicht lesen.',
+  'notice.fontNotKept':
+    'Der Browser hat die Schrift nicht gespeichert; sie steht nur bis zum Schließen der Seite zur Verfügung.',
 
   'requestError.badRequest': 'Der Kernel hat eine Anfrage nicht verstanden (ein Fehler der Anwendung).',
   'requestError.unsupported': 'Das kann der Kernel noch nicht ({code}).',
@@ -1547,6 +1555,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Speichert das Teil, was du gerade versuchst, und deine Notiz als Bug-Report in bug-reports/ des Repositorys',
   'log.request.captureBug': 'Für Bug-Report festhalten',
   'log.request.resync': 'Gehaltene Namen neu nummerieren',
+  'log.request.addFont': 'Schrift laden',
   'bug.note': 'Was hast du versucht, und was ging schief?',
   'bug.hint':
     'Der Report enthält das Teil, was du gerade versuchst (den offenen Sketch oder die offene Seite), die markierten ' +

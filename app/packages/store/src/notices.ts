@@ -23,7 +23,11 @@ export type NoticeMessage =
   /** The library of parts could not be read or written, e.g. because the browser's storage is full or disabled. */
   | { readonly kind: 'libraryFailed'; readonly operation: 'read' | 'write' }
   /** The file the user chose could not be read. */
-  | { readonly kind: 'fileUnreadable' };
+  | { readonly kind: 'fileUnreadable' }
+  /** The font file the user chose is larger than the kernel takes. */
+  | { readonly kind: 'fontTooLarge' }
+  /** A font the user loaded could not be kept beyond this session. */
+  | { readonly kind: 'fontNotKept' };
 
 /** A message for the user. */
 export interface Notice {

@@ -1,6 +1,6 @@
 //! Shapes: what one gesture of a drawing tool creates at once, from the points it was given and the positions of its
 //! last clicks: an arc through three points, an arc around a centre, an arc leaving along a tangent, a straight slot, a
-//! rectangle, a regular polygon, a circle, an ellipse.
+//! rectangle, a regular polygon, a circle, an ellipse, a text.
 //!
 //! The construction belongs to the sketch and not to the tool: the sketch decides by its tolerances whether the clicks
 //! determine a shape ([`SketchError::NoShape`] if not), and the preview of a batch and the batch itself are one
@@ -11,6 +11,7 @@
 //! the solve only keeps them.
 
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, sin_cos};
@@ -21,6 +22,7 @@ use crate::entity::{ArcEntity, CircleEntity, EllipseEntity, EntityGeometry, Line
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
+use crate::text::{TextContent, TextEntity};
 
 /// Names a [`Shape::ArcThrough`] or a [`Shape::TangentArc`] creates: the arc, its centre and the point in its middle.
 const ARC_THROUGH_NAMES: usize = 3;
@@ -49,10 +51,13 @@ pub const MIN_POLYGON_SIDES: u32 = 3;
 /// circle is meant; few enough that the preview of a polygon is solved at every move of the pointer.
 pub const MAX_POLYGON_SIDES: u32 = 100;
 
-/// What one gesture draws, on references `R` to points of the sketch. Positions are in the sketch's coordinates; their
-/// z is discarded. Every shape creates names in this order: its entities, then its new points, then its constraints.
+/// Names a [`Shape::Text`] creates: the text and the point above its start.
+const TEXT_NAMES: usize = 2;
+
+/// What one gesture draws, on references `R` to points of the sketch and with the content `T` of a text. Positions are
+/// in the sketch's coordinates; their z is discarded. Every shape creates names in this order: its entities, then its new points, then its constraints.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Shape<R> {
+pub enum Shape<R, T = Arc<TextContent>> {
     /// The circular arc from `start` to `end` that runs through the position `through`, with a new centre and a new
     /// point in its middle.
     ArcThrough {
@@ -129,6 +134,16 @@ pub enum Shape<R> {
         /// The number of sides, from [`MIN_POLYGON_SIDES`] to [`MAX_POLYGON_SIDES`].
         sides: u32,
     },
+    /// A text that stands upright from `origin` on: its top is a new point above `origin` by `height`, which nothing
+    /// holds there, so that the text can be turned and scaled by it.
+    Text {
+        /// The start of the baseline of the first line.
+        origin: R,
+        /// The height of the text.
+        height: f64,
+        /// What the text shows.
+        content: T,
+    },
     /// A circle around `center` through the position `on`.
     Circle {
         /// Centre point.
@@ -149,7 +164,7 @@ pub enum Shape<R> {
     },
 }
 
-impl<R> Shape<R> {
+impl<R, T> Shape<R, T> {
     /// How many names the shape creates.
     ///
     /// # Cost
@@ -170,13 +185,17 @@ impl<R> Shape<R> {
                     .into_iter()
                     .fold(0, usize::saturating_add)
             }
+            Shape::Text { .. } => TEXT_NAMES,
             Shape::Circle { .. } => 1,
             Shape::Ellipse { .. } => ELLIPSE_NAMES,
         }
     }
 
     /// The same shape with every point reference translated by `f`, or the first error of `f`.
-    pub fn try_map<Q, X>(&self, mut f: impl FnMut(&R) -> Result<Q, X>) -> Result<Shape<Q>, X> {
+    pub fn try_map<Q, X>(&self, mut f: impl FnMut(&R) -> Result<Q, X>) -> Result<Shape<Q, T>, X>
+    where
+        T: Clone,
+    {
         Ok(match self {
             Shape::ArcThrough { start, end, through } => Shape::ArcThrough {
                 start: f(start)?,
@@ -218,6 +237,15 @@ impl<R> Shape<R> {
                 center: f(center)?,
                 corner: f(corner)?,
                 sides: *sides,
+            },
+            Shape::Text {
+                origin,
+                height,
+                content,
+            } => Shape::Text {
+                origin: f(origin)?,
+                height: *height,
+                content: content.clone(),
             },
             Shape::Circle { center, on } => Shape::Circle {
                 center: f(center)?,
@@ -497,6 +525,17 @@ impl ShapeBuilder<'_> {
         Ok(())
     }
 
+    /// See [`Shape::Text`].
+    fn text(&mut self, origin: SketchPointId, height: f64, content: Arc<TextContent>) -> Result<(), SketchError> {
+        match classify(height, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => return Err(SketchError::NoShape),
+            Comparison::Greater => {}
+        }
+        let top = self.point(self.at(origin) + Vec2::Y * height);
+        let geometry = EntityGeometry::Text(TextEntity { origin, top, content });
+        self.entity(geometry, self.construction).map(drop)
+    }
+
     /// See [`Shape::Circle`].
     fn circle(&mut self, center: SketchPointId, on: Vec2) -> Result<(), SketchError> {
         let (_, radius) = span(self.at(center), on)?;
@@ -523,7 +562,7 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::NoShape`] if the clicks determine no shape: positions that must differ coincide, or a third
-    /// position lies on the line through two, within the linear resolution. [`SketchError::PolygonSides`] for a polygon
+    /// position lies on the line through two, within the linear resolution, or a text has no height above it. [`SketchError::PolygonSides`] for a polygon
     /// of too few or too many sides. [`SketchError::Unknown`] or
     /// [`SketchError::WrongEntityKind`] for a name that is no point; those of the solve.
     ///
@@ -551,7 +590,7 @@ impl Sketch {
             points: Vec::new(),
             constraints: Vec::new(),
         };
-        match *shape {
+        match shape.clone() {
             Shape::ArcThrough { start, end, through } => builder.arc_through(start, end, through.xy())?,
             Shape::TangentArc { start, end, tangent } => builder.tangent_arc(start, end, tangent.xy())?,
             Shape::CenterArc {
@@ -565,6 +604,11 @@ impl Sketch {
             Shape::Rectangle { first, opposite } => builder.rectangle(first, opposite).map(drop)?,
             Shape::CenterRectangle { center, corner } => builder.center_rectangle(center, corner)?,
             Shape::Polygon { center, corner, sides } => builder.polygon(center, corner, sides)?,
+            Shape::Text {
+                origin,
+                height,
+                content,
+            } => builder.text(origin, height, content)?,
             Shape::Circle { center, on } => builder.circle(center, on.xy())?,
             Shape::Ellipse { center, major, width } => builder.ellipse(center, major, width.xy())?,
         }
@@ -1160,6 +1204,11 @@ mod tests {
                 corner: r(1),
                 sides: 5,
             },
+            Shape::Text {
+                origin: r(0),
+                height: 3.0,
+                content: crate::test_support::sample_text("A"),
+            },
             Shape::Ellipse {
                 center: r(0),
                 major: r(1),
@@ -1170,6 +1219,26 @@ mod tests {
             let expected = shape.created();
             let (_, names) = sketch.add_shape(shape, false).expect("a shape");
             assert_eq!(names.len(), expected);
+        }
+    }
+
+    #[test]
+    fn a_text_stands_upright_from_its_origin_with_a_free_point_above_it_by_its_height() {
+        let (sketch, points) = with_points(&[(1.0, 2.0)]);
+        let text = |height: f64| Shape::Text {
+            origin: points[0].clone(),
+            height,
+            content: crate::test_support::sample_text("AO"),
+        };
+        let (drawn, names) = sketch.add_shape(text(7.2), false).expect("a text");
+        let EntityGeometry::Text(entity) = geometry(&drawn, &names, 0) else {
+            panic!("a text");
+        };
+        assert_eq!(drawn.point(entity.origin).position, at(1.0, 2.0));
+        assert_near(position(&drawn, &names, 1), 1.0, 9.2);
+        assert_eq!(drawn.constraints().count(), 0);
+        for height in [0.0, -7.2] {
+            assert_eq!(sketch.add_shape(text(height), false).err(), Some(SketchError::NoShape));
         }
     }
 

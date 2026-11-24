@@ -103,6 +103,12 @@ export function lookupSketch(
   };
 }
 
+/** A text of the sketch. */
+export interface TextView {
+  readonly name: NameId;
+  readonly geometry: Extract<ViewGeometry, { readonly type: 'text' }>;
+}
+
 /** The points an entity is built on, in the order of its geometry. */
 export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
   switch (geometry.type) {
@@ -123,6 +129,13 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
     case 'text':
       return [geometry.origin, geometry.top];
   }
+}
+
+/** The text entity the selection is, if it is one alone. */
+export function selectedText(selection: readonly NameId[], lookup: SketchLookup): TextView | null {
+  const [name] = selection;
+  const entity = name === undefined || selection.length > 1 ? null : lookup.entity(name);
+  return entity?.geometry.type === 'text' ? { name: entity.name, geometry: entity.geometry } : null;
 }
 
 /** The fewest fit points of an open spline: its two ends. */

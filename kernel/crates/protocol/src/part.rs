@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::appearance::{AppearanceTarget, AppearanceView, LookView};
+use crate::bytes::Bytes;
 use crate::debug::{DebugField, DebugInspection};
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
@@ -266,6 +267,15 @@ pub enum RequestBody {
         /// The names to number, by the numbers of the session that sent them.
         names: Vec<NameId>,
     },
+    /// Give the session a font, which the texts of its sketches and of the parts it opens are set in by this name. A
+    /// session starts without fonts, so the UI gives it every font it has before it opens a part; giving a font again
+    /// changes nothing.
+    AddFont {
+        /// The name texts refer to the font by, e.g. `OpenSans-Regular.ttf`.
+        name: String,
+        /// The file of the font (TrueType).
+        data: Bytes,
+    },
     /// Capture the part for a bug report: the applied part and, if the user is trying something, the part with that
     /// attempt in it, both in the kernel's file format. Changes nothing.
     CaptureBug {
@@ -429,6 +439,8 @@ pub enum ReplyBody {
         /// The content of the file.
         content: String,
     },
+    /// The answer to [`RequestBody::AddFont`]: the session has the font.
+    FontAdded,
     /// The answer to [`RequestBody::Resync`].
     Resynced {
         /// The numbers of the names in this session, in the order asked for.

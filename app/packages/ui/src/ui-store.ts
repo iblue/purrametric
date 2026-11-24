@@ -1,7 +1,7 @@
 // The state of the UI itself, apart from the application's: the language, the open tabs, the sizes of the panels, the
 // sketcher's tool, the active selection field of a page, menus, editors and dialogs. Nothing here is sent to the
 // kernel.
-import type { BasePlane } from '@purrametric/protocol';
+import type { BasePlane, NameId } from '@purrametric/protocol';
 import type { Held, SafeStorage } from '@purrametric/store';
 import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, StandardView, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -16,7 +16,13 @@ import {
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
-import { DEFAULT_POLYGON_SIDES, DEFAULT_TEXT_FONT, type SketchToolId, type TextDraft } from './modes/sketch/tools';
+import {
+  DEFAULT_POLYGON_SIDES,
+  DEFAULT_TEXT_FONT,
+  DEFAULT_TEXT_HEIGHT,
+  type SketchToolId,
+  type TextDraft,
+} from './modes/sketch/tools';
 
 /** The tabs of the command toolbar; `debug` only where a debugger of the kernel is available. */
 export type CommandTab = 'features' | 'surfaces' | 'sketch' | 'evaluate' | 'debug';
@@ -113,8 +119,10 @@ export interface UiState {
   readonly sketchTool: SketchToolId;
   /** Whether the drawing tools create construction geometry. */
   readonly construction: boolean;
-  /** The string and the font the text tool places. */
-  readonly textDraft: TextDraft;
+  /** The font and the height of the text the text tool places. */
+  readonly textDraft: Omit<TextDraft, 'text'>;
+  /** The text of the open sketch whose string the user types now, or none. */
+  readonly editedText: NameId | null;
   /** The number of sides of the polygon the polygon tool draws. */
   readonly polygonSides: number;
   /** Whether the open sketch shows its grid. */
@@ -394,7 +402,8 @@ export function createUiStore(
     featureTab: recalled?.featureTab ?? 'features',
     sketchTool: 'select',
     construction: false,
-    textDraft: { text: '', font: DEFAULT_TEXT_FONT },
+    textDraft: { font: DEFAULT_TEXT_FONT, height: DEFAULT_TEXT_HEIGHT },
+    editedText: null,
     polygonSides: DEFAULT_POLYGON_SIDES,
     gridShown: false,
     gridSnap: false,

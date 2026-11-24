@@ -5,6 +5,7 @@ import type { ComposedView, NameId, Revived, SketchView, SnapPointView } from '@
 import { type Op, viewObjects, viewPolylines } from '@purrametric/store';
 import type { OverlayContext, PickKind, ScreenPoint } from '@purrametric/viewer/api';
 
+import { translate } from '../../i18n/i18n';
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
 import { PRIMARY_BUTTON } from '../controller';
 import type { PlaneBounds } from './grid';
@@ -232,7 +233,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   const context = (open: Revived<SketchView>): ToolContext => ({
     construction: ui.getState().construction,
-    text: ui.getState().textDraft,
+    text: { ...ui.getState().textDraft, text: translate(ui.getState().locale, 'sketch.newText') },
+    selection: app.store.getState().selection,
     polygonSides: ui.getState().polygonSides,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), toSketchOf(open)),
@@ -261,6 +263,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           break;
         case 'measure':
           measure(effect.picks);
+          break;
+        case 'editText':
+          app.actions.select([effect.text]);
+          ui.setState({ editedText: effect.text });
           break;
         case 'exitTool':
           ui.setState({ sketchTool: 'select' });

@@ -10,7 +10,9 @@
 //! ([`Font::line_height`]); the result is a [`TextOutline`], an immutable value whoever places the text carries.
 //!
 //! Where fonts come from is not the font's concern: the layers above take them from a [`FontSource`], e.g. a
-//! [`FontDirectory`] of font files, which the application or the test run provides.
+//! [`FontDirectory`] of font files or a [`FontSet`] of fonts given one by one, which the application or the test run
+//! provides. A font is data from outside: every read is checked, and its size, its glyphs and the texts set in it are
+//! bounded ([`MAX_FONT_BYTES`], [`MAX_GLYPH_PARTS`], [`MAX_TEXT_PIECES`]).
 //!
 //! # Scope
 //!
@@ -37,6 +39,6 @@ mod source;
 pub mod test_support;
 
 pub use error::FontError;
-pub use font::{Font, GlyphId, MAX_COMPONENT_DEPTH};
-pub use outline::{LINE_HEIGHT_STEPS, OutlinePiece, RIGHT_TO_LEFT, TextOutline, is_right_to_left};
-pub use source::{FontDirectory, FontSource, NoFonts};
+pub use font::{Font, GlyphId, MAX_COMPONENT_DEPTH, MAX_FONT_BYTES, MAX_GLYPH_PARTS};
+pub use outline::{LINE_HEIGHT_STEPS, MAX_TEXT_PIECES, OutlinePiece, RIGHT_TO_LEFT, TextOutline, is_right_to_left};
+pub use source::{FontDirectory, FontSet, FontSource, NoFonts};

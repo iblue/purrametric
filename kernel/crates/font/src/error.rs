@@ -11,6 +11,13 @@ pub enum FontError {
     /// The file breaks the specification: a table is missing or too short, an offset points outside its table, a
     /// composite glyph refers to itself. Which table, in words for a log.
     Malformed(&'static str),
+    /// The file is larger than [`MAX_FONT_BYTES`](crate::MAX_FONT_BYTES).
+    TooLarge,
+    /// A glyph takes more than [`MAX_GLYPH_PARTS`](crate::MAX_GLYPH_PARTS) components and points, or a text more than
+    /// [`MAX_TEXT_PIECES`](crate::MAX_TEXT_PIECES) pieces.
+    TooComplex,
+    /// Another font of this name was given already (see [`FontSet::add`](crate::FontSet::add)).
+    Taken(String),
     /// The text has a character of a right-to-left script, which would be set in the wrong order without the rules of
     /// bidirectional text.
     RightToLeft(char),

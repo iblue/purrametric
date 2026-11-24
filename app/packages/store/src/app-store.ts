@@ -41,6 +41,7 @@ import {
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
+import type { Font, FontLibrary } from './fonts';
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewMode, type Spec } from './mode';
 import { addNames, EMPTY_NAMES, type NameTable, toggled } from './names';
 import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNames } from './held';
@@ -140,6 +141,8 @@ export interface AppState {
   readonly inspection: Inspected | null;
   /** The evaluations of the model as last asked of the kernel, by kind, with their answers once they are there. */
   readonly evaluations: Evaluations;
+  /** The fonts texts can be set in: those of the application, then those the user loaded. */
+  readonly fonts: readonly Font[];
 }
 
 /**
@@ -408,6 +411,11 @@ export interface AppActions {
    */
   setDragging(dragging: boolean): void;
   /**
+   * Gives the kernel a font the user loaded, which texts can be set in from then on, and keeps it for the next sessions.
+   * Resolves whether the kernel took it; the user was told why not.
+   */
+  addFont(font: Font): Promise<boolean>;
+  /**
    * Tells the user something the UI found out itself, e.g. that a file could not be read; the same message is told
    * once while it is shown.
    */
@@ -428,6 +436,8 @@ export interface AppDependencies {
   readonly storage: AutosaveStorage | null;
   /** Where the user's parts are stored by name. */
   readonly library: PartLibrary;
+  /** The fonts of the texts of the parts. */
+  readonly fonts: FontLibrary;
   /** A monotonic clock in milliseconds, e.g. `performance.now`. */
   readonly now: () => number;
   /** The names in the parameters of features, to keep and restore a draft across sessions. */
@@ -452,6 +462,7 @@ const INITIAL_STATE: AppState = {
   evaluations: NO_EVALUATIONS,
   unopened: null,
   document: UNNAMED,
+  fonts: [],
 };
 
 /** Whether a reply answers an evaluation of kind `kind`: replies of evaluations have the type of their request. */
@@ -644,6 +655,7 @@ export function createApp(dependencies: AppDependencies): App {
     onClientEvent,
     dependencies.now,
     viewQuality,
+    () => store.getState().fonts,
   );
   store.setState({ canCancel: client.canCancel, document: labelledDocument(client.label) });
 
@@ -963,6 +975,9 @@ export function createApp(dependencies: AppDependencies): App {
   /** Connects and opens the autosaved part, or a new one; the part arrives as the client's `restored`. */
   const connect = async () => {
     store.setState({ connection: { status: 'connecting' } });
+    // The kept part may have texts, so the session gets the fonts first. They are read before the connection is ready:
+    // what the user sends then comes after the kept part, which would replace a part they opened before it.
+    store.setState({ fonts: await dependencies.fonts.list() });
     const outcome = await client.connect();
     if (outcome.kind !== 'ok') {
       return;
@@ -1258,6 +1273,20 @@ export function createApp(dependencies: AppDependencies): App {
 
     editSketch(ops) {
       return sketchRequest({ type: 'editSketch', ops });
+    },
+
+    async addFont(font) {
+      const outcome = await send({ type: 'addFont', name: font.name, data: font.data });
+      if (outcome.kind !== 'ok') {
+        return false;
+      }
+      if (store.getState().fonts.every(({ name }) => name !== font.name)) {
+        store.setState((state) => ({ fonts: [...state.fonts, font] }));
+        if (!(await dependencies.fonts.keep(font))) {
+          notify('error', { kind: 'fontNotKept' });
+        }
+      }
+      return true;
     },
 
     previewSketch(ops) {

@@ -8,7 +8,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import type { AutosaveStorage, KeptPart } from './autosave';
-import { AUTOSAVE_TAG, changedPart, type ClientEvent, KernelClient } from './kernel-client';
+import { AUTOSAVE_TAG, changedPart, type ClientEvent, type FontFile, KernelClient } from './kernel-client';
 import { type ScriptedAnswer, ScriptedTransport, settle } from './testing';
 import type { Transport } from './transport';
 
@@ -58,6 +58,7 @@ function setup(
   script = answer,
   storage: AutosaveStorage | null = null,
   quality: () => MeshQualityView | null = () => null,
+  fonts: readonly FontFile[] = [],
 ) {
   const transport = new ScriptedTransport(script);
   const events: ClientEvent[] = [];
@@ -68,6 +69,7 @@ function setup(
     (event) => events.push(event),
     () => clock++,
     quality,
+    () => fonts,
   );
   return { transport, events, client, types: () => events.map((event) => event.type).filter((t) => t !== 'log') };
 }
@@ -594,6 +596,7 @@ describe('KernelClient', () => {
       },
       () => 0,
       () => null,
+      () => [],
     );
     await client.connect();
     await expect(client.request({ type: 'newPart', quality: null })).rejects.toBe(bug);
@@ -614,9 +617,45 @@ describe('KernelClient', () => {
       () => {},
       () => 0,
       () => null,
+      () => [],
     );
     expect((await client.connect()).kind).toBe('unavailable');
     expect(client.log.at(-1)?.status).toBe('unavailable');
+  });
+
+  it('gives every session the fonts before it opens the kept part, and no part that replaces one', async () => {
+    const storage = new MemoryStorage();
+    storage.content = 'broken';
+    const fonts = [
+      { name: 'A.ttf', data: 'QQ==' },
+      { name: 'B.ttf', data: 'Qg==' },
+    ];
+    let crash = false;
+    const { client, transport } = setup(
+      (request): ScriptedAnswer => {
+        if (request.body.type === 'addFont') {
+          return { kind: 'ok', body: { type: 'fontAdded' } };
+        }
+        if (crash && request.body.type === 'undo') {
+          crash = false;
+          return { kind: 'transport', failure: 'sessionLost' };
+        }
+        return request.body.type === 'openPart'
+          ? { kind: 'failed', error: { type: 'badRequest', detail: 'unreadable' } }
+          : answer(request);
+      },
+      storage,
+      () => null,
+      fonts,
+    );
+    await client.connect();
+    await client.openKept();
+    const sent = () => transport.requests.map(({ body }) => (body.type === 'addFont' ? body.name : body.type));
+    expect(sent()).toEqual(['hello', 'A.ttf', 'B.ttf', 'openPart', 'newPart']);
+    crash = true;
+    await client.request({ type: 'undo', quality: null });
+    await client.request({ type: 'redoSketch' });
+    expect(sent().slice(5)).toEqual(['undo', 'hello', 'A.ttf', 'B.ttf', 'openPart', 'newPart', 'redoSketch']);
   });
 
   it('names the part of a reply only when its request changed the part', () => {

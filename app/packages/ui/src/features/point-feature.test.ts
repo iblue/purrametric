@@ -1,5 +1,5 @@
 // Tests of the point page: what its field takes, when a point is complete, how a new one starts and where it is placed.
-import { createApp, memoryLibrary } from '@purrametric/store';
+import { createApp, memoryFonts, memoryLibrary } from '@purrametric/store';
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -17,6 +17,7 @@ const STATE = createApp({
   transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
   storage: null,
   library: memoryLibrary(() => 0),
+  fonts: memoryFonts(),
   now: () => 0,
   specNames: SPEC_NAMES,
 }).store.getState();

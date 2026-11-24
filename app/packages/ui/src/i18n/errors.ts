@@ -161,5 +161,9 @@ export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: Na
       return translateMessage(locale, `notice.libraryFailed.${message.operation}`);
     case 'fileUnreadable':
       return translateMessage(locale, 'notice.fileUnreadable');
+    case 'fontTooLarge':
+      return translateMessage(locale, 'error.Font.TooLarge');
+    case 'fontNotKept':
+      return translateMessage(locale, 'notice.fontNotKept');
   }
 }

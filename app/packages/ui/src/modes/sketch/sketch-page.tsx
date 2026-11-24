@@ -9,7 +9,7 @@ import { useValueEntry } from '../../components/DimensionEditor';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
 import { useNameLabel, useOwnNameLabel, useTranslate, useUi, useUiContext } from '../../context';
-import { CheckField, Section, TextField, WholeNumberField } from '../../features/fields';
+import { CheckField, Section, WholeNumberField } from '../../features/fields';
 import { requestErrorMessage } from '../../i18n/errors';
 import { formatNumber } from '../../i18n/i18n';
 import { Icon } from '../../icons';
@@ -18,7 +18,8 @@ import type { ModeConfirmation, ModePageProps } from '../mode';
 import { CONSTRAINT_KINDS } from './constraints';
 import { existingOffsetDraft, OFFSET_PAGE } from './dimensions';
 import { constraintKindKey } from './labels';
-import { constrainedNames } from './sketch-model';
+import { constrainedNames, lookupSketch, selectedText } from './sketch-model';
+import { SelectedTextFields, TextDraftFields } from './text-section';
 import { DRAWING_TOOLS } from './tool-registry';
 import { MAX_POLYGON_SIDES, MIN_POLYGON_SIDES } from './tools';
 
@@ -37,6 +38,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
   const status = sketchStatus(sketch);
   const tool = uiState.sketchTool;
   const selected = new Set(state.selection);
+  const text = selectedText(state.selection, lookupSketch(sketch));
   const derivationsOfSelection = sketch.derivations.filter(
     (derivation) =>
       selected.has(derivation.name) ||
@@ -71,21 +73,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
       </Section>
       <Section title={`tool.${tool}`} icon={commandById(`tool.${tool}`).icon}>
         <div className="pm-note">{t(`hint.tool.${tool}`)}</div>
-        {tool === 'text' && (
-          <>
-            <TextField
-              label="sketch.textString"
-              value={uiState.textDraft.text}
-              multiline
-              change={(text) => ui.setState({ textDraft: { ...uiState.textDraft, text } })}
-            />
-            <TextField
-              label="sketch.textFont"
-              value={uiState.textDraft.font}
-              change={(font) => ui.setState({ textDraft: { ...uiState.textDraft, font } })}
-            />
-          </>
-        )}
+        {tool === 'text' && text === null && <TextDraftFields />}
         {tool === 'polygon' && (
           <WholeNumberField
             label="sketch.polygonSides"
@@ -103,6 +91,11 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
           />
         )}
       </Section>
+      {text !== null && (
+        <Section title="tool.text" icon="sketchText">
+          <SelectedTextFields key={text.name} text={text} />
+        </Section>
+      )}
       <Section title="sketch.snapSection" icon="grid">
         <div className="pm-note">{t('sketch.snapHint')}</div>
         <CheckField

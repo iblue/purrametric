@@ -1,5 +1,7 @@
 // The tools and relations of the sketcher that change what is drawn, as a user meets them: the ellipse, split, extend,
 // collinear and symmetric. Checked against what the kernel reported (the sketch in the store), never against pixels.
+import { readFile } from 'node:fs/promises';
+
 import type { Page } from '@playwright/test';
 
 import { appUrl, expect, snapshot, test } from './fixtures';
@@ -231,4 +233,77 @@ test('a polygon has the number of sides of the page of its tool', async ({ page,
     expect(Math.abs(length - (lengths[0] ?? 0))).toBeLessThan(SOLVED);
   }
   expect((await snapshot(page)).notices).toEqual([]);
+});
+
+/** The strings and the fonts of the texts of the open sketch. */
+async function texts(page: Page): Promise<readonly (readonly [string, string])[]> {
+  const { entities } = await openSketchView(page);
+  return entities.flatMap(({ geometry }) =>
+    geometry.type === 'text' ? [[geometry.text, geometry.font] as const] : [],
+  );
+}
+
+/**
+ * The middle of the left edge of an `I` of Open Sans, a rectangle, seen from the start of a text of the height 10 mm, in
+ * mm: 201 and 731 of the 2048 units of its em, which is 10 mm / 0.72.
+ */
+const EDGE_OF_I: Position = [(201 / 2048) * (10 / 0.72), (731 / 2048) * (10 / 0.72)];
+
+test('a text is placed with one click, typed at once, and changed with a double click', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await choose(page, 'tool.text');
+  const field = page.getByRole('textbox', { name: 'Text', exact: true });
+  // Before the click the kernel previews the text at the pointer, without any setting.
+  const { x, y } = toPage([-20, 10]);
+  await page.mouse.move(x, y, { steps: 3 });
+  await expect.poll(() => texts(page)).toEqual([['Text', 'OpenSans-Regular.ttf']]);
+  await clickAt(page, toPage, [-20, 10]);
+  await expect(field).toBeFocused();
+  // The string is selected, so typing replaces it; the sketch shows it while it is typed.
+  await page.keyboard.type('IL');
+  await expect.poll(() => texts(page)).toEqual([['IL', 'OpenSans-Regular.ttf']]);
+  // A click elsewhere applies it and places no other text: without the tool, whose preview follows the pointer, it is
+  // the only one.
+  await clickAt(page, toPage, [30, -20]);
+  await choose(page, 'tool.select');
+  await expect.poll(() => texts(page)).toEqual([['IL', 'OpenSans-Regular.ttf']]);
+  // On the left edge of the I, which Open Sans draws as a rectangle.
+  // The origin of the sketch, the start of the text, and the point above it.
+  const { points } = await openSketchView(page);
+  expect(points).toHaveLength(3);
+  const start = points[1]?.position ?? [0, 0];
+  const on = toPage([start[0] + EDGE_OF_I[0], start[1] + EDGE_OF_I[1]]);
+  await page.mouse.dblclick(on.x, on.y);
+  await expect(field).toBeFocused();
+  await page.keyboard.type('I');
+  await page.keyboard.press('Escape');
+  await expect.poll(() => texts(page)).toEqual([['IL', 'OpenSans-Regular.ttf']]);
+  await page.getByRole('combobox', { name: 'Font', exact: true }).selectOption({ label: 'Roboto Slab' });
+  await expect.poll(() => texts(page)).toEqual([['IL', 'RobotoSlab-Regular.ttf']]);
+  // A text without a string is none.
+  await field.fill('');
+  await clickAt(page, toPage, [30, -20]);
+  await expect.poll(() => texts(page)).toEqual([]);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('a font is loaded from a file, stays after a reload, and a broken one is refused', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  await measureView(page);
+  await choose(page, 'tool.text');
+  const load = async (name: string, buffer: Buffer) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Load font…', exact: true }).click();
+    await (await chooser).setFiles({ name, mimeType: 'font/ttf', buffer });
+  };
+  const font = page.getByRole('combobox', { name: 'Font', exact: true });
+  await load('Broken.ttf', Buffer.from('no font'));
+  await expect.poll(async () => (await snapshot(page)).notices.length).toBe(1);
+  await expect(font).toHaveValue('OpenSans-Regular.ttf');
+  await load('Mine.ttf', await readFile('apps/web/public/fonts/DroidSansMono.ttf'));
+  await expect(font).toHaveValue('Mine.ttf');
+  await page.reload();
+  const loaded = () => page.evaluate(() => window.purrametric?.store.getState().fonts.at(-1)?.name);
+  await expect.poll(loaded).toBe('Mine.ttf');
 });

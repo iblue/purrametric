@@ -53,6 +53,7 @@ export {
   changedPart,
   type ClientEvent,
   type ClientListener,
+  type FontFile,
   KernelClient,
   type RequestOptions,
   type RequestOutcome,

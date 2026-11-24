@@ -101,9 +101,12 @@ export const en = {
   'log.request.curvatureMap': 'Curvature map',
   'log.request.curvatureAt': 'Curvature at a point',
   'error.Measure.Area': 'The surface area of {o0} did not converge.',
-  'error.Font.Missing': 'The font of the text is not available to the kernel.',
+  'error.Font.Missing': 'The text uses a font that is not loaded. The text tool can load it.',
   'error.Font.Unsupported': 'The font of the text has outlines or tables the kernel does not read (e.g. CFF).',
   'error.Font.Malformed': 'The font file of the text is damaged.',
+  'error.Font.TooLarge': 'The font file is too large (at most 32 MB).',
+  'error.Font.TooComplex': 'The text has too many lines in this font.',
+  'error.Font.Taken': 'Another font of this file name is loaded already.',
   'error.Font.RightToLeft': 'The text has a character of a right-to-left script, which the kernel does not set yet.',
   'error.Measure.MassProperties': 'The mass properties of {o0} did not converge.',
   'error.Export.NoSolid': 'The part has no solid body to export.',
@@ -378,6 +381,9 @@ export const en = {
   'sketch.polygonSides': 'Sides',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Font',
+  'sketch.textHeight': 'Height',
+  'sketch.newText': 'Text',
+  'sketch.loadFont': 'Load font…',
   'sketch.gridSnap': 'Snap to the grid',
   'sketch.angleRaster': 'Snap to steps of 15°',
   'sketch.snapHint': 'Hold Ctrl to place freely: no snapping, no relations.',
@@ -795,9 +801,7 @@ export const en = {
   'hint.tool.spline':
     'Click the points the curve runs through; double-click or press Enter to end it, click the first point to ' +
     'close it.',
-  'hint.tool.text':
-    'Type the text and the font below, then click the start of its baseline and a point above it, which sets its ' +
-    'height and direction.',
+  'hint.tool.text': 'Click where the text begins, then type. The point above the start turns and scales the text.',
   'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',
   'hint.tool.dimension':
@@ -942,6 +946,7 @@ export const en = {
   'log.purpose.handshake': 'Handshake',
   'log.purpose.autosave': 'Autosave',
   'log.purpose.restore': 'Restore',
+  'log.purpose.fonts': 'Fonts',
   'log.status.queued': 'Waiting',
   'log.status.running': 'Running',
   'log.status.ok': 'Done',
@@ -963,6 +968,7 @@ export const en = {
   'notice.libraryFailed.read': 'The parts stored in the browser could not be read.',
   'notice.libraryFailed.write': 'The browser did not store the change; its storage may be full or disabled.',
   'notice.fileUnreadable': 'The file could not be read.',
+  'notice.fontNotKept': 'The browser did not store the font; it is available until the page is closed.',
 
   'requestError.badRequest': 'The kernel did not understand a request (an error of the application).',
   'requestError.unsupported': 'The kernel cannot do this yet ({code}).',
@@ -1468,6 +1474,7 @@ export const en = {
     'Saves the part, what you are trying and your note as a bug report in bug-reports/ of the repository',
   'log.request.captureBug': 'Capture for a bug report',
   'log.request.resync': 'Number held names anew',
+  'log.request.addFont': 'Load font',
   'bug.note': 'What did you try, and what went wrong?',
   'bug.hint':
     'The report holds the part, what you are trying now (the open sketch or the open page), the marked objects with ' +

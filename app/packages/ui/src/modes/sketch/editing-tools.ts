@@ -95,6 +95,11 @@ function editDimension(constraint: NameId, lookup: SketchLookup, at: ScreenPoint
   return { type: 'dimension', draft: existingDimension(constraint, spec), place: { kind: 'view', at } };
 }
 
+/** The effect that lets the user type the string of the text `name`, or none if it is no text. */
+function editText(name: NameId, lookup: SketchLookup): ToolEffect | null {
+  return lookup.entity(name)?.geometry.type === 'text' ? { type: 'editText', text: name } : null;
+}
+
 /**
  * The editor of the distance of the offset an entity belongs to, on the page of Offset Entities; none for an entity of
  * no offset.
@@ -188,7 +193,7 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
           hit?.kind === 'label'
             ? editDimension(hit.constraint, context.lookup, screen)
             : hit?.kind === 'curve'
-              ? editOffset(hit.name, context.lookup)
+              ? (editText(hit.name, context.lookup) ?? editOffset(hit.name, context.lookup))
               : null;
         return { state: RELEASED, effects: effect ? [effect] : [] };
       }

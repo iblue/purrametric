@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState } from './mode';
 import { type AppState, createApp } from './app-store';
+import { memoryFonts } from './fonts';
 import { memoryLibrary } from './part-library';
 import { REGION_NAMES } from './held.fixture';
 import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchHolds, sketchStatus } from './selectors';
@@ -254,6 +255,7 @@ function initial(): AppState {
     transport,
     storage: null,
     library: memoryLibrary(() => 0),
+    fonts: memoryFonts(),
     now: () => 0,
     specNames: REGION_NAMES,
   }).store.getState();

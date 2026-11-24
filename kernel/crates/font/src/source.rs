@@ -1,6 +1,7 @@
-//! Where fonts come from: the interface the layers above take fonts through, and its implementations, a directory of
-//! font files and a source without fonts.
+//! Where fonts come from: the interface the layers above take fonts through, and its implementations, fonts given one
+//! by one, a directory of font files and a source without fonts.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,6 +29,66 @@ pub struct NoFonts;
 impl FontSource for NoFonts {
     fn font(&self, name: &str) -> Result<Arc<Font>, FontError> {
         Err(FontError::Missing(name.to_string()))
+    }
+}
+
+/// Fonts given one by one as the bytes of their files, by name: those of a session, which its client gives it.
+///
+/// Invariant: a font once added stays the font of its name. Established by [`FontSet::add`].
+///
+/// # Cost
+/// The fonts, shared by an `Arc` each; a clone copies the names.
+#[derive(Clone, Debug, Default)]
+pub struct FontSet {
+    fonts: BTreeMap<String, Arc<Font>>,
+}
+
+impl FontSet {
+    /// Adds the font of a file under a name. Adding the same file under its name again changes nothing.
+    ///
+    /// # Parameters
+    /// - `name`: the name texts refer to the font by, e.g. `OpenSans-Regular.ttf`.
+    /// - `data`: the bytes of the file, which may come from anywhere (see [`Font::parse`]).
+    ///
+    /// # Errors
+    /// [`FontError::Taken`] if another font has the name; those of [`Font::parse`].
+    ///
+    /// # Cost
+    /// [`Font::parse`]; comparing the bytes if the name is taken.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_font::{FontError, FontSet};
+    ///
+    /// let mut fonts = FontSet::default();
+    /// assert!(fonts.add("Broken.ttf", b"no font".to_vec()).is_err());
+    /// assert!(fonts.is_empty());
+    /// ```
+    pub fn add(&mut self, name: &str, data: Vec<u8>) -> Result<(), FontError> {
+        if let Some(font) = self.fonts.get(name) {
+            return if font.data() == data {
+                Ok(())
+            } else {
+                Err(FontError::Taken(name.to_string()))
+            };
+        }
+        let font = Font::parse(data)?;
+        self.fonts.insert(name.to_string(), Arc::new(font));
+        Ok(())
+    }
+
+    /// Whether no font was added.
+    pub fn is_empty(&self) -> bool {
+        self.fonts.is_empty()
+    }
+}
+
+impl FontSource for FontSet {
+    fn font(&self, name: &str) -> Result<Arc<Font>, FontError> {
+        self.fonts
+            .get(name)
+            .cloned()
+            .ok_or_else(|| FontError::Missing(name.to_string()))
     }
 }
 
@@ -88,6 +149,27 @@ mod tests {
             assert_eq!(fonts.font(bad).err(), Some(FontError::Missing(bad.to_string())));
         }
         std::fs::remove_dir_all(&root).expect("removed");
+    }
+
+    #[test]
+    fn a_set_keeps_the_font_first_given_under_a_name() {
+        let sample = FontBuilder::sample();
+        let other = FontBuilder {
+            ascender: sample.ascender + 1,
+            ..sample.clone()
+        };
+        let mut fonts = FontSet::default();
+        assert_eq!(fonts.font("A.ttf").err(), Some(FontError::Missing("A.ttf".to_string())));
+        fonts.add("A.ttf", sample.build()).expect("added");
+        fonts.add("A.ttf", sample.build()).expect("the same font again");
+        assert_eq!(
+            fonts.add("A.ttf", other.build()),
+            Err(FontError::Taken("A.ttf".to_string()))
+        );
+        fonts.add("B.ttf", other.build()).expect("added");
+        assert_eq!(fonts.font("A.ttf").expect("there").line_units(), 1090);
+        assert_eq!(fonts.font("B.ttf").expect("there").line_units(), 1091);
+        assert!(!fonts.is_empty());
     }
 
     #[test]

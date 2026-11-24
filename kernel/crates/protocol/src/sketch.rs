@@ -472,6 +472,17 @@ pub enum ShapeSpec<R> {
         /// The number of sides.
         sides: u32,
     },
+    /// A text that stands upright from `origin` on, with a new point above it by the height.
+    Text {
+        /// The start of the baseline of the first line.
+        origin: R,
+        /// The height.
+        height: f64,
+        /// The string, with `\n` between its lines.
+        text: String,
+        /// The name of the font it is set in.
+        font: String,
+    },
     /// A circle around `center` through a position.
     Circle {
         /// Centre point.

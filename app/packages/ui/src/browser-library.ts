@@ -3,6 +3,8 @@
 // and its content are written, moved and removed together or not at all.
 import { newestFirst, type PartLibrary, type StoredPart } from '@purrametric/store';
 
+import { browserDatabase } from './browser-database';
+
 /** The name of the database. */
 export const LIBRARY_DATABASE = 'purrametric.parts';
 
@@ -14,12 +16,6 @@ const ENTRIES = 'entries';
 
 /** The object store of the contents, keyed by the name of their entry. */
 const CONTENTS = 'contents';
-
-/** The object stores of a transaction. */
-interface Stores {
-  readonly entries: IDBObjectStore;
-  readonly contents: IDBObjectStore;
-}
 
 /** Whether a stored value is an entry; anything else (e.g. written by a later layout) is no entry. */
 function isEntry(value: unknown): value is StoredPart {
@@ -46,76 +42,15 @@ function isEntry(value: unknown): value is StoredPart {
  * two entries and their contents. Each is one transaction.
  */
 export function indexedDbLibrary(open: () => IDBFactory, now: () => number): PartLibrary {
-  /** The open database, or the opening of it, once asked for; none after it failed or another tab upgraded it. */
-  let opened: Promise<IDBDatabase | null> | null = null;
-
-  const database = (): Promise<IDBDatabase | null> => {
-    if (opened !== null) {
-      return opened;
-    }
-    const opening = new Promise<IDBDatabase | null>((resolve) => {
-      let request: IDBOpenDBRequest;
-      try {
-        request = open().open(LIBRARY_DATABASE, LIBRARY_VERSION);
-      } catch {
-        resolve(null);
-        return;
-      }
-      request.addEventListener('upgradeneeded', () => {
-        request.result.createObjectStore(ENTRIES, { keyPath: 'name' });
-        request.result.createObjectStore(CONTENTS);
-      });
-      request.addEventListener('success', () => {
-        const db = request.result;
-        // A tab with a later layout asks for the database: this one gives it up and opens it again when it needs it.
-        db.addEventListener('versionchange', () => {
-          db.close();
-          opened = null;
-        });
-        resolve(db);
-      });
-      request.addEventListener('error', () => resolve(null));
-      request.addEventListener('blocked', () => resolve(null));
-    }).then((db) => {
-      if (db === null) {
-        opened = null;
-      }
-      return db;
-    });
-    opened = opening;
-    return opening;
-  };
-
-  /**
-   * Runs `work` in one transaction over both stores and resolves with what it gave once the transaction committed;
-   * none if the database cannot be opened or the transaction failed, which then changed nothing.
-   */
-  const transact = async <T>(
-    mode: IDBTransactionMode,
-    work: (stores: Stores, give: (value: T) => void) => void,
-  ): Promise<T | null> => {
-    const db = await database();
-    if (db === null) {
-      return null;
-    }
-    return new Promise((resolve) => {
-      let given: { readonly value: T } | null = null;
-      try {
-        const transaction = db.transaction([ENTRIES, CONTENTS], mode);
-        transaction.addEventListener('complete', () => resolve(given === null ? null : given.value));
-        transaction.addEventListener('abort', () => resolve(null));
-        work({ entries: transaction.objectStore(ENTRIES), contents: transaction.objectStore(CONTENTS) }, (value) => {
-          given = { value };
-        });
-      } catch {
-        resolve(null);
-      }
-    });
-  };
+  const transact = browserDatabase(open, LIBRARY_DATABASE, LIBRARY_VERSION, (db) => {
+    db.createObjectStore(ENTRIES, { keyPath: 'name' });
+    db.createObjectStore(CONTENTS);
+  });
 
   return {
     list: () =>
-      transact<readonly StoredPart[]>('readonly', ({ entries }, give) => {
+      transact<readonly StoredPart[]>([ENTRIES, CONTENTS], 'readonly', (store, give) => {
+        const entries = store(ENTRIES);
         const all = entries.getAll();
         all.addEventListener('success', () => {
           const values: readonly unknown[] = all.result;
@@ -124,7 +59,8 @@ export function indexedDbLibrary(open: () => IDBFactory, now: () => number): Par
       }),
 
     load: (name) =>
-      transact<string | null>('readonly', ({ contents }, give) => {
+      transact<string | null>([ENTRIES, CONTENTS], 'readonly', (store, give) => {
+        const contents = store(CONTENTS);
         const content = contents.get(name);
         content.addEventListener('success', () => {
           const value: unknown = content.result;
@@ -133,7 +69,9 @@ export function indexedDbLibrary(open: () => IDBFactory, now: () => number): Par
       }),
 
     async store(name, content, replace) {
-      const result = await transact<'stored' | 'taken'>('readwrite', ({ entries, contents }, give) => {
+      const result = await transact<'stored' | 'taken'>([ENTRIES, CONTENTS], 'readwrite', (store, give) => {
+        const entries = store(ENTRIES);
+        const contents = store(CONTENTS);
         const existing = entries.getKey(name);
         existing.addEventListener('success', () => {
           if (existing.result !== undefined && !replace) {
@@ -149,41 +87,49 @@ export function indexedDbLibrary(open: () => IDBFactory, now: () => number): Par
     },
 
     async rename(from, to, replace) {
-      const result = await transact<'renamed' | 'taken' | 'missing'>('readwrite', ({ entries, contents }, give) => {
-        const source = entries.get(from);
-        source.addEventListener('success', () => {
-          const entry: unknown = source.result;
-          if (!isEntry(entry)) {
-            give('missing');
-            return;
-          }
-          const target = entries.getKey(to);
-          target.addEventListener('success', () => {
-            if (target.result !== undefined && !replace) {
-              give('taken');
+      const result = await transact<'renamed' | 'taken' | 'missing'>(
+        [ENTRIES, CONTENTS],
+        'readwrite',
+        (store, give) => {
+          const entries = store(ENTRIES);
+          const contents = store(CONTENTS);
+          const source = entries.get(from);
+          source.addEventListener('success', () => {
+            const entry: unknown = source.result;
+            if (!isEntry(entry)) {
+              give('missing');
               return;
             }
-            const content = contents.get(from);
-            content.addEventListener('success', () => {
-              const value: unknown = content.result;
-              if (typeof value !== 'string') {
-                give('missing');
+            const target = entries.getKey(to);
+            target.addEventListener('success', () => {
+              if (target.result !== undefined && !replace) {
+                give('taken');
                 return;
               }
-              entries.delete(from);
-              contents.delete(from);
-              entries.put({ name: to, saved: entry.saved });
-              contents.put(value, to);
-              give('renamed');
+              const content = contents.get(from);
+              content.addEventListener('success', () => {
+                const value: unknown = content.result;
+                if (typeof value !== 'string') {
+                  give('missing');
+                  return;
+                }
+                entries.delete(from);
+                contents.delete(from);
+                entries.put({ name: to, saved: entry.saved });
+                contents.put(value, to);
+                give('renamed');
+              });
             });
           });
-        });
-      });
+        },
+      );
       return result ?? 'failed';
     },
 
     async remove(name) {
-      const result = await transact<true>('readwrite', ({ entries, contents }, give) => {
+      const result = await transact<true>([ENTRIES, CONTENTS], 'readwrite', (store, give) => {
+        const entries = store(ENTRIES);
+        const contents = store(CONTENTS);
         entries.delete(name);
         contents.delete(name);
         give(true);

@@ -4,7 +4,14 @@ import '@purrametric/ui/styles.css';
 
 import { keyValueAutosave, safeStorage } from '@purrametric/kernel-client';
 import { createApp } from '@purrametric/store';
-import { browserEnvironment, indexedDbLibrary, PART_FILE_EXTENSION, Shell, SPEC_NAMES } from '@purrametric/ui';
+import {
+  browserEnvironment,
+  browserFonts,
+  indexedDbLibrary,
+  PART_FILE_EXTENSION,
+  Shell,
+  SPEC_NAMES,
+} from '@purrametric/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -18,7 +25,7 @@ if (!root) {
   throw new Error('index.html has no element #app');
 }
 // The browser's local storage, and its storage of this tab, which outlives a reload of the page. The user's parts are
-// stored in its IndexedDB.
+// stored in its IndexedDB, and so are the fonts they loaded.
 const storage = safeStorage(() => window.localStorage);
 const tabStorage = safeStorage(() => window.sessionStorage);
 const app = createApp({
@@ -27,6 +34,10 @@ const app = createApp({
   library: indexedDbLibrary(
     () => window.indexedDB,
     () => Date.now(),
+  ),
+  fonts: browserFonts(
+    (path) => fetch(path),
+    () => window.indexedDB,
   ),
   now: () => performance.now(),
   specNames: SPEC_NAMES,

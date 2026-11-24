@@ -33,6 +33,7 @@ export {
   REFRESH_TAG,
   type StepExport,
 } from './app-store';
+export { type Font, type FontLibrary, memoryFonts } from './fonts';
 export { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 export {
   memoryLibrary,

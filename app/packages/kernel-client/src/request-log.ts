@@ -11,7 +11,7 @@ export type RequestStatus =
   'queued' | 'running' | 'ok' | 'failed' | 'superseded' | 'cancelled' | 'lost' | 'unavailable';
 
 /** Why the client sent a request on its own. */
-export type RequestPurpose = 'user' | 'handshake' | 'autosave' | 'restore';
+export type RequestPurpose = 'user' | 'handshake' | 'autosave' | 'restore' | 'fonts';
 
 /** One request in the log. Times are milliseconds of the client's clock. */
 export interface RequestLogEntry {

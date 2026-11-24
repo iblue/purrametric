@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type App, createApp, PREVIEW_TAG, REFRESH_DELAY_MS } from './app-store';
 import { documentLabel, type PartDocument, UNNAMED } from './document';
+import { type Font, type FontLibrary, memoryFonts } from './fonts';
 import { memoryLibrary, type PartLibrary } from './part-library';
 import { DRAG_MESH_ANGLE, dragQuality, fineQuality, MESH_ANGLE } from './mesh-quality';
 import { activeView } from './selectors';
@@ -160,6 +161,8 @@ class FakeKernel {
             content: `${body.fileName} ${body.timeStamp} ${body.product}: ${body.bodies.length}`,
           },
         };
+      case 'addFont':
+        return { kind: 'ok', body: { type: 'fontAdded' } };
       case 'resync':
         return { kind: 'ok', body: { type: 'resynced', names: body.names } };
       case 'captureBug':
@@ -373,11 +376,19 @@ async function started(
   kernel = new FakeKernel(),
   autosave: string | KeptPart | null = null,
   library: PartLibrary = memoryLibrary(() => 0),
+  fonts: FontLibrary = memoryFonts(),
 ) {
   const transport = new ScriptedTransport(kernel.answer);
   let clock = 0;
   const storage = new MemoryAutosave(typeof autosave === 'string' ? { content: autosave, label: null } : autosave);
-  const app = createApp({ transport, storage, library, now: () => clock++, specNames: REGION_NAMES });
+  const app = createApp({
+    transport,
+    storage,
+    library,
+    fonts,
+    now: () => clock++,
+    specNames: REGION_NAMES,
+  });
   await app.actions.start();
   return { app, transport, kernel, storage, library };
 }
@@ -560,6 +571,7 @@ describe('createApp', () => {
       transport,
       storage: null,
       library: memoryLibrary(() => 0),
+      fonts: memoryFonts(),
       now: () => 0,
       specNames: REGION_NAMES,
     });
@@ -1205,6 +1217,7 @@ describe('documents', () => {
       transport: new ScriptedTransport(new FakeKernel().answer),
       storage: new MemoryAutosave(keptWith('kept', BRACKET)),
       library: memoryLibrary(() => 0),
+      fonts: memoryFonts(),
       now: () => 0,
       specNames: REGION_NAMES,
     });
@@ -1406,5 +1419,89 @@ describe('documents', () => {
     expect(() => app.actions.storePart(' Bracket', false)).toThrow(/no part name/);
     expect(() => app.actions.rename('', false)).toThrow(/no part name/);
     expect(() => app.actions.openPart('gear', 'gear ')).toThrow(/no part name/);
+  });
+});
+
+/** A font as the application has it. */
+function font(name: string): Font {
+  return { name, label: name, data: 'Zm9v' };
+}
+
+describe('fonts', () => {
+  it('gives the session the fonts before it opens the kept part', async () => {
+    const { app, transport } = await started(new FakeKernel(), 'kept', undefined, memoryFonts([font('A'), font('B')]));
+    expect(transport.requests.slice(0, 4).map(({ body }) => body.type)).toEqual([
+      'hello',
+      'addFont',
+      'addFont',
+      'openPart',
+    ]);
+    expect(app.store.getState().fonts).toEqual([font('A'), font('B')]);
+  });
+
+  it('opens a part the user opens as soon as the connection is ready after the kept one, however long the fonts take', async () => {
+    const slow: FontLibrary = {
+      list: async () => {
+        await new Promise((resolve) => setTimeout(resolve));
+        return [font('A')];
+      },
+      keep: () => Promise.resolve(true),
+    };
+    const transport = new ScriptedTransport(new FakeKernel().answer);
+    const app = createApp({
+      transport,
+      storage: null,
+      library: memoryLibrary(() => 0),
+      fonts: slow,
+      now: () => 0,
+      specNames: REGION_NAMES,
+    });
+    const opened = new Promise<unknown>((resolve) => {
+      const unsubscribe = app.store.subscribe(({ connection }) => {
+        if (connection.status === 'ready') {
+          unsubscribe();
+          // After whatever runs at once when the connection is ready.
+          setTimeout(() => resolve(app.actions.openPart('mine', null)));
+        }
+      });
+    });
+    await app.actions.start();
+    await opened;
+    expect(transport.requests.slice(0, 4).map(({ body }) => body.type)).toEqual([
+      'hello',
+      'addFont',
+      'newPart',
+      'openPart',
+    ]);
+  });
+
+  it('takes a font the user loads, keeps it, and lists it once', async () => {
+    const fonts = memoryFonts([font('A')]);
+    const { app, transport } = await started(new FakeKernel(), null, undefined, fonts);
+    expect(await app.actions.addFont(font('B'))).toBe(true);
+    expect(await app.actions.addFont(font('B'))).toBe(true);
+    expect(transport.requestsOf('addFont').at(-1)).toEqual({ type: 'addFont', name: 'B', data: 'Zm9v' });
+    expect(app.store.getState().fonts).toEqual([font('A'), font('B')]);
+    expect(await fonts.list()).toEqual([font('A'), font('B')]);
+  });
+
+  it('drops a font the kernel refuses, and tells the user why', async () => {
+    const kernel = new FakeKernel();
+    const error = { code: 'Font.Malformed', objects: [], numbers: [], position: null };
+    const take = kernel.answer;
+    kernel.answer = (request) =>
+      request.body.type === 'addFont' ? { kind: 'failed', error: { type: 'refused', error } } : take(request);
+    const { app } = await started(kernel);
+    expect(await app.actions.addFont(font('B'))).toBe(false);
+    expect(app.store.getState().fonts).toEqual([]);
+    expect(app.store.getState().notices.map(({ message }) => message.kind)).toEqual(['requestFailed']);
+  });
+
+  it('tells the user that a font is available for this session only', async () => {
+    const full: FontLibrary = { list: () => Promise.resolve([]), keep: () => Promise.resolve(false) };
+    const { app } = await started(new FakeKernel(), null, undefined, full);
+    expect(await app.actions.addFont(font('B'))).toBe(true);
+    expect(app.store.getState().fonts).toEqual([font('B')]);
+    expect(app.store.getState().notices.map(({ message }) => message.kind)).toEqual(['fontNotKept']);
   });
 });

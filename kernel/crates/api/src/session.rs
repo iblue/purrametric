@@ -36,7 +36,7 @@ use crate::sketch::{
     snap_point_views,
 };
 use crate::views::{ViewCache, mesh_quality};
-use pm_font::{FontSource, NoFonts};
+use pm_font::FontSet;
 
 /// Whether an edit regenerates the whole rollback range or stops immediately after the feature being edited.
 #[derive(Clone, Copy)]
@@ -65,19 +65,15 @@ pub struct SessionConfig {
     pub sink: Arc<dyn BugSink>,
     /// The version of the build, for the handshake and bug reports.
     pub build: String,
-    /// Where the fonts of texts come from: the session sets the outline of a text from them when a request adds or
-    /// changes it and when a part file is read.
-    pub fonts: Arc<dyn FontSource>,
 }
 
 impl SessionConfig {
     /// The configuration of a transport: its sink of reproduction files and the build of this kernel
-    /// ([`KERNEL_VERSION`]), without fonts ([`NoFonts`]): a transport that has fonts sets [`SessionConfig::fonts`].
+    /// ([`KERNEL_VERSION`]).
     pub fn new(sink: Arc<dyn BugSink>) -> SessionConfig {
         SessionConfig {
             sink,
             build: KERNEL_VERSION.to_string(),
-            fonts: Arc::new(NoFonts),
         }
     }
 }
@@ -190,7 +186,7 @@ impl OpenSketch {
 /// refused or stopped by a bug leaves the session as it was.
 ///
 /// # Cost
-/// A clone is O(1): the history, the sketch's history, the name table and the views share their contents.
+/// A clone is O(1): the history, the sketch's history, the name table, the views and the fonts share their contents.
 #[derive(Clone)]
 struct SessionState {
     history: History,
@@ -202,6 +198,9 @@ struct SessionState {
     /// The state the preview view shows, as sent with it: the inspections of the Evaluate tab act on it while a page
     /// is open. None before the first preview and after its end.
     previewed: Option<State>,
+    /// The fonts the UI gave the session: the outline of a text is set from them when a request adds or changes it and
+    /// when a part file is read.
+    fonts: Arc<FontSet>,
 }
 
 /// The session of one UI: it holds the part, the UI shows what the session reports.
@@ -233,6 +232,7 @@ impl Session {
                 preview: ViewCache::new(ViewKind::Preview),
                 base: ViewCache::new(ViewKind::Base),
                 previewed: None,
+                fonts: Arc::default(),
             },
             config,
         }
@@ -400,7 +400,7 @@ impl SessionState {
             }
             RequestBody::OpenPart { content, quality } => {
                 let quality = mesh_quality(*quality)?;
-                let opened = read_part(content, config.fonts.as_ref())?;
+                let opened = read_part(content, self.fonts.as_ref())?;
                 for feature in &opened.features {
                     if let Feature::Sketch(f) = feature
                         && inexpressible(f.sketch()).is_some()
@@ -471,7 +471,7 @@ impl SessionState {
                 self.open_sketch(*feature, quality, writer)
             }
             RequestBody::EditSketch { ops } => {
-                let (sketch, created) = self.edited_sketch(ops, config.fonts.as_ref())?;
+                let (sketch, created) = self.edited_sketch(ops)?;
                 let open = self.open()?;
                 Arc::make_mut(&mut open.history).push(sketch);
                 open.dragged = None;
@@ -479,7 +479,7 @@ impl SessionState {
                 Ok(self.sketch_body(&created, true, Vec::new(), writer))
             }
             RequestBody::PreviewSketch { ops } => {
-                let (sketch, created) = self.edited_sketch(ops, config.fonts.as_ref())?;
+                let (sketch, created) = self.edited_sketch(ops)?;
                 let open = self.open()?;
                 open.dragged = None;
                 open.previewed = Some(sketch);
@@ -600,7 +600,7 @@ impl SessionState {
                 let scope = SketchScope {
                     sketch: open.shown(),
                     input: &open.input,
-                    fonts: config.fonts.as_ref(),
+                    fonts: self.fonts.as_ref(),
                 };
                 Ok(ReplyBody::DimensionCandidates {
                     candidates: dimension_candidates(scope, picks, &mut self.names)?,
@@ -620,6 +620,12 @@ impl SessionState {
                 };
                 let points = snap_point_views(sketch, &outside, *anchor, &mut self.names)?;
                 Ok(ReplyBody::SnapPoints { points })
+            }
+            RequestBody::AddFont { name, data } => {
+                Arc::make_mut(&mut self.fonts)
+                    .add(name, data.0.clone())
+                    .map_err(Refusal::Font)?;
+                Ok(ReplyBody::FontAdded)
             }
             RequestBody::Resync { nodes, names } => Ok(ReplyBody::Resynced {
                 names: self.names.resync(nodes, names)?,
@@ -941,13 +947,13 @@ impl SessionState {
     /// # Errors
     /// [`Refusal::WrongState`] without an open sketch; those of the translation of the batch ([`sketch_edits`]) and
     /// of the edit ([`Refusal::Sketch`]).
-    fn edited_sketch(&self, ops: &[SketchOp], fonts: &dyn FontSource) -> Result<(Sketch, Vec<Vec<Name>>), Refusal> {
+    fn edited_sketch(&self, ops: &[SketchOp]) -> Result<(Sketch, Vec<Vec<Name>>), Refusal> {
         let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
         let current = open.history.current();
         let scope = SketchScope {
             sketch: current,
             input: &open.input,
-            fonts,
+            fonts: self.fonts.as_ref(),
         };
         let batch = sketch_edits(ops, &self.names, scope)?;
         let (sketch, mut created) = current.edit(&batch.edits).map_err(Refusal::Sketch)?;

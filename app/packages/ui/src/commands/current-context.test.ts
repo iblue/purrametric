@@ -1,5 +1,5 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import { createApp, createBugReporter, memoryLibrary } from '@purrametric/store';
+import { createApp, createBugReporter, memoryFonts, memoryLibrary } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { SPEC_NAMES } from '../features/registry';
@@ -9,6 +9,7 @@ import { currentCommandContext, runShortcut } from './current-context';
 
 /** An environment that is never asked. */
 const ENVIRONMENT: UiEnvironment = {
+  openFont: () => Promise.resolve({ kind: 'cancelled' }),
   openFile: () => Promise.resolve({ kind: 'cancelled' }),
   saveFile: () => undefined,
   openPage: () => undefined,
@@ -22,6 +23,7 @@ function context() {
     transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
     storage: null,
     library: memoryLibrary(() => 0),
+    fonts: memoryFonts(),
     now: () => 0,
     specNames: SPEC_NAMES,
   });

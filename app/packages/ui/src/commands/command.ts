@@ -24,6 +24,11 @@ export interface UiEnvironment {
    * cancelled, or the file could not be read.
    */
   openFile(): Promise<OpenedFile>;
+  /**
+   * Lets the user choose a font file and resolves with its name and bytes, or with why there are none. A file larger
+   * than a font the kernel takes is not read.
+   */
+  openFont(): Promise<OpenedFont>;
   /** Offers content as a file to download. */
   saveFile(content: string, fileName: string): void;
   /** Opens a page in a new tab, beside the app. */
@@ -41,6 +46,13 @@ export type OpenedFile =
   | { readonly kind: 'cancelled' }
   /** The browser could not read the chosen file, e.g. because it was removed or is not readable. */
   | { readonly kind: 'unreadable' };
+
+/** What came of letting the user choose a font file. */
+export type OpenedFont =
+  | { readonly kind: 'read'; readonly name: string; readonly bytes: Uint8Array }
+  | Exclude<OpenedFile, { readonly kind: 'read' }>
+  /** The file is larger than a font the kernel takes. */
+  | { readonly kind: 'tooLarge' };
 
 /** What a command reads and works with. */
 export interface CommandContext {

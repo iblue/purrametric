@@ -10,7 +10,11 @@ Der Sketch hat Text als Entity wie jede andere: im Solver über seine Punkte, in
 
 **Die Kurven sind die Strokes.** Jedes Stück eines Umrisses (eine Strecke zwischen zwei Punkten auf der Kontur oder ein quadratisches Stück mit seinem Kontrollpunkt) ist ein Stroke, eine eigene Kurve des Textes mit eigenem Namen: `Sketch 1 / Text 1 / Stroke n`. Eine Strecke ist eine `Line`, ein quadratisches Stück eine NURBS vom Grad 2 ohne innere Knoten (eine Bézier-Kurve, die dem Kern ohne Weiteres C2 ist); eine Kontur als eine Kurve ginge nicht, ihre Stöße sind nur C0 oder C1. Die Strokes sind keine Entities und haben keine Punkte des Sketches: Sie sind Kurven einer Entity, so wie die Bögen einer Polylinie Kurven eines Werkzeugs wären. Die Regionen nehmen jeden Stroke als Kurve (Schritt 1 der Regionen: die Kurven jeder Entity), ihre Enden als Knoten ihrer Lage, und benennen Grenzen und Seitenflächen nach den Strokes. Was eine Entity eigens behandelt (Split, Trim, Extend, Offset, Constraints auf der Kurve, Bemaßung einer Kurve, Pfad eines Sweeps, Achse, Schnitt zweier Entities), nimmt der Text nicht.
 
-**Der Umriss gehört zum Inhalt, die Schrift kommt von außen.** Der Sketch kennt keine Schriftdateien. Wer den Inhalt eines Textes setzt (die Session bei einer Anfrage des Anwenders und beim Lesen einer Datei, der Translator der Library), holt die Schrift über das Interface `FontSource` aus `pm-font` und lässt sie den Umriss setzen (`Font::outline`); der Sketch rechnet nur noch die Lage. Eine Regeneration braucht deshalb keine Schrift: Der Sketch trägt den Umriss als unveränderlichen Wert (`Arc`). Die Datei speichert Zeichenkette und Schriftname, nicht den Umriss; beim Lesen setzt die Session ihn neu, und eine fehlende Schrift ist ein Fehler der Datei. `FontDirectory` liest die Schriften aus einem Verzeichnis (`<verzeichnis>/<name>`); die Session bekommt es beim Start, die Library über `--fonts` (Vorgabe: `fonts` neben dem Verzeichnis der Daten). Schriften sind Eingabedaten wie der Datensatz: Sie liegen außerhalb des Repositorys und werden nie committet.
+**Der Umriss gehört zum Inhalt, die Schrift kommt von außen.** Der Sketch kennt keine Schriftdateien. Wer den Inhalt eines Textes setzt (die Session bei einer Anfrage des Anwenders und beim Lesen einer Datei, der Translator der Library), holt die Schrift über das Interface `FontSource` aus `pm-font` und lässt sie den Umriss setzen (`Font::outline`); der Sketch rechnet nur noch die Lage. Eine Regeneration braucht deshalb keine Schrift: Der Sketch trägt den Umriss als unveränderlichen Wert (`Arc`). Die Datei speichert Zeichenkette und Schriftname, nicht den Umriss; beim Lesen setzt die Session ihn neu, und eine fehlende Schrift ist ein Fehler der Datei. Die Library liest sie mit `FontDirectory` aus einem Verzeichnis (`<verzeichnis>/<name>`, `--fonts`, Vorgabe: `fonts` neben dem Verzeichnis der Daten); das sind Eingabedaten wie der Datensatz, sie liegen außerhalb des Repositorys.
+
+**Die Session bekommt ihre Schriften von der UI, auf jedem Transport gleich.** Sie beginnt ohne Schriften; die Anfrage `AddFont { name, data }` gibt ihr eine (`FontSet`), als Bytes der Datei, nie als Pfad. Ein Name bleibt bei der ersten Schrift, die ihn bekam (`Font.Taken`), damit ein Text, der zweimal gesetzt wird, zweimal denselben Umriss hat; dieselbe Datei noch einmal ändert nichts. Der Kernel-Client gibt jeder Session, auch der nach einem Absturz, alle Schriften, bevor er das Teil öffnet. Die App liest ihre Schriften, bevor sie sich verbindet: Zwischen der Verbindung und dem Öffnen des behaltenen Teils liegt so keine Wartezeit, in der der Anwender ein Teil öffnen könnte, das das behaltene dann ersetzt. Die App hat zwei Arten von Schriften: die mitgelieferten (`app/apps/web/public/fonts`, mit ihren Lizenzen) und die, die der Anwender lädt; diese behält der Browser in seiner IndexedDB. Ein Teil enthält keine Schrift, nur ihren Namen: Wer ein Teil mit einer Schrift öffnet, die er nicht hat, lädt sie zuerst.
+
+**Eine Schrift ist fremde Eingabe.** Was auch immer in der Datei steht: Sie wird gelesen oder abgelehnt, nie ist sie ein Bug. Der Parser ist Rust ohne `unsafe`, jeder Zugriff prüft seine Grenze, und der Kernel führt nichts aus der Datei aus (kein Hinting, keine Layout-Tabellen). Was Speicher und Zeit kostet, ist begrenzt: die Datei (`MAX_FONT_BYTES`), die Komponenten und Punkte einer Glyphe (`MAX_GLYPH_PARTS`; die Tiefe allein begrenzt nichts, zusammengesetzte Glyphen wachsen mit der Potenz der Tiefe) und die Stücke eines Textes (`MAX_TEXT_PIECES`). Ein Test beschädigt die Testschrift an jeder Stelle und kürzt sie auf jede Länge.
 
 **TrueType liest der Kernel selbst**, nach der öffentlichen Spezifikation von OpenType, ohne fremden Code: die Tabellen `head`, `maxp`, `hhea`, `hmtx`, `cmap` (Formate 4 und 12), `loca` und `glyf` mit zusammengesetzten Glyphen. Schriften mit CFF-Umrissen (`.otf`, z. B. Noto Sans CJK) sind `FontError::Unsupported`.
 
@@ -37,6 +41,8 @@ Der Sketch hat Text als Entity wie jede andere: im Solver über seine Punkte, in
 | Glyphen, die sich überlappen (Kursive, enge Paare) | die Regionen schneiden die Strokes wie jede andere Kurve; die Flächen entstehen aus dem Arrangement |
 | Schrift fehlt im Verzeichnis | `FontError::Missing` (Session: Ablehnung der Anfrage bzw. der Datei; Translator: `Unsupported`) |
 | Schrift mit CFF-Umrissen, defekte Tabellen | `FontError::Unsupported`, `FontError::Malformed` |
+| Datei, Glyphe oder Text über den Grenzen | `FontError::TooLarge`, `FontError::TooComplex` |
+| ein anderer Inhalt unter einem vergebenen Namen | `FontError::Taken` |
 | Zeichen von rechts nach links (Hebräisch, Arabisch) | `FontError::RightToLeft`: Der Satz wäre ohne die Regeln der Bidirektionalität falsch, er wird nicht halb gebaut |
 | Split, Trim, Extend, Offset, Constraint auf dem Text, Pfad, Achse | `WrongEntityKind` bzw. `NotOffsettable` |
 
@@ -53,9 +59,11 @@ Der Sketch hat Text als Entity wie jede andere: im Solver über seine Punkte, in
 | `pm-geometry` | `Nurbs::bezier` |
 | Protokoll 29 | `EntitySpec::Text { origin, top, text, font }`, `SketchOp::SetText`, `polylines` statt `polyline` an `SketchEntityView` und `SketchCurveView` (ein Polygonzug je zusammenhängendem Stück, bei einem Text je Kontur) |
 | Datei | `GeometryFile::Text { origin, top, text, font }` ohne neue Version (ein älterer Kernel lehnt die Variante als unbekannt ab); beim Lesen setzt die Session den Umriss aus ihren Schriften |
-| Session, Server | `SessionConfig::fonts`; `pm-server --fonts <verzeichnis>`, `npm run dev:native -- --fonts <verzeichnis>`; WebAssembly hat vorerst keine Schriften (`NoFonts`) |
-| Fehler | `Font.Missing`, `Font.Unsupported`, `Font.Malformed`, `Font.RightToLeft` (Codes mit Texten der i18n) |
-| UI | Werkzeug `text`: erster Klick der Anfang der Grundlinie, zweiter der Punkt darüber (Höhe und Richtung); Zeichenkette (mehrzeilig) und Schrift auf der Seite des Werkzeugs; der Kernel zeigt den Text als Vorschau zwischen den Klicks |
+| Protokoll 34 | `RequestBody::AddFont`, `ReplyBody::FontAdded`, `Bytes` (Base64), `ShapeSpec::Text { origin, height, text, font }` |
+| Session | `FontSet` im Zustand der Session, gefüllt von `AddFont`; `Shape::Text` setzt `top` um die Höhe über `origin`, ohne Constraint, so dass der Text sich daran drehen und skalieren lässt |
+| `kernel-client`, `store` | der Client gibt jeder Session die Schriften vor dem Teil; `FontLibrary` (mitgelieferte und geladene), `AppActions::addFont` |
+| Fehler | `Font.Missing`, `Font.Unsupported`, `Font.Malformed`, `Font.TooLarge`, `Font.TooComplex`, `Font.Taken`, `Font.RightToLeft` (Codes mit Texten der i18n) |
+| UI | Werkzeug `text`: Ein Klick setzt den Text (der Kernel zeigt ihn vorher am Zeiger), danach hat das Feld der Zeichenkette den Fokus und der Sketch zeigt, was getippt wird. Das Feld zu verlassen übernimmt es als einen Schritt, Escape verwirft es, eine leere Zeichenkette löscht den Text. Schrift und Höhe eines neuen Textes stehen auf der Seite des Werkzeugs, Zeichenkette und Schrift des ausgewählten Textes auf der Seite des Sketches; ein Klick mit dem Werkzeug oder ein Doppelklick mit der Auswahl auf einen Text beginnt das Tippen |
 
 ## Schriften
 
@@ -94,6 +102,6 @@ Die neuen ersten Gründe der nicht korrekten Teile: Unsupported vor allem die fe
 
 - Unterschneidung, Bidirektionalität und Ligaturen (`GSUB`) setzt der Kernel nicht; CADFS setzt nach der Messung auch keine Unterschneidung.
 - CFF-Umrisse (kubische Stücke) für `.otf`-Schriften.
-- Bearbeiten eines vorhandenen Textes in der UI: Der Kernel hat `SetText`, die Seite des Werkzeugs setzt nur neue Texte.
-- Schriften für den Kernel als WebAssembly (der Browser hat keine Dateien): eine `FontSource`, der die UI Schriften übergibt.
+- Fehlt beim Öffnen eines Teils eine Schrift, nennt die Meldung sie nicht: Die Fehler des Protokolls tragen Objekte und Zahlen, keine Zeichenketten.
+- Eine geladene Schrift lässt sich nicht wieder entfernen.
 - Die 12 Teile `Built` und die 8 `Invalid` einzeln ansehen.

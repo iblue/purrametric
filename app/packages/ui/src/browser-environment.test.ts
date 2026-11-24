@@ -7,8 +7,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Lets the next file input the page clicks choose `chosen` (a file, or anything with `text`), or be cancelled. */
-function choose(chosen: { readonly name: string; text(): Promise<string> } | 'cancel'): void {
+/** Lets the next file input the page clicks choose `chosen` (a file, or what of one is read), or be cancelled. */
+function choose(chosen: Partial<File> | 'cancel'): void {
   vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
     if (chosen === 'cancel') {
       this.dispatchEvent(new Event('cancel'));
@@ -41,6 +41,22 @@ describe('browserEnvironment', () => {
     vi.restoreAllMocks();
     choose({ name: 'a.purr', text: () => Promise.reject(new Error('the file was removed')) });
     await expect(browserEnvironment('.purr').openFile()).resolves.toEqual({ kind: 'unreadable' });
+  });
+
+  it('reads the font the user chooses, with its name, and none that is too large for the kernel', async () => {
+    const font = { name: 'A.ttf', size: 3, arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer) };
+    choose(font);
+    const read = { kind: 'read', name: 'A.ttf', bytes: new Uint8Array([1, 2, 3]) };
+    await expect(browserEnvironment('.purr').openFont()).resolves.toEqual(read);
+    vi.restoreAllMocks();
+    choose({ ...font, size: 32 * 1024 * 1024 + 1 });
+    await expect(browserEnvironment('.purr').openFont()).resolves.toEqual({ kind: 'tooLarge' });
+    vi.restoreAllMocks();
+    choose({ ...font, arrayBuffer: () => Promise.reject(new Error('the file was removed')) });
+    await expect(browserEnvironment('.purr').openFont()).resolves.toEqual({ kind: 'unreadable' });
+    vi.restoreAllMocks();
+    choose('cancel');
+    await expect(browserEnvironment('.purr').openFont()).resolves.toEqual({ kind: 'cancelled' });
   });
 
   it('offers content as a download under its name', () => {

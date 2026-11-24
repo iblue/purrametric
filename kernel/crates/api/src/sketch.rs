@@ -110,7 +110,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<N
                 });
             }
             SketchOp::AddShape { shape, .. } => {
-                let Ok(_) = shape_of(shape, &mut collect);
+                let Ok(_) = shape_of(shape, &mut collect, |_, _| Ok(()));
             }
             SketchOp::AddConstraint { constraint } => {
                 let Ok(_) = constraint_of(constraint, &mut collect);
@@ -201,7 +201,7 @@ impl<'a> Translation<'a> {
                 content: text_content(text, font, self.scope.fonts)?,
             },
             SketchOp::AddShape { shape, construction } => SketchEdit::AddShape {
-                shape: shape_of(shape, r)?,
+                shape: shape_of(shape, r, |text, font| text_content(text, font, self.scope.fonts))?,
                 construction: *construction,
             },
             SketchOp::AddConstraint { constraint } => SketchEdit::AddConstraint {
@@ -653,7 +653,7 @@ fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddPoint { .. } | SketchOp::AddEntity { .. } | SketchOp::AddConstraint { .. } => Some(1),
         SketchOp::AddShape { shape, .. } => {
-            let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()));
+            let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()), |_, _| Ok(()));
             Some(shape.created() as u32)
         }
         SketchOp::RemoveConstraint { .. }
@@ -797,8 +797,13 @@ fn split_place_of<R, Q, X>(spec: &SplitPlaceSpec<R>, r: impl FnOnce(&R) -> Resul
     })
 }
 
-/// The kernel's shape of a shape of the wire, with `r` translating each reference to a point.
-fn shape_of<R, Q, X>(spec: &ShapeSpec<R>, mut r: impl FnMut(&R) -> Result<Q, X>) -> Result<Shape<Q>, X> {
+/// The kernel's shape of a shape of the wire, with `r` translating each reference to a point and `content` setting the
+/// string of a text in its font.
+fn shape_of<R, Q, T, X>(
+    spec: &ShapeSpec<R>,
+    mut r: impl FnMut(&R) -> Result<Q, X>,
+    content: impl FnOnce(&str, &str) -> Result<T, X>,
+) -> Result<Shape<Q, T>, X> {
     Ok(match spec {
         ShapeSpec::ArcThrough { start, end, through } => Shape::ArcThrough {
             start: r(start)?,
@@ -840,6 +845,16 @@ fn shape_of<R, Q, X>(spec: &ShapeSpec<R>, mut r: impl FnMut(&R) -> Result<Q, X>)
             center: r(center)?,
             corner: r(corner)?,
             sides: *sides,
+        },
+        ShapeSpec::Text {
+            origin,
+            height,
+            text,
+            font,
+        } => Shape::Text {
+            origin: r(origin)?,
+            height: *height,
+            content: content(text, font)?,
         },
         ShapeSpec::Circle { center, on } => Shape::Circle {
             center: r(center)?,

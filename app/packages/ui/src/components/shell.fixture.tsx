@@ -27,6 +27,7 @@ import {
   type BugReporter,
   createApp,
   type Debugger,
+  memoryFonts,
   memoryLibrary,
   type PartLibrary,
   type PartTests,
@@ -51,7 +52,7 @@ import type {
 import { silentContext } from '@purrametric/viewer/testing';
 import { render } from '@testing-library/react';
 
-import type { OpenedFile, UiEnvironment } from '../commands/command';
+import type { OpenedFile, OpenedFont, UiEnvironment } from '../commands/command';
 import type { ViewerFactory } from '../context';
 import { SPEC_NAMES } from '../features/registry';
 import type { Preferences } from '../ui-store';
@@ -271,6 +272,8 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'partFile', content: 'saved' } };
     case 'exportStep':
       return { kind: 'ok', body: { type: 'stepFile', content: `ISO-10303-21; ${body.product}` } };
+    case 'addFont':
+      return { kind: 'ok', body: { type: 'fontAdded' } };
     case 'resync':
       return { kind: 'ok', body: { type: 'resynced', names: body.names } };
     case 'captureBug':
@@ -753,6 +756,11 @@ export class EnvironmentDouble implements UiEnvironment {
   confirms = true;
   /** What choosing a file brings. */
   opened: OpenedFile = { kind: 'read', name: 'opened.purr', content: 'opened file' };
+  /** What choosing a font brings. */
+  openedFont: OpenedFont = { kind: 'read', name: 'Opened.ttf', bytes: new Uint8Array([1, 2, 3]) };
+  openFont(): Promise<OpenedFont> {
+    return Promise.resolve(this.openedFont);
+  }
   openFile(): Promise<OpenedFile> {
     return Promise.resolve(this.opened);
   }
@@ -812,7 +820,14 @@ export function renderShell(
   const transport = new ScriptedTransport(options.answer ?? answer);
   let clock = 0;
   const library = options.library ?? memoryLibrary(() => 0);
-  const app: App = createApp({ transport, storage: null, library, now: () => clock++, specNames: SPEC_NAMES });
+  const app: App = createApp({
+    transport,
+    storage: null,
+    library,
+    fonts: memoryFonts(),
+    now: () => clock++,
+    specNames: SPEC_NAMES,
+  });
   const environment = new EnvironmentDouble();
   const viewer = options.viewer;
   const createViewer: ViewerFactory | null = viewer === 'unavailable' ? () => null : viewer ? () => viewer : null;

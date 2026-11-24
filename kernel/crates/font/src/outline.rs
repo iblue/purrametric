@@ -21,6 +21,10 @@ use crate::font::{Font, GlyphContour, GlyphPoint};
 /// line gap of the font rounded to the nearest, as the text systems the kernel's texts match measure it.
 pub const LINE_HEIGHT_STEPS: i64 = 100;
 
+/// The most pieces a text is set with: 100000, some 5000 characters of a Latin font at about 20 pieces each. Every piece
+/// becomes a curve of a sketch, so a text beyond it is no outline a part is made of.
+pub const MAX_TEXT_PIECES: usize = 100_000;
+
 /// The ranges of code points of right-to-left scripts: Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan, Mandaic and
 /// the Arabic extensions (U+0590 to U+08FF), the Hebrew and Arabic presentation forms (U+FB1D to U+FDFF, U+FE70 to
 /// U+FEFF), and the right-to-left blocks of the supplementary planes (U+10800 to U+10FFF, U+1E800 to U+1EFFF).
@@ -132,7 +136,8 @@ impl Font {
     ///
     /// # Errors
     /// [`FontError::RightToLeft`] for the first character of a right-to-left script; the errors of reading a glyph
-    /// ([`FontError::Malformed`], [`FontError::Unsupported`]).
+    /// ([`FontError::Malformed`], [`FontError::Unsupported`], [`FontError::TooComplex`]); [`FontError::TooComplex`] for
+    /// more than [`MAX_TEXT_PIECES`].
     ///
     /// # Cost
     /// O(points of the glyphs of the text); the contours are allocated.
@@ -143,6 +148,7 @@ impl Font {
         let per_em = f64::from(self.units_per_em());
         let line_height = self.line_height();
         let mut contours = Vec::new();
+        let mut left = MAX_TEXT_PIECES;
         for (line, characters) in text.split('\n').enumerate() {
             let baseline = -(line as f64) * line_height;
             let mut pen: u64 = 0;
@@ -154,6 +160,7 @@ impl Font {
                         .into_iter()
                         .map(|p| p.map(|q| Vec2::new((q.x + x) / per_em, q.y / per_em + baseline)))
                         .collect();
+                    left = left.checked_sub(pieces.len()).ok_or(FontError::TooComplex)?;
                     if !pieces.is_empty() {
                         contours.push(pieces);
                     }
@@ -234,6 +241,14 @@ mod tests {
             y: f64::from(y),
             on,
         }
+    }
+
+    #[test]
+    fn a_text_of_too_many_pieces_is_refused() {
+        // Four pieces per square.
+        let most = "A".repeat(MAX_TEXT_PIECES / 4);
+        assert_eq!(font().outline(&most).expect("set").piece_count(), MAX_TEXT_PIECES);
+        assert_eq!(font().outline(&(most + "A")).err(), Some(FontError::TooComplex));
     }
 
     fn closed(pieces: &[OutlinePiece]) -> bool {

@@ -25,6 +25,16 @@ pub type GlyphId = u16;
 /// and stops a glyph that refers to itself.
 pub const MAX_COMPONENT_DEPTH: usize = 16;
 
+/// The largest font file that is read, in bytes: 32 MiB, about twice the files of the largest common fonts with
+/// TrueType outlines, those of the East Asian scripts. A font comes from outside, so its size is bounded before it is
+/// kept.
+pub const MAX_FONT_BYTES: usize = 32 << 20;
+
+/// The most components and points a glyph is read with, all its components resolved: 65535, what the specification can
+/// count in the 16 bits of `maxCompositePoints` of `maxp`. The depth alone bounds no glyph: composites that name a
+/// composite several times over grow with the power of the depth, from a file of a few hundred bytes.
+pub const MAX_GLYPH_PARTS: usize = u16::MAX as usize;
+
 /// The version of a font file with TrueType outlines, 1.0 in 16.16 fixed point.
 const TRUETYPE_VERSION: u32 = 0x0001_0000;
 
@@ -161,9 +171,9 @@ enum CharMap {
 /// A TrueType font read from its file.
 ///
 /// Invariant: the tables `head`, `maxp`, `hhea`, `hmtx`, `cmap`, `loca` and `glyf` exist within the file; units per
-/// em lie in 16..=16384 as the specification requires; `hmtx` holds `metrics` long metrics with `metrics` ≥ 1; `loca`
-/// holds an offset per glyph and one more. Established by [`Font::parse`]; the glyphs themselves are checked when they
-/// are read.
+/// em lie in 16..=16384 as the specification requires; there is a glyph 0; `hmtx` holds `metrics` long metrics with
+/// `metrics` ≥ 1; `loca` holds an offset per glyph and one more; the file has at most [`MAX_FONT_BYTES`]. Established by
+/// [`Font::parse`]; the glyphs themselves are checked when they are read.
 ///
 /// # Cost
 /// The bytes of the file (a few hundred kB for a Latin font) plus a few words.
@@ -187,16 +197,21 @@ pub struct Font {
 const UNITS_PER_EM_RANGE: std::ops::RangeInclusive<u16> = 16..=16384;
 
 impl Font {
-    /// Reads a font from the bytes of its file.
+    /// Reads a font from the bytes of its file. The bytes may come from anywhere: whatever they hold, the font is read or
+    /// refused, with memory and time bounded by [`MAX_FONT_BYTES`] and [`MAX_GLYPH_PARTS`].
     ///
     /// # Errors
+    /// [`FontError::TooLarge`] for more than [`MAX_FONT_BYTES`];
     /// [`FontError::Unsupported`] for a file with CFF outlines or another version, or without a Unicode character map
     /// of format 4 or 12; [`FontError::Malformed`] for a missing or truncated table, units per em outside the range of
-    /// the specification, or no horizontal metric.
+    /// the specification, or no glyph or horizontal metric.
     ///
     /// # Cost
     /// O(tables + encoding records); the bytes are moved, not copied.
     pub fn parse(data: Vec<u8>) -> Result<Font, FontError> {
+        if data.len() > MAX_FONT_BYTES {
+            return Err(FontError::TooLarge);
+        }
         let file = Table::new(&data, "offset table");
         let version = file.u32(0)?;
         if version == CFF_TAG {
@@ -237,6 +252,9 @@ impl Font {
             _ => return Err(FontError::Malformed("head: format of loca")),
         };
         let glyph_count = table(maxp, "maxp").u16(MAXP_GLYPHS)?;
+        if glyph_count == 0 {
+            return Err(FontError::Malformed("maxp: no glyph"));
+        }
         let hhea_table = table(hhea, "hhea");
         let metrics = hhea_table.u16(HHEA_METRICS)?;
         if metrics == 0 || usize::from(metrics) * LONG_METRIC_SIZE > hmtx.1 {
@@ -261,6 +279,11 @@ impl Font {
             char_map,
             data,
         })
+    }
+
+    /// The bytes of the file.
+    pub fn data(&self) -> &[u8] {
+        &self.data
     }
 
     /// The units of the font per em, in which its coordinates are given.
@@ -369,28 +392,31 @@ impl Font {
     ///
     /// # Errors
     /// [`FontError::Malformed`] for a glyph that breaks the specification or nests deeper than
-    /// [`MAX_COMPONENT_DEPTH`]; [`FontError::Unsupported`] for a component placed by matching points instead of an
-    /// offset.
+    /// [`MAX_COMPONENT_DEPTH`]; [`FontError::TooComplex`] for one of more than [`MAX_GLYPH_PARTS`];
+    /// [`FontError::Unsupported`] for a component placed by matching points instead of an offset.
     ///
     /// # Cost
-    /// O(points of the glyph and its components); one allocation per contour.
+    /// O(components and points of the glyph), at most [`MAX_GLYPH_PARTS`]; one allocation per contour.
     pub(crate) fn contours(&self, glyph: GlyphId) -> Result<Vec<GlyphContour>, FontError> {
         assert!(glyph < self.glyph_count, "the glyph {glyph} is a glyph of the font");
         let mut contours = Vec::new();
-        self.add_contours(glyph, &[1.0, 0.0, 0.0, 1.0], (0.0, 0.0), 0, &mut contours)?;
+        let mut parts = MAX_GLYPH_PARTS;
+        self.add_contours(glyph, &[1.0, 0.0, 0.0, 1.0], (0.0, 0.0), 0, &mut parts, &mut contours)?;
         Ok(contours)
     }
 
     /// Adds the contours of `glyph`, mapped by the matrix `m` (x' = m₀x + m₂y, y' = m₁x + m₃y) and moved by `offset`,
-    /// to `out`.
+    /// to `out`; `parts` is what is left of the components and points the whole glyph may take.
     fn add_contours(
         &self,
         glyph: GlyphId,
         m: &[f64; 4],
         offset: (f64, f64),
         depth: usize,
+        parts: &mut usize,
         out: &mut Vec<GlyphContour>,
     ) -> Result<(), FontError> {
+        take_parts(parts, 1)?;
         if depth > MAX_COMPONENT_DEPTH || glyph >= self.glyph_count {
             return Err(FontError::Malformed("glyf: components"));
         }
@@ -413,6 +439,7 @@ impl Font {
         let map = |x: f64, y: f64| (m[0] * x + m[2] * y + offset.0, m[1] * x + m[3] * y + offset.1);
         if count >= 0 {
             for contour in simple_glyph(data, usize::from(count.unsigned_abs()))? {
+                take_parts(parts, contour.len())?;
                 out.push(
                     contour
                         .into_iter()
@@ -461,12 +488,21 @@ impl Font {
                 m[0] * own[2] + m[2] * own[3],
                 m[1] * own[2] + m[3] * own[3],
             ];
-            self.add_contours(component, &composed, map(dx, dy), depth + 1, out)?;
+            self.add_contours(component, &composed, map(dx, dy), depth + 1, parts, out)?;
             if flags & MORE_COMPONENTS == 0 {
                 return Ok(());
             }
         }
     }
+}
+
+/// Takes `n` from what is left of the parts of a glyph.
+///
+/// # Errors
+/// [`FontError::TooComplex`] if fewer are left.
+fn take_parts(parts: &mut usize, n: usize) -> Result<(), FontError> {
+    *parts = parts.checked_sub(n).ok_or(FontError::TooComplex)?;
+    Ok(())
 }
 
 /// The contours of a simple glyph with `count` contours, from its data in `glyf`.
@@ -650,6 +686,81 @@ mod tests {
         assert_eq!(composite.len(), 2);
         assert_eq!((composite[0][2].x, composite[0][2].y), (600.0, 700.0));
         assert_eq!((composite[1][2].x, composite[1][2].y), (250.0, 1150.0));
+    }
+
+    /// The sample font with glyph 1 as the first of `levels` composites, each of them `width` times the next one, the
+    /// last one of them `width` times the glyph `leaf`.
+    fn nested(levels: u16, width: usize, leaf: Glyph) -> Font {
+        let composite = |of: u16| Glyph::Composite(vec![(of, [1.0, 0.0, 0.0, 1.0], (0, 0)); width]);
+        let mut glyphs = vec![Glyph::Empty];
+        glyphs.extend((1..=levels).map(|level| composite(level + 1)));
+        glyphs.push(leaf);
+        let sample = FontBuilder::sample();
+        let advances = vec![500; glyphs.len()];
+        let characters = vec![('A', 1)];
+        let builder = FontBuilder {
+            glyphs,
+            advances,
+            characters,
+            ..sample
+        };
+        Font::parse(builder.build()).expect("a valid font")
+    }
+
+    #[test]
+    fn a_composite_that_grows_with_the_power_of_its_depth_is_refused() {
+        // Ten to the fifteenth components from a file of a few hundred bytes, with points and without.
+        for leaf in [
+            Glyph::Simple(vec![vec![(0, 0, true), (0, 9, true), (9, 9, true)]]),
+            Glyph::Empty,
+        ] {
+            let bomb = nested(15, 10, leaf);
+            assert!(bomb.data().len() < 4096);
+            assert_eq!(bomb.contours(1).err(), Some(FontError::TooComplex));
+            assert_eq!(bomb.outline("A").err(), Some(FontError::TooComplex));
+        }
+        assert_eq!(nested(3, 10, Glyph::Empty).contours(1), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_file_that_is_too_large_is_refused() {
+        let mut data = FontBuilder::sample().build();
+        data.resize(MAX_FONT_BYTES, 0);
+        assert!(Font::parse(data.clone()).is_ok());
+        data.push(0);
+        assert_eq!(Font::parse(data).err(), Some(FontError::TooLarge));
+    }
+
+    #[test]
+    fn a_damaged_file_is_read_or_refused_and_never_a_bug() {
+        for groups in [false, true] {
+            let sample = FontBuilder {
+                groups,
+                ..FontBuilder::sample()
+            };
+            let data = sample.build();
+            let read = |data: Vec<u8>| {
+                if let Ok(font) = Font::parse(data) {
+                    // Whatever a damaged font gives is fine, as long as it gives something.
+                    let _ = font.outline(" AOÄ😀\nA");
+                }
+            };
+            for length in 0..data.len() {
+                read(data[..length].to_vec());
+            }
+            for at in 0..data.len() {
+                for value in [0x00, 0x01, 0x7F, 0x80, 0xFF] {
+                    let mut damaged = data.clone();
+                    damaged[at] = value;
+                    read(damaged.clone());
+                    // Two bytes together reach every field of 16 bits.
+                    if let Some(next) = damaged.get_mut(at + 1) {
+                        *next = value;
+                        read(damaged);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
