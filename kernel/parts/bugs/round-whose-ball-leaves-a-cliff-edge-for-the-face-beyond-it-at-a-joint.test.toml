@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-18-181624: a loft rounded along its top circle with r = 1 (Fillet 8). On edge 3 the contact curve on the loft crosses the concave edge 40 between two loft faces, and the ball rolls along it for 0.055 mm until it reaches the face beyond. That joint is a change of support across the sharp edge the ball rolled along, and the corner of the shared cross curve lies on it; the fillet failed with Operation.Blend.Unsupported.Support, as a change of support was resolved only across a smooth edge. The reference also puts the joint on edge 40; its STEP file is not read, so the volume is not compared with it."
+
+# Plausible, not computed in closed form: the chain is the whole circle of radius 46.03 at the top, 289.2 long; the round
+# takes 21.31 (479347.837 before it), 0.0737 per unit length, which a convex round of r = 1 takes as (tan(θ/2) − θ/2)·r²
+# at θ = 1.15, within the openings of the three edges at their middles (1.05 to 1.17); towards the vertices the
+# openings grow to 1.64.
+
+[[bodies]]
+name = "Loft 4 · Body()"
+shells = 1
+faces = 16
+edges = 33
+vertices = 19
+genus = 0
+volume = 479326.524851032
+area = 42870.93497508006
+centroid = [13.369366735977298, 3.978597762681978, 46.75471159900134]

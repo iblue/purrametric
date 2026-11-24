@@ -36,7 +36,8 @@
 //! extension split into parts so is ended per side on the first part, from the end of the chain outwards, that ends
 //! its contact curve ([`Builder::ends_of_extensions`]), and the continuation of the edge at the vertex that caps it
 //! there follows a smooth edge onto the support of that part ([`Across`]). At a joint the support may change across
-//! the smooth edge through the vertex; the corners of the shared cross curve then lie on that edge. The piece of a
+//! the edge between both supports through the contact point (a smooth edge, or the cliff edge where the ball reaches
+//! the face beyond it); the corners of the shared cross curve then lie on that edge. The piece of a
 //! ring edge is an annulus between its two closed contact curves. The overflow over a sharp edge resolved by a notch
 //! needs nothing of its own: the contact curve becomes `Off` beyond the edge and the face behind it is cut in phase C,
 //! like a cap.
@@ -5915,7 +5916,8 @@ impl<'w> Builder<'w> {
     ///
     /// # Errors
     /// Those of [`Builder::loop_of`] and [`Builder::ring_loops`]; [`BlendUnsupported::Support`] where the supports of
-    /// two joined pieces differ without a smooth edge between them at the joint.
+    /// two joined pieces differ without an edge between them through the contact point at the joint
+    /// ([`support_change`]), or where their blends do not meet there.
     ///
     /// # Cost
     /// Per piece its corners and the segments of its two contact curves.
@@ -10423,13 +10425,17 @@ fn touches_within(segments: &[Segment], range: Range) -> bool {
 }
 
 /// Where the contact curves of two joined pieces meet at their shared cross curve, at the point p: inside the face if
-/// both lie on the same support; on the smooth edge between their supports if the support changes there (the arcs
-/// and lines of a rounded rim, whose faces continue each other tangentially at the vertex of the joint), a vertex at
-/// an end of that edge; none if the supports differ without such an edge through p, a change of support the sheet
-/// does not resolve. On the edge as [`on_edge_within`] decides. Without such an edge the supports are compared only
-/// where both contact points lie on them, `uv_a` on `a` and `uv_b` on `b` inside or on the boundary: where one lies off
-/// its support, the joint is no change of support, its corner lies on nothing, and the segments of each piece decide
-/// the part off its support as everywhere (an overflow, a notch or too big).
+/// both lie on the same support; on the edge between their supports through p if the support changes there, a vertex
+/// at an end of that edge; none if the supports differ without such an edge through p, a change of support the sheet
+/// does not resolve. The contact point passes from one support to the other over the edge between them, smooth or
+/// sharp: over a smooth edge (the arcs and lines of a rounded rim, whose faces continue each other tangentially at the
+/// vertex of the joint; the change of support where a contact curve crosses a smooth edge, [`change_supports`]), and
+/// over the cliff edge a ball rolls along, whose contact curve is that edge, where the ball reaches the face beyond it
+/// ([`cliff_end`]). On the edge as [`on_edge_within`] decides. Whether the blends of both pieces meet there is asked
+/// of the shared cross curve ([`Builder::widen_to_blend`]). Without such an edge the supports are compared only where
+/// both contact points lie on them, `uv_a` on `a` and `uv_b` on `b` inside or on the boundary: where one lies off its
+/// support, the joint is no change of support, its corner lies on nothing, and the segments of each piece decide the
+/// part off its support as everywhere (an overflow, a notch or too big).
 fn support_change(
     world: &World,
     (a, uv_a): (FaceId, Vec2),
@@ -10442,11 +10448,7 @@ fn support_change(
     }
     let on_edge = world.face(a).lanes().find_map(|lane| {
         let e = lane.edge();
-        let between = e.lane_in(b).is_some();
-        let smooth = e.joins_smoothly_at((e.t0() + e.t1()) / 2.0);
-        if !between || !smooth {
-            return None;
-        }
+        e.lane_in(b)?;
         on_edge_within(e, p, tol).map(|t| CornerOn::on_edge(e, t))
     });
     on_edge.or_else(|| {
@@ -11452,6 +11454,39 @@ mod tests {
             change_place(&crossing_on_one_lane(100.0, 200.0, Transition::Leaving), None, range),
             None
         );
+    }
+
+    #[test]
+    fn a_joint_whose_contact_point_lies_on_the_edge_between_its_supports_changes_the_support_there_smooth_or_sharp() {
+        let tol = LINEAR_RESOLUTION;
+        // On the edge at the kink, inside it: the place where a ball that rolled along that edge as a cliff edge
+        // reaches the face beyond it, or where a contact curve crosses the edge stored as smooth.
+        let on = Vec3::new(SIDE, 0.0, 0.0);
+        let corner = |smooth: bool| {
+            let mut world = World::new();
+            let (edge, a, b) = kinked_prism(&mut world, smooth);
+            let change = support_change(&world, on_face(&world, a, on), on_face(&world, b, on), on, tol);
+            (edge, change)
+        };
+        let (sharp_edge, sharp) = corner(false);
+        let (smooth_edge, smooth) = corner(true);
+        assert!(
+            matches!(sharp, Some(CornerOn::Edge(e, _)) if e == sharp_edge),
+            "{sharp:?}"
+        );
+        // The general case, over the edge stored as smooth: the same corner at the same place.
+        assert_eq!(sharp_edge, smooth_edge);
+        assert_eq!(sharp, smooth);
+        // Both contact points inside their sides, away from the sharp edge: a change no edge resolves.
+        let mut world = World::new();
+        let (_, a, b) = kinked_prism(&mut world, false);
+        let (p, q) = (
+            Vec3::new(0.5 * SIDE, 0.0, 0.0),
+            Vec3::new(1.5 * SIDE, 0.5 * SIDE * KINK, 0.0),
+        );
+        let inside = |f: FaceId, x: Vec3| world.face(f).classify(on_face(&world, f, x).1) == Containment::Inside;
+        let (a, b) = if inside(a, p) { (a, b) } else { (b, a) };
+        assert!(support_change(&world, on_face(&world, a, p), on_face(&world, b, q), p, tol).is_none());
     }
 
     #[test]
