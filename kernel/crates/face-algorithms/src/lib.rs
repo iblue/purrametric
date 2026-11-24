@@ -130,6 +130,22 @@ pub enum Convexity {
     Smooth,
 }
 
+impl Convexity {
+    /// The opening as one signed angle: the angle between the normals, positive where the faces bend outwards,
+    /// negative where they bend inwards, 0 where they are smooth. Along an edge whose faces cross each other's tangent
+    /// plane it changes its sign where they are tangent, and a root search finds that place on it.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn signed_angle(self) -> f64 {
+        match self {
+            Convexity::Convex(angle) => angle,
+            Convexity::Concave(angle) => -angle,
+            Convexity::Smooth => 0.0,
+        }
+    }
+}
+
 /// The curve of an edge extended across the end of its data ([`FaceAlgorithmsEdgeRef::extended_beyond`]).
 ///
 /// Invariant: `joined` is the curve of the edge with the curves of its lanes over the range of their data and on to

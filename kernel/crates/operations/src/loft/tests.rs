@@ -15,13 +15,13 @@ use crate::tests::{entity, name, segment};
 use crate::{ProfileLoop, ProfileSegment};
 
 /// The plane z = `z`, its normal up (or down for `down`), its x axis along x.
-pub(super) fn plane_at(z: f64, down: bool) -> Plane {
+pub(crate) fn plane_at(z: f64, down: bool) -> Plane {
     let normal = if down { -Vec3::Z } else { Vec3::Z };
     Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), normal, Vec3::X).expect("not parallel"))
 }
 
 /// The closed polygon through `corners` (x, y) at the height `z`, in their order.
-pub(super) fn polygon(corners: &[(f64, f64)], z: f64) -> ProfileLoop {
+pub(crate) fn polygon(corners: &[(f64, f64)], z: f64) -> ProfileLoop {
     let corners: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, z)).collect();
     let n = corners.len();
     let segments = (0..n)
@@ -62,7 +62,7 @@ pub(super) fn circle(centre: Vec3, r: f64, direction: Direction) -> ProfileLoop 
 }
 
 /// A sheet of `loops` on the plane z = `z`.
-pub(super) fn sheet(world: &mut World, loops: &[ProfileLoop], z: f64, down: bool) -> BodyId {
+pub(crate) fn sheet(world: &mut World, loops: &[ProfileLoop], z: f64, down: bool) -> BodyId {
     world
         .planar_sheet(plane_at(z, down), loops, name(Token::Region, 1), name(Token::Body, 1))
         .expect("a valid profile")

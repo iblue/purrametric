@@ -6298,7 +6298,7 @@ mod tests {
         radius: f64,
     ) -> (super::Traced, Vec<super::SewPoint>) {
         use crate::blend::BlendOptions;
-        use crate::blend::definition::chains;
+        use crate::blend::definition::chains_of_whole_edges as chains;
         use crate::blend::trace::{Continuations, Tracing, trace};
         let spec = crate::BlendChainSpec {
             edges,

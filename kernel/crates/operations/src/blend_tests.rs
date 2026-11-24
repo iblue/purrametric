@@ -36,7 +36,7 @@ use crate::{
 const VOLUME_TARGET: f64 = 1e-9;
 
 /// The edge of `body` from `a` to `b` (in either direction), by the points of its vertices.
-fn edge_between(world: &World, body: BodyId, a: Vec3, b: Vec3) -> EdgeId {
+pub(crate) fn edge_between(world: &World, body: BodyId, a: Vec3, b: Vec3) -> EdgeId {
     let at = |p: Option<pm_topology::VertexRef<'_>>, q: Vec3| p.is_some_and(|v| v.point().dist(q) < 1e-9);
     world
         .body(body)
@@ -4489,6 +4489,96 @@ fn a_chamfer_runs_out_nowhere() {
         Err(BlendError::CannotRunOut(e, _)) => assert_eq!(e, edge),
         other => panic!("cannot run out, got {other:?}"),
     }
+}
+
+/// The loft between two pentagons 10 apart, the square of 10 with a fifth corner on its side at x = 10, y = 5: at
+/// x = 12 at z = 0 and at x = `top` at z = 10, with the side edge through that corner. Along the edge the corner moves
+/// linearly, and the section of every side face at a height is straight (the faces are ruled between the sides of the
+/// pentagons): the faces at the edge are tangent where the corner crosses x = 10, at z = 20 / (12 − `top`), convex
+/// below and concave above for `top` < 10. The objects are named.
+pub(crate) fn pentagon_loft(world: &mut World, top: f64) -> (BodyId, EdgeId) {
+    let body = pentagons_lofted(world, 12.0, top, 0.0);
+    name_all(world);
+    let edge = edge_between(world, body, Vec3::new(12.0, 5.0, 0.0), Vec3::new(top, 5.0, 10.0));
+    (body, edge)
+}
+
+/// The loft of [`pentagon_loft`] from the pentagon with the fifth corner at x = `below` at the height `z` to the one
+/// with the corner at x = `above` 10 higher. Lofts whose corners move along one line lie on the same ruled surfaces,
+/// so that two of them one on the other join smoothly. Its objects are not named.
+pub(crate) fn pentagons_lofted(world: &mut World, below: f64, above: f64, z: f64) -> BodyId {
+    use crate::loft::tests::{polygon, sheet};
+    let pentagon = |x: f64| [(0.0, 0.0), (10.0, 0.0), (x, 5.0), (10.0, 10.0), (0.0, 10.0)];
+    let sections = [
+        sheet(world, &[polygon(&pentagon(below), z)], z, false),
+        sheet(world, &[polygon(&pentagon(above), z + 10.0)], z + 10.0, false),
+    ];
+    let body = world
+        .loft(
+            &sections,
+            crate::LoftEnds::NONE,
+            None,
+            &[],
+            &[],
+            Name::numbered(None, Token::Body, 2),
+            crate::loft::operation_tests::namer(),
+        )
+        .expect("a loft of two pentagons");
+    for s in sections {
+        world.remove_body(s);
+    }
+    body
+}
+
+#[test]
+fn a_round_of_an_edge_whose_faces_cross_each_other_is_two_blends_that_meet_where_the_faces_are_tangent() {
+    // The side edge of the loft opens convex up to z = 5 and concave above: the blend runs out at the place where the
+    // faces are tangent, from both sides, as two blends of one convexity each that meet in that point.
+    let mut world = World::new();
+    let (body, edge) = pentagon_loft(&mut world, 8.0);
+    let faces = world.body(body).faces().count();
+    let before = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET)
+        .expect("converges")
+        .volume;
+    // The opening is largest at the caps, where the corner of the pentagon is farthest from x = 10.
+    let e = world.edge(edge);
+    let largest = e.convexity(e.t0()).signed_angle().abs();
+    let blends = fillet(&mut world, body, &[(vec![edge], 1.0)])
+        .expect("both pieces")
+        .faces;
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    assert_eq!(
+        world.body(body).faces().count(),
+        faces + 2,
+        "two blends instead of the edge"
+    );
+    assert_eq!(blends.len(), 2);
+    let place = Vec3::new(10.0, 5.0, 5.0);
+    for &f in &blends {
+        assert!(
+            world
+                .face(f)
+                .lanes()
+                .any(|l| l.start_vertex().is_some_and(|v| v.point().dist(place) < 1e-6)),
+            "each blend ends in the place where the faces are tangent"
+        );
+    }
+    // Each blend takes away or adds less than the spandrel of the largest opening along the edge.
+    let after = world
+        .body(body)
+        .mass_properties(VOLUME_TARGET)
+        .expect("converges")
+        .volume;
+    let spandrel = tan(largest / 2.0) - largest / 2.0;
+    let length = Vec3::new(12.0, 5.0, 0.0).dist(Vec3::new(8.0, 5.0, 10.0));
+    assert!(
+        (after - before).abs() < spandrel * length,
+        "the volume changes by {}",
+        after - before
+    );
 }
 
 #[test]

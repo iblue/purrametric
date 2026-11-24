@@ -1,7 +1,13 @@
-//! Phase A of the blend, the definition: every edge checked (two lanes in different faces, an opening of one sign
-//! along it, a radius above the minimum size), the chains continued along tangential edges with propagation, and
-//! united where they continue each other; then the rounds: where chains of different convexity end at a vertex,
-//! the chains of one convexity are blended first and those of the other on the result.
+//! Phase A of the blend, the definition: every edge checked (two lanes in different faces, a radius above the minimum
+//! size, an opening of one sign along it), split where the blend runs out inside it, the chains continued along
+//! tangential edges with propagation, and united where they continue each other; then the rounds: where chains of
+//! different convexity end at a vertex, the chains of one convexity are blended first and those of the other on the
+//! result.
+//!
+//! A blend runs out where the supports of its edge become tangent: there its contact curves meet the edge, and its band
+//! closes in a point. Where that happens inside an edge, at a zero of the opening, the edge is split there, and each
+//! piece opens to one side and runs out at the place. A run-out is no joint: pieces that meet at it end there each for
+//! itself, and a chain does not go on through it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -11,13 +17,14 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{BlendSection, Coincidence, CurveEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos, larger_exact,
-    part_bounds,
+    ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, Roots, Vec3, classify, compare_with_tolerance, cos,
+    larger_exact, part_bounds,
 };
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
 
 use super::trace::{Continuations, edge_blend};
 use super::{BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, MixedOrder};
+use crate::imprint::{EdgePieces, EdgeSplit, split_edges};
 
 /// A chain of edges the blend treats as one: tangential at every vertex inside, of one convexity and one cross
 /// section.
@@ -134,13 +141,36 @@ pub(super) struct Joint {
     pub ends: [End; 2],
 }
 
-/// What phase A found out about an edge: the sign of its opening and the largest angle of it at its vertices, for the
-/// rule of tangency.
+/// What phase A found out about an edge that opens to one side: that side, and whether the blend runs out at its ends.
 #[derive(Clone, Copy, Debug)]
 struct Opening {
     /// Whether the supports become tangent at the start and at the end of the edge.
     run_outs: [bool; 2],
     convex: bool,
+}
+
+/// The outcome of [`check`] for a range of an edge that passes it.
+///
+/// Invariant: the places of `RunsOutAt` are not empty and lie inside the range in the order of the curve, the first
+/// surely farther than the minimum size from the start of the range, the last from its end, and each from the place
+/// before it. Established by [`check`].
+#[derive(Clone, Debug)]
+enum Checked {
+    /// The edge opens to one side over the range.
+    Opens(Opening),
+    /// The blend runs out at these places inside the range, in the order of the curve; between two of them, and
+    /// between an end of the range and the place next to it, the edge opens to one side.
+    RunsOutAt(Vec<Place>),
+}
+
+/// A place inside an edge where the blend runs out: a zero of the opening of the edge, where its supports are tangent
+/// and the contact curves of the blend meet the edge from both sides.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    /// The parameter of the place on the curve of the edge.
+    t: f64,
+    /// The point of the curve there.
+    point: Vec3,
 }
 
 /// An edge to blend with its cross section and whether it was named explicitly.
@@ -153,8 +183,18 @@ struct Chosen {
     given: Option<usize>,
 }
 
-/// The chains of the blend, from the given ones: every edge checked, continued along the tangential edges that
-/// `propagate` admits, and united where chains continue each other.
+/// The chains of the blend, from the given ones: every edge checked, split at the places where the blend runs out
+/// inside it, continued along the tangential edges that `propagate` admits, and united where chains continue each
+/// other.
+///
+/// A given edge is split at every place where the blend runs out inside it, and each piece is blended as given. An
+/// edge that propagation admits is split only at the place nearest to the vertex where it continues the chain: the
+/// chain runs along it up to there and runs out; the rest of it continues no chain.
+///
+/// # Parameters
+/// - `world`: the world of the body; the edges of the blend are split in it.
+/// - `splits`: receives the splits of edges in the order they happened, also where phase A fails afterwards; the
+///   errors and the chains name the pieces.
 ///
 /// # Preconditions
 /// Every edge belongs to `body`, and an edge given in two chains has the same cross section in both.
@@ -162,16 +202,19 @@ struct Chosen {
 /// # Errors
 /// [`BlendError::LaminarEdge`], [`BlendError::SlitEdge`] and [`BlendError::SmoothEdge`] for an edge of a chain
 /// without `skip_unblendable`; [`BlendError::TooSmall`]; [`BlendError::ChainConflict`] where chains of different
-/// cross sections continue each other; [`BlendUnsupported::RunOut`] for an edge whose opening becomes smooth or changes
-/// its sign inside it, where it would have to be split at that point.
+/// cross sections continue each other; [`BlendUnsupported::RunOut`] for an edge whose opening becomes smooth inside it
+/// without changing its sign, or over more than the sample at an end ([`check`]); [`BlendError::CannotRunOut`] for a
+/// cross section without a ball where the blend runs out.
 ///
 /// # Cost
-/// Per edge [`CONVEXITY_SAMPLES`] + 1 openings; per vertex of a chain the openings and tangents of its edges.
+/// Per edge [`CONVEXITY_SAMPLES`] + 1 openings, per place where the blend runs out inside it a root search on the
+/// opening, one split and the openings of the pieces; per vertex of a chain the openings and tangents of its edges.
 pub(super) fn chains(
-    world: &World,
+    world: &mut World,
     body: BodyId,
     specs: &[BlendChainSpec],
     propagate: impl Fn(EdgeId) -> bool,
+    splits: &mut Vec<EdgePieces>,
 ) -> Result<Vec<Chain>, BlendError> {
     let mut edges: BTreeMap<EdgeId, Chosen> = BTreeMap::new();
     let mut rank = 0;
@@ -183,35 +226,47 @@ pub(super) fn chains(
                 world.edge(edge).lanes().all(|l| l.face().body().id() == body),
                 "the edges of a blend belong to its body"
             );
-            let opening = match check_for(&spec.section, world, edge, radius, smallest) {
-                Ok(opening) => opening,
-                Err(BlendError::LaminarEdge(_) | BlendError::SlitEdge(_) | BlendError::SmoothEdge(_))
-                    if spec.skip_unblendable =>
-                {
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            if let Some(known) = edges.get(&edge) {
-                assert!(
-                    known.section == spec.section,
-                    "an edge given in two chains has the same cross section in both"
-                );
-            }
             let given = edges.get(&edge).and_then(|known| known.given).unwrap_or(rank);
             rank += 1;
-            edges.insert(
-                edge,
-                Chosen {
-                    section: spec.section.clone(),
-                    radius,
-                    opening,
-                    given: Some(given),
-                },
-            );
+            // The edge, or the pieces it splits into where the blend runs out inside it; a piece is checked again,
+            // since its own samples may find a place that those of the edge passed.
+            let mut pending = vec![edge];
+            while let Some(e) = pending.pop() {
+                let x = world.edge(e);
+                let opening = match check_for(&spec.section, world, e, (x.t0(), x.t1()), radius, smallest) {
+                    Ok(Checked::Opens(opening)) => opening,
+                    Ok(Checked::RunsOutAt(places)) => {
+                        let pieces = split_at(world, e, &places);
+                        pending.extend(pieces.pieces.iter().rev());
+                        splits.push(pieces);
+                        continue;
+                    }
+                    Err(BlendError::LaminarEdge(_) | BlendError::SlitEdge(_) | BlendError::SmoothEdge(_))
+                        if spec.skip_unblendable =>
+                    {
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                if let Some(known) = edges.get(&e) {
+                    assert!(
+                        known.section == spec.section,
+                        "an edge given in two chains has the same cross section in both"
+                    );
+                }
+                edges.insert(
+                    e,
+                    Chosen {
+                        section: spec.section.clone(),
+                        radius,
+                        opening,
+                        given: Some(given),
+                    },
+                );
+            }
         }
     }
-    let refused = grow(world, &mut edges, propagate);
+    let refused = grow(world, &mut edges, propagate, splits);
     for (&edge, chosen) in &edges {
         for v in world.edge(edge).vertices() {
             if !chosen.section.is_chord() && ends_in_a_crease(world, edge, v.id()) {
@@ -231,42 +286,84 @@ pub(super) fn chains(
     Ok(chains)
 }
 
+/// [`chains`] on a copy of `world`, for tests whose blends run out inside no edge, so that the chains hold for `world`
+/// itself.
+///
+/// # Preconditions
+/// Phase A splits no edge.
+#[cfg(test)]
+pub(super) fn chains_of_whole_edges(
+    world: &World,
+    body: BodyId,
+    specs: &[BlendChainSpec],
+    propagate: impl Fn(EdgeId) -> bool,
+) -> Result<Vec<Chain>, BlendError> {
+    let mut splits = Vec::new();
+    let chains = chains(&mut world.clone(), body, specs, propagate, &mut splits);
+    assert!(splits.is_empty(), "the blend runs out inside no edge");
+    chains
+}
+
 /// [`check`] for the cross section `section`: where the supports become tangent along the edge, a section without a
-/// ball fails with [`BlendError::CannotRunOut`], at the end that runs out or else at the middle of the edge. The
-/// straight line keeps the distance of its contact points and would lie on the supports there.
+/// ball fails with [`BlendError::CannotRunOut`], at the end that runs out, at the first place inside the range where
+/// the blend would run out, or else at the middle of the range. The straight line keeps the distance of its contact
+/// points and would lie on the supports there.
 fn check_for(
     section: &BlendSection,
     world: &World,
     edge: EdgeId,
+    range: (f64, f64),
     radius: f64,
     smallest: f64,
-) -> Result<Opening, BlendError> {
-    let result = check(world, edge, radius, smallest);
+) -> Result<Checked, BlendError> {
+    let result = check(world, edge, range, radius, smallest);
     if section.rolls_a_ball() {
         return result;
     }
-    let e = world.edge(edge);
     match result {
-        Ok(Opening {
+        Ok(Checked::Opens(Opening {
             run_outs: [true, _], ..
-        }) => Err(BlendError::CannotRunOut(edge, e.t0())),
-        Ok(Opening {
+        })) => Err(BlendError::CannotRunOut(edge, range.0)),
+        Ok(Checked::Opens(Opening {
             run_outs: [_, true], ..
-        }) => Err(BlendError::CannotRunOut(edge, e.t1())),
+        })) => Err(BlendError::CannotRunOut(edge, range.1)),
+        Ok(Checked::RunsOutAt(places)) => Err(BlendError::CannotRunOut(edge, places[0].t)),
         Err(BlendError::Unsupported(BlendUnsupported::RunOut(_))) => {
-            Err(BlendError::CannotRunOut(edge, (e.t0() + e.t1()) / 2.0))
+            Err(BlendError::CannotRunOut(edge, (range.0 + range.1) / 2.0))
         }
         other => other,
     }
 }
 
-/// The checks of one edge: two lanes that form no slit (in different faces, or in one face at two places of it, as
-/// the side edge of a twisted sweep on both rims of its side face), the radius above its minimum size, and an opening
-/// of one sign along it.
+/// The checks of one edge over `range` of its parameter (the whole edge, or the part of it up to a place where the
+/// blend runs out): two lanes that form no slit (in different faces, or in one face at two places of it, as the side
+/// edge of a twisted sweep on both rims of its side face), the radius above its minimum size, and the opening along
+/// it.
 ///
 /// The opening counts as zero where its angle times the radius is at most the tolerance of the edge: there the
-/// contact points lie closer than the tolerance, and the blend has no width.
-fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Opening, BlendError> {
+/// contact points lie closer than the tolerance, and the blend has no width. It is sampled at [`CONVEXITY_SAMPLES`]
+/// places over the range. Where two open samples next to each other open to different sides, the faces are tangent
+/// between them, and the blend runs out there: a root search on the signed angle of the opening
+/// ([`Convexity::signed_angle`]) finds the place, where it changes its sign. Samples without opening are admitted only
+/// between two such samples and at an end of the range, where the blend runs out at that end. A ring opens to one side
+/// at every sample.
+///
+/// A place is no object of its own where it does not lie surely farther than the minimum size
+/// ([`MIN_FEATURE_FACTOR`] times the largest tolerance of the edge and its vertices) from an end of the range or from
+/// the place before it: a place that near an end is that end, where the blend then runs out, and the part of the range
+/// beyond it does not count for the side; a place that near the one before is that one.
+///
+/// # Errors
+/// [`BlendError::LaminarEdge`], [`BlendError::SlitEdge`]; [`BlendError::SmoothEdge`] for an edge stored as smooth or
+/// without opening at every sample; [`BlendError::TooSmall`] for a radius not surely above the minimum size;
+/// [`BlendUnsupported::RunOut`] where the opening vanishes inside the range without changing its sign (the faces touch
+/// and part again) or over more than the sample at an end, where a ring does not open to one side at every sample, and
+/// where no sample opens beyond the places near the ends.
+///
+/// # Cost
+/// [`CONVEXITY_SAMPLES`] openings; per place a root search by bisection on the opening down to the parameter
+/// resolution, about 50 openings.
+fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: f64) -> Result<Checked, BlendError> {
     let e = world.edge(edge);
     if e.lanes().count() != 2 {
         return Err(BlendError::LaminarEdge(edge));
@@ -284,39 +381,86 @@ fn check(world: &World, edge: EdgeId, radius: f64, smallest: f64) -> Result<Open
         Comparison::Less | Comparison::Within => return Err(BlendError::TooSmall(edge)),
         Comparison::Greater => {}
     }
-    let (t0, t1) = (e.t0(), e.t1());
-    let mut convex = 0usize;
-    let mut concave = 0usize;
-    let mut zero = 0usize;
-    let mut inner_zero = false;
-    let mut ends_open = [None, None];
-    for (i, t) in part_bounds(t0, t1, CONVEXITY_SAMPLES - 1).enumerate() {
-        let opening = opening_at(e, t, radius);
-        if i == 0 {
-            ends_open[0] = opening;
-        } else if i == CONVEXITY_SAMPLES - 1 {
-            ends_open[1] = opening;
-        }
-        match opening {
-            Some(true) => convex += 1,
-            Some(false) => concave += 1,
-            None => {
-                zero += 1;
-                // A ring has no ends: its first and last sample are one point inside it.
-                inner_zero |= e.is_ring() || (i != 0 && i != CONVEXITY_SAMPLES - 1);
-            }
-        }
-    }
-    if zero == CONVEXITY_SAMPLES {
+    let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(edge));
+    let samples: Vec<(f64, Option<bool>)> = part_bounds(range.0, range.1, CONVEXITY_SAMPLES - 1)
+        .map(|t| (t, opening_at(e, t, radius)))
+        .collect();
+    if samples.iter().all(|&(_, side)| side.is_none()) {
         return Err(BlendError::SmoothEdge(edge));
     }
-    if inner_zero || (convex > 0 && concave > 0) {
-        return Err(BlendError::Unsupported(BlendUnsupported::RunOut(edge)));
+    // A ring has no ends: a place on it would open it into an edge that runs out at both ends, which is not built.
+    if e.is_ring() {
+        let side = samples[0].1;
+        return match side {
+            Some(convex) if samples.iter().all(|&(_, s)| s == side) => Ok(Checked::Opens(Opening {
+                convex,
+                run_outs: [false, false],
+            })),
+            _ => Err(unsupported()),
+        };
     }
-    Ok(Opening {
-        convex: convex > 0,
-        run_outs: [ends_open[0].is_none(), ends_open[1].is_none()],
-    })
+    let n = samples.len();
+    let open: Vec<usize> = (0..n).filter(|&i| samples[i].1.is_some()).collect();
+    // Without opening over more than the sample at an end: the band has no width beyond that end.
+    if open[0] > 1 || open[open.len() - 1] + 2 < n {
+        return Err(unsupported());
+    }
+    // The pairs of open samples next to each other, with only samples without opening between them.
+    let mut crossings = Vec::new();
+    for pair in open.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if samples[a].1 != samples[b].1 {
+            crossings.push((a, b));
+        } else if b > a + 1 {
+            // Between two samples opening to one side the opening vanishes: the faces touch and part again.
+            return Err(unsupported());
+        }
+    }
+    let signed = |t: f64| (e.convexity(t).signed_angle(), 0.0);
+    // Places not surely farther than the minimum size from an end of the range or from the place before them.
+    let minimum = MIN_FEATURE_FACTOR * largest;
+    let apart = |p: Vec3, q: Vec3| compare_with_tolerance(p.dist(q), minimum, largest) == Comparison::Greater;
+    let ends = [e.curve().eval(range.0), e.curve().eval(range.1)];
+    // The places in the order of the curve, each with the open samples on both sides of it.
+    let mut kept: Vec<(Place, usize, usize)> = Vec::with_capacity(crossings.len());
+    // The samples that count for the side where no place stays: those between the places that are the ends.
+    let (mut from, mut to) = (0, n - 1);
+    let mut runs_out = [samples[0].1.is_none(), samples[n - 1].1.is_none()];
+    for (a, b) in crossings {
+        // The derivative is not known: the search bisects, and the place is the change of the sign of the opening.
+        let t =
+            Roots::find_in(signed, samples[a].0, samples[b].0, 0.0).expect("the opening between two faces is finite");
+        let place = Place {
+            t,
+            point: e.curve().eval(t),
+        };
+        match kept.last() {
+            Some(last) if !apart(last.0.point, place.point) => {}
+            Some(_) => kept.push((place, a, b)),
+            None if !apart(ends[0], place.point) => {
+                from = b;
+                runs_out[0] = true;
+            }
+            None => kept.push((place, a, b)),
+        }
+    }
+    while let Some(&(last, a, _)) = kept.last()
+        && !apart(last.point, ends[1])
+    {
+        to = a;
+        runs_out[1] = true;
+        kept.pop();
+    }
+    if !kept.is_empty() {
+        return Ok(Checked::RunsOutAt(kept.into_iter().map(|(place, ..)| place).collect()));
+    }
+    let Some(convex) = (from..=to).find_map(|i| samples[i].1) else {
+        return Err(unsupported());
+    };
+    Ok(Checked::Opens(Opening {
+        convex,
+        run_outs: runs_out,
+    }))
 }
 
 /// The side the edge opens to at t, convex or not; empty where it does not open: within the tolerance of the edge the
@@ -505,17 +649,27 @@ const PROPAGATION_ANGLE: f64 = std::f64::consts::PI / 36.0;
 /// the failure of the check is returned (see [`Chain::refused`]). The failure is kept, not raised: the end of the
 /// chain there is decided in phase B like every other end, and only where no face caps it and no end face closes it
 /// does the blend fail, with this failure.
+///
+/// A run-out is no joint: from an end of an edge where the blend runs out the chain does not go on. Where the blend
+/// runs out inside an edge it admits, the chain goes on along it up to the place nearest to the vertex, and the edge is
+/// split there (into `splits`) once that part is admitted; the rest of it continues no chain.
 fn grow(
-    world: &World,
+    world: &mut World,
     edges: &mut BTreeMap<EdgeId, Chosen>,
     admit: impl Fn(EdgeId) -> bool,
+    splits: &mut Vec<EdgePieces>,
 ) -> BTreeMap<End, BlendError> {
     let mut refused = BTreeMap::new();
     let mut queue: Vec<EdgeId> = edges.keys().copied().collect();
     while let Some(e) = queue.pop() {
         let blended = edges[&e].clone();
-        let vertices: Vec<VertexId> = world.edge(e).vertices().map(|v| v.id()).collect();
-        for v in vertices {
+        let edge = world.edge(e);
+        let vertices: Vec<(VertexId, bool)> = [(edge.start(), false), (edge.end(), true)]
+            .into_iter()
+            .filter(|&(_, at_end)| !blended.opening.run_outs[usize::from(at_end)])
+            .filter_map(|(v, at_end)| v.map(|v| (v.id(), at_end)))
+            .collect();
+        for (v, at_end) in vertices {
             let candidates: Vec<EdgeId> = world
                 .vertex(v)
                 .edges()
@@ -532,39 +686,31 @@ fn grow(
             if !admit(f) {
                 continue;
             }
-            match check_for(&blended.section, world, f, blended.radius, blended.section.min_size()) {
-                // A continuation that runs out goes into the chain only where its ball fits (a mitre of two rounds of
-                // the radius of the blend runs out, but the offsets of its supports are their axes) and its band does
-                // not fold: otherwise the chain ends before it, as for any failed check.
-                Ok(opening)
-                    if opening.run_outs != [false, false]
-                        && edge_blend(
-                            world,
-                            f,
-                            &blended.section,
-                            blended.opening.convex,
-                            opening.run_outs,
-                            &Continuations::new(),
-                        )
-                        .map_or(true, |b| b.band_folds(world.edge(f).t0(), world.edge(f).t1()).is_some()) =>
-                {
-                    let at_end = world.edge(e).end().is_some_and(|x| x.id() == v);
-                    refused.insert((e, at_end), BlendError::Unsupported(BlendUnsupported::RunOut(f)));
-                }
-                Ok(opening) if opening.convex == blended.opening.convex => {
+            match continuation(world, f, v, &blended) {
+                Ok(Some((opening, place))) => {
+                    let piece = match place {
+                        None => f,
+                        Some(place) => {
+                            // The first piece keeps the start of the edge, the second its end.
+                            let from_start = world.edge(f).start().is_some_and(|x| x.id() == v);
+                            let pieces = split_at(world, f, &[place]);
+                            let piece = if from_start { pieces.pieces[0] } else { pieces.pieces[1] };
+                            splits.push(pieces);
+                            piece
+                        }
+                    };
                     edges.insert(
-                        f,
+                        piece,
                         Chosen {
                             opening,
                             given: None,
                             ..blended.clone()
                         },
                     );
-                    queue.push(f);
+                    queue.push(piece);
                 }
-                Ok(_) => {}
+                Ok(None) => {}
                 Err(error) => {
-                    let at_end = world.edge(e).end().is_some_and(|x| x.id() == v);
                     refused.insert((e, at_end), error);
                 }
             }
@@ -575,11 +721,101 @@ fn grow(
     refused
 }
 
+/// The part of `f` by which a chain of `blended` goes on from the vertex `v` where `f` continues it: its opening, and
+/// the place inside `f` where the part ends and the blend runs out, none where it is all of `f`. Its check
+/// ([`check_for`]) runs over the range from `v` up to the place nearest to `v` while it finds places, so that the part
+/// opens to one side. None where the part opens to the other side than the chain, which then ends at `v` without a
+/// failure.
+///
+/// # Errors
+/// That of the check of the part; [`BlendUnsupported::RunOut`] for a part that runs out where its ball does not fit (a
+/// mitre of two rounds of the radius of the blend runs out, but the offsets of its supports are their axes) or its
+/// band folds.
+///
+/// # Cost
+/// That of [`check`] per range, and the surface of the blend over the part where it runs out.
+fn continuation(
+    world: &World,
+    f: EdgeId,
+    v: VertexId,
+    blended: &Chosen,
+) -> Result<Option<(Opening, Option<Place>)>, BlendError> {
+    let edge = world.edge(f);
+    let from_start = edge.start().is_some_and(|x| x.id() == v);
+    let mut range = (edge.t0(), edge.t1());
+    let mut cut = None;
+    let opening = loop {
+        match check_for(
+            &blended.section,
+            world,
+            f,
+            range,
+            blended.radius,
+            blended.section.min_size(),
+        )? {
+            Checked::Opens(opening) => break opening,
+            Checked::RunsOutAt(places) => {
+                let near = if from_start {
+                    places[0]
+                } else {
+                    places[places.len() - 1]
+                };
+                range = if from_start {
+                    (range.0, near.t)
+                } else {
+                    (near.t, range.1)
+                };
+                cut = Some(near);
+            }
+        }
+    };
+    if opening.run_outs != [false, false]
+        && edge_blend(
+            world,
+            f,
+            range,
+            &blended.section,
+            blended.opening.convex,
+            opening.run_outs,
+            &Continuations::new(),
+        )
+        .map_or(true, |b| b.band_folds(range.0, range.1).is_some())
+    {
+        return Err(BlendError::Unsupported(BlendUnsupported::RunOut(f)));
+    }
+    Ok((opening.convex == blended.opening.convex).then_some((opening, cut)))
+}
+
+/// Splits `edge` at `places`, each at a new vertex on its curve with the tolerance of the edge: the pieces in the
+/// direction of its curve, the first keeping the ID of the edge and every piece its name and tolerance.
+///
+/// # Preconditions
+/// `places` lie inside the edge, apart from its ends and from each other ([`check`]).
+///
+/// # Cost
+/// One vertex and one split per place.
+fn split_at(world: &mut World, edge: EdgeId, places: &[Place]) -> EdgePieces {
+    let tol = world.edge(edge).tol();
+    let splits: Vec<EdgeSplit> = places
+        .iter()
+        .map(|p| EdgeSplit {
+            edge,
+            t: p.t,
+            vertex: world.add_vertex(p.point, tol, None),
+        })
+        .collect();
+    split_edges(world, &splits)
+        .into_iter()
+        .next()
+        .expect("an edge with places inside it splits")
+}
+
 /// An end of an edge: the edge and whether it is its end (t1) rather than its start (t0).
 pub(super) type End = (EdgeId, bool);
 
 /// The links between edges to blend that continue each other at a vertex: per end of an edge the end of the other
-/// edge it continues into. An end with more than one candidate is an end of a chain.
+/// edge it continues into. An end with more than one candidate is an end of a chain, and so is an end where the blend
+/// runs out: there the band has no cross section that two edges could share.
 ///
 /// # Errors
 /// [`BlendError::ChainConflict`] for linked edges with different cross sections; a chord swapped along an edge that runs
@@ -592,8 +828,8 @@ fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End
     let mut links = BTreeMap::new();
     for v in vertices {
         let ends: Vec<End> = edges
-            .keys()
-            .flat_map(|&e| {
+            .iter()
+            .flat_map(|(&e, chosen)| {
                 let edge = world.edge(e);
                 let mut at = Vec::new();
                 if edge.start().map(|s| s.id()) == Some(v) {
@@ -602,6 +838,7 @@ fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End
                 if edge.end().map(|s| s.id()) == Some(v) {
                     at.push((e, true));
                 }
+                at.retain(|&(_, at_end)| !chosen.opening.run_outs[usize::from(at_end)]);
                 at
             })
             .collect();
@@ -781,4 +1018,149 @@ pub(super) fn split_rounds(chains: Vec<Chain>, convex_first: bool) -> Vec<Vec<Ch
         "chains split into rounds have both convexities"
     );
     vec![first, second]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pm_geometry::{BlendSection, Law};
+    use pm_numerics::{LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec3};
+    use pm_topology::{BodyId, EdgeId, World};
+
+    use super::*;
+    use crate::OperationsWorld;
+    use crate::blend_tests::pentagon_loft;
+
+    /// Phase A of the round of radius `r` of `edge` of `body`, and the splits it made.
+    fn defined(
+        world: &mut World,
+        body: BodyId,
+        edge: EdgeId,
+        r: f64,
+    ) -> (Result<Vec<Chain>, BlendError>, Vec<EdgePieces>) {
+        let specs = [BlendChainSpec {
+            edges: vec![edge],
+            section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+            skip_unblendable: false,
+        }];
+        let mut splits = Vec::new();
+        let chains = chains(world, body, &specs, |_| false, &mut splits);
+        (chains, splits)
+    }
+
+    /// Per end of the only edge of `chain` (start, end), whether it lies at `point`.
+    fn ends_at(world: &World, chain: &Chain, point: Vec3) -> [bool; 2] {
+        assert_eq!(chain.edges.len(), 1, "a chain of one edge");
+        let e = world.edge(chain.edges[0]);
+        [e.start(), e.end()].map(|v| v.expect("a piece has vertices").point().dist(point) < 1e-6)
+    }
+
+    #[test]
+    fn an_edge_whose_faces_cross_each_other_splits_where_they_are_tangent_into_pieces_that_run_out_there() {
+        // The faces of the side edge are tangent at z = 5, convex below and concave above.
+        let mut world = World::new();
+        let (body, edge) = pentagon_loft(&mut world, 8.0);
+        let (chains, splits) = defined(&mut world, body, edge, 1.0);
+        let chains = chains.expect("both pieces open to one side");
+        assert_eq!(splits.len(), 1);
+        assert_eq!(splits[0].edge, edge);
+        assert_eq!(splits[0].pieces.len(), 2);
+        let place = Vec3::new(10.0, 5.0, 5.0);
+        let between = world.edge(splits[0].pieces[0]).end().expect("a piece has vertices");
+        assert!(between.point().dist(place) < 1e-6, "the place at {:?}", between.point());
+        // A run-out is no joint: each piece is a chain of its own, of its own convexity, and runs out at the place only.
+        assert_eq!(chains.len(), 2);
+        for chain in &chains {
+            let below = Vec3::new(12.0, 5.0, 0.0);
+            let lower = ends_at(&world, chain, below).contains(&true);
+            assert_eq!(chain.convex, lower, "convex below the place, concave above");
+            assert_eq!(chain.run_outs[&chain.edges[0]], ends_at(&world, chain, place));
+        }
+    }
+
+    #[test]
+    fn a_place_within_the_minimum_size_of_a_vertex_is_that_vertex() {
+        // The faces are tangent half the minimum size below the top, and open concave above by more than the
+        // tolerance for the radius: the place is the top vertex, where the convex blend runs out.
+        let delta = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
+        let mut world = World::new();
+        let (body, edge) = pentagon_loft(&mut world, 12.0 - 20.0 / (10.0 - delta));
+        let r = 5.0;
+        let e = world.edge(edge);
+        assert_eq!(e.largest_tolerance(), LINEAR_RESOLUTION, "the minimum size of the test");
+        let top = Vec3::new(12.0 - 20.0 / (10.0 - delta), 5.0, 10.0);
+        let at_top = if e.end().expect("vertices").point().dist(top) < 1e-6 {
+            e.t1()
+        } else {
+            e.t0()
+        };
+        assert_eq!(opening_at(e, at_top, r), Some(false), "concave at the top");
+        let (chains, splits) = defined(&mut world, body, edge, r);
+        let chains = chains.expect("the edge opens convex up to the top");
+        assert!(splits.is_empty(), "no piece below the minimum size");
+        assert_eq!(chains.len(), 1);
+        assert!(chains[0].convex);
+        assert_eq!(chains[0].run_outs[&edge], ends_at(&world, &chains[0], top));
+    }
+
+    #[test]
+    fn a_chain_goes_on_along_an_edge_it_propagates_into_up_to_the_place_nearest_to_its_joint() {
+        // Two lofts one on the other, the corner at x = 12, 10.5 and 9 at z = 0, 10 and 20: the side edge is two edges
+        // that continue each other at z = 10, and the faces of the upper one are tangent at z = 40/3, convex below and
+        // concave above.
+        let mut world = World::new();
+        let body = crate::blend_tests::pentagons_lofted(&mut world, 12.0, 10.5, 0.0);
+        let tool = crate::blend_tests::pentagons_lofted(&mut world, 10.5, 9.0, 10.0);
+        world
+            .boolean(body, &[tool], crate::BoolOp::Unite)
+            .expect("two lofts one on the other");
+        crate::boolean_tests::name_all(&mut world);
+        let joint = Vec3::new(10.5, 5.0, 10.0);
+        let lower = crate::blend_tests::edge_between(&world, body, Vec3::new(12.0, 5.0, 0.0), joint);
+        let upper = crate::blend_tests::edge_between(&world, body, joint, Vec3::new(9.0, 5.0, 20.0));
+        let specs = [BlendChainSpec {
+            edges: vec![lower],
+            section: Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+            skip_unblendable: false,
+        }];
+        let mut splits = Vec::new();
+        let chains = chains(&mut world, body, &specs, |_| true, &mut splits).expect("the lower edge and a piece");
+        assert_eq!(splits.len(), 1, "the upper edge splits once");
+        assert_eq!(splits[0].edge, upper);
+        let place = Vec3::new(10.0, 5.0, 40.0 / 3.0);
+        let at = |e: EdgeId, p: Vec3| world.edge(e).vertices().any(|v| v.point().dist(p) < 1e-6);
+        let [piece, rest] = splits[0].pieces[..] else {
+            panic!("two pieces, got {:?}", splits[0].pieces);
+        };
+        let (piece, rest) = if at(piece, joint) { (piece, rest) } else { (rest, piece) };
+        assert!(at(piece, place) && at(rest, place), "the pieces meet at the place");
+        // The chain runs along the lower edge and the piece up to the place, where it runs out; the rest of the upper
+        // edge continues no chain.
+        assert_eq!(chains.len(), 1);
+        let chain = &chains[0];
+        assert!(chain.convex);
+        assert_eq!(chain.edges.len(), 2);
+        assert!(chain.edges.contains(&lower) && chain.edges.contains(&piece));
+        let p = world.edge(piece);
+        let ends = [p.start(), p.end()].map(|v| v.expect("a piece has vertices").point().dist(place) < 1e-6);
+        assert_eq!(chain.run_outs[&piece], ends);
+    }
+
+    #[test]
+    fn a_place_beyond_the_minimum_size_of_a_vertex_splits_the_edge() {
+        // The faces are tangent 1 below the top.
+        let mut world = World::new();
+        let top = 12.0 - 20.0 / 9.0;
+        let (body, edge) = pentagon_loft(&mut world, top);
+        let (chains, splits) = defined(&mut world, body, edge, 1.0);
+        assert_eq!(chains.expect("both pieces open to one side").len(), 2);
+        assert_eq!(splits.len(), 1);
+        let between = world.edge(splits[0].pieces[0]).end().expect("a piece has vertices");
+        assert!(
+            between.point().dist(Vec3::new(10.0, 5.0, 9.0)) < 1e-6,
+            "the place at {:?}",
+            between.point()
+        );
+    }
 }

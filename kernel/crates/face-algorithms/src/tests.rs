@@ -606,6 +606,13 @@ fn the_edges_of_a_box_and_a_cylinder_are_convex() {
     assert_eq!(world.edge(edge).convexity(1.0), Convexity::Smooth);
 }
 
+#[test]
+fn the_signed_angle_of_an_opening_is_positive_where_convex_negative_where_concave_and_zero_where_smooth() {
+    assert_eq!(Convexity::Convex(0.25).signed_angle(), 0.25);
+    assert_eq!(Convexity::Concave(0.25).signed_angle(), -0.25);
+    assert_eq!(Convexity::Smooth.signed_angle(), 0.0);
+}
+
 /// The sheet of the squares [0, 1]² and [1, 2] × [0, 1] in the ground plane, both facing up, with the edge they share
 /// at x = 1: their join is smooth by its geometry, and nothing marks it so.
 fn two_squares(world: &mut World) -> EdgeId {

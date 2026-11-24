@@ -61,8 +61,9 @@
 //!   edge while another contact curve meets it, stays [`BlendUnsupported::Ring`]. A ring edge whose contact curves stay
 //!   inside or outside their supports or lie on a ring edge of them becomes an annulus.
 //! - **Runouts** where the supports become tangent at an end of an edge (`PieceEnd::RunOut`): the contact curves meet
-//!   in the vertex, and the band closes there. An edge whose opening vanishes or changes its sign inside it would have
-//!   to be split at that point ([`BlendUnsupported::RunOut`]).
+//!   in the vertex, and the band closes there. Where the opening changes its sign inside an edge, phase A splits the
+//!   edge at the zero, and the pieces run out there, each for itself: a run-out is no joint. An opening that vanishes
+//!   inside an edge without changing its sign, or over more than an end, stays [`BlendUnsupported::RunOut`].
 //! - **Folds:** a band that folds over itself is trimmed only where it folds beyond the axis of a folded blend, a
 //!   lemon torus or a sphere between two joints of its chain (an arc more tightly curved than the radius): the band
 //!   ends at its apex on the axis and the blends beside it meet each other below it (`trace::trimmed_folds`). Where
@@ -342,7 +343,9 @@ pub enum SewPartner {
 /// What the blend does not resolve yet; the operation fails visibly instead of building something else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlendUnsupported {
-    /// The opening of the edge becomes smooth along it (a runout), which needs the procedural blend surface.
+    /// The opening of the edge vanishes inside it without changing its sign (its faces touch and part again), or over
+    /// more than an end of it, so that the band of the blend has no width over a part of the edge; or the surface of
+    /// the blend finds no cross section towards an end where it runs out.
     RunOut(EdgeId),
     /// The blend along the edge does not fold to a cylinder, torus or sphere: the edge is no line or circle, or a
     /// support does not keep its shape along it.
@@ -603,21 +606,32 @@ fn blend_rounds(
         if options.older_rounds == OlderRounds::Rebuild && !world.body(body).faces().any(|f| f.blend().is_some()) {
             return Err(BlendFailure::unexplained(no_older_round(world, specs)));
         }
+        // Phase A splits the edges where the blend runs out inside them: from here on the body is that of `defined`,
+        // whose pieces keep the names of their edges, and a failure names the edges of the input again.
+        let mut splits = Vec::new();
         let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
-            definition::chains(world, body, specs, |_| options.propagate)
-        })
-        .map_err(BlendFailure::unexplained)?;
+            definition::chains(world, body, specs, |_| options.propagate, &mut splits)
+        });
+        let lineage = Lineage::new(&input, world, &splits);
+        let chains = chains.map_err(|error| {
+            *world = input.clone();
+            BlendFailure::unexplained(lineage.error(error, &[]))
+        })?;
         if chains.is_empty() {
             return Ok(BlendResult { faces: Vec::new() });
         }
+        let defined = world.clone();
+        let pieces = as_pieces(specs, &splits);
         let met_opposite_round = Cell::new(false);
         let failure = |error: BlendError, rounds: &[FaceId]| BlendFailure {
-            error,
+            error: lineage.error(error, &chains),
             may_come_from_an_older_round: !rounds.is_empty(),
             met_opposite_round: met_opposite_round.get(),
         };
         if options.older_rounds == OlderRounds::Rebuild {
             let rounds = reblend::older_rounds(world, &chains);
+            // The rebuild takes the older rounds out of the input and defines the blend there anew.
+            *world = input.clone();
             let rebuilt = if rounds.is_empty() {
                 None
             } else {
@@ -668,17 +682,17 @@ fn blend_rounds(
         let error = match plain_blend(
             world,
             body,
-            specs,
+            &pieces,
             &options,
             &chains,
-            &input,
+            &defined,
             &mut name,
             &met_opposite_round,
         ) {
             Ok(result) => return Ok(result),
             Err(error) => error,
         };
-        let rounds = rounds_to_rebuild(&input, &chains, &error);
+        let rounds = rounds_to_rebuild(&defined, &chains, &error);
         if options.older_rounds == OlderRounds::RebuildOnFailure && !rounds.is_empty() {
             *world = input.clone();
             let rebuilt = re_blend(
@@ -698,6 +712,21 @@ fn blend_rounds(
         }
         Err(failure(error, &rounds))
     })
+}
+
+/// The chains of `specs` with every edge replaced by the pieces that `splits` split it into, in the direction of its
+/// curve: the given edges of a blend after phase A split them where the blend runs out inside them.
+///
+/// # Cost
+/// O(edges · splits).
+fn as_pieces(specs: &[BlendChainSpec], splits: &[EdgePieces]) -> Vec<BlendChainSpec> {
+    specs
+        .iter()
+        .map(|spec| BlendChainSpec {
+            edges: spec.edges.iter().flat_map(|&e| stitch::pieces_of(splits, e)).collect(),
+            ..spec.clone()
+        })
+        .collect()
 }
 
 /// The older rounds that a rebuild ([`re_blend`]) takes out after the blend of `chains` on `input` failed with
@@ -861,10 +890,12 @@ fn re_blend(
             ..spec.clone()
         })
         .collect();
-    let new = definition::chains(world, body, &alive, |_| options.propagate).ok()?;
+    let mut splits = Vec::new();
+    let new = definition::chains(world, body, &alive, |_| options.propagate, &mut splits).ok()?;
     if new.is_empty() {
         return None;
     }
+    let alive = as_pieces(&alive, &splits);
     let mut order = definition::rounds(world, new, options.order);
     let mut sections: Vec<Arc<BlendSection>> = Vec::new();
     for spine in &unblended.spines {
@@ -883,7 +914,7 @@ fn re_blend(
                 skip_unblendable: true,
             })
             .collect();
-        order.push(definition::chains(world, body, &spec, |_| false).ok()?);
+        order.push(definition::chains(world, body, &spec, |_| false, &mut splits).ok()?);
     }
     let bare = world.clone();
     let mut named = |at: &World, cell: BlendCell| match cell {
@@ -1255,14 +1286,17 @@ fn second_round(
             });
         }
     }
+    let mut defined = Vec::new();
     let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
-        definition::chains(world, body, &pieces, |e| lineage.is_new(e))
-    })
-    .map_err(|error| lineage.error(error, &[]))?;
+        definition::chains(world, body, &pieces, |e| lineage.is_new(e), &mut defined)
+    });
+    // Phase A splits the edges where the blend runs out inside them: their pieces stand for the edges of the input too.
+    let lineage = &lineage.extended(world, &defined);
+    let chains = chains.map_err(|error| lineage.error(error, &[]))?;
     if chains.is_empty() {
         return Ok(Sewn {
             faces: Vec::new(),
-            splits: Vec::new(),
+            splits: defined,
             supports: BTreeMap::new(),
         });
     }
@@ -1281,6 +1315,7 @@ fn second_round(
     }
     let chamfer_corners = chamfer_corner::chamfer_corners(world, &chains, options)?;
     let mut sewn = phase_c(world, &traced, names).map_err(|error| lineage.error(error, &chains))?;
+    sewn.splits.splice(0..0, defined);
     chamfer_corner::cut_corners(
         world,
         body,
@@ -1297,17 +1332,19 @@ fn second_round(
     Ok(sewn)
 }
 
-/// The lineage of the rounds: from the edges and vertices of the body after the first round back to the objects of
-/// the body before the operation that they are pieces of or stand for.
+/// The lineage of the rounds: from the edges and vertices of the body after the splits of a phase A or a first round
+/// back to the objects of the body before them that they are pieces of or stand for.
 ///
-/// Invariant: every value is an object of the input, every key an object the first round split off or created; an
-/// object of the input not listed maps to itself. Built by [`Lineage::new`] from the splits of the first round.
+/// Invariant: every value is an object of the input, every key an object the splits split off or the round created;
+/// an object of the input not listed maps to itself. Built by [`Lineage::new`] from the splits, which it keeps.
 struct Lineage {
-    /// The world before the operation.
+    /// The world before the splits.
     input: World,
-    /// Per piece of an edge of the input that the first round split, that edge.
+    /// The splits of edges it follows, in the order they happened.
+    splits: Vec<EdgePieces>,
+    /// Per piece of an edge of the input that was split, that edge.
     edges: BTreeMap<EdgeId, EdgeId>,
-    /// Per edge of the input that the first round split, all its pieces in the direction of its curve, kept or not.
+    /// Per edge of the input that was split, all its pieces in the direction of its curve, kept or not.
     pieces: BTreeMap<EdgeId, Vec<EdgeId>>,
     /// Per vertex at the outer end of the first or last surviving piece of an edge of the input whose part beyond it
     /// is gone, the vertex that ended the edge there: the vertex of the input it stands for.
@@ -1315,8 +1352,7 @@ struct Lineage {
 }
 
 impl Lineage {
-    /// The lineage after the first round on `world`, from `input`, the world before it, and the splits of the edges
-    /// in the order they happened.
+    /// The lineage on `world` from `input`, the world before the splits of edges `splits`, in the order they happened.
     ///
     /// # Cost
     /// O(splits · pieces) to follow the splits, O(log n) per piece.
@@ -1358,10 +1394,20 @@ impl Lineage {
         }
         Lineage {
             input: input.clone(),
+            splits: splits.to_vec(),
             edges,
             pieces,
             vertices,
         }
+    }
+
+    /// The lineage on `world` after the further splits `more`, which followed those of this lineage.
+    ///
+    /// # Cost
+    /// That of [`Lineage::new`] over all splits.
+    fn extended(&self, world: &World, more: &[EdgePieces]) -> Lineage {
+        let splits: Vec<EdgePieces> = self.splits.iter().chain(more).cloned().collect();
+        Lineage::new(&self.input, world, &splits)
     }
 
     /// The surviving pieces of the edge `e` of the input in `world`, in the direction of its curve: the edge itself
@@ -1529,7 +1575,7 @@ mod tests {
                 skip_unblendable: false,
             })
             .collect();
-        definition::chains(world, body, &specs, |_| true).expect("blendable edges")
+        definition::chains_of_whole_edges(world, body, &specs, |_| true).expect("blendable edges")
     }
 
     #[test]

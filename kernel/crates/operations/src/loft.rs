@@ -2194,6 +2194,6 @@ pub(crate) use build::{loft, loft_curves, loft_sheets};
 #[cfg(test)]
 mod curve_tests;
 #[cfg(test)]
-mod operation_tests;
+pub(crate) mod operation_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

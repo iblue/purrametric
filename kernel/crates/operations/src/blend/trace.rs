@@ -287,15 +287,15 @@ pub(super) fn blend_of_edge(
     let e = world.edge(edge);
     let [left, right] = support_lanes(e, chain.convex);
     let run_outs = chain.run_outs[&edge];
-    let blended = edge_blend(world, edge, &chain.section_along(edge), chain.convex, run_outs, along).map_err(
-        |why| match why {
-            BlendSurfaceError::NoSection(_) if run_outs != [false, false] => {
-                BlendError::Unsupported(BlendUnsupported::RunOut(edge))
-            }
-            _ => surface_failure(edge, why),
-        },
-    )?;
-    let apex = match blended.band_folds(e.t0(), e.t1()) {
+    let range = (e.t0(), e.t1());
+    let section = chain.section_along(edge);
+    let blended = edge_blend(world, edge, range, &section, chain.convex, run_outs, along).map_err(|why| match why {
+        BlendSurfaceError::NoSection(_) if run_outs != [false, false] => {
+            BlendError::Unsupported(BlendUnsupported::RunOut(edge))
+        }
+        _ => surface_failure(edge, why),
+    })?;
+    let apex = match blended.band_folds(range.0, range.1) {
         None => None,
         Some(t) => Some(blended.apex().ok_or(BlendError::TooBig(edge, t))?),
     };
@@ -317,20 +317,24 @@ fn surface_failure(edge: EdgeId, why: BlendSurfaceError) -> BlendError {
     }
 }
 
-/// The surface of the blend of `edge` with the cross section `section` ([`blend_of_edge`]), whose supports become
-/// tangent at the ends `run_outs` of the edge.
+/// The surface of the blend of `edge` over `range` of its parameter with the cross section `section`
+/// ([`blend_of_edge`]), whose supports become tangent at the ends `run_outs` of that range: over the whole edge for its
+/// blend, over a part of it for phase A, which asks whether the blend of a part up to a place where it runs out fits
+/// before it splits the edge there.
 ///
 /// # Preconditions
-/// The edge passed the checks of phase A, which found its opening and `run_outs`.
+/// `range` lies in that of the edge, and that part passed the checks of phase A, which found its opening and
+/// `run_outs`.
 ///
 /// # Errors
 /// [`BlendSurfaceError::NoSection`] where there is no cross section.
 ///
 /// # Cost
-/// Folded O(1); otherwise the fit of the blend surface over the edge.
+/// Folded O(1); otherwise the fit of the blend surface over the range.
 pub(super) fn edge_blend(
     world: &World,
     edge: EdgeId,
+    (t0, t1): (f64, f64),
     section: &Arc<BlendSection>,
     convex: bool,
     run_outs: [bool; 2],
@@ -343,12 +347,12 @@ pub(super) fn edge_blend(
     };
     let seeds = |t: f64| [left.pcurve().eval(t), right.pcurve().eval(t)];
     let start = if run_outs == [false, false] {
-        BlendStart::Edge(seeds(e.t0()))
+        BlendStart::Edge(seeds(t0))
     } else {
-        let middle = (e.t0() + e.t1()) / 2.0;
+        let middle = (t0 + t1) / 2.0;
         BlendStart::RunOuts(BlendRunOuts {
             start: (middle, seeds(middle)),
-            ends: [run_outs[0].then(|| seeds(e.t0())), run_outs[1].then(|| seeds(e.t1()))],
+            ends: [run_outs[0].then(|| seeds(t0)), run_outs[1].then(|| seeds(t1))],
         })
     };
     Surface::blend_opening(
@@ -356,10 +360,10 @@ pub(super) fn edge_blend(
         &support(right),
         section,
         e.curve(),
-        (e.t0(), e.t1()),
+        (t0, t1),
         true,
         start,
-        Some(left.inward(e.t0()) + right.inward(e.t0())),
+        Some(left.inward(t0) + right.inward(t0)),
         along.of(e),
     )
 }
@@ -10551,7 +10555,7 @@ mod tests {
         first_change, in_a_point, is_own_end, left_along_edge, meets_the_extension, on_edge_within, support_change,
         surface_failure, trace, uncapped_failure,
     };
-    use crate::blend::definition::chains;
+    use crate::blend::definition::chains_of_whole_edges as chains;
     use crate::blend::sheet::AcrossTheData;
     use crate::blend::stitch::merge_extension;
     use crate::blend::{BlendOptions, ExtendTarget};
