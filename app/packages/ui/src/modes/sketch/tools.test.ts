@@ -10,6 +10,7 @@ import {
   ELLIPSE_TOOL,
   LINE_TOOL,
   POINT_TOOL,
+  POLYGON_TOOL,
   RECTANGLE_TOOL,
   SLOT_TOOL,
   SPLINE_TOOL,
@@ -24,6 +25,7 @@ import { lookupSketch } from './sketch-model';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import {
+  DEFAULT_POLYGON_SIDES,
   DEFAULT_TEXT_FONT,
   instantiate,
   NO_PREVIEW,
@@ -34,7 +36,13 @@ import {
 } from './tools';
 
 function context(construction = false): ToolContext {
-  return { construction, text: { text: '', font: DEFAULT_TEXT_FONT }, lookup: TEST_LOOKUP, outside: NO_OUTSIDE_CURVES };
+  return {
+    construction,
+    text: { text: '', font: DEFAULT_TEXT_FONT },
+    polygonSides: DEFAULT_POLYGON_SIDES,
+    lookup: TEST_LOOKUP,
+    outside: NO_OUTSIDE_CURVES,
+  };
 }
 
 /** The tools' context with the model before the sketch. */
@@ -42,6 +50,7 @@ function modelContext(): ToolContext {
   return {
     construction: false,
     text: { text: '', font: DEFAULT_TEXT_FONT },
+    polygonSides: DEFAULT_POLYGON_SIDES,
     lookup: MODEL_LOOKUP,
     outside: NO_OUTSIDE_CURVES,
   };
@@ -339,6 +348,20 @@ describe('CIRCLE_TOOL', () => {
       type: 'addConstraint',
       constraint: { type: 'pointOnCurve', point: name(2), curve: created(1) },
     });
+  });
+});
+
+describe('POLYGON_TOOL', () => {
+  it('has the kernel construct a polygon of the chosen number of sides, kept where its corner was placed', () => {
+    const { effects } = run(POLYGON_TOOL, [
+      event('down', snapped(0, 0, { kind: 'point', point: 50 })),
+      event('down', free(8, 0, { kind: 'horizontal' })),
+    ]);
+    expect(batch(effects)).toEqual([
+      { type: 'addPoint', position: [8, 0, 0] },
+      { type: 'addConstraint', constraint: { type: 'horizontalPoints', a: name(50), b: created(0) } },
+      shapeOn({ type: 'polygon', center: name(50), corner: created(0), sides: DEFAULT_POLYGON_SIDES }),
+    ]);
   });
 });
 
@@ -954,6 +977,7 @@ describe('SELECT_TOOL', () => {
       run(SELECT_TOOL, [click], {
         construction: false,
         text: { text: '', font: DEFAULT_TEXT_FONT },
+        polygonSides: DEFAULT_POLYGON_SIDES,
         lookup: offset,
         outside: NO_OUTSIDE_CURVES,
       }).effects,

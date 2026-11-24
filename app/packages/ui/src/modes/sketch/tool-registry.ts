@@ -6,6 +6,7 @@ import {
   ELLIPSE_TOOL,
   LINE_TOOL,
   POINT_TOOL,
+  POLYGON_TOOL,
   RECTANGLE_TOOL,
   SLOT_TOOL,
   SPLINE_TOOL,
@@ -22,6 +23,7 @@ export const DRAWING_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'rect',
   'centerRect',
   'slot',
+  'polygon',
   'circle',
   'ellipse',
   'arc',
@@ -50,6 +52,8 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(CENTER_RECTANGLE_TOOL);
     case 'slot':
       return instantiate(SLOT_TOOL);
+    case 'polygon':
+      return instantiate(POLYGON_TOOL);
     case 'circle':
       return instantiate(CIRCLE_TOOL);
     case 'ellipse':

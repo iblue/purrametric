@@ -11,6 +11,7 @@ import { openSketch, viewCentre } from './sketch';
 const TOOLS = [
   { label: 'Circle', clicks: 1 },
   { label: 'Slot', clicks: 2 },
+  { label: 'Polygon', clicks: 1 },
   { label: 'Ellipse', clicks: 2 },
   { label: 'Arc', clicks: 2 },
   { label: '3-point arc', clicks: 2 },

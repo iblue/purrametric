@@ -1,6 +1,6 @@
 //! Shapes: what one gesture of a drawing tool creates at once, from the points it was given and the positions of its
 //! last clicks: an arc through three points, an arc around a centre, an arc leaving along a tangent, a straight slot, a
-//! rectangle, a circle.
+//! rectangle, a regular polygon, a circle, an ellipse.
 //!
 //! The construction belongs to the sketch and not to the tool: the sketch decides by its tolerances whether the clicks
 //! determine a shape ([`SketchError::NoShape`] if not), and the preview of a batch and the batch itself are one
@@ -10,8 +10,10 @@
 //! New points are created at constructed positions, which decide the direction of a shape (e.g. the side of an arc);
 //! the solve only keeps them.
 
+use std::f64::consts::TAU;
+
 use pm_naming::Name;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, sin_cos};
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::edit::{SketchEdit, SketchRef};
@@ -39,6 +41,13 @@ const CENTER_RECTANGLE_NAMES: usize = 14;
 
 /// Names a [`Shape::Ellipse`] creates: the ellipse and the end of its second semi-axis.
 const ELLIPSE_NAMES: usize = 2;
+
+/// The fewest sides of a [`Shape::Polygon`]: those of a triangle.
+pub const MIN_POLYGON_SIDES: u32 = 3;
+
+/// The most sides of a [`Shape::Polygon`]: far more than a polygon is drawn with where its sides matter, beyond it a
+/// circle is meant; few enough that the preview of a polygon is solved at every move of the pointer.
+pub const MAX_POLYGON_SIDES: u32 = 100;
 
 /// What one gesture draws, on references `R` to points of the sketch. Positions are in the sketch's coordinates; their
 /// z is discarded. Every shape creates names in this order: its entities, then its new points, then its constraints.
@@ -108,6 +117,18 @@ pub enum Shape<R> {
         /// A corner.
         corner: R,
     },
+    /// A regular polygon around `center` with a corner at `corner`: its sides in counterclockwise order from that
+    /// corner, then the circle through its corners, always as construction geometry, on the other corners in the same
+    /// order. Every corner lies on the circle by `PointOnCurve` and every side after the first is `EqualLength` with
+    /// the one before it, which leaves the polygon its centre, its radius and its angle.
+    Polygon {
+        /// Centre point.
+        center: R,
+        /// A corner.
+        corner: R,
+        /// The number of sides, from [`MIN_POLYGON_SIDES`] to [`MAX_POLYGON_SIDES`].
+        sides: u32,
+    },
     /// A circle around `center` through the position `on`.
     Circle {
         /// Centre point.
@@ -141,6 +162,14 @@ impl<R> Shape<R> {
             Shape::Slot { .. } => SLOT_NAMES,
             Shape::Rectangle { .. } => RECTANGLE_NAMES,
             Shape::CenterRectangle { .. } => CENTER_RECTANGLE_NAMES,
+            // The sides and the circle, the corners but the given one, a constraint per corner and per side but one.
+            Shape::Polygon { sides, .. } => {
+                let sides = *sides as usize;
+                let others = sides.saturating_sub(1);
+                [sides, 1, others, sides, others]
+                    .into_iter()
+                    .fold(0, usize::saturating_add)
+            }
             Shape::Circle { .. } => 1,
             Shape::Ellipse { .. } => ELLIPSE_NAMES,
         }
@@ -184,6 +213,11 @@ impl<R> Shape<R> {
             Shape::CenterRectangle { center, corner } => Shape::CenterRectangle {
                 center: f(center)?,
                 corner: f(corner)?,
+            },
+            Shape::Polygon { center, corner, sides } => Shape::Polygon {
+                center: f(center)?,
+                corner: f(corner)?,
+                sides: *sides,
             },
             Shape::Circle { center, on } => Shape::Circle {
                 center: f(center)?,
@@ -431,6 +465,38 @@ impl ShapeBuilder<'_> {
         Ok(())
     }
 
+    /// See [`Shape::Polygon`].
+    fn polygon(&mut self, center: SketchPointId, corner: SketchPointId, sides: u32) -> Result<(), SketchError> {
+        if !(MIN_POLYGON_SIDES..=MAX_POLYGON_SIDES).contains(&sides) {
+            return Err(SketchError::PolygonSides { sides });
+        }
+        let at = self.at(center);
+        let arm = self.at(corner) - at;
+        let (_, radius) = span(Vec2::ZERO, arm)?;
+        let mut corners = vec![corner];
+        for k in 1..sides {
+            let (sin, cos) = sin_cos(TAU * f64::from(k) / f64::from(sides));
+            corners.push(self.point(at + arm * cos + arm.perpendicular() * sin));
+        }
+        let mut lines = Vec::with_capacity(corners.len());
+        for (k, &start) in corners.iter().enumerate() {
+            let end = corners[(k + 1) % corners.len()];
+            span(self.at(start), self.at(end))?;
+            lines.push(self.line(start, end, self.construction)?);
+        }
+        let circle = self.entity(EntityGeometry::Circle(CircleEntity { center, radius }), true)?;
+        for point in corners {
+            self.constrain(G::PointOnCurve { point, curve: circle });
+        }
+        for pair in lines.windows(2) {
+            self.constrain(G::EqualLength {
+                line_a: pair[0],
+                line_b: pair[1],
+            });
+        }
+        Ok(())
+    }
+
     /// See [`Shape::Circle`].
     fn circle(&mut self, center: SketchPointId, on: Vec2) -> Result<(), SketchError> {
         let (_, radius) = span(self.at(center), on)?;
@@ -457,7 +523,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::NoShape`] if the clicks determine no shape: positions that must differ coincide, or a third
-    /// position lies on the line through two, within the linear resolution. [`SketchError::Unknown`] or
+    /// position lies on the line through two, within the linear resolution. [`SketchError::PolygonSides`] for a polygon
+    /// of too few or too many sides. [`SketchError::Unknown`] or
     /// [`SketchError::WrongEntityKind`] for a name that is no point; those of the solve.
     ///
     /// # Cost
@@ -470,7 +537,8 @@ impl Sketch {
     /// Adds a shape to this working copy and returns the names it created.
     ///
     /// # Errors
-    /// [`SketchError::NoShape`] and [`SketchError::Degenerate`] (see [`Sketch::add_shape`]).
+    /// [`SketchError::NoShape`], [`SketchError::PolygonSides`] and [`SketchError::Degenerate`] (see
+    /// [`Sketch::add_shape`]).
     pub(crate) fn insert_shape(
         &mut self,
         shape: &Shape<SketchPointId>,
@@ -496,6 +564,7 @@ impl Sketch {
             Shape::Slot { first, second, width } => builder.slot(first, second, width.xy())?,
             Shape::Rectangle { first, opposite } => builder.rectangle(first, opposite).map(drop)?,
             Shape::CenterRectangle { center, corner } => builder.center_rectangle(center, corner)?,
+            Shape::Polygon { center, corner, sides } => builder.polygon(center, corner, sides)?,
             Shape::Circle { center, on } => builder.circle(center, on.xy())?,
             Shape::Ellipse { center, major, width } => builder.ellipse(center, major, width.xy())?,
         }
@@ -1086,6 +1155,11 @@ mod tests {
                 center: r(0),
                 on: at(3.0, 0.0),
             },
+            Shape::Polygon {
+                center: r(0),
+                corner: r(1),
+                sides: 5,
+            },
             Shape::Ellipse {
                 center: r(0),
                 major: r(1),
@@ -1097,6 +1171,86 @@ mod tests {
             let (_, names) = sketch.add_shape(shape, false).expect("a shape");
             assert_eq!(names.len(), expected);
         }
+    }
+
+    /// A polygon of `sides` around (1, 2) with a corner at (4, 6), a radius of 5.
+    fn polygon(sides: u32) -> Result<(Sketch, Vec<Name>), SketchError> {
+        let (sketch, points) = with_points(&[(1.0, 2.0), (4.0, 6.0)]);
+        let shape = Shape::Polygon {
+            center: points[0].clone(),
+            corner: points[1].clone(),
+            sides,
+        };
+        sketch.add_shape(shape, false)
+    }
+
+    #[test]
+    fn a_polygon_has_equal_sides_on_a_construction_circle_counterclockwise_from_its_corner() {
+        for sides in [super::MIN_POLYGON_SIDES, 4, 6, 7, super::MAX_POLYGON_SIDES] {
+            let (sketch, names) = polygon(sides).expect("a polygon");
+            let n = sides as usize;
+            let corners: Vec<Vec2> = (0..n)
+                .map(|k| {
+                    let EntityGeometry::Line(line) = geometry(&sketch, &names, k) else {
+                        panic!("a side");
+                    };
+                    let EntityGeometry::Line(next) = geometry(&sketch, &names, (k + 1) % n) else {
+                        panic!("a side");
+                    };
+                    assert_eq!(line.end, next.start, "the sides close");
+                    sketch.point(line.start).position.xy()
+                })
+                .collect();
+            assert!((corners[0] - Vec2::new(4.0, 6.0)).length() < LINEAR_RESOLUTION);
+            let length = 10.0 * pm_numerics::sin(PI / f64::from(sides));
+            for k in 0..n {
+                let (a, b) = (corners[k], corners[(k + 1) % n]);
+                assert!(((a - Vec2::new(1.0, 2.0)).length() - 5.0).abs() < LINEAR_RESOLUTION);
+                assert!(((b - a).length() - length).abs() < LINEAR_RESOLUTION);
+                assert!((a - Vec2::new(1.0, 2.0)).cross(b - Vec2::new(1.0, 2.0)) > 0.0);
+            }
+            assert!(matches!(geometry(&sketch, &names, n), EntityGeometry::Circle(_)));
+            let circle = sketch.entity(sketch.entity_id(&names[n]).expect("a circle"));
+            assert!(circle.construction);
+            let side = sketch.entity(sketch.entity_id(&names[0]).expect("a side"));
+            assert!(!side.construction);
+        }
+    }
+
+    #[test]
+    fn a_polygon_stays_regular_when_its_centre_and_its_side_are_fixed() {
+        let (sketch, names) = polygon(6).expect("a hexagon");
+        let EntityGeometry::Line(first) = geometry(&sketch, &names, 0).clone() else {
+            panic!("a side");
+        };
+        let name = |p| sketch.point(p).name.clone();
+        let dimension = Constraint::Value(crate::constraint::ValueConstraint::PointPointDistance {
+            a: name(first.start),
+            b: name(first.end),
+            value: 8.0,
+        });
+        let (sketch, _) = sketch.add_constraint(dimension).expect("a dimension");
+        for k in 0..6 {
+            let EntityGeometry::Line(line) = geometry(&sketch, &names, k) else {
+                panic!("a side");
+            };
+            let (a, b) = (sketch.point(line.start).position, sketch.point(line.end).position);
+            assert!((a.dist(b) - 8.0).abs() < 1e-6, "side {k}: {}", a.dist(b));
+        }
+    }
+
+    #[test]
+    fn a_polygon_of_too_few_or_too_many_sides_or_no_size_is_refused() {
+        for sides in [0, 1, 2, super::MAX_POLYGON_SIDES + 1, u32::MAX] {
+            assert_eq!(polygon(sides).err(), Some(SketchError::PolygonSides { sides }));
+        }
+        let (sketch, points) = with_points(&[(1.0, 2.0), (1.0, 2.0)]);
+        let shape = Shape::Polygon {
+            center: points[0].clone(),
+            corner: points[1].clone(),
+            sides: 6,
+        };
+        assert_eq!(sketch.add_shape(shape, false).err(), Some(SketchError::NoShape));
     }
 
     #[test]

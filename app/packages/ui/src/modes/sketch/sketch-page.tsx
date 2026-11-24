@@ -9,7 +9,7 @@ import { useValueEntry } from '../../components/DimensionEditor';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
 import { useNameLabel, useOwnNameLabel, useTranslate, useUi, useUiContext } from '../../context';
-import { CheckField, Section, TextField } from '../../features/fields';
+import { CheckField, Section, TextField, WholeNumberField } from '../../features/fields';
 import { requestErrorMessage } from '../../i18n/errors';
 import { formatNumber } from '../../i18n/i18n';
 import { Icon } from '../../icons';
@@ -20,6 +20,7 @@ import { existingOffsetDraft, OFFSET_PAGE } from './dimensions';
 import { constraintKindKey } from './labels';
 import { constrainedNames } from './sketch-model';
 import { DRAWING_TOOLS } from './tool-registry';
+import { MAX_POLYGON_SIDES, MIN_POLYGON_SIDES } from './tools';
 
 function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation }) {
   const t = useTranslate();
@@ -84,6 +85,15 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
               change={(font) => ui.setState({ textDraft: { ...uiState.textDraft, font } })}
             />
           </>
+        )}
+        {tool === 'polygon' && (
+          <WholeNumberField
+            label="sketch.polygonSides"
+            value={uiState.polygonSides}
+            min={MIN_POLYGON_SIDES}
+            max={MAX_POLYGON_SIDES}
+            change={(polygonSides) => ui.setState({ polygonSides })}
+          />
         )}
         {DRAWING_TOOLS.has(tool) && (
           <CheckField

@@ -233,6 +233,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   const context = (open: Revived<SketchView>): ToolContext => ({
     construction: ui.getState().construction,
     text: ui.getState().textDraft,
+    polygonSides: ui.getState().polygonSides,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), toSketchOf(open)),
   });

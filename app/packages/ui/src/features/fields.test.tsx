@@ -148,4 +148,9 @@ describe('enteredWholeNumber', () => {
     expect(enteredWholeNumber('1e3', 1)).toBeNull();
     expect(enteredWholeNumber('99999999999999999999', 1)).toBeNull();
   });
+
+  it('takes no number above the largest value', () => {
+    expect(enteredWholeNumber('100', 3, 100)).toBe(100);
+    expect(enteredWholeNumber('101', 3, 100)).toBeNull();
+  });
 });

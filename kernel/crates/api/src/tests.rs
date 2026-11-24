@@ -2916,6 +2916,48 @@ fn a_shape_on_a_vertex_of_the_model_takes_its_reference_geometry() {
 }
 
 #[test]
+fn a_polygon_is_drawn_with_the_names_it_announces_and_refused_with_too_many_sides() {
+    let mut ui = Ui::new();
+    rectangle_on_top(&mut ui);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+        quality: None,
+    }));
+    let polygon = |sides: u32| {
+        vec![
+            SketchOp::AddPoint {
+                position: [50.0, 50.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [56.0, 50.0, 0.0],
+            },
+            SketchOp::AddShape {
+                shape: ShapeSpec::Polygon {
+                    center: created(0),
+                    corner: created(1),
+                    sides,
+                },
+                construction: false,
+            },
+        ]
+    };
+    let RequestError::Sketch { error } = ui.refused(RequestBody::EditSketch { ops: polygon(u32::MAX) }) else {
+        panic!("a sketch error")
+    };
+    assert_eq!(error.code, "Sketch.PolygonSides");
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops: polygon(6) }));
+    // Six sides and the circle, five new corners, six corners on the circle, five equal lengths.
+    assert_eq!(drawn.created[2].len(), 7 + 5 + 6 + 5);
+    let kinds = drawn.created[2][..7].iter().map(|name| {
+        let entity = drawn.entities.iter().find(|e| e.name == *name).expect("an entity");
+        (matches!(entity.geometry, EntitySpec::Line { .. }), entity.construction)
+    });
+    let expected = [(true, false); 6].into_iter().chain([(false, true)]);
+    assert!(kinds.eq(expected));
+}
+
+#[test]
 fn an_ellipse_is_drawn_from_its_centre_the_end_of_a_semi_axis_and_its_width() {
     let mut ui = Ui::new();
     let (before, _) = sketch_beside_a_block(&mut ui);

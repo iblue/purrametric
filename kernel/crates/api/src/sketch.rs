@@ -836,6 +836,11 @@ fn shape_of<R, Q, X>(spec: &ShapeSpec<R>, mut r: impl FnMut(&R) -> Result<Q, X>)
             center: r(center)?,
             corner: r(corner)?,
         },
+        ShapeSpec::Polygon { center, corner, sides } => Shape::Polygon {
+            center: r(center)?,
+            corner: r(corner)?,
+            sides: *sides,
+        },
         ShapeSpec::Circle { center, on } => Shape::Circle {
             center: r(center)?,
             on: Vec3::from(*on),

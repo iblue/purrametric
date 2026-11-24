@@ -29,6 +29,12 @@ pub enum SketchError {
     OutOfRange(ValueRange),
     /// `add_shape`: the clicks determine no shape, e.g. three points on a line or two that coincide.
     NoShape,
+    /// `add_shape`: a polygon has fewer sides than [`MIN_POLYGON_SIDES`](crate::MIN_POLYGON_SIDES) or more than
+    /// [`MAX_POLYGON_SIDES`](crate::MAX_POLYGON_SIDES).
+    PolygonSides {
+        /// The number of sides asked for.
+        sides: u32,
+    },
     /// `split`: the point does not lie on the entity.
     NotOnEntity {
         /// The point.

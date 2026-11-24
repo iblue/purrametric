@@ -101,7 +101,7 @@ pub use loops::{SketchLoop, SketchSegment};
 pub use path::SketchPath;
 pub use profiles::SketchProfile;
 pub use regions::Region;
-pub use shape::Shape;
+pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};
 pub use sketch::Sketch;
 pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, SourcePoints, snap_points};
 pub use solve::DragPull;

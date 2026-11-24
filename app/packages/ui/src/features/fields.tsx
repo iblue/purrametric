@@ -163,42 +163,44 @@ export interface WholeNumberFieldProps {
   readonly value: number;
   /** The least value allowed. */
   readonly min: number;
+  /** The largest value allowed; without it none is too large. */
+  readonly max?: number;
   readonly change: (value: number) => void;
   /** Whether the value is why the feature failed: the field is marked, as an invalid entry is. */
   readonly invalid?: boolean;
 }
 
 /**
- * The whole number `text` stands for if it is one of at least `min`, digits alone; none otherwise.
+ * The whole number `text` stands for if it is one of at least `min` and at most `max`, digits alone; none otherwise.
  *
  * # Preconditions
  * None.
  */
-export function enteredWholeNumber(text: string, min: number): number | null {
+export function enteredWholeNumber(text: string, min: number, max = Number.MAX_SAFE_INTEGER): number | null {
   const trimmed = text.trim();
   if (!/^\d+$/.test(trimmed)) {
     return null;
   }
   const value = Number(trimmed);
-  return Number.isSafeInteger(value) && value >= min ? value : null;
+  return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
 }
 
 /**
- * A whole number of at least `min`, typed in, e.g. the number of instances of a pattern. An entry that is no whole
- * number of at least `min` is marked and not passed on.
+ * A whole number of at least `min` and at most `max`, typed in, e.g. the number of instances of a pattern. An entry that
+ * is no such number is marked and not passed on.
  */
-export function WholeNumberField({ label, value, min, change, invalid = false }: WholeNumberFieldProps) {
+export function WholeNumberField({ label, value, min, max, change, invalid = false }: WholeNumberFieldProps) {
   const t = useTranslate();
   const [text, setText] = useState(() => String(value));
   const [shown, setShown] = useState(value);
   if (shown !== value) {
     // A value changed from outside replaces what is shown, unless it is what was typed.
     setShown(value);
-    if (enteredWholeNumber(text, min) !== value) {
+    if (enteredWholeNumber(text, min, max) !== value) {
       setText(String(value));
     }
   }
-  const valid = enteredWholeNumber(text, min) !== null;
+  const valid = enteredWholeNumber(text, min, max) !== null;
   const id = useId();
   return (
     <div className="pm-row">

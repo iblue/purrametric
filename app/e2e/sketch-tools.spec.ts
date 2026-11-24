@@ -216,3 +216,19 @@ test('a point of a spline and a drawn point are deleted, and the spline goes on'
   expect(spline?.geometry.type === 'interpolatingSpline' && spline.geometry.points).toHaveLength(3);
   expect((await snapshot(page)).notices).toEqual([]);
 });
+
+test('a polygon has the number of sides of the page of its tool', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await choose(page, 'tool.polygon');
+  await page.getByRole('textbox', { name: 'Sides', exact: true }).fill('5');
+  await clickAt(page, toPage, [15, 10]);
+  await clickAt(page, toPage, [35, 18]);
+  const sides = await lines(page);
+  expect(sides).toHaveLength(5);
+  const lengths = sides.map(([start, end]) => Math.hypot(end[0] - start[0], end[1] - start[1]));
+  for (const length of lengths) {
+    expect(Math.abs(length - (lengths[0] ?? 0))).toBeLessThan(SOLVED);
+  }
+  expect((await snapshot(page)).notices).toEqual([]);
+});

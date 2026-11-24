@@ -341,6 +341,24 @@ export const SLOT_TOOL = shapeTool<readonly [Snap, Snap]>(
   { preview: rubberBand, anchor: firstClick, lastSetsValue: true },
 );
 
+/**
+ * A regular polygon from its centre and a corner, with the number of sides of the page of the tool (see `ShapeSpec`). A
+ * corner placed on the horizontal or vertical of the centre stays there (see `keepOnAxis`).
+ */
+export const POLYGON_TOOL = shapeTool<readonly [Snap]>(
+  'polygon',
+  1,
+  ([middle], last, context) => {
+    const batch = new SketchBatch();
+    const center = pointRef(middle, batch);
+    const corner = pointRef(last, batch);
+    keepOnAxis(center, corner, last, batch);
+    addShape(batch, { type: 'polygon', center, corner, sides: context.polygonSides }, context);
+    return batch;
+  },
+  { preview: rubberBand, anchor: firstClick },
+);
+
 /** A circle from its centre and a point on it; a point it was snapped to gets `PointOnCurve`. */
 export const CIRCLE_TOOL = shapeTool<readonly [Snap]>(
   'circle',

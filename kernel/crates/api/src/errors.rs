@@ -32,7 +32,7 @@ use pm_operations::{
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
-use pm_sketch::{SketchError, ValueRange};
+use pm_sketch::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, SketchError, ValueRange};
 use pm_topology::ImageError;
 
 use crate::names::NameTable;
@@ -833,6 +833,12 @@ impl Coded for SketchError {
             }
             SketchError::NoShape => {
                 data.segment("NoShape");
+            }
+            SketchError::PolygonSides { sides } => {
+                data.segment("PolygonSides").number(f64::from(*sides));
+                for limit in [MIN_POLYGON_SIDES, MAX_POLYGON_SIDES] {
+                    data.number(f64::from(limit));
+                }
             }
             SketchError::NotOnEntity { point, entity } => {
                 data.segment("NotOnEntity").objects([point, entity]);

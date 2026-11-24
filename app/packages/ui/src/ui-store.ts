@@ -16,7 +16,7 @@ import {
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
-import { DEFAULT_TEXT_FONT, type SketchToolId, type TextDraft } from './modes/sketch/tools';
+import { DEFAULT_POLYGON_SIDES, DEFAULT_TEXT_FONT, type SketchToolId, type TextDraft } from './modes/sketch/tools';
 
 /** The tabs of the command toolbar; `debug` only where a debugger of the kernel is available. */
 export type CommandTab = 'features' | 'surfaces' | 'sketch' | 'evaluate' | 'debug';
@@ -115,6 +115,8 @@ export interface UiState {
   readonly construction: boolean;
   /** The string and the font the text tool places. */
   readonly textDraft: TextDraft;
+  /** The number of sides of the polygon the polygon tool draws. */
+  readonly polygonSides: number;
   /** Whether the open sketch shows its grid. */
   readonly gridShown: boolean;
   /** Whether a free position in a sketch snaps to the grid. */
@@ -393,6 +395,7 @@ export function createUiStore(
     sketchTool: 'select',
     construction: false,
     textDraft: { text: '', font: DEFAULT_TEXT_FONT },
+    polygonSides: DEFAULT_POLYGON_SIDES,
     gridShown: false,
     gridSnap: false,
     angleRaster: false,

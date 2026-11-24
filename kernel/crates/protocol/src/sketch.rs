@@ -463,6 +463,15 @@ pub enum ShapeSpec<R> {
         /// A corner.
         corner: R,
     },
+    /// A regular polygon around `center` with a corner at `corner`, on a construction circle through its corners.
+    Polygon {
+        /// Centre point.
+        center: R,
+        /// A corner.
+        corner: R,
+        /// The number of sides.
+        sides: u32,
+    },
     /// A circle around `center` through a position.
     Circle {
         /// Centre point.

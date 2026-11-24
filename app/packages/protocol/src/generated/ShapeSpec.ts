@@ -76,7 +76,19 @@ center: R,
 /**
  * A corner.
  */
-corner: R, } | { "type": "circle", 
+corner: R, } | { "type": "polygon", 
+/**
+ * Centre point.
+ */
+center: R, 
+/**
+ * A corner.
+ */
+corner: R, 
+/**
+ * The number of sides.
+ */
+sides: number, } | { "type": "circle", 
 /**
  * Centre point.
  */

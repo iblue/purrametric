@@ -19,6 +19,7 @@ export type SketchToolId =
   | 'rect'
   | 'centerRect'
   | 'slot'
+  | 'polygon'
   | 'circle'
   | 'ellipse'
   | 'arc'
@@ -105,12 +106,23 @@ export interface TextDraft {
  */
 export const DEFAULT_TEXT_FONT = 'OpenSans-Regular.ttf';
 
+/** The fewest sides of a polygon, as the kernel takes them. */
+export const MIN_POLYGON_SIDES = 3;
+
+/** The most sides of a polygon, as the kernel takes them. */
+export const MAX_POLYGON_SIDES = 100;
+
+/** The sides a polygon has until the user chooses another number: a hexagon, as bolt heads and nuts have. */
+export const DEFAULT_POLYGON_SIDES = 6;
+
 /** What a tool may read. */
 export interface ToolContext {
   /** Whether new entities are construction geometry. */
   readonly construction: boolean;
   /** The text the text tool places. */
   readonly text: TextDraft;
+  /** The number of sides of the polygon the polygon tool draws. */
+  readonly polygonSides: number;
   readonly lookup: SketchLookup;
   /** What the lookup does not hold of the curves outside the sketch. */
   readonly outside: OutsideCurves;
