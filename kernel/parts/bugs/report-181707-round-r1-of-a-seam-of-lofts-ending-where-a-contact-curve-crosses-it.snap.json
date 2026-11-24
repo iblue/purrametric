@@ -1,0 +1,140 @@
+{
+  "test": "bugs/report-181707-round-r1-of-a-seam-of-lofts-ending-where-a-contact-curve-crosses-it",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 4 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 16,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 479356.6917309418,
+      "area": 42896.30028847968,
+      "centroid": [
+        13.36986333130216,
+        3.978056522650321,
+        46.75673008210517
+      ],
+      "min": [
+        -52.23730502584296,
+        -56.39178157007826,
+        0.0
+      ],
+      "max": [
+        102.005866216806,
+        58.43114129143974,
+        90.00000001468025
+      ],
+      "faceNames": [
+        "Fillet 11 · Blend(Edge(Loft 5 · Side(Sketch 1 / Circle 2, Sketch 2 / Circle 1), Loft 6 · Side(Sketch 1 / Circle 3, Sketch 2 / Circle 1)) ‹Loft 6: Twin, Around(Loft 4 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1))›)",
+        "Loft 4 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Loft 4 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1)",
+        "Loft 4 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Loft 5 · Side(Sketch 1 / Circle 2, Sketch 2 / Circle 1)",
+        "Loft 5 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 2 Left)›)",
+        "Loft 6 · Side(Sketch 1 / Circle 3, Sketch 2 / Circle 1)",
+        "Loft 6 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 3 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 12
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 4",
+      "counters": {
+        "CurveEvaluations": 231,
+        "QuadratureIntervals": 24,
+        "SurfaceEvaluations": 134
+      }
+    },
+    {
+      "feature": "Loft 5",
+      "counters": {
+        "BandParts": 32,
+        "CandidatePairs": 13,
+        "Classifications": 173,
+        "CurveEvaluations": 184981,
+        "CurveSurfaceIntersections": 22,
+        "FaceIntersections": 5,
+        "Fits": 14,
+        "IsolationParts": 264,
+        "LeafCopies": 6,
+        "MarchingSteps": 104,
+        "NewtonSolves": 5248,
+        "NewtonSteps": 11211,
+        "NotConverged": 151,
+        "Projections": 2323,
+        "QuadratureIntervals": 115,
+        "RootSteps": 62,
+        "SubdivisionPairs": 1099,
+        "SurfaceEvaluations": 93690,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Loft 6",
+      "counters": {
+        "BandParts": 51,
+        "CandidatePairs": 38,
+        "Classifications": 210,
+        "CurveEvaluations": 563201,
+        "CurveSurfaceIntersections": 45,
+        "FaceIntersections": 9,
+        "Fits": 24,
+        "IsolationParts": 5226,
+        "LeafCopies": 17,
+        "MarchingSteps": 1192,
+        "NewtonSolves": 15014,
+        "NewtonSteps": 26918,
+        "NotConverged": 163,
+        "Projections": 5557,
+        "QuadratureIntervals": 175,
+        "RootSteps": 408,
+        "SubdivisionPairs": 1671,
+        "SurfaceEvaluations": 285327,
+        "SurfaceIntersections": 9
+      }
+    },
+    {
+      "feature": "Fillet 11",
+      "counters": {
+        "BlendSections": 415,
+        "Classifications": 15,
+        "CurveEvaluations": 90644,
+        "CurveSurfaceIntersections": 3,
+        "Fits": 3,
+        "IsolationParts": 64,
+        "LeafCopies": 33,
+        "MarchingSteps": 41,
+        "NewtonSolves": 2498,
+        "NewtonSteps": 2431,
+        "NotConverged": 79,
+        "Projections": 1627,
+        "QuadratureIntervals": 659,
+        "RootSteps": 507,
+        "SubdivisionPairs": 275,
+        "SurfaceEvaluations": 48581,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

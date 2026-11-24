@@ -114,7 +114,7 @@ impl BlendBuild {
     pub fn set_run_out(&mut self, k: usize, limit: RunOutSection) {
         let end = if k == 0 { self.definition.t0 } else { self.definition.t1 };
         assert!(
-            matches!(self.definition.start, BlendStart::RunOuts(r) if r.ends[k].is_some())
+            matches!(self.definition.start, BlendStart::RunOuts(r) if r.touches()[k].is_some())
                 && self.data.run_outs[k].is_none()
                 && compare_exact(
                     limit.solution.u,
@@ -153,7 +153,7 @@ impl BlendBuild {
         );
         assert!(
             match definition.start {
-                BlendStart::RunOuts(r) => (0..2).all(|k| r.ends[k].is_some() == data.run_outs[k].is_some()),
+                BlendStart::RunOuts(r) => (0..2).all(|k| r.touches()[k].is_some() == data.run_outs[k].is_some()),
                 BlendStart::Edge(_) | BlendStart::Section(..) => true,
             },
             "a blend that runs out has its limit at every end its start names before it is finished"
@@ -421,7 +421,7 @@ mod tests {
 
     use super::*;
     use crate::blend::{BlendSupport, Law, NormalSide, Sample};
-    use crate::blend_surface::{BlendRunOuts, SectionSolution};
+    use crate::blend_surface::{BlendRunOuts, RunOutEnd, SectionSolution};
     use crate::eval::SurfaceEval;
     use crate::pieces::PIECE_POINTS;
     use crate::test_support::blend_fixtures::box_parts;
@@ -506,7 +506,7 @@ mod tests {
 
     #[test]
     fn a_build_that_runs_out_keeps_its_limit_and_its_data_end_there_without_a_section() {
-        let ends = [Some([Vec2::ZERO; 2]), None];
+        let ends = [Some(RunOutEnd::Tangent([Vec2::ZERO; 2])), None];
         let start = BlendStart::RunOuts(BlendRunOuts {
             start: (5.0, [Vec2::ZERO; 2]),
             ends,
@@ -527,7 +527,7 @@ mod tests {
     fn a_build_finished_without_the_limit_of_a_run_out_is_a_violated_precondition() {
         let start = BlendStart::RunOuts(BlendRunOuts {
             start: (5.0, [Vec2::ZERO; 2]),
-            ends: [Some([Vec2::ZERO; 2]), None],
+            ends: [Some(RunOutEnd::Tangent([Vec2::ZERO; 2])), None],
         });
         let build = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
         let _ = build.finished(zero_chunk(0.0, 10.0));
@@ -672,7 +672,7 @@ mod tests {
     fn a_second_limit_at_one_end_is_a_violated_precondition() {
         let start = BlendStart::RunOuts(BlendRunOuts {
             start: (5.0, [Vec2::ZERO; 2]),
-            ends: [Some([Vec2::ZERO; 2]), None],
+            ends: [Some(RunOutEnd::Tangent([Vec2::ZERO; 2])), None],
         });
         let mut build = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
         build.set_run_out(0, limit_at(0.0));
@@ -684,7 +684,7 @@ mod tests {
     fn a_limit_away_from_its_end_is_a_violated_precondition() {
         let start = BlendStart::RunOuts(BlendRunOuts {
             start: (5.0, [Vec2::ZERO; 2]),
-            ends: [Some([Vec2::ZERO; 2]), None],
+            ends: [Some(RunOutEnd::Tangent([Vec2::ZERO; 2])), None],
         });
         let mut build = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
         build.set_run_out(0, limit_at(1.0));

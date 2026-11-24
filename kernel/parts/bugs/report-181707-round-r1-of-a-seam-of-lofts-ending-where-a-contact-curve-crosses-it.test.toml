@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-18-181707: three lofts between a sketch on Top and one 90 above, one added to the body of another, then an edge between two of them rounded with r = 1 (Fillet 11), propagated. The edge is the intersection of two loft surfaces, made by the union; near its end it leaves their intersection within its tolerance (4.3e-5), and one contact curve of the ball crosses it 0.073 before that end while the faces still open, by 0.096 degrees at the vertex; the round failed with TooBig. Phase A splits the edge where that contact curve crosses it, the stretch beyond stays sharp, and the blend ends at the cross section through the new vertex, an edge of 4.1e-3 on the support of the other contact curve."
+
+[[bodies]]
+name = "Loft 4 · Body()"
+shells = 1
+faces = 8
+edges = 16
+vertices = 10
+genus = 0
+volume = 479356.6917309418
+area = 42896.30028847968
+centroid = [13.36986333130216, 3.978056522650321, 46.75673008210517]

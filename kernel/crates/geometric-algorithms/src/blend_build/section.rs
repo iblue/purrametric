@@ -13,6 +13,24 @@ use pm_numerics::{
 
 use super::Build;
 
+/// The characteristic circle of the balls at a solution of the system, with the places of its contact points on it
+/// ([`Build::circle_of`]).
+///
+/// Invariant: `e` and `across` are perpendicular unit vectors, both perpendicular to the motion of the ball; `rho` > 0.
+/// Established by [`Build::circle_of`].
+struct SectionCircleOf {
+    /// The centre of the circle.
+    centre: Vec3,
+    /// The shoulder direction: towards the edge, at place 0.
+    e: Vec3,
+    /// The direction at place π/2.
+    across: Vec3,
+    /// The radius of the circle.
+    rho: f64,
+    /// The places of the contact points, left and right: their angles about the centre from `e`.
+    places: [f64; 2],
+}
+
 impl Build<'_> {
     /// The derivative by u of the point of the fit of a solution ([`Self::fit_point`]): of the centre M, the radius
     /// vectors X and Y and the parameters of the contact points, in closed form from the solution and its second
@@ -200,16 +218,96 @@ impl Build<'_> {
         Range::new(self.definition.t0(), self.definition.t1()).holds(u) != Placement::Within
     }
 
-    /// The cross section of a solution: the characteristic circle of the balls. With a the direction of the motion of
-    /// the ball, the circle lies in the plane perpendicular to a at the offset c = −r·r′ / |M′| from the ball, with
-    /// radius ρ = √(r² − c²); for a constant radius c = 0. The shoulder direction e is the part of edge(u) − centre
-    /// perpendicular to a.
+    /// The cross section of a solution: the characteristic circle of the balls ([`Self::circle_of`]) with both contact
+    /// points on their sides of its shoulder.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] where there is no circle ([`Self::circle_of`]), or the contact points lie on the
+    /// wrong sides of the shoulder.
+    pub(super) fn cross_section(&self, s: &SectionSolution) -> Result<CrossSection, SolveError> {
+        let circle = self.circle_of(s)?;
+        let [vl, vr] = circle.places;
+        let rho = circle.rho;
+        // Each contact point on its side of the shoulder by more than the linear resolution along the circle (the
+        // place times the radius); within it the point lies at the shoulder, and the sides are not decided, unless the
+        // surface runs out, where both contact points come up to the shoulder.
+        let left = classify(vl * rho, LINEAR_RESOLUTION);
+        let right = classify(vr * rho, LINEAR_RESOLUTION);
+        // Only over the range of the surface, where its ends are known: a continuation beyond the far end of a surface
+        // that runs out at its other end, where the supports become tangent once more, has no section there, like any
+        // other surface. No limit section holds the fit at such a place, and the plane of the circle turns freely there
+        // as the band closes (see [`Self::section_deviation`]).
+        let runs_out = matches!(self.definition.start(), BlendStart::RunOuts(_)) && !self.beyond_the_range(s.u);
+        match (left, right) {
+            (Comparison::Less, Comparison::Greater) => {}
+            (Comparison::Less | Comparison::Within, Comparison::Greater | Comparison::Within) if runs_out => {}
+            (Comparison::Within | Comparison::Greater, _) | (_, Comparison::Less | Comparison::Within) => {
+                return Err(SolveError::NotConverged);
+            }
+        }
+        if self.definition.is_chord() {
+            return self.chord_section(s);
+        }
+        // At the run-out itself both contact points lie at the shoulder by definition, with what rounding leaves of it.
+        let (vl, vr) = if self.run_out_at(s.u).is_some() {
+            (0.0, 0.0)
+        } else {
+            (vl, vr)
+        };
+        let (x, y) = (circle.e * rho, circle.across * rho);
+        Ok(CrossSection {
+            ball: s.ball,
+            centre: circle.centre,
+            x,
+            y,
+            contacts: [
+                ContactPoint {
+                    position: s.contacts[0],
+                    uv: Vec2::new(s.x[0], s.x[1]),
+                    v: vl,
+                },
+                ContactPoint {
+                    position: s.contacts[1],
+                    uv: Vec2::new(s.x[2], s.x[3]),
+                    v: vr,
+                },
+            ],
+            contact_rates: s.contact_rates,
+        })
+    }
+
+    /// The signed lengths along the circle of the solution `s` from its shoulder point to its contact points, left and
+    /// right ([`Self::circle_of`]): negative for a contact point on the left of the shoulder, positive on the right,
+    /// where the cross section has each ([`Self::cross_section`]). Where the band is narrow, the shoulder point lies at
+    /// the point of the edge moved along the motion of the ball into the plane of the circle, so these tell where the
+    /// contact curves pass that point of the edge ([`GeometricAlgorithmsBlendSurface::contact_offsets`]).
+    ///
+    /// [`GeometricAlgorithmsBlendSurface::contact_offsets`]: crate::GeometricAlgorithmsBlendSurface::contact_offsets
+    ///
+    /// # Errors
+    /// As for [`Self::circle_of`].
+    ///
+    /// # Cost
+    /// O(1).
+    pub(super) fn contact_offsets(&self, s: &SectionSolution) -> Result<[f64; 2], SolveError> {
+        let circle = self.circle_of(s)?;
+        Ok(circle.places.map(|v| v * circle.rho))
+    }
+
+    /// The characteristic circle of the balls at the solution `s`, before its contact points are checked against the
+    /// shoulder ([`Self::cross_section`]): with a the direction of the motion of the ball, it lies in the plane
+    /// perpendicular to a at the offset c = −r·r′ / |M′| from the ball, with radius ρ = √(r² − c²); for a constant
+    /// radius c = 0. The shoulder direction e is the part of edge(u) − centre perpendicular to a, and the place of a
+    /// contact point is its angle about the centre from e, growing towards e × a.
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] where there is no circle: the ball does not move forward along the edge (the edge
     /// is more tightly curved than the radius), the radius changes faster than the ball moves, or the edge passes
-    /// through the axis of the circle; or the contact points lie on the wrong sides of the shoulder.
-    pub(super) fn cross_section(&self, s: &SectionSolution) -> Result<CrossSection, SolveError> {
+    /// through the axis of the circle.
+    ///
+    /// # Cost
+    /// O(1).
+    fn circle_of(&self, s: &SectionSolution) -> Result<SectionCircleOf, SolveError> {
         let speed = s.ball_rate.length();
         // Only a speed of exactly zero leaves the ball no direction of motion.
         if compare_exact(speed, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal {
@@ -238,56 +336,16 @@ impl Build<'_> {
             .normalized()
             .ok_or(SolveError::NotConverged)?;
         let across = e.cross(a);
-        let (x, y) = (e * rho, across * rho);
         let place = |p: Vec3| {
             let d = p - centre;
             atan2(d.dot(across), d.dot(e))
         };
-        let (vl, vr) = (place(s.contacts[0]), place(s.contacts[1]));
-        // Each contact point on its side of the shoulder by more than the linear resolution along the circle (the
-        // place times the radius); within it the point lies at the shoulder, and the sides are not decided, unless the
-        // surface runs out, where both contact points come up to the shoulder.
-        let left = classify(vl * rho, LINEAR_RESOLUTION);
-        let right = classify(vr * rho, LINEAR_RESOLUTION);
-        // Only over the range of the surface, where its ends are known: a continuation beyond the far end of a surface
-        // that runs out at its other end, where the supports become tangent once more, has no section there, like any
-        // other surface. No limit section holds the fit at such a place, and the plane of the circle turns freely there
-        // as the band closes (see [`Self::section_deviation`]).
-        let runs_out = matches!(self.definition.start(), BlendStart::RunOuts(_)) && !self.beyond_the_range(s.u);
-        match (left, right) {
-            (Comparison::Less, Comparison::Greater) => {}
-            (Comparison::Less | Comparison::Within, Comparison::Greater | Comparison::Within) if runs_out => {}
-            (Comparison::Within | Comparison::Greater, _) | (_, Comparison::Less | Comparison::Within) => {
-                return Err(SolveError::NotConverged);
-            }
-        }
-        if self.definition.is_chord() {
-            return self.chord_section(s);
-        }
-        // At the run-out itself both contact points lie at the shoulder by definition, with what rounding leaves of it.
-        let (vl, vr) = if self.run_out_at(s.u).is_some() {
-            (0.0, 0.0)
-        } else {
-            (vl, vr)
-        };
-        Ok(CrossSection {
-            ball: s.ball,
+        Ok(SectionCircleOf {
             centre,
-            x,
-            y,
-            contacts: [
-                ContactPoint {
-                    position: s.contacts[0],
-                    uv: Vec2::new(s.x[0], s.x[1]),
-                    v: vl,
-                },
-                ContactPoint {
-                    position: s.contacts[1],
-                    uv: Vec2::new(s.x[2], s.x[3]),
-                    v: vr,
-                },
-            ],
-            contact_rates: s.contact_rates,
+            e,
+            across,
+            rho,
+            places: [place(s.contacts[0]), place(s.contacts[1])],
         })
     }
 

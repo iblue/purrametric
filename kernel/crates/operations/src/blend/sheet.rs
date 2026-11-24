@@ -174,6 +174,11 @@ pub(super) enum SheetCurveKind {
     /// The rim of an end face on a support of its blend, from the vertex where the chain ends to the contact curve:
     /// on that face with its curve there, it ends the strip on it; sharp.
     EndOn(FaceId, PCurve),
+    /// The cross section of a blend where it runs out with one contact curve on its edge: from the vertex where that
+    /// contact curve meets the edge to the other contact curve, on the support of that one with its curve there,
+    /// within the tolerance of the edge; it ends the strip on it. The blend touches that support along it within the
+    /// tolerance.
+    RunOut(FaceId, PCurve),
 }
 
 impl SheetCurve {
@@ -225,10 +230,14 @@ impl SheetCurve {
 
 impl SheetCurveKind {
     /// The face of the body on whose surface the curve lies, where it is known: the support of a contact curve, inside
-    /// it or beyond it, and the support on which the rim of an end face lies.
+    /// it or beyond it, the support on which the rim of an end face lies, and the support on which the cross section
+    /// of a blend that runs out lies.
     pub(super) fn surface_of(&self) -> Option<FaceId> {
         match self {
-            SheetCurveKind::Contact(f, _) | SheetCurveKind::Off(f, _) | SheetCurveKind::EndOn(f, _) => Some(*f),
+            SheetCurveKind::Contact(f, _)
+            | SheetCurveKind::Off(f, _)
+            | SheetCurveKind::EndOn(f, _)
+            | SheetCurveKind::RunOut(f, _) => Some(*f),
             SheetCurveKind::Cross
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Extension(_)
@@ -239,11 +248,12 @@ impl SheetCurveKind {
     }
 
     /// The face of the body whose surface the blend touches tangentially along the curve: the support of a contact
-    /// curve, inside it or beyond it. Not the support on which the rim of an end face lies, which the end face meets
-    /// at an angle, nor a curve on an edge, where the blend meets the face beyond it.
+    /// curve, inside it or beyond it, and the support on which the cross section of a blend that runs out lies, within
+    /// the tolerance. Not the support on which the rim of an end face lies, which the end face meets at an angle, nor a
+    /// curve on an edge, where the blend meets the face beyond it.
     pub(super) fn touched(&self) -> Option<FaceId> {
         match self {
-            SheetCurveKind::Contact(f, _) | SheetCurveKind::Off(f, _) => Some(*f),
+            SheetCurveKind::Contact(f, _) | SheetCurveKind::Off(f, _) | SheetCurveKind::RunOut(f, _) => Some(*f),
             SheetCurveKind::EndOn(..)
             | SheetCurveKind::Cross
             | SheetCurveKind::OnEdge(_)
@@ -689,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn a_blend_touches_the_face_of_a_contact_curve_only() {
+    fn a_blend_touches_the_face_of_a_contact_curve_and_of_its_cross_section_where_it_runs_out_only() {
         let mut world = World::new();
         let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
         let edge = world.body(body).edges().next().expect("a block has edges");
@@ -700,6 +710,9 @@ mod tests {
         let pcurve = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
         assert_eq!(SheetCurveKind::Contact(f, pcurve.clone()).touched(), Some(f));
         assert_eq!(SheetCurveKind::Off(f, pcurve.clone()).touched(), Some(f));
+        // The cross section where a contact curve alone meets the edge lies on the other support within the tolerance.
+        let run_out = SheetCurveKind::RunOut(f, pcurve.clone());
+        assert_eq!((run_out.surface_of(), run_out.touched()), (Some(f), Some(f)));
         // The rim of an end face lies on the support, but the blend ends there at an angle.
         let end = SheetCurveKind::EndOn(f, pcurve);
         assert_eq!((end.surface_of(), end.touched()), (Some(f), None));

@@ -1403,7 +1403,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 }
                 None
             }
-            SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) | SheetCurveKind::Cross => Some(true),
+            SheetCurveKind::Contact(..)
+            | SheetCurveKind::Off(..)
+            | SheetCurveKind::Cross
+            | SheetCurveKind::RunOut(..) => Some(true),
             SheetCurveKind::OnEdge(edge) if traced.pieces.iter().any(|piece| piece.rolls_on.contains(&Some(edge))) => {
                 // A cliff edge constrains the contact point, not the tangent plane. Keeping a formerly smooth
                 // edge may create a crease; its earlier smooth flag no longer describes the new pair of faces.
@@ -1518,7 +1521,10 @@ fn imprint_supports(
     }
     let mut whole: BTreeSet<FaceId> = BTreeSet::new();
     for (i, c) in sheet.curves.iter().enumerate() {
-        if let SheetCurveKind::Contact(face, pcurve) | SheetCurveKind::EndOn(face, pcurve) = &c.kind {
+        if let SheetCurveKind::Contact(face, pcurve)
+        | SheetCurveKind::EndOn(face, pcurve)
+        | SheetCurveKind::RunOut(face, pcurve) = &c.kind
+        {
             for piece in pieces_of(split_pieces, curve_edges[i]) {
                 contact_edges.insert(piece, owner[&i]);
                 if uses[i] > 1 {
@@ -3743,7 +3749,7 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
                 let (s, _) = c.curve.project(at, c.t0, c.t1);
                 classify(at.dist(c.curve.eval(s)), c.tol + contact.tolerance()) != Comparison::Greater
             }),
-            SheetCurveKind::EndOn(..) | SheetCurveKind::Section => true,
+            SheetCurveKind::EndOn(..) | SheetCurveKind::Section | SheetCurveKind::RunOut(..) => true,
             SheetCurveKind::Cross
             | SheetCurveKind::Extension(_)
             | SheetCurveKind::ExtensionAcross(..)

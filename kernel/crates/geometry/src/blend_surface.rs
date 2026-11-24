@@ -48,11 +48,13 @@
 //! A support by a curve (a cliff edge) has the parameters (s, φ) of [`CurveSupport`] in the system, and its contact
 //! curve lies on the surface of the face whose edge the curve is.
 //!
-//! **Run-out.** Where the supports become tangent at an end of [t0, t1] ([`BlendRunOuts`]), the contact points fall
-//! together in the common point of the supports; the data hold the limit cross section there ([`RunOutSection`]), the
-//! full circle about its centre with both contact points at the shoulder, so the surface stays regular and only the
-//! band between the contact curves closes in a point. The surface has no cross section beyond that end
-//! ([`DomainLimit::NoSection`]).
+//! **Run-out.** Where the supports become tangent at an end of [t0, t1] ([`BlendRunOuts`], [`RunOutEnd::Tangent`]),
+//! the contact points fall together in the common point of the supports; the data hold the limit cross section there
+//! ([`RunOutSection`]), the full circle about its centre with both contact points at the shoulder, so the surface stays
+//! regular and only the band between the contact curves closes in a point. The surface has no cross section beyond
+//! that end ([`DomainLimit::NoSection`]). Where a contact curve meets the edge at an end while the supports still open
+//! ([`RunOutEnd::Meets`]), that contact point lies at the shoulder there, and the cross section is solved as anywhere
+//! else.
 //!
 //! **Chord.** A chamfer has the same system with one offset per side: the centre C lies at `left` from the left and at
 //! `right` from the right support. Its cross section is the straight line through both contact points L and R, which
@@ -992,7 +994,7 @@ pub struct RunOutSection {
     pub anchor: (SectionSolution, Vec3),
 }
 
-/// The ends of a blend surface where its supports become tangent, with the place where they are not.
+/// The ends of a blend surface where it runs out, with the place where its supports open.
 ///
 /// Invariant: at least one end is given, and `start.0` lies strictly inside [t0, t1], where the supports open.
 /// Established by the operation, which knows the opening of the edge.
@@ -1000,9 +1002,45 @@ pub struct RunOutSection {
 pub struct BlendRunOuts {
     /// A parameter inside the range and the parameters on the left and the right support of a point near edge(u) there.
     pub start: (f64, [Vec2; 2]),
-    /// Per end of the range, t0 and t1, where the supports become tangent: the parameters on the left and the right
-    /// support of the point they share there.
-    pub ends: [Option<[Vec2; 2]>; 2],
+    /// Per end of the range, t0 and t1, how the blend runs out there; none at an end where it does not.
+    pub ends: [Option<RunOutEnd>; 2],
+}
+
+/// How a blend surface runs out at an end of its range: a contact curve meets the edge there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RunOutEnd {
+    /// The supports become tangent there: the parameters on the left and the right support of the point they share.
+    /// Both contact curves meet the edge in it, and the system of the cross section is singular there; the data hold
+    /// the limit of the cross section ([`RunOutSection`]), and the surface has no cross section beyond that end.
+    Tangent([Vec2; 2]),
+    /// A contact curve meets the edge there while the supports still open: the cross section there is solved as
+    /// anywhere else, with that contact point at the shoulder.
+    Meets,
+}
+
+impl RunOutEnd {
+    /// The parameters of the point where the supports touch at a [`RunOutEnd::Tangent`] end; none at an end where they
+    /// still open.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn touch(self) -> Option<[Vec2; 2]> {
+        match self {
+            RunOutEnd::Tangent(seeds) => Some(seeds),
+            RunOutEnd::Meets => None,
+        }
+    }
+}
+
+impl BlendRunOuts {
+    /// Per end of the range, the parameters of the point where the supports touch there ([`RunOutEnd::touch`]): the
+    /// ends whose cross section is a limit.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn touches(&self) -> [Option<[Vec2; 2]>; 2] {
+        self.ends.map(|end| end.and_then(RunOutEnd::touch))
+    }
 }
 
 /// Where the first cross section of a blend surface is found, from which every other is marched.
@@ -1018,8 +1056,9 @@ pub enum BlendStart {
     /// contact points of a cross section known there: the piece after a change of support starts at the cross
     /// section where the piece before it ends, and the edge does not lie on its new support.
     Section(f64, [Vec2; 2]),
-    /// Inside the range by continuation in the radius as for [`BlendStart::Edge`], since the supports are tangent at an
-    /// end of the range: the edge has no cross section to grow from there, and the surface ends at that end.
+    /// Inside the range by continuation in the radius as for [`BlendStart::Edge`], since the blend runs out at an end
+    /// of the range: the edge has no cross section to grow from there where the supports are tangent, and a contact
+    /// point lies at the shoulder there where a contact curve meets the edge.
     RunOuts(BlendRunOuts),
 }
 
@@ -1657,15 +1696,17 @@ impl BlendSurface {
     /// corrector of an intersection on the band no longer converged; the check fails only the fold, a band that moves
     /// forward everywhere passes.
     ///
-    /// A surface that runs out at both ends is checked at its contact points only: its band closes at both run-outs,
-    /// so that no blend beside it takes over and nothing cuts it between its contact curves, and it goes through a fold
-    /// of its shoulder as the rolled surface.
+    /// A surface whose supports become tangent at both ends ([`BlendRunOuts::touches`]) is checked at its contact
+    /// points only: its band closes at both run-outs in the limit of its cross section, so that no blend beside it
+    /// takes over and nothing cuts it between its contact curves, and it goes through a fold of its shoulder as the
+    /// rolled surface. An end where a contact curve meets the edge ([`RunOutEnd::Meets`]) has a cross section solved as
+    /// anywhere else, no limit, and counts as any other end.
     ///
-    /// A surface that runs out at one end only is checked across its band as any other. At its other end the
-    /// chain goes on into a blend beside it, which cuts the band between its contact curves, and a fold of the shoulder
-    /// there stays in the face: a round of r = 1.5 that runs on from a round of r = 1 into its run-out along an arc
-    /// whose centre path bends more tightly than the radius at the joint (1 − r · κ · cos θ = −0.2 at the shoulder)
-    /// folded its face there, an invalid body, where checked at its contact points only.
+    /// A surface whose supports become tangent at one end only is checked across its band as any other. Where the
+    /// chain goes on at its other end into a blend beside it, which cuts the band between its contact curves, a fold of
+    /// the shoulder there stays in the face: a round of r = 1.5 that runs on from a round of r = 1 into its run-out
+    /// along an arc whose centre path bends more tightly than the radius at the joint (1 − r · κ · cos θ = −0.2 at the
+    /// shoulder) folded its face there, an invalid body, where checked at its contact points only.
     ///
     /// The exact cross section comes from `section`; this function solves none itself. A knot where `section` gives
     /// an error has no cross section to fold: it is passed over, and where every knot fails, nothing is said to fold.
@@ -1701,7 +1742,8 @@ impl BlendSurface {
                     (rate.centre + rate.x).dot(a),
                     "the motion at both contact points, the smaller of which decides; a tie changes nothing",
                 )
-            } else if matches!(self.definition.start, BlendStart::RunOuts(r) if r.ends.iter().all(Option::is_some)) {
+            } else if matches!(self.definition.start, BlendStart::RunOuts(r) if r.touches().iter().all(Option::is_some))
+            {
                 smaller_exact(
                     wave.range(vl, vl).lo(),
                     wave.range(vr, vr).lo(),

@@ -60,10 +60,15 @@
 //!   at corners around its period; a contact point at a pole outside its support, or a ball that rolls along a cliff
 //!   edge while another contact curve meets it, stays [`BlendUnsupported::Ring`]. A ring edge whose contact curves stay
 //!   inside or outside their supports or lie on a ring edge of them becomes an annulus.
-//! - **Runouts** where the supports become tangent at an end of an edge (`PieceEnd::RunOut`): the contact curves meet
-//!   in the vertex, and the band closes there. Where the opening changes its sign inside an edge, phase A splits the
-//!   edge at the zero, and the pieces run out there, each for itself: a run-out is no joint. An opening that vanishes
-//!   inside an edge without changing its sign, or over more than an end, stays [`BlendUnsupported::RunOut`].
+//! - **Runouts** where a contact curve meets the edge (`PieceEnd::RunOut`): where the supports become tangent at an end
+//!   of an edge, both contact curves meet in the vertex, and the band closes there. Where the opening changes its sign
+//!   inside an edge, phase A splits the edge at the zero, and the pieces run out there, each for itself: a run-out is
+//!   no joint. Where an edge leaves the intersection of its faces within its tolerance, one contact curve crosses it
+//!   while the supports still open: phase A splits the edge there, the stretch beyond stays sharp, and the piece ends
+//!   at the cross section through the new vertex, closed in a point within the minimum size, otherwise by its cross
+//!   curve as an edge on the other support. An opening that vanishes inside an edge without changing its sign, or over
+//!   more than an end, a contact curve that crosses the edge and back, and one that meets it alone within the minimum
+//!   size of a vertex stay [`BlendUnsupported::RunOut`].
 //! - **Folds:** a band that folds over itself is trimmed only where it folds beyond the axis of a folded blend, a
 //!   lemon torus or a sphere between two joints of its chain (an arc more tightly curved than the radius): the band
 //!   ends at its apex on the axis and the blends beside it meet each other below it (`trace::trimmed_folds`). Where

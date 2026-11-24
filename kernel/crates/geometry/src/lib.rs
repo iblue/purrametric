@@ -128,8 +128,8 @@ pub use blend_conic::{CONIC_REACH, CONIC_REACH_WEIGHT, ConicArc};
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,
     BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH,
-    CrossSection, RunOutSection, SectionCircle, SectionFit, SectionPoint, SectionSolution, TUBE_CONE_HALVINGS,
-    TUBE_PROOF_HALVINGS,
+    CrossSection, RunOutEnd, RunOutSection, SectionCircle, SectionFit, SectionPoint, SectionSolution,
+    TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS,
 };
 pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 pub use chart::{CHART_PIECES, Chart, ChartAxis};

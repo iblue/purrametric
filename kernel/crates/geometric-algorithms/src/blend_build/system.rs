@@ -559,6 +559,24 @@ impl Build<'_> {
             BlendStart::Edge(seeds) => (self.definition.t0(), seeds),
             BlendStart::RunOuts(r) => r.start,
         };
+        self.grown_at(at, seeds, grown)
+    }
+
+    /// The cross section at `at` by continuation in the radius ([`Self::first`]): at radius 0 both contact points are
+    /// edge(at), at `seeds`, the parameters on the left and the right support of a point near it; while a recording
+    /// runs, `grown` receives the centre at each radius on the way.
+    ///
+    /// # Errors
+    /// The error of a Newton on the way, or of the solve at the full radius ([`Self::solve`]).
+    ///
+    /// # Cost
+    /// [`BLEND_MARCH_HALVINGS`] + 2 Newton solves.
+    pub(crate) fn grown_at(
+        &self,
+        at: f64,
+        seeds: [Vec2; 2],
+        grown: &mut Vec<Vec3>,
+    ) -> Result<SectionSolution, SolveError> {
         let r = self.radius(at)?;
         let mut x = [seeds[0].x, seeds[0].y, seeds[1].x, seeds[1].y];
         let (lower, upper) = self.bounds(&x);

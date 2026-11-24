@@ -50,20 +50,20 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 38,
+        "CurveEvaluations": 46,
         "Projections": 2
       }
     },
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 3
+        "CurveEvaluations": 5
       }
     },
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 1281,
+        "CurveEvaluations": 1292,
         "Projections": 2,
         "QuadratureIntervals": 8,
         "SurfaceEvaluations": 736
@@ -72,8 +72,8 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 479,
-        "SurfaceEvaluations": 38
+        "CurveEvaluations": 579,
+        "SurfaceEvaluations": 74
       }
     }
   ]

@@ -12,11 +12,11 @@
       "edges": 0,
       "vertices": 0,
       "genus": 0,
-      "volume": 1853333.2755470085,
+      "volume": 1853333.275547008,
       "area": 72965.87699003967,
       "centroid": [
         -112.68742382526398,
-        5.368968471884726,
+        5.368968471884728,
         76.2
       ],
       "min": [
@@ -56,7 +56,7 @@
         "IsolationParts": 4,
         "LeafCopies": 4,
         "Projections": 80,
-        "SurfaceEvaluations": 19,
+        "SurfaceEvaluations": 51,
         "SurfaceIntersections": 1
       }
     }

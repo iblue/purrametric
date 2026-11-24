@@ -21,7 +21,10 @@
 //! the contact points fall together in the common point S of the supports and the system is singular, since all its
 //! columns lie in the common tangent plane. The cross section there is the limit: the centre S ± r·n in closed form
 //! with the common normal n, the full circle about it, and both contact points at the shoulder, which the data keep
-//! ([`RunOutSection`](pm_geometry::RunOutSection)).
+//! ([`RunOutSection`](pm_geometry::RunOutSection)). Where a contact curve meets the edge at an end while the supports
+//! still open ([`RunOutEnd::Meets`](pm_geometry::RunOutEnd::Meets)), the system is regular there and the surface grows
+//! from inside the range as at a tangent end, without a limit; before the surface is built, the side test of
+//! [`GeometricAlgorithmsBlendSurface::contact_offsets`] tells where that happens.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -31,7 +34,7 @@ use pm_geometry::{
     BlendSurfaceError, ContactPoint, Continuation, CrossSection, Curve, DomainLimit, PCurve, SupportSide,
 };
 use pm_numerics::{
-    Comparison, Placement, Range, SolveError, Vec3, compare_exact, compare_parameters, cos, same_parameter, sin,
+    Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, cos, same_parameter, sin,
 };
 
 mod blended;
@@ -219,6 +222,69 @@ pub trait GeometricAlgorithmsBlendSurface {
         continuation: Option<Arc<dyn Continuation>>,
     ) -> Result<BlendSurface, BlendSurfaceError>;
 
+    /// Where the contact points of the ball of the blend between `left` and `right` along `edge` lie at u, from the
+    /// edge across it: the cross section at u found by continuation in the radius from edge(u) at `seeds`, the
+    /// parameters on the left and the right support of a point near it (as [`BlendStart::Edge`] finds it at t0), and
+    /// per side the signed length along its circle from the shoulder point, the point of the circle towards the edge,
+    /// to the contact point. Each contact point lies on its side of the edge where its length is negative on the left
+    /// and positive on the right; there the cross section has it ([`BlendSurface::section_at`]). Where the band is
+    /// narrow, the shoulder point lies at edge(u) moved along the motion of the ball into the plane of the circle: a
+    /// length that vanishes tells that the contact curve of its side passes through edge(u), and its sign on which side
+    /// of the edge the contact curve runs there. Where the plane of the circle holds edge(u), the lengths are the
+    /// distances of the contact points from the edge up to the second order of the band. The side test of a blend that
+    /// may run out along the edge, before its surface is built: no surface is built, only the first cross section of
+    /// one at u.
+    ///
+    /// # Preconditions
+    /// As for [`BlendSurface::new`] with the range `range` and u in it; the supports are surfaces, not curves.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] at u where the continuation in the radius finds no ball (the supports are
+    /// tangent at edge(u), where the system is singular), or the ball has no circle ([`BlendSurface::section_at`]);
+    /// [`BlendSurfaceError::Unsupported`] as for [`BlendSurface::new`].
+    ///
+    /// # Cost
+    /// [`BLEND_MARCH_HALVINGS`] + 2 Newton solves of the system of four unknowns; for a course that is not constant the
+    /// arc length of the edge over `range`.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
+    /// use pm_geometry::{BlendSection, BlendSupport, BlendSurface, Curve, Frame, Law, Line, NormalSide};
+    /// use pm_geometry::{Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let plane = |origin, normal| Surface::Plane(Plane::new(Frame::new(origin, normal, Vec3::X).expect("a frame")));
+    /// let (front, top) = (plane(Vec3::ZERO, -Vec3::Y), plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z));
+    /// let corner = Vec3::new(0.0, 0.0, 10.0);
+    /// let seed = |s: &Surface| s.uv_of(corner, Vec2::ZERO).expect("a plane has the parameters of every point");
+    /// // The ball of r = 2 between two perpendicular planes touches each on its side, an eighth of a turn about its
+    /// // centre from the shoulder point at the edge: π/4 · r along its circle.
+    /// let [left, right] = BlendSurface::contact_offsets(
+    ///     BlendSupport::Surface(front.clone(), NormalSide::Negative),
+    ///     BlendSupport::Surface(top.clone(), NormalSide::Negative),
+    ///     Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     Curve::Line(Line::new(corner, Vec3::X)),
+    ///     (0.0, 5.0),
+    ///     1.0,
+    ///     [seed(&front), seed(&top)],
+    /// )
+    /// .expect("a ball fits between two perpendicular planes");
+    /// let quarter = std::f64::consts::FRAC_PI_4 * 2.0;
+    /// assert!((left + quarter).abs() < 1e-9 && (right - quarter).abs() < 1e-9);
+    /// ```
+    fn contact_offsets(
+        left: BlendSupport,
+        right: BlendSupport,
+        section: Arc<BlendSection>,
+        edge: Curve,
+        range: (f64, f64),
+        u: f64,
+        seeds: [Vec2; 2],
+    ) -> Result<[f64; 2], BlendSurfaceError>;
+
     /// The surface over the window [w0, w1] of u, as far as its cross sections reach: a new value with every chunk of
     /// this one, and on each side where the window reaches beyond the end of the data the next chunks up to the first
     /// that holds the end of the window, each whole, at the end the definition fixes for it
@@ -313,7 +379,7 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         let definition = BlendDefinition::new(left, right, section, edge, (t0, t1), start)?;
         let mut build = BlendBuild::new(definition, continuation)?;
         if let BlendStart::RunOuts(r) = start {
-            for (k, end) in r.ends.iter().enumerate() {
+            for (k, end) in r.touches().iter().enumerate() {
                 if let Some(seeds) = end
                     && Build::of(&build).offset_collapses(if k == 0 { t0 } else { t1 }, *seeds)
                 {
@@ -323,7 +389,7 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
             let first = Build::of(&build)
                 .first()
                 .map_err(|_| BlendSurfaceError::NoSection(r.start.0))?;
-            for (k, end) in r.ends.iter().enumerate() {
+            for (k, end) in r.touches().iter().enumerate() {
                 if let Some(seeds) = end {
                     let limit = Build::of(&build).run_out_section(k, *seeds, first);
                     build.set_run_out(
@@ -335,6 +401,23 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         }
         let core = Build::of(&build).core().map_err(BlendSurfaceError::NoSection)?;
         Ok(build.finished(core))
+    }
+
+    fn contact_offsets(
+        left: BlendSupport,
+        right: BlendSupport,
+        section: Arc<BlendSection>,
+        edge: Curve,
+        range: (f64, f64),
+        u: f64,
+        seeds: [Vec2; 2],
+    ) -> Result<[f64; 2], BlendSurfaceError> {
+        let definition = BlendDefinition::new(left, right, section, edge, range, BlendStart::Edge(seeds))?;
+        let build = BlendBuild::new(definition, None)?;
+        let at = Build::of(&build);
+        at.grown_at(u, seeds, &mut Vec::new())
+            .and_then(|s| at.contact_offsets(&s))
+            .map_err(|_| BlendSurfaceError::NoSection(u))
     }
 
     fn extended(&self, w0: f64, w1: f64) -> BlendSurface {

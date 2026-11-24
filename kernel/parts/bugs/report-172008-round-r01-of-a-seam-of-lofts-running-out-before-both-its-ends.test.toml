@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-17-172008: two lofts between a sketch on Top and a circle 96 above, united, then the edge between them rounded with r = 0.1 (Fillet 3), propagated. The edge is the intersection of two loft surfaces, made by the union; near both its ends it leaves their intersection within its tolerance (2.4e-5), and a contact curve of the ball crosses it 0.18 after its start and 0.26 before its end while the faces still open, by 0.05 and 0.08 degrees at the vertices; the round failed with TooBig. Phase A splits the edge at both places, the stretches beyond stay sharp, and the blend ends at the cross sections through the new vertices: at the start a point, its width within the minimum size, at the end an edge of 3.8e-4 on the support of the other contact curve."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 6
+edges = 11
+vertices = 7
+genus = 0
+volume = 335659.67314770754
+area = 28653.801970683016
+centroid = [0.00000000045341300578585843, -0.29620690647422143, 54.699323552381756]

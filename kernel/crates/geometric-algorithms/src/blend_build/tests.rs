@@ -135,7 +135,7 @@ pub(crate) fn tubes_in_a_t(tube: f64, r: f64) -> BlendSurface {
         t1,
         BlendStart::RunOuts(BlendRunOuts {
             start,
-            ends: [Some(first), Some(last)],
+            ends: [Some(RunOutEnd::Tangent(first)), Some(RunOutEnd::Tangent(last))],
         }),
     )
     .expect("a ball fits along the whole edge")
@@ -207,7 +207,7 @@ fn a_surface_that_runs_out_at_one_end_has_no_section_where_it_would_run_out_agai
         t1,
         BlendStart::RunOuts(BlendRunOuts {
             start: ((t0 + t1) / 2.0, start),
-            ends: [Some(first), None],
+            ends: [Some(RunOutEnd::Tangent(first)), None],
         }),
     )
     .expect("a ball fits along the edge");
@@ -263,7 +263,7 @@ fn a_band_that_runs_out_at_one_end_only_folds_at_its_shoulder_where_one_closed_a
         half,
         BlendStart::RunOuts(BlendRunOuts {
             start: (t0 / 2.0, start),
-            ends: [Some(first), None],
+            ends: [Some(RunOutEnd::Tangent(first)), None],
         }),
     )
     .expect("a ball fits along the half of the edge");
@@ -283,6 +283,113 @@ fn a_surface_that_runs_out_is_regular_at_that_end() {
         assert!(d.at(1, 0).length() > ANGULAR_RESOLUTION);
         assert!(d.at(0, 1).length() > ANGULAR_RESOLUTION);
     }
+}
+
+/// The front plane y = 0 and the top plane z = 10 of a box, both with the centre of a ball in the material, and a line
+/// along x on the top plane `shift` away from their corner edge towards the inside of the top: the supports, the
+/// cross section of r = 2 and the edge of [`BlendSurface::contact_offsets`] and of a surface along it, with the seeds
+/// at x = `at`.
+fn shifted_corner(shift: f64, at: f64) -> (BlendSupport, BlendSupport, Arc<BlendSection>, Curve, [Vec2; 2]) {
+    let front = plane(Vec3::ZERO, -Vec3::Y);
+    let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, shift, 10.0), Vec3::X));
+    let s = seeds(&front, &top, &edge, at);
+    (
+        BlendSupport::Surface(front, NormalSide::Negative),
+        BlendSupport::Surface(top, NormalSide::Negative),
+        circular(Law::Constant(2.0)),
+        edge,
+        s,
+    )
+}
+
+#[test]
+fn the_contact_offsets_of_a_ball_tell_on_which_side_of_the_edge_its_contact_curves_pass() {
+    let offsets = |shift: f64| {
+        let (left, right, section, edge, s) = shifted_corner(shift, 1.0);
+        BlendSurface::contact_offsets(left, right, section, edge, (0.0, 5.0), 1.0, s).expect("a ball in the corner")
+    };
+    // At the corner both contact points lie an eighth of a turn from the shoulder, each on its side.
+    let quarter = PI / 4.0 * 2.0;
+    let [left, right] = offsets(0.0);
+    assert!(
+        (left + quarter).abs() < 1e-9 && (right - quarter).abs() < 1e-9,
+        "{left}, {right}"
+    );
+    // The ball stays where it is; the edge 2 inside the top runs through its contact point there, and beyond it the
+    // contact curve on the top passes the edge on the far side.
+    let [left, right] = offsets(2.0);
+    assert!(left < -LINEAR_RESOLUTION && right.abs() < 1e-9, "{left}, {right}");
+    let [_, right] = offsets(3.0);
+    assert!(right < -LINEAR_RESOLUTION, "{right}");
+}
+
+#[test]
+fn a_ball_between_supports_that_touch_along_the_edge_has_no_contact_offsets() {
+    let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+    let s = seeds(&top, &top, &edge, 1.0);
+    let support = BlendSupport::Surface(top, NormalSide::Negative);
+    let found = BlendSurface::contact_offsets(
+        support.clone(),
+        support,
+        circular(Law::Constant(2.0)),
+        edge,
+        (0.0, 5.0),
+        1.0,
+        s,
+    );
+    assert_eq!(found, Err(BlendSurfaceError::NoSection(1.0)));
+}
+
+#[test]
+fn a_surface_whose_contact_curve_meets_the_edge_at_an_end_has_its_contact_point_at_the_shoulder_there() {
+    // Along the edge 2 inside the top the contact curve on the top lies on it: at the shoulder of every cross section.
+    // A plain surface has no cross section there; one that runs out where that contact curve meets the edge does, and
+    // its cross section there is the one of the corner, without a limit.
+    let (left, right, section, edge, s) = shifted_corner(2.0, 0.0);
+    let plain = BlendSurface::new(
+        left.clone(),
+        right.clone(),
+        section.clone(),
+        edge.clone(),
+        0.0,
+        5.0,
+        BlendStart::Edge(s),
+    );
+    assert!(matches!(plain, Err(BlendSurfaceError::NoSection(_))), "{plain:?}");
+    let meets = BlendSurface::new(
+        left,
+        right,
+        section,
+        edge,
+        0.0,
+        5.0,
+        BlendStart::RunOuts(BlendRunOuts {
+            start: (2.5, s),
+            ends: [Some(RunOutEnd::Meets), None],
+        }),
+    )
+    .expect("a ball along the whole edge");
+    assert!(
+        !meets.runs_out(0) && !meets.runs_out(1),
+        "no limit at an end where the supports open"
+    );
+    let c = meets.section_at(0.0).expect("a cross section at the end");
+    assert!(c.ball.dist(Vec3::new(0.0, 2.0, 8.0)) < SECTION_MATCH, "{:?}", c.ball);
+    assert!(c.contacts[1].position.dist(Vec3::new(0.0, 2.0, 10.0)) < SECTION_MATCH);
+}
+
+#[test]
+fn the_ends_where_a_blend_runs_out_name_where_its_supports_touch() {
+    let point = [Vec2::new(1.0, 2.0), Vec2::new(3.0, 4.0)];
+    assert_eq!(RunOutEnd::Tangent(point).touch(), Some(point));
+    assert_eq!(RunOutEnd::Meets.touch(), None);
+    let ends = BlendRunOuts {
+        start: (0.5, point),
+        ends: [Some(RunOutEnd::Meets), Some(RunOutEnd::Tangent(point))],
+    };
+    assert_eq!(ends.touches(), [None, Some(point)]);
 }
 
 /// The quarter of the ellipse of [`tubes_in_a_t`] from its middle to its end below, as a rational cubic NURBS over
@@ -329,7 +436,7 @@ fn tubes_in_a_t_along(tube: f64, edge: Curve, r: f64) -> BlendSurface {
         1.0,
         BlendStart::RunOuts(BlendRunOuts {
             start,
-            ends: [None, Some(last)],
+            ends: [None, Some(RunOutEnd::Tangent(last))],
         }),
     )
     .expect("a ball fits along the whole edge")

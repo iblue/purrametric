@@ -4,25 +4,31 @@
 //! different convexity end at a vertex, the chains of one convexity are blended first and those of the other on the
 //! result.
 //!
-//! A blend runs out where the supports of its edge become tangent: there its contact curves meet the edge, and its band
-//! closes in a point. Where that happens inside an edge, at a zero of the opening, the edge is split there, and each
-//! piece opens to one side and runs out at the place. A run-out is no joint: pieces that meet at it end there each for
-//! itself, and a chain does not go on through it.
+//! A piece of a blend reaches along its edge as far as the ball touches both supports each on its side of the edge, and
+//! it runs out where one of its contact curves meets the edge: where the supports become tangent, both contact curves
+//! meet it and the band closes in a point; where an edge that lies on its faces within its tolerance leaves their
+//! intersection, one contact curve crosses it while the supports still open, and the cross section there closes the
+//! band, in a point within the minimum size, otherwise as an edge on the other support. Where that happens inside an
+//! edge, the edge is split there; each piece that opens to one side is blended and runs out at the place, and a piece
+//! beyond a place where one contact curve alone crosses the edge stays as it is. A run-out is no joint: pieces that
+//! meet at it end there each for itself, and a chain does not go on through it.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{BlendSection, Coincidence, CurveEval};
+use pm_geometry::{BlendSection, BlendSurfaceError, Coincidence, CurveEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, Roots, Vec3, classify, compare_with_tolerance, cos,
-    larger_exact, part_bounds,
+    ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, Roots, Vec3, classify, compare_exact, compare_with_tolerance,
+    cos, larger_exact, largest_exact, part_bounds, second_order_reach,
 };
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
 
-use super::trace::{Continuations, edge_blend};
+use super::trace::{Continuations, contact_offsets_at, edge_blend, support_lanes};
 use super::{BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, MixedOrder};
 use crate::imprint::{EdgePieces, EdgeSplit, split_edges};
 
@@ -51,9 +57,9 @@ pub(super) struct Chain {
     /// Per end of an edge of the chain where the chain ends although an edge continues it there, which propagation
     /// admitted but whose own check failed: that failure, the reason why the chain does not go on ([`grow`]).
     pub refused: BTreeMap<End, BlendError>,
-    /// Per edge of the chain, whether the supports become tangent at its start and at its end ([`check`]). Ends listed
-    /// here are no ends of the chain to continue; they close in a point.
-    pub run_outs: BTreeMap<EdgeId, [bool; 2]>,
+    /// Per edge of the chain, how the blend runs out at its start and at its end ([`check`]), none at an end where it
+    /// does not. Ends where it runs out are no ends of the chain to continue; the cross section there closes the band.
+    pub run_outs: BTreeMap<EdgeId, [Option<RunOut>; 2]>,
 }
 
 impl Chain {
@@ -141,11 +147,28 @@ pub(super) struct Joint {
     pub ends: [End; 2],
 }
 
-/// What phase A found out about an edge that opens to one side: that side, and whether the blend runs out at its ends.
+/// How the band of the blend of an edge closes at an end of the edge where the blend runs out: there a contact curve
+/// meets the edge, and the cross section there closes the band.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunOut {
+    /// The supports become tangent there, within the tolerance of the edge times the radius: both contact curves meet
+    /// the edge in the vertex, and the cross section closes in a point, where the system of the cross section is
+    /// singular.
+    Tangent,
+    /// One contact curve meets the edge there while the supports still open, and the cross section is not surely longer
+    /// than the minimum size: it closes in a point at the vertex.
+    Point,
+    /// One contact curve meets the edge there while the supports still open, and the cross section is surely longer
+    /// than the minimum size: it is an edge of the blend on this face, the support of the other contact curve, from
+    /// the vertex up to that contact point.
+    Section(FaceId),
+}
+
+/// What phase A found out about an edge that opens to one side: that side, and how the blend runs out at its ends.
 #[derive(Clone, Copy, Debug)]
 struct Opening {
-    /// Whether the supports become tangent at the start and at the end of the edge.
-    run_outs: [bool; 2],
+    /// Per end of the edge, the start and the end, how the band closes there where the blend runs out.
+    run_outs: [Option<RunOut>; 2],
     convex: bool,
 }
 
@@ -153,18 +176,22 @@ struct Opening {
 ///
 /// Invariant: the places of `RunsOutAt` are not empty and lie inside the range in the order of the curve, the first
 /// surely farther than the minimum size from the start of the range, the last from its end, and each from the place
-/// before it. Established by [`check`].
+/// before it; `open` has one entry more than the places, at least one of them true. Established by [`check`].
 #[derive(Clone, Debug)]
 enum Checked {
     /// The edge opens to one side over the range.
     Opens(Opening),
     /// The blend runs out at these places inside the range, in the order of the curve; between two of them, and
-    /// between an end of the range and the place next to it, the edge opens to one side.
-    RunsOutAt(Vec<Place>),
+    /// between an end of the range and the place next to it, the edge opens to one side where `open` says so for that
+    /// stretch, in the same order: beyond a place where only one contact curve meets the edge, the ball touches the
+    /// supports on their sides nowhere up to the end or the next place, and the blend leaves that stretch of the edge
+    /// as it is.
+    RunsOutAt { places: Vec<Place>, open: Vec<bool> },
 }
 
-/// A place inside an edge where the blend runs out: a zero of the opening of the edge, where its supports are tangent
-/// and the contact curves of the blend meet the edge from both sides.
+/// A place inside an edge where the blend runs out: where a contact curve of the blend meets the edge, at a zero of the
+/// opening of the edge, where its supports are tangent and both contact curves meet it, or where one contact curve
+/// crosses it while the supports still open.
 #[derive(Clone, Copy, Debug)]
 struct Place {
     /// The parameter of the place on the curve of the edge.
@@ -235,9 +262,17 @@ pub(super) fn chains(
                 let x = world.edge(e);
                 let opening = match check_for(&spec.section, world, e, (x.t0(), x.t1()), radius, smallest) {
                     Ok(Checked::Opens(opening)) => opening,
-                    Ok(Checked::RunsOutAt(places)) => {
+                    Ok(Checked::RunsOutAt { places, open }) => {
                         let pieces = split_at(world, e, &places);
-                        pending.extend(pieces.pieces.iter().rev());
+                        pending.extend(
+                            pieces
+                                .pieces
+                                .iter()
+                                .zip(&open)
+                                .rev()
+                                .filter(|&(_, &opens)| opens)
+                                .map(|(&piece, _)| piece),
+                        );
                         splits.push(pieces);
                         continue;
                     }
@@ -322,12 +357,12 @@ fn check_for(
     }
     match result {
         Ok(Checked::Opens(Opening {
-            run_outs: [true, _], ..
+            run_outs: [Some(_), _], ..
         })) => Err(BlendError::CannotRunOut(edge, range.0)),
         Ok(Checked::Opens(Opening {
-            run_outs: [_, true], ..
+            run_outs: [_, Some(_)], ..
         })) => Err(BlendError::CannotRunOut(edge, range.1)),
-        Ok(Checked::RunsOutAt(places)) => Err(BlendError::CannotRunOut(edge, places[0].t)),
+        Ok(Checked::RunsOutAt { places, .. }) => Err(BlendError::CannotRunOut(edge, places[0].t)),
         Err(BlendError::Unsupported(BlendUnsupported::RunOut(_))) => {
             Err(BlendError::CannotRunOut(edge, (range.0 + range.1) / 2.0))
         }
@@ -340,29 +375,38 @@ fn check_for(
 /// edge of a twisted sweep on both rims of its side face), the radius above its minimum size, and the opening along
 /// it.
 ///
-/// The opening counts as zero where its angle times the radius is at most the tolerance of the edge: there the
-/// contact points lie closer than the tolerance, and the blend has no width. It is sampled at [`CONVEXITY_SAMPLES`]
-/// places over the range. Where two open samples next to each other open to different sides, the faces are tangent
-/// between them, and the blend runs out there: a root search on the signed angle of the opening
-/// ([`Convexity::signed_angle`]) finds the place, where it changes its sign. Samples without opening are admitted only
-/// between two such samples and at an end of the range, where the blend runs out at that end. A ring opens to one side
-/// at every sample.
+/// A piece of the blend reaches along its edge as far as the ball touches both supports each surely on its side of the
+/// edge ([`side_at`]), sampled at [`CONVEXITY_SAMPLES`] places over the range. It ends where one of its contact curves
+/// meets the edge:
+///
+/// - Where two open samples next to each other open to different sides, the faces are tangent between them, and both
+///   contact curves meet the edge there: a root search on the signed angle of the opening ([`Convexity::signed_angle`])
+///   finds the place, where it changes its sign. Samples that do not open are admitted between two such samples.
+/// - Where the sample at an end of the range does not open and the one next to it does, a contact curve meets the edge
+///   between them, or at that end ([`meeting_near_end`]): inside the range at the place where it crosses the edge,
+///   beyond which the stretch up to the end does not open; at the end where the faces are tangent there or a contact
+///   point lies on the edge within its tolerance there.
 ///
 /// A place is no object of its own where it does not lie surely farther than the minimum size
 /// ([`MIN_FEATURE_FACTOR`] times the largest tolerance of the edge and its vertices) from an end of the range or from
-/// the place before it: a place that near an end is that end, where the blend then runs out, and the part of the range
-/// beyond it does not count for the side; a place that near the one before is that one.
+/// the place before it: a place of both contact curves that near an end is that end, where the blend then runs out in
+/// a point, and the part of the range beyond it does not count for the side; a place that near the one before is that
+/// one. A ring opens to one side at every sample.
 ///
 /// # Errors
 /// [`BlendError::LaminarEdge`], [`BlendError::SlitEdge`]; [`BlendError::SmoothEdge`] for an edge stored as smooth or
 /// without opening at every sample; [`BlendError::TooSmall`] for a radius not surely above the minimum size;
-/// [`BlendUnsupported::RunOut`] where the opening vanishes inside the range without changing its sign (the faces touch
-/// and part again) or over more than the sample at an end, where a ring does not open to one side at every sample, and
-/// where no sample opens beyond the places near the ends.
+/// [`BlendUnsupported::RunOut`] where the ball leaves its sides inside the range without the opening changing its sign
+/// (the faces touch and part again, or a contact curve crosses the edge and back) or over more than the sample at an
+/// end, where a ring does not open to one side at every sample, where no sample opens beyond the places near the ends,
+/// where a contact curve alone meets the edge not surely farther than the minimum size from an end, and where the ball
+/// beside the end is not found.
 ///
 /// # Cost
-/// [`CONVEXITY_SAMPLES`] openings; per place a root search by bisection on the opening down to the parameter
-/// resolution, about 50 openings.
+/// [`CONVEXITY_SAMPLES`] openings and the curvatures of both supports across the edge there, and a cross section of the
+/// ball at each sample where the band is narrow enough for a contact curve to meet the edge ([`side_at`]); per place a
+/// root search by bisection down to the parameter resolution, about 50 openings, or about 50 cross sections where one
+/// contact curve crosses the edge.
 fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: f64) -> Result<Checked, BlendError> {
     let e = world.edge(edge);
     if e.lanes().count() != 2 {
@@ -382,37 +426,42 @@ fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: 
         Comparison::Greater => {}
     }
     let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(edge));
-    let samples: Vec<(f64, Option<bool>)> = part_bounds(range.0, range.1, CONVEXITY_SAMPLES - 1)
-        .map(|t| (t, opening_at(e, t, radius)))
+    let openings: Vec<(f64, Option<(bool, f64)>)> = part_bounds(range.0, range.1, CONVEXITY_SAMPLES - 1)
+        .map(|t| (t, opening(e, t, radius)))
         .collect();
-    if samples.iter().all(|&(_, side)| side.is_none()) {
+    if openings.iter().all(|&(_, opens)| opens.is_none()) {
         return Err(BlendError::SmoothEdge(edge));
     }
+    let samples: Vec<(f64, Option<bool>)> = openings
+        .into_iter()
+        .map(|(t, opens)| (t, opens.and_then(|o| side_at(e, t, radius, o))))
+        .collect();
     // A ring has no ends: a place on it would open it into an edge that runs out at both ends, which is not built.
     if e.is_ring() {
         let side = samples[0].1;
         return match side {
             Some(convex) if samples.iter().all(|&(_, s)| s == side) => Ok(Checked::Opens(Opening {
                 convex,
-                run_outs: [false, false],
+                run_outs: [None, None],
             })),
             _ => Err(unsupported()),
         };
     }
     let n = samples.len();
     let open: Vec<usize> = (0..n).filter(|&i| samples[i].1.is_some()).collect();
-    // Without opening over more than the sample at an end: the band has no width beyond that end.
-    if open[0] > 1 || open[open.len() - 1] + 2 < n {
+    // Not open over more than the sample at an end: the band has no width beyond that end.
+    if open.is_empty() || open[0] > 1 || open[open.len() - 1] + 2 < n {
         return Err(unsupported());
     }
-    // The pairs of open samples next to each other, with only samples without opening between them.
+    // The pairs of open samples next to each other, with only samples that do not open between them.
     let mut crossings = Vec::new();
     for pair in open.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         if samples[a].1 != samples[b].1 {
             crossings.push((a, b));
         } else if b > a + 1 {
-            // Between two samples opening to one side the opening vanishes: the faces touch and part again.
+            // Between two samples opening to one side the ball leaves its sides: the faces touch and part again, or a
+            // contact curve crosses the edge and back.
             return Err(unsupported());
         }
     }
@@ -421,38 +470,63 @@ fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: 
     let minimum = MIN_FEATURE_FACTOR * largest;
     let apart = |p: Vec3, q: Vec3| compare_with_tolerance(p.dist(q), minimum, largest) == Comparison::Greater;
     let ends = [e.curve().eval(range.0), e.curve().eval(range.1)];
-    // The places in the order of the curve, each with the open samples on both sides of it.
+    let place_at = |t: f64| Place {
+        t,
+        point: e.curve().eval(t),
+    };
+    let mut runs_out: [Option<RunOut>; 2] = [None, None];
+    // Per end, the place inside the range where a contact curve alone crosses the edge, beyond which the stretch up
+    // to that end does not open.
+    let mut alone: [Option<Place>; 2] = [None, None];
+    for (k, (end, next)) in [(0, 1), (n - 1, n - 2)].into_iter().enumerate() {
+        let Some(convex) = samples[next].1.filter(|_| samples[end].1.is_none()) else {
+            continue;
+        };
+        match meeting_near_end(e, (samples[end].0, samples[next].0), radius, convex)? {
+            Meeting::AtEnd(how) => runs_out[k] = Some(how),
+            Meeting::Inside(t) if apart(ends[k], e.curve().eval(t)) => alone[k] = Some(place_at(t)),
+            // Within the minimum size of the end the place is that end, but the cross section at the end does not hold
+            // the contact point there on its side.
+            Meeting::Inside(_) => return Err(unsupported()),
+        }
+    }
+    // The places of both contact curves in the order of the curve, each with the open samples on both sides of it.
     let mut kept: Vec<(Place, usize, usize)> = Vec::with_capacity(crossings.len());
     // The samples that count for the side where no place stays: those between the places that are the ends.
     let (mut from, mut to) = (0, n - 1);
-    let mut runs_out = [samples[0].1.is_none(), samples[n - 1].1.is_none()];
     for (a, b) in crossings {
         // The derivative is not known: the search bisects, and the place is the change of the sign of the opening.
-        let t =
-            Roots::find_in(signed, samples[a].0, samples[b].0, 0.0).expect("the opening between two faces is finite");
-        let place = Place {
-            t,
-            point: e.curve().eval(t),
-        };
-        match kept.last() {
-            Some(last) if !apart(last.0.point, place.point) => {}
+        let place = place_at(
+            Roots::find_in(signed, samples[a].0, samples[b].0, 0.0).expect("the opening between two faces is finite"),
+        );
+        let before = kept.last().map(|last| last.0.point).or(alone[0].map(|p| p.point));
+        match before {
+            Some(last) if !apart(last, place.point) => {}
             Some(_) => kept.push((place, a, b)),
             None if !apart(ends[0], place.point) => {
                 from = b;
-                runs_out[0] = true;
+                runs_out[0] = Some(RunOut::Tangent);
             }
             None => kept.push((place, a, b)),
         }
     }
     while let Some(&(last, a, _)) = kept.last()
-        && !apart(last.point, ends[1])
+        && !apart(last.point, alone[1].map_or(ends[1], |p| p.point))
     {
         to = a;
-        runs_out[1] = true;
+        if alone[1].is_none() {
+            runs_out[1] = Some(RunOut::Tangent);
+        }
         kept.pop();
     }
-    if !kept.is_empty() {
-        return Ok(Checked::RunsOutAt(kept.into_iter().map(|(place, ..)| place).collect()));
+    if !kept.is_empty() || alone.iter().any(Option::is_some) {
+        let mut places: Vec<Place> = alone[0].into_iter().collect();
+        places.extend(kept.into_iter().map(|(place, ..)| place));
+        places.extend(alone[1]);
+        let mut open = vec![true; places.len() + 1];
+        open[0] = alone[0].is_none();
+        open[places.len()] = alone[1].is_none();
+        return Ok(Checked::RunsOutAt { places, open });
     }
     let Some(convex) = (from..=to).find_map(|i| samples[i].1) else {
         return Err(unsupported());
@@ -463,15 +537,178 @@ fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: 
     }))
 }
 
-/// The side the edge opens to at t, convex or not; empty where it does not open: within the tolerance of the edge the
-/// angle of the opening times the radius is zero, the contact points lie closer than it.
-fn opening_at(e: EdgeRef<'_>, t: f64, radius: f64) -> Option<bool> {
-    let opens = |angle: f64| classify(angle * radius, e.tolerance()) == Comparison::Greater;
-    match e.convexity(t) {
-        Convexity::Convex(angle) if opens(angle) => Some(true),
-        Convexity::Concave(angle) if opens(angle) => Some(false),
-        _ => None,
+/// Where a contact curve of the ball meets the edge near an end of a range that does not open there
+/// ([`meeting_near_end`]).
+#[derive(Clone, Copy, Debug)]
+enum Meeting {
+    /// At the end itself, closing the band so.
+    AtEnd(RunOut),
+    /// Inside the range at this parameter, where a contact curve alone crosses the edge.
+    Inside(f64),
+}
+
+/// Where a contact curve of the ball of radius `radius` meets the edge `e` between `end`, the parameter of the sample
+/// at an end of a range where the ball does not touch both supports on their sides ([`side_at`]), and `next`, that of
+/// the sample next to it, where it does and opens to `convex`.
+///
+/// At the end where the faces are tangent there ([`opening`]), the system of the cross section singular
+/// ([`RunOut::Tangent`]); at the end too where every contact point lies on its side or on the edge within the tolerance
+/// of the edge, the cross section closing the band as its width tells ([`closing`]). Otherwise a contact point lies
+/// beyond the edge at the end: its contact curve crosses the edge between the two samples, at the zero of its distance
+/// from the edge (its offset of [`contact_offsets_at`] with the sign of its side), found by bisection; where both do,
+/// the place nearer to `next`, the first from the side that opens.
+///
+/// # Errors
+/// [`BlendUnsupported::RunOut`] where no ball is found at the end although the faces open there, or the bisection
+/// meets a place without one.
+///
+/// # Cost
+/// A cross section at `end`; a bisection down to the parameter resolution on the cross sections per contact curve that
+/// crosses the edge, about 50.
+fn meeting_near_end(e: EdgeRef<'_>, (end, next): (f64, f64), radius: f64, convex: bool) -> Result<Meeting, BlendError> {
+    let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(e.id()));
+    if opening(e, end, radius).is_none() {
+        return Ok(Meeting::AtEnd(RunOut::Tangent));
     }
+    let tol = e.tolerance();
+    let at_end = clearances(e, end, radius, convex).map_err(|_| unsupported())?;
+    let crossing: Vec<usize> = (0..2)
+        .filter(|&side| classify(at_end[side], tol) == Comparison::Less)
+        .collect();
+    if crossing.is_empty() {
+        return Ok(Meeting::AtEnd(closing(e, at_end, convex)));
+    }
+    let at_next = clearances(e, next, radius, convex).map_err(|_| unsupported())?;
+    let mut nearest: Option<f64> = None;
+    for side in crossing {
+        // Surely beyond the edge at the end and surely on its side at the next sample: the contact curve crosses the
+        // edge between them.
+        if classify(at_next[side], tol) != Comparison::Greater {
+            return Err(unsupported());
+        }
+        let clearance = |t: f64| (clearances(e, t, radius, convex).map_or(f64::NAN, |c| c[side]), 0.0);
+        let (from_end, from_next) = ((end, (at_end[side], 0.0)), (next, (at_next[side], 0.0)));
+        let found = match compare_exact(end, next, "two samples of one range, constructed in its order") {
+            Ordering::Less => Roots::find_in_from(clearance, from_end, from_next, 0.0),
+            Ordering::Greater | Ordering::Equal => Roots::find_in_from(clearance, from_next, from_end, 0.0),
+        };
+        let t = found.map_err(|_| unsupported())?;
+        // Places of one bisection between two samples, constructed: the one nearer to `next` comes first from the side
+        // that opens; a tie is one place.
+        let nearer = nearest.is_none_or(|known| {
+            compare_exact(
+                (t - next).abs(),
+                (known - next).abs(),
+                "places found between the same two samples, constructed; a tie is one place",
+            ) == Ordering::Less
+        });
+        if nearer {
+            nearest = Some(t);
+        }
+    }
+    Ok(Meeting::Inside(nearest.expect("a contact curve crosses the edge")))
+}
+
+/// How the cross section with the clearances `clearance` of its contact points ([`clearances`]) closes the band at an
+/// end where a contact curve meets the edge `e` while its faces open to `convex`: in a point where its width, the
+/// length of its arc between the contact points, is not surely longer than the minimum size ([`MIN_FEATURE_FACTOR`]
+/// times the largest tolerance of the edge and its vertices); otherwise as an edge on the support of the other contact
+/// point, the one surely farther than the tolerance of the edge from it.
+///
+/// # Preconditions
+/// A contact point lies on the edge within its tolerance, and none beyond it.
+///
+/// # Cost
+/// O(1).
+fn closing(e: EdgeRef<'_>, clearance: [f64; 2], convex: bool) -> RunOut {
+    let (tol, largest) = (e.tolerance(), e.largest_tolerance());
+    let on_the_edge = clearance.map(|c| classify(c, tol) == Comparison::Within);
+    assert!(
+        on_the_edge.contains(&true) && clearance.iter().all(|&c| classify(c, tol) != Comparison::Less),
+        "a contact point where the blend runs out lies on the edge, none beyond it, got {clearance:?}"
+    );
+    let width = clearance[0] + clearance[1];
+    match compare_with_tolerance(width, MIN_FEATURE_FACTOR * largest, largest) {
+        Comparison::Less | Comparison::Within => RunOut::Point,
+        // Both on the edge within its tolerance, the width is no longer than twice it: so here one of them is not.
+        Comparison::Greater => RunOut::Section(support_lanes(e, convex)[usize::from(on_the_edge[0])].face().id()),
+    }
+}
+
+/// How far each contact point of the ball of radius `radius` at t lies from the edge `e`, whose faces open to `convex`,
+/// on its side of the edge, left and right: positive where it lies on its side, negative beyond the edge. The offsets
+/// of [`contact_offsets_at`], the left one negated.
+///
+/// # Errors
+/// [`BlendSurfaceError::NoSection`] where no ball touches both supports at t.
+fn clearances(e: EdgeRef<'_>, t: f64, radius: f64, convex: bool) -> Result<[f64; 2], BlendSurfaceError> {
+    let [left, right] = contact_offsets_at(e, t, radius, convex)?;
+    Ok([-left, right])
+}
+
+/// The side the edge opens to at t, convex or not, with the band of the opening, its angle times the radius: how far
+/// apart its contact points lie. Empty where it does not open: within the tolerance of the edge the band is zero, the
+/// contact points lie closer than it.
+fn opening(e: EdgeRef<'_>, t: f64, radius: f64) -> Option<(bool, f64)> {
+    let (convex, angle) = match e.convexity(t) {
+        Convexity::Convex(angle) => (true, angle),
+        Convexity::Concave(angle) => (false, angle),
+        Convexity::Smooth => return None,
+    };
+    let band = angle * radius;
+    match classify(band, e.tolerance()) {
+        Comparison::Greater => Some((convex, band)),
+        Comparison::Less | Comparison::Within => None,
+    }
+}
+
+/// The side the ball of radius `radius` opens to at t, convex or not, where it touches both supports each surely on
+/// its side of the edge; empty where it does not. `opening` is the opening of the edge there ([`opening`]). Where its
+/// band is wider than the band within which a contact curve can meet the edge ([`search_bound`]), the opening tells
+/// the side; within it the cross section of the ball does: each contact point farther than the tolerance of the edge on
+/// its side ([`clearances`]). Empty also where no ball touches both supports there.
+///
+/// # Cost
+/// The bound, the second derivatives of both supports; within it a cross section, about a dozen Newton solves.
+fn side_at(e: EdgeRef<'_>, t: f64, radius: f64, (convex, band): (bool, f64)) -> Option<bool> {
+    let tol = e.tolerance();
+    // The band against its bound for the search, a bound and no decision: within the tolerance the cross section
+    // decides as below it.
+    match compare_with_tolerance(band, search_bound(e, t, radius, convex), tol) {
+        Comparison::Greater => return Some(convex),
+        Comparison::Less | Comparison::Within => {}
+    }
+    let clearance = clearances(e, t, radius, convex).ok()?;
+    clearance
+        .iter()
+        .all(|&c| classify(c, tol) == Comparison::Greater)
+        .then_some(convex)
+}
+
+/// The widest band of the ball of radius `radius` at t at which one of its contact curves can meet the edge `e`,
+/// whose faces open to `convex`: there the contact point lies on the edge, the edge within its tolerance on the other
+/// support, and the arc of the cross section between both contact points leaves that support by at most that
+/// tolerance. That arc touches the support at its other contact point and leaves it by the second order of their
+/// curvatures across the edge, so the band is at most [`second_order_reach`] of their difference and the tolerance of
+/// the edge: the larger of both supports, infinite where a support has no curvature there (at a pole), or bends as the
+/// ball does. A bound of a search, no decision.
+///
+/// # Cost
+/// The second derivatives of both supports.
+fn search_bound(e: EdgeRef<'_>, t: f64, radius: f64, convex: bool) -> f64 {
+    // The ball bends away from the normal of a face out of the material where it lies in the material, towards it
+    // where it lies in the air.
+    let ball = if convex { -1.0 / radius } else { 1.0 / radius };
+    let reaches = e.lanes().map(|lane| {
+        lane.normal_curvature_across(t).map_or(f64::INFINITY, |support| {
+            second_order_reach(support - ball, e.tolerance())
+        })
+    });
+    largest_exact(
+        reaches,
+        0.0,
+        "bounds of a search, the larger of which bounds it; a tie changes nothing",
+    )
 }
 
 /// The faces of an edge with two lanes.
@@ -666,7 +903,7 @@ fn grow(
         let edge = world.edge(e);
         let vertices: Vec<(VertexId, bool)> = [(edge.start(), false), (edge.end(), true)]
             .into_iter()
-            .filter(|&(_, at_end)| !blended.opening.run_outs[usize::from(at_end)])
+            .filter(|&(_, at_end)| blended.opening.run_outs[usize::from(at_end)].is_none())
             .filter_map(|(v, at_end)| v.map(|v| (v.id(), at_end)))
             .collect();
         for (v, at_end) in vertices {
@@ -754,12 +991,16 @@ fn continuation(
             blended.section.min_size(),
         )? {
             Checked::Opens(opening) => break opening,
-            Checked::RunsOutAt(places) => {
-                let near = if from_start {
-                    places[0]
+            Checked::RunsOutAt { places, open } => {
+                let (near, opens) = if from_start {
+                    (places[0], open[0])
                 } else {
-                    places[places.len() - 1]
+                    (places[places.len() - 1], open[open.len() - 1])
                 };
+                if !opens {
+                    // The ball does not touch the supports on their sides from `v` on: the chain ends at `v`.
+                    return Ok(None);
+                }
                 range = if from_start {
                     (range.0, near.t)
                 } else {
@@ -769,7 +1010,7 @@ fn continuation(
             }
         }
     };
-    if opening.run_outs != [false, false]
+    if opening.run_outs.iter().any(Option::is_some)
         && edge_blend(
             world,
             f,
@@ -838,7 +1079,7 @@ fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End
                 if edge.end().map(|s| s.id()) == Some(v) {
                     at.push((e, true));
                 }
-                at.retain(|&(_, at_end)| !chosen.opening.run_outs[usize::from(at_end)]);
+                at.retain(|&(_, at_end)| chosen.opening.run_outs[usize::from(at_end)].is_none());
                 at
             })
             .collect();
@@ -1075,7 +1316,10 @@ mod tests {
             let below = Vec3::new(12.0, 5.0, 0.0);
             let lower = ends_at(&world, chain, below).contains(&true);
             assert_eq!(chain.convex, lower, "convex below the place, concave above");
-            assert_eq!(chain.run_outs[&chain.edges[0]], ends_at(&world, chain, place));
+            assert_eq!(
+                chain.run_outs[&chain.edges[0]].map(|r| r.is_some()),
+                ends_at(&world, chain, place)
+            );
         }
     }
 
@@ -1095,13 +1339,20 @@ mod tests {
         } else {
             e.t0()
         };
-        assert_eq!(opening_at(e, at_top, r), Some(false), "concave at the top");
+        assert_eq!(
+            opening(e, at_top, r).map(|(convex, _)| convex),
+            Some(false),
+            "concave at the top"
+        );
         let (chains, splits) = defined(&mut world, body, edge, r);
         let chains = chains.expect("the edge opens convex up to the top");
         assert!(splits.is_empty(), "no piece below the minimum size");
         assert_eq!(chains.len(), 1);
         assert!(chains[0].convex);
-        assert_eq!(chains[0].run_outs[&edge], ends_at(&world, &chains[0], top));
+        assert_eq!(
+            chains[0].run_outs[&edge].map(|r| r.is_some()),
+            ends_at(&world, &chains[0], top)
+        );
     }
 
     #[test]
@@ -1144,7 +1395,7 @@ mod tests {
         assert!(chain.edges.contains(&lower) && chain.edges.contains(&piece));
         let p = world.edge(piece);
         let ends = [p.start(), p.end()].map(|v| v.expect("a piece has vertices").point().dist(place) < 1e-6);
-        assert_eq!(chain.run_outs[&piece], ends);
+        assert_eq!(chain.run_outs[&piece].map(|r| r.is_some()), ends);
     }
 
     #[test]
@@ -1162,5 +1413,70 @@ mod tests {
             "the place at {:?}",
             between.point()
         );
+    }
+
+    /// The top edge of a box of 10 along x, between its front (y = 0) and its top (z = 10): convex, a right angle.
+    fn box_edge(world: &mut World) -> EdgeId {
+        let body = crate::boolean_tests::block(world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        crate::blend_tests::edge_between(world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0))
+    }
+
+    #[test]
+    fn the_contact_curves_of_a_ball_in_a_right_angle_meet_the_edge_nowhere() {
+        // Each contact point an eighth of a turn about the centre from the shoulder, on its side.
+        let mut world = World::new();
+        let edge = box_edge(&mut world);
+        let e = world.edge(edge);
+        let r = 2.0;
+        let clearance = clearances(e, 5.0, r, true).expect("a ball in the corner");
+        for c in clearance {
+            assert!((c - std::f64::consts::FRAC_PI_4 * r).abs() < 1e-9, "{clearance:?}");
+        }
+        // The band of a right angle is far wider than the zone where a contact curve could meet the edge: the opening
+        // tells the side without a cross section, as the cross section does.
+        let opening = opening(e, 5.0, r).expect("a right angle opens");
+        assert!(opening.0, "convex");
+        assert_eq!(side_at(e, 5.0, r, opening), Some(true));
+    }
+
+    #[test]
+    fn a_contact_curve_can_meet_the_edge_only_within_the_second_order_of_the_ball_against_its_supports() {
+        // On planes the ball alone bends, by 1/r: the zone is √(2 · tol · r) wide.
+        let mut world = World::new();
+        let edge = box_edge(&mut world);
+        let e = world.edge(edge);
+        let r = 2.0;
+        let bound = search_bound(e, 5.0, r, true);
+        let expected = pm_numerics::sqrt(2.0 * e.tolerance() * r);
+        assert!((bound - expected).abs() < 1e-12, "{bound} against {expected}");
+        assert_eq!(
+            bound,
+            search_bound(e, 5.0, r, false),
+            "the same zone for a ball in the air"
+        );
+    }
+
+    #[test]
+    fn the_cross_section_where_a_blend_runs_out_closes_in_a_point_within_the_minimum_size_and_else_on_the_far_support()
+    {
+        let mut world = World::new();
+        let edge = box_edge(&mut world);
+        let e = world.edge(edge);
+        let minimum = MIN_FEATURE_FACTOR * e.largest_tolerance();
+        let [left, right] = support_lanes(e, true).map(|l| l.face().id());
+        assert_eq!(closing(e, [0.0, 0.5], true), RunOut::Section(right));
+        assert_eq!(closing(e, [0.5, 0.0], true), RunOut::Section(left));
+        assert_eq!(closing(e, [0.0, minimum / 2.0], true), RunOut::Point);
+        // At the minimum size within the tolerance the cross section is not surely longer: a point.
+        assert_eq!(closing(e, [0.0, minimum], true), RunOut::Point);
+        assert_eq!(closing(e, [0.0, 0.0], true), RunOut::Point);
+    }
+
+    #[test]
+    #[should_panic(expected = "a contact point where the blend runs out lies on the edge")]
+    fn a_cross_section_with_no_contact_point_on_the_edge_closes_no_run_out() {
+        let mut world = World::new();
+        let edge = box_edge(&mut world);
+        let _ = closing(world.edge(edge), [0.5, 0.5], true);
     }
 }
