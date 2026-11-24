@@ -1394,10 +1394,12 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
 }
 
 /// The NURBS surface the NURBS curve `curve` without weights sweeps over [t0, t1] turning about the z axis of `frame`
-/// by `angle` ([`NurbsSurface::revolution`], within [`FIT_ACCURACY`]), with the rims of its turn: the piece of the
-/// curve over the range ([`NurbsCurve::piece`]), an end of it within `tol` of the axis moved onto its foot there, so
-/// that the surface has its pole at that end; u is the angle and v the parameter of the curve, so the curve is the line
-/// u = 0 with its own parameter. Empty where the piece or the surface is not regular.
+/// by `angle` ([`NurbsSurface::revolution`], within [`FIT_ACCURACY`]), with the rims of its turn; u is the angle and v
+/// the parameter of the curve, so the curve is the line u = 0 with its own parameter. Over a whole period of a
+/// periodic curve (a ring edge), the curve itself: the surface is periodic in v as the curve is, and closes without a
+/// rim along v. Over any other range the piece of the curve over the range ([`NurbsCurve::piece`]), an end of it within
+/// `tol` of the axis moved onto its foot there, so that the surface has its pole at that end. Empty where the piece or
+/// the surface is not regular.
 ///
 /// # Cost
 /// The piece of the curve and the surface of revolution with its check of regularity.
@@ -1409,19 +1411,24 @@ fn revolve_nurbs(
     angle: f64,
     tol: f64,
 ) -> Option<(Surface, PCurve, PCurve)> {
-    let piece = curve.piece(t0, t1).ok()?;
-    let mut points = piece.points().to_vec();
-    let last = points.len() - 1;
-    for end in [0, last] {
-        let local = frame.local(points[end]);
-        // The distance of an end of the piece from the axis against the tolerance: within it the end lies on the axis.
-        // A distance is not negative.
-        match classify(Vec2::new(local.x, local.y).length(), tol) {
-            Comparison::Less | Comparison::Within => points[end] = frame.origin() + frame.z() * local.z,
-            Comparison::Greater => {}
+    let whole_period = curve.period().is_some_and(|period| same_parameter(t1 - t0, period));
+    let profile = if whole_period {
+        curve.clone()
+    } else {
+        let piece = curve.piece(t0, t1).ok()?;
+        let mut points = piece.points().to_vec();
+        let last = points.len() - 1;
+        for end in [0, last] {
+            let local = frame.local(points[end]);
+            // The distance of an end of the piece from the axis against the tolerance: within it the end lies on the
+            // axis. A distance is not negative.
+            match classify(Vec2::new(local.x, local.y).length(), tol) {
+                Comparison::Less | Comparison::Within => points[end] = frame.origin() + frame.z() * local.z,
+                Comparison::Greater => {}
+            }
         }
-    }
-    let profile = NurbsCurve::new(Arc::clone(piece.knots()), points, Vec::new()).ok()?;
+        NurbsCurve::new(Arc::clone(piece.knots()), points, Vec::new()).ok()?
+    };
     let surface = NurbsSurface::revolution(&profile, frame, angle, FIT_ACCURACY).ok()?;
     let start = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
     let end = start.shifted(Vec2::new(angle, 0.0));
@@ -2298,7 +2305,7 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
 mod tests {
     use std::f64::consts::FRAC_PI_2;
 
-    use pm_geometry::KnotVector;
+    use pm_geometry::{CubicEnds, KnotVector};
     use pm_numerics::Transform;
 
     use super::*;
@@ -3481,6 +3488,29 @@ mod tests {
         let frame = Frame::new(meridian(x, 3.0, 0.0), x.cross(a), x).expect("not parallel");
         let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0, 1.0));
         assert!(revolve(&ellipse, 0.0, 1.0, &axis(), 1.0, LINEAR_RESOLUTION).is_none());
+    }
+
+    #[test]
+    fn a_closed_spline_turned_over_its_period_sweeps_a_surface_periodic_along_it_and_a_piece_one_that_is_not() {
+        // A closed spline through four points of the meridian half plane, off the axis: a ring edge. Its whole turn is
+        // a surface without a rim, closed in both directions; a piece of it has rims at the ends of the piece.
+        let x = half_plane();
+        let points = [(3.0, 0.0), (4.0, 1.0), (3.5, 2.0), (2.5, 1.0)].map(|(rho, h)| meridian(x, rho, h));
+        let spline =
+            NurbsCurve::interpolating(&[0.0, 0.25, 0.5, 0.75, 1.0], &points, CubicEnds::Closed).expect("regular");
+        let curve = Curve::Nurbs(Arc::new(spline));
+        let whole = check_revolved(&curve, 0.0, 1.0, TAU, 1e-5);
+        let Surface::Nurbs(surface) = &whole.surface else {
+            panic!("a NURBS surface")
+        };
+        assert_eq!(surface.periods(), (Some(TAU), Some(1.0)));
+        let region = whole.surface.principal_region(Box2::unbounded());
+        assert!(
+            region.is_finite() && whole.surface.bounding_box(region).is_finite(),
+            "{region:?}"
+        );
+        let half = check_revolved(&curve, 0.0, 0.5, TAU, 1e-5);
+        assert_eq!(half.surface.periods(), (Some(TAU), None));
     }
 
     /// The tolerance of the lofts of the tests.
