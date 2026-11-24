@@ -1,13 +1,14 @@
 //! Tests of splines through fit points: their curves, the regions they bound, and the edits they refuse.
 
 use pm_geometry::{CubicEnds, Curve, CurveEval};
-use pm_naming::RegionSide;
+use pm_naming::{Name, RegionSide};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::constraint::{GeometricConstraint, ValueConstraint};
 use crate::edit::{SketchEdit, SplitPlace};
-use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
+use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
+use crate::sketch::Sketch;
 use crate::test_support::{
     SOLVED, build, condition, created, dimension, empty, entity_id, line_edits, named, position, spline_edits,
 };
@@ -43,7 +44,7 @@ fn a_spline_over_a_line_bounds_one_region() {
     // An arch from (0, 0) over (5, 4) to (10, 0), closed by the line back along the x axis.
     let mut edits = spline_edits(0, &[(0.0, 0.0), (5.0, 4.0), (10.0, 0.0)], NATURAL);
     edits.push(SketchEdit::AddEntity {
-        geometry: EntityGeometry::Line(crate::entity::LineEntity {
+        geometry: EntityGeometry::Line(LineEntity {
             start: created(2, 0),
             end: created(0, 0),
         }),
@@ -115,7 +116,7 @@ fn a_spline_that_crosses_itself_bounds_its_loop() {
     // A line from the end of the spline back to its start closes the tails: a second region beside the loop.
     let mut edits = spline_edits(0, &points, NATURAL);
     edits.push(SketchEdit::AddEntity {
-        geometry: EntityGeometry::Line(crate::entity::LineEntity {
+        geometry: EntityGeometry::Line(LineEntity {
             start: created(4, 0),
             end: created(0, 0),
         }),
@@ -202,6 +203,72 @@ fn a_spline_takes_no_point_and_is_not_split_trimmed_or_offset() {
         s.split(&spline, SplitPlace::At(c[1][0].clone())).err(),
         Some(SketchError::WrongEntityKind(spline.clone()))
     );
+}
+
+/// The names of the fit points of a spline.
+fn fit_points(s: &Sketch, spline: &Name) -> Vec<Name> {
+    let EntityGeometry::InterpolatingSpline(geometry) = &s.entity(entity_id(s, spline)).geometry else {
+        panic!("a spline");
+    };
+    geometry.points.iter().map(|&p| s.point(p).name.clone()).collect()
+}
+
+#[test]
+fn a_spline_goes_on_through_its_other_points_when_one_is_deleted() {
+    let points = [(0.0, 0.0), (4.0, 3.0), (9.0, 1.0), (12.0, 5.0)];
+    let mut edits = spline_edits(0, &points, NATURAL);
+    edits.push(dimension(ValueConstraint::PointPointDistance {
+        a: created(0, 0),
+        b: created(1, 0),
+        value: 5.0,
+    }));
+    let (s, c) = build(&edits);
+    let spline = c[4][0].clone();
+    let remove = |at: usize| SketchEdit::RemovePoint {
+        point: named(&c[at][0]),
+    };
+    for (taken, left) in [(0, [1, 2, 3]), (1, [0, 2, 3]), (3, [0, 1, 2])] {
+        let (rest, _) = s.edit(&[remove(taken)]).expect("goes on");
+        assert!(rest.object(&c[taken][0]).is_err());
+        assert_eq!(fit_points(&rest, &spline), left.map(|at| c[at][0].clone()));
+        // It is the spline through the other points alone.
+        let (alone, d) = build(&spline_edits(0, &left.map(|at| points[at]), NATURAL));
+        let curve = |s: &Sketch, name: &Name| s.entity_curve(entity_id(s, name)).expect("valid").expect("a curve");
+        let (one, other) = (curve(&rest, &spline), curve(&alone, &d[3][0]));
+        for t in [0.0, 0.3, 0.7, 1.0] {
+            assert!(one.curve.eval(t).dist(other.curve.eval(t)) < SOLVED);
+        }
+        // The dimension goes with either of its points.
+        assert_eq!(rest.constraints().count(), usize::from(taken == 3));
+    }
+    // Two in one batch leave the two it needs; with a third it goes.
+    let (two, _) = s.edit(&[remove(0), remove(2)]).expect("goes on");
+    assert_eq!(fit_points(&two, &spline), [1, 3].map(|at| c[at][0].clone()));
+    let (none, _) = two.edit(&[remove(3)]).expect("goes");
+    assert!(none.object(&spline).is_err());
+    // The origin alone remains: the last point of the spline goes with it, as an end of a deleted line does.
+    assert_eq!(none.points().count(), 1);
+}
+
+#[test]
+fn a_point_of_a_spline_and_a_line_takes_the_line_and_not_the_spline() {
+    let mut edits = spline_edits(0, &[(0.0, 0.0), (4.0, 3.0), (9.0, 1.0)], NATURAL);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(9.0, -5.0, 0.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(2, 0),
+            end: created(4, 0),
+        }),
+        construction: false,
+    });
+    let (s, c) = build(&edits);
+    let (rest, _) = s
+        .edit(&[SketchEdit::RemovePoint { point: named(&c[2][0]) }])
+        .expect("removes");
+    assert_eq!(fit_points(&rest, &c[3][0]), [0, 1].map(|at| c[at][0].clone()));
+    assert!(rest.object(&c[5][0]).is_err());
 }
 
 #[test]

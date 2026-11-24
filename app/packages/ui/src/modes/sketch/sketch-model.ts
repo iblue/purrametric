@@ -125,6 +125,38 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
   }
 }
 
+/** The fewest fit points of an open spline: its two ends. */
+export const OPEN_SPLINE_POINTS = 2;
+
+/** The fewest fit points of a closed spline: a closed curve through two points would run back and forth. */
+export const CLOSED_SPLINE_POINTS = 3;
+
+/**
+ * Whether an entity lets go of points that are deleted, as the kernel decides it for `removePoint`: a spline does as
+ * long as enough fit points are left to go on through; a point entity is nothing besides its point and is deleted with
+ * it; every other kind needs each of its points.
+ *
+ * # Cost
+ * O(points of the entity).
+ */
+export function letsGoOf(points: ReadonlySet<NameId>, geometry: ViewGeometry): boolean {
+  const own = entityPoints(geometry);
+  const left = own.filter((point) => !points.has(point)).length;
+  switch (geometry.type) {
+    case 'point':
+      return true;
+    case 'interpolatingSpline':
+      return left >= (geometry.ends.type === 'closed' ? CLOSED_SPLINE_POINTS : OPEN_SPLINE_POINTS);
+    case 'line':
+    case 'circle':
+    case 'arc':
+    case 'ellipse':
+    case 'ellipticalArc':
+    case 'text':
+      return left === own.length;
+  }
+}
+
 /** The kinds of entities that have two ends between which they can be split, and beyond which they can be extended. */
 export function isOpenPiece(
   geometry: ViewGeometry,

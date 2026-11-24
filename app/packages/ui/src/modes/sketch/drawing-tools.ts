@@ -10,6 +10,7 @@ import { named, type Ref, resolveRef, SketchBatch, type SketchPosition } from '@
 
 import { leavingCurves, leavingPoint, type Leaving } from './guides';
 import { dot, norm, onPlane, type Planar, signedAngle, sub, X_DIRECTION } from './planar';
+import { CLOSED_SPLINE_POINTS, OPEN_SPLINE_POINTS } from './sketch-model';
 import type { OpConstraint, OpGeometry, OpShape } from './sketch-model';
 import { type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
 import {
@@ -580,12 +581,6 @@ export const THREE_POINT_ARC_TOOL = shapeTool<readonly [Snap, Snap]>(
     },
   },
 );
-
-/** The fewest fit points of an open spline: its two ends. */
-const OPEN_SPLINE_POINTS = 2;
-
-/** The fewest fit points of a closed spline: a closed curve through two points would run back and forth. */
-const CLOSED_SPLINE_POINTS = 3;
 
 /**
  * The batch of a spline through the clicks `fit`, closed or open with natural ends: a point per click (or the point it

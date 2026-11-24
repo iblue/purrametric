@@ -454,6 +454,69 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
             }
         }
     }
+
+    /// The entity that remains when one of its points is taken away: a spline goes on through its other fit points as
+    /// long as they are enough for its kind ([`InterpolatingSplineEntity::fewest_points`]); every other kind needs each
+    /// of its points. A derivative given at an end goes with the point at that end: the new end is natural.
+    ///
+    /// # Parameters
+    /// - `point`: the point taken away.
+    ///
+    /// # Returns
+    /// The remaining entity, or none if the entity needs the point.
+    ///
+    /// # Preconditions
+    /// The point is one of the entity.
+    ///
+    /// # Cost
+    /// For a spline of n fit points O(n) and one allocation of n references.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::CubicEnds;
+    /// use pm_sketch::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
+    ///
+    /// let spline = |points: &[u32]| {
+    ///     let (points, ends) = (points.to_vec(), CubicEnds::Open([None, None]));
+    ///     EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity { points, ends })
+    /// };
+    /// assert_eq!(spline(&[1, 2, 3]).without_point(&2), Some(spline(&[1, 3])));
+    /// // An open spline needs two fit points, a line both its ends.
+    /// assert_eq!(spline(&[1, 3]).without_point(&1), None);
+    /// assert_eq!(EntityGeometry::Line(LineEntity { start: 1, end: 2 }).without_point(&2), None);
+    /// ```
+    pub fn without_point(&self, point: &P) -> Option<EntityGeometry<P>> {
+        assert!(
+            self.points().contains(point),
+            "only a point of an entity can be taken away from it"
+        );
+        match self {
+            EntityGeometry::InterpolatingSpline(s) => {
+                if s.points.len() <= s.fewest_points() {
+                    return None;
+                }
+                let ends = match s.ends {
+                    CubicEnds::Open([start, end]) => CubicEnds::Open([
+                        start.filter(|_| s.points.first() != Some(point)),
+                        end.filter(|_| s.points.last() != Some(point)),
+                    ]),
+                    CubicEnds::Closed => CubicEnds::Closed,
+                };
+                let points = s.points.iter().filter(|p| *p != point).cloned().collect();
+                Some(EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+                    points,
+                    ends,
+                }))
+            }
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Text(_) => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -477,6 +540,60 @@ mod tests {
             EntityGeometry::Circle(circle.clone()).round(),
             RoundEntity::Circle(&circle)
         );
+    }
+
+    /// A spline through `points`.
+    fn spline(points: &[u32], ends: CubicEnds<Vec3>) -> EntityGeometry<u32> {
+        EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: points.to_vec(),
+            ends,
+        })
+    }
+
+    #[test]
+    fn a_spline_goes_on_without_a_point_as_long_as_it_has_enough() {
+        let natural = CubicEnds::Open([None, None]);
+        let open = spline(&[1, 2, 3, 4], natural);
+        for (taken, left) in [(1, [2, 3, 4]), (2, [1, 3, 4]), (4, [1, 2, 3])] {
+            assert_eq!(open.without_point(&taken), Some(spline(&left, natural)));
+        }
+        let closed = spline(&[1, 2, 3, 4], CubicEnds::Closed);
+        let left = closed.without_point(&1).expect("three points are enough");
+        assert_eq!(left, spline(&[2, 3, 4], CubicEnds::Closed));
+        assert_eq!(left.without_point(&3), None);
+        assert_eq!(spline(&[1, 2], natural).without_point(&2), None);
+    }
+
+    #[test]
+    fn a_derivative_at_an_end_goes_with_the_point_there_and_stays_otherwise() {
+        let given = |start, end| CubicEnds::Open([start, end]);
+        let (d, e) = (Some(Vec3::X), Some(Vec3::Y));
+        let s = spline(&[1, 2, 3], given(d, e));
+        assert_eq!(s.without_point(&1), Some(spline(&[2, 3], given(None, e))));
+        assert_eq!(s.without_point(&2), Some(spline(&[1, 3], given(d, e))));
+        assert_eq!(s.without_point(&3), Some(spline(&[1, 2], given(d, None))));
+    }
+
+    #[test]
+    fn every_other_kind_needs_each_of_its_points() {
+        let line = EntityGeometry::Line(LineEntity { start: 1, end: 2 });
+        let circle = EntityGeometry::Circle(CircleEntity { center: 1, radius: 2.0 });
+        let ellipse = EntityGeometry::Ellipse(EllipseEntity {
+            center: 1,
+            major: 2,
+            minor: 3,
+        });
+        for entity in [line, circle, ellipse] {
+            for point in entity.points() {
+                assert_eq!(entity.without_point(&point), None);
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "only a point of an entity")]
+    fn a_point_of_another_entity_is_not_taken_away() {
+        let _ = EntityGeometry::Line(LineEntity { start: 1, end: 2 }).without_point(&3);
     }
 
     #[test]

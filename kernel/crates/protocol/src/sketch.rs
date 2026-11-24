@@ -62,7 +62,8 @@ pub enum SketchOp {
         /// Which.
         entity: SketchRef,
     },
-    /// Delete a point of the user with the entities and the constraints on it.
+    /// Delete a point of the user with the constraints on it and the entities that need it; a spline that has other fit
+    /// points enough goes on through them.
     RemovePoint {
         /// Which.
         point: SketchRef,

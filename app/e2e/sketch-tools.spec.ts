@@ -177,3 +177,42 @@ test('two points become mirror images at a line', async ({ page, kernel }) => {
   const middle = [(a[0] + b[0]) / 2 - axis[0][0], (a[1] + b[1]) / 2 - axis[0][1]] as const;
   expect(Math.abs(along[0] * middle[1] - along[1] * middle[0]) / length).toBeLessThan(SOLVED);
 });
+
+test('a point of a spline and a drawn point are deleted, and the spline goes on', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  const fit: readonly Position[] = [
+    [-30, 10],
+    [-10, 30],
+    [15, 8],
+    [35, 25],
+  ];
+  await page.evaluate(async (positions) => {
+    await window.purrametric?.actions.editSketch([
+      ...positions.map(([x, y]) => ({ type: 'addPoint' as const, position: [x, y, 0] as [number, number, number] })),
+      {
+        type: 'addEntity',
+        geometry: {
+          type: 'interpolatingSpline',
+          points: positions.map((_, op) => ({ type: 'created' as const, op, index: 0 })),
+          ends: { type: 'open', start: null, end: null },
+        },
+        construction: false,
+      },
+    ]);
+  }, fit);
+  await choose(page, 'tool.point');
+  await clickAt(page, toPage, [10, -20]);
+  const drawn = await openSketchView(page);
+  expect(drawn.entities.map(({ geometry }) => geometry.type)).toEqual(['interpolatingSpline', 'point']);
+  await choose(page, 'tool.select');
+  await addToSelection(page, toPage, [10, -20]);
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await openSketchView(page)).entities.length).toBe(1);
+  await addToSelection(page, toPage, [-10, 30]);
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await openSketchView(page)).points.length).toBe(4);
+  const [spline] = (await openSketchView(page)).entities;
+  expect(spline?.geometry.type === 'interpolatingSpline' && spline.geometry.points).toHaveLength(3);
+  expect((await snapshot(page)).notices).toEqual([]);
+});

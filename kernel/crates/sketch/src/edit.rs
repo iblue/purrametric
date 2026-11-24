@@ -133,8 +133,9 @@ pub enum SketchEdit {
         /// The entity.
         entity: SketchRef,
     },
-    /// Delete a point with what uses it, as `RemoveEntity` takes the constraints of its entity: every entity on the
-    /// point (as `RemoveEntity` deletes it) and every constraint on it. A point of a derivation goes only with its
+    /// Delete a point with what uses it, as `RemoveEntity` takes the constraints of its entity: every constraint on it,
+    /// and every entity that needs the point (as `RemoveEntity` deletes it); one that does not, a spline with other fit
+    /// points enough, goes on without it ([`EntityGeometry::without_point`]). A point of a derivation goes only with its
     /// derivation, and the origin stays.
     RemovePoint {
         /// The point.
@@ -638,8 +639,8 @@ impl Sketch {
         self.remove_unused(&points);
     }
 
-    /// Deletes a point of the user, the entities on it (each as [`Sketch::delete_entity`] deletes it) and the
-    /// constraints on it.
+    /// Deletes a point of the user, the entities that need it (each as [`Sketch::delete_entity`] deletes it) and the
+    /// constraints on it; the other entities on it go on without it ([`EntityGeometry::without_point`]).
     ///
     /// # Errors
     /// [`SketchError::Derived`] for a point of a derivation, [`SketchError::Origin`] for the origin: both are held
@@ -647,7 +648,10 @@ impl Sketch {
     fn delete_point(&mut self, id: SketchPointId) -> Result<(), SketchError> {
         self.refuse_held(id)?;
         for e in self.entities_on_point(id) {
-            self.delete_entity(e);
+            match self.entity(e).geometry.without_point(&id) {
+                Some(rest) => self.set_geometry(e, rest),
+                None => self.delete_entity(e),
+            }
         }
         // Deleting the last entity on it removes the point unless a constraint still holds it.
         if self.has_point(id) {

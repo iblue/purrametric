@@ -32,6 +32,8 @@ Der Sketch hat Splines durch Fit-Punkte (`InterpolatingSpline`) als Entity wie j
 | Spline schneidet sich selbst | Knoten am Schnitt, die Schleife eine Edge vom Knoten zu ihm zurück | – |
 | `PointOnCurve`, Tangente usw. mit der Spline | – | `WrongEntityKind` |
 | Split, Trim, Extend, Offset | – | `WrongEntityKind`, `NotOffsettable` |
+| ein Fit-Punkt wird gelöscht, genug bleiben (offen zwei, geschlossen drei) | durch die übrigen Punkte; eine Ableitung am gelöschten Ende geht mit ihm, das neue Ende ist natürlich | – |
+| ein Fit-Punkt wird gelöscht, zu wenige bleiben | keine: der Punkt ist für die Spline nötig, sie geht mit ihm wie eine Linie mit ihrem Ende (die UI bietet das Löschen des Punktes dann nicht an) | – |
 
 Im Translator: `points` sind die Fit-Punkte, der erste und der letzte als Enden (wie bei Linien innerhalb `JOIN_DISTANCE` verbunden), die inneren als Punkte ihrer Koordinaten. Ist der letzte Punkt bitgleich der erste, ist die Spline geschlossen (ohne den wiederholten Punkt). `startDerivative`, `endDerivative` werden wie Punkte in den Frame des Kernels gedreht. Eine geschlossene Spline mit Ableitung und unbekannte Schlüssel sind `Unsupported`.
 

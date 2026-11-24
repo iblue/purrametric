@@ -1,8 +1,9 @@
-import type { Revived, SketchView } from '@purrametric/protocol';
+import type { NameId, Revived, SketchView, SplineEndsSpec } from '@purrametric/protocol';
+import type { Op } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { derivationOps, deletionOps } from './selection-ops';
-import { lookupSketch } from './sketch-model';
+import { lookupSketch, type SketchLookup } from './sketch-model';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_OUTSIDE, TEST_SKETCH } from './sketch.fixture';
 
 /** The test sketch with lines 1000 and 4 taken from the model by derivation 300. */
@@ -13,12 +14,98 @@ const DERIVED: Revived<SketchView> = {
   ),
 };
 
+/** A point of the user of the test sketch. */
+function pointAt(name: NameId, x: number): Revived<SketchView>['points'][number] {
+  return { name, position: [x, 8, 0], defined: false, derivation: null };
+}
+
+/** The test sketch with a spline 510 through points 500, 501, 502 and the end 5 of line 4. */
+function withSpline(ends: SplineEndsSpec): SketchLookup {
+  const sketch: Revived<SketchView> = {
+    ...TEST_SKETCH,
+    points: [...TEST_SKETCH.points, pointAt(500, 0), pointAt(501, 3), pointAt(502, 6)],
+    entities: [
+      ...TEST_SKETCH.entities,
+      {
+        name: 510,
+        geometry: { type: 'interpolatingSpline', points: [500, 501, 502, 5], ends },
+        construction: false,
+        defined: false,
+        polylines: [],
+        derivation: null,
+      },
+    ],
+  };
+  return lookupSketch(sketch, TEST_OUTSIDE);
+}
+
+/** A point entity on a point of the test sketch, as the point tool draws one. */
+function pointEntity(name: NameId, point: NameId): Revived<SketchView>['entities'][number] {
+  return {
+    name,
+    geometry: { type: 'point', point },
+    construction: false,
+    defined: false,
+    polylines: [],
+    derivation: null,
+  };
+}
+
+/** The operation that deletes a point. */
+function removed(name: NameId): Op {
+  return { type: 'removePoint', point: { type: 'name', name } };
+}
+
 describe('deletionOps', () => {
   it('deletes entities and constraints, and neither points nor objects of the model', () => {
     expect(deletionOps([6, 13, 1, MODEL.line], TEST_LOOKUP)).toEqual([
-      { type: 'removeEntity', entity: { type: 'name', name: 6 } },
       { type: 'removeConstraint', constraint: { type: 'name', name: 13 } },
+      { type: 'removeEntity', entity: { type: 'name', name: 6 } },
     ]);
+  });
+
+  it('deletes the fit points of a spline that goes on without them, after what depends on them', () => {
+    const lookup = withSpline({ type: 'open', start: null, end: null });
+    expect(deletionOps([502], lookup)).toEqual([removed(502)]);
+    expect(deletionOps([502, 500], lookup)).toEqual([removed(502), removed(500)]);
+    // Too few would be left: each of them is needed, as both ends of a line are.
+    expect(deletionOps([500, 501, 502], lookup)).toEqual([]);
+    // The end of line 4 stays as long as the line does, and goes from the spline alone once the line goes.
+    expect(deletionOps([5], lookup)).toEqual([]);
+    expect(deletionOps([5, 4], lookup)).toEqual([
+      { type: 'removeEntity', entity: { type: 'name', name: 4 } },
+      removed(5),
+    ]);
+    // With the spline itself its points go along.
+    expect(deletionOps([500, 501, 510], lookup)).toEqual([
+      { type: 'removeEntity', entity: { type: 'name', name: 510 } },
+    ]);
+  });
+
+  it('deletes the point of a point entity, which goes with it, unless another entity needs the point', () => {
+    // The point itself is what the user can pick.
+    const lookup = lookupSketch(
+      {
+        ...TEST_SKETCH,
+        points: [...TEST_SKETCH.points, pointAt(500, 3)],
+        entities: [...TEST_SKETCH.entities, pointEntity(520, 500), pointEntity(521, 5)],
+      },
+      TEST_OUTSIDE,
+    );
+    expect(deletionOps([500], lookup)).toEqual([removed(500)]);
+    expect(deletionOps([5], lookup)).toEqual([]);
+    expect(deletionOps([500, 520], lookup)).toEqual([{ type: 'removeEntity', entity: { type: 'name', name: 520 } }]);
+    // Line 4 goes, so nothing but the point entity is left on its end.
+    expect(deletionOps([4, 5], lookup)).toEqual([
+      { type: 'removeEntity', entity: { type: 'name', name: 4 } },
+      removed(5),
+    ]);
+  });
+
+  it('keeps three fit points of a closed spline', () => {
+    const lookup = withSpline({ type: 'closed' });
+    expect(deletionOps([500], lookup)).toHaveLength(1);
+    expect(deletionOps([500, 501], lookup)).toEqual([]);
   });
 
   it('deletes a point of the user that no entity uses, not the origin', () => {
@@ -35,8 +122,8 @@ describe('deletionOps', () => {
 
   it('deletes an entity taken from the model with its derivation, once', () => {
     expect(deletionOps([LINE_1, 4, 6], lookupSketch(DERIVED, TEST_OUTSIDE))).toEqual([
-      { type: 'removeDerivation', derivation: { type: 'name', name: 300 } },
       { type: 'removeEntity', entity: { type: 'name', name: 6 } },
+      { type: 'removeDerivation', derivation: { type: 'name', name: 300 } },
     ]);
   });
 

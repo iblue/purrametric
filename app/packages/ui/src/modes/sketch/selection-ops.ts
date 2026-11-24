@@ -3,42 +3,56 @@
 import type { DerivationKindSpec, NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
-import { entityPoints, type SketchLookup } from './sketch-model';
+import { entityPoints, letsGoOf, type SketchLookup } from './sketch-model';
 
 /**
  * The operations that delete the entities, constraints and points of the open sketch among the selection. An entity or
  * a point taken from the model goes with its derivation (once for several of its objects), as it follows what it is
  * taken from: a projected vertex has no entity, only its point, and is deleted by it, also when what it was taken from
- * is lost. A point of the user goes with its entities; one that no entity uses (e.g. placed on its own) is deleted by
- * itself, with the constraints on it. The origin and objects of the model are not deleted.
+ * is lost. The points of the user that a deleted entity is built on go with it. A point is deleted by itself, with the
+ * constraints on it, if every entity that stays lets go of it ({@link letsGoOf}), e.g. one that no entity is built on, a
+ * fit point of a spline or the point of a point entity; a point that one of them needs stays. The origin and objects of the model are not deleted.
+ *
+ * What depends on others comes before them (constraints, entities, derivations, points): an operation takes what depends
+ * on its object along, which a later one could not name any more.
  *
  * # Cost
  * O(selection · entities).
  */
 export function deletionOps(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
+  const constraints: Op[] = [];
+  const entities: Op[] = [];
   const derivations = new Set<NameId>();
-  return selection.flatMap((name): Op[] => {
+  const points = new Set<NameId>();
+  for (const name of selection) {
     const entity = lookup.entity(name);
-    const derivation = entity !== null ? entity.derivation : (lookup.point(name)?.derivation ?? null);
+    const point = lookup.point(name);
+    const derivation = entity?.derivation ?? point?.derivation ?? null;
     if (derivation !== null) {
-      if (derivations.has(derivation)) {
-        return [];
-      }
       derivations.add(derivation);
-      return [{ type: 'removeDerivation', derivation: named(derivation) }];
+    } else if (entity) {
+      entities.push({ type: 'removeEntity', entity: named(name) });
+    } else if (lookup.constraint(name)) {
+      constraints.push({ type: 'removeConstraint', constraint: named(name) });
+    } else if (point && name !== lookup.origin) {
+      points.add(name);
     }
-    if (entity) {
-      return [{ type: 'removeEntity', entity: named(name) }];
-    }
-    if (lookup.constraint(name)) {
-      return [{ type: 'removeConstraint', constraint: named(name) }];
-    }
-    const used = lookup.sketch.entities.some((e) => entityPoints(e.geometry).includes(name));
-    if (lookup.point(name) && name !== lookup.origin && !used) {
-      return [{ type: 'removePoint', point: named(name) }];
-    }
-    return [];
-  });
+  }
+  const selected = new Set(selection);
+  const goes = (name: NameId, derivation: NameId | null): boolean =>
+    derivation !== null ? derivations.has(derivation) : selected.has(name);
+  const isDeletable = (point: NameId): boolean => {
+    const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).includes(point));
+    const staying = on.filter(({ name, derivation }) => !goes(name, derivation));
+    const goesAlong = on.length > 0 && staying.length === 0;
+    return !goesAlong && staying.every(({ geometry }) => letsGoOf(points, geometry));
+  };
+  return [
+    ...constraints,
+    ...entities,
+    ...[...derivations].map((derivation): Op => ({ type: 'removeDerivation', derivation: named(derivation) })),
+    ...[...points].filter(isDeletable).map((point): Op => ({ type: 'removePoint', point: named(point) })),
+  ];
 }
 
 /**
