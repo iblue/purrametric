@@ -1,9 +1,9 @@
 // The geometric constraints the user adds to selected objects of the sketch: which kinds a selection allows, and the
 // operations they make. Most add constraints; coincident points become one point instead, as entities that meet share
 // a point, so that e.g. a circle whose centre is made coincident with the origin is built on the origin. Objects of the
-// model before the sketch count by what they become in it (a vertex a point, an edge a line or a curve with a radius);
-// an operation names them, and the kernel takes their reference geometry into the sketch. A constraint involves at
-// least one object of the sketch, since geometry from outside is fixed.
+// model before the sketch count by what they become in it (a vertex or a point of an earlier sketch a point, an edge a
+// line or a curve with a radius); an operation names them, and the kernel takes their reference geometry into the
+// sketch. A constraint involves at least one object of the sketch, since geometry from outside is fixed.
 import type { NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
@@ -21,6 +21,7 @@ export type ConstraintKind =
   | 'equalLength'
   | 'equalRadius'
   | 'pointOnCurve'
+  | 'pierce'
   | 'midpoint'
   | 'symmetric'
   | 'concentric'
@@ -38,6 +39,7 @@ export const CONSTRAINT_KINDS: readonly ConstraintKind[] = [
   'equalLength',
   'equalRadius',
   'pointOnCurve',
+  'pierce',
   'midpoint',
   'symmetric',
   'concentric',
@@ -102,6 +104,9 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * - equal radius, concentric: two or more circles or arcs, each related to one of them;
  * - point on curve: one or more points and a curve, an ellipse among them (which takes no other constraint), each
  *   point on the curve;
+ * - pierce: a point of the sketch and one curve outside it of any kind (an edge, a curve of an earlier sketch), which
+ *   becomes the point where the curve pierces the plane of the sketch (the kernel takes the nearest, and refuses a curve
+ *   that pierces it nowhere);
  * - midpoint: a point and a line;
  * - symmetric: two points and a line, the points mirror images of each other at the straight line through it;
  * - fix: one or more points of the sketch (each), not the origin, which is fixed.
@@ -118,6 +123,9 @@ export function constraintOps(kind: ConstraintKind, selection: readonly NameId[]
   }
   if (kind === 'coincident') {
     return coincidence(selection, lookup);
+  }
+  if (kind === 'pierce') {
+    return piercing(selection, lookup);
   }
   return conditions(kind, selection, lookup).map((constraint): Op => ({ type: 'addConstraint', constraint }));
 }
@@ -151,6 +159,18 @@ function coincidence(selection: readonly NameId[], lookup: SketchLookup): readon
   }));
 }
 
+/** The operation that puts a point of the sketch on the point where a curve outside it pierces the plane of the sketch. */
+function piercing(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
+  const point = selection.find((name) => lookup.point(name) !== null && name !== lookup.origin);
+  const curve = selection.find((name) => {
+    const object = lookup.outside(name);
+    return object !== null && 'curve' in object && object.curve !== null;
+  });
+  return selection.length === 2 && point !== undefined && curve !== undefined
+    ? [{ type: 'mergePoints', keep: { type: 'pierce', curve, near: point }, remove: named(point) }]
+    : [];
+}
+
 /** A pair of objects related to the pivot of a selection, which comes first or second as in the selection. */
 interface PivotPair {
   readonly pivot: NameId;
@@ -182,7 +202,7 @@ function pivotPairs(names: readonly NameId[], lookup: SketchLookup): readonly Pi
 
 /** The constraints of a kind that adds constraints on a selection. */
 function conditions(
-  kind: Exclude<ConstraintKind, 'coincident'>,
+  kind: Exclude<ConstraintKind, 'coincident' | 'pierce'>,
   selection: readonly NameId[],
   lookup: SketchLookup,
 ): readonly OpConstraint[] {

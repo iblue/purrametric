@@ -31,6 +31,7 @@ const OTHER_SIDE = 13;
 const SHARED_EDGE = 14;
 const BODY_2 = 15;
 const PLANE = 16;
+const SKETCH_POINT = 17;
 const UNKNOWN = 99;
 
 const NODES: NameNode[] = [
@@ -60,6 +61,7 @@ const NODES: NameNode[] = [
   { id: BODY_1, body: { type: 'created', creator: EXTRUDE_1, role: 'Body', sources: [] } },
   { id: REGION, body: { type: 'created', creator: SKETCH, role: 'Region', sources: [] } },
   { id: OTHER_SIDE, body: { type: 'created', creator: EXTRUDE_2, role: 'Side', sources: [] } },
+  { id: SKETCH_POINT, body: { type: 'numbered', owner: SKETCH, kind: 'SketchPoint', number: 1 } },
   { id: SHARED_EDGE, body: { type: 'edge', faces: [SIDE, OTHER_SIDE] } },
   { id: PLANE, body: { type: 'numbered', owner: null, kind: 'Plane', number: 1 } },
 ];
@@ -88,7 +90,7 @@ const VIEW = composeView(EMPTY_VIEW, {
     {
       feature: SKETCH,
       frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
-      points: [],
+      points: [{ point: SKETCH_POINT, position: [0, 0, 0] }],
       curves: [{ entity: LINE, curve: 'line', polylines: [new Float32Array(0)] }],
       regions: [{ name: REGION, positions: new Float32Array(0), triangles: new Uint32Array(0), inSketchProfile: true }],
     },
@@ -195,6 +197,8 @@ describe('bodiesOf', () => {
 
   it('finds none for anything else', () => {
     expect(bodiesOf(VIEW, EXTRUDE_1).size).toBe(0);
+    expect(bodiesOf(VIEW, LINE).size).toBe(0);
+    expect(bodiesOf(VIEW, SKETCH_POINT).size).toBe(0);
     expect(bodiesOf(VIEW, UNKNOWN).size).toBe(0);
   });
 });

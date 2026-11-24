@@ -130,6 +130,10 @@ describe('outsideKind', () => {
     expect(outsideKind({ kind: 'face', bodies: BODIES })).toBeNull();
   });
 
+  it('takes a point of an earlier sketch as a point, as a vertex', () => {
+    expect(outsideKind({ kind: 'sketchPoint' })).toBe('point');
+  });
+
   it('takes an edge or a curve of an earlier sketch by its curve', () => {
     expect(outsideKind({ kind: 'edge', curve: 'line', bodies: BODIES })).toBe('line');
     expect(outsideKind({ kind: 'edge', curve: 'circle', bodies: BODIES })).toBe('round');

@@ -105,6 +105,7 @@ Die neuen ersten Gründe der nicht korrekten Teile (letzte Spalte): Unsupported 
 - Revolve einer Ellipse oder einer rationalen Kurve: weiter keine Fläche (`Sweep.Unsupported`); die Rotation als NURBS gilt nur für B-Splines ohne Gewichte. Eine eigene prozedurale Rotationsfläche würde die Näherung quer ersetzen, kostet aber einen neuen Flächentyp in jedem Algorithmus.
 - Zwei Splines, die fast aufeinander liegen und erst gegen ein Ende auseinanderlaufen (eine Spline und dieselbe ohne ihren letzten Punkt): Der allgemeine Weg ohne Vorzeichen entscheidet den Abschnitt nicht (`Sketch.IntersectionFailed`). Ein vorzeichenbehafteter Abstand von einer Spline bräuchte die Projektion; offen.
 - Projektion von B-Spline-Edges des Modells in einen Sketch (`Convert`) als Spline.
+- Eine Spline außerhalb des Sketches gibt ihm ihre Punkte und ihre Durchstoßpunkte, aber keine Projektion: [sketch-outside.md](sketch-outside.md).
 - Constraints auf der Spline (Punkt auf Kurve, Tangente an den Enden über die Ableitung) und Ableitungen als Griffe im Sketcher; das Werkzeug im Sketcher setzt nur Fit-Punkte (natürliche Enden).
 - Bugs unter den 542: Projektion auf eine Sweep-Fläche mit unbegrenztem Bereich (2, `Sweep Internal.Unspecified`), Loft (1), Klassifikation im Mirror (1).
 

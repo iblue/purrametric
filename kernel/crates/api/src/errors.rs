@@ -269,6 +269,12 @@ impl Coded for ParameterError {
             ParameterError::ChamferOpeningVaries { edge } => {
                 data.segment("ChamferOpeningVaries").objects([edge]);
             }
+            ParameterError::NotPierced { curve } => {
+                data.segment("NotPierced").objects([curve]);
+            }
+            ParameterError::PierceTied { curve } => {
+                data.segment("PierceTied").objects([curve]);
+            }
             ParameterError::PierceFailed { edge, near } => {
                 data.segment("PierceFailed").objects([edge]);
                 data.position = Some(*near);
@@ -1398,6 +1404,26 @@ mod tests {
         assert_eq!(view.code, "Parameter.EdgeInTwoSets");
         assert_eq!(view.objects, vec![names.id(&edge)]);
         assert_eq!(view.numbers, vec![0.0, 2.0]);
+    }
+
+    #[test]
+    fn a_curve_that_gives_a_point_no_one_place_to_pierce_the_plane_is_named() {
+        let mut names = NameTable::new();
+        let curve = Name::numbered(None, Token::Line, 3);
+        for (error, code) in [
+            (
+                ParameterError::NotPierced { curve: curve.clone() },
+                "Parameter.NotPierced",
+            ),
+            (
+                ParameterError::PierceTied { curve: curve.clone() },
+                "Parameter.PierceTied",
+            ),
+        ] {
+            let view = error_view(&FeatureError::Parameter(error), &mut names);
+            assert_eq!(view.code, code);
+            assert_eq!(view.objects, vec![names.id(&curve)]);
+        }
     }
 
     #[test]

@@ -154,6 +154,16 @@ describe('derivationOps', () => {
     ]);
   });
 
+  it('takes curves and points of earlier sketches, a curve the sketch has no entity for among them', () => {
+    expect(derivationOps([MODEL.splineEnd], MODEL_LOOKUP, { type: 'convert' }, true)).toEqual([
+      { type: 'derive', kind: { type: 'convert' }, sources: [MODEL.splineEnd], construction: true },
+    ]);
+    expect(
+      derivationOps([MODEL.spline, MODEL.splineEnd], MODEL_LOOKUP, { type: 'intersection' }, true),
+      'the points where the curve pierces the plane; a point pierces nothing',
+    ).toEqual([{ type: 'derive', kind: { type: 'intersection' }, sources: [MODEL.spline], construction: true }]);
+  });
+
   it('offsets and intersects faces and curves, not vertices', () => {
     const offset = { type: 'offset', distance: 2 } as const;
     expect(derivationOps([MODEL.vertex, MODEL.line], MODEL_LOOKUP, offset, false)).toEqual([

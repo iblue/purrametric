@@ -14,17 +14,36 @@ import { sketchLabels } from './labels';
 import { paintSketch } from './painter';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
 import { lookupSketch, outsideKind, type SketchLookup } from './sketch-model';
-import { hitTest, type ModelPick, type Snap, snap, type SketchHit, type SnapOptions, type ToSketch } from './snap';
+import {
+  hitTest,
+  type ModelPick,
+  type ModelTarget,
+  type Snap,
+  snap,
+  type SketchHit,
+  type SnapOptions,
+  type ToSketch,
+} from './snap';
 import { EMPTY_MEMORY, remember, type SnapMemory, type Touched } from './snap-memory';
 import { onPlane, sub, unit, X_DIRECTION } from './planar';
 import { createTool } from './tool-registry';
 import type { ToolContext, ToolEffect, ToolEvent, ToolInput, ToolInstance } from './tools';
 
 /**
- * What the view of the model before the sketch offers to the sketch: its vertices, edges and the curves of earlier
- * sketches to snap to, dimension and constrain to, and its faces to select (e.g. to convert them).
+ * What the view of the model before the sketch offers to the sketch, with what it is to the pointer there: its vertices,
+ * its edges, and the points and curves of earlier sketches to snap to, dimension and constrain to, and its faces to
+ * select (e.g. to convert them).
  */
-export const SKETCH_PICKABLE: readonly PickKind[] = ['vertex', 'edge', 'sketchCurve', 'face'];
+export const SKETCH_TARGETS: ReadonlyMap<PickKind, ModelTarget['kind']> = new Map<PickKind, ModelTarget['kind']>([
+  ['vertex', 'point'],
+  ['sketchPoint', 'point'],
+  ['edge', 'curve'],
+  ['sketchCurve', 'curve'],
+  ['face', 'face'],
+]);
+
+/** The kinds of objects the viewer picks while a sketch is open. */
+export const SKETCH_PICKABLE: readonly PickKind[] = [...SKETCH_TARGETS.keys()];
 
 /**
  * The sketch controller.
@@ -99,13 +118,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     (open: Revived<SketchView>): ModelPick =>
     (at: ScreenPoint) => {
       const hit = viewer.pick(at);
-      if (
-        hit === null ||
-        hit.kind === 'basePlane' ||
-        hit.kind === 'origin' ||
-        hit.kind === 'debug' ||
-        hit.kind === 'region'
-      ) {
+      // On the Debug tab the viewer picks debug shapes as well.
+      if (hit === null || hit.kind === 'basePlane' || hit.kind === 'origin' || hit.kind === 'debug') {
+        return null;
+      }
+      const kind = SKETCH_TARGETS.get(hit.kind);
+      if (kind === undefined) {
         return null;
       }
       const screen = viewer.project(hit.point);
@@ -113,7 +131,6 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       if (!position) {
         return null;
       }
-      const kind = hit.kind === 'vertex' ? 'point' : hit.kind === 'face' ? 'face' : 'curve';
       return kind === 'curve'
         ? { kind, name: hit.name, position, screen: polylineOnScreen(hit.name) }
         : { kind, name: hit.name, position };
@@ -174,7 +191,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     direction: (name) => outsideDirection(name, known, toSketch),
   });
 
-  /** Where a vertex of the model lies in the plane of the sketch. */
+  /** Where a vertex of the model or a point of an earlier sketch is seen in the plane of the sketch. */
   const modelPickPosition = (name: NameId, toSketch: ToSketch) => {
     const [screen] = polylineOnScreen(name);
     return screen ? toSketch(screen) : null;

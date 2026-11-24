@@ -52,25 +52,28 @@ export function sketchProfile(view: ComposedView, sketch: NameId): readonly Name
 }
 
 /**
- * What an object of a view is: a face, a vertex, or an edge or a curve of a sketch with the kind of its curve. A face,
- * an edge or a vertex names the bodies it belongs to: one, or for an edge or a vertex where bodies touch, each of them.
+ * What an object of a view is: a face, a vertex, a point of a sketch, or an edge or a curve of a sketch with the kind of
+ * its curve. A face, an edge or a vertex names the bodies it belongs to: one, or for an edge or a vertex where bodies
+ * touch, each of them.
  */
 export type ViewObject =
   | { readonly kind: 'face'; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'vertex'; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'edge'; readonly curve: CurveKind; readonly bodies: ReadonlySet<NameId> }
-  | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null };
+  | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null }
+  | { readonly kind: 'sketchPoint' };
 
-/** The polylines of the edges and sketch curves of every view asked for so far; a view never changes. */
+/** The polylines of the edges, sketch curves and points of every view asked for so far; a view never changes. */
 const POLYLINES_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, readonly (readonly number[])[]>>();
 
 /**
- * The polylines of an edge, a curve of a sketch or a vertex (a single point) of a view in world coordinates, `x, y, z`
- * per point, one per connected piece (one for an edge, a vertex and most curves of a sketch, one per contour of a
- * text), or none if the view has no such object. An edge on several faces has the same polyline on each.
+ * The polylines of an edge, a curve of a sketch, or a vertex or a point of a sketch (a single point each) of a view in
+ * world coordinates, `x, y, z` per point, one per connected piece (one for an edge, a point and most curves of a sketch,
+ * one per contour of a text), or none if the view has no such object. An edge on several faces has the same polyline on
+ * each.
  *
  * # Cost
- * O(faces + points of their edges and vertices + sketch curves) the first time for a view, O(1) after.
+ * O(faces + points of their edges and vertices + sketch curves and points) the first time for a view, O(1) after.
  */
 export function viewPolylines(view: ComposedView, name: NameId): readonly (readonly number[])[] | null {
   let polylines = POLYLINES_OF_VIEWS.get(view);
@@ -96,6 +99,9 @@ export function viewPolylines(view: ComposedView, name: NameId): readonly (reado
           curve.polylines.map((polyline) => Array.from(polyline)),
         );
       }
+      for (const { point, position } of sketch.points) {
+        found.set(point, [position]);
+      }
     }
     POLYLINES_OF_VIEWS.set(view, found);
     polylines = found;
@@ -107,11 +113,12 @@ export function viewPolylines(view: ComposedView, name: NameId): readonly (reado
 const OBJECTS_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, ViewObject>>();
 
 /**
- * The faces, edges, vertices and sketch curves of a view by name, with the bodies of the faces, edges and vertices,
- * e.g. for what an open sketch can take from the model before it, or the body a hovered edge belongs to.
+ * The faces, edges, vertices, sketch curves and points of sketches of a view by name, with the bodies of the faces,
+ * edges and vertices, e.g. for what an open sketch can take from the model before it, or the body a hovered edge belongs
+ * to.
  *
  * # Cost
- * O(faces + edges and vertices of their meshes + sketch curves) the first time for a view, O(1) after.
+ * O(faces + edges and vertices of their meshes + sketch curves and points) the first time for a view, O(1) after.
  */
 export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject> {
   const known = OBJECTS_OF_VIEWS.get(view);
@@ -139,6 +146,9 @@ export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject>
   for (const sketch of view.sketches) {
     for (const curve of sketch.curves) {
       objects.set(curve.entity, { kind: 'sketchCurve', curve: curve.curve });
+    }
+    for (const { point } of sketch.points) {
+      objects.set(point, { kind: 'sketchPoint' });
     }
   }
   OBJECTS_OF_VIEWS.set(view, objects);

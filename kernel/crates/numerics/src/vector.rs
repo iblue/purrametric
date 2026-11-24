@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 use std::ops::{Add, Mul, Neg, Sub};
 
 use crate::accuracy::{ANGULAR_RESOLUTION, SKETCH_TARGET};
-use crate::compare::{Comparison, classify};
+use crate::compare::{Comparison, classify, compare_exact, compare_with_tolerance};
 use crate::math::{atan2, sqrt};
 
 /// A vector in the plane, e.g. a point (u, v) in the parameter space of a surface.
@@ -25,6 +25,15 @@ pub struct Vec2 {
     pub x: f64,
     /// Second coordinate.
     pub y: f64,
+}
+
+/// Which of several places lies nearest to a point ([`Vec2::nearest_of`]), by the index of the place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NearestPlace {
+    /// This place.
+    At(usize),
+    /// These two different places, the lower index first, are equally near within the tolerance.
+    Tied(usize, usize),
 }
 
 impl Vec2 {
@@ -282,6 +291,53 @@ impl Vec2 {
     #[inline]
     pub fn coincides(self, other: Vec2, tol: f64) -> bool {
         classify((self - other).length(), tol) == Comparison::Within
+    }
+
+    /// Which of `places` lies nearest to `self`. Places that coincide within `tol` are one place, of which the first in
+    /// the order of `places` is taken; two different places whose distances from `self` differ by at most `tol` are tied,
+    /// and noise decides between them no more than the order does.
+    ///
+    /// # Returns
+    /// The nearest place or a tie, by the indices in `places`; none without places.
+    ///
+    /// # Preconditions
+    /// All points are finite; `tol` ≥ 0 and finite. For places and a point with tolerances of their own, `tol` is the
+    /// **sum** of the tolerances of two of them.
+    ///
+    /// # Cost
+    /// O(n) for n places, without allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{NearestPlace, Vec2};
+    ///
+    /// let places = [Vec2::new(-3.0, 0.0), Vec2::new(1.0, 0.0)];
+    /// assert_eq!(Vec2::ZERO.nearest_of(&places, 1e-6), Some(NearestPlace::At(1)));
+    /// assert_eq!(Vec2::new(-1.0, 5.0).nearest_of(&places, 1e-6), Some(NearestPlace::Tied(0, 1)));
+    /// assert_eq!(Vec2::ZERO.nearest_of(&[], 1e-6), None);
+    /// ```
+    pub fn nearest_of(self, places: &[Vec2], tol: f64) -> Option<NearestPlace> {
+        let distance = |i: usize| (places[i] - self).length();
+        let nearest = (0..places.len()).min_by(|&i, &j| {
+            compare_exact(
+                distance(i),
+                distance(j),
+                "distances from one point, of which any within the tolerance of the smallest leads to the same answer",
+            )
+        })?;
+        let same = |i: usize| places[i].coincides(places[nearest], tol);
+        let other = (0..places.len()).find(|&i| {
+            !same(i)
+                && match compare_with_tolerance(distance(i), distance(nearest), tol) {
+                    Comparison::Within => true,
+                    Comparison::Less | Comparison::Greater => false,
+                }
+        });
+        let first = (0..=nearest).find(|&i| same(i)).unwrap_or(nearest);
+        Some(match other {
+            Some(other) => NearestPlace::Tied(first.min(other), first.max(other)),
+            None => NearestPlace::At(first),
+        })
     }
 
     /// True if the directions `self` and `other` are parallel (or opposite) within the tolerance `tol` over the extent
@@ -745,6 +801,33 @@ impl From<Vec3> for [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_nearest_of_places_is_one_place_a_tie_or_none() {
+        let places = [Vec2::new(4.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(0.0, -2.0)];
+        assert_eq!(Vec2::ZERO.nearest_of(&places, 1e-6), Some(NearestPlace::At(1)));
+        assert_eq!(
+            Vec2::new(0.0, -0.5).nearest_of(&places, 1e-6),
+            Some(NearestPlace::Tied(1, 2))
+        );
+        // Off the bisector by more than the tolerance there is a nearer one, by less there is none.
+        assert_eq!(
+            Vec2::new(0.0, -0.5 - 1e-6).nearest_of(&places, 1e-6),
+            Some(NearestPlace::At(2))
+        );
+        assert_eq!(
+            Vec2::new(0.0, -0.5 - 1e-7).nearest_of(&places, 1e-6),
+            Some(NearestPlace::Tied(1, 2))
+        );
+        assert_eq!(Vec2::ZERO.nearest_of(&[], 1e-6), None);
+        assert_eq!(Vec2::ZERO.nearest_of(&places[..1], 1e-6), Some(NearestPlace::At(0)));
+    }
+
+    #[test]
+    fn places_that_coincide_are_one_of_which_the_first_is_nearest() {
+        let places = [Vec2::new(9.0, 9.0), Vec2::new(1.0, 1e-9), Vec2::new(1.0, 0.0)];
+        assert_eq!(Vec2::ZERO.nearest_of(&places, 1e-6), Some(NearestPlace::At(1)));
+    }
 
     #[test]
     fn an_arc_with_its_ends_on_its_circle_stays_as_it_is() {

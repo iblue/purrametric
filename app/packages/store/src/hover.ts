@@ -78,7 +78,7 @@ export function bodiesOf(view: ComposedView, name: NameId): ReadonlySet<NameId> 
     return new Set([name]);
   }
   const object = viewObjects(view).get(name);
-  return object === undefined || object.kind === 'sketchCurve' ? NO_BODIES : object.bodies;
+  return object !== undefined && 'bodies' in object ? object.bodies : NO_BODIES;
 }
 
 /** The bodies of an object that belongs to none. */

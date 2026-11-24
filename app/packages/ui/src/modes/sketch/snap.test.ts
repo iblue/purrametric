@@ -714,14 +714,57 @@ describe('constraintOps with the model before the sketch', () => {
     ]);
   });
 
-  it('makes a point coincident with a vertex, which stays', () => {
+  it('makes a point coincident with a vertex or a point of an earlier sketch, which stays', () => {
+    for (const outside of [MODEL.vertex, MODEL.splineEnd]) {
+      for (const selection of [
+        [3, outside],
+        [outside, 3],
+      ]) {
+        expect(withModel('coincident', selection)).toEqual([
+          { type: 'mergePoints', keep: { type: 'name', name: outside }, remove: { type: 'name', name: 3 } },
+        ]);
+      }
+    }
+  });
+
+  it('puts the end of a spline of an earlier sketch on a line, and relates the spline itself to nothing', () => {
+    expect(withModel('pointOnCurve', [MODEL.splineEnd, LINE_1])).toEqual([
+      { type: 'pointOnCurve', point: ref(MODEL.splineEnd), curve: ref(LINE_1) },
+    ]);
+    expect(withModel('horizontal', [3, MODEL.splineEnd])).toEqual([
+      { type: 'horizontalPoints', a: ref(3), b: ref(MODEL.splineEnd) },
+    ]);
+    for (const kind of CONSTRAINT_KINDS) {
+      expect(withModel(kind, [3, MODEL.spline])).toHaveLength(kind === 'pierce' ? 1 : 0);
+    }
+  });
+
+  it('puts a point of the sketch where a curve outside it of any kind pierces its plane', () => {
+    for (const curve of [MODEL.line, MODEL.circle, MODEL.ellipse, MODEL.spline]) {
+      for (const selection of [
+        [3, curve],
+        [curve, 3],
+      ]) {
+        expect(withModel('pierce', selection)).toEqual([
+          { type: 'mergePoints', keep: { type: 'pierce', curve, near: 3 }, remove: ref(3) },
+        ]);
+      }
+    }
+  });
+
+  it('pierces at one point of the sketch, not the origin, with one curve outside it', () => {
     for (const selection of [
+      [MODEL.vertex, MODEL.spline],
+      [MODEL.splineEnd, MODEL.spline],
+      [TEST_LOOKUP.origin, MODEL.spline],
+      [3, 5, MODEL.spline],
+      [3, MODEL.spline, MODEL.line],
+      [3, MODEL.face],
       [3, MODEL.vertex],
-      [MODEL.vertex, 3],
+      [3, LINE_1],
+      [MODEL.spline],
     ]) {
-      expect(withModel('coincident', selection)).toEqual([
-        { type: 'mergePoints', keep: { type: 'name', name: MODEL.vertex }, remove: { type: 'name', name: 3 } },
-      ]);
+      expect(withModel('pierce', selection)).toEqual([]);
     }
   });
 

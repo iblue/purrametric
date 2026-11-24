@@ -358,6 +358,18 @@ pub enum ParameterError {
         /// The edge.
         edge: Name,
     },
+    /// Sketch: a point is put where a curve pierces the plane of the sketch, and the curve pierces it nowhere: it ends
+    /// before the plane, or lies in it or parallel to it.
+    NotPierced {
+        /// The curve.
+        curve: Name,
+    },
+    /// Sketch: a point is put where a curve pierces the plane of the sketch, and the curve pierces it at two places
+    /// equally near to the point.
+    PierceTied {
+        /// The curve.
+        curve: Name,
+    },
     /// Sketch: the points where an edge pierces the plane of the sketch cannot be found.
     PierceFailed {
         /// The edge.

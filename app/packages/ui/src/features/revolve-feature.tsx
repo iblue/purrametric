@@ -144,12 +144,7 @@ function validExtent(extent: Extent): boolean {
  */
 export function isAxis(state: AppState, name: NameId): boolean {
   const object = viewObjects(inputView(state)).get(name);
-  return (
-    object !== undefined &&
-    object.kind !== 'face' &&
-    object.kind !== 'vertex' &&
-    (object.curve === 'line' || object.curve === 'circle')
-  );
+  return object !== undefined && 'curve' in object && (object.curve === 'line' || object.curve === 'circle');
 }
 
 const PROFILE = profileFields<RevolveSpec>();

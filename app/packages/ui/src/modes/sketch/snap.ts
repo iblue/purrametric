@@ -1,6 +1,7 @@
 // Snapping of the pointer in the sketch, in pixels on the screen, in one order of priority: an existing point, the
-// middle of a line, a vertex of the model, a point the kernel offers (an intersection, a quadrant, a tangent point, a
-// foot, the middle or centre of an edge), a curve, an edge of the model, and else the free position.
+// middle of a line, a point of the model (a vertex, a point of an earlier sketch), a point the kernel offers (an
+// intersection, a quadrant, a tangent point, a foot, the middle or centre of an edge), a curve, a curve of the model (an
+// edge, a curve of an earlier sketch), and else the free position.
 //
 // Guides are lines through the anchor and through points the pointer touched (the horizontal and vertical of each, the
 // directions the tool gives), and the paths that go on from the ends of lines and arcs, near those ends. A position within reach of a guide lies on it, and where two guides meet it lies on both;
@@ -130,8 +131,9 @@ export type SketchHit =
   | { readonly kind: 'face'; readonly name: NameId };
 
 /**
- * An object of the model before the sketch under the pointer: a vertex (`point`), an edge or a curve of an earlier
- * sketch (`curve`), or a face; with the position in the sketch's plane under the point picked.
+ * An object of the model before the sketch under the pointer: a vertex or a point of an earlier sketch (`point`), an
+ * edge or a curve of an earlier sketch (`curve`), or a face; with the position in the sketch's plane under the point
+ * picked.
  */
 export interface ModelTarget {
   readonly kind: 'point' | 'curve' | 'face';
@@ -632,7 +634,7 @@ export function snap(
 
 /**
  * What lies under a screen position: a label, else a point, else an axis of the origin (the origin, which a point lying
- * on it would cover), else a vertex of the model, else a curve, else an edge of the model, else a face of it.
+ * on it would cover), else a point of the model, else a curve, else a curve of the model, else a face of it.
  *
  * # Cost
  * O(labels + points + segments of the drawn sketch), and one pick in the model.

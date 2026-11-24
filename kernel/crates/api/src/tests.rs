@@ -6249,6 +6249,323 @@ fn a_line_starts_on_a_point_of_an_earlier_sketch_in_another_plane() {
     assert!((start.position[0] - corner.position[0]).abs() < 1e-9);
 }
 
+/// A session with a spline from (−30, 0) over (0, 30) to (30, 0) on Top and a sketch on the plane normal to it at its
+/// start open. Returns the spline, its three fit points and the open sketch.
+fn sketch_across_the_start_of_a_spline(ui: &mut Ui) -> (NameId, [NameId; 3], SketchView) {
+    use pm_protocol::sketch::SplineEndsSpec;
+
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let insert = |ui: &mut Ui, spec: FeatureSpec| {
+        let (view, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }));
+        let feature = view.features.last().expect("the inserted feature");
+        assert_eq!(feature.status, FeatureStatus::Ok);
+        feature.name
+    };
+    let path = insert(
+        ui,
+        FeatureSpec::Sketch {
+            placement: PlaneChoice::Base { plane: BasePlane::Top },
+            flip: false,
+        },
+    );
+    let open = |ui: &mut Ui, feature: NameId| sketch(ui.send(RequestBody::OpenSketch { feature, quality: None })).0;
+    open(ui, path);
+    let mut ops: Vec<SketchOp> = [[-30.0, 0.0], [0.0, 30.0], [30.0, 0.0]]
+        .iter()
+        .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
+        .collect();
+    ops.push(SketchOp::AddEntity {
+        geometry: EntitySpec::InterpolatingSpline {
+            points: vec![created(0), created(1), created(2)],
+            ends: SplineEndsSpec::Open { start: None, end: None },
+            nodes: None,
+        },
+        construction: false,
+    });
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    let fit = [0, 1, 2].map(|i| drawn.created[i][0]);
+    let spline = drawn.created[3][0];
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let plane = insert(
+        ui,
+        FeatureSpec::Plane {
+            definition: PlaneDefinition::NormalToCurve {
+                curve: Some(spline),
+                point: PointChoice::On { reference: fit[0] },
+            },
+            flip: false,
+        },
+    );
+    let across = insert(
+        ui,
+        FeatureSpec::Sketch {
+            placement: PlaneChoice::On { reference: plane },
+            flip: false,
+        },
+    );
+    let opened = open(ui, across);
+    (spline, fit, opened)
+}
+
+#[test]
+fn a_point_becomes_the_end_of_a_spline_of_an_earlier_sketch_where_the_spline_pierces_the_plane() {
+    use pm_protocol::sketch::DerivationKindSpec;
+
+    let mut ui = Ui::new();
+    let (spline, [start, ..], opened) = sketch_across_the_start_of_a_spline(&mut ui);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [5.0, 3.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [8.0, 7.0, 0.0],
+            },
+            SketchOp::AddShape {
+                shape: ShapeSpec::Polygon {
+                    center: created(0),
+                    corner: created(1),
+                    sides: 6,
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let center = drawn.created[0][0];
+    let (merged, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::MergePoints {
+            keep: SketchRef::Name { name: start },
+            remove: SketchRef::Name { name: center },
+        }],
+    }));
+    assert!(merged.points.iter().all(|p| p.name != center), "the points are one");
+    assert_eq!(merged.derivations.len(), 1);
+    assert_eq!(merged.derivations[0].sources, vec![start]);
+    let circle = merged
+        .entities
+        .iter()
+        .find_map(|e| match e.geometry {
+            EntitySpec::Circle { center, .. } => Some(center),
+            _ => None,
+        })
+        .expect("the circle of the polygon");
+    let position_of = |view: &SketchView, name: NameId| {
+        let point = view.points.iter().find(|p| p.name == name).expect("the point");
+        assert!(point.derivation.is_some(), "a point of the reference geometry");
+        point.position
+    };
+    let at = position_of(&merged, circle);
+    for (axis, expected) in [-30.0, 0.0, 0.0].into_iter().enumerate() {
+        let world = opened.frame.origin[axis] + at[0] * opened.frame.x[axis] + at[1] * opened.frame.y[axis];
+        assert!((world - expected).abs() < 1e-6, "{world} along axis {axis}");
+    }
+    // The end lies in the plane: it is the point where the curve pierces it.
+    let (pierced, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::Derive {
+            kind: DerivationKindSpec::Intersection,
+            sources: vec![spline],
+            construction: true,
+        }],
+    }));
+    let [_, pierce] = pierced.created[0][..] else {
+        panic!("a derivation and its one point, got {:?}", pierced.created)
+    };
+    let pierce = position_of(&pierced, pierce);
+    assert!((pierce[0] - at[0]).abs() < 1e-6 && (pierce[1] - at[1]).abs() < 1e-6);
+}
+
+#[test]
+fn a_point_pierced_by_a_spline_at_its_end_is_where_merging_it_with_the_end_puts_it() {
+    let mut ui = Ui::new();
+    let (spline, [start, ..], _) = sketch_across_the_start_of_a_spline(&mut ui);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Point {
+                    point: SketchRef::Name { name: start },
+                },
+                construction: true,
+            },
+            SketchOp::AddPoint {
+                position: [5.0, 3.0, 0.0],
+            },
+        ],
+    }));
+    let end = drawn.points.iter().find(|p| p.derivation.is_some()).expect("the end");
+    let free = drawn.created[1][0];
+    let (pierced, _) = sketch(ui.send(pierce(spline, free)));
+    let pierced = pierced
+        .points
+        .iter()
+        .find(|p| p.derivation.is_some() && p.name != end.name);
+    let pierced = pierced.expect("the point where the spline pierces the plane");
+    assert!(
+        (0..3).all(|axis| (pierced.position[axis] - end.position[axis]).abs() < 1e-6),
+        "{pierced:?} at {end:?}"
+    );
+}
+
+/// The batch that puts the point `point` of the open sketch where `curve` pierces its plane.
+fn pierce(curve: NameId, point: NameId) -> RequestBody {
+    RequestBody::EditSketch {
+        ops: vec![SketchOp::MergePoints {
+            keep: SketchRef::Pierce { curve, near: point },
+            remove: SketchRef::Name { name: point },
+        }],
+    }
+}
+
+#[test]
+fn a_point_is_put_on_the_nearest_place_a_curve_pierces_the_plane() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let open = |ui: &mut Ui, plane: BasePlane| {
+        let (view, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec: FeatureSpec::Sketch {
+                    placement: PlaneChoice::Base { plane },
+                    flip: false,
+                },
+            },
+            quality: None,
+        }));
+        let feature = view.features.last().expect("the sketch").name;
+        sketch(ui.send(RequestBody::OpenSketch { feature, quality: None })).0
+    };
+    open(&mut ui, BasePlane::Top);
+    // A circle about the origin, which crosses Front at x = −5 and x = 5; a line parallel to Front; a line in Front.
+    let points = [[0.0, 0.0], [-9.0, 3.0], [9.0, 3.0], [-9.0, 0.0], [9.0, 0.0]];
+    let mut ops: Vec<SketchOp> = points
+        .iter()
+        .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
+        .collect();
+    ops.push(SketchOp::AddEntity {
+        geometry: EntitySpec::Circle {
+            center: created(0),
+            radius: 5.0,
+        },
+        construction: false,
+    });
+    for (start, end) in [(1, 2), (3, 4)] {
+        ops.push(SketchOp::AddEntity {
+            geometry: EntitySpec::Line {
+                start: created(start),
+                end: created(end),
+            },
+            construction: false,
+        });
+    }
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    let [circle, parallel, within] = [5, 6, 7].map(|op| drawn.created[op][0]);
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    open(&mut ui, BasePlane::Front);
+    let positions = [[3.0, 4.0], [-3.0, 1.0], [0.0, 2.0], [6.0, 1.0]];
+    let (drawn, _) = sketch(
+        ui.send(RequestBody::EditSketch {
+            ops: positions
+                .iter()
+                .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
+                .collect(),
+        }),
+    );
+    let [right, left, between, also_right] = [0, 1, 2, 3].map(|op| drawn.created[op][0]);
+    let gone = |view: &SketchView, point: NameId| view.points.iter().all(|p| p.name != point);
+    let (first, _) = sketch(ui.send(pierce(circle, right)));
+    assert!(gone(&first, right));
+    assert_eq!(first.derivations.len(), 1);
+    // One intersection of the circle for every point put on it, also for one that takes another of its places.
+    let (second, _) = sketch(ui.send(pierce(circle, left)));
+    assert!(gone(&second, left));
+    let (third, _) = sketch(ui.send(pierce(circle, also_right)));
+    assert!(gone(&third, also_right));
+    assert_eq!(third.derivations.len(), 1);
+    let refused = |ui: &mut Ui, curve: NameId, point: NameId| match ui.refused(pierce(curve, point)) {
+        RequestError::Refused { error } => error.code,
+        other => panic!("an error of the kernel, got {other:?}"),
+    };
+    assert_eq!(refused(&mut ui, circle, between), "Parameter.PierceTied");
+    assert_eq!(refused(&mut ui, parallel, between), "Parameter.NotPierced");
+    assert_eq!(refused(&mut ui, within, between), "Parameter.NotPierced");
+    // A point that is none of the sketch, and a curve that lies in it.
+    for body in [pierce(circle, circle), pierce(between, between)] {
+        let refused = ui.refused(body);
+        assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+    }
+}
+
+#[test]
+fn two_points_put_where_a_curve_pierces_the_plane_in_one_batch_share_one_intersection() {
+    let mut ui = Ui::new();
+    let (spline, _, _) = sketch_across_the_start_of_a_spline(&mut ui);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [5.0, 3.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [8.0, 7.0, 0.0],
+            },
+        ],
+    }));
+    let [a, b] = [0, 1].map(|op| drawn.created[op][0]);
+    let (merged, _) = sketch(
+        ui.send(RequestBody::EditSketch {
+            ops: [a, b]
+                .into_iter()
+                .map(|point| SketchOp::MergePoints {
+                    keep: SketchRef::Pierce {
+                        curve: spline,
+                        near: point,
+                    },
+                    remove: SketchRef::Name { name: point },
+                })
+                .collect(),
+        }),
+    );
+    assert_eq!(merged.derivations.len(), 1);
+    assert!(merged.points.iter().all(|p| p.name != a && p.name != b));
+}
+
+#[test]
+fn a_point_of_an_earlier_sketch_off_the_plane_is_its_projection_and_no_pierce_point() {
+    let mut ui = Ui::new();
+    let (_, [start, middle, _], _) = sketch_across_the_start_of_a_spline(&mut ui);
+    let (drawn, _) = sketch(
+        ui.send(RequestBody::EditSketch {
+            ops: [start, middle]
+                .into_iter()
+                .map(|name| SketchOp::AddEntity {
+                    geometry: EntitySpec::Point {
+                        point: SketchRef::Name { name },
+                    },
+                    construction: true,
+                })
+                .collect(),
+        }),
+    );
+    // One reference geometry each, none shared: the middle of the spline lies off the plane.
+    assert_eq!(drawn.derivations.len(), 2);
+    let derived: Vec<[f64; 3]> = drawn
+        .points
+        .iter()
+        .filter(|p| p.derivation.is_some())
+        .map(|p| p.position)
+        .collect();
+    let [a, b] = derived[..] else {
+        panic!("two points, got {derived:?}")
+    };
+    assert!((a[0] - b[0]).abs() + (a[1] - b[1]).abs() > 1.0);
+}
+
 #[test]
 fn a_line_starts_on_the_centre_of_a_circular_edge_of_the_model() {
     let mut ui = Ui::new();

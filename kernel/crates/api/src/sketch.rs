@@ -10,12 +10,12 @@ use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
 use pm_features::prelude::*;
-use pm_features::{FeatureError, Need, ReferenceError, SketchEntry, State};
+use pm_features::{FeatureError, Need, ParameterError, ReferenceError, SketchEntry, State};
 use pm_font::FontSource;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CubicEnds, Curve, Frame};
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, NearestPlace, Vec2, Vec3};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint};
@@ -62,14 +62,18 @@ pub struct SketchScope<'a> {
 /// The edits of a batch of operations, with the names of the request resolved. A name of an object outside the sketch
 /// (a vertex or an edge of the input, an entity or a point of an earlier sketch) stands for the reference geometry the
 /// sketch takes from it: the yielded object of an implicit derivation, `Convert` as construction geometry, which the
-/// sketch already has from an earlier batch or which is added once at the front of this one.
+/// sketch already has from an earlier batch or which is added once at the front of this one. The point where a curve
+/// outside pierces the plane is taken in the same way by an implicit `Intersection`.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a name the session did not give or of no object of the sketch or the input, a
-/// reference to an object of a later operation or of an operation that creates nothing, and a reference to a second
-/// object of an operation that creates one; [`Refusal::Reference`] if an object outside the sketch cannot be referred
+/// reference to an object of a later operation or of an operation that creates nothing, a reference to a second
+/// object of an operation that creates one, and a pierce of a curve of the sketch or near to no point of it;
+/// [`Refusal::Reference`] if an object outside the sketch cannot be referred
 /// to (it could not be found again) or a derivation does not take its kind; [`Refusal::Parameter`] if it cannot be
-/// projected. Whether a reference to a piece of a split or trim exists only the sketch knows; it requires it.
+/// projected, or gives no one place where it pierces the plane nearest to the point ([`ParameterError::NotPierced`],
+/// [`ParameterError::PierceTied`], [`ParameterError::PierceFailed`]). Whether a reference to a piece of a split or trim
+/// exists only the sketch knows; it requires it.
 ///
 /// # Cost
 /// O(operations) lookups, and per object outside the sketch a reference, a resolution and a projection.
@@ -80,17 +84,30 @@ pub fn sketch_edits(ops: &[SketchOp], names: &NameTable, scope: SketchScope<'_>)
         edits.push(translation.edit(op, at, ops)?);
     }
     let implicit = translation.implicit.len();
-    let mut batch: Vec<SketchEdit> = translation.implicit.into_iter().map(|(_, edit)| edit).collect();
+    let mut batch: Vec<SketchEdit> = translation.implicit.into_iter().map(|i| i.edit).collect();
     batch.extend(edits);
     Ok(SketchBatch { edits: batch, implicit })
 }
 
-/// The names of objects outside the sketch that the operations refer to, in the order of their first reference, each
-/// once.
+/// What an operation refers to outside the sketch.
+#[derive(Clone, Debug, PartialEq)]
+enum Outside {
+    /// An object, which stands for its projection.
+    Object(Name),
+    /// The point where a curve pierces the plane of the sketch, the one nearest to a point of the sketch.
+    Pierce {
+        /// The curve.
+        curve: Name,
+        /// The point of the sketch.
+        near: Name,
+    },
+}
+
+/// What the operations refer to outside the sketch, in the order of the first reference, each once.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a name the session did not give.
-fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<Name>, Refusal> {
+fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<Outside>, Refusal> {
     let mut references: Vec<WireRef> = Vec::new();
     for op in ops {
         let mut nested = Vec::new();
@@ -133,16 +150,32 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<N
         }
         references.extend(nested);
     }
-    let mut found: Vec<Name> = Vec::new();
+    let mut found: Vec<Outside> = Vec::new();
     for reference in references {
-        if let WireRef::Name { name } | WireRef::PointOf { curve: name, .. } = reference {
-            let name = known(name, names)?;
-            if sketch.object(&name).is_err() && !found.contains(&name) {
-                found.push(name);
+        let used = match reference {
+            WireRef::Name { name } | WireRef::PointOf { curve: name, .. } => {
+                let name = known(name, names)?;
+                sketch.object(&name).is_err().then_some(Outside::Object(name))
             }
-        }
+            WireRef::Pierce { curve, near } => Some(Outside::Pierce {
+                curve: known(curve, names)?,
+                near: known(near, names)?,
+            }),
+            WireRef::Created { .. } => None,
+        };
+        found.extend(used.filter(|used| !found.contains(used)));
     }
     Ok(found)
+}
+
+/// An implicit derivation at the front of a batch.
+struct Implicit {
+    /// The object outside the sketch it takes geometry from.
+    object: Name,
+    /// What it takes: the projection, or the points where a curve pierces the plane.
+    kind: DerivationKind,
+    /// The edit that adds it.
+    edit: SketchEdit,
 }
 
 /// The translation of one batch: the objects outside the sketch it refers to, by their reference geometry the sketch
@@ -150,39 +183,130 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<N
 struct Translation<'a> {
     scope: SketchScope<'a>,
     names: &'a NameTable,
+    /// The objects whose projection the sketch has, with it.
     reused: Vec<(Name, Name)>,
-    implicit: Vec<(Name, SketchEdit)>,
+    implicit: Vec<Implicit>,
+    /// The points where curves pierce the plane that the batch refers to, as they are used ([`Outside::Pierce`]).
+    pierces: Vec<(Outside, SketchRef)>,
 }
 
 impl<'a> Translation<'a> {
-    /// The translation for a batch that refers to the objects outside the sketch named `outside`: those the sketch has
-    /// reference geometry of are reused, for the others an implicit derivation is made.
+    /// The translation for a batch that refers to `outside` the sketch: the reference geometry the sketch has is reused,
+    /// for the rest implicit derivations are made.
     ///
     /// # Errors
-    /// [`Refusal::BadRequest`] for a name of no object of the input; those of [`derivation_edit`].
-    fn new(scope: SketchScope<'a>, names: &'a NameTable, outside: Vec<Name>) -> Result<Translation<'a>, Refusal> {
+    /// [`Refusal::BadRequest`] for a name of no object of the input; those of [`derivation_edit`] and of
+    /// [`Translation::pierce`].
+    fn new(scope: SketchScope<'a>, names: &'a NameTable, outside: Vec<Outside>) -> Result<Translation<'a>, Refusal> {
         let mut translation = Translation {
             scope,
             names,
             reused: Vec::new(),
             implicit: Vec::new(),
+            pierces: Vec::new(),
         };
-        for name in outside {
-            if scope.input.locate(&name).is_none() {
+        for used in outside {
+            let (Outside::Object(name) | Outside::Pierce { curve: name, .. }) = &used;
+            if scope.input.locate(name).is_none() {
                 return Err(Refusal::BadRequest(format!(
                     "{} is no object of the sketch or before it",
                     name.to_text()
                 )));
             }
-            match reference_geometry(scope.sketch, &name) {
-                Some(yielded) => translation.reused.push((name, yielded)),
-                None => {
-                    let edit = derivation_edit(DerivationKind::Convert, std::slice::from_ref(&name), true, scope)?;
-                    translation.implicit.push((name, edit));
+            match &used {
+                Outside::Object(name) => match reference_geometry(scope.sketch, name) {
+                    Some(yielded) => translation.reused.push((name.clone(), yielded)),
+                    None => translation.take(DerivationKind::Convert, name)?,
+                },
+                Outside::Pierce { curve, near } => {
+                    let point = translation.pierce(curve, near)?;
+                    translation.pierces.push((used, point));
                 }
             }
         }
         Ok(translation)
+    }
+
+    /// Adds the implicit derivation of `kind` from the object named `object`.
+    ///
+    /// # Errors
+    /// Those of [`derivation_edit`].
+    fn take(&mut self, kind: DerivationKind, object: &Name) -> Result<(), Refusal> {
+        let edit = derivation_edit(kind, std::slice::from_ref(object), true, self.scope)?;
+        self.implicit.push(Implicit {
+            object: object.clone(),
+            kind,
+            edit,
+        });
+        Ok(())
+    }
+
+    /// The position of the implicit derivation of `kind` from the object named `object`, if there is one, and what it
+    /// yields.
+    fn taken(&self, kind: DerivationKind, object: &Name) -> Option<(usize, &Derived)> {
+        let at = self
+            .implicit
+            .iter()
+            .position(|i| i.kind == kind && i.object == *object)?;
+        let SketchEdit::AddDerivation { derived, .. } = &self.implicit[at].edit else {
+            panic!("the implicit edits are derivations");
+        };
+        Some((at, derived))
+    }
+
+    /// The reference of the point where the curve named `curve`, outside the sketch, pierces its plane nearest to the
+    /// point named `near` of the sketch: of an implicit `Intersection` of the curve, which the sketch or the batch has
+    /// or which is added to the batch.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] if `near` names no point of the sketch; those of [`derivation_edit`];
+    /// [`Refusal::Parameter`] with [`ParameterError::NotPierced`] or [`ParameterError::PierceTied`].
+    fn pierce(&mut self, curve: &Name, near: &Name) -> Result<SketchRef, Refusal> {
+        let sketch = self.scope.sketch;
+        let Ok(SketchObject::Point(point)) = sketch.object(near) else {
+            return Err(Refusal::BadRequest(format!(
+                "{} is no point of the sketch",
+                near.to_text()
+            )));
+        };
+        let kind = DerivationKind::Intersection;
+        let reused = reference_derivations(sketch, kind, curve).next();
+        if reused.is_none() && self.taken(kind, curve).is_none() {
+            self.take(kind, curve)?;
+        }
+        let derived = match (reused, self.taken(kind, curve)) {
+            (Some(derivation), _) => yielded(kind, &derivation.sources, self.scope)?,
+            (None, Some((_, derived))) => derived.clone(),
+            (None, None) => panic!("a curve the sketch has no intersection of has one in the batch"),
+        };
+        let places: Vec<Vec2> = derived.points.iter().map(|p| p.position.xy()).collect();
+        // The sum of the tolerances of two places.
+        let tol = LINEAR_RESOLUTION + LINEAR_RESOLUTION;
+        let at = match sketch.point(point).position.xy().nearest_of(&places, tol) {
+            None => return Err(Refusal::Parameter(ParameterError::NotPierced { curve: curve.clone() })),
+            Some(NearestPlace::Tied(..)) => {
+                return Err(Refusal::Parameter(ParameterError::PierceTied { curve: curve.clone() }));
+            }
+            Some(NearestPlace::At(at)) => at,
+        };
+        match reused {
+            Some(derivation) => {
+                let name = derivation.yielded_name(&derived.points[at].key);
+                sketch
+                    .object(&name)
+                    .map_err(|_| Refusal::BadRequest(format!("the sketch lost {}", name.to_text())))?;
+                Ok(SketchRef::Name(name))
+            }
+            None => {
+                let (edit, _) = self
+                    .taken(kind, curve)
+                    .expect("a curve the sketch has no intersection of has one in the batch");
+                Ok(SketchRef::Created {
+                    edit,
+                    index: yielded_point(&derived, at),
+                })
+            }
+        }
     }
 
     /// The edit of operation `at` of `ops`.
@@ -304,6 +428,18 @@ impl<'a> Translation<'a> {
                 })
             }
             WireRef::PointOf { curve, role } => self.point_of(known(curve, self.names)?, role),
+            WireRef::Pierce { curve, near } => {
+                let used = Outside::Pierce {
+                    curve: known(curve, self.names)?,
+                    near: known(near, self.names)?,
+                };
+                let (_, point) = self
+                    .pierces
+                    .iter()
+                    .find(|(pierce, _)| *pierce == used)
+                    .expect("every pierce of the batch was resolved at its front");
+                Ok(point.clone())
+            }
         }
     }
 
@@ -338,18 +474,13 @@ impl<'a> Translation<'a> {
             self.scope.sketch.object(&yielded).map_err(|_| missing())?;
             return Ok(SketchRef::Name(yielded));
         }
-        let edit = self
-            .implicit
-            .iter()
-            .position(|(n, _)| *n == curve)
+        let (edit, derived) = self
+            .taken(DerivationKind::Convert, &curve)
             .expect("every name outside the sketch has its reference geometry or an implicit derivation");
-        let SketchEdit::AddDerivation { derived, .. } = &self.implicit[edit].1 else {
-            panic!("the implicit edits are derivations");
-        };
         let point = derived.points.iter().position(|p| p.key == key).ok_or_else(missing)?;
         Ok(SketchRef::Created {
             edit,
-            index: FIRST_YIELDED + derived.entities.len() + point,
+            index: yielded_point(derived, point),
         })
     }
 
@@ -362,10 +493,8 @@ impl<'a> Translation<'a> {
         if let Some((_, yielded)) = self.reused.iter().find(|(n, _)| *n == name) {
             return Ok(SketchRef::Name(yielded.clone()));
         }
-        let edit = self
-            .implicit
-            .iter()
-            .position(|(n, _)| *n == name)
+        let (edit, _) = self
+            .taken(DerivationKind::Convert, &name)
             .expect("every name outside the sketch has its reference geometry or an implicit derivation");
         Ok(SketchRef::Created {
             edit,
@@ -380,15 +509,29 @@ fn reference_geometry(sketch: &Sketch, source: &Name) -> Option<Name> {
     reference_derivation(sketch, source).map(|(yielded, _)| yielded)
 }
 
-/// The implicit derivation the sketch has from the object named `source`, with what it projected from it: see
-/// [`reference_geometry`].
-fn reference_derivation<'s>(sketch: &'s Sketch, source: &Name) -> Option<(Name, &'s Derivation)> {
+/// The index of point `at` of what a new derivation yields among the objects its edit creates.
+fn yielded_point(derived: &Derived, at: usize) -> usize {
+    FIRST_YIELDED + derived.entities.len() + at
+}
+
+/// The derivations of `kind` as construction geometry that the sketch has from the object named `source` alone, as the
+/// implicit ones are.
+fn reference_derivations<'s>(
+    sketch: &'s Sketch,
+    kind: DerivationKind,
+    source: &'s Name,
+) -> impl Iterator<Item = &'s Derivation> + 's {
     sketch
         .derivations()
-        .filter(|(_, d)| {
-            d.kind == DerivationKind::Convert && d.construction && d.sources.len() == 1 && d.sources[0].name() == source
-        })
-        .map(|(_, d)| {
+        .map(|(_, d)| d)
+        .filter(move |d| d.kind == kind && d.construction && d.sources.len() == 1 && d.sources[0].name() == source)
+}
+
+/// The implicit derivation the sketch has from the object named `source`, with what it projected from it: see
+/// [`reference_geometry`].
+fn reference_derivation<'s>(sketch: &'s Sketch, source: &'s Name) -> Option<(Name, &'s Derivation)> {
+    reference_derivations(sketch, DerivationKind::Convert, source)
+        .map(|d| {
             (
                 d.yielded_name(&DerivedKey::new(Token::Projected, vec![source.clone()])),
                 d,
@@ -527,14 +670,15 @@ pub fn dimension_candidates(
     names: &mut NameTable,
 ) -> Result<Vec<DimensionCandidate>, Refusal> {
     let picked = picks.iter().map(|&p| known(p, names)).collect::<Result<Vec<_>, _>>()?;
-    let outside: Vec<Name> = picked
+    let outside: Vec<Outside> = picked
         .iter()
         .filter(|n| scope.sketch.object(n).is_err())
         .cloned()
+        .map(Outside::Object)
         .collect();
     let (measured, back) = {
         let translation = Translation::new(scope, names, outside)?;
-        let edits: Vec<SketchEdit> = translation.implicit.iter().map(|(_, e)| e.clone()).collect();
+        let edits: Vec<SketchEdit> = translation.implicit.iter().map(|i| i.edit.clone()).collect();
         let (with_derivations, created) = if edits.is_empty() {
             (scope.sketch.clone(), Vec::new())
         } else {
@@ -545,7 +689,7 @@ pub fn dimension_candidates(
             .implicit
             .iter()
             .zip(&created)
-            .map(|((pick, _), names)| (names[FIRST_YIELDED].clone(), pick.clone()))
+            .map(|(implicit, names)| (names[FIRST_YIELDED].clone(), implicit.object.clone()))
             .collect();
         let objects = picked
             .iter()

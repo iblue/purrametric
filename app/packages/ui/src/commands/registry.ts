@@ -219,6 +219,7 @@ const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label
   equalLength: { icon: 'equalLength', label: 'constraint.equalLength', tip: 'tip.constraint.equalLength' },
   equalRadius: { icon: 'equalRadius', label: 'constraint.equalRadius', tip: 'tip.constraint.equalRadius' },
   pointOnCurve: { icon: 'pointOnCurve', label: 'constraint.pointOnCurve', tip: 'tip.constraint.pointOnCurve' },
+  pierce: { icon: 'pierce', label: 'constraint.pierce', tip: 'tip.constraint.pierce' },
   fix: { icon: 'fix', label: 'constraint.fix', tip: 'tip.constraint.fix' },
   coincident: { icon: 'coincident', label: 'constraint.coincident', tip: 'tip.constraint.coincident' },
   midpoint: { icon: 'midpoint', label: 'constraint.midpoint', tip: 'tip.constraint.midpoint' },

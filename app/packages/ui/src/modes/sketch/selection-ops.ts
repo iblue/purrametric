@@ -3,7 +3,7 @@
 import type { DerivationKindSpec, NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
-import { entityPoints, letsGoOf, type SketchLookup } from './sketch-model';
+import { entityPoints, letsGoOf, outsideKind, type SketchLookup } from './sketch-model';
 
 /**
  * The operations that delete the entities, constraints and points of the open sketch among the selection. An entity or
@@ -57,8 +57,8 @@ export function deletionOps(selection: readonly NameId[], lookup: SketchLookup):
 
 /**
  * The objects of the model before the sketch among the selection that a kind of derivation takes: all of them for a
- * projection, the faces and curves (no vertices) for an offset and an intersection, the faces for a silhouette, as the
- * kernel accepts them.
+ * projection, the faces and curves (no vertices and no points of sketches) for an offset and an intersection, the faces
+ * for a silhouette, as the kernel accepts them.
  *
  * # Cost
  * O(selection).
@@ -75,7 +75,7 @@ export function derivationSources(
         return object !== null;
       case 'offset':
       case 'intersection':
-        return object !== null && object.kind !== 'vertex';
+        return object !== null && outsideKind(object) !== 'point';
       case 'silhouette':
         return object?.kind === 'face';
     }

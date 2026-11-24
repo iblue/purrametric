@@ -119,4 +119,4 @@ pub use solve::{
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;
 pub use trig::TrigPolynomial;
-pub use vector::{Vec2, Vec3};
+pub use vector::{NearestPlace, Vec2, Vec3};

@@ -967,12 +967,16 @@ describe('SELECT_TOOL', () => {
         event('up', free(20, 20)),
         event('down', free(3, 9), { kind: 'face', name: MODEL.face }),
         event('move', free(30, 30)),
+        event('up', free(30, 30)),
+        event('down', free(3, 9), point(MODEL.splineEnd)),
+        event('move', free(30, 30)),
       ],
       modelContext(),
     );
     expect(effects).toEqual([
       { type: 'select', names: [MODEL.vertex], toggle: false },
       { type: 'select', names: [MODEL.face], toggle: false },
+      { type: 'select', names: [MODEL.splineEnd], toggle: false },
     ]);
   });
 

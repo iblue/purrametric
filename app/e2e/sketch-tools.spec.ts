@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import type { Op } from '@purrametric/store';
 
-import { appUrl, expect, snapshot, test } from './fixtures';
+import { appUrl, CURVE_SCAN_STEP, expect, pointAtObject, snapshot, test } from './fixtures';
 import {
   addCircle,
   addLine,
@@ -290,6 +290,130 @@ test('a polygon has the number of sides of the page of its tool', async ({ page,
   for (const length of lengths) {
     expect(Math.abs(length - (lengths[0] ?? 0))).toBeLessThan(SOLVED);
   }
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+/**
+ * Draws an open spline on Top, makes a plane normal to it at its start and opens a sketch there, which looks along the
+ * spline; resolves with the names of the spline and its start point and where that lies in the open sketch.
+ */
+async function sketchAcrossSplineStart(
+  page: Page,
+  url: string,
+): Promise<{ readonly spline: number; readonly start: number; readonly at: Position }> {
+  await openSketch(page, url);
+  const toPage = await measureView(page);
+  await choose(page, 'tool.spline');
+  for (const at of [
+    [-30, 10],
+    [0, 30],
+    [25, -5],
+  ] as const) {
+    // One click after the other, as a hand clicks.
+    // oxlint-disable-next-line no-await-in-loop
+    await clickAt(page, toPage, at);
+  }
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(async () => (await openSketchView(page)).entities.map(({ geometry }) => geometry.type))
+    .toEqual(['interpolatingSpline']);
+  const [spline] = (await openSketchView(page)).entities;
+  const start = spline?.geometry.type === 'interpolatingSpline' ? spline.geometry.points[0] : undefined;
+  if (!spline || start === undefined) {
+    throw new Error('a spline starts at its first fit point');
+  }
+  await page.getByRole('button', { name: 'Exit sketch' }).first().click();
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('model');
+  const at = await page.evaluate(
+    async ([curve, reference]) => {
+      const app = window.purrametric;
+      if (!app) throw new Error('the development build exposes the app');
+      const inserted = async (spec: Parameters<typeof app.actions.beginFeature>[0]) => {
+        await app.actions.edit({ type: 'insert', spec });
+        const feature = app.store.getState().part?.features.at(-1);
+        if (feature?.status.type !== 'ok') throw new Error('the feature is built');
+        return feature.name;
+      };
+      const plane = await inserted({
+        type: 'plane',
+        definition: { type: 'normalToCurve', curve, point: { type: 'on', reference } },
+        flip: false,
+      });
+      const sketch = await inserted({ type: 'sketch', placement: { type: 'on', reference: plane }, flip: false });
+      await app.actions.openSketch(sketch);
+      const state = app.store.getState();
+      const frame = state.sketch?.frame;
+      const world = state.views.Base.sketches.flatMap(({ points }) => points).find(({ point }) => point === reference);
+      if (!frame || !world) throw new Error('the sketch is open, and the model before it has the start of the spline');
+      const along = (axis: readonly [number, number, number]) =>
+        axis.reduce((sum, c, i) => sum + c * ((world.position[i] ?? 0) - (frame.origin[i] ?? 0)), 0);
+      return [along(frame.x), along(frame.y)] as const;
+    },
+    [spline.name, start] as const,
+  );
+  return { spline: spline.name, start, at };
+}
+
+/** Where the circle of the polygon drawn last has its centre, and what the sketch takes from outside, by source. */
+async function polygonCentre(page: Page): Promise<{ readonly at: Position | undefined; readonly sources: number[] }> {
+  const { points, entities } = await openSketchView(page);
+  const circle = entities.findLast(({ geometry }) => geometry.type === 'circle')?.geometry;
+  const centre = circle?.type === 'circle' ? circle.center : undefined;
+  const sources = await page.evaluate(
+    () => window.purrametric?.store.getState().sketch?.derivations.flatMap((derivation) => derivation.sources) ?? [],
+  );
+  return { at: points.find(({ name }) => name === centre)?.position, sources };
+}
+
+test('the centre of a polygon is put on the start of a spline of an earlier sketch', async ({ page, kernel }) => {
+  const { start, at } = await sketchAcrossSplineStart(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  const centre: Position = [at[0] + 13, at[1] + 11];
+  await choose(page, 'tool.polygon');
+  await clickAt(page, toPage, centre);
+  await clickAt(page, toPage, [centre[0] + 7, centre[1] + 3]);
+  expect((await polygonCentre(page)).sources).toEqual([]);
+  await choose(page, 'tool.select');
+  await addToSelection(page, toPage, centre);
+  await addToSelection(page, toPage, at);
+  expect((await snapshot(page)).selection).toContain(start);
+  await choose(page, 'constraint.coincident');
+  await expect.poll(async () => (await polygonCentre(page)).sources).toEqual([start]);
+  expectAt((await polygonCentre(page)).at, at);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('the centre of a polygon is put where a spline of an earlier sketch pierces the plane', async ({
+  page,
+  kernel,
+}) => {
+  const { spline, at } = await sketchAcrossSplineStart(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  const centre: Position = [at[0] + 13, at[1] + 11];
+  await choose(page, 'tool.polygon');
+  await clickAt(page, toPage, centre);
+  await clickAt(page, toPage, [centre[0] + 7, centre[1] + 3]);
+  await choose(page, 'tool.select');
+  await addToSelection(page, toPage, centre);
+  const onSpline = await pointAtObject(page, spline, CURVE_SCAN_STEP);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(onSpline.x, onSpline.y);
+  await page.keyboard.up('Shift');
+  expect((await snapshot(page)).selection).toContain(spline);
+  await choose(page, 'constraint.pierce');
+  await expect.poll(async () => (await polygonCentre(page)).sources).toEqual([spline]);
+  expectAt((await polygonCentre(page)).at, at);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('a polygon is drawn around the start of a spline of an earlier sketch', async ({ page, kernel }) => {
+  const { start, at } = await sketchAcrossSplineStart(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await choose(page, 'tool.polygon');
+  await clickAt(page, toPage, at, [2, 2]);
+  await clickAt(page, toPage, [at[0] + 7, at[1] + 3]);
+  await expect.poll(async () => (await polygonCentre(page)).sources).toEqual([start]);
+  expectAt((await polygonCentre(page)).at, at);
   expect((await snapshot(page)).notices).toEqual([]);
 });
 

@@ -212,11 +212,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.cancelSketch': 'Die Skizze schließen und die Änderungen seit dem Öffnen verwerfen.',
   'tip.construction': 'Neue Elemente sind Konstruktionsgeometrie: gelöst, aber Teil keines Bereichs.',
   'tip.convertEntities':
-    'Die gewählten Flächen, Kanten und Ecken des Modells in die Skizze übernehmen: In ihre Ebene projiziert, folgen ' +
-    'sie dem Modell.',
+    'Die gewählten Flächen, Kanten und Ecken des Modells und die Kurven und Punkte früherer Skizzen in die Skizze ' +
+    'übernehmen: In ihre Ebene projiziert, folgen sie dem Modell.',
   'tip.intersectionPoints':
-    'Die Punkte, an denen die gewählten Kanten und die Kanten der gewählten Flächen die Ebene der Skizze ' +
-    'durchstoßen, in die Skizze übernehmen.',
+    'Die Punkte, an denen die gewählten Kanten, die Kanten der gewählten Flächen und die gewählten Kurven früherer ' +
+    'Skizzen die Ebene der Skizze durchstoßen, in die Skizze übernehmen.',
   'tip.offsetEntities':
     'Die gewählten Flächen und Kanten des Modells um einen Abstand seitlich versetzt in die Skizze übernehmen: nach ' +
     'außen bei einer geschlossenen Kette, nach links bei einer offenen; ein negativer Abstand versetzt zur anderen ' +
@@ -283,8 +283,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.constraint.pointOnCurve': 'Punkte auf eine Kurve legen.',
   'tip.constraint.fix': 'Punkte festhalten, wo sie sind.',
   'tip.constraint.coincident':
-    'Punkte zu einem machen, z. B. einen Punkt in den Ursprung, oder einen Punkt auf den Mittelpunkt eines ' +
-    'Kreises oder Bogens legen.',
+    'Punkte zu einem machen, z. B. einen Punkt in den Ursprung, in eine Ecke oder in das Ende einer Kurve einer ' +
+    'früheren Skizze, oder einen Punkt auf den Mittelpunkt eines Kreises oder Bogens legen.',
+  'tip.constraint.pierce':
+    'Einen Punkt dorthin legen, wo eine Kante oder eine Kurve einer früheren Skizze die Ebene der Skizze durchstößt, ' +
+    'z. B. der Pfad einer Austragung.',
   'tip.constraint.midpoint': 'Einen Punkt in die Mitte einer Linie legen.',
   'tip.constraint.symmetric': 'Zwei Punkte zu Spiegelbildern an einer Linie machen.',
   'tip.constraint.concentric': 'Kreisen oder Bögen denselben Mittelpunkt geben.',
@@ -316,6 +319,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'constraint.equalLength': 'Gleich lang',
   'constraint.equalRadius': 'Gleicher Radius',
   'constraint.pointOnCurve': 'Punkt auf Kurve',
+  'constraint.pierce': 'Durchstoßen',
   'constraint.fix': 'Fixieren',
   'constraint.coincident': 'Deckungsgleich',
   'constraint.midpoint': 'Mittelpunkt',
@@ -1233,6 +1237,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Silhouette von {o0} lässt sich noch nicht übernehmen: Nur Zylinder werden umrissen.',
   'error.Parameter.ProjectionUnsupported':
     '{o0} lässt sich noch nicht in die Skizze projizieren: Sein Bild ist weder Linie noch Kreis noch Ellipse.',
+  'error.Parameter.NotPierced':
+    '{o0} durchstößt die Ebene der Skizze nicht: Die Kurve endet vor ihr, liegt in ihr oder läuft parallel zu ihr.',
+  'error.Parameter.PierceTied':
+    '{o0} durchstößt die Ebene der Skizze an zwei Stellen, die gleich nah am Punkt liegen. Den Punkt näher an eine ' +
+    'der beiden schieben.',
   'error.Parameter.PierceFailed':
     'Die Punkte, an denen {o0} die Ebene der Skizze durchstößt, ließen sich nicht finden.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',

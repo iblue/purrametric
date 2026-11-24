@@ -13,7 +13,8 @@
 //! of the model before the sketch, or entities of earlier sketches, into it as fixed points and entities. An operation
 //! may also name such an object directly where it needs a point or an entity of the sketch (e.g. a dimension to an
 //! edge of the model): it stands for the reference geometry the sketch takes from it, an implicit derivation as
-//! construction geometry that the kernel adds once per object and reuses.
+//! construction geometry that the kernel adds once per object and reuses. A curve has two images in the plane: its
+//! projection, which its name stands for, and the points where it pierces the plane ([`SketchRef::Pierce`]).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -197,6 +198,15 @@ pub enum SketchRef {
         curve: NameId,
         /// Which of its points.
         role: CurvePoint,
+    },
+    /// The point where a curve outside the sketch pierces its plane, where there are several the one nearest to a point
+    /// of the sketch: a point of the reference geometry the sketch takes from the curve (see the module). Merging the
+    /// point of the sketch into it puts the point on the curve in space.
+    Pierce {
+        /// The curve: an edge of the model, or an entity of an earlier sketch.
+        curve: NameId,
+        /// The point of the sketch as it lies before the batch.
+        near: NameId,
     },
 }
 

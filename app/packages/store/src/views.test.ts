@@ -88,7 +88,7 @@ describe('isTopologyOf', () => {
 });
 
 describe('viewObjects', () => {
-  it('tells faces, vertices, edges and sketch curves with the kinds of their curves', () => {
+  it('tells faces, vertices, edges and sketch curves with the kinds of their curves, and points of sketches', () => {
     const empty = new Float32Array(0);
     const face = {
       ...mesh(1, 9),
@@ -100,7 +100,7 @@ describe('viewObjects', () => {
       feature: 5,
       frame,
       curves: [{ entity: 50, curve: null, polylines: [empty] }],
-      points: [],
+      points: [{ point: 60, position: [1, 2, 3] as const }],
       regions: [],
     };
     const objects = viewObjects(composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] })));
@@ -108,12 +108,13 @@ describe('viewObjects', () => {
     expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle', bodies: new Set([9]) });
     expect(objects.get(40)).toEqual({ kind: 'vertex', bodies: new Set([9]) });
     expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null });
+    expect(objects.get(60)).toEqual({ kind: 'sketchPoint' });
     expect(objects.has(9)).toBe(false);
   });
 });
 
 describe('viewPolylines', () => {
-  it('gives the points of edges, vertices and sketch curves, and none for what the view does not have', () => {
+  it('gives the points of edges, vertices, sketch curves and points of sketches, and none for anything else', () => {
     const empty = new Float32Array(0);
     const face = {
       ...mesh(1, 9),
@@ -127,13 +128,14 @@ describe('viewPolylines', () => {
       feature: 20,
       frame: { origin: [0, 0, 0] as const, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const },
       curves: [{ entity: 50, curve: 'line' as const, polylines: [new Float32Array([7, 8, 9])] }],
-      points: [],
+      points: [{ point: 60, position: [10, 11, 12] as const }],
       regions: [],
     };
     const view = composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] }));
     expect(viewPolylines(view, 30)).toEqual([[1, 2, 3, 4, 5, 6]]);
     expect(viewPolylines(view, 40)).toEqual([[4, 5, 6]]);
     expect(viewPolylines(view, 50)).toEqual([[7, 8, 9]]);
+    expect(viewPolylines(view, 60)).toEqual([[10, 11, 12]]);
     expect(viewPolylines(view, 1)).toBeNull();
   });
 });

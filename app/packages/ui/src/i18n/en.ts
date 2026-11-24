@@ -201,11 +201,11 @@ export const en = {
   'tip.cancelSketch': 'Close the sketch and drop the changes made since it was opened.',
   'tip.construction': 'New entities are construction geometry: solved, but part of no region.',
   'tip.convertEntities':
-    'Take the selected faces, edges and vertices of the model into the sketch: projected into its plane, they follow ' +
-    'the model.',
+    'Take the selected faces, edges and vertices of the model and the curves and points of earlier sketches into the ' +
+    'sketch: projected into its plane, they follow the model.',
   'tip.intersectionPoints':
-    'Take the points where the selected edges and the edges of the selected faces cross the plane of the sketch into ' +
-    'it.',
+    'Take the points where the selected edges, the edges of the selected faces and the selected curves of earlier ' +
+    'sketches cross the plane of the sketch into it.',
   'tip.offsetEntities':
     'Take the selected faces and edges of the model into the sketch moved sideways by a distance: outward of a ' +
     'closed chain, to the left of an open one; a negative distance moves the other way.',
@@ -271,7 +271,10 @@ export const en = {
   'tip.constraint.pointOnCurve': 'Put points on a curve.',
   'tip.constraint.fix': 'Keep points where they are.',
   'tip.constraint.coincident':
-    'Make points one, e.g. a point on the origin, or put a point on the centre of a circle or arc.',
+    'Make points one, e.g. a point on the origin, on a vertex or on the end of a curve of an earlier sketch, or put a ' +
+    'point on the centre of a circle or arc.',
+  'tip.constraint.pierce':
+    'Put a point where an edge or a curve of an earlier sketch pierces the plane of the sketch, e.g. the path of a sweep.',
   'tip.constraint.midpoint': 'Put a point on the middle of a line.',
   'tip.constraint.symmetric': 'Make two points mirror images of each other at a line.',
   'tip.constraint.concentric': 'Give circles or arcs the same centre.',
@@ -303,6 +306,7 @@ export const en = {
   'constraint.equalLength': 'Equal length',
   'constraint.equalRadius': 'Equal radius',
   'constraint.pointOnCurve': 'Point on curve',
+  'constraint.pierce': 'Pierce',
   'constraint.fix': 'Fix',
   'constraint.coincident': 'Coincident',
   'constraint.midpoint': 'Midpoint',
@@ -1178,6 +1182,10 @@ export const en = {
   'error.Parameter.SilhouetteUnsupported': 'The silhouette of {o0} cannot be taken yet: only cylinders are outlined.',
   'error.Parameter.ProjectionUnsupported':
     '{o0} cannot be projected into the sketch yet: its image is no line, circle or ellipse.',
+  'error.Parameter.NotPierced':
+    '{o0} does not pierce the plane of the sketch: it ends before it, or it lies in it or parallel to it.',
+  'error.Parameter.PierceTied':
+    '{o0} pierces the plane of the sketch at two places equally near to the point. Move the point closer to one of them.',
   'error.Parameter.PierceFailed': 'The points where {o0} pierces the plane of the sketch could not be found.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
   'error.Parameter.NotSolid': '{o0} is a sheet; only solids can be combined.',

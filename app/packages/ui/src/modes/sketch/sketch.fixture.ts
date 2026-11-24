@@ -91,7 +91,15 @@ export const LINE_1 = 1000;
 export const TEST_LOOKUP: SketchLookup = lookupSketch(TEST_SKETCH);
 
 /** The objects of the model before the test sketch. */
-export const MODEL = { vertex: 200, line: 201, circle: 202, face: 203, ellipse: 204 } as const;
+export const MODEL = {
+  vertex: 200,
+  line: 201,
+  circle: 202,
+  face: 203,
+  ellipse: 204,
+  spline: 206,
+  splineEnd: 207,
+} as const;
 
 /** The body of the model before the test sketch, which every object of it belongs to. */
 const MODEL_BODIES: ReadonlySet<NameId> = new Set([205]);
@@ -103,6 +111,8 @@ export const TEST_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map<NameId, Vie
   [MODEL.circle, { kind: 'edge', curve: 'circle', bodies: MODEL_BODIES }],
   [MODEL.face, { kind: 'face', bodies: MODEL_BODIES }],
   [MODEL.ellipse, { kind: 'edge', curve: 'ellipse', bodies: MODEL_BODIES }],
+  [MODEL.spline, { kind: 'sketchCurve', curve: 'nurbs' }],
+  [MODEL.splineEnd, { kind: 'sketchPoint' }],
 ]);
 
 /** The lookup of the test sketch with the model before it. */

@@ -26,4 +26,12 @@ curve: NameId,
 /**
  * Which of its points.
  */
-role: CurvePoint, };
+role: CurvePoint, } | { "type": "pierce", 
+/**
+ * The curve: an edge of the model, or an entity of an earlier sketch.
+ */
+curve: NameId, 
+/**
+ * The point of the sketch as it lies before the batch.
+ */
+near: NameId, };
