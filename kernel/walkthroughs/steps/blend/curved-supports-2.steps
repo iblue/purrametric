@@ -47,8 +47,8 @@ ssi.clean | 37 start points, 37 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.64e-9
 0: |r| = 8.122e-17
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9642
-ssi.guide | ahead: 11 nodes, step width 0.482 .. 0.505, ended by Boundary(5.008944097184652, None)
-ssi.guide | behind: 42 nodes, step width 0.475 .. 0.554, ended by Boundary(-21.164070144277677, None)
+ssi.guide | ahead: 11 nodes, step width 0.482 .. 0.505, ended by Boundary { t: 5.008944097184652, bound: 5.008944097184652, limit: None }
+ssi.guide | behind: 42 nodes, step width 0.475 .. 0.554, ended by Boundary { t: -21.164070144277677, bound: -21.164070144277677, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 162 points over [-21.1641, 5.0089], closed: false, seed 0 from its start
 ssi.skip | start at [-368.28856823449416, -78.83204626797784, 3.813849236422584e-11] lies on a branch already traced
 ssi.skip | start at [-367.4372735456376, -85.83099752879643, 3.813838134192338e-11] lies on a branch already traced
@@ -66,8 +66,8 @@ ssi.skip | start at [-376.52550283394464, -84.22025170306628, 3.81386033865283e-
 num.newton | 2 unknowns, target 8.66e-9
 0: |r| = 8.801e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8662
-ssi.guide | ahead: 29 nodes, step width 0.381 .. 0.543, ended by Boundary(13.193056127476561, None)
-ssi.guide | behind: 30 nodes, step width 0.327 .. 0.540, ended by Boundary(-13.189630781954278, None)
+ssi.guide | ahead: 29 nodes, step width 0.381 .. 0.543, ended by Boundary { t: 13.193056127476561, bound: 13.193056127476561, limit: None }
+ssi.guide | behind: 30 nodes, step width 0.327 .. 0.540, ended by Boundary { t: -13.189630781954278, bound: -13.189630781954278, limit: None }
 ssi.branch | branch 1: nurbs degree 5 with 180 points over [-13.1896, 13.1931], closed: false, seed 0 from its start
 ssi.skip | start at [-475.8178853775531, -88.57071767717605, 3.813793725271353e-11] lies on a branch already traced
 ssi.skip | start at [-476.3848075681629, -85.95393523012737, 3.813838134192338e-11] lies on a branch already traced

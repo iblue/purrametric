@@ -85,6 +85,7 @@ mod nurbs_piece;
 mod nurbs_surface;
 #[cfg(test)]
 mod nurbs_surface_tests;
+mod offset_surface;
 mod pcurve;
 mod periodic;
 mod piece_on_surface;
@@ -143,8 +144,8 @@ pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind
 pub use curve_support::{CurveSupport, CurveSupportPoint};
 pub use cylinder::Cylinder;
 pub use derivatives::{
-    CurveDerivatives, DERIVATIVE_SLOTS, FundamentalForms, MAX_DERIVATIVE_ORDER, OrientedNormal, PCurveDerivatives,
-    Principal, SurfaceDerivatives,
+    CurveDerivatives, DERIVATIVE_SLOTS, FOURTH_DERIVATIVES, FundamentalForms, MAX_DERIVATIVE_ORDER,
+    NEXT_DERIVATIVE_ORDER, OrientedNormal, PCurveDerivatives, Principal, SurfaceDerivatives,
 };
 pub use domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SEARCH_WINDOW_SPANS, SurfaceSide};
 pub use ellipse::Ellipse;
@@ -172,6 +173,7 @@ pub use loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
 pub use normal_cone::NormalCone;
 pub use nurbs::{EXTENSION_TRANSITION_SPANS, NotC2Quintics, Nurbs, NurbsCurve, NurbsCurve2, REGULARITY_MAX_DEPTH};
 pub use nurbs_surface::{NurbsSurface, RegularRange};
+pub use offset_surface::OffsetSurface;
 pub use pcurve::PCurve;
 pub use periodic::{
     clamp_periodic, contains_angle, covers_period, periods_between, periods_from, periods_meeting, periods_up_to,

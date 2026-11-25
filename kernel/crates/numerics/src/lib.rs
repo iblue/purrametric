@@ -40,6 +40,7 @@
 )]
 
 mod accuracy;
+mod antiderivative;
 mod band;
 mod bernstein;
 mod bound;
@@ -78,6 +79,7 @@ pub use accuracy::{
     is_same_normal_within, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, parameter_resolution_at,
     parameter_step, same_parameter, second_order_angle, second_order_reach, total_order_key, touch_zone,
 };
+pub use antiderivative::Antiderivative;
 pub use band::{BAND_MAX_PARTS, Band, BandBounds, BandError, BandPart, Verdict};
 pub use bernstein::{
     BERNSTEIN_BOUND_CAPACITY, BERNSTEIN_BOUND_HALVINGS, BERNSTEIN_CAPACITY, BernsteinBound, InnerProductSpace,

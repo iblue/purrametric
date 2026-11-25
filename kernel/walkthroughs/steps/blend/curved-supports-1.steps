@@ -38,8 +38,8 @@ ssi.clean | 24 start points, 24 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.54e-9
 0: |r| = 8.122e-17
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9540
-ssi.guide | ahead: 11 nodes, step width 0.191 .. 0.201, ended by Boundary(2.0249527423517, None)
-ssi.guide | behind: 42 nodes, step width 0.189 .. 0.224, ended by Boundary(-8.530629049377445, None)
+ssi.guide | ahead: 11 nodes, step width 0.191 .. 0.201, ended by Boundary { t: 2.0249527423517, bound: 2.0249527423517, limit: None }
+ssi.guide | behind: 42 nodes, step width 0.189 .. 0.224, ended by Boundary { t: -8.530629049377445, bound: -8.530629049377445, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 162 points over [-8.5306, 2.0250], closed: false, seed 0 from its start
 ssi.skip | start at [-371.007888764597, -78.34008182425448, 3.813849236422584e-11] lies on a branch already traced
 ssi.skip | start at [-370.8414328020156, -81.08022300750218, 3.813854787537707e-11] lies on a branch already traced
@@ -54,8 +54,8 @@ ssi.skip | start at [-374.4735890738603, -80.38163155773758, 3.813838134192338e-
 num.newton | 2 unknowns, target 9.21e-9
 0: |r| = 2.518e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 5.859e-14, sin θ = 0.9214
-ssi.guide | ahead: 23 nodes, step width 0.185 .. 0.221, ended by Boundary(4.694991873783177, None)
-ssi.guide | behind: 29 nodes, step width 0.184 .. 0.224, ended by Boundary(-5.917342669683003, None)
+ssi.guide | ahead: 23 nodes, step width 0.185 .. 0.221, ended by Boundary { t: 4.694991873783177, bound: 4.694991873783177, limit: None }
+ssi.guide | behind: 29 nodes, step width 0.184 .. 0.224, ended by Boundary { t: -5.917342669683003, bound: -5.917342669683003, limit: None }
 ssi.branch | branch 1: nurbs degree 5 with 159 points over [-5.9173, 4.6950], closed: false, seed 0.00000000000005859324986710293 from its start
 ssi.skip | start at [-469.0637489645584, -84.24080291139026, 3.81386033865283e-11] lies on a branch already traced
 ssi.skip | start at [-469.12632252784357, -84.04798471325056, 3.814160098869479e-11] lies on a branch already traced

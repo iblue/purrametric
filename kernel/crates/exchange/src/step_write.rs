@@ -864,7 +864,9 @@ impl Writer {
                     .filter(|nurbs| within_knots(nurbs.u_knots(), region.min.x, region.max.x, speed))
                     .map(|nurbs| (self.nurbs_surface(&nurbs), true, Surface::Nurbs(Arc::new(nurbs))))
             }
-            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => None,
+            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+                None
+            }
         };
         if let Some(written) = exact {
             self.exact_faces += 1;

@@ -46,22 +46,24 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 304,
+        "CurveEvaluations": 312,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 572,
-        "Projections": 124,
-        "SurfaceEvaluations": 24,
+        "CurveEvaluations": 608,
+        "NewtonSolves": 12,
+        "NewtonSteps": 12,
+        "Projections": 132,
+        "SurfaceEvaluations": 60,
         "SurfaceIntersections": 12
       }
     }

@@ -35,6 +35,7 @@ mod imprint;
 mod knit;
 mod loft;
 mod merge;
+mod nested;
 mod planar;
 mod product;
 mod profile;
@@ -1664,6 +1665,66 @@ pub trait OperationsWorld {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, SolidOffsetError>;
 
+    /// The solid `outer` without the solid `inner`, where `inner` lies in it and their boundaries meet only where a face
+    /// of `inner` lies in the interior of one of `outer`, on its surface with its facing: built from the faces of both,
+    /// without cutting any. The special case of [`OperationsWorld::boolean`] with [`BoolOp::Subtract`] in which nothing
+    /// is cut, proven from the faces before anything changes, e.g. the walls of a solid hollowed by its offset
+    /// ([`OperationsWorld::offset_solid`]).
+    ///
+    /// `outer` keeps its ID, its name, its faces and theirs; a face with one of `inner` on it is made anew around it,
+    /// under its name. The faces of `inner` are turned around and keep their names; `inner` is gone. Nothing is created
+    /// and nothing needs a name.
+    ///
+    /// # Parameters
+    /// - `outer`: the solid that stays.
+    /// - `inner`: the solid taken from it.
+    ///
+    /// # Returns
+    /// True where this is the case and `outer` is the difference. False otherwise, the world unchanged: where a solid
+    /// has several shells; where faces on one surface share a place other than as said (two of them side by side, a
+    /// face of `inner` with several loops, or reaching the boundary of that of `outer`); where other faces meet; and
+    /// where that is not proven. The boolean then gives the difference.
+    ///
+    /// # Preconditions
+    /// `outer` and `inner` are different solids of this world, each with a closed boundary that does not run through
+    /// itself.
+    ///
+    /// # Cost
+    /// An intersection per pair of a face of `outer` and one of `inner` whose boxes meet, up to the first that meet, and
+    /// O(objects of both) plus O(faces of the world).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_face_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::prelude::*;
+    /// use pm_oriented_geometry::prelude::*;
+    /// use pm_topology::{Facing, World};
+    ///
+    /// // A plate of 10 × 10 × 3, open at its top, and its offset inwards by 1: a tray.
+    /// let name = |n: u32| Name::numbered(None, Token::Hollow, n);
+    /// let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .surface_sheet(Surface::Plane(ground), &[corners.to_vec()], Facing::Outward, name(1), name(2))
+    ///     .expect("corners apart");
+    /// let plate = world.thicken(sheet, 2.0, 1.0, |_| name(3)).expect("a flat sheet").body;
+    /// let top = world.body(plate).faces().find(|f| f.normal(f.inner_point()).z > 0.5).expect("a top").id();
+    /// let offset = world
+    ///     .offset_solid(plate, |face| if face == top { 0.0 } else { -1.0 }, |_| name(4))
+    ///     .expect("a box has an offset");
+    ///
+    /// assert!(world.subtract_nested(plate, offset[0]));
+    /// let volume = world.body(plate).mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - (300.0 - 128.0)).abs() < 1e-6);
+    /// assert_eq!(world.body(plate).faces().count(), 11);
+    /// ```
+    fn subtract_nested(&mut self, outer: BodyId, inner: BodyId) -> bool;
+
     /// Thickens the sheet `sheet`: the solid between two skins of it ([`OperationsWorld::offset_faces`]), the one in
     /// front of its faces by `front` and the one behind them by `behind` (a skin at 0 is the sheet itself), closed by
     /// a side face per boundary edge: the ruled surface the normal of the face sweeps along the edge. The solid takes
@@ -2233,6 +2294,10 @@ impl OperationsWorld for World {
         solid_offset::offset_solid(self, body, distance, name)
     }
 
+    fn subtract_nested(&mut self, outer: BodyId, inner: BodyId) -> bool {
+        nested::subtract_nested(self, outer, inner)
+    }
+
     fn thicken(
         &mut self,
         sheet: BodyId,
@@ -2364,6 +2429,8 @@ mod drafted_tests;
 mod extend_tests;
 #[cfg(test)]
 mod knit_tests;
+#[cfg(test)]
+mod nested_tests;
 #[cfg(test)]
 mod planar_tests;
 #[cfg(test)]

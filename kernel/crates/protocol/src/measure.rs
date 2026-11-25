@@ -87,6 +87,8 @@ pub enum SurfaceKind {
     Loft,
     /// A surface through sections along guides.
     GuidedLoft,
+    /// The surface a distance from another along its normal, e.g. a wall of a hollow.
+    Offset,
 }
 
 /// What one object measures, the answer to [`crate::RequestBody::Measure`] per object.

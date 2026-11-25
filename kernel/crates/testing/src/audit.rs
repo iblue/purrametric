@@ -89,7 +89,7 @@ pub enum SurfaceKind {
     Sphere,
     /// A torus of any kind.
     Torus,
-    /// Any other: a B-spline, an extrusion, a sweep, a blend surface.
+    /// Any other: a B-spline, an extrusion, a sweep, a blend surface, an offset surface.
     Other,
 }
 
@@ -113,7 +113,8 @@ impl SurfaceKind {
             | Surface::Sweep(_)
             | Surface::Blend(_)
             | Surface::Loft(_)
-            | Surface::GuidedLoft(_) => SurfaceKind::Other,
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_) => SurfaceKind::Other,
         }
     }
 }

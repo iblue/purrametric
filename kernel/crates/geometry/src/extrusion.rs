@@ -15,7 +15,7 @@ use crate::analytic_box::{box3, plus3, sweep3};
 use crate::approximation::HigherDerivativeBounds;
 use crate::bernstein::Patch;
 use crate::curve::Curve;
-use crate::derivatives::SurfaceDerivatives;
+use crate::derivatives::{FOURTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, DerivativeEnclosures, SurfaceEval, scale_grid};
 use crate::knots::KnotVector;
@@ -226,6 +226,19 @@ impl SurfaceEval for ExtrusionSurface {
             d.set(0, 1, self.direction);
         }
         d
+    }
+
+    /// Where the profile has its fourth derivative in closed form ([`Curve::has_higher_derivatives`]).
+    fn has_fourth_derivatives(&self) -> bool {
+        self.profile.has_higher_derivatives()
+    }
+
+    /// ∂u⁴ S = P⁗(u), every other one 0: S is linear in v. Empty where the profile has no fourth derivative in closed
+    /// form ([`Curve::fourth_derivative`]).
+    fn fourth_derivatives(&self, u: f64, _v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        let mut fourth = [Vec3::ZERO; FOURTH_DERIVATIVES];
+        fourth[NEXT_DERIVATIVE_ORDER] = self.profile.fourth_derivative(u)?;
+        Some(fourth)
     }
 
     fn normal(&self, u: f64, _v: f64) -> Vec3 {
@@ -494,6 +507,25 @@ mod tests {
     fn derivatives_match_differences() {
         check_surface_derivatives(&extrusion(), 0.8, -0.4);
         check_surface_derivatives(&extrusion(), 4.0, 2.0);
+    }
+
+    #[test]
+    fn the_fourth_derivatives_are_those_of_the_profile_along_u_and_none_on_a_profile_without() {
+        check_fourth_derivatives(&extrusion(), 0.8, -0.4);
+        let cubic = ExtrusionSurface::new(
+            Curve::Nurbs(Arc::new(crate::approximation_tests::cubic_profile())),
+            Vec3::new(0.0, 0.6, 0.8),
+        );
+        let (u0, u1) = cubic.profile().defined_range(0.0);
+        check_fourth_derivatives(&cubic, u0 + 0.3 * (u1 - u0), 1.0);
+        // A curve on a surface has no fourth derivative in closed form, so neither has the surface extruded from it.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let on_plane = crate::SurfaceCurve::new(
+            Surface::Plane(crate::Plane::new(frame)),
+            crate::PCurve::Line2(crate::Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+        );
+        let lifted = ExtrusionSurface::new(Curve::Surface(Arc::new(on_plane)), Vec3::Z);
+        assert!(lifted.fourth_derivatives(0.5, 0.5).is_none());
     }
 
     #[test]

@@ -13,7 +13,7 @@
 //! | on the boundary of the faces (one face) | its image: the curve with the same curve in the parameter plane on the offset of the surface |
 //! | between two faces moved by one distance whose images of it agree: they are tangent along it, or the distance is 0 | its image, which is the same on both offsets |
 //! | smooth, between two faces moved by different distances (a step) | its image on the offset of each, and between them the step face on the ruled surface along their common normal ([`crate::ruled`]) |
-//! | sharp | the intersection of the two offsets: towards the convex side the faces grow up to it, towards the concave side they are cut at it |
+//! | sharp | the branch of the intersection of the two offsets that continues it: towards the convex side the faces grow up to it, towards the concave side they are cut at it |
 //!
 //! | Vertex | Its new point |
 //! |---|---|
@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{BranchEnds, Hints, SearchRegion};
+use pm_geometric_algorithms::{BranchEnds, BranchGuess, SearchRegion};
 use pm_geometry::{Circle, Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
@@ -543,7 +543,8 @@ fn lever(da: f64, db: f64) -> f64 {
 }
 
 /// The new geometry of `edge` ([`EdgePlan`]): its image for an edge of one face of the skin or between two faces that
-/// are tangent along it and move by one distance, the intersection of the offsets of its two faces for a sharp one,
+/// are tangent along it and move by one distance, the branch of the intersection of the offsets of its two faces that
+/// continues it for a sharp one ([`GeometricAlgorithmsSurface::branch_near`] at the mitre in the middle of the edge),
 /// and for a step, a smooth edge between faces that move by different distances, its image on the offset of each.
 ///
 /// # Errors
@@ -647,35 +648,28 @@ fn edge_plan(
         edge.tolerance(),
         larger_tolerance(a.deviation, b.deviation),
     ));
-    let found = a
-        .surface
-        .intersect(&b.surface, &region, &Hints::default(), tol)
-        .map_err(|_| lost)?;
-    // The branch that passes the mitre in the middle of the edge nearest, within the distance and the tolerance: a
-    // branch farther from the edge than its faces moved is another meeting of the two surfaces.
+    // The new edge continues the old one: its point beside the middle of the old edge is the one of both offsets near
+    // the mitre there, and its curve the branch through it.
     let middle = (range.0 + range.1) / 2.0;
     let target = mitre_at(middle)?;
-    let mut nearest: Option<(usize, f64, f64)> = None;
-    for (k, branch) in found.branches.iter().enumerate() {
-        let (t, d) = branch.curve.project(target, branch.t0, branch.t1);
-        let nearer = nearest.is_none_or(|(_, _, least)| {
-            compare_exact(
-                d,
-                least,
-                "distances of branches from a point, the least of which is taken",
-            ) == Ordering::Less
-        });
-        if nearer {
-            nearest = Some((k, t, d));
-        }
-    }
-    let (k, at_middle, off) = nearest.ok_or(lost)?;
-    match compare_with_tolerance(off, reach, tol) {
+    let along = edge.curve().derivatives(middle, 1).at(1);
+    let guess = BranchGuess {
+        point: target,
+        along: along.normalized().ok_or(lost)?,
+        uv_a: moved(&first).eval(middle),
+        uv_b: moved(&second).eval(middle),
+    };
+    let found = a
+        .surface
+        .branch_near(&b.surface, &region, &guess, tol)
+        .map_err(|_| lost)?
+        .ok_or(lost)?;
+    let (branch, at_middle) = (found.branch(), found.at);
+    // A point farther from the mitre than the faces moved is another meeting of the two surfaces.
+    match compare_with_tolerance(branch.curve.eval(at_middle).dist(target), reach, tol) {
         Comparison::Less | Comparison::Within => {}
         Comparison::Greater => return Err(lost),
     }
-    let branch = &found.branches[k];
-    let along = edge.curve().derivatives(middle, 1).at(1);
     let reversed = compare_exact(
         branch.curve.derivatives(at_middle, 1).at(1).dot(along),
         0.0,
@@ -1345,7 +1339,7 @@ fn planned_edges(
 /// At least one face, each named once; as many distances as faces, all finite and not all zero.
 ///
 /// # Cost
-/// Per face an offset of its surface over its box, per sharp edge an intersection of two offsets, per vertex where
+/// Per face an offset of its surface over its box, per sharp edge the tracing of one branch of two offsets, per vertex where
 /// faces meet sharply a closest approach of two curves; per widening the offsets of two faces again and all edges and
 /// vertices.
 pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Result<Plan, SkinError> {

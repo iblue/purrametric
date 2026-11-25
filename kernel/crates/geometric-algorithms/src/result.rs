@@ -377,6 +377,59 @@ impl Hints {
     }
 }
 
+/// Where the caller expects a branch of the intersection of two surfaces a and b: a point near it, a direction it runs
+/// along there, and the parameters of the point on both surfaces, as far as the caller knows them. E.g. the mitre of an
+/// edge whose two faces move, with the tangent of the edge and its parameters on both faces
+/// ([`crate::GeometricAlgorithmsSurface::branch_near`]).
+///
+/// # Cost
+/// 80 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BranchGuess {
+    /// A point near the branch.
+    pub point: Vec3,
+    /// A direction along which the branch runs there, roughly; a unit vector. The point of the branch is sought in the
+    /// plane through `point` perpendicular to it.
+    pub along: Vec3,
+    /// (u, v) near the point on a.
+    pub uv_a: Vec2,
+    /// (u, v) near the point on b.
+    pub uv_b: Vec2,
+}
+
+impl BranchGuess {
+    /// The guess with the roles of a and b swapped.
+    pub fn swapped(&self) -> BranchGuess {
+        BranchGuess {
+            uv_a: self.uv_b,
+            uv_b: self.uv_a,
+            ..*self
+        }
+    }
+}
+
+/// The branch of an intersection near a guess ([`crate::GeometricAlgorithmsSurface::branch_near`]).
+///
+/// Invariant: `branch` is an index of the branches of `intersection`; the curve of that branch at `at` is the point of
+/// the branch in the plane of the guess, within the tolerance of the call and that of the branch. Established by the
+/// intersection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BranchNear {
+    /// What was computed of the intersection.
+    pub intersection: SurfaceIntersection,
+    /// The branch, an index.
+    pub branch: usize,
+    /// The parameter of the point of the branch on its curve.
+    pub at: f64,
+}
+
+impl BranchNear {
+    /// The branch.
+    pub fn branch(&self) -> &IntersectionBranch {
+        &self.intersection.branches[self.branch]
+    }
+}
+
 /// What kind of point of an intersection of two surfaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointKind {

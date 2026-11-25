@@ -1,0 +1,20 @@
+description = "Bug report 2026-11-24-204146 (and 204319, the same part): a regular hexagon of circumradius 4.79 swept along a spline through three points, some 95 long, twisted by 71 degrees on the way and hollowed by 1.5 inwards, open at both ends (Hollow 1). Took 33 s in the browser: the offsets of the six twisted sides were fits of hundreds of spans, every edge between two of them was searched over both whole faces, and the boolean searched the walls against the sides they never meet. The offsets are offset surfaces, each new edge is the branch that continues the old one, and the walls are put together from the faces of the solid and of its offset, which lies in it."
+# The numbers: two ends, six sides and six walls; per hexagon 6 edges at either end and 6 along, inside and outside; a
+# tube. The volume of the solid before the hollow is 5156.90; the section between the hexagon and the one of the apothem
+# smaller by 1.5 is 35.316 of 59.611, which gives 3055.2 for walls as thick as that in the section. The walls are 1.5
+# thick across the twisted sides, a little less in the section: 3054.22. The budget is the 200 ms asked for with the
+# report.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 1
+volume = 3054.216672182252
+area = 4143.119596638463
+centroid = [0.10173669192444879, 16.768241881832292, -0.3491071641291443]
+
+[budget.time_ms]
+"Hollow 1" = 200

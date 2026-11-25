@@ -4,7 +4,8 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, SymmetricEigen2, UMBILIC_RESOLUTION, Vec2, Vec3, classify, compare_exact, sqrt,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, SymmetricEigen2, UMBILIC_RESOLUTION, Vec2, Vec3, classify,
+    compare_exact, compare_with_tolerance, sqrt,
 };
 
 use crate::domain::ParameterAxis;
@@ -17,6 +18,14 @@ pub const MAX_DERIVATIVE_ORDER: usize = 3;
 /// The number of partial derivatives of a surface up to [`MAX_DERIVATIVE_ORDER`]: (o + 1)(o + 2) / 2 with o =
 /// [`MAX_DERIVATIVE_ORDER`]. Follows from it.
 pub const DERIVATIVE_SLOTS: usize = (MAX_DERIVATIVE_ORDER + 1) * (MAX_DERIVATIVE_ORDER + 2) / 2;
+
+/// The order one above [`MAX_DERIVATIVE_ORDER`], the fourth: what a construction asks of its parts whose own
+/// derivatives contain one more of theirs (a sweep of its spine, an offset surface of its base). Follows from it.
+pub const NEXT_DERIVATIVE_ORDER: usize = MAX_DERIVATIVE_ORDER + 1;
+
+/// The number of partial derivatives of the order [`NEXT_DERIVATIVE_ORDER`] of a surface, ∂uⁱ ∂v⁴⁻ⁱ S for
+/// i = 0 … 4. Follows from it.
+pub const FOURTH_DERIVATIVES: usize = NEXT_DERIVATIVE_ORDER + 1;
 
 /// The slot of ∂^(i+j)S / ∂u^i ∂v^j: ordered by i + j and then by falling i.
 fn slot(i: usize, j: usize) -> usize {
@@ -700,6 +709,60 @@ impl Principal {
     pub fn gaussian(&self) -> f64 {
         self.k1 * self.k2
     }
+
+    /// Whether the offset of the surface by `distance` along its normal is a surface at this point: along a principal
+    /// direction the offset is the surface scaled by 1 − `distance` · k, so it stays one, not turned inside out, where
+    /// that is positive for both curvatures: where the offset moves towards a centre of curvature (`distance` · k > 0),
+    /// the radius 1 / |k| is longer than |`distance`| by more than the linear resolution
+    /// ([`Principal::radius_clears`]).
+    ///
+    /// # Preconditions
+    /// `distance` is finite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Sphere, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A sphere of radius 3, whose normal points away from its centre: it has an offset outwards by any distance,
+    /// // and inwards by less than its radius.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let at = Sphere::new(frame, 3.0).derivatives(0.3, 0.4, 2);
+    /// let principal = at.fundamental_forms().expect("off the poles").principal();
+    /// assert!(principal.clears(10.0) && principal.clears(-2.0));
+    /// assert!(!principal.clears(-3.0) && !principal.clears(-4.0));
+    /// ```
+    pub fn clears(&self, distance: f64) -> bool {
+        [self.k1, self.k2].into_iter().all(|curvature| {
+            let towards = compare_exact(
+                curvature * distance,
+                0.0,
+                "the product of a curvature and a distance: positive where both have one sign",
+            ) == Ordering::Greater;
+            !towards || Principal::radius_clears(1.0 / curvature.abs(), distance.abs())
+        })
+    }
+
+    /// Whether a radius of curvature is longer than the distance offset towards its centre by more than the linear
+    /// resolution, so that the offset is a surface there: the one rule for the radius of an analytic surface and the
+    /// principal radii of every other one ([`Principal::clears`]).
+    ///
+    /// # Preconditions
+    /// Neither is negative.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Principal;
+    ///
+    /// assert!(Principal::radius_clears(20.0, 5.0));
+    /// assert!(!Principal::radius_clears(20.0, 20.0) && !Principal::radius_clears(20.0, 25.0));
+    /// ```
+    pub fn radius_clears(radius: f64, distance: f64) -> bool {
+        match compare_with_tolerance(distance, radius, LINEAR_RESOLUTION) {
+            Comparison::Less => true,
+            Comparison::Within | Comparison::Greater => false,
+        }
+    }
 }
 
 /// A point of a curve in space and its derivatives C, C′, C″, C‴ up to `order`.
@@ -731,6 +794,28 @@ impl CurveDerivatives {
     /// The order up to which the derivatives are present.
     pub fn order(&self) -> usize {
         self.order
+    }
+
+    /// The arc length of the curve at this place, `length`, with its derivatives by the parameter up to `order`: s′ =
+    /// |C′|, s″ = C′·C″ / s′ and s‴ = (C″·C″ + C′·C‴ − s″²) / s′; the slots above `order` are 0.
+    ///
+    /// # Preconditions
+    /// The derivatives are present up to `order`; the curve is regular here for `order` ≥ 2.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn arc_length(&self, length: f64, order: usize) -> [f64; MAX_DERIVATIVE_ORDER + 1] {
+        let mut out = [length, 0.0, 0.0, 0.0];
+        if order >= 1 {
+            out[1] = self.at(1).length();
+        }
+        if order >= 2 {
+            out[2] = self.at(1).dot(self.at(2)) / out[1];
+        }
+        if order >= 3 {
+            out[3] = (self.at(2).dot(self.at(2)) + self.at(1).dot(self.at(3)) - out[2] * out[2]) / out[1];
+        }
+        out
     }
 
     /// Sets the k-th derivative.

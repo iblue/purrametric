@@ -1713,6 +1713,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'measure.surface.sweep': 'Zugfläche',
   'measure.surface.loft': 'Übergangsfläche',
   'measure.surface.guidedLoft': 'Geführte Übergangsfläche',
+  'measure.surface.offset': 'Offset-Fläche',
   'measure.curve.line': 'Linie',
   'measure.curve.circle': 'Kreis',
   'measure.curve.ellipse': 'Ellipse',

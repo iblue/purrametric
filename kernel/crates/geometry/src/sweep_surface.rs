@@ -22,9 +22,10 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    Box2, Box3, Comparison, Jet, Jet3, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound, Vec2, Vec3, atan2,
-    binomial, compare_exact, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact,
-    largest_exact, sin_cos, smaller_exact, sqrt, total_order_key,
+    Antiderivative, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, MODEL_SPACING, Mat3,
+    PARAMETER_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, atan2, binomial, clamp_exact, compare_exact,
+    compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact, largest_exact, sin_cos,
+    smaller_exact, sqrt, total_order_key,
 };
 
 use crate::approximation::{HigherDerivativeBounds, bounds_over_halves};
@@ -32,7 +33,7 @@ use crate::approximation::{HigherDerivativeBounds, bounds_over_halves};
 use crate::circle::Circle;
 use crate::curve::Curve;
 use crate::cylinder::Cylinder;
-use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
+use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, DerivativeEnclosures, SurfaceEval};
 use crate::frame::Frame;
@@ -92,9 +93,9 @@ pub enum Twist {
 ///
 /// # Cost
 /// The profile, the spine and the profile in the frame at `at`, behind the `Arc` of [`Surface::Sweep`], and per span of
-/// a spine without a closed arc length an entry of 16 bytes once evaluated there. An evaluation costs one of the
-/// profile, the derivatives of the spine one order higher and its arc length: O(1) on a line and a circle, the
-/// quadrature over at most one span of an ellipse or a NURBS curve.
+/// a spine without a closed arc length an entry of 16 bytes and its arc length as polynomials, 160 bytes each, once
+/// evaluated there. An evaluation costs one of the profile, the derivatives of the spine one order higher and its arc
+/// length: O(1) on a line and a circle, a lookup and a polynomial on an ellipse or a NURBS curve.
 #[derive(Clone, Debug)]
 pub struct SweepSurface {
     profile: Curve,
@@ -113,9 +114,9 @@ pub struct SweepSurface {
 /// closed spine. Established by [`SweepMotion::new`].
 ///
 /// # Cost
-/// The spine and 40 bytes; per span of a spine without a closed arc length an entry of 16 bytes once evaluated there.
-/// A place on it costs the derivatives of the spine one order higher than asked and its arc length: O(1) on a line and
-/// a circle, the quadrature over at most one span of an ellipse or a NURBS curve.
+/// The spine and 40 bytes; per span of a spine without a closed arc length an entry of 16 bytes and its arc length as
+/// polynomials, 160 bytes each, once evaluated there. A place on it costs the derivatives of the spine one order higher
+/// than asked and its arc length: O(1) on a line and a circle, a lookup and a polynomial on an ellipse or a NURBS curve.
 #[derive(Clone, Debug)]
 pub struct SweepMotion {
     spine: Curve,
@@ -126,6 +127,8 @@ pub struct SweepMotion {
     ahead: KeyedCache<i64, f64>,
     /// Per span boundary b of the spine below `at`, keyed by its bits, the arc length from b to `at`.
     behind: KeyedCache<i64, f64>,
+    /// Per span of the spine, keyed by the bits of its start, the arc length from there along it.
+    within: KeyedCache<i64, Arc<Antiderivative>>,
     /// The length of a period of a closed spine.
     period_length: Cache<f64>,
 }
@@ -171,20 +174,48 @@ impl Moving {
     /// The vector with the local coordinates `x` (along c1, c2, T) and its derivatives by v up to `order`, as a vector
     /// fixed in the frame: r′ = ω × r, r″ = ω′ × r + ω × r′, r‴ = ω″ × r + 2·ω′ × r′ + ω × r″.
     fn carried(&self, x: Vec3, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
-        let w = &self.omega;
-        let mut r = [Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1];
-        r[0] = self.c1 * x.x + self.c2 * x.y + self.tangent * x.z;
-        if order >= 1 {
-            r[1] = w[0].cross(r[0]);
-        }
-        if order >= 2 {
-            r[2] = w[1].cross(r[0]) + w[0].cross(r[1]);
-        }
-        if order >= 3 {
-            r[3] = w[2].cross(r[0]) + w[1].cross(r[1]) * 2.0 + w[0].cross(r[2]);
-        }
-        r
+        turned_with(&self.omega, self.fixed(x), order)
     }
+
+    /// The vector with the local coordinates `x` (along c1, c2, T) in space.
+    fn fixed(&self, x: Vec3) -> Vec3 {
+        self.c1 * x.x + self.c2 * x.y + self.tangent * x.z
+    }
+}
+
+/// The vector `r` fixed in a frame that turns with the angular velocity ω, with its derivatives up to `order`: place 0
+/// holds r, place n + 1 the derivative r⁽ⁿ⁺¹⁾ = Σₖ C(n, k) ω⁽ᵏ⁾ × r⁽ⁿ⁻ᵏ⁾, the rule of Leibniz on r′ = ω × r; the places
+/// above `order` hold 0.
+///
+/// # Preconditions
+/// `order` < N, and `omega` holds ω and its derivatives up to `order` − 1.
+fn turned_with<const N: usize>(omega: &[Vec3], r: Vec3, order: usize) -> [Vec3; N] {
+    let mut out = [Vec3::ZERO; N];
+    out[0] = r;
+    for n in 0..order {
+        out[n + 1] = (0..=n)
+            .rev()
+            .fold(Vec3::ZERO, |sum, k| sum + omega[k].cross(out[n - k]) * binomial(n, k));
+    }
+    out
+}
+
+/// The angular velocity ω = θ′·T + α′·B of the frame of a sweep with its derivatives up to the third (see [`Moving`]),
+/// on jets of any arithmetic: θ′·T = rate·P′, and α′ = w / q with w = (P′ × P″) · B and q = P′ · P′. Over numbers the
+/// derivatives at a point, over ranges their enclosures.
+///
+/// # Parameters
+/// - `p1`: P′ with its derivatives up to the third, so P′ … P⁗.
+/// - `p2`: P″ with its derivatives up to the third, so P″ … P⁽⁵⁾.
+/// - `binormal`: B, the unit normal of the plane of the spine.
+/// - `rate`: the rate of the twist per length of the spine.
+///
+/// # Preconditions
+/// P′ does not vanish (over ranges: its enclosure misses the origin, otherwise the result is unbounded).
+fn angular_velocity<T: JetScalar>(p1: Jet3<T, 4>, p2: Jet3<T, 4>, binormal: Vec3, rate: f64) -> Jet3<T, 4> {
+    let b = Jet3::constant(<[f64; 3]>::from(binormal).map(T::constant));
+    let turn = p1.cross(p2).dot(b).over(p1.dot(p1));
+    p1.times(Jet::constant(T::constant(rate))).plus(b.times(turn))
 }
 
 /// How the span of the spine is divided into the spans of the surface in v.
@@ -623,6 +654,7 @@ impl SweepMotion {
             twist,
             ahead: KeyedCache::new(),
             behind: KeyedCache::new(),
+            within: KeyedCache::new(),
             period_length: Cache::new(),
         }
     }
@@ -762,56 +794,83 @@ impl SweepMotion {
         }
     }
 
+    /// The arc length of the spine from `from` to `to`, signed, both in its span [lo, hi] ([`CurveEval::span_at`]): from
+    /// the integral of its speed over the span, kept once built ([`Antiderivative`], to the target of
+    /// [`CurveEval::quadrature_length`] over it). On a span without a bound (the ray of an extension) the quadrature
+    /// between both.
+    fn length_in_span(&self, (lo, hi): (f64, f64), from: f64, to: f64) -> f64 {
+        const CONVERGES: &str = "the spine is regular, so the quadrature of its speed converges over a span";
+        if !lo.is_finite() || !hi.is_finite() {
+            return self.spine.arc_length_from(from, to, 0).expect(CONVERGES)[0];
+        }
+        let integral = self.within.get_or_build(total_order_key(lo), || {
+            let speed = |t: f64| self.spine.derivative(t).length();
+            let target = larger_exact(
+                PARAMETER_RESOLUTION * self.spine.eval(lo).dist(self.spine.eval(hi)),
+                MODEL_SPACING,
+                "a target and its floor, the larger of which the integral meets; a tie changes nothing",
+            );
+            Arc::new(Antiderivative::of(speed, lo, hi, target).expect(CONVERGES))
+        });
+        let at = |t: f64| {
+            integral.value(clamp_exact(
+                t,
+                lo,
+                hi,
+                "a parameter in a span, which reducing it by a period may leave by its rounding",
+            ))
+        };
+        at(to) - at(from)
+    }
+
     /// The length of a period of the closed spine.
     fn length_of_period(&self) -> f64 {
         let period = self.spine.period().expect("whole turns need a closed spine");
-        *self
-            .period_length
-            .get_or_build(|| self.ahead_of(self.at + period, 0)[0])
+        *self.period_length.get_or_build(|| self.ahead_of(self.at + period))
     }
 
-    /// The signed arc length of the spine from `at` to `v` and its derivatives by v up to `order` (see
-    /// [`Curve::arc_length_from`]): in closed form on a line and a circle; otherwise from the length kept at the
-    /// boundary of the span of `v` nearest to `at` and the quadrature within the span; on a closed spine a whole period
-    /// is the length of a period.
-    pub(crate) fn spine_length(&self, v: f64, order: usize) -> [f64; MAX_DERIVATIVE_ORDER + 1] {
-        const CONVERGES: &str = "the spine is regular, so the quadrature of its speed converges over a span";
+    /// The signed arc length of the spine from `at` to `v`: in closed form on a line and a circle; otherwise from the
+    /// length kept at the boundary of the span of v nearest to `at` and that within the span
+    /// ([`SweepMotion::length_in_span`]); on a closed spine a whole period is the length of a period.
+    pub(crate) fn spine_length(&self, v: f64) -> f64 {
         match &self.spine {
             Curve::Line(_) | Curve::Circle(_) => {
-                return self.spine.arc_length_from(self.at, v, order).expect(CONVERGES);
+                return self
+                    .spine
+                    .arc_length_from(self.at, v, 0)
+                    .expect("the arc length of a line and a circle has a closed form")[0];
             }
             Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {}
         }
         if let Some(period) = self.spine.period() {
             let n = periods_from(v, self.at, period);
-            let w = v + n * period;
-            let mut s = self.ahead_of(w, order);
-            if compare_exact(n, 0.0, "a whole number of periods, exactly 0 within the first") != Ordering::Equal {
-                s[0] -= n * self.length_of_period();
-            }
-            return s;
+            let length = self.ahead_of(v + n * period);
+            return match compare_exact(n, 0.0, "a whole number of periods, exactly 0 within the first") {
+                Ordering::Equal => length,
+                Ordering::Less | Ordering::Greater => length - n * self.length_of_period(),
+            };
         }
         match compare_exact(
             v,
             self.at,
             "a parameter against the start, where both arc lengths are zero",
         ) {
-            Ordering::Greater | Ordering::Equal => self.ahead_of(v, order),
-            Ordering::Less => self.behind_of(v, order),
+            Ordering::Greater | Ordering::Equal => self.ahead_of(v),
+            Ordering::Less => self.behind_of(v),
         }
     }
 
-    /// [`SweepSurface::spine_length`] at v ≥ `at`: the length kept at the start of the span of v plus that within it.
-    fn ahead_of(&self, v: f64, order: usize) -> [f64; MAX_DERIVATIVE_ORDER + 1] {
+    /// [`SweepMotion::spine_length`] at v ≥ `at`: the length kept at the start of the span of v plus that within it.
+    fn ahead_of(&self, v: f64) -> f64 {
         const CONVERGES: &str = "the spine is regular, so the quadrature of its speed converges over a span";
-        let (lo, _) = self.spine.span_at(v);
+        let (lo, hi) = self.spine.span_at(v);
         if compare_exact(
             lo,
             self.at,
             "a boundary of a span against the start, both exact parameters",
         ) != Ordering::Greater
         {
-            return self.spine.arc_length_from(self.at, v, order).expect(CONVERGES);
+            return self.length_in_span((lo, hi), self.at, v);
         }
         let kept = match self.ahead.get(total_order_key(lo)) {
             Some(kept) => kept,
@@ -826,23 +885,21 @@ impl SweepMotion {
                 sum
             }
         };
-        let mut s = self.spine.arc_length_from(lo, v, order).expect(CONVERGES);
-        s[0] += kept;
-        s
+        kept + self.length_in_span((lo, hi), lo, v)
     }
 
-    /// [`SweepSurface::spine_length`] at v < `at` on an open spine: minus the length kept from the end of the span of v
+    /// [`SweepMotion::spine_length`] at v < `at` on an open spine: minus the length kept from the end of the span of v
     /// to `at`, plus the (negative) length from that end back to v.
-    fn behind_of(&self, v: f64, order: usize) -> [f64; MAX_DERIVATIVE_ORDER + 1] {
+    fn behind_of(&self, v: f64) -> f64 {
         const CONVERGES: &str = "the spine is regular, so the quadrature of its speed converges over a span";
-        let (_, hi) = self.spine.span_at(v);
+        let (lo, hi) = self.spine.span_at(v);
         if compare_exact(
             hi,
             self.at,
             "a boundary of a span against the start, both exact parameters",
         ) != Ordering::Less
         {
-            return self.spine.arc_length_from(self.at, v, order).expect(CONVERGES);
+            return self.length_in_span((lo, hi), self.at, v);
         }
         let kept = match self.behind.get(total_order_key(hi)) {
             Some(kept) => kept,
@@ -857,9 +914,7 @@ impl SweepMotion {
                 sum
             }
         };
-        let mut s = self.spine.arc_length_from(hi, v, order).expect(CONVERGES);
-        s[0] -= kept;
-        s
+        self.length_in_span((lo, hi), hi, v) - kept
     }
 
     /// The frame of the motion at v with the derivatives up to `order` (see [`Moving`]). With σ = |P′|, the signed
@@ -878,7 +933,7 @@ impl SweepMotion {
         let p1 = d.at(1);
         let tangent = p1.normalized().expect("the spine of a sweep has a tangent everywhere");
         let normal = b.cross(tangent);
-        let s = self.spine_length(v, order);
+        let s = d.arc_length(self.spine_length(v), order);
         let rate = self.rate();
         let (sin, cos) = sin_cos(rate * s[0]);
         let c1 = normal * cos + b * sin;
@@ -947,10 +1002,26 @@ impl SweepMotion {
         ];
         let p1: Jet3<Range, 4> = Jet3::of_ranges([first, p[0], p[1], p[2]]);
         let p2: Jet3<Range, 4> = Jet3::of_ranges(p);
-        let b = Jet3::constant(<[f64; 3]>::from(self.binormal).map(Range::point));
-        let turn = p1.cross(p2).dot(b).over(p1.dot(p1));
-        let omega = p1.times(Jet::constant(Range::point(self.rate()))).plus(b.times(turn));
+        let omega = angular_velocity(p1, p2, self.binormal, self.rate());
         std::array::from_fn(|k| UpperBound::length_over(omega.ranges(k)))
+    }
+
+    /// The angular velocity ω of the frame at v with its derivatives up to the third, one order above those of
+    /// [`SweepMotion::moving`] ([`angular_velocity`] at a point), and P⁗(v). Empty where the spine has no fourth or
+    /// fifth derivative in closed form ([`Curve::fifth_derivative`]), which the invariant excludes.
+    ///
+    /// # Preconditions
+    /// `v` is finite and lies in the domain of the spine.
+    ///
+    /// # Cost
+    /// The derivatives of the spine up to the fifth and O(1) arithmetic on jets of four numbers.
+    fn turning_to_third(&self, v: f64) -> Option<([Vec3; NEXT_DERIVATIVE_ORDER], Vec3)> {
+        let d = self.spine.derivatives(v, MAX_DERIVATIVE_ORDER);
+        let (fourth, fifth) = (self.spine.fourth_derivative(v)?, self.spine.fifth_derivative(v)?);
+        let p1 = Jet3::of([d.at(1), d.at(2), d.at(3), fourth]);
+        let p2 = Jet3::of([d.at(2), d.at(3), fourth, fifth]);
+        let omega = angular_velocity(p1, p2, self.binormal, self.rate());
+        Some((std::array::from_fn(|k| omega.at(k)), fourth))
     }
 
     /// The rigid motion M(v) that carries the profile from v = `at` to v: F(v) · Rot_z(θ(v)) · F(at)⁻¹.
@@ -1023,7 +1094,7 @@ impl SweepMotion {
     /// ```
     pub fn twist_range(&self, v0: f64, v1: f64) -> Range {
         let rate = self.rate();
-        Range::spanning(rate * self.spine_length(v0, 0)[0], rate * self.spine_length(v1, 0)[0])
+        Range::spanning(rate * self.spine_length(v0), rate * self.spine_length(v1))
     }
 
     /// The range of the speed through a moving plane: for the points p of `local`, a box in the frame at `at` (x along
@@ -1283,6 +1354,36 @@ impl SurfaceEval for SweepSurface {
             }
         }
         d
+    }
+
+    /// Where the profile has its fourth derivative in closed form ([`Curve::has_higher_derivatives`]); the spine has
+    /// its fourth and fifth by the invariant.
+    fn has_fourth_derivatives(&self) -> bool {
+        self.local.has_higher_derivatives() && self.motion.spine.has_higher_derivatives()
+    }
+
+    /// ∂uⁱ ∂v⁴⁻ⁱ S = (R q⁽ⁱ⁾)⁽⁴⁻ⁱ⁾ + [i = 0]·P⁗, as [`SweepSurface::derivatives`] one order higher: the frame carries
+    /// every derivative of the profile by its angular velocity up to ω‴ ([`SweepMotion::turning_to_third`]). Empty
+    /// where the profile has no fourth derivative in closed form (a rational NURBS curve).
+    fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        let fourth_of_profile = self.local.fourth_derivative(u)?;
+        let (omega, fourth_of_spine) = self.motion.turning_to_third(v)?;
+        let frame = self.motion.moving(v, 0);
+        let q = self.local.derivatives(u, MAX_DERIVATIVE_ORDER);
+        Some(std::array::from_fn(|i| {
+            let j = NEXT_DERIVATIVE_ORDER - i;
+            let along = if i == NEXT_DERIVATIVE_ORDER {
+                fourth_of_profile
+            } else {
+                q.at(i)
+            };
+            let carried: [Vec3; FOURTH_DERIVATIVES] = turned_with(&omega, frame.fixed(along), j);
+            if i == 0 {
+                carried[j] + fourth_of_spine
+            } else {
+                carried[j]
+            }
+        }))
     }
 
     fn normal(&self, u: f64, v: f64) -> Vec3 {

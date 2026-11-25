@@ -36,7 +36,10 @@
 //! the same values however far the branch was read. A span of the guide is refined before it is read: where the
 //! piece between two nodes deviates at its middle from the exact point there by more than [`FIT_ACCURACY`], the exact
 //! point becomes a node in between ([`SurfacePair::node`]), down to pieces of twice [`MARCH_MIN_STEP`]. The error of
-//! a piece is that of quintic interpolation, O(h⁶), so one check at the middle bounds it and refinement is rare.
+//! a piece is that of quintic interpolation, O(h⁶), so one check at the middle bounds it and refinement is rare. That
+//! holds for a branch that is smooth between two nodes: a piece that crosses lines across which a derivative of a surface
+//! up to the third may jump is checked on them as well, and where it deviates there by more, the exact point on the line
+//! becomes a node ([`TracedBranch::node_on_kink`]).
 //!
 //! **The data.** Over the range the search keeps, the pieces are a NURBS curve of degree 5 with knots of multiplicity
 //! 3 at the nodes (C2, as the pieces join), one in space and one in each parameter plane on the same knots; the
@@ -80,15 +83,15 @@ use std::sync::{Arc, OnceLock};
 
 use pm_cache::{Cache, ChainCache, KeyedCache};
 use pm_geometry::{
-    Carrier, Coefficients, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit,
+    C2_JOINT_ORDER, Carrier, Coefficients, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit,
     MAX_DERIVATIVE_ORDER, Nurbs, NurbsCurve, NurbsCurve2, NurbsError, PCurve, PCurveEval, PIECE_POINTS, ParameterAxis,
-    Pieces, SEARCH_WINDOW_SPANS, Segment, Surface, SurfaceDerivatives, SurfaceEval, SurfaceSide, hermite_points,
-    periods_between, periods_up_to, polynomial, power_form, representative_from,
+    Pieces, SEARCH_WINDOW_SPANS, Segment, Singularity, Surface, SurfaceDerivatives, SurfaceEval, SurfaceSide,
+    hermite_points, periods_between, periods_up_to, polynomial, power_form, representative_from,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, BernsteinBound, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS,
     LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Placement,
-    Range, SolveError, Vec2, Vec3, VectorSpace, asin, bernstein_within, clamp_exact, classify, compare_exact,
+    Range, Roots, SolveError, Vec2, Vec3, VectorSpace, asin, bernstein_within, clamp_exact, classify, compare_exact,
     compare_parameters, compare_with_tolerance, is_sliver, larger_exact, largest_exact, parameter_resolution_at,
     same_parameter, sin, smaller_exact, total_order_key,
 };
@@ -2744,7 +2747,9 @@ impl TracedBranch {
 
     /// The pieces of chunk `k` of the guide in `direction` over span i, between its nodes i and i + 1 (see the
     /// module): the two nodes, and wherever the piece between two deviates at its middle from the exact point there by
-    /// more than [`FIT_ACCURACY`], a node at the exact point in between, down to pieces of twice [`MARCH_MIN_STEP`];
+    /// more than [`FIT_ACCURACY`], a node at the exact point in between, down to pieces of twice [`MARCH_MIN_STEP`]; a
+    /// piece across lines where a derivative of the branch jumps ([`TracedBranch::kinks`]) has to meet the accuracy on
+    /// them as well and is divided on the one where it misses it most;
     /// with the deviation measured per piece, the distance of the exact points on a and b added (up to the tolerance
     /// within a zone of touch). Where an exact point between two nodes cannot be found, the pieces end at the node
     /// before it in the direction of travel, and the flag says so; empty where not even one piece is left.
@@ -2773,6 +2778,7 @@ impl TracedBranch {
         let mut done = vec![nodes[i]];
         let mut pending = vec![nodes[i + 1]];
         let mut errors = Vec::new();
+        let lines = self.kinks(&nodes[i], &nodes[i + 1]);
         let domains = [&self.pair.a, &self.pair.b].map(|s| s.held_at_ends(Box2::unbounded()));
         let mut cut = false;
         // The pieces end before the end of the span, at a point where the tangent reverses.
@@ -2830,6 +2836,25 @@ impl TracedBranch {
                 cut = true;
                 break;
             };
+            // A piece across a line where a derivative jumps is no interpolation of a smooth curve, and the check at the
+            // middle does not bound its error: it is checked on the line as well, and divided there where it has not
+            // met the accuracy.
+            let on_kink = self.deviation_on_kinks(&piece, &lines);
+            if let Some((off, meeting)) = on_kink
+                && matches!(piece_verdict(Some(off), n1.t - n0.t), PieceVerdict::Refined)
+                && let Some(node) = self.node_on_kink(&piece, meeting)
+                && fits_between(&from, &node, &to, direction.sign())
+            {
+                pending.push(node);
+                continue;
+            }
+            let deviation = on_kink.map_or(deviation, |(off, _)| {
+                larger_exact(
+                    deviation,
+                    off,
+                    "deviations, the largest of which bounds all; a tie changes nothing",
+                )
+            });
             let gap = self.pair.b.eval(exact.uv_b.x, exact.uv_b.y).dist(exact.position);
             errors.push(deviation + gap);
             assert_advances(&from, &to, direction.sign());
@@ -2845,6 +2870,138 @@ impl TracedBranch {
             errors.reverse();
         }
         Some((GuideSpline::new(&done), errors, cut))
+    }
+
+    /// The lines of both surfaces across which a derivative of the branch between the nodes `n0` and `n1` up to the third
+    /// may jump, as one of the surface does ([`Singularity::limits_patches`]): below the third the 2-jet, which the
+    /// pieces share at their nodes, at the third what a quintic between two nodes takes for smooth. Those in the box
+    /// of both nodes in the parameter planes.
+    ///
+    /// Known limit: the C2 joins of the pieces of the fit of a blend surface are not among them. A piece across one is
+    /// checked at its middle only, and may deviate there by more than the accuracy.
+    ///
+    /// # Cost
+    /// The singular lines of both surfaces over the boxes; two allocations, one more where there is such a line.
+    fn kinks(&self, n0: &GuideNode, n1: &GuideNode) -> Vec<(Side, Singularity)> {
+        [Side::A, Side::B]
+            .into_iter()
+            .flat_map(|side| {
+                let between = Box2::from_points([n0.point().uv(side), n1.point().uv(side)]);
+                let surface = self.pair.surface(side);
+                let fitted = matches!(surface, Surface::Blend(_));
+                let of_fit = move |line: &Singularity| fitted && line.joint_order() == Some(C2_JOINT_ORDER);
+                let lines = surface.singularities(between).into_iter();
+                lines
+                    .filter(move |line| line.limits_patches() && !of_fit(line))
+                    .map(move |line| (side, line))
+            })
+            .collect()
+    }
+
+    /// Where `piece` (its two nodes ascending in t) crosses `lines` ([`TracedBranch::kinks`]): the lines its nodes lie
+    /// on opposite sides of, farther than the parameter resolution, each with the parameter s ∈ [0, 1] at which the
+    /// curve of the piece in the parameter plane meets it.
+    ///
+    /// Known limit: a piece that crosses a line and back between its nodes is not seen to cross it.
+    ///
+    /// # Cost
+    /// Two comparisons per line; per crossing a root of the quintic. No allocation.
+    fn crossings_of_kinks<'l>(
+        piece: &'l [GuideNode; 2],
+        lines: &'l [(Side, Singularity)],
+    ) -> impl Iterator<Item = KinkCrossing> + 'l {
+        let [n0, n1] = piece;
+        let crossed = lines.iter().filter(move |(side, line)| {
+            let at = |n: &GuideNode| compare_parameters(n.point().uv(*side).component(line.across()), line.at);
+            matches!(
+                (at(n0), at(n1)),
+                (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less)
+            )
+        });
+        crossed.filter_map(move |&(side, line)| {
+            let quintic = piece_polynomial(n0, n1);
+            let off_line = |s: f64| {
+                let [value, slope, ..] = polynomial(&quintic, s, 1);
+                let coordinate = |p: Joint| if side == Side::A { p.a } else { p.b }.component(line.across());
+                (coordinate(value) - line.at, coordinate(slope))
+            };
+            let s = Roots::find_in(off_line, 0.0, 1.0, parameter_resolution_at(line.at)).ok()?;
+            Some(KinkCrossing { side, line, s })
+        })
+    }
+
+    /// The largest deviation of `piece` from the exact point ([`TracedBranch::deviation`]) where it crosses one of
+    /// `lines` ([`TracedBranch::crossings_of_kinks`]), with that place. Empty where it crosses none; a place in a zone
+    /// of touch, and one where the exact point is not found, says nothing.
+    ///
+    /// # Cost
+    /// Two comparisons per line; per crossing a root of the quintic and an exact point.
+    fn deviation_on_kinks(&self, piece: &[GuideNode; 2], lines: &[(Side, Singularity)]) -> Option<(f64, KinkCrossing)> {
+        let [n0, n1] = piece;
+        let mut worst: Option<(f64, KinkCrossing)> = None;
+        for crossing in TracedBranch::crossings_of_kinks(piece, lines) {
+            let t = n0.t + crossing.s * (n1.t - n0.t);
+            if self.in_zone(t) {
+                continue;
+            }
+            let Ok(exact) = self.exact_on_sheets(piece, t) else {
+                continue;
+            };
+            let [interpolated, ..] = polynomial(&piece_polynomial(n0, n1), crossing.s, 0);
+            let joint = Joint {
+                xyz: exact.position,
+                a: exact.uv_a,
+                b: exact.uv_b,
+            };
+            let off = self.deviation(interpolated, joint);
+            let farther = worst.as_ref().is_none_or(|(most, _)| {
+                compare_exact(
+                    off,
+                    *most,
+                    "deviations of one piece, the largest of which is taken; on a tie the first",
+                ) == Ordering::Greater
+            });
+            if farther {
+                worst = Some((off, crossing));
+            }
+        }
+        worst
+    }
+
+    /// A node of `piece` (its two nodes ascending in t) on the line it crosses at `crossing`: the place where the curve
+    /// of the piece meets the line, pulled onto both surfaces on the line ([`Condition::Parameter`]), with the parameter
+    /// of the piece moved by what the point moved along it. Empty where that lies within [`MARCH_MIN_STEP`] of a node,
+    /// the shortest piece, and where no node is found there.
+    ///
+    /// # Cost
+    /// A corrector and a node.
+    fn node_on_kink(&self, piece: &[GuideNode; 2], KinkCrossing { side, line, s }: KinkCrossing) -> Option<GuideNode> {
+        let [n0, n1] = piece;
+        let [near, along, ..] = polynomial(&piece_polynomial(n0, n1), s, 1);
+        let start = GuidePoint {
+            position: near.xyz,
+            uv_a: near.a,
+            uv_b: near.b,
+        };
+        let on_line = |p: GuidePoint| p.with_uv(side, p.uv(side).with_component(line.across(), line.at));
+        let condition = Condition::Parameter {
+            side,
+            axis: line.axis.other(),
+            value: line.at,
+        };
+        let exact = on_line(self.pair.correct_with(on_line(start), condition).ok()?);
+        let t = n0.t + s * (n1.t - n0.t) + (exact.position - near.xyz).dot(along.xyz.normalized()?);
+        let apart = |from: f64, to: f64| {
+            compare_exact(
+                to - from,
+                MARCH_MIN_STEP,
+                "the length of a piece against the shortest of the march, a bound of the refinement",
+            ) == Ordering::Greater
+        };
+        if !apart(n0.t, t) || !apart(t, n1.t) {
+            return None;
+        }
+        self.pair.node(exact, t)
     }
 
     /// The exact point at t of `piece` ([`TracedBranch::exact_on`]) on the sheets of its nodes: the corrector held on
@@ -3287,6 +3444,18 @@ impl Mul<f64> for Joint {
 /// The number of Bézier points of a piece of the guide between two nodes ([`GuideNode::uv_piece`]): those of a
 /// quintic piece.
 pub const GUIDE_PIECE_POINTS: usize = PIECE_POINTS;
+
+/// Where a piece between two nodes crosses a line of a surface across which a derivative of the branch may jump
+/// ([`TracedBranch::crossings_of_kinks`]).
+#[derive(Clone, Copy, Debug)]
+struct KinkCrossing {
+    /// The surface of the line.
+    side: Side,
+    /// The line.
+    line: Singularity,
+    /// The parameter of the crossing on the piece, from 0 to 1.
+    s: f64,
+}
 
 /// What [`TracedBranch::refine`] does with a piece between two nodes.
 #[derive(Clone, Copy, Debug)]

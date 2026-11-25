@@ -1,0 +1,416 @@
+use std::f64::consts::FRAC_PI_2;
+
+use pm_numerics::{asin, sqrt};
+
+use super::*;
+use crate::circle::Circle;
+use crate::cylinder::Cylinder;
+use crate::extrusion::ExtrusionSurface;
+use crate::frame::Frame;
+use crate::knots::KnotVector;
+use crate::line::Line;
+use crate::nurbs::NurbsCurve;
+use crate::sweep_surface::{SweepSurface, Twist};
+use crate::test_support::*;
+use crate::{CurveEval, DomainLimit};
+
+fn frame() -> Frame {
+    Frame::new(Vec3::new(0.5, -1.0, 0.25), Vec3::Z, Vec3::X).expect("not parallel")
+}
+
+/// A circle of the radius `radius` about z extruded along z: a cylinder as an extrusion, whose normal points away from
+/// its axis.
+fn extruded_circle(radius: f64) -> Surface {
+    Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+        Curve::Circle(Circle::new(frame(), radius)),
+        Vec3::Z,
+    )))
+}
+
+/// A planar cubic in the plane z = 0.25 with two knot intervals: a gentle S, 12 long, whose third derivative jumps at
+/// its knot 0.5.
+fn spine() -> Curve {
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = vec![
+        Vec3::new(0.0, 0.0, 0.25),
+        Vec3::new(3.0, 0.5, 0.25),
+        Vec3::new(6.0, -0.5, 0.25),
+        Vec3::new(9.0, 0.6, 0.25),
+        Vec3::new(12.0, 0.0, 0.25),
+    ];
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ))
+}
+
+/// A wall swept along the spine with a twist: a line along the normal of the plane of the spine, 0.4 beside the spine
+/// at v = 0.3, turned by 0.15 per length. The side of a twisted prism, as a hollow offsets it.
+fn twisted_wall() -> Surface {
+    let spine = spine();
+    let at = 0.3;
+    let tangent = spine.derivative(at).normalized().expect("a tangent");
+    let beside = Vec3::Z.cross(tangent);
+    let profile = Curve::Line(Line::new(spine.eval(at) + beside * 0.4, Vec3::Z));
+    Surface::Sweep(Arc::new(SweepSurface::new(
+        profile,
+        spine,
+        Vec3::Z,
+        at,
+        Twist::Rate(0.15),
+    )))
+}
+
+fn offset(base: Surface, distance: f64) -> OffsetSurface {
+    OffsetSurface::on(base, distance).expect("a base that carries an offset surface")
+}
+
+/// A region of the twisted wall within the first piece of its spine.
+fn within_a_piece() -> Box2 {
+    Box2::new(Vec2::new(-0.4, 0.12), Vec2::new(0.4, 0.42))
+}
+
+#[test]
+fn the_offset_of_an_extruded_circle_is_the_extruded_circle_of_the_radius_moved() {
+    for (distance, radius) in [(0.5, 2.5), (-0.5, 1.5)] {
+        let general = offset(extruded_circle(2.0), distance);
+        let special = extruded_circle(radius);
+        for (u, v) in [(0.3, 1.0), (2.9, -0.4), (5.1, 0.0)] {
+            check_same_derivatives(
+                &general.derivatives(u, v, MAX_DERIVATIVE_ORDER),
+                &special.derivatives(u, v, MAX_DERIVATIVE_ORDER),
+                "the offset of an extruded circle",
+            );
+            assert!(same_vector(general.eval(u, v), special.eval(u, v)));
+            assert!(same_vector(general.normal(u, v), special.normal(u, v)));
+        }
+    }
+}
+
+#[test]
+fn every_point_lies_the_distance_along_the_normal_of_the_base_and_has_its_normal() {
+    let base = twisted_wall();
+    for distance in [0.15, -0.15] {
+        let o = offset(base.clone(), distance);
+        for (u, v) in [(-0.3, 0.15), (0.1, 0.3), (0.35, 0.8)] {
+            let moved = base.eval(u, v) + base.normal(u, v) * distance;
+            assert!(same_vector(o.eval(u, v), moved), "at ({u}, {v})");
+            assert!(same_vector(o.derivatives(u, v, 0).at(0, 0), moved));
+            let own = o.derivatives(u, v, 1).normal().expect("regular");
+            assert!(same_vector(own, base.normal(u, v)), "the normal at ({u}, {v})");
+        }
+    }
+}
+
+#[test]
+fn derivatives_match_differences() {
+    for distance in [0.15, -0.15] {
+        let o = offset(twisted_wall(), distance);
+        // Off the knot of the spine, across which the first derivatives of the offset jump.
+        for (u, v) in [(-0.3, 0.15), (0.1, 0.3), (0.35, 0.8)] {
+            check_surface_derivatives(&o, u, v);
+        }
+    }
+    check_surface_derivatives(&offset(extruded_circle(2.0), 0.5), 0.8, -0.4);
+}
+
+#[test]
+fn the_principal_curvatures_are_those_of_the_base_over_one_less_the_distance_times_them() {
+    let base = twisted_wall();
+    let distance = 0.15;
+    let o = offset(base.clone(), distance);
+    for (u, v) in [(-0.3, 0.15), (0.1, 0.3), (0.35, 0.8)] {
+        let of = |d: SurfaceDerivatives| d.fundamental_forms().expect("regular").principal();
+        let (k, moved) = (of(base.derivatives(u, v, 2)), of(o.derivatives(u, v, 2)));
+        for (base_k, offset_k) in [(k.k1, moved.k1), (k.k2, moved.k2)] {
+            let expected = base_k / (1.0 - distance * base_k);
+            assert!(
+                (offset_k - expected).abs() < 1e-11 * (1.0 + expected.abs()),
+                "{offset_k} against {expected} at ({u}, {v})"
+            );
+        }
+    }
+}
+
+#[test]
+fn box_cone_and_extents_contain_the_region() {
+    for distance in [0.15, -0.15] {
+        let o = offset(twisted_wall(), distance);
+        check_surface_bounds(&o, within_a_piece());
+        check_surface_bounds(&o, Box2::new(Vec2::new(-0.5, 0.0), Vec2::new(0.5, 1.0)));
+    }
+    check_surface_bounds(
+        &offset(extruded_circle(2.0), 0.5),
+        Box2::new(Vec2::new(0.2, -1.0), Vec2::new(1.3, 2.0)),
+    );
+}
+
+#[test]
+fn along_the_normal_a_small_piece_of_the_offset_lies_apart_from_its_base_where_their_boxes_meet() {
+    let base = twisted_wall();
+    let o = offset(base.clone(), 0.15);
+    let region = Box2::new(Vec2::new(-0.1, 0.28), Vec2::new(0.1, 0.32));
+    let middle = region.center();
+    let normal = base.normal(middle.x, middle.y);
+    let (_, base_hi) = base.extent_along(region, normal);
+    let (offset_lo, _) = o.extent_along(region, normal);
+    // The offset lies the distance from its base there, less what the extents of both hold beyond their points.
+    assert!(offset_lo > base_hi, "{offset_lo} against {base_hi}");
+    // Without the cone of the normals the extent of the offset would reach the distance to every side.
+    let (grown_lo, _) = (base.extent_along(region, normal).0 - 0.15, 0.0);
+    assert!(grown_lo < base_hi);
+}
+
+#[test]
+fn the_bounds_of_the_derivatives_hold() {
+    for distance in [0.15, -0.15] {
+        let o = offset(twisted_wall(), distance);
+        let region = within_a_piece();
+        // Interval arithmetic on the normal: within a factor of 2 over a region of a tenth of the spine.
+        check_surface_derivative_bounds(&o, region, Vec2::new(2.0, 2.0));
+        check_higher_derivative_bounds(&o, region);
+        let bounds = o
+            .higher_derivative_bounds(region)
+            .expect("bounds within a piece of the spine");
+        assert!(bounds.third.iter().all(|b| b.is_finite()), "{bounds:?}");
+        assert!(
+            bounds.fourth.iter().all(|b| !b.is_finite()),
+            "the fourth ones need the fifth of the base"
+        );
+    }
+}
+
+#[test]
+fn the_bounds_fall_to_the_quarters_where_the_normal_turns_far() {
+    // Over a quarter of a turn, a span of the circle, the lower bound of |S_u × S_v| falls to 0, and the bounds
+    // over it are loose; over its quarters the length of the normal is held within a factor of two.
+    let o = offset(extruded_circle(2.0), 0.5);
+    let span = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(FRAC_PI_2, 1.0));
+    let tight = o.length_bounds(span).expect("bounds of a circle").is_tight();
+    assert!(
+        !tight,
+        "over a quarter of a turn the normal divides by a length that reaches 0"
+    );
+    let region = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(3.0 * FRAC_PI_2, 1.0));
+    check_surface_derivative_bounds(&o, region, Vec2::new(4.0, 1.5));
+    check_higher_derivative_bounds(&o, region);
+    // ∂u³ of a circle of radius 2.5 is 2.5 long: the bound over a span holds it, and over a sixteenth of the span,
+    // where the normal turns by less than 6°, within a factor of two.
+    let third = o.higher_derivative_bounds(span).expect("bounds within a span").third;
+    assert!(third[3].is_finite() && third[3].value() >= 2.5, "{third:?}");
+    let narrow = Box2::new(Vec2::new(0.4, -1.0), Vec2::new(0.4 + FRAC_PI_2 / 16.0, 1.0));
+    let third = o.higher_derivative_bounds(narrow).expect("bounds within a span").third;
+    assert!(third[3].value() >= 2.5 && third[3].value() < 2.0 * 2.5, "{third:?}");
+}
+
+#[test]
+fn across_a_joint_of_the_base_the_first_bounds_are_those_of_both_sides_and_there_are_no_higher_ones() {
+    let o = offset(twisted_wall(), 0.15);
+    let across = Box2::new(Vec2::new(-0.4, 0.4), Vec2::new(0.4, 0.6));
+    let (below, above) = (
+        Box2::new(across.min, Vec2::new(0.4, 0.5)),
+        Box2::new(Vec2::new(-0.4, 0.5), across.max),
+    );
+    let bounds = check_surface_derivative_bounds(&o, across, Vec2::new(2.0, 2.0));
+    let (lower, upper) = (
+        o.derivative_bounds(below).expect("bounds within a piece"),
+        o.derivative_bounds(above).expect("bounds within a piece"),
+    );
+    assert_eq!(bounds, Vec2::new(lower.x.max(upper.x), lower.y.max(upper.y)));
+    assert!(o.higher_derivative_bounds(across).is_none());
+    assert!(Surface::Offset(Arc::new(o)).approximate(across).is_none());
+}
+
+#[test]
+fn the_offset_is_approximated_by_taylor_patches_of_the_second_degree_within_a_piece() {
+    for distance in [0.15, -0.15] {
+        let o = Surface::Offset(Arc::new(offset(twisted_wall(), distance)));
+        let wide = check_approximation(&o, within_a_piece());
+        let narrow = check_approximation(&o, Box2::new(Vec2::new(-0.1, 0.26), Vec2::new(0.1, 0.335)));
+        // A quarter of the width in each direction: the remainder of the third order falls by 4³.
+        assert!(narrow.deviation.position.value() < wide.deviation.position.value() / 32.0);
+    }
+}
+
+#[test]
+fn the_joints_of_the_base_are_joints_one_order_lower() {
+    let base = twisted_wall();
+    let o = offset(base.clone(), 0.15);
+    let region = Box2::new(Vec2::new(-0.4, 0.1), Vec2::new(0.4, 0.9));
+    let lines = check_singularities(&o, region);
+    let of_base = base.singularities(region);
+    assert_eq!(lines.len(), of_base.len());
+    assert!(!lines.is_empty(), "the knot of the spine");
+    for (line, base_line) in lines.iter().zip(&of_base) {
+        assert_eq!((line.axis, line.at), (base_line.axis, base_line.at));
+        let order = base_line.joint_order().expect("a joint of the spine");
+        assert_eq!(line.joint_order(), Some(order - 1));
+    }
+    // Across the knot of the spine the curvature of the base jumps, and with it the speed of the offset along v.
+    let (below, above) = (o.derivatives(0.1, 0.5 - 1e-9, 1), o.derivatives(0.1, 0.5 + 1e-9, 1));
+    assert!(below.at(0, 1).dist(above.at(0, 1)) > 1e-3);
+    assert!(below.at(0, 0).dist(above.at(0, 0)) < 1e-6);
+    assert!(o.poles().is_empty());
+}
+
+#[test]
+fn the_parameter_plane_is_that_of_the_base() {
+    let base = twisted_wall();
+    let o = offset(base.clone(), 0.15);
+    let region = Box2::new(Vec2::new(-0.4, 0.1), Vec2::new(0.4, 0.9));
+    assert_eq!(o.spans(region), base.spans(region));
+    assert_eq!(o.span_widths(0.1, 0.3), base.span_widths(0.1, 0.3));
+    assert_eq!(o.periods(), base.periods());
+    assert_eq!(o.domain(region), base.domain(region));
+    assert_eq!(o.defined_region(), base.defined_region());
+    assert_eq!(o.parameters_are_lengths(), base.parameters_are_lengths());
+    assert_eq!(o.held_at_ends(region), base.held_at_ends(region));
+    let round = offset(extruded_circle(2.0), 0.5);
+    assert_eq!(round.periods(), extruded_circle(2.0).periods());
+    assert!(round.has_principal_parameter_lines(region));
+    // Beyond the end of the spine the base ends, and the offset with it.
+    let beyond = Box2::new(Vec2::new(-0.4, 0.5), Vec2::new(0.4, 2.0e6));
+    assert_eq!(o.domain(beyond).limits, base.domain(beyond).limits);
+    assert!(
+        o.domain(beyond)
+            .limits
+            .iter()
+            .all(|limit| *limit != Some(DomainLimit::Pole))
+    );
+}
+
+#[test]
+fn the_parameter_lines_run_on_the_surface_with_its_parameter() {
+    let o = offset(twisted_wall(), 0.15);
+    let along_u = o.parameter_line(ParameterAxis::U, 0.3).expect("no pole");
+    let along_v = o.parameter_line(ParameterAxis::V, 0.1).expect("no pole");
+    for t in [0.15, 0.3, 0.45] {
+        assert!(same_vector(along_u.eval(t - 0.3), o.eval(t - 0.3, 0.3)));
+        assert!(same_vector(along_v.eval(t), o.eval(0.1, t)));
+    }
+    // Around a closed base the line closes with its period.
+    let round = offset(extruded_circle(2.0), 0.5);
+    let around = round.parameter_line(ParameterAxis::U, 1.0).expect("no pole");
+    assert_eq!(around.period(), Some(std::f64::consts::TAU));
+}
+
+#[test]
+fn the_image_is_the_offset_of_the_image_of_the_base() {
+    for distance in [0.15, -0.15] {
+        let o = offset(twisted_wall(), distance);
+        check_surface_transform(&o, &motion(), 0.1, 0.3);
+        check_surface_transform(&o, &reflection(), 0.1, 0.3);
+    }
+    // A reflection turns the normal of the image against the image of the normal: the distance changes its sign.
+    let mirrored = offset(extruded_circle(2.0), 0.5)
+        .similar(&reflection())
+        .expect("an image");
+    let Surface::Offset(image) = mirrored else {
+        panic!("the image of an offset surface is one")
+    };
+    assert_eq!(image.distance(), -0.5);
+}
+
+#[test]
+fn an_offset_short_of_the_centres_of_curvature_is_proven_regular() {
+    let region = Box2::new(Vec2::new(-0.4, 0.05), Vec2::new(0.4, 0.95));
+    for distance in [0.15, -0.15] {
+        assert!(offset(twisted_wall(), distance).is_regular_over(region), "{distance}");
+    }
+    let around = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(std::f64::consts::TAU, 1.0));
+    // Outwards a cylinder has an offset by any distance, inwards by less than its radius.
+    assert!(offset(extruded_circle(2.0), 30.0).is_regular_over(around));
+    assert!(offset(extruded_circle(2.0), -1.9).is_regular_over(around));
+}
+
+/// The side of a pipe of radius 31.75 bent about an axis 116.47 away, its circle leaning against the path by 0.128: on
+/// the flanks of the bend the normal of the pipe lies along the axis of the bend and does not turn along the path.
+#[test]
+fn the_offset_of_a_bent_pipe_is_proven_regular_where_its_normal_does_not_turn_along_the_path() {
+    let far: f64 = 116.473;
+    let axis = Frame::new(Vec3::new(far, 0.0, 15.0), Vec3::Y, -Vec3::X).expect("not parallel");
+    let spine = Curve::Circle(Circle::new(axis, sqrt(far * far + 15.0 * 15.0)));
+    let t0 = -asin(15.0 / sqrt(far * far + 15.0 * 15.0));
+    assert!(
+        spine.eval(t0).length() < 1e-12,
+        "the path starts in the middle of the circle"
+    );
+    let circle = Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 31.75);
+    let sweep = SweepSurface::new(Curve::Circle(circle), spine, Vec3::Y, t0, Twist::Rate(0.0));
+    let pipe = Surface::Sweep(Arc::new(sweep));
+    let outward = pipe.normal(0.0, t0).x.signum();
+    let region = Box2::new(Vec2::new(-0.1, t0 - 0.05), Vec2::new(6.4, t0 + 1.25));
+    for distance in [2.54, 30.0, -2.54, -30.0] {
+        let moved = offset(pipe.clone(), outward * distance);
+        assert!(moved.is_regular_over(region), "{distance}");
+    }
+    // Beyond the middle of the pipe, and beyond the axis of the bend.
+    for distance in [-32.5, 90.0] {
+        let moved = offset(pipe.clone(), outward * distance);
+        assert!(!moved.is_regular_over(region), "{distance}");
+    }
+}
+
+#[test]
+fn an_offset_to_a_centre_of_curvature_or_beyond_it_is_not_regular() {
+    let around = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(std::f64::consts::TAU, 1.0));
+    for distance in [-2.0, -2.5] {
+        assert!(
+            !offset(extruded_circle(2.0), distance).is_regular_over(around),
+            "{distance}"
+        );
+    }
+    // The wall bends towards the spine, 0.4 beside it: far beyond the spine the offset has passed its centres.
+    let region = Box2::new(Vec2::new(-0.4, 0.05), Vec2::new(0.4, 0.95));
+    let far = [40.0, -40.0]
+        .into_iter()
+        .filter(|&distance| !offset(twisted_wall(), distance).is_regular_over(region))
+        .count();
+    assert!(far >= 1, "one side of the wall is concave somewhere");
+}
+
+#[test]
+fn the_types_with_an_offset_of_their_own_type_and_those_without_fourth_derivatives_carry_no_offset_surface() {
+    let cylinder = Surface::Cylinder(Cylinder::new(frame(), 2.0));
+    assert!(OffsetSurface::on(cylinder, 0.5).is_none());
+    let on_offset = Surface::Offset(Arc::new(offset(extruded_circle(2.0), 0.5)));
+    assert!(!on_offset.carries_offset());
+    assert!(OffsetSurface::on(on_offset, 0.5).is_none());
+    // A quarter circle as a rational quadratic has no fourth derivative in closed form.
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = vec![
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+    ];
+    let rational = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, vec![1.0, w, 1.0]).expect("regular"),
+    ));
+    let extruded = Surface::Extrusion(Arc::new(ExtrusionSurface::new(rational, Vec3::Z)));
+    assert!(!extruded.has_fourth_derivatives() && extruded.fourth_derivatives(0.5, 0.0).is_none());
+    assert!(OffsetSurface::on(extruded, 0.5).is_none());
+    // The surfaces that carry one have their fourth derivatives at every point.
+    for base in [extruded_circle(2.0), twisted_wall()] {
+        assert!(base.carries_offset() && base.fourth_derivatives(0.1, 0.3).is_some());
+    }
+}
+
+#[test]
+#[should_panic(expected = "a finite distance that is not 0")]
+fn an_offset_surface_at_no_distance_is_a_violated_precondition() {
+    let _ = OffsetSurface::on(extruded_circle(2.0), 0.0);
+}
+
+#[test]
+fn the_enum_forwards_to_the_offset_surface() {
+    let o = offset(twisted_wall(), 0.15);
+    let surface = Surface::Offset(Arc::new(o.clone()));
+    assert_eq!(surface.eval(0.1, 0.3), o.eval(0.1, 0.3));
+    assert_eq!(surface.variant_name(), "Offset");
+    assert_eq!(surface.variant_index(), 11);
+    assert!(surface.is_procedural() && surface.can_fold() && !surface.is_analytic());
+    assert!(surface.implicit().is_none() && surface.uv_of(Vec3::ZERO, Vec2::ZERO).is_none());
+    assert!(surface.has_taylor_patches(within_a_piece()));
+    assert!(surface.fourth_derivatives(0.1, 0.3).is_none() && !surface.has_fourth_derivatives());
+    assert!(surface.to_string().starts_with("offset by 0.15 of sweep of line"));
+}

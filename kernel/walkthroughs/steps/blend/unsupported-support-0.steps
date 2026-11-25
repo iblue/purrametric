@@ -33,8 +33,8 @@ ssi.clean | 6 start points, 5 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.94e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9936
-ssi.guide | ahead: 32 nodes, step width 0.094 .. 0.106, ended by Boundary(3.1868384322754375, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | ahead: 32 nodes, step width 0.094 .. 0.106, ended by Boundary { t: 3.1868384322754375, bound: 3.1868384322754375, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 99 points over [0.0000, 3.1868], closed: false, seed 0 from its start
 ssi.skip | start at [2.0532061798122725, 2.486969785011497, 10.0] lies on a branch already traced
 ssi.skip | start at [2.782075062007623, 2.486969785011497, 10.292893218813452] lies on a branch already traced
@@ -93,8 +93,8 @@ ssi.clean | 12 start points, 10 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.40e-9
 0: |r| = 5.828e-32
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9397
-ssi.guide | ahead: 24 nodes, step width 0.094 .. 0.106, ended by Boundary(2.3940394733018153, None)
-ssi.guide | behind: 9 nodes, step width 0.094 .. 0.103, ended by Boundary(-0.79279872931478, None)
+ssi.guide | ahead: 24 nodes, step width 0.094 .. 0.106, ended by Boundary { t: 2.3940394733018153, bound: 2.3940394733018153, limit: None }
+ssi.guide | behind: 9 nodes, step width 0.094 .. 0.103, ended by Boundary { t: -0.79279872931478, bound: -0.79279872931478, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 102 points over [-0.7928, 2.3940], closed: false, seed 0 from its start
 ssi.skip | start at [6.0855929027280204, 2.486969785011497, 11.55255703150651] lies on a branch already traced
 ssi.skip | start at [6.085592902728021, 2.486969785011497, 10.44744296849349] lies on a branch already traced

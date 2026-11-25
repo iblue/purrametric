@@ -422,6 +422,23 @@ impl<'s> Tree<'s> {
         Tree::with_sources(surface, range, Sources::Meet)
     }
 
+    /// The tree a search for the general way takes `surface` by, a surface against a surface or a curve against one:
+    /// the one place that chooses. A sweep, a loft, a guided loft and an offset surface are enclosed by their patches,
+    /// cut from the parent and refreshed where they decide nothing ([`Tree::patched_in_quarters`]): their exact
+    /// enclosures come from interval arithmetic and cost as much as a patch. Every other surface meets its exact
+    /// enclosures (closed forms, the hulls of a NURBS, the fit of a blend) with a patch where one is worth it
+    /// ([`Tree::new`]).
+    ///
+    /// # Preconditions
+    /// As for [`Tree::new`].
+    pub(crate) fn of(surface: &'s Surface, range: Box2) -> Tree<'s> {
+        if surface.is_procedural() && !matches!(surface, Surface::Blend(_)) {
+            Tree::patched_in_quarters(surface, range)
+        } else {
+            Tree::new(surface, range)
+        }
+    }
+
     /// The tree of `surface` over `range` whose nodes are enclosed by their patches alone: a node whose parent has an
     /// approximation takes it cut to its piece ([`Approximation::restricted`]), with the bounds of the parent; the
     /// root, and a node whose parent has none, asks the surface for its own ([`Surface::approximate`]); a node for
@@ -620,6 +637,21 @@ impl<'s> Tree<'s> {
         })
     }
 
+    /// True if the node `i` is to be split before it may become a leaf: its patch is coarse
+    /// ([`NodeBounds::is_coarse`]), or it has none because a line of a jump of the surface ([`Tree::jumps`]) runs through
+    /// it, where the nodes on either side of the line have their own ([`Tree::children`] splits there). A node without
+    /// a patch that no such line crosses has none at any size.
+    ///
+    /// # Cost
+    /// Those of [`Tree::bounds`]; for a node without a patch the singular lines of the surface over its piece, one
+    /// allocation.
+    pub(crate) fn is_coarse(&self, i: usize) -> bool {
+        match self.approximation(i) {
+            Some(_) => self.bounds(i).is_coarse(),
+            None => self.jumps(self.nodes[i].piece).iter().any(Option::is_some),
+        }
+    }
+
     /// True if the node `i` inherited its approximation from its parent ([`Tree::patched`]).
     ///
     /// # Cost
@@ -677,19 +709,19 @@ impl<'s> Tree<'s> {
     /// with the derivative bounds of the node, or with the first derivatives at the middle of the piece where those
     /// bounds are not finite.
     ///
-    /// The lines at which a node without a patch ([`Tree::approximation`]) or with a coarse one
-    /// ([`NodeBounds::is_coarse`]) is split are moved to the line of a jump of the surface in the middle half of its
-    /// piece nearest the middle ([`Tree::jumps`]: a joint across which a derivative up to the third may jump, a knot of
-    /// a NURBS, a join of the pieces of a fit, a node of a loft, a joint of a guide or a spine, as the surface names
-    /// them), else to the boundary of the spans of the surface
-    /// ([`SurfaceEval::spans`]) nearest the middle, where one lies in the middle half of the piece. The surface has no
+    /// A node without a patch ([`Tree::approximation`]) or with a coarse one ([`NodeBounds::is_coarse`]) is split at the
+    /// line of a jump of the surface nearest the middle of its piece ([`Tree::jumps`]: a joint across which a derivative
+    /// up to the third may jump, a knot of a NURBS, a join of the pieces of a fit, a node of a loft, a joint of a guide
+    /// or a spine, as the surface names them), wherever in the piece it lies: a line a rounding beside a side of the
+    /// node is near the middle of no child. In a direction without one it is split at the boundary of the spans of the
+    /// surface ([`SurfaceEval::spans`]) nearest the middle, where one lies in the middle half of the piece. A node
+    /// without a patch is split along its lines whatever its shape: they are what keeps it from its patch. The surface has no
     /// patch over a piece that straddles a place where it is only C1 or where its bounds fail (a joint of the chain of
     /// a guide, a join of the pieces of a NURBS spine, a knot of a rational NURBS surface), and those places are
     /// boundaries of its spans; across the boundaries of the spans where its third derivatives jump (a knot of a NURBS,
     /// a node of a loft) its patch is a Taylor polynomial of degree 2, whose deviation falls only with the third power
-    /// of the size, and within one span of a NURBS its patch is exact. So the first levels are split at those places
-    /// where they lie near the middle, and the nodes below come to lie within one piece, where the patches are exact or
-    /// fall with the fourth power; a boundary near an end of a piece is the middle of a child some levels down.
+    /// of the size, and within one span of a NURBS its patch is exact. So the first levels are split at those places,
+    /// and the nodes below come to lie within one piece, where the patches are exact or fall with the fourth power.
     ///
     /// # Cost
     /// The derivative bounds of the node (see [`Tree::bounds`]), on the first call an allocation for the children;
@@ -744,10 +776,14 @@ impl<'s> Tree<'s> {
         } else {
             missing || self.bounds(i).is_coarse()
         };
-        // A line of a jump in the middle half is where such a node is split, before any other boundary of the spans:
-        // the lines of a jump become rims of nodes.
+        // A line of a jump is where such a node is split, before any other boundary of the spans: the lines of a jump
+        // become rims of nodes.
+        let mut across = [None, None];
         if moved {
             let [jump_u, jump_v] = self.jumps(piece);
+            if missing {
+                across = [jump_u, jump_v];
+            }
             let [break_u, break_v] = self.breaks(piece);
             at_u = jump_u.or(break_u).unwrap_or(at_u);
             at_v = jump_v.or(break_v).unwrap_or(at_v);
@@ -760,24 +796,25 @@ impl<'s> Tree<'s> {
                 "bounds of the lengths of the sides of a node, the longer of which is halved; on a tie u",
             ) != Ordering::Less
         });
-        let pieces: Vec<Box2> = if let Some(along_u) = halved_along_u {
-            let (x, y) = if along_u {
-                piece.split(0, at_u)
-            } else {
-                piece.split(1, at_v)
-            };
+        let halves = |axis: usize, at: f64| {
+            let (x, y) = piece.split(axis, at);
             vec![x, y]
-        } else if longer(lu, lv) {
-            let (x, y) = piece.split(0, at_u);
-            vec![x, y]
-        } else if longer(lv, lu) {
-            let (x, y) = piece.split(1, at_v);
-            vec![x, y]
-        } else {
+        };
+        let quarters = || {
             let (low, high) = piece.split(0, at_u);
             let (a, b) = low.split(1, at_v);
             let (c, d) = high.split(1, at_v);
             vec![a, c, b, d]
+        };
+        let pieces: Vec<Box2> = match (across, halved_along_u) {
+            ([Some(u), None], _) | ([Some(u), Some(_)], Some(true)) => halves(0, u),
+            ([None, Some(v)], _) | ([Some(_), Some(v)], Some(false)) => halves(1, v),
+            ([Some(_), Some(_)], None) => quarters(),
+            ([None, None], Some(true)) => halves(0, at_u),
+            ([None, None], Some(false)) => halves(1, at_v),
+            ([None, None], None) if longer(lu, lv) => halves(0, at_u),
+            ([None, None], None) if longer(lv, lu) => halves(1, at_v),
+            ([None, None], None) => quarters(),
         };
         // An inherited patch carries the deviation of the node it was built for; the prediction of a node of its own
         // falls level by level below that.
@@ -794,8 +831,8 @@ impl<'s> Tree<'s> {
         first..first + count
     }
 
-    /// Per direction (u, v) the line of a jump in the middle half of `piece` nearest its middle, none where there is
-    /// none. A line of a jump is a joint of the surface across which a derivative up to the third may jump
+    /// Per direction (u, v) the line of a jump nearest the middle of `piece` of those that run through it
+    /// ([`pm_geometry::Singularity::is_inside`]), none where there is none. A line of a jump is a joint of the surface across which a derivative up to the third may jump
     /// ([`pm_geometry::Singularity::limits_patches`]), named by the surface ([`SurfaceEval::singularities`]): the one
     /// source of these lines.
     ///
@@ -804,22 +841,9 @@ impl<'s> Tree<'s> {
     fn jumps(&self, piece: Box2) -> [Option<f64>; 2] {
         let middle = piece.center();
         let mut nearest: [Option<f64>; 2] = [None, None];
-        // Asked over the piece, as its spans are, and kept in its middle half.
         for line in self.surface.singularities(piece) {
             let k = line.across();
-            let (lo, hi) = (piece.min.component(k), piece.max.component(k));
-            let (from, to) = (lo + (hi - lo) / 4.0, hi - (hi - lo) / 4.0);
-            let in_half = compare_exact(
-                from,
-                line.at,
-                "a line of a jump against the middle half of the piece, a choice",
-            ) != Ordering::Greater
-                && compare_exact(
-                    line.at,
-                    to,
-                    "a line of a jump against the middle half of the piece, a choice",
-                ) != Ordering::Greater;
-            if !line.limits_patches() || !in_half {
+            if !line.limits_patches() || !line.is_inside(piece) {
                 continue;
             }
             let closer = nearest[k].is_none_or(|best| {
@@ -882,7 +906,7 @@ mod tests {
         ChainPiece, Circle, Curve, CurveChain, Frame, GuidedLoftSurface, KnotVector, Line, LoftAnchor, LoftBlend,
         LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsSurface, Plane, SectionMap,
     };
-    use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    use pm_numerics::{LINEAR_RESOLUTION, Vec3, is_sliver};
 
     use super::*;
     use crate::surface_test_support::box_blend;
@@ -1165,13 +1189,13 @@ mod tests {
         let range = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(2.0, 4.0));
         let mut tree = Tree::new(&s, range);
         assert!(tree.approximation(Tree::ROOT).is_none(), "no patch across a joint");
-        // Down the tree every node that straddles a joint has no patch and is split at a boundary of the spans in the
-        // middle half of its piece, the joints among them, until every node lies between joints and has its patch.
+        // Down the tree every node that straddles a joint by more than the parameter resolution has no patch and is
+        // split at the joint nearest its middle, until every node lies between joints and has its patch.
         let mut open = vec![Tree::ROOT];
         let mut levels = 0;
         while !open.is_empty() {
             levels += 1;
-            assert!(levels <= 6, "the joints are split off within a few levels");
+            assert!(levels <= 3, "the two joints are split off one per level");
             let mut next = Vec::new();
             for k in open {
                 let piece = tree.piece(k);
@@ -1179,6 +1203,7 @@ mod tests {
                     .iter()
                     .copied()
                     .filter(|&v| v > piece.min.y && v < piece.max.y)
+                    .filter(|&v| !is_sliver(piece.min.y, v) && !is_sliver(v, piece.max.y))
                     .collect();
                 tree.with_patch(k);
                 if inside.is_empty() {
@@ -1191,6 +1216,58 @@ mod tests {
             open = next;
         }
     }
+
+    #[test]
+    fn a_node_is_split_at_a_joint_however_near_its_side_the_joint_lies() {
+        // The node is 2 wide and 1e−6 high, its joint 1e−9 below its top: halved by its shape it would be cut into two
+        // million pieces across the joint.
+        let guided = chained();
+        let joints = guided.guidance().joints(guided.loft().blend(), &[LINEAR_RESOLUTION]);
+        let s = Surface::GuidedLoft(Arc::new(guided));
+        let range = Box2::new(Vec2::new(0.0, joints[0] - 1e-6), Vec2::new(2.0, joints[0] + 1e-9));
+        for mut tree in [Tree::new(&s, range), Tree::of(&s, range), Tree::patched(&s, range)] {
+            let children: Vec<usize> = tree.children(Tree::ROOT).collect();
+            assert_eq!(children.len(), 2);
+            for (&k, (from, to)) in children
+                .iter()
+                .zip([(range.min.y, joints[0]), (joints[0], range.max.y)])
+            {
+                let piece = tree.piece(k);
+                assert!(is_sliver(piece.min.y, from) && is_sliver(piece.max.y, to), "{piece:?}");
+                assert_eq!((piece.min.x, piece.max.x), (0.0, 2.0));
+                tree.with_patch(k);
+                assert!(tree.approximation(k).is_some(), "{piece:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_node_without_a_patch_is_coarse_where_a_line_of_a_jump_runs_through_it() {
+        // The guided loft has a patch between the joints of its guide and none across one: a node across one is to be
+        // split, one between them is as coarse as its patch. A plane has no patch at any size, and no line of a jump.
+        let guided = chained();
+        let joints = guided.guidance().joints(guided.loft().blend(), &[LINEAR_RESOLUTION]);
+        let s = Surface::GuidedLoft(Arc::new(guided));
+        let over = |v0: f64, v1: f64| Box2::new(Vec2::new(0.4, v0), Vec2::new(0.5, v1));
+        let across = Tree::of(&s, over(joints[0] - 0.05, joints[0] + 0.05));
+        assert!(across.approximation(Tree::ROOT).is_none() && across.is_coarse(Tree::ROOT));
+        let between = Tree::of(&s, over(joints[0], joints[0] + 0.05));
+        assert!(between.approximation(Tree::ROOT).is_some());
+        assert_eq!(between.is_coarse(Tree::ROOT), between.bounds(Tree::ROOT).is_coarse());
+        let plane = plane();
+        let flat = Tree::of(&plane, over(-1.0, 1.0));
+        assert!(flat.approximation(Tree::ROOT).is_none() && !flat.is_coarse(Tree::ROOT));
+    }
+
+    #[test]
+    fn a_search_takes_a_procedural_surface_by_its_patches_and_any_other_by_the_meet() {
+        let guided = Surface::GuidedLoft(Arc::new(chained()));
+        let range = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+        assert_eq!(Tree::of(&guided, range).sources, Sources::Patches { halves: false });
+        assert_eq!(Tree::of(&box_blend(), range).sources, Sources::Meet);
+        assert_eq!(Tree::of(&plane(), range).sources, Sources::Meet);
+    }
+
     #[test]
     fn a_patched_tree_inherits_cut_patches_and_refreshes_them_with_their_own() {
         let s = box_blend();

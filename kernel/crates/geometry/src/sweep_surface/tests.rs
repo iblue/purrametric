@@ -100,6 +100,32 @@ fn derivatives_match_differences() {
 }
 
 #[test]
+fn the_fourth_derivatives_match_the_differences_of_the_third() {
+    for (s, at) in sweeps() {
+        for (u, dv) in [(0.3, 0.0), (2.0, 0.45), (5.0, -0.25)] {
+            check_fourth_derivatives(&s, u, at + dv);
+        }
+    }
+}
+
+#[test]
+fn a_sweep_of_a_rational_profile_has_no_fourth_derivatives() {
+    // A quarter circle as a rational quadratic: its fourth derivative has no closed form here.
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = vec![
+        Vec3::new(1.0, 2.0, 0.65),
+        Vec3::new(1.0, 2.0, 1.05),
+        Vec3::new(1.4, 2.0, 1.05),
+    ];
+    let profile = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, vec![1.0, w, 1.0]).expect("regular"),
+    ));
+    let s = SweepSurface::new(profile, line_spine(), Vec3::Z, 0.5, Twist::Rate(0.6));
+    assert!(s.fourth_derivatives(0.4, 0.7).is_none());
+}
+
+#[test]
 fn the_speed_along_the_spine_and_the_normal_follow_the_formulas() {
     // On a perpendicular profile: |S_v · T| = |P′|·(1 − κ·x) and the normal along a(c′ × T) + rate·(c′ · r)·T.
     let spine = circle_spine();
@@ -238,7 +264,7 @@ fn the_arc_length_of_an_ellipse_and_a_nurbs_spine_is_that_of_the_quadrature() {
         );
         for v in [at, at + 0.01, at + 0.6, at - 0.25, 0.95, 1.4, -0.2] {
             let direct = spine.arc_length_from(at, v, 0).expect("converges")[0];
-            let kept = s.motion().spine_length(v, 0)[0];
+            let kept = s.motion().spine_length(v);
             assert!((kept - direct).abs() < 1e-10, "{spine} at {v}: {kept} against {direct}");
         }
     }
@@ -253,7 +279,7 @@ fn the_arc_length_of_an_ellipse_and_a_nurbs_spine_is_that_of_the_quadrature() {
     );
     let period = spine.length(0.0, TAU).expect("converges");
     for k in [-2.0, 1.0, 3.0] {
-        let shifted = s.motion().spine_length(2.0 + k * TAU, 0)[0] - s.motion().spine_length(2.0, 0)[0];
+        let shifted = s.motion().spine_length(2.0 + k * TAU) - s.motion().spine_length(2.0);
         assert!((shifted - k * period).abs() < 1e-9, "{shifted} against {}", k * period);
     }
 }

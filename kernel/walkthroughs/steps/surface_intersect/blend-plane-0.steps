@@ -12,8 +12,8 @@ ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.13e-9
 0: |r| = 1.110e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9129
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 14 nodes, step width 0.228 .. 0.300, ended by Boundary(-3.72790598959726, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 14 nodes, step width 0.228 .. 0.300, ended by Boundary { t: -3.72790598959726, bound: -3.72790598959726, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 45 points over [-3.7279, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [6.0, 2.220446049250313e-16, 8.0] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []

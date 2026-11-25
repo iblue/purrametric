@@ -1,8 +1,9 @@
 //! The hollow feature (a shell): solids of the part turned into walls of a thickness, open at the faces chosen. The
 //! walls are the difference of the solid and its offset ([`OperationsWorld::offset_solid`]): every face that stays
 //! closed moves by the thickness, inwards or outwards, every face chosen to be open stays where it is; walls inside
-//! are the solid minus its offset, walls outside the offset minus the solid ([`OperationsWorld::boolean`]). The
-//! result keeps the name of the solid.
+//! are the solid minus its offset, walls outside the offset minus the solid: where the one lies in the other and their
+//! boundaries meet at the open faces only, put together from their faces ([`OperationsWorld::subtract_nested`]),
+//! otherwise by the boolean ([`OperationsWorld::boolean`]). The result keeps the name of the solid.
 
 use std::cmp::Ordering;
 
@@ -151,7 +152,8 @@ impl HollowFeature {
     ///    left in the result, it is the inner wall at the face `source` (the outer one for walls outside) or the rim
     ///    of the opening at `source`.
     /// 4. **The walls:** inside the solid minus its offset, outside the offset minus the solid
-    ///    ([`OperationsWorld::boolean`]), with the faces that lie side by side on one surface merged. The open faces
+    ///    ([`OperationsWorld::subtract_nested`] where the one lies in the other, otherwise
+    ///    [`OperationsWorld::boolean`]), with the faces that lie side by side on one surface merged. The open faces
     ///    lie on their offsets, so they leave the solid but where the walls end on them. The result has the name of
     ///    the solid. An offset with nothing left (a ring thinner than twice the thickness) leaves the whole solid as
     ///    wall; an offset of several solids loses the solid from each of them.
@@ -237,9 +239,7 @@ impl HollowFeature {
             match self.side {
                 // Without an offset the whole solid is wall.
                 HollowSide::Inside if offset.is_empty() => {}
-                HollowSide::Inside => {
-                    ctx.boolean(solid, &offset, BoolOp::Subtract)?;
-                }
+                HollowSide::Inside => walls_between(ctx, solid, &offset)?,
                 HollowSide::Outside => {
                     // Every solid of the offset loses the solid; all but the last take a copy of it.
                     for (k, &outer) in offset.iter().enumerate() {
@@ -248,11 +248,27 @@ impl HollowFeature {
                         } else {
                             ctx.state_mut().world_mut().copy_body(solid)
                         };
-                        ctx.boolean(outer, &[inner], BoolOp::Subtract)?;
+                        walls_between(ctx, outer, &[inner])?;
                     }
                 }
             }
         }
         Ok(())
     }
+}
+
+/// The walls between `outer` and the solids `inner`, their difference, in the place of `outer`: built from the faces of
+/// both where a single inner solid lies in the outer one ([`OperationsWorld::subtract_nested`]), otherwise the boolean.
+///
+/// # Errors
+/// Those of the boolean ([`Regeneration::boolean`]).
+fn walls_between(ctx: &mut Regeneration<'_>, outer: BodyId, inner: &[BodyId]) -> Result<(), FeatureError> {
+    let built = match inner {
+        [inner] => ctx.operation(OperationKind::Boolean, |world| world.subtract_nested(outer, *inner)),
+        _ => false,
+    };
+    if !built {
+        ctx.boolean(outer, inner, BoolOp::Subtract)?;
+    }
+    Ok(())
 }

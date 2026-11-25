@@ -24,6 +24,7 @@ mod body;
 mod classify;
 mod convexity;
 mod crossings;
+mod enclosed_face;
 mod face_face;
 mod lanes;
 mod lower;
@@ -37,6 +38,7 @@ mod lying_tests;
 mod tests;
 
 pub use body::FaceIndex;
+pub use enclosed_face::EnclosedFace;
 pub use face_face::settle_uncertain;
 pub use lanes::LaneIndex;
 

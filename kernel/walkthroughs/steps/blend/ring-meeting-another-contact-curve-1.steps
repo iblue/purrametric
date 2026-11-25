@@ -152,8 +152,8 @@ ssi.clean | 4 start points, 4 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 8.882e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.1253
-ssi.guide | ahead: 2 nodes, step width 0.063 .. 0.063, ended by Boundary(0.10004540054230296, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | ahead: 2 nodes, step width 0.063 .. 0.063, ended by Boundary { t: 0.10004540054230296, bound: 0.10004540054230296, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 9 points over [0.0000, 0.1000], closed: false, seed 0 from its start
 ssi.skip | start at [11.377335185764235, -27.758894864002983, 15.0] lies on a branch already traced
 ssi.skip | start at [11.377335927094569, -27.758894560159327, 15.001] lies on a branch already traced
@@ -366,8 +366,8 @@ ssi.clean | 16 start points, 15 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.45e-9
 0: |r| = 1.685e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.776e-14, sin θ = 0.7450
-ssi.guide | ahead: 35 nodes, step width 0.052 .. 2.549, ended by Boundary(18.743709054988862, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | ahead: 35 nodes, step width 0.052 .. 2.549, ended by Boundary { t: 18.743709054988862, bound: 18.743709054988862, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 126 points over [0.0000, 18.7437], closed: false, seed 0.000000000000017763568394002505 from its start
 ssi.skip | start at [16.415457096803095, -25.110411551844724, 11.70080331472907] lies on a branch already traced
 ssi.skip | start at [14.645714381685234, -26.182113173884538, 12.5] lies on a branch already traced
@@ -450,8 +450,8 @@ ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 8.66e-9
 0: |r| = 8.882e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 8.882e-16, sin θ = 0.8660
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 7 nodes, step width 0.537 .. 0.650, ended by Boundary(-4.102346964029156, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 7 nodes, step width 0.537 .. 0.650, ended by Boundary { t: -4.102346964029156, bound: -4.102346964029156, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 24 points over [-4.1023, 0.0000], closed: false, seed 0.0000000000000008881784197001252 from its start
 ssi.skip | start at [56.61885440349579, -7.5, 19.16953508351965] lies on a branch already traced
 ssi.skip | start at [54.6335621467492, -7.232469471439339, 18.535533905932738] lies on a branch already traced
@@ -580,8 +580,8 @@ ssi.clean | 4 start points, 4 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.1253
-ssi.guide | ahead: 2 nodes, step width 0.063 .. 0.063, ended by Boundary(0.10004540054322929, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | ahead: 2 nodes, step width 0.063 .. 0.063, ended by Boundary { t: 0.10004540054322929, bound: 0.10004540054322929, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 9 points over [0.0000, 0.1000], closed: false, seed 0 from its start
 ssi.skip | start at [11.37733592709455, 27.758894560159334, 15.001] lies on a branch already traced
 ssi.skip | start at [11.377335185764235, 27.758894864002983, 15.0] lies on a branch already traced
@@ -794,8 +794,8 @@ ssi.clean | 16 start points, 15 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.24e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9237
-ssi.guide | ahead: 36 nodes, step width 0.049 .. 2.544, ended by Boundary(18.743711736235237, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | ahead: 36 nodes, step width 0.049 .. 2.544, ended by Boundary { t: 18.743711736235237, bound: 18.743711736235237, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 126 points over [0.0000, 18.7437], closed: false, seed 0 from its start
 ssi.skip | start at [16.415457096803113, 25.110411551844713, 18.299196685270935] lies on a branch already traced
 ssi.skip | start at [14.645714381685247, 26.18211317388453, 17.5] lies on a branch already traced
@@ -878,8 +878,8 @@ ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.93e-9
 0: |r| = 1.776e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.776e-15, sin θ = 0.7928
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 8 nodes, step width 0.470 .. 0.643, ended by Boundary(-4.10234700842552, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 8 nodes, step width 0.470 .. 0.643, ended by Boundary { t: -4.10234700842552, bound: -4.10234700842552, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 27 points over [-4.1023, 0.0000], closed: false, seed 0.0000000000000017763568394002505 from its start
 ssi.skip | start at [56.61885440349579, 7.5, 19.169535083519648] lies on a branch already traced
 ssi.skip | start at [58.57474781828149, 7.240475188134955, 19.330127018922195] lies on a branch already traced
@@ -910,8 +910,8 @@ ssi.clean | 4 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 1.554e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.293e-14, sin θ = 0.1251
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 2 nodes, step width 0.063 .. 0.063, ended by Boundary(-0.10001909963281214, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 2 nodes, step width 0.063 .. 0.063, ended by Boundary { t: -0.10001909963281214, bound: -0.10001909963281214, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 9 points over [-0.1000, 0.0000], closed: false, seed 0.000000000000012932072993408848 from its start
 ssi.skip | start at [11.375404392380732, -27.75941643558026, 15.04995623821371] lies on a branch already traced
 ssi.skip | start at [11.377335185764235, -27.758894864002983, 15.0] lies on a branch already traced
@@ -1000,8 +1000,8 @@ ssi.clean | 4 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 4.441e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.776e-15, sin θ = 0.1248
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.05000955003222201, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(-0.05000955003219976, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.05000955003222201, bound: 0.05000955003222201, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.05000955003219976, bound: -0.05000955003219976, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 9 points over [-0.0500, 0.0500], closed: false, seed 0.0000000000000017763568394002505 from its start
 ssi.skip | start at [11.375404392380732, 27.75941643558026, 14.95004376178629] lies on a branch already traced
 ssi.skip | start at [11.375404392380732, 27.75941643558026, 15.04995623821371] lies on a branch already traced
@@ -1098,8 +1098,8 @@ ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.50e-9
 0: |r| = 3.553e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7500
-ssi.guide | ahead: 4 nodes, step width 0.954 .. 1.628, ended by Boundary(5.7524114576002185, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | ahead: 4 nodes, step width 0.954 .. 1.628, ended by Boundary { t: 5.7524114576002185, bound: 5.7524114576002185, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 15 points over [0.0000, 5.7524], closed: false, seed 0 from its start
 ssi.skip | start at [56.61885440349579, -15.537654239096742, 18.971480419654313] lies on a branch already traced
 ssi.skip | start at [60.53257202645066, -14.480428804692647, 19.330126941942154] lies on a branch already traced
@@ -1122,8 +1122,8 @@ ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.50e-9
 0: |r| = 3.553e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7500
-ssi.guide | ahead: 11 nodes, step width 0.557 .. 2.222, ended by Boundary(11.500810509074666, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | ahead: 11 nodes, step width 0.557 .. 2.222, ended by Boundary { t: 11.500810509074666, bound: 11.500810509074666, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 36 points over [0.0000, 11.5008], closed: false, seed 0 from its start
 ssi.skip | start at [56.61885440349579, -15.537654239096742, 18.971480419654313] lies on a branch already traced
 ssi.skip | start at [66.00354205894031, -13.002537646862079, 18.535533905932738] lies on a branch already traced
@@ -1150,8 +1150,8 @@ ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 8.66e-9
 0: |r| = 3.553e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.776e-15, sin θ = 0.8660
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 7 nodes, step width 0.576 .. 1.299, ended by Boundary(-5.752399012011288, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 7 nodes, step width 0.576 .. 1.299, ended by Boundary { t: -5.752399012011288, bound: -5.752399012011288, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 24 points over [-5.7524, 0.0000], closed: false, seed 0.0000000000000017763568394002505 from its start
 ssi.skip | start at [56.61885440349579, 15.537654239096746, 18.97148041965431] lies on a branch already traced
 ssi.skip | start at [55.057740407193975, 15.959363105677777, 18.535533905932738] lies on a branch already traced
@@ -1174,8 +1174,8 @@ ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.50e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7500
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 11 nodes, step width 0.557 .. 2.222, ended by Boundary(-11.500810509074643, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 11 nodes, step width 0.557 .. 2.222, ended by Boundary { t: -11.500810509074643, bound: -11.500810509074643, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 36 points over [-11.5008, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [56.61885440349579, 15.537654239096746, 18.97148041965431] lies on a branch already traced
 ssi.skip | start at [55.057740407193975, 15.959363105677777, 18.535533905932738] lies on a branch already traced
@@ -1188,7 +1188,7 @@ num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 4.441e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.921e-14, sin θ = 0.1248
 ssi.guide | ahead: 24 nodes, step width 0.000 .. 0.503, ended by Singular(7.862403158038427, Vec3 { x: 9.757183258593136, y: -23.017458422058866, z: 19.999999998551665 })
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 72 points over [0.0000, 7.8624], closed: false, seed 0.000000000000019214237003936263 from its start
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
 ssi.classify | λ₁ = 0.02734, λ₂ = -0.02734, λ₁·λ₂ < 0, w₁ = 0.0270, w₂ = 0.0270, gap 1.75e-14: Junction, Q indefinite: two branches cross, four half directions
@@ -1206,7 +1206,7 @@ num.newton | 2 unknowns, target 4.84e-9
 0: |r| = 7.323e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.324e-15, sin θ = 0.4841
 ssi.guide | ahead: 10 nodes, step width 0.000 .. 2.385, ended by Singular(7.638629088545238, Vec3 { x: 51.98627391121281, y: -11.609862465891176, z: 19.999999999986404 })
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 30 points over [0.0000, 7.6386], closed: false, seed 0.00000000000000732410687763558 from its start
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
 ssi.classify | λ₁ = 0.12000, λ₂ = -0.12000, λ₁·λ₂ < 0, w₁ = 0.0129, w₂ = 0.0129, gap 2.13e-14: Junction, Q indefinite: two branches cross, four half directions
@@ -1221,7 +1221,7 @@ ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the 
 num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 1.776e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.512e-15, sin θ = 0.1248
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.guide | behind: 25 nodes, step width 0.000 .. 0.503, ended by Singular(-7.862520206836692, Vec3 { x: 9.757145049342492, y: 23.01734778549628, z: 19.999999999998725 })
 ssi.branch | branch 0: nurbs degree 5 with 75 points over [-7.8625, 0.0000], closed: false, seed 0.0000000000000025121479338940403 from its start
 ssi.classify | λ₁ = -0.02734, λ₂ = 0.02734, λ₁·λ₂ < 0, w₁ = 0.0270, w₂ = 0.0270, gap 3.55e-15: Junction, Q indefinite: two branches cross, four half directions
@@ -1239,7 +1239,7 @@ ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the 
 num.newton | 2 unknowns, target 4.84e-9
 0: |r| = 1.776e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.776e-15, sin θ = 0.4841
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.guide | behind: 10 nodes, step width 0.000 .. 2.385, ended by Singular(-7.6386253959092345, Vec3 { x: 51.98627759763069, y: 11.609862680097168, z: 19.999999999983544 })
 ssi.branch | branch 0: nurbs degree 5 with 30 points over [-7.6386, 0.0000], closed: false, seed 0.0000000000000017763568394002505 from its start
 ssi.classify | λ₁ = -0.12000, λ₂ = 0.12000, λ₁·λ₂ < 0, w₁ = 0.0129, w₂ = 0.0129, gap 1.43e-14: Junction, Q indefinite: two branches cross, four half directions

@@ -14,7 +14,7 @@ use pm_trace::{Counter, Trace};
 use crate::approximation::{CurveApproximation, taylor_segment};
 use crate::bernstein::length_of;
 use crate::circle::Circle;
-use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
+use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER};
 use crate::domain::{CurveDomain, DomainLimit};
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
@@ -768,20 +768,10 @@ impl Curve {
             Ordering::Greater | Ordering::Equal => self.length(t0, t)?,
             Ordering::Less => -self.length(t, t0)?,
         };
-        let mut out = [s, 0.0, 0.0, 0.0];
         if order == 0 {
-            return Ok(out);
+            return Ok([s, 0.0, 0.0, 0.0]);
         }
-        let d = self.derivatives(t, order);
-        let speed = d.at(1).length();
-        out[1] = speed;
-        if order >= 2 {
-            out[2] = d.at(1).dot(d.at(2)) / speed;
-        }
-        if order >= 3 {
-            out[3] = (d.at(2).dot(d.at(2)) + d.at(1).dot(d.at(3)) - out[2] * out[2]) / speed;
-        }
-        Ok(out)
+        Ok(self.derivatives(t, order).arc_length(s, order))
     }
 
     /// The parameter where the arc length from `t0` is the share `share` of the length over [t0, t1]: the point that
@@ -888,15 +878,75 @@ impl Curve {
     /// assert!(fourth.dist(circle.eval(0.0) - Vec3::new(1.0, 0.0, 0.0)) < 1e-15);
     /// ```
     pub fn fourth_derivative(&self, t: f64) -> Option<Vec3> {
-        const FOURTH: usize = MAX_DERIVATIVE_ORDER + 1;
+        self.higher_derivative(t, NEXT_DERIVATIVE_ORDER)
+    }
+
+    /// The fifth derivative C⁽⁵⁾(t), two orders above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame
+    /// that turns with the tangent of the curve four times, e.g. the fourth derivatives of a surface swept along it
+    /// ([`crate::SurfaceEval::fourth_derivatives`]). As [`Curve::fourth_derivative`] one order higher: 0 on a line, on
+    /// a circle and an ellipse that of the angle, C⁽⁵⁾ = C′, on a NURBS curve that is not rational the derivative of
+    /// its fourth derivative in Bernstein form. Empty where the fourth is.
+    ///
+    /// # Parameters
+    /// - `t`: the parameter.
+    ///
+    /// # Returns
+    /// The fifth derivative by the parameter, or nothing where the type has no closed form of it.
+    ///
+    /// # Preconditions
+    /// `t` is finite and lies in the domain.
+    ///
+    /// # Cost
+    /// As [`Curve::fourth_derivative`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, CurveEval, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The derivatives of a circle by its angle repeat every four orders: the fifth is the first.
+    /// let frame = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let fifth = circle.fifth_derivative(0.3).expect("a closed form");
+    /// assert!(fifth.dist(circle.derivative(0.3)) < 1e-15);
+    /// ```
+    pub fn fifth_derivative(&self, t: f64) -> Option<Vec3> {
+        self.higher_derivative(t, NEXT_DERIVATIVE_ORDER + 1)
+    }
+
+    /// Whether the curve has its fourth and its fifth derivative in closed form ([`Curve::fourth_derivative`],
+    /// [`Curve::fifth_derivative`]): a property of its type, the same at every parameter. Every curve but a rational
+    /// NURBS curve and a curve on a surface.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// assert!(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)).has_higher_derivatives());
+    /// ```
+    pub fn has_higher_derivatives(&self) -> bool {
+        match self {
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => true,
+            Curve::Nurbs(n) => !n.is_rational(),
+            Curve::Surface(_) => false,
+        }
+    }
+
+    /// The derivative of the order `order` above [`MAX_DERIVATIVE_ORDER`] in closed form
+    /// ([`Curve::fourth_derivative`], [`Curve::fifth_derivative`]).
+    ///
+    /// # Preconditions
+    /// `order` > [`MAX_DERIVATIVE_ORDER`]; `t` is finite and lies in the domain.
+    fn higher_derivative(&self, t: f64, order: usize) -> Option<Vec3> {
         match self {
             Curve::Line(_) => Some(Vec3::ZERO),
-            Curve::Circle(c) => Some(c.frame().radial_derivative(t, FOURTH) * c.radius()),
+            Curve::Circle(c) => Some(c.frame().radial_derivative(t, order) * c.radius()),
             Curve::Ellipse(e) => {
-                let (c, s) = cos_sin_derivative(t, FOURTH);
+                let (c, s) = cos_sin_derivative(t, order);
                 Some(e.frame().x() * (e.major() * c) + e.frame().y() * (e.minor() * s))
             }
-            Curve::Nurbs(n) => n.fourth_derivative_at(t),
+            Curve::Nurbs(n) => n.higher_derivative_at(t, order),
             Curve::Surface(_) => None,
         }
     }
@@ -1571,6 +1621,38 @@ mod tests {
         }
         // Beyond its range a NURBS curve continues as a cubic.
         assert_eq!(quintic().fourth_derivative(1.5), Some(Vec3::ZERO));
+    }
+
+    #[test]
+    fn the_fifth_derivative_is_the_difference_of_the_fourth_and_missing_where_the_fourth_is() {
+        const H: f64 = 1e-5;
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::Y, Vec3::Z, Vec3::X).expect("a frame"),
+            2.0,
+        ));
+        for curve in [line, circle, tilted_ellipse(), quintic()] {
+            for t in [0.3, 0.65] {
+                let fourth = |x: f64| curve.fourth_derivative(x).expect("a closed form");
+                let difference = (fourth(t + H) - fourth(t - H)) * (0.5 / H);
+                let fifth = curve.fifth_derivative(t).expect("a closed form");
+                assert!(fifth.dist(difference) < 1e-5 * (1.0 + fifth.length()), "{curve} at {t}");
+            }
+        }
+        assert_eq!(quintic().fifth_derivative(1.5), Some(Vec3::ZERO));
+        // A curve on a surface has neither in closed form.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let on_plane = Curve::Surface(Arc::new(crate::SurfaceCurve::new(
+            crate::Surface::Plane(crate::Plane::new(frame)),
+            crate::PCurve::Line2(crate::Line2::new(
+                pm_numerics::Vec2::ZERO,
+                pm_numerics::Vec2::new(1.0, 0.0),
+            )),
+        )));
+        assert_eq!(
+            (on_plane.fourth_derivative(0.5), on_plane.fifth_derivative(0.5)),
+            (None, None)
+        );
     }
 
     #[test]

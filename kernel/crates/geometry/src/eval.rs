@@ -17,7 +17,7 @@ use crate::approximation::HigherDerivativeBounds;
 use crate::bernstein::Patch;
 use crate::chart::Chart;
 use crate::curve::Curve;
-use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives};
+use crate::derivatives::{CurveDerivatives, FOURTH_DERIVATIVES, PCurveDerivatives, SurfaceDerivatives};
 use crate::domain::{CurveDomain, Domain, ParameterAxis};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
@@ -922,6 +922,28 @@ pub trait SurfaceEval {
             Some(enclosures) => enclosures.narrow(cheap),
             None => cheap,
         })
+    }
+
+    /// Whether the surface has partial derivatives of the fourth order in closed form
+    /// ([`SurfaceEval::fourth_derivatives`]): a property of its definition, the same at every point. False for a type
+    /// that gives none (the default).
+    fn has_fourth_derivatives(&self) -> bool {
+        false
+    }
+
+    /// The partial derivatives of the fourth order at (u, v), place i holding ∂uⁱ ∂v⁴⁻ⁱ S: one order above
+    /// [`SurfaceEval::derivatives`], for a surface whose own derivatives contain those of the normal of this one, as
+    /// the third derivatives of an offset surface on it do ([`crate::OffsetSurface`]). Empty exactly where the
+    /// surface has none ([`SurfaceEval::has_fourth_derivatives`], the default). The counterpart of
+    /// [`Curve::fourth_derivative`].
+    ///
+    /// # Preconditions
+    /// (u, v) lies in the domain.
+    ///
+    /// # Cost
+    /// Per type, about that of [`SurfaceEval::derivatives`] to the third order.
+    fn fourth_derivatives(&self, _u: f64, _v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        None
     }
 
     /// Whether u and whether v measure a length: then the image under a similarity multiplies them by its factor

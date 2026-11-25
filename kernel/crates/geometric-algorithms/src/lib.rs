@@ -37,6 +37,7 @@ mod create;
 mod curve_curve;
 mod curve_distance;
 mod curve_surface;
+mod enclosed_surface;
 mod flatten;
 #[cfg(test)]
 mod imported_edge_tests;
@@ -72,15 +73,16 @@ pub use blend_build::{
     BLEND_MARCH_HALVINGS, ContactContinuation, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
 };
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
+pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
 pub use march::IntersectionContinuation;
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
 pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
 pub use result::{
-    BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
-    CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch, IntersectionError,
-    IntersectionPoint, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection, UncertainReason,
-    UncertainRegion,
+    BranchEnds, BranchGuess, BranchNear, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint,
+    CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch,
+    IntersectionError, IntersectionPoint, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
+    UncertainReason, UncertainRegion,
 };
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
@@ -1065,6 +1067,81 @@ pub trait GeometricAlgorithmsSurface {
         tol: f64,
     ) -> Result<SurfaceIntersection, IntersectionError>;
 
+    /// The branch of the intersection of the unbounded surfaces self (a) and `other` (b) near `guess`, as far as it
+    /// reaches within `region`, whole: not split where it was found. For whoever knows where the branch it needs runs
+    /// but no point of it, e.g. an edge whose faces move: its new curve is the continuation of the old one, and which
+    /// other branches the surfaces have nobody asks. The special case of [`GeometricAlgorithmsSurface::intersect`] of
+    /// which one branch is used.
+    ///
+    /// 1. Newton pulls the point of the guess onto both surfaces within the ranges of the region, in the plane through
+    ///    it perpendicular to the direction of the guess, from the parameters of the guess.
+    /// 2. The surfaces are intersected: by what they know of each other or a closed form, otherwise traced from that
+    ///    point alone. Nothing of the region is searched.
+    /// 3. The branch is the one through that point.
+    ///
+    /// # Parameters
+    /// - `other`: the second surface, b; the receiver is a.
+    /// - `region`: how far the branch is followed: a range of parameters on each surface and a box in space.
+    /// - `guess`: where the branch is expected.
+    /// - `tol`: the distance within which the surfaces count as meeting, in model units.
+    ///
+    /// # Returns
+    /// The branch with the parameter of the point on it. None where the parameters of the guess lie outside the ranges
+    /// of the region, where Newton finds no point within them, where no branch runs through the point (the surfaces
+    /// touch there, or it lies in an undecided region), and where more than one does (they cross there twice).
+    ///
+    /// # Preconditions
+    /// As for [`GeometricAlgorithmsSurface::intersect`]; the direction of the guess is a unit vector.
+    ///
+    /// # Errors
+    /// As for [`GeometricAlgorithmsSurface::intersect`].
+    ///
+    /// # Cost
+    /// Newton with two or four unknowns; O(1) for the closed form; traced, the critical point of the distance near the
+    /// point and the tracing of the branch. No subdivision of the region.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::{FRAC_PI_2, TAU};
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::{BranchEnds, BranchGuess, SearchRegion};
+    /// use pm_geometry::{CurveEval, Cylinder, Frame, Surface};
+    /// use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+    ///
+    /// // A cylinder of radius 1 about x pierces one of radius 2 about z in two closed curves, at x ≈ 2 and x ≈ −2.
+    /// let at = |z: Vec3, x: Vec3| Frame::new(Vec3::ZERO, z, x).expect("not parallel");
+    /// let thin = Surface::Cylinder(Cylinder::new(at(Vec3::X, Vec3::Y), 1.0));
+    /// let thick = Surface::Cylinder(Cylinder::new(at(Vec3::Z, Vec3::X), 2.0));
+    /// let region = SearchRegion {
+    ///     uv_a: Box2::new(Vec2::new(0.0, -5.0), Vec2::new(TAU, 5.0)),
+    ///     uv_b: Box2::new(Vec2::new(-1.6, -3.0), Vec2::new(1.6, 3.0)),
+    ///     space: Box3::new(Vec3::new(-5.0, -3.0, -3.0), Vec3::new(5.0, 3.0, 3.0)),
+    /// };
+    /// // The one at x ≈ 2 is expected near (2, 0, 1), where the thin cylinder has its highest line, u = π / 2.
+    /// let guess = BranchGuess {
+    ///     point: Vec3::new(2.1, 0.0, 1.05),
+    ///     along: Vec3::Y,
+    ///     uv_a: Vec2::new(FRAC_PI_2, 2.1),
+    ///     uv_b: Vec2::new(0.0, 1.05),
+    /// };
+    /// let found = thin
+    ///     .branch_near(&thick, &region, &guess, LINEAR_RESOLUTION)
+    ///     .expect("a transversal cut")
+    ///     .expect("a branch near the guess");
+    /// let branch = found.branch();
+    /// assert_eq!(branch.ends, BranchEnds::Closed);
+    /// // In the plane y = 0 it runs through (2, 0, 1).
+    /// assert!(branch.curve.eval(found.at).dist(Vec3::new(2.0, 0.0, 1.0)) < 1e-6);
+    /// ```
+    fn branch_near(
+        &self,
+        other: &Surface,
+        region: &SearchRegion,
+        guess: &BranchGuess,
+        tol: f64,
+    ) -> Result<Option<BranchNear>, IntersectionError>;
+
     /// The largest distance of the surface over the points (u, v) of `uv` for which `inside` holds from `other` over
     /// `other_uv`, measured by projection, at [`DISTANCE_SAMPLES`]² start values per span area. Stops at the first point
     /// farther than `tol`. Not a proof, but deterministic. `inside` comes from the caller, e.g. whether the point lies
@@ -1871,6 +1948,16 @@ impl GeometricAlgorithmsSurface for Surface {
         tol: f64,
     ) -> Result<SurfaceIntersection, IntersectionError> {
         surface_surface::intersect_through(self, other, region, hints, tol)
+    }
+
+    fn branch_near(
+        &self,
+        other: &Surface,
+        region: &SearchRegion,
+        guess: &BranchGuess,
+        tol: f64,
+    ) -> Result<Option<BranchNear>, IntersectionError> {
+        surface_surface::branch_near(self, other, region, guess, tol)
     }
 
     fn max_distance(

@@ -502,7 +502,12 @@ impl<'g> Job<'g> {
             ) => self.revolution(),
             (
                 Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_),
-                Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_),
+                Surface::Nurbs(_)
+                | Surface::Blend(_)
+                | Surface::Sweep(_)
+                | Surface::Loft(_)
+                | Surface::GuidedLoft(_)
+                | Surface::Offset(_),
             )
             | (Curve::Nurbs(_) | Curve::Surface(_), _) => None,
         }
@@ -533,7 +538,8 @@ impl<'g> Job<'g> {
             | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
-            | Surface::GuidedLoft(_) => false,
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_) => false,
         }
     }
 
@@ -561,7 +567,8 @@ impl<'g> Job<'g> {
             | Surface::Nurbs(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
-            | Surface::GuidedLoft(_) => false,
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_) => false,
         }
     }
 
@@ -1254,7 +1261,8 @@ impl<'g> Job<'g> {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Blend(_) => {
+            | Surface::Blend(_)
+            | Surface::Offset(_) => {
                 unreachable!("only a cone, a sphere and a torus are taken about their axis here")
             }
         };
@@ -1375,7 +1383,8 @@ impl<'g> Job<'g> {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Blend(_) => {
+            | Surface::Blend(_)
+            | Surface::Offset(_) => {
                 unreachable!("only a cone, a sphere and a torus are taken about their axis here")
             }
         };
@@ -2576,7 +2585,9 @@ impl Job<'_> {
     ///
     /// Empty (the probes decide the whole job) where the way does not apply, where the places cover the whole range
     /// (the curve may lie on the surface, a section, which the probes decide with the whole surface), where a node at
-    /// the bottom has no patch, and beyond [`PATCH_WAY_MAX_PAIRS`].
+    /// the bottom has no patch, and beyond [`PATCH_WAY_MAX_PAIRS`]. A node with a coarse patch cut from its parent
+    /// ([`Tree::of`]) takes its own before it is split where that is predicted to be fine ([`Tree::fine_on_refresh`])
+    /// or the deviation exceeds the node, and a piece is clipped against the node's own patch only.
     ///
     /// # Errors
     /// Those of [`Job::general_over`] on the spans it decides.
@@ -2591,7 +2602,7 @@ impl Job<'_> {
             return None;
         }
         let pieces = self.curve_pieces()?;
-        let mut tree = Tree::new(self.surface, self.uv);
+        let mut tree = Tree::of(self.surface, self.uv);
         let mut places: Vec<Approach> = Vec::new();
         let mut pairs = 0;
         let min_size = MIN_FEATURE_FACTOR * self.tol;
@@ -2626,6 +2637,13 @@ impl Job<'_> {
             if exact.exact.parts_from(&oriented, 0.0) {
                 continue;
             }
+            // A coarse patch cut from the parent gives way to the node's own where that is predicted to be fine or its
+            // deviation exceeds the node, whose box then parts from nothing near, however small the node.
+            let worth = exact.deviation_exceeds_node() || (exact.is_coarse() && tree.fine_on_refresh(node));
+            if worth && tree.refresh(node) {
+                stack.push((lo, hi, curve_box, node));
+                continue;
+            }
             if hi - lo > 1 {
                 // A run: halved where its node is a leaf, is at the bottom or is the smaller of the two, else the node.
                 let leaf = tree.approximation(node).is_some() && !exact.is_coarse();
@@ -2648,6 +2666,12 @@ impl Job<'_> {
             if !curve_box.intersects(&bounds.space)
                 || (bounds.patched && bounds.oriented.parts_from(&piece.oriented, bounds.deviation))
             {
+                continue;
+            }
+            // A piece is clipped against the node's own patch: the reach holds the deviation, and what it is wider by
+            // becomes probes.
+            if !bounds.is_coarse() && tree.refresh(node) {
+                stack.push((lo, hi, curve_box, node));
                 continue;
             }
             if let (Some(patch), false) = (tree.approximation(node), bounds.is_coarse()) {

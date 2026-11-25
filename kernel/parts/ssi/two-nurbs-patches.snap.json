@@ -30,9 +30,9 @@
             -0.0009145027375709072
           ],
           [
-            5.265450942001547,
-            3.7529438061582443,
-            0.0010264854471747076
+            5.265450940796816,
+            3.7529438064358227,
+            0.0010264853847769624
           ],
           [
             5.169098895990096,
@@ -98,12 +98,12 @@
         "FaceIntersections": 1,
         "IsolationParts": 292,
         "MarchingSteps": 16,
-        "NewtonSolves": 97,
-        "NewtonSteps": 169,
+        "NewtonSolves": 106,
+        "NewtonSteps": 174,
         "Projections": 3,
-        "RootSteps": 10,
+        "RootSteps": 34,
         "SubdivisionPairs": 53,
-        "SurfaceEvaluations": 1320,
+        "SurfaceEvaluations": 1384,
         "SurfaceIntersections": 1
       }
     }

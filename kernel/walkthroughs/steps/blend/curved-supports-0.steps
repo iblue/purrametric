@@ -34,8 +34,8 @@ ssi.clean | 20 start points, 20 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.49e-9
 0: |r| = 2.478e-16
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9495
-ssi.guide | ahead: 11 nodes, step width 0.095 .. 0.100, ended by Boundary(1.016470113230927, None)
-ssi.guide | behind: 42 nodes, step width 0.094 .. 0.113, ended by Boundary(-4.277089588825613, None)
+ssi.guide | ahead: 11 nodes, step width 0.095 .. 0.100, ended by Boundary { t: 1.016470113230927, bound: 1.016470113230927, limit: None }
+ssi.guide | behind: 42 nodes, step width 0.094 .. 0.113, ended by Boundary { t: -4.277089588825613, bound: -4.277089588825613, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 162 points over [-4.2771, 1.0165], closed: false, seed 0 from its start
 ssi.skip | start at [-371.9714015780651, -79.47021962432076, 3.8138769919981996e-11] lies on a branch already traced
 ssi.skip | start at [-372.8146579900247, -77.81320471035318, -2.195647136327139e-10] lies on a branch already traced
@@ -48,8 +48,8 @@ ssi.skip | start at [-373.7806026430091, -79.10272224731877, 3.813849236422584e-
 num.newton | 2 unknowns, target 9.37e-9
 0: |r| = 1.691e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9375
-ssi.guide | ahead: 26 nodes, step width 0.094 .. 0.111, ended by Boundary(2.6588077008536297, None)
-ssi.guide | behind: 26 nodes, step width 0.095 .. 0.112, ended by Boundary(-2.6639578841698897, None)
+ssi.guide | ahead: 26 nodes, step width 0.094 .. 0.111, ended by Boundary { t: 2.6588077008536297, bound: 2.6588077008536297, limit: None }
+ssi.guide | behind: 26 nodes, step width 0.095 .. 0.112, ended by Boundary { t: -2.6639578841698897, bound: -2.6639578841698897, limit: None }
 ssi.branch | branch 1: nurbs degree 5 with 159 points over [-2.6640, 2.6588], closed: false, seed 0 from its start
 ssi.skip | start at [-466.7675459011856, -83.97279020270864, 3.813849236422584e-11] lies on a branch already traced
 ssi.skip | start at [-466.88901609857703, -82.93359888487758, 3.813849236422584e-11] lies on a branch already traced

@@ -62,8 +62,8 @@ ssi.clean | 56 start points, 56 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.75e-9
 0: |r| = 8.122e-17
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9748
-ssi.guide | ahead: 10 nodes, step width 0.976 .. 1.005, ended by Boundary(9.863734513107188, None)
-ssi.guide | behind: 42 nodes, step width 0.958 .. 1.090, ended by Boundary(-41.86312856893275, None)
+ssi.guide | ahead: 10 nodes, step width 0.976 .. 1.005, ended by Boundary { t: 9.863734513107188, bound: 9.863734513107188, limit: None }
+ssi.guide | behind: 42 nodes, step width 0.958 .. 1.090, ended by Boundary { t: -41.86312856893275, bound: -41.86312856893275, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 159 points over [-41.8631, 9.8637], closed: false, seed 0 from its start
 ssi.skip | start at [-364.3403265741976, -79.32715399519607, 3.813815929731845e-11] lies on a branch already traced
 ssi.skip | start at [-361.49715093866155, -93.25267619113185, 3.813815929731845e-11] lies on a branch already traced
@@ -84,8 +84,8 @@ ssi.skip | start at [-378.59680090306165, -82.0374277631924, 3.813793725271353e-
 num.newton | 2 unknowns, target 7.27e-9
 0: |r| = 1.340e-14
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7267
-ssi.guide | ahead: 40 nodes, step width 0.410 .. 1.058, ended by Boundary(26.358025942935853, None)
-ssi.guide | behind: 42 nodes, step width 0.353 .. 1.056, ended by Boundary(-26.343667174573202, None)
+ssi.guide | ahead: 40 nodes, step width 0.410 .. 1.058, ended by Boundary { t: 26.358025942935853, bound: 26.358025942935853, limit: None }
+ssi.guide | behind: 42 nodes, step width 0.353 .. 1.056, ended by Boundary { t: -26.343667174573202, bound: -26.343667174573202, limit: None }
 ssi.branch | branch 1: nurbs degree 5 with 249 points over [-26.3437, 26.3580], closed: false, seed 0 from its start
 ssi.skip | start at [-486.31915734844625, -92.86387709339269, 3.813749316350368e-11] lies on a branch already traced
 ssi.skip | start at [-487.16557612201575, -89.88607959874814, 3.813838134192338e-11] lies on a branch already traced

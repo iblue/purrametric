@@ -77,6 +77,7 @@ fn surface_kind(surface: &Surface) -> SurfaceKind {
         Surface::Sweep(_) => SurfaceKind::Sweep,
         Surface::Loft(_) => SurfaceKind::Loft,
         Surface::GuidedLoft(_) => SurfaceKind::GuidedLoft,
+        Surface::Offset(_) => SurfaceKind::Offset,
     }
 }
 

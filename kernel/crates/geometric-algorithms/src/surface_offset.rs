@@ -9,6 +9,8 @@
 //! | cylinder, sphere | the same about the same axis or centre, of the radius r + σ · d | (u, v) |
 //! | torus | the same with the minor radius r + σ · d | (u, v) |
 //! | cone | the cone of the same axis and half angle α, of the radius R + σ · d / cos α at its origin | (u, v − σ · d · tan α) |
+//! | offset surface on B at the distance e | the offset of B by e + d, by this table | (u, v) |
+//! | every other that carries an offset surface ([`Surface::carries_offset`]) | the offset surface on it ([`pm_geometry::OffsetSurface`]) | (u, v) |
 //! | every other | a fit of S + d · n over the region ([`pm_geometry::NurbsSurface::fit`]) | (u, v) |
 //!
 //! σ is the sign of the frame of the surface ([`pm_geometry::Frame::sigma`]): its normal is σ times the direction away
@@ -19,26 +21,26 @@
 //! **Where the offset is no surface.** Along a principal direction the offset is the surface scaled by 1 − d · k, k
 //! the principal curvature (positive where the surface bends towards its normal): at d = 1 / k, a centre of curvature,
 //! its points run together, and beyond it the offset is turned inside out. An offset is given only where every radius
-//! of curvature on the side it moves to is longer than the distance by more than the linear resolution: the radius of a
-//! cylinder, a sphere or the tube of a torus offset inwards, and the principal radii of a fitted surface at every
-//! place the fit takes a point.
+//! of curvature on the side it moves to is longer than the distance by more than the linear resolution
+//! ([`Principal::radius_clears`]): the radius of a cylinder, a sphere or the tube of a torus offset inwards; an offset
+//! surface where that is proven over the whole region ([`pm_geometry::OffsetSurface::is_regular_over`]); and the
+//! principal radii of a fitted surface at every place the fit takes a point.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Cone, Cylinder, DomainLimit, NurbsSurface, Plane, Sphere, Surface, SurfaceEval, SurfaceSide, Torus, covers_period,
+    Cone, Cylinder, DomainLimit, NurbsSurface, OffsetSurface, Plane, Principal, Sphere, Surface, SurfaceEval,
+    SurfaceSide, Torus, covers_period,
 };
-use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, SolveError, Transform, Vec2, compare_exact, compare_with_tolerance, sin_cos,
-};
+use pm_numerics::{Box2, SolveError, Transform, Vec2, compare_exact, sin_cos};
 
 /// Why a surface has no offset by a distance over a region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SurfaceOffsetError {
     /// The distance reaches a centre of curvature of the surface on the side it is offset to: there the offset is
-    /// no surface.
+    /// no surface. Also where an offset surface is not proven to stay short of every centre over the region.
     Focal,
     /// The surface, or its offset, ends within the region, for this reason.
     SurfaceEnds(DomainLimit),
@@ -64,20 +66,11 @@ pub struct SurfaceOffset {
     pub deviation: f64,
 }
 
-/// Whether a radius of curvature is longer than the distance offset towards its centre by more than the linear
-/// resolution, so that the offset is a surface there.
-fn clear_of_centre(radius: f64, distance: f64) -> bool {
-    match compare_with_tolerance(distance, radius, LINEAR_RESOLUTION) {
-        Comparison::Less => true,
-        Comparison::Within | Comparison::Greater => false,
-    }
-}
-
 /// The radius r + `grow` of a cylinder, a sphere or the tube of a torus offset so that its radius grows by `grow`
 /// (negative: towards the axis, the centre or the middle circle); the failure where it would not stay a surface.
 fn offset_radius(radius: f64, grow: f64) -> Result<f64, SurfaceOffsetError> {
     let inwards = compare_exact(grow, 0.0, "a signed distance as given: its sign names the side") == Ordering::Less;
-    if inwards && !clear_of_centre(radius, -grow) {
+    if inwards && !Principal::radius_clears(radius, -grow) {
         return Err(SurfaceOffsetError::Focal);
     }
     Ok(radius + grow)
@@ -151,35 +144,71 @@ pub(crate) fn offset(surface: &Surface, distance: f64, region: Box2) -> Result<S
             let minor = offset_radius(torus.minor(), frame.sigma() * distance)?;
             // A torus whose middle circle has a negative radius (a lemon) is no surface once its tube no longer
             // reaches across the axis.
-            if !clear_of_centre(minor, -torus.major()) {
+            if !Principal::radius_clears(minor, -torus.major()) {
                 return Err(SurfaceOffsetError::Focal);
             }
             unmoved(Surface::Torus(Torus::new(*frame, torus.major(), minor)))
         }
         Surface::Cone(cone) => offset_cone(cone, distance),
+        // The points of an offset surface lie both distances from its base along the same normal.
+        Surface::Offset(inner) => return offset(inner.base(), inner.distance() + distance, region),
         Surface::Nurbs(_)
         | Surface::Extrusion(_)
         | Surface::Blend(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)
-        | Surface::GuidedLoft(_) => {
-            let (fitted, deviation) = fitted_offset(surface, distance, region)?;
-            SurfaceOffset {
-                surface: Surface::Nurbs(Arc::new(fitted)),
-                shift: Vec2::ZERO,
-                deviation,
+        | Surface::GuidedLoft(_) => match offset_surface(surface, distance, region)? {
+            Some(exact) => unmoved(exact),
+            None => {
+                let (fitted, deviation) = fitted_offset(surface, distance, region)?;
+                SurfaceOffset {
+                    surface: Surface::Nurbs(Arc::new(fitted)),
+                    shift: Vec2::ZERO,
+                    deviation,
+                }
             }
-        }
+        },
     };
     // The offset of a closed form may end where the base does not: the apex of a cone moves along its axis.
-    let image = region.translated(found.shift);
-    let domain = found.surface.domain(image);
-    if domain.is_whole(image) {
-        Ok(found)
-    } else {
-        let limit = SurfaceSide::ALL.into_iter().find_map(|side| domain.limit(side));
-        Err(SurfaceOffsetError::SurfaceEnds(limit.unwrap_or(DomainLimit::Singular)))
+    whole_over(&found.surface, region.translated(found.shift))?;
+    Ok(found)
+}
+
+/// The failure where `surface` is not defined and regular over the whole of `region`, with the reason of a side at
+/// which it ends.
+fn whole_over(surface: &Surface, region: Box2) -> Result<(), SurfaceOffsetError> {
+    let domain = surface.domain(region);
+    if domain.is_whole(region) {
+        return Ok(());
     }
+    let limit = SurfaceSide::ALL.into_iter().find_map(|side| domain.limit(side));
+    Err(SurfaceOffsetError::SurfaceEnds(limit.unwrap_or(DomainLimit::Singular)))
+}
+
+/// The offset surface on `surface` at `distance` ([`OffsetSurface`]), exact, where the surface carries one
+/// ([`Surface::carries_offset`]); nothing where it does not, and its offset is a fit.
+///
+/// # Preconditions
+/// `distance` is finite and not 0; `region` is bounded and not empty.
+///
+/// # Errors
+/// [`SurfaceOffsetError::SurfaceEnds`] where the surface is not defined and regular over the whole region;
+/// [`SurfaceOffsetError::Focal`] where the offset surface is not proven regular over it
+/// ([`OffsetSurface::is_regular_over`]): the distance reaches a centre of curvature, or comes too near to one for
+/// the proof.
+///
+/// # Cost
+/// That of the proof: per span of the surface in the region its second derivatives at a point and its enclosures once
+/// where the distance is far below the radii of curvature.
+fn offset_surface(surface: &Surface, distance: f64, region: Box2) -> Result<Option<Surface>, SurfaceOffsetError> {
+    let Some(exact) = OffsetSurface::on(surface.clone(), distance) else {
+        return Ok(None);
+    };
+    whole_over(surface, region)?;
+    if !exact.is_regular_over(region) {
+        return Err(SurfaceOffsetError::Focal);
+    }
+    Ok(Some(Surface::Offset(Arc::new(exact))))
 }
 
 /// The fit of the offset of `surface` by `distance` over `region`, with the parameters of the surface, and its
@@ -201,30 +230,16 @@ pub(crate) fn fitted_offset(
     distance: f64,
     region: Box2,
 ) -> Result<(NurbsSurface, f64), SurfaceOffsetError> {
-    let domain = surface.domain(region);
-    if !domain.is_whole(region) {
-        let limit = SurfaceSide::ALL.into_iter().find_map(|side| domain.limit(side));
-        return Err(SurfaceOffsetError::SurfaceEnds(limit.unwrap_or(DomainLimit::Singular)));
-    }
+    whole_over(surface, region)?;
     let focal = Cell::new(false);
     let exact = |u: f64, v: f64| {
         let at = surface.derivatives(u, v, 2);
         let (Some(normal), Some(forms)) = (at.normal(), at.fundamental_forms()) else {
             return Err(SolveError::Singular);
         };
-        let principal = forms.principal();
-        for curvature in [principal.k1, principal.k2] {
-            // Towards its normal the surface bends where the curvature is positive; the offset moves towards the centre
-            // of that curvature where the distance has its sign.
-            let towards = compare_exact(
-                curvature * distance,
-                0.0,
-                "the product of a curvature and a distance: positive where both have one sign",
-            ) == Ordering::Greater;
-            if towards && !clear_of_centre(1.0 / curvature.abs(), distance.abs()) {
-                focal.set(true);
-                return Err(SolveError::Singular);
-            }
+        if !forms.principal().clears(distance) {
+            focal.set(true);
+            return Err(SolveError::Singular);
         }
         Ok(at.at(0, 0) + normal * distance)
     };

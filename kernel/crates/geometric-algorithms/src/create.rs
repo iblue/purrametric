@@ -1685,7 +1685,8 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Blend(_) => {
+        | Surface::Blend(_)
+        | Surface::Offset(_) => {
             return None;
         }
     };

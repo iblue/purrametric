@@ -12,7 +12,8 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Law,
-    Line, Line2, NormalSide, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
+    Line, Line2, NormalSide, OffsetSurface, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval,
+    SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, cos, part_bound, sin};
@@ -25,8 +26,8 @@ use crate::lower::{touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};
 use crate::{
-    Containment, Containment3, Convexity, FaceExtent, FaceIndex, FaceIntersection, LaneIndex, LineCrossingError,
-    Passage, Transition, settle_uncertain,
+    Containment, Containment3, Convexity, EnclosedFace, FaceExtent, FaceIndex, FaceIntersection, LaneIndex,
+    LineCrossingError, Passage, Transition, settle_uncertain,
 };
 
 fn name(n: u32) -> Name {
@@ -479,6 +480,69 @@ fn uv_sheet(world: &mut World, surface: &Surface, range: Box2) -> FaceId {
         None,
         vec![LoopSpec { lanes }],
     )
+}
+
+/// The faces of `parts`, each a rectangle of the parameter plane of its surface, and whether each two of them are proven
+/// to meet nowhere: entry (i, j) asked from the face i, which keeps its enclosure from one to the next.
+fn apart(parts: &[(Surface, Box2)]) -> Vec<Vec<bool>> {
+    let mut world = World::new();
+    let faces: Vec<FaceId> = parts.iter().map(|(s, range)| uv_sheet(&mut world, s, *range)).collect();
+    let mut enclosed: Vec<EnclosedFace<'_>> = faces.iter().map(|&f| EnclosedFace::new(world.face(f))).collect();
+    (0..faces.len())
+        .map(|i| {
+            (0..faces.len())
+                .map(|j| enclosed[i].is_apart_from(&mut EnclosedFace::new(world.face(faces[j]))))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn faces_whose_boxes_part_or_whose_surfaces_do_are_apart() {
+    // A line at the distance 5 from the z axis swept along it and turned by 0.1 per mm, its offset by 0.5 and the plane
+    // z = 10 across both, whose boxes all meet; and a plane above them all.
+    let wall = Surface::Sweep(Arc::new(SweepSurface::new(
+        Curve::Line(Line::new(Vec3::new(5.0, 0.0, 0.0), Vec3::Y)),
+        Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)),
+        Vec3::Y,
+        0.0,
+        Twist::Rate(0.1),
+    )));
+    let offset = Surface::Offset(Arc::new(
+        OffsetSurface::on(wall.clone(), 0.5).expect("a sweep carries an offset"),
+    ));
+    let plane = |z: f64| {
+        Surface::Plane(Plane::new(
+            Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel"),
+        ))
+    };
+    let along = Box2::new(Vec2::new(-3.0, 0.0), Vec2::new(3.0, 20.0));
+    let across = Box2::new(Vec2::new(-9.0, -9.0), Vec2::new(9.0, 9.0));
+    let found = apart(&[
+        (wall, along),
+        (offset, along),
+        (plane(10.0), across),
+        (plane(30.0), across),
+    ]);
+    assert_eq!(
+        found,
+        [
+            [false, true, false, true],
+            [true, false, false, true],
+            [false, false, false, true],
+            [true, true, true, false],
+        ]
+    );
+}
+
+#[test]
+fn analytic_faces_whose_boxes_meet_are_left_to_their_closed_forms() {
+    // Two planes 1 apart under one slope: their boxes meet.
+    let slope = Vec3::new(1.0, 0.0, 1.0).normalized().expect("not zero");
+    let plane = |origin: Vec3| Surface::Plane(Plane::new(Frame::new(origin, slope, Vec3::Y).expect("a frame")));
+    let range = Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0));
+    let found = apart(&[(plane(Vec3::ZERO), range), (plane(slope), range)]);
+    assert_eq!(found, [[false, false], [false, false]]);
 }
 
 /// The chamfer of the offsets 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10) as a procedural surface:

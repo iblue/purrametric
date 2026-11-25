@@ -1341,7 +1341,10 @@ impl SurfaceEval for NurbsSurface {
     }
 
     /// The largest bounds of the mixed derivatives of the pieces over `region` ([`Patch::derivative_bounds_to_fourth`]:
-    /// the coefficients of their derivatives, by the rule of Leibniz on the weights of a rational one); the fourth ∞
+    /// the coefficients of their derivatives, by the rule of Leibniz on the weights of a rational one), of each piece the
+    /// smaller of those of its part in `region`, which follow the surface there, and those of the whole piece: over a
+    /// part that is a narrow strip beside a knot the differences of its coefficients are the rounding of the cut, over
+    /// the third power of its width, and those of the whole piece hold none of it; the fourth ∞
     /// where `region` holds more than one piece in a direction, at whose joins a third derivative may jump. Empty where
     /// a ray reaches to infinity.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
@@ -1371,12 +1374,16 @@ impl SurfaceEval for NurbsSurface {
                 if !wide(&pv) {
                     return;
                 }
-                let (patch_third, patch_fourth) = self.patch(&pu, &pv).derivative_bounds_to_fourth();
-                for (slot, bound) in third.iter_mut().zip(patch_third) {
-                    *slot = slot.larger(bound);
+                let whole = self.whole_patch(&pu, &pv);
+                let (of_whole, of_part) = (
+                    whole.derivative_bounds_to_fourth(),
+                    whole.subdivided(part_of(&pu, &pv)).derivative_bounds_to_fourth(),
+                );
+                for (slot, (bound, tight)) in third.iter_mut().zip(of_whole.0.into_iter().zip(of_part.0)) {
+                    *slot = slot.larger(bound.smaller(tight));
                 }
-                for (slot, bound) in fourth.iter_mut().zip(patch_fourth) {
-                    *slot = slot.larger(bound);
+                for (slot, (bound, tight)) in fourth.iter_mut().zip(of_whole.1.into_iter().zip(of_part.1)) {
+                    *slot = slot.larger(bound.smaller(tight));
                 }
             });
         });

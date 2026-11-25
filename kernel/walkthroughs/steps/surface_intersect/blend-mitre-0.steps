@@ -4,82 +4,90 @@ ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 2 away, 2 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 4: 3 away, 2 split, 3 leaf, 0 suspicious
-ssi.subdivide | level 5: 5 away, 2 split, 1 leaf, 0 suspicious
-ssi.subdivide | level 6: 6 away, 2 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 7: 4 away, 0 split, 4 leaf, 0 suspicious
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438996126e-2: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.040663624071776e-2: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438987175e-2: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.040663624071776e-2: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359909266e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.877931843899716e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.414794335990927e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359909266e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438996126e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438987175e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.040663624071776e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.414794335990927e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359909266e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438996126e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.040663624071776e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438987175e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.877931843899716e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.414794335990927e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359909266e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438996126e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438987175e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.877931843899716e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438996126e-2: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.877931843899716e-2: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.040663624071776e-2: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438987175e-2: 2 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.877931843899716e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.414794335990927e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359909266e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438996126e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.040663624071776e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.414794335990927e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359909266e-4: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.414794335990927e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438996126e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438987175e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.877931843899716e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.040663624071776e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359814515e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.414794335990927e-4: 1 places, 1 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359909266e-4: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438996126e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.8779318438987175e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.877931843899716e-2: 0 places, 0 points
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.040663624071776e-2: 0 places, 0 points
-ssi.roots | 29 rims of leaves, 13 zeros of the distance along them
-ssi.clean | 13 start points, 7 after merging those within the tolerance
+ssi.subdivide | level 4: 3 away, 1 split, 4 leaf, 0 suspicious
+ssi.subdivide | level 5: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 6: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 7: 0 away, 2 split, 2 leaf, 0 suspicious
+ssi.subdivide | level 8: 6 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 9: 5 away, 0 split, 3 leaf, 0 suspicious
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104428214e-3: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104368776e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104419262e-3: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.5911821044292535e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359387445e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104428214e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104368776e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104419262e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104428214e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104368776e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104419262e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.5911821044292535e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359387445e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359387445e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104428214e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104368776e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104419262e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.5911821044292535e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104368776e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104428214e-3: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.5911821044292535e-3: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104368776e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104419262e-3: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.5911821044292535e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359387445e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104428214e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359387445e-4: 1 places, 1 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104428214e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104368776e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.5911821044292535e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359387445e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.9636709341458863e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359292685e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.4147943359387445e-4: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104428214e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104419262e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.5911821044292535e-3: 0 places, 0 points
+ssi.rim-patch | a rim of a patch against the patch of the other node, reach 4.591182104368776e-3: 0 places, 0 points
+ssi.roots | 32 rims of leaves, 12 zeros of the distance along them
+ssi.clean | 12 start points, 6 after merging those within the tolerance
 num.newton | 4 unknowns, target 1.00e-8
 0: |r| = 1.623e-9
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 1.0000
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 15 nodes, step width 0.143 .. 0.379, ended by Boundary(-3.407799104647334, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 15 nodes, step width 0.143 .. 0.379, ended by Boundary { t: -3.407799104647334, bound: -3.407799104647334, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 48 points over [-3.4078, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [0.5857864374903251, 0.5857864376269051, 9.414213562373096] lies on a branch already traced
 ssi.skip | start at [1.2346331352651503, 1.2346331352698205, 9.847759065022572] lies on a branch already traced
-ssi.skip | start at [1.25, 1.2499999999999716, 9.854049621773903] lies on a branch already traced
+ssi.skip | start at [1.25, 1.2499999999999736, 9.854049621773905] lies on a branch already traced
 ssi.skip | start at [1.6098193557644638, 1.6098193559677434, 9.96157056080646] lies on a branch already traced
-ssi.skip | start at [1.7499999947523408, 1.7500000000000222, 9.984313483298445] lies on a branch already traced
 ssi.skip | start at [1.829411196079345, 1.829411195778313, 9.992711584719228] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]

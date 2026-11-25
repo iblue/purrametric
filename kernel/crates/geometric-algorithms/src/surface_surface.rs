@@ -35,12 +35,12 @@ use pm_geometry::{
     representative_from,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, Range, Vec3, classify, compare_exact, compare_parameters, first_order_reach, is_sliver,
-    larger_exact,
+    Box2, Box3, Comparison, Range, Vec2, Vec3, classify, compare_exact, compare_parameters, first_order_reach,
+    is_sliver, larger_exact,
 };
 
 use crate::curve_distance::{is_longer_than, project};
-use crate::march::TracedBranch;
+use crate::march::{Condition, GuidePoint, SurfacePair, TracedBranch, implicit_side};
 use crate::surface_axial::{axial, common_axis, is_of_revolution, lying_about};
 use crate::surface_distance;
 use crate::surface_relation::{related, released};
@@ -49,17 +49,52 @@ use crate::surface_straight::{line_range, parallel};
 use crate::surface_sweep::common_motion;
 use crate::surface_traced::{traced, traced_through};
 use crate::{
-    BranchEnds, CoincidentRegion, Contact, Hints, IntersectionBranch, IntersectionError, IntersectionPoint,
-    Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainRegion,
+    BranchEnds, BranchGuess, BranchNear, CoincidentRegion, Contact, Hints, IntersectionBranch, IntersectionError,
+    IntersectionPoint, Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainRegion,
 };
 
 /// What an intersection of two surfaces is asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Scope {
     /// All the region holds ([`crate::GeometricAlgorithmsSurface::intersect`]).
     Region,
     /// What runs through the points of the hints ([`crate::GeometricAlgorithmsSurface::intersect_through`]).
     Through,
+    /// What runs through this point of both surfaces ([`crate::GeometricAlgorithmsSurface::branch_near`]).
+    From(GuidePoint),
+}
+
+impl Scope {
+    /// The search of a pair without a closed form, with the roles of the surfaces as given.
+    ///
+    /// # Errors
+    /// Those of [`traced`].
+    fn search(
+        self,
+        a: &Surface,
+        b: &Surface,
+        region: &SearchRegion,
+        hints: &Hints,
+        tol: f64,
+    ) -> Result<Geometry, IntersectionError> {
+        match self {
+            Scope::Region => traced(a, b, region, hints, tol),
+            Scope::Through => traced_through(a, b, region, hints, tol, &[]),
+            Scope::From(point) => traced_through(a, b, region, hints, tol, &[point]),
+        }
+    }
+
+    /// The scope with the roles of a and b swapped.
+    fn swapped(self) -> Scope {
+        match self {
+            Scope::Region | Scope::Through => self,
+            Scope::From(p) => Scope::From(GuidePoint {
+                position: p.position,
+                uv_a: p.uv_b,
+                uv_b: p.uv_a,
+            }),
+        }
+    }
 }
 
 /// See [`crate::GeometricAlgorithmsSurface::intersect`]. Every unordered pair once, the earlier variant first.
@@ -82,6 +117,53 @@ pub(crate) fn intersect_through(
     tol: f64,
 ) -> Result<SurfaceIntersection, IntersectionError> {
     intersect_as(a, b, region, hints, tol, Scope::Through)
+}
+
+/// See [`crate::GeometricAlgorithmsSurface::branch_near`].
+pub(crate) fn branch_near(
+    a: &Surface,
+    b: &Surface,
+    region: &SearchRegion,
+    guess: &BranchGuess,
+    tol: f64,
+) -> Result<Option<BranchNear>, IntersectionError> {
+    // Moved by whole periods into the ranges; a range without a bound in a direction holds the parameter as it is.
+    let held = |surface: &Surface, uv: Vec2, range: Box2| {
+        let middle = range.center();
+        let along = |middle: f64, own: f64| if middle.is_finite() { middle } else { own };
+        surface.unrolled(uv, Vec2::new(along(middle.x, uv.x), along(middle.y, uv.y)))
+    };
+    let start = GuidePoint {
+        position: guess.point,
+        uv_a: held(a, guess.uv_a, region.uv_a),
+        uv_b: held(b, guess.uv_b, region.uv_b),
+    };
+    if !region.uv_a.contains(start.uv_a) || !region.uv_b.contains(start.uv_b) {
+        return Ok(None);
+    }
+    let plane = Condition::Plane {
+        point: guess.point,
+        normal: guess.along,
+    };
+    let pair = SurfacePair::new(a.clone(), b.clone(), implicit_side(a, b));
+    let Ok(point) = pair.correct_with_within(start, plane, [region.uv_a, region.uv_b]) else {
+        return Ok(None);
+    };
+    let intersection = intersect_as(a, b, region, &Hints::default(), tol, Scope::From(point))?;
+    // The branches through the point, a known point of the intersection: within the tolerance and that of the branch.
+    let mut through = intersection.branches.iter().enumerate().filter_map(|(k, branch)| {
+        let (t, distance) = project(&branch.curve, point.position, branch.t0, branch.t1);
+        let on = classify(distance, tol + branch.tolerance()) == Comparison::Within;
+        (on && branch.contact == Contact::Transversal).then_some((k, t))
+    });
+    let (Some((branch, at)), None) = (through.next(), through.next()) else {
+        return Ok(None);
+    };
+    Ok(Some(BranchNear {
+        intersection,
+        branch,
+        at,
+    }))
 }
 
 /// The intersection of a and b within `region` as `scope` asks for it, after the preconditions both share.
@@ -167,19 +249,17 @@ fn intersect_within(
                     Vec::new(),
                 )
             });
-            let search = match scope {
-                Scope::Region => traced,
-                Scope::Through => traced_through,
-            };
             if related.blend_first() {
                 // The search samples the strips about the known branches on its first surface and projects onto
                 // the second: onto a blend, by the plane of the cross section through the point, far cheaper than onto
                 // a support without a signed distance (see `Related::blend_first`).
-                search(b, a, &region.swapped(), &hints_used.swapped(), tol)
+                scope
+                    .swapped()
+                    .search(b, a, &region.swapped(), &hints_used.swapped(), tol)
                     .inspect_err(step_failed)?
                     .swapped()
             } else {
-                search(a, b, region, hints_used, tol).inspect_err(step_failed)?
+                scope.search(a, b, region, hints_used, tol).inspect_err(step_failed)?
             }
         }
         Err(Unclosed::Failed(e)) => {
@@ -934,13 +1014,159 @@ mod tests {
     use pm_geometry::{Carrier, Cylinder, Ellipse, ExtrusionSurface, Frame, Line2, Sphere};
     use pm_numerics::Box3;
     use pm_numerics::FIT_ACCURACY;
-    use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, same_parameter};
+    use pm_numerics::{LINEAR_RESOLUTION, atan2, same_parameter, sin_cos, sqrt};
 
     use super::*;
     use crate::surface_test_support::{frame, growing_blend, plane};
     use crate::{DistanceCheck, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
 
     const TOL: f64 = LINEAR_RESOLUTION;
+
+    /// Two cylinders about x and z through the origin with the radii `r` and `s`, and a region about the side x > 0.
+    fn crossing_cylinders(r: f64, s: f64) -> (Surface, Surface, SearchRegion) {
+        let at = |z: Vec3, x: Vec3| Frame::new(Vec3::ZERO, z, x).expect("not parallel");
+        let a = Surface::Cylinder(Cylinder::new(at(Vec3::X, Vec3::Y), r));
+        let b = Surface::Cylinder(Cylinder::new(at(Vec3::Z, Vec3::X), s));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -5.0), Vec2::new(TAU, 5.0)),
+            uv_b: Box2::new(Vec2::new(-1.7, -3.0), Vec2::new(1.7, 3.0)),
+            space: Box3::new(Vec3::new(-5.0, -3.0, -3.0), Vec3::new(5.0, 3.0, 3.0)),
+        };
+        (a, b, region)
+    }
+
+    /// The branch near a guess is a branch of the intersection found by the search, whole: for each, its ends are the
+    /// same and its points lie on the other.
+    #[test]
+    fn the_branch_near_a_guess_is_the_one_the_search_finds_there() {
+        let (a, b, region) = crossing_cylinders(1.0, 2.0);
+        let found = a
+            .intersect(&b, &region, &Hints::default(), TOL)
+            .expect("a transversal cut");
+        assert_eq!(found.branches.len(), 1, "the other one lies beyond the range of b");
+        // Guesses beside the branch by up to a tenth of its size, all around it.
+        for k in 0..12 {
+            let u = TAU * f64::from(k) / 12.0 + 0.1;
+            let (sine, cosine) = sin_cos(u);
+            let on = Vec3::new(sqrt(4.0 - cosine * cosine), cosine, sine);
+            let (na, nb) = (Vec3::new(0.0, on.y, on.z), Vec3::new(on.x, on.y, 0.0));
+            let guess = BranchGuess {
+                point: on + Vec3::new(0.1, -0.05, 0.08),
+                along: na.cross(nb).normalized().expect("they cross"),
+                uv_a: Vec2::new(u, on.x),
+                uv_b: Vec2::new(atan2(on.y, on.x), on.z),
+            };
+            let near = a
+                .branch_near(&b, &region, &guess, TOL)
+                .expect("a transversal cut")
+                .expect("a branch near the guess");
+            let (branch, general) = (near.branch(), &found.branches[0]);
+            assert_eq!(branch.ends, BranchEnds::Closed);
+            let distance_along = guess.along.dot(branch.curve.eval(near.at) - guess.point);
+            assert!(distance_along.abs() < TOL, "in the plane of the guess");
+            for i in 0..=40 {
+                let t = branch.t0 + (branch.t1 - branch.t0) * f64::from(i) / 40.0;
+                let (_, off) = project(&general.curve, branch.curve.eval(t), general.t0, general.t1);
+                assert!(off < TOL, "{off} off the branch of the search at {t}");
+            }
+            // The roles swapped, the same branch.
+            let region = region.swapped();
+            let swapped = b
+                .branch_near(&a, &region, &guess.swapped(), TOL)
+                .expect("a transversal cut")
+                .expect("a branch near the guess");
+            assert!(swapped.branch().curve.eval(swapped.at).dist(branch.curve.eval(near.at)) < TOL);
+        }
+    }
+
+    /// On a pair with a closed form the branch near a guess is that of the closed form, cut to the region.
+    #[test]
+    fn the_branch_near_a_guess_of_two_planes_is_their_line() {
+        let (a, b) = (plane(Vec3::ZERO, Vec3::Z), plane(Vec3::ZERO, Vec3::X));
+        let half = Vec2::new(4.0, 4.0);
+        let region = SearchRegion {
+            uv_a: Box2::new(-half, half),
+            uv_b: Box2::new(-half, half),
+            space: Box3::new(Vec3::new(-4.0, -4.0, -4.0), Vec3::new(4.0, 4.0, 4.0)),
+        };
+        let on = Vec3::new(0.0, 1.0, 0.0);
+        let uv = |s: &Surface| s.implicit().expect("a plane").uv_of(on, Vec2::ZERO);
+        let guess = BranchGuess {
+            point: on + Vec3::new(0.2, 0.0, -0.1),
+            along: Vec3::Y,
+            uv_a: uv(&a),
+            uv_b: uv(&b),
+        };
+        let near = a
+            .branch_near(&b, &region, &guess, TOL)
+            .expect("a line")
+            .expect("a branch near the guess");
+        assert!(matches!(near.branch().curve, Curve::Line(_)));
+        assert!(near.branch().curve.eval(near.at).dist(on) < TOL);
+    }
+
+    /// There is no branch near a guess whose parameters lie beyond the ranges, whose point Newton does not find within
+    /// them, where the surfaces only touch, or where two branches cross.
+    #[test]
+    fn without_one_branch_through_its_point_a_guess_gives_none() {
+        let (a, b, region) = crossing_cylinders(1.0, 2.0);
+        let none = |a: &Surface, b: &Surface, region: &SearchRegion, guess: BranchGuess| {
+            assert_eq!(a.branch_near(b, region, &guess, TOL), Ok(None), "{guess:?}");
+        };
+        let guess = BranchGuess {
+            point: Vec3::new(2.0, 0.0, 1.0),
+            along: Vec3::Y,
+            uv_a: Vec2::new(FRAC_PI_2, 2.0),
+            uv_b: Vec2::new(0.0, 1.0),
+        };
+        none(
+            &a,
+            &b,
+            &region,
+            BranchGuess {
+                uv_b: Vec2::new(0.0, 9.0),
+                ..guess
+            },
+        );
+        // In the plane y = 1.5 the cylinder of radius 1 has no point.
+        none(
+            &a,
+            &b,
+            &region,
+            BranchGuess {
+                point: Vec3::new(2.0, 1.5, 1.0),
+                ..guess
+            },
+        );
+        // The plane z = 1 touches the cylinder of radius 1 along its highest line.
+        let lid = plane(Vec3::new(0.0, 0.0, 1.0), Vec3::Z);
+        let on = Vec3::new(0.5, 0.0, 1.0);
+        let touch = BranchGuess {
+            point: on,
+            along: Vec3::X,
+            uv_a: Vec2::new(FRAC_PI_2, 0.5),
+            uv_b: lid.implicit().expect("a plane").uv_of(on, Vec2::ZERO),
+        };
+        let flat = SearchRegion {
+            uv_b: Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0)),
+            ..region
+        };
+        none(&a, &lid, &flat, touch);
+        // Two equal cylinders cross in two ellipses through (0, 1, 0).
+        let (a, b, _) = crossing_cylinders(1.0, 1.0);
+        let around = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-1.0, -2.0), Vec2::new(1.0, 2.0)),
+            uv_b: Box2::new(Vec2::new(0.5, -2.0), Vec2::new(2.6, 2.0)),
+            space: Box3::new(Vec3::new(-2.0, -2.0, -2.0), Vec3::new(2.0, 2.0, 2.0)),
+        };
+        let crossing = BranchGuess {
+            point: Vec3::new(0.0, 1.0, 0.0),
+            along: Vec3::new(1.0, 0.0, 1.0).normalized().expect("not zero"),
+            uv_a: Vec2::ZERO,
+            uv_b: Vec2::new(FRAC_PI_2, 0.0),
+        };
+        none(&a, &b, &around, crossing);
+    }
 
     /// Two NURBS surfaces that are one map on different knots lie on each other where their ranges overlap in a
     /// rectangle, have nothing in common where the ranges are apart, and are left to the tracing where the ranges

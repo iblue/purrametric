@@ -311,6 +311,33 @@ pub fn check_surface_derivatives(s: &impl SurfaceEval, u: f64, v: f64) {
     assert_eq!(low.at(1, 0), d.at(1, 0));
 }
 
+/// Every partial derivative of the fourth order ([`SurfaceEval::fourth_derivatives`]) matches the central difference
+/// of the third one below it: along u where it has a derivative by u, along v for ∂v⁴.
+///
+/// # Preconditions
+/// The surface has fourth derivatives, and its third ones are continuous about (u, v).
+pub fn check_fourth_derivatives(s: &impl SurfaceEval, u: f64, v: f64) {
+    let fourth = s.fourth_derivatives(u, v).expect("a surface with fourth derivatives");
+    let at = s.derivatives(u, v, MAX_DERIVATIVE_ORDER);
+    let scale = at.at(0, 0).length() + at.at(1, 0).length() + at.at(0, 1).length();
+    for (i, found) in fourth.into_iter().enumerate() {
+        let j = fourth.len() - 1 - i;
+        let quotient = if i > 0 {
+            let plus = s.derivatives(u + STEP, v, MAX_DERIVATIVE_ORDER).at(i - 1, j);
+            let minus = s.derivatives(u - STEP, v, MAX_DERIVATIVE_ORDER).at(i - 1, j);
+            (plus - minus) * (0.5 / STEP)
+        } else {
+            let plus = s.derivatives(u, v + STEP, MAX_DERIVATIVE_ORDER).at(i, j - 1);
+            let minus = s.derivatives(u, v - STEP, MAX_DERIVATIVE_ORDER).at(i, j - 1);
+            (plus - minus) * (0.5 / STEP)
+        };
+        assert!(
+            close3(found, quotient, scale + quotient.length()),
+            "the fourth derivative ({i}, {j}) at ({u}, {v}): {found:?} against {quotient:?}"
+        );
+    }
+}
+
 /// Every sampled point of `region` lies in the box, and every sampled normal in the cone.
 pub fn check_surface_bounds(s: &impl SurfaceEval, region: Box2) {
     let b = s.bounding_box(region).expanded(SLACK);

@@ -24,6 +24,7 @@ use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, ShellRef, VertexId
 use pm_trace::{Counter, Module, Trace};
 
 use crate::classify::{classify as classify_in_face, inner_point};
+use crate::enclosed_face::EnclosedFace;
 use crate::{
     Containment, Containment3, FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef, LineCrossing, LineCrossingError, Passage,
 };
@@ -401,24 +402,28 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
 }
 /// See [`crate::FaceAlgorithmsBodyRef::crossing_faces`].
 pub(crate) fn crossing_faces(body: BodyRef<'_>) -> Option<(FaceId, FaceId)> {
-    let faces: Vec<_> = body
+    let mut faces: Vec<_> = body
         .faces()
         .map(|f| {
             let edges: BTreeSet<EdgeId> = f.lanes().map(|l| l.edge().id()).collect();
             let vertices: BTreeSet<VertexId> = f.lanes().flat_map(|l| l.edge().vertices()).map(|v| v.id()).collect();
-            (f, f.space_box(), edges, vertices)
+            (EnclosedFace::new(f), edges, vertices)
         })
         .collect();
-    faces
-        .iter()
-        .enumerate()
-        .find_map(|(i, (a, box_a, edges_a, vertices_a))| {
-            faces[i + 1..].iter().find_map(|(b, box_b, edges_b, vertices_b)| {
-                (box_a.intersects(box_b)
-                    && edges_a.is_disjoint(edges_b)
-                    && vertices_a.is_disjoint(vertices_b)
-                    && a.intersect(*b, &Hints::default()).is_ok_and(|x| !x.pieces.is_empty()))
-                .then(|| (a.id(), b.id()))
-            })
-        })
+    let mut rest = faces.as_mut_slice();
+    while let Some(((a, edges_a, vertices_a), later)) = rest.split_first_mut() {
+        for (b, edges_b, vertices_b) in later.iter_mut() {
+            let crosses = edges_a.is_disjoint(edges_b)
+                && vertices_a.is_disjoint(vertices_b)
+                && !a.is_apart_from(b)
+                && a.face()
+                    .intersect(b.face(), &Hints::default())
+                    .is_ok_and(|x| !x.pieces.is_empty());
+            if crosses {
+                return Some((a.face().id(), b.face().id()));
+            }
+        }
+        rest = later;
+    }
+    None
 }

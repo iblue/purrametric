@@ -42,21 +42,21 @@
       "vertices": 0,
       "genus": 0,
       "volume": 0.0,
-      "area": 181516.4887136808,
+      "area": 181516.48871629557,
       "centroid": [
-        -4.959588295605499e-12,
-        -179.83605486682177,
-        3.594351483116043e-10
+        0.0,
+        -177.7000066005851,
+        0.0
       ],
       "min": [
-        -39.89884408124373,
-        -394.06851223417857,
-        -217.20919710266477
+        -49.27327587488064,
+        -404.6732890760509,
+        -226.97328247546577
       ],
       "max": [
-        39.89884408123381,
-        34.396402500535046,
-        217.20919710338364
+        49.27327587488064,
+        49.27327587488064,
+        226.97328247546577
       ],
       "faceNames": [
         "OffsetSurface 1 · Face(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)))"
@@ -67,7 +67,7 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 38,
+        "CurveEvaluations": 46,
         "Projections": 2
       }
     },
@@ -80,7 +80,7 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 890,
+        "CurveEvaluations": 1016,
         "Projections": 2,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 788
@@ -91,14 +91,14 @@
       "counters": {
         "BlendSections": 1399,
         "Classifications": 6,
-        "CurveEvaluations": 186215,
+        "CurveEvaluations": 157261,
         "Fits": 1,
         "LeafCopies": 7,
         "NewtonSolves": 4729,
         "NewtonSteps": 6263,
-        "Projections": 1284,
+        "Projections": 1280,
         "QuadratureIntervals": 1606,
-        "SurfaceEvaluations": 138396
+        "SurfaceEvaluations": 138412
       }
     },
     {
@@ -116,13 +116,12 @@
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 854194,
-        "Fits": 1,
-        "NewtonSolves": 2,
-        "NewtonSteps": 2,
-        "Projections": 2,
-        "QuadratureIntervals": 8224,
-        "SurfaceEvaluations": 490572
+        "CurveEvaluations": 104963,
+        "NewtonSolves": 10,
+        "NewtonSteps": 20,
+        "Projections": 10,
+        "QuadratureIntervals": 1344,
+        "SurfaceEvaluations": 91233
       }
     }
   ]

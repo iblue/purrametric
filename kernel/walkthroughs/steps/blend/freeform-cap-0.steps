@@ -52,8 +52,8 @@ ssi.clean | 7 start points, 7 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.99e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9995
-ssi.guide | ahead: 31 nodes, step width 0.100 .. 0.100, ended by Boundary(3.0448655104649816, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | ahead: 31 nodes, step width 0.100 .. 0.100, ended by Boundary { t: 3.0448655104649816, bound: 3.0448655104649816, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 96 points over [0.0000, 3.0449], closed: false, seed 0 from its start
 ssi.skip | start at [59.99999999999999, -1.3709866575339902e-11, 20.84000400535935] lies on a branch already traced
 ssi.skip | start at [59.99999999999999, 0.23463219969401716, 21.48420816561884] lies on a branch already traced
@@ -79,8 +79,8 @@ ssi.clean | 7 start points, 7 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.95e-9
 0: |r| = 7.105e-15
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9955
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 34 nodes, step width 0.099 .. 0.102, ended by Boundary(-3.400073364880328, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 34 nodes, step width 0.099 .. 0.102, ended by Boundary { t: -3.400073364880328, bound: -3.400073364880328, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 105 points over [-3.4001, 0.0000], closed: false, seed 0 from its start
 ssi.skip | start at [0.2601291107148632, 59.99999999999999, 21.031479604262536] lies on a branch already traced
 ssi.skip | start at [-4.491588545540992e-9, 60.0, 21.709603150673022] lies on a branch already traced
@@ -264,7 +264,7 @@ num.newton | 4 unknowns, target 9.37e-14
 15: |r| = 2.132e-14
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
 ssi.classify | λ₁ = -0.99368, λ₂ = 0.99435, λ₁·λ₂ < 0, w₁ = 0.0045, w₂ = 0.0045, gap 1.84e-8: Junction, Q indefinite: two branches cross, four half directions
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.017657820719942638, None)
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.017657820719942638, bound: 0.017657820719942638, limit: None }
 ssi.guide | behind: 3 nodes, step width 0.001 .. 0.002, ended by Singular(-0.0031725193510240644, Vec3 { x: 0.8617281240841298, y: 0.9223092803927667, z: 25.36923265073021 })
 ssi.singular | 2 candidates, classified as [Junction]
 ssi.assemble | 1 branches, points [Junction, Boundary(None)]

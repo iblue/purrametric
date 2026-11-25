@@ -3,4 +3,4 @@
 /**
  * The kind of the surface of a face.
  */
-export type SurfaceKind = "plane" | "cylinder" | "cone" | "sphere" | "torus" | "nurbs" | "extrusion" | "blend" | "sweep" | "loft" | "guidedLoft";
+export type SurfaceKind = "plane" | "cylinder" | "cone" | "sphere" | "torus" | "nurbs" | "extrusion" | "blend" | "sweep" | "loft" | "guidedLoft" | "offset";

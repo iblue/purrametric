@@ -1856,7 +1856,8 @@ impl Surface {
                 | Surface::Blend(_)
                 | Surface::Sweep(_)
                 | Surface::Loft(_)
-                | Surface::GuidedLoft(_),
+                | Surface::GuidedLoft(_)
+                | Surface::Offset(_),
                 _,
             ) => false,
         }

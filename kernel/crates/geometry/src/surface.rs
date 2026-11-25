@@ -18,7 +18,7 @@ use crate::blend_surface::BlendSurface;
 use crate::cone::Cone;
 use crate::curve::Curve;
 use crate::cylinder::Cylinder;
-use crate::derivatives::SurfaceDerivatives;
+use crate::derivatives::{FOURTH_DERIVATIVES, SurfaceDerivatives};
 use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, DerivativeEnclosures, FirstOrderEnclosures, SurfaceEval, each_enclosure};
 use crate::extrusion::ExtrusionSurface;
@@ -28,6 +28,7 @@ use crate::loft_surface::LoftSurface;
 use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::nurbs_surface::NurbsSurface;
+use crate::offset_surface::OffsetSurface;
 use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between, representative_from};
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS};
@@ -69,6 +70,8 @@ pub enum Surface {
     Loft(Arc<LoftSurface>),
     /// A loft surface moved at each v onto its guides, shared.
     GuidedLoft(Arc<GuidedLoftSurface>),
+    /// The surface a distance from a base surface along its normal, shared.
+    Offset(Arc<OffsetSurface>),
 }
 
 /// Forwards a method to the variant.
@@ -86,6 +89,7 @@ macro_rules! each {
             Surface::Sweep($s) => $body,
             Surface::Loft($s) => $body,
             Surface::GuidedLoft($s) => $body,
+            Surface::Offset($s) => $body,
         }
     };
 }
@@ -164,7 +168,8 @@ impl SurfaceEval for Surface {
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
-            | Surface::Loft(_) => each_enclosure(self, region),
+            | Surface::Loft(_)
+            | Surface::Offset(_) => each_enclosure(self, region),
         }
     }
 
@@ -178,6 +183,14 @@ impl SurfaceEval for Surface {
 
     fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
         each!(self, s => s.derivative_enclosures(region))
+    }
+
+    fn has_fourth_derivatives(&self) -> bool {
+        each!(self, s => s.has_fourth_derivatives())
+    }
+
+    fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        each!(self, s => s.fourth_derivatives(u, v))
     }
 
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
@@ -319,6 +332,8 @@ impl Surface {
                 let width = |lo: f64, hi: f64, period: Option<f64>| period.map_or(hi - lo, |_| f64::INFINITY);
                 Vec2::new(width(range.min.x, range.max.x, pu), width(range.min.y, range.max.y, pv))
             }
+            // An offset surface is defined where its base is.
+            Surface::Offset(s) => s.base().defined_widths(),
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
@@ -340,10 +355,15 @@ impl Surface {
     /// # Cost
     /// One evaluation of the first derivatives per corner of a NURBS surface.
     pub fn defined_speeds(&self) -> Vec2 {
-        let Surface::Nurbs(s) = self else {
-            return Vec2::ZERO;
+        let range = match self {
+            Surface::Nurbs(s) => s.knot_range(),
+            // An offset surface is defined over the knots of its base; its own speeds there stand for it.
+            Surface::Offset(s) => match s.base() {
+                Surface::Nurbs(base) => base.knot_range(),
+                _ => return Vec2::ZERO,
+            },
+            _ => return Vec2::ZERO,
         };
-        let range = s.knot_range();
         let corners = [
             range.min,
             range.max,
@@ -468,6 +488,7 @@ impl Surface {
             Surface::Sweep(s) => taylor_patch(s.as_ref(), region),
             Surface::Loft(s) => taylor_patch(s.as_ref(), region),
             Surface::GuidedLoft(s) => taylor_patch(s.as_ref(), region),
+            Surface::Offset(s) => taylor_patch(s.as_ref(), region),
         }
     }
 
@@ -520,6 +541,8 @@ impl Surface {
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) => false,
             Surface::Extrusion(s) => region().is_some_and(|r| s.has_taylor_patches(r)),
             Surface::GuidedLoft(s) => region().is_some_and(|r| s.has_taylor_patches(r)),
+            // As its base: the offset computes from the base over the same region.
+            Surface::Offset(s) => s.base().has_taylor_patches_over(region),
             Surface::Torus(_) | Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => true,
         }
     }
@@ -537,7 +560,8 @@ impl Surface {
             | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
-            | Surface::GuidedLoft(_) => false,
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_) => false,
         }
     }
 
@@ -547,7 +571,9 @@ impl Surface {
     /// extrusions.
     pub fn is_procedural(&self) -> bool {
         match self {
-            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => true,
+            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+                true
+            }
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
@@ -555,6 +581,46 @@ impl Surface {
             | Surface::Torus(_)
             | Surface::Nurbs(_)
             | Surface::Extrusion(_) => false,
+        }
+    }
+
+    /// Whether an offset surface can stand on this surface ([`OffsetSurface::on`]): it has fourth derivatives at a
+    /// point ([`SurfaceEval::has_fourth_derivatives`]), from which the third ones of the offset come, it encloses its
+    /// derivatives over the regions of its spans ([`SurfaceEval::derivative_enclosures`]), from which the bounds of
+    /// the offset and the proof of its regularity come, and it has no pole, where it has no normal from its first
+    /// derivatives. False for the plane, the cylinder, the cone, the sphere and the torus, whose offsets are surfaces
+    /// of their own types, and for an offset surface, whose offset is that of its base; for a NURBS surface and a
+    /// blend surface, which do not enclose their derivatives.
+    ///
+    /// # Cost
+    /// O(1) for the types that carry none; otherwise what the type needs to name its poles.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Circle, Curve, Cylinder, ExtrusionSurface, Frame, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// // The offset of a cylinder is a cylinder; that of the same points as an extrusion is an offset surface.
+    /// assert!(!Surface::Cylinder(Cylinder::new(frame, 2.0)).carries_offset());
+    /// let extruded = ExtrusionSurface::new(Curve::Circle(Circle::new(frame, 2.0)), Vec3::Z);
+    /// assert!(Surface::Extrusion(Arc::new(extruded)).carries_offset());
+    /// ```
+    pub fn carries_offset(&self) -> bool {
+        match self {
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Offset(_)
+            | Surface::Nurbs(_)
+            | Surface::Blend(_) => false,
+            Surface::Extrusion(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => {
+                self.has_fourth_derivatives() && self.poles().is_empty()
+            }
         }
     }
 
@@ -605,7 +671,8 @@ impl Surface {
             | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
-            | Surface::GuidedLoft(_) => self.is_analytic(),
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_) => self.is_analytic(),
         }
     }
 
@@ -624,6 +691,7 @@ impl Surface {
             Surface::Sweep(_) => 8,
             Surface::Loft(_) => 9,
             Surface::GuidedLoft(_) => 10,
+            Surface::Offset(_) => 11,
         }
     }
 
@@ -645,6 +713,7 @@ impl Surface {
             Surface::Sweep(_) => "Sweep",
             Surface::Loft(_) => "Loft",
             Surface::GuidedLoft(_) => "GuidedLoft",
+            Surface::Offset(_) => "Offset",
         }
     }
 
@@ -661,7 +730,9 @@ impl Surface {
     /// establishes (P′ × d ≠ 0).
     pub fn can_fold(&self) -> bool {
         match self {
-            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => true,
+            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+                true
+            }
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
@@ -823,6 +894,7 @@ impl Surface {
             Surface::Sweep(s) => s.held_at_ends(b),
             Surface::Loft(l) => l.held_at_ends(b),
             Surface::GuidedLoft(g) => g.held_at_ends(b),
+            Surface::Offset(o) => o.held_at_ends(b),
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => b,
         }
     }
@@ -841,7 +913,8 @@ impl Surface {
             | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
-            | Surface::GuidedLoft(_) => {
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_) => {
                 return None;
             }
         })
@@ -979,7 +1052,8 @@ impl Surface {
             | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
-            | Surface::GuidedLoft(_) => {
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_) => {
                 return None;
             }
         };
@@ -1827,6 +1901,7 @@ impl fmt::Display for Surface {
             Surface::Sweep(s) => write!(f, "{s}"),
             Surface::Loft(s) => write!(f, "{s}"),
             Surface::GuidedLoft(s) => write!(f, "{s}"),
+            Surface::Offset(s) => write!(f, "{s}"),
         }
     }
 }

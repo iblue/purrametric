@@ -63,19 +63,16 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 1828,
-        "FaceIntersections": 8,
+        "CurveEvaluations": 1797,
         "Projections": 2,
         "QuadratureIntervals": 16,
-        "SubdivisionPairs": 54,
-        "SurfaceEvaluations": 1132,
-        "SurfaceIntersections": 8
+        "SurfaceEvaluations": 1132
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 579,
+        "CurveEvaluations": 414,
         "SurfaceEvaluations": 74
       }
     }

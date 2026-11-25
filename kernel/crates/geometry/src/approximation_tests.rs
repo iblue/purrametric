@@ -290,6 +290,27 @@ fn the_higher_bounds_of_every_type_hold_their_derivatives() {
     check_higher_derivative_bounds(&w, region(0.1, 0.9, 0.2, 0.9));
 }
 
+#[test]
+fn the_bounds_of_a_nurbs_surface_over_a_strip_beside_a_knot_hold_no_rounding_of_the_cut() {
+    // A region that ends a rounding beyond the knot 0.5 of u, as the box of a face whose edge lies on it: the bounds
+    // are those up to the knot and of the whole piece beyond it, not the rounding of a strip 5e−11 wide over its cube.
+    let w = wave();
+    let before = w.higher_derivative_bounds(region(0.1, 0.5, 0.2, 0.9)).expect("bounds");
+    let beyond = w.higher_derivative_bounds(region(0.5, 1.0, 0.0, 1.0)).expect("bounds");
+    let across = w
+        .higher_derivative_bounds(region(0.1, 0.5 + 5e-11, 0.2, 0.9))
+        .expect("bounds");
+    for i in 0..4 {
+        let most = before.third[i].larger(beyond.third[i]).value();
+        assert!(
+            across.third[i].value() <= most * (1.0 + 1e-6),
+            "{i}: {:?} against {most}",
+            across.third[i]
+        );
+        assert!(across.third[i].value() >= before.third[i].value() * (1.0 - 1e-6), "{i}");
+    }
+}
+
 /// The inner node of the weights of [`loft`], where their third derivatives jump.
 const LOFT_NODE: f64 = 1.0;
 

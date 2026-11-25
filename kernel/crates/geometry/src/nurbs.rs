@@ -32,7 +32,7 @@ use pm_cache::KeyedCache;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range, SolveError,
-    Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, equal_exact,
+    Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, equal_exact, is_sliver,
     larger_exact, largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
@@ -1117,8 +1117,9 @@ impl<P: InnerProductSpace> Nurbs<P> {
 
     /// A bound of the speed of the curve over [t0, t1] in the seminorm `norm`: the largest
     /// [`Segment::derivative_bound`] of its pieces. A ray to infinity is visited by a piece of it, which bounds it all,
-    /// its derivative being constant. A range within the parameter resolution is one point: the derivative there,
-    /// exact, where a piece that short would carry only the rounding of its coefficients.
+    /// its derivative being constant. A piece within the parameter resolution ([`is_sliver`], where the knots hold it:
+    /// a range from a rounding before the seam of a periodic curve begins with one at the end of the period) is one
+    /// point: the derivative there, exact, where a piece that short would carry only the rounding of its coefficients.
     ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
@@ -1126,14 +1127,16 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// # Cost
     /// As [`Nurbs::pieces`], plus O(degree) per piece.
     pub(crate) fn speed_bound(&self, t0: f64, t1: f64, norm: impl Fn(P) -> f64 + Copy) -> f64 {
-        if t0.is_finite() && same_parameter(t0, t1) {
-            return norm(self.derivatives_at((t0 + t1) / 2.0, 1)[1]);
-        }
         let mut bound: f64 = 0.0;
         self.pieces(t0, t1, |s, _| {
+            let piece = if is_sliver(s.t0, s.t1) {
+                norm(self.derivatives_at((s.t0 + s.t1) / 2.0, 1)[1])
+            } else {
+                s.derivative_bound(norm)
+            };
             bound = larger_exact(
                 bound,
-                s.derivative_bound(norm),
+                piece,
                 "bounds of the pieces of one curve, the largest of which bounds all; a tie changes nothing",
             );
         });
@@ -1558,23 +1561,31 @@ impl NurbsCurve {
         d
     }
 
-    /// The fourth derivative at t (see [`Curve::fourth_derivative`]): in the range of the knots the derivative of the
-    /// third hodograph of the knot interval that holds t; 0 in the extension, a cubic and a line. Empty for a rational
-    /// curve, whose fourth derivative needs the basis one order above [`MAX_DERIVATIVE_ORDER`].
+    /// The derivative of the order `order` above [`MAX_DERIVATIVE_ORDER`] at t (see [`Curve::fourth_derivative`],
+    /// [`Curve::fifth_derivative`]): in the range of the knots the derivative of the hodograph of the order `order` − 1
+    /// of the knot interval that holds t; 0 in the extension, a cubic and a line. Empty for a rational curve, whose
+    /// derivatives of these orders need the basis above [`MAX_DERIVATIVE_ORDER`].
     ///
     /// # Preconditions
-    /// t is finite and lies in the domain.
+    /// t is finite and lies in the domain; `order` > [`MAX_DERIVATIVE_ORDER`].
     ///
     /// # Cost
-    /// The extraction of one knot interval, O(degree²), without allocation.
-    pub(crate) fn fourth_derivative_at(&self, t: f64) -> Option<Vec3> {
+    /// The extraction of one knot interval, O(degree²), and `order` hodographs of it, without allocation.
+    pub(crate) fn higher_derivative_at(&self, t: f64, order: usize) -> Option<Vec3> {
+        assert!(
+            order > MAX_DERIVATIVE_ORDER,
+            "the derivatives up to the order {MAX_DERIVATIVE_ORDER} are those of the evaluation, asked for {order}"
+        );
         if self.is_rational() {
             return None;
         }
         match self.axis().place(t) {
             Place::Inside(r) => {
-                let third = self.extracted(self.knots.span(r)).hodograph().hodograph().hodograph();
-                Some(third.value_and_derivative(r).1)
+                let mut below = self.extracted(self.knots.span(r));
+                for _ in 1..order {
+                    below = below.hodograph();
+                }
+                Some(below.value_and_derivative(r).1)
             }
             Place::Beyond(..) => Some(Vec3::ZERO),
         }
@@ -1685,23 +1696,19 @@ impl CurveEval for NurbsCurve {
     }
 
     /// Not rational: the hulls of the hodographs of the pieces ([`Segment::hodograph`]), united in their order; a ray
-    /// to infinity has a constant derivative, which its piece of length 1 carries. A range within the parameter
+    /// to infinity has a constant derivative, which its piece of length 1 carries. A piece within the parameter
     /// resolution is one point: the derivative there, as for the derivative bound. Rational: the default from the
     /// tangent cone and the derivative bound, a hodograph of a rational piece having no Bernstein form of its degree.
     fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
         if self.is_rational() {
             return derivative_box_from(self.tangent_cone(t0, t1), self.derivative_bound(t0, t1));
         }
-        if t0.is_finite() && same_parameter(t0, t1) {
-            return Box3::from_point(self.derivatives_at((t0 + t1) / 2.0, 1)[1]);
-        }
         let mut b = Box3::empty();
         self.pieces(t0, t1, |s, _| {
-            let wide = compare_exact(s.t0, s.t1, "the ends of a piece as cut from the range") == Ordering::Less;
-            let piece = if wide {
-                Box3::from_points(s.hodograph().hull())
+            let piece = if is_sliver(s.t0, s.t1) {
+                Box3::from_point(self.derivatives_at((s.t0 + s.t1) / 2.0, 1)[1])
             } else {
-                Box3::from_point(self.derivatives_at(s.t0, 1)[1])
+                Box3::from_points(s.hodograph().hull())
             };
             b = b.union(&piece);
         });
@@ -2758,6 +2765,21 @@ mod tests {
             sliver >= point && sliver - point < 1e-5 * point,
             "{sliver} against {point}"
         );
+    }
+
+    #[test]
+    fn the_derivative_bounds_from_a_rounding_before_the_seam_are_those_from_the_seam() {
+        // Moved by its period the range begins a rounding of the period before its end: a piece of 4e−12 near 0 that is
+        // a sliver near 5.
+        let c = closed();
+        let (before, beside) = (-4e-12, 0.8);
+        for (from, to) in [(before, beside), (before, 0.0)] {
+            let bound = c.derivative_bound(from, to).expect("a bound");
+            let expected = c.derivative_bound(0.0, to).expect("a bound");
+            assert!((bound - expected).abs() < 1e-9 * expected, "{bound} against {expected}");
+            let (found, expected) = (c.derivative_box(from, to), c.derivative_box(0.0, to));
+            assert!(found.min.dist(expected.min) < 1e-9 && found.max.dist(expected.max) < 1e-9);
+        }
     }
 
     #[test]

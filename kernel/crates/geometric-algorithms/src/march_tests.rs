@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use pm_geometry::{
     AnalyticSurface, Circle, Cone, Curve, CurveEval, Cylinder, Ellipse, ExtrusionSurface, Frame, KnotVector, Line,
-    NurbsSurface, PCurve, PCurveEval, PIECE_DEGREE, Plane, Sphere, SweepSurface, Torus, Twist,
+    NurbsCurve, NurbsSurface, OffsetSurface, PCurve, PCurveEval, PIECE_DEGREE, Plane, Sphere, SweepSurface, Torus,
+    Twist,
 };
 use pm_numerics::{Box2, CORRECTOR_TARGET, FIT_ACCURACY, cbrt, sqrt, tan};
 
@@ -1283,6 +1284,73 @@ fn a_straight_branch_along_which_the_normal_of_a_twisted_sweep_turns_by_more_tha
             "at {t} the branch lies {off} off the line: {p:?}"
         );
     }
+}
+
+/// The offset by −1.5 of a wall swept along a planar cubic of two spans and twisted on the way: its first derivatives
+/// jump across v = 0.5, the knot of the spine.
+fn offset_across_a_knot() -> Surface {
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points =
+        [(-30.0, 0.0), (-25.0, 18.0), (0.0, 42.0), (25.0, 18.0), (30.0, 0.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let spine = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("regular"),
+    ));
+    let across = Vec3::Z.cross(spine.derivative(0.0).normalized().expect("a tangent"));
+    let profile = Curve::Line(Line::new(spine.eval(0.0) + across * 4.0, Vec3::Z));
+    let sweep = SweepSurface::new(profile, spine, Vec3::Z, 0.0, Twist::Rate(0.04));
+    Surface::Offset(Arc::new(
+        OffsetSurface::on(Surface::Sweep(Arc::new(sweep)), -1.5).expect("a sweep carries an offset"),
+    ))
+}
+
+#[test]
+fn a_branch_across_a_line_where_a_surface_is_not_c2_keeps_its_accuracy_on_both_sides_of_it() {
+    // Wherever the branch is seeded, its nodes lie elsewhere beside the knot: the piece across it has the accuracy
+    // along the whole of it, not at its middle only.
+    let wall = offset_across_a_knot();
+    let plane = Surface::Plane(Plane::new(
+        Frame::new(Vec3::new(0.0, 0.0, 0.4), Vec3::Z, Vec3::X).expect("not parallel"),
+    ));
+    let mut divided = 0;
+    for k in 0..48 {
+        let v = 0.4 + 0.004 * k as f64 + 0.003;
+        let pair = SurfacePair::new(wall.clone(), plane.clone(), Some(Side::B));
+        let u = {
+            // The place on the profile line at the height of the plane.
+            let (mut u, rate) = (0.0, 1e-6);
+            for _ in 0..40 {
+                let f = wall.eval(u, v).z - 0.4;
+                let slope = (wall.eval(u + rate, v).z - wall.eval(u - rate, v).z) / (2.0 * rate);
+                u -= f / slope;
+            }
+            u
+        };
+        let near = wall.eval(u, v);
+        let on_plane = plane.implicit().expect("analytic").uv_of(near, Vec2::ZERO);
+        let along = wall.normal(u, v).cross(Vec3::Z).normalized().expect("they cross");
+        let start = pair
+            .correct(near, along, Vec2::new(u, v), on_plane)
+            .expect("the point lies on both surfaces");
+        let branch = TracedBranch::new(pair, start, false);
+        let range = branch.domain(-20.0, 20.0).range.expect("a branch");
+        let places = 4000;
+        for i in 0..=places {
+            let t = through(range.lo(), range.hi(), i, places);
+            let uv = uv_on(&branch, Side::A, t);
+            let off = wall.eval(uv.x, uv.y).dist(branch.eval(t));
+            assert!(
+                off <= 2.0 * FIT_ACCURACY,
+                "seeded at v = {v}: {off} off the wall at {t}"
+            );
+        }
+        let on_knot = |t: f64| (uv_on(&branch, Side::A, t).y - 0.5).abs() < 1e-12;
+        let on_both_sides = [Direction::Ahead, Direction::Behind];
+        let mut spans = on_both_sides
+            .into_iter()
+            .flat_map(|d| branch.spans_from(d, 0, 0).take(6));
+        divided += usize::from(spans.any(|p| p.spline.pieces.breaks().iter().any(|&t| on_knot(t))));
+    }
+    assert!(divided > 0, "some of the pieces across the knot are divided on it");
 }
 
 #[test]
