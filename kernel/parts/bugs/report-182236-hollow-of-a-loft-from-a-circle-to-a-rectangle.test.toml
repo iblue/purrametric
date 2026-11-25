@@ -1,0 +1,19 @@
+description = "Bug report 2026-11-25-182236: a loft of height 106 from a circle of radius 49.6 to a rectangle, hollowed by 9 inwards and open at both ends (Hollow 1). The sides are tangent at the circle and meet sharply at the rectangle, so the offsets of two neighbouring sides cross in two branches at the image of the end of their edge, 0.91 above the plane of the circle, and the new edge runs straight through that point to the plane. Failed with VertexSplits: the branch was followed around the corner into the other one."
+# The numbers: two ends, four sides and four walls; per end 4 edges outside and 4 inside, and 4 edges along outside and
+# inside; a tube. The volume is the one of the sections, integrated apart from the kernel from the exact offsets of the
+# ruled sides with their corners solved for per height: 277945.95162. The budget is the 200 ms asked for with the
+# reports on hollows.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 1
+volume = 277945.95135625923
+area = 67071.71832299848
+centroid = [-0.00000000000007997929640712662, 0.000000000000005965821643422032, 53.715863219920735]
+
+[budget.time_ms]
+"Hollow 1" = 200

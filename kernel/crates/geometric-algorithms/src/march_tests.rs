@@ -327,9 +327,14 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
     let open = TracedBranch::new(pair, start, false);
     assert_eq!(open.touch_zones(), [None, None]);
     let zones = [
-        Some(TouchZone { length: 0.5, end: None }),
+        Some(TouchZone {
+            length: 0.5,
+            foot: 0.5,
+            end: None,
+        }),
         Some(TouchZone {
             length: 0.25,
+            foot: 0.25,
             end: None,
         }),
     ];
@@ -360,6 +365,27 @@ fn zones_of_touch_take_the_foot_of_the_guide_and_belong_to_the_definition() {
 }
 
 #[test]
+fn beyond_the_foot_of_a_zone_of_touch_the_corrector_gives_its_points() {
+    // The crossed cylinders with a zone ahead that is longer than its foot: the range in which the foot of the guide
+    // counts is the one of a zone as long as the foot alone.
+    let (cup, tool) = crossed();
+    let pair = SurfacePair::new(cup, tool, Some(Side::A));
+    let start = seed(&pair, crossed_start());
+    let ranges = |length: f64, foot: f64| {
+        let zone = TouchZone {
+            length,
+            foot,
+            end: None,
+        };
+        TracedBranch::new(pair.clone(), start, false)
+            .with_touch_zones([None, Some(zone)])
+            .zone_ranges()
+    };
+    assert_eq!(ranges(10.0, 0.5), ranges(0.5, 0.5));
+    assert_ne!(ranges(10.0, 0.5), ranges(10.0, 10.0));
+}
+
+#[test]
 fn a_zone_of_touch_traces_towards_the_other_end_only_up_to_its_border() {
     // The crossed cylinders traced open with a zone ahead only: its border lies on the guide ahead, and nothing is
     // traced behind for it. The general way: every node of the guide from the end ahead to the end behind, the first
@@ -373,7 +399,11 @@ fn a_zone_of_touch_traces_towards_the_other_end_only_up_to_its_border() {
     nodes.extend(whole.chain_nodes(Direction::Behind).into_iter().skip(1));
     let end = nodes[0];
     for length in [0.5, 1e6] {
-        let zone = TouchZone { length, end: None };
+        let zone = TouchZone {
+            length,
+            foot: length,
+            end: None,
+        };
         let zoned = TracedBranch::new(pair.clone(), start, false).with_touch_zones([None, Some(zone)]);
         let [behind, ahead] = zoned.zone_ranges();
         assert_eq!(behind, None);
@@ -407,9 +437,14 @@ fn a_branch_with_zones_shares_the_guide_it_leaves_the_same_and_has_the_points_of
     let open = TracedBranch::new(pair.clone(), start, false);
     let d = open.domain(f64::NEG_INFINITY, f64::INFINITY).range.expect("a branch");
     let zones = [
-        Some(TouchZone { length: 0.5, end: None }),
+        Some(TouchZone {
+            length: 0.5,
+            foot: 0.5,
+            end: None,
+        }),
         Some(TouchZone {
             length: 0.25,
+            foot: 0.25,
             end: None,
         }),
     ];
@@ -440,6 +475,7 @@ fn a_branch_with_zones_shares_the_guide_it_leaves_the_same_and_has_the_points_of
         None,
         Some(TouchZone {
             length: 0.25,
+            foot: 0.25,
             end: Some(end),
         }),
     ]);
@@ -469,7 +505,11 @@ fn lobe_with_zone(gap: f64, length: f64) -> (TracedBranch, CurveDomain) {
     let pair = SurfacePair::new(cylinder, torus, Some(Side::A));
     // On the lobe at the angle 0.5 about the axis of the cylinder.
     let start = seed(&pair, Vec3::new(3.755, 0.959, 0.483));
-    let zone = Some(TouchZone { length, end: Some(end) });
+    let zone = Some(TouchZone {
+        length,
+        foot: length,
+        end: Some(end),
+    });
     let curve = TracedBranch::new(pair, start, false).with_touch_zones([zone, zone]);
     let d = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
     (curve, d)
@@ -617,7 +657,11 @@ fn a_closed_branch_has_no_zones_of_touch() {
     let (cup, tool) = crossed();
     let pair = SurfacePair::new(cup, tool, Some(Side::A));
     let start = seed(&pair, crossed_start());
-    let zone = TouchZone { length: 1.0, end: None };
+    let zone = TouchZone {
+        length: 1.0,
+        foot: 1.0,
+        end: None,
+    };
     let _ = TracedBranch::new(pair, start, true).with_touch_zones([Some(zone), None]);
 }
 

@@ -39,6 +39,7 @@ use pm_numerics::{
     is_sliver, larger_exact,
 };
 
+use crate::branch_through::continued_through;
 use crate::curve_distance::{is_longer_than, project};
 use crate::march::{Condition, GuidePoint, SurfacePair, TracedBranch, implicit_side};
 use crate::surface_axial::{axial, common_axis, is_of_revolution, lying_about};
@@ -125,6 +126,7 @@ pub(crate) fn branch_near(
     b: &Surface,
     region: &SearchRegion,
     guess: &BranchGuess,
+    through: &[Vec3],
     tol: f64,
 ) -> Result<Option<BranchNear>, IntersectionError> {
     // Moved by whole periods into the ranges; a range without a bound in a direction holds the parameter as it is.
@@ -149,19 +151,26 @@ pub(crate) fn branch_near(
     let Ok(point) = pair.correct_with_within(start, plane, [region.uv_a, region.uv_b]) else {
         return Ok(None);
     };
-    let intersection = intersect_as(a, b, region, &Hints::default(), tol, Scope::From(point))?;
+    let hints = Hints {
+        through: through.to_vec(),
+        ..Hints::default()
+    };
+    let intersection = intersect_as(a, b, region, &hints, tol, Scope::From(point))?;
     // The branches through the point, a known point of the intersection: within the tolerance and that of the branch.
-    let mut through = intersection.branches.iter().enumerate().filter_map(|(k, branch)| {
+    let mut holding = intersection.branches.iter().filter_map(|branch| {
         let (t, distance) = project(&branch.curve, point.position, branch.t0, branch.t1);
         let on = classify(distance, tol + branch.tolerance()) == Comparison::Within;
-        (on && branch.contact == Contact::Transversal).then_some((k, t))
+        (on && branch.contact == Contact::Transversal).then_some((branch, t))
     });
-    let (Some((branch, at)), None) = (through.next(), through.next()) else {
+    let (Some((found, at)), None) = (holding.next(), holding.next()) else {
+        return Ok(None);
+    };
+    let Some(branch) = continued_through([a, b], &intersection, found.clone(), through.len(), tol)? else {
         return Ok(None);
     };
     Ok(Some(BranchNear {
-        intersection,
         branch,
+        points: intersection.points,
         at,
     }))
 }
@@ -1057,10 +1066,10 @@ mod tests {
                 uv_b: Vec2::new(atan2(on.y, on.x), on.z),
             };
             let near = a
-                .branch_near(&b, &region, &guess, TOL)
+                .branch_near(&b, &region, &guess, &[], TOL)
                 .expect("a transversal cut")
                 .expect("a branch near the guess");
-            let (branch, general) = (near.branch(), &found.branches[0]);
+            let (branch, general) = (&near.branch, &found.branches[0]);
             assert_eq!(branch.ends, BranchEnds::Closed);
             let distance_along = guess.along.dot(branch.curve.eval(near.at) - guess.point);
             assert!(distance_along.abs() < TOL, "in the plane of the guess");
@@ -1072,10 +1081,10 @@ mod tests {
             // The roles swapped, the same branch.
             let region = region.swapped();
             let swapped = b
-                .branch_near(&a, &region, &guess.swapped(), TOL)
+                .branch_near(&a, &region, &guess.swapped(), &[], TOL)
                 .expect("a transversal cut")
                 .expect("a branch near the guess");
-            assert!(swapped.branch().curve.eval(swapped.at).dist(branch.curve.eval(near.at)) < TOL);
+            assert!(swapped.branch.curve.eval(swapped.at).dist(branch.curve.eval(near.at)) < TOL);
         }
     }
 
@@ -1098,11 +1107,11 @@ mod tests {
             uv_b: uv(&b),
         };
         let near = a
-            .branch_near(&b, &region, &guess, TOL)
+            .branch_near(&b, &region, &guess, &[], TOL)
             .expect("a line")
             .expect("a branch near the guess");
-        assert!(matches!(near.branch().curve, Curve::Line(_)));
-        assert!(near.branch().curve.eval(near.at).dist(on) < TOL);
+        assert!(matches!(near.branch.curve, Curve::Line(_)));
+        assert!(near.branch.curve.eval(near.at).dist(on) < TOL);
     }
 
     /// There is no branch near a guess whose parameters lie beyond the ranges, whose point Newton does not find within
@@ -1111,7 +1120,7 @@ mod tests {
     fn without_one_branch_through_its_point_a_guess_gives_none() {
         let (a, b, region) = crossing_cylinders(1.0, 2.0);
         let none = |a: &Surface, b: &Surface, region: &SearchRegion, guess: BranchGuess| {
-            assert_eq!(a.branch_near(b, region, &guess, TOL), Ok(None), "{guess:?}");
+            assert_eq!(a.branch_near(b, region, &guess, &[], TOL), Ok(None), "{guess:?}");
         };
         let guess = BranchGuess {
             point: Vec3::new(2.0, 0.0, 1.0),

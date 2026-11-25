@@ -1,0 +1,92 @@
+{
+  "test": "bugs/report-182236-hollow-of-a-loft-from-a-circle-to-a-rectangle",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 1,
+      "volume": 277945.95135625923,
+      "area": 67071.71832299848,
+      "centroid": [
+        -7.997929640712662e-14,
+        5.965821643422032e-15,
+        53.715863219920735
+      ],
+      "min": [
+        -88.3124910287208,
+        -85.43748044440062,
+        -8.350552324260784
+      ],
+      "max": [
+        88.31249103868896,
+        85.43748046247441,
+        114.02118355851107
+      ],
+      "faceNames": [
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))",
+        "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 699,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 28,
+        "CurveEvaluations": 256070,
+        "FaceIntersections": 12,
+        "IsolationParts": 24330,
+        "LeafCopies": 4,
+        "MarchingSteps": 387,
+        "NewtonSolves": 5563,
+        "NewtonSteps": 9174,
+        "Projections": 1218,
+        "QuadratureIntervals": 300,
+        "RootSteps": 864,
+        "SubdivisionPairs": 228,
+        "SurfaceEvaluations": 205592,
+        "SurfaceIntersections": 24
+      }
+    }
+  ]
+}

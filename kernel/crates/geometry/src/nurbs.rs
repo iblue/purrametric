@@ -46,7 +46,7 @@ use crate::normal_cone::NormalCone;
 use crate::nurbs_axis::{Axis, End, Kind, Place};
 use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between};
-use crate::pieces::{Coefficients, PIECE_DEGREE, PIECE_POINTS};
+use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, hermite_points};
 
 /// The length ℓ of the transition of the extension, in widths of the last knot interval. The transition fades the
 /// curvature over the same stretch over which the geometry fixes its shape at the end. Shorter would mean fast
@@ -507,6 +507,16 @@ impl<P: InnerProductSpace> Nurbs<P> {
         quintic(self) && quintic(next) && bounded(self, 1) && bounded(next, 0) && same_parameter(end, start)
     }
 
+    /// The Bézier points of the knot interval `span` of a quintic that is not rational.
+    fn piece_points(&self, span: usize) -> Coefficients<P> {
+        let segment = self.extracted(span);
+        let mut points = [P::ZERO; PIECE_POINTS];
+        for (slot, point) in points.iter_mut().zip(segment.hull()) {
+            *slot = point;
+        }
+        points
+    }
+
     /// The curve followed by `next`, as one quintic B-spline joined C2 where `next` starts: the Bézier pieces of both
     /// over their knot intervals, in order, through [`Nurbs::from_c2_quintics`], so the same curve as the two parts up
     /// to the rounding of that conversion; with the behaviour of this curve at its start and of `next` at its end, and
@@ -536,12 +546,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
                     breaks.push(a);
                 }
                 breaks.push(b);
-                let segment = c.extracted(span);
-                let mut points = [P::ZERO; PIECE_POINTS];
-                for (slot, point) in points.iter_mut().zip(segment.hull()) {
-                    *slot = point;
-                }
-                pieces.push(points);
+                pieces.push(c.piece_points(span));
             }
         }
         let joined = Nurbs::from_c2_quintics(&breaks, &pieces, None)?;
@@ -549,6 +554,135 @@ impl<P: InnerProductSpace> Nurbs<P> {
         let mut joined = joined.on_knots(&knots);
         joined.ends = [self.ends[0], next.ends[1]];
         Ok(joined)
+    }
+
+    /// The same curve run the other way: C′(t) = C(−t) over the mirrored range, its ends swapped.
+    ///
+    /// # Preconditions
+    /// The curve is open.
+    ///
+    /// # Cost
+    /// A copy of the knots and the points.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{NurbsCurve2, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(k as f64, 2.0));
+    /// let curve = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[points], None).expect("regular");
+    /// assert_eq!(PCurveEval::eval(&curve.reversed(), -1.0), Vec2::new(1.0, 2.0));
+    /// ```
+    pub fn reversed(&self) -> Nurbs<P> {
+        assert!(!self.knots.is_periodic(), "only an open curve is run the other way");
+        let knots = self.knots.knots().iter().rev().map(|&k| 0.0 - k).collect();
+        let knots = KnotVector::new(self.knots.degree(), knots, false)
+            .expect("the mirrored knots have the order and the multiplicities of the knots")
+            .with_parts_per_interval(self.knots.parts_per_interval());
+        Nurbs {
+            knots: Arc::new(knots),
+            points: self.points.iter().rev().copied().collect(),
+            weights: self.weights.iter().rev().copied().collect(),
+            winding: self.winding,
+            ends: [self.ends[1], self.ends[0]],
+            extractions: Arc::default(),
+        }
+    }
+
+    /// The curve up to its break `until`, quintic pieces through the nodes `between`, then `next` from its break `from`:
+    /// the pieces take the point and the first two derivatives of both curves at these breaks and those of the nodes, so
+    /// the whole is C2. The breaks of this curve keep their parameters, those of `next` move to follow. E.g. the two
+    /// halves of a branch of an intersection on either side of a place where its tangent is not determined by the
+    /// surfaces, as where it crosses another branch, joined between the last points beside that place.
+    ///
+    /// # Parameters
+    /// - `until`: the break of this curve at which the pieces start; at its start the curve has no part in the result
+    ///   but the 2-jet there.
+    /// - `between`: the nodes between, each with the length of the piece before it in the parameter.
+    /// - `width`: the length of the piece after the last of them, up to `next`.
+    /// - `next`: the curve that follows.
+    /// - `from`: the break of `next` at which the pieces end; as for `until` at its end.
+    ///
+    /// # Returns
+    /// The curve, with the behaviour of this one at its start and that of `next` at its end, and the parts per interval
+    /// of this curve.
+    ///
+    /// # Preconditions
+    /// Both curves are open C2 quintics ([`Nurbs::c2_quintic_layout`]); `until` and `from` are breaks of theirs, ends
+    /// included; every length is positive.
+    ///
+    /// # Errors
+    /// As for [`Nurbs::from_c2_quintics`].
+    ///
+    /// # Cost
+    /// As for [`Nurbs::joined`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{NurbsCurve2, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // Two pieces of one line at unit speed, a piece of it missing between them.
+    /// let line = |a: f64| std::array::from_fn(|k| Vec2::new(a + k as f64, 2.0));
+    /// let first = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[line(0.0)], None).expect("regular");
+    /// let second = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[line(8.0)], None).expect("regular");
+    /// let whole = first.bridged(5.0, &[], 3.0, &second, 0.0).expect("regular");
+    /// for t in [2.0, 6.5, 12.0] {
+    ///     assert!((PCurveEval::eval(&whole, t) - Vec2::new(t, 2.0)).length() < 1e-12);
+    /// }
+    /// ```
+    pub fn bridged(
+        &self,
+        until: f64,
+        between: &[(f64, Join<P>)],
+        width: f64,
+        next: &Nurbs<P>,
+        from: f64,
+    ) -> Result<Nurbs<P>, NurbsError> {
+        let quintic = |c: &Nurbs<P>| !c.knots.is_periodic() && c.c2_quintic_layout() == Ok(());
+        assert!(
+            quintic(self) && quintic(next),
+            "a curve is bridged from one open C2 quintic to another"
+        );
+        let order = |a: f64, b: f64| compare_exact(a, b, "breaks of one curve");
+        let is_break = |c: &Nurbs<P>, t: f64| {
+            c.knots
+                .intervals()
+                .any(|(_, a, b)| order(a, t) == Ordering::Equal || order(b, t) == Ordering::Equal)
+        };
+        assert!(
+            is_break(self, until) && is_break(next, from),
+            "a bridge starts and ends at breaks, got {until} and {from}"
+        );
+        let (mut breaks, mut pieces) = (vec![self.knots.range().0], Vec::new());
+        for (span, _, b) in self.knots.intervals() {
+            if order(b, until) != Ordering::Greater {
+                breaks.push(b);
+                pieces.push(self.piece_points(span));
+            }
+        }
+        let jet = |c: &Nurbs<P>, t: f64| {
+            let d = c.derivatives_at(t, 2);
+            [d[0], d[1], d[2]]
+        };
+        let (mut at, mut last) = (until, jet(self, until));
+        for &(length, node) in between.iter().chain(&[(width, jet(next, from))]) {
+            at += length;
+            breaks.push(at);
+            pieces.push(hermite_points(length, last, node));
+            last = node;
+        }
+        for (span, a, b) in next.knots.intervals() {
+            if order(a, from) != Ordering::Less {
+                breaks.push(at + (b - from));
+                pieces.push(next.piece_points(span));
+            }
+        }
+        let whole = Nurbs::from_c2_quintics(&breaks, &pieces, None)?;
+        let knots = Arc::new(whole.knots.with_parts_per_interval(self.knots.parts_per_interval()));
+        let mut whole = whole.on_knots(&knots);
+        whole.ends = [self.ends[0], next.ends[1]];
+        Ok(whole)
     }
 
     /// The ends of `ends` that are bounded, put on this curve of the same range: for a curve rebuilt from the data of
@@ -2364,6 +2498,109 @@ mod tests {
                 Some(DomainLimit::Singular)
             )
         );
+    }
+
+    #[test]
+    fn a_reversed_curve_is_the_curve_run_the_other_way_with_its_ends_swapped() {
+        let c = NurbsCurve::from_c2_quintics(
+            &[0.5, 1.0, 3.0],
+            &[parabola_piece(0.5, 1.0), parabola_piece(1.0, 3.0)],
+            None,
+        )
+        .expect("regular")
+        .bounded([DomainLimit::Pole, DomainLimit::EndOfData]);
+        let r = c.reversed();
+        for k in 0..=20 {
+            let t = 0.5 + 2.5 * f64::from(k) / 20.0;
+            let (a, b) = (c.derivatives_at(t, 2), r.derivatives_at(-t, 2));
+            assert!(a[0].coincides(b[0], 1e-13) && a[1].coincides(b[1] * -1.0, 1e-12) && a[2].coincides(b[2], 1e-11));
+        }
+        let d = CurveEval::domain(&r, f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(d.range, Some(Range::new(-3.0, -0.5)));
+        assert_eq!(
+            (d.start, d.end),
+            (Some(DomainLimit::EndOfData), Some(DomainLimit::Pole))
+        );
+        assert_eq!(r.reversed(), c);
+        // A curve that goes on beyond its ends goes on the same way.
+        let open = curve();
+        let (turned, (lo, hi)) = (open.reversed(), open.knots().range());
+        for t in [lo - 0.3, lo + 0.4, hi + 0.2] {
+            assert!(
+                Nurbs::eval(&open, t).coincides(Nurbs::eval(&turned, -t), 1e-12),
+                "at {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bridge_between_two_parts_of_one_quintic_is_the_part_between_them() {
+        let piece = |a: f64, b: f64| parabola_piece(a, b);
+        let first = NurbsCurve::from_c2_quintics(&[0.0, 1.0, 1.4], &[piece(0.0, 1.0), piece(1.0, 1.4)], None)
+            .expect("regular")
+            .bounded([DomainLimit::Pole, DomainLimit::EndOfData]);
+        // The second part has a parameter of its own, 10 further on.
+        let second = NurbsCurve::from_c2_quintics(&[11.5, 12.0, 13.0], &[piece(1.5, 2.0), piece(2.0, 3.0)], None)
+            .expect("regular")
+            .bounded([DomainLimit::EndOfData, DomainLimit::Singular]);
+        for (until, from) in [(1.0, 12.0), (1.4, 11.5), (0.0, 13.0), (1.0, 13.0)] {
+            let whole = first
+                .bridged(until, &[], (from - 10.0) - until, &second, from)
+                .expect("regular");
+            assert_eq!(whole.knots().range().0, 0.0);
+            assert!(same_parameter(whole.knots().range().1, 3.0));
+            for k in 0..=30 {
+                let t = 3.0 * f64::from(k) / 30.0;
+                let d = whole.derivatives_at(t, 2);
+                assert!(
+                    d[0].coincides(Vec3::new(t, t * t, 0.0), 1e-12),
+                    "at {t} over {until} to {from}"
+                );
+                assert!(
+                    d[2].coincides(Vec3::new(0.0, 2.0, 0.0), 1e-9),
+                    "at {t} over {until} to {from}"
+                );
+            }
+            let d = CurveEval::domain(&whole, f64::NEG_INFINITY, f64::INFINITY);
+            assert_eq!((d.start, d.end), (Some(DomainLimit::Pole), Some(DomainLimit::Singular)));
+        }
+    }
+
+    #[test]
+    fn a_bridge_runs_through_the_nodes_between_with_their_two_jets() {
+        let piece = |a: f64, b: f64| parabola_piece(a, b);
+        let first = NurbsCurve::from_c2_quintics(&[0.0, 1.0], &[piece(0.0, 1.0)], None).expect("regular");
+        let second = NurbsCurve::from_c2_quintics(&[2.0, 3.0], &[piece(2.0, 3.0)], None).expect("regular");
+        // A node off the parabola, and one on it.
+        let off = [
+            Vec3::new(1.4, 2.0, 0.1),
+            Vec3::new(1.0, 2.5, 0.0),
+            Vec3::new(0.0, 1.0, 0.5),
+        ];
+        let on = [
+            Vec3::new(1.6, 2.56, 0.0),
+            Vec3::new(1.0, 3.2, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+        ];
+        let whole = first
+            .bridged(1.0, &[(0.4, off), (0.2, on)], 0.4, &second, 2.0)
+            .expect("regular");
+        for (t, node) in [(1.4, off), (1.6, on)] {
+            let d = whole.derivatives_at(t, 2);
+            for k in 0..3 {
+                assert!(d[k].coincides(node[k], 1e-11), "derivative {k} at {t}: {:?}", d[k]);
+            }
+        }
+        // Between two nodes on one quintic it is that quintic.
+        assert!(Nurbs::eval(&whole, 1.8).coincides(Vec3::new(1.8, 3.24, 0.0), 1e-12));
+        assert_eq!(whole.c2_quintic_layout(), Ok(()));
+    }
+
+    #[test]
+    #[should_panic(expected = "a bridge starts and ends at breaks")]
+    fn a_bridge_from_within_a_piece_is_refused() {
+        let c = NurbsCurve::from_c2_quintics(&[0.0, 1.0], &[parabola_piece(0.0, 1.0)], None).expect("regular");
+        let _ = c.bridged(0.5, &[], 1.0, &c, 0.0);
     }
 
     #[test]

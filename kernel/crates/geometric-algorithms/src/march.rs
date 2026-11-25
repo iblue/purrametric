@@ -85,8 +85,8 @@ use pm_cache::{Cache, ChainCache, KeyedCache};
 use pm_geometry::{
     C2_JOINT_ORDER, Carrier, Coefficients, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit,
     MAX_DERIVATIVE_ORDER, Nurbs, NurbsCurve, NurbsCurve2, NurbsError, PCurve, PCurveEval, PIECE_POINTS, ParameterAxis,
-    Pieces, SEARCH_WINDOW_SPANS, Segment, Singularity, Surface, SurfaceDerivatives, SurfaceEval, SurfaceSide,
-    hermite_points, periods_between, periods_up_to, polynomial, power_form, representative_from,
+    Pieces, SEARCH_WINDOW_SPANS, Segment, Singularity, Surface, SurfaceEval, SurfaceSide, hermite_points,
+    periods_between, periods_up_to, polynomial, power_form, representative_from,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, BernsteinBound, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS,
@@ -1348,12 +1348,6 @@ impl SurfacePair {
         let det = cross.dot(cross);
         let (alpha, beta) = ((ka - c * kb) / det, (kb - c * ka) / det);
         let curvature = na * alpha + nb * beta;
-        // The second derivatives of (u, v): κ = S_u u″ + S_v v″ + S_uu u′² + 2 S_uv u′v′ + S_vv v′², solved for the
-        // tangential part.
-        let accel = |d: &SurfaceDerivatives, r: Vec2| {
-            let second = d.at(2, 0) * (r.x * r.x) + d.at(1, 1) * (2.0 * r.x * r.y) + d.at(0, 2) * (r.y * r.y);
-            d.parameters_of(curvature - second)
-        };
         Some(GuideNode {
             t,
             position: p.position,
@@ -1363,8 +1357,8 @@ impl SurfacePair {
             uv_b: p.uv_b,
             rate_a,
             rate_b,
-            accel_a: accel(&da, rate_a)?,
-            accel_b: accel(&db, rate_b)?,
+            accel_a: da.acceleration_of(rate_a, curvature)?,
+            accel_b: db.acceleration_of(rate_b, curvature)?,
         })
     }
 
@@ -1848,8 +1842,8 @@ impl GuideChunk {
     }
 }
 
-/// The zone of touch at a singular end of a branch: how far from its end only the foot of the guide counts as the
-/// exact point, and where the branch ends.
+/// The zone of touch at a singular end of a branch: how far from its end the branch belongs to it and how far only the
+/// foot of the guide counts as the exact point, and where the branch ends.
 ///
 /// Where branches cross, the creator fixes the point of the crossing as the end of every branch there, so that they
 /// end at one point and their curves leave no gap at the common vertex. A fixed end also ends a guide that passes it,
@@ -1857,9 +1851,13 @@ impl GuideChunk {
 /// their hyperbola around it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchZone {
-    /// The length in t from the end of the guide; where the end is fixed, also how far from it the guide counts as
-    /// passing it.
+    /// How far from the end in t the branch belongs to the end: the steps of a guide that comes within it run into the
+    /// end, or pass it, where the end is fixed.
     pub length: f64,
+    /// How far from the end in t only the foot of the guide counts as the exact point: where the surfaces lie within the
+    /// tolerance of each other further across the branch than the end is away. At most `length`; beyond it the
+    /// corrector gives the exact points, also within `length`.
+    pub foot: f64,
     /// The point at which the guide ends, if the creator fixed it: the last node, with the tangent and the curvature
     /// of the node before it; the nodes from which it does not lie ahead within [`MARCH_MAX_ANGLE`] give way to it, so
     /// that the guide runs into it along its tangent. The guide ends there also where tracing passes it instead of
@@ -1873,19 +1871,24 @@ pub struct TouchZone {
 impl TouchZone {
     /// True if a point at the distance `distance` from the end of the zone (in space, or in t along the guide) lies in
     /// the zone: nearer to the end than the length of the zone by more than the linear resolution. A distance within
-    /// the resolution of the length lies at the border of the zone, and the border lies outside: the zone ends at the
-    /// first node of the guide at least its length from the end ([`TracedBranch::zone_ranges`]), from where the
-    /// corrector gives the exact points, so a point at the border belongs to the part the corrector serves, and a node
-    /// there is the one at which the zone ends. The one place of this rule for every question whether something lies
-    /// in the zone.
+    /// the resolution of the length lies at the border of the zone, and the border lies outside. The one place of this
+    /// rule for every question whether something lies in the zone.
     ///
     /// # Cost
     /// O(1).
     fn holds(&self, distance: f64) -> bool {
-        match compare_with_tolerance(distance, self.length, LINEAR_RESOLUTION) {
-            Comparison::Less => true,
-            Comparison::Within | Comparison::Greater => false,
-        }
+        nearer(distance, self.length)
+    }
+
+    /// [`TouchZone::holds`] of the part of the zone in which only the foot of the guide counts as the exact point: it
+    /// ends at the first node of the guide at least that length from the end ([`TracedBranch::zone_ranges`]), from where
+    /// the corrector gives the exact points, so a point at its border belongs to the part the corrector serves, and a
+    /// node there is the one at which it ends.
+    ///
+    /// # Cost
+    /// O(1).
+    fn holds_foot(&self, distance: f64) -> bool {
+        nearer(distance, self.foot)
     }
 
     /// True if a step of a guide that passes the end fixed for the zone at the distance `distance` comes within the
@@ -1900,6 +1903,14 @@ impl TouchZone {
             Comparison::Less | Comparison::Within => true,
             Comparison::Greater => false,
         }
+    }
+}
+
+/// True if `distance` is below `length` by more than the linear resolution.
+fn nearer(distance: f64, length: f64) -> bool {
+    match compare_with_tolerance(distance, length, LINEAR_RESOLUTION) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
     }
 }
 
@@ -2510,8 +2521,8 @@ impl TracedBranch {
         })
     }
 
-    /// The ranges in t of the zones of touch (behind, ahead): from the end of the guide to its first node at least
-    /// the length of the zone away, towards the other end (the other end itself if there is none). Ending at a node,
+    /// The ranges in t of the zones of touch (behind, ahead) in which only the foot of the guide counts as the exact
+    /// point: from the end of the guide to its first node at least that length of the zone away, towards the other end (the other end itself if there is none). Ending at a node,
     /// the exact points are continuous where the zone begins: the foot of the guide there is its node, which the
     /// corrector gave; with a zone of the plain length the foot and the corrector would differ by as much as the
     /// intersection is undefined across the branch (up to the tolerance over the angle of the surfaces), and the
@@ -2529,19 +2540,20 @@ impl TracedBranch {
         })
     }
 
-    /// The end of the guide of an open branch in `direction` and the border of `zone` there: the first node from that
-    /// end towards the other end at least the length of the zone away, the other end itself if there is none.
+    /// The end of the guide of an open branch in `direction` and the border of the part of `zone` there in which only the
+    /// foot of the guide counts: the first node from that end towards the other end at least that length away, the other
+    /// end itself if there is none.
     ///
     /// # Cost
     /// The guide in `direction` to its end, which the end needs; towards the other end only up to the border.
     fn zone_border(&self, direction: Direction, zone: TouchZone) -> (f64, f64) {
         let own = self.chain_nodes(direction);
         let end = *own.last().expect("a guide has its seed");
-        let outside = |t: f64| !zone.holds((t - end).abs());
+        let outside = |t: f64| !zone.holds_foot((t - end).abs());
         if let Some(&border) = own.iter().rev().find(|&&t| outside(t)) {
             return (end, border);
         }
-        // The seed is the first node of both chains, and it lies within the zone: the other chain from its next node.
+        // The seed is the first node of both chains, and it lies within that part: the other chain from its next node.
         let mut last = own[0];
         for k in 0.. {
             let Some(chunk) = self.chunk(direction.opposite(), k) else {
@@ -4197,6 +4209,7 @@ mod tests {
         };
         let zone = |end: GuidePoint| TouchZone {
             length: MARCH_MIN_STEP,
+            foot: MARCH_MIN_STEP,
             end: Some(end),
         };
         // One unit behind the seed, against the direction of tracing: no node of a chunk that starts at the seed can

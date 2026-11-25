@@ -410,24 +410,16 @@ impl BranchGuess {
 
 /// The branch of an intersection near a guess ([`crate::GeometricAlgorithmsSurface::branch_near`]).
 ///
-/// Invariant: `branch` is an index of the branches of `intersection`; the curve of that branch at `at` is the point of
-/// the branch in the plane of the guess, within the tolerance of the call and that of the branch. Established by the
-/// intersection.
+/// Invariant: the ends of `branch` are indices of `points`; its curve at `at` is the point of the branch in the plane of
+/// the guess, within the tolerance of the call and that of the branch. Established by the intersection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BranchNear {
-    /// What was computed of the intersection.
-    pub intersection: SurfaceIntersection,
-    /// The branch, an index.
-    pub branch: usize,
+    /// The branch.
+    pub branch: IntersectionBranch,
+    /// The points of the intersection, among them those at the ends of the branch.
+    pub points: Vec<IntersectionPoint>,
     /// The parameter of the point of the branch on its curve.
     pub at: f64,
-}
-
-impl BranchNear {
-    /// The branch.
-    pub fn branch(&self) -> &IntersectionBranch {
-        &self.intersection.branches[self.branch]
-    }
 }
 
 /// What kind of point of an intersection of two surfaces.

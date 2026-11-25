@@ -1,0 +1,112 @@
+{
+  "test": "bugs/report-181832-extend-the-walls-of-a-hollowed-loft",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 9,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 64769.35885033897,
+      "centroid": [
+        -4.19121519712462e-8,
+        5.951708459406291e-8,
+        52.35978723262233
+      ],
+      "min": [
+        -88.82298026994086,
+        -85.94035189215545,
+        -9.348232274098253
+      ],
+      "max": [
+        88.82298018611655,
+        85.94035201118962,
+        114.06780673934291
+      ],
+      "faceNames": [
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 699,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 34,
+        "CurveEvaluations": 224421,
+        "FaceIntersections": 8,
+        "IsolationParts": 21450,
+        "LeafCopies": 4,
+        "MarchingSteps": 416,
+        "NewtonSolves": 5390,
+        "NewtonSteps": 8878,
+        "Projections": 1305,
+        "QuadratureIntervals": 256,
+        "RootSteps": 902,
+        "SubdivisionPairs": 8,
+        "SurfaceEvaluations": 181032,
+        "SurfaceIntersections": 20
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 4736,
+        "LeafCopies": 9,
+        "QuadratureIntervals": 128,
+        "SurfaceEvaluations": 3176
+      }
+    },
+    {
+      "feature": "ExtendSurface 1",
+      "counters": {
+        "CurveEvaluations": 392162,
+        "Fits": 4,
+        "LeafCopies": 6,
+        "NewtonSolves": 12,
+        "NewtonSteps": 18,
+        "QuadratureIntervals": 9058,
+        "SurfaceEvaluations": 386008
+      }
+    }
+  ]
+}

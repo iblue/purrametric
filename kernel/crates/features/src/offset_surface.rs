@@ -1,6 +1,6 @@
-//! The offset surface feature: faces of the part moved by a distance along their normals, as a new sheet
-//! ([`OperationsWorld::offset_faces`]). The faces chosen stay as they are; the sheet has their topology on the
-//! offsets of their surfaces.
+//! The offset surface feature: faces of the part moved by a distance along their normals, as a new sheet per
+//! connected piece of them ([`OperationsWorld::offset_faces`]). The faces chosen stay as they are; the sheets have their
+//! topology on the offsets of their surfaces.
 
 use std::cmp::Ordering;
 
@@ -15,7 +15,7 @@ use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 
-/// Faces offset by a distance as a new sheet.
+/// Faces offset by a distance as new sheets, one per connected piece.
 ///
 /// Invariant: at least one reference. Established by [`OffsetSurfaceFeature::new`]. That the distance is positive is
 /// checked when it regenerates.
@@ -112,9 +112,11 @@ impl OffsetSurfaceFeature {
     /// 1. **Checking** the distance: above 0 and finite.
     /// 2. **Resolving:** every reference with [`Need::Many`] to faces, double hits removed.
     /// 3. **The skin** ([`OperationsWorld::offset_faces`]) at the distance, on the side the faces face or, flipped,
-    ///    behind them: a new sheet `Body()` with a face `Face(source)` per face chosen, on the offset of its surface;
-    ///    every edge where the offsets of its faces meet, every vertex where its edges meet.
-    /// 4. **Naming** at the end of the feature, as for every feature: the edges and the vertices of the new sheet.
+    ///    behind them: a new sheet `Body()` per connected piece of the faces chosen, with a face `Face(source)` per
+    ///    face, on the offset of its surface; every edge where the offsets of its faces meet, every vertex where its
+    ///    edges meet.
+    /// 4. **Naming** at the end of the feature, as for every feature: the edges and the vertices of the new sheets, and
+    ///    the sheets where there are several.
     ///
     /// # Errors
     /// [`ParameterError::LengthNotPositive`] for a distance not above 0; [`FeatureError::Reference`] for a face that

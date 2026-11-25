@@ -1536,10 +1536,12 @@ pub trait OperationsWorld {
     /// # Parameters
     /// - `faces`: the faces, of one body or of several; edges between two of them stay edges between their images.
     /// - `distance`: the signed distance, in mm.
-    /// - `name`: the name of the new sheet and of each new face ([`SkinCell`]); edges and vertices get none.
+    /// - `name`: the name of the new sheets and of each new face ([`SkinCell`]); edges and vertices get none.
     ///
     /// # Returns
-    /// The new sheet, with one shell per connected part, and the image of every face, edge and vertex ([`Skin`]).
+    /// The new sheets with the image of every face, edge and vertex ([`Skin`]): one per connected piece of the faces (two
+    /// faces are connected that share an edge), in the order of their first faces. A sheet is one connected piece, so
+    /// faces that share no edge become sheets of their own, also where they share a vertex.
     ///
     /// # Preconditions
     /// At least one face, each named once; `distance` is finite and not zero.
@@ -1574,22 +1576,22 @@ pub trait OperationsWorld {
     ///     .expect("corners apart");
     /// let face = world.body(sheet).faces().next().expect("a face").id();
     ///
-    /// let skin = world
+    /// let skins = world
     ///     .offset_faces(&[face], 3.0, |cell| match cell {
     ///         SkinCell::Body => name(3),
     ///         SkinCell::Face(_) | SkinCell::Step(_) => name(4),
     ///     })
     ///     .expect("a plane has an offset everywhere");
-    /// let moved = world.body(skin.body).faces().next().expect("a face");
+    /// let moved = world.body(skins[0].body).faces().next().expect("a face");
     /// assert!(matches!(moved.surface(), Surface::Plane(_)));
-    /// assert!(world.body(skin.body).vertices().all(|v| v.point().z == 3.0));
+    /// assert!(world.body(skins[0].body).vertices().all(|v| v.point().z == 3.0));
     /// ```
     fn offset_faces(
         &mut self,
         faces: &[FaceId],
         distance: f64,
         name: impl Fn(SkinCell<'_>) -> Name,
-    ) -> Result<Skin, SkinError>;
+    ) -> Result<Vec<Skin>, SkinError>;
 
     /// The offset of the solid `body`: every face moved along its normal by its own distance (`distance` per face,
     /// positive towards the side the face faces, 0 for a face that stays where it is), as new solids. The offset is
@@ -2281,7 +2283,7 @@ impl OperationsWorld for World {
         faces: &[FaceId],
         distance: f64,
         name: impl Fn(SkinCell<'_>) -> Name,
-    ) -> Result<Skin, SkinError> {
+    ) -> Result<Vec<Skin>, SkinError> {
         skin::offset_faces(self, faces, distance, name)
     }
 

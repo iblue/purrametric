@@ -32,6 +32,7 @@ mod align;
 mod blend_build;
 #[cfg(test)]
 mod blend_fixtures;
+mod branch_through;
 mod check;
 mod create;
 mod curve_curve;
@@ -1078,27 +1079,38 @@ pub trait GeometricAlgorithmsSurface {
     /// 2. The surfaces are intersected: by what they know of each other or a closed form, otherwise traced from that
     ///    point alone. Nothing of the region is searched.
     /// 3. The branch is the one through that point.
+    /// 4. Where it ends at one of the points `through`, at which the surfaces cross in two branches, it runs straight on:
+    ///    it is continued by the half of the crossing opposite to the one it comes in on, and so on to its ends beyond
+    ///    the last of these points.
     ///
     /// # Parameters
     /// - `other`: the second surface, b; the receiver is a.
     /// - `region`: how far the branch is followed: a range of parameters on each surface and a box in space.
     /// - `guess`: where the branch is expected.
+    /// - `through`: points on the branch at which both surfaces have one normal, known to the caller, e.g. the image of
+    ///   a vertex at which the two faces of a moved edge are tangent. A search would find such a point as a crossing of
+    ///   two branches and end both there.
     /// - `tol`: the distance within which the surfaces count as meeting, in model units.
     ///
     /// # Returns
-    /// The branch with the parameter of the point on it. None where the parameters of the guess lie outside the ranges
-    /// of the region, where Newton finds no point within them, where no branch runs through the point (the surfaces
-    /// touch there, or it lies in an undecided region), and where more than one does (they cross there twice).
+    /// The branch with the parameter of the point on it; through each point of `through` one curve with a continuous
+    /// second derivative, quintic over the zone in which the surfaces lie within the tolerance of each other. None where
+    /// the parameters of the guess lie outside the ranges of the region, where Newton finds no point within them, where
+    /// no branch runs through the point (the surfaces touch there, or it lies in an undecided region), where more than
+    /// one does (they cross there twice), and where the branch does not run straight through a point of `through` (the
+    /// surfaces only touch there, or beyond it the branch lies outside the region).
     ///
     /// # Preconditions
-    /// As for [`GeometricAlgorithmsSurface::intersect`]; the direction of the guess is a unit vector.
+    /// As for [`GeometricAlgorithmsSurface::intersect`]; the direction of the guess is a unit vector; every point of
+    /// `through` lies on both surfaces within the tolerance, in their ranges.
     ///
     /// # Errors
     /// As for [`GeometricAlgorithmsSurface::intersect`].
     ///
     /// # Cost
     /// Newton with two or four unknowns; O(1) for the closed form; traced, the critical point of the distance near the
-    /// point and the tracing of the branch. No subdivision of the region.
+    /// point and the tracing of the branch, and per point of `through` the tracing of the four halves there. No
+    /// subdivision of the region.
     ///
     /// # Examples
     /// ```
@@ -1126,10 +1138,10 @@ pub trait GeometricAlgorithmsSurface {
     ///     uv_b: Vec2::new(0.0, 1.05),
     /// };
     /// let found = thin
-    ///     .branch_near(&thick, &region, &guess, LINEAR_RESOLUTION)
+    ///     .branch_near(&thick, &region, &guess, &[], LINEAR_RESOLUTION)
     ///     .expect("a transversal cut")
     ///     .expect("a branch near the guess");
-    /// let branch = found.branch();
+    /// let branch = &found.branch;
     /// assert_eq!(branch.ends, BranchEnds::Closed);
     /// // In the plane y = 0 it runs through (2, 0, 1).
     /// assert!(branch.curve.eval(found.at).dist(Vec3::new(2.0, 0.0, 1.0)) < 1e-6);
@@ -1139,6 +1151,7 @@ pub trait GeometricAlgorithmsSurface {
         other: &Surface,
         region: &SearchRegion,
         guess: &BranchGuess,
+        through: &[Vec3],
         tol: f64,
     ) -> Result<Option<BranchNear>, IntersectionError>;
 
@@ -1955,9 +1968,10 @@ impl GeometricAlgorithmsSurface for Surface {
         other: &Surface,
         region: &SearchRegion,
         guess: &BranchGuess,
+        through: &[Vec3],
         tol: f64,
     ) -> Result<Option<BranchNear>, IntersectionError> {
-        surface_surface::branch_near(self, other, region, guess, tol)
+        surface_surface::branch_near(self, other, region, guess, through, tol)
     }
 
     fn max_distance(

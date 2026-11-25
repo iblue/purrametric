@@ -35,7 +35,7 @@ use crate::analytic_box::box3;
 use crate::approximation::{HigherDerivativeBounds, composed_bounds};
 use crate::bernstein::{cone_of, derivative_coefficient_ranges, magnitude_of};
 use crate::curve::Curve;
-use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
+use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, DerivativeEnclosures, SurfaceEval};
 use crate::knots::KnotVector;
@@ -900,6 +900,40 @@ impl LoftSection {
         }
     }
 
+    /// The fourth derivative Pⱼ⁗(u), one order above [`LoftSection::derivatives`], by the same rule: P⁗ = c⁗ f′⁴ +
+    /// 6 c‴ f′² f″ + c″ (3 f″² + 4 f′ f‴), the map being at most cubic piece by piece, f⁗ = 0.
+    ///
+    /// # Parameters
+    /// - `u`: the parameter of the surface.
+    ///
+    /// # Returns
+    /// The fourth derivative, 0 for a point; every curve a section may have has it in closed form
+    /// ([`Curve::has_higher_derivatives`]). At a break of a cubic map, where its third derivative jumps, that of the
+    /// side [`SectionMap::derivatives`] takes there.
+    ///
+    /// # Preconditions
+    /// As for [`LoftSection::point`].
+    ///
+    /// # Cost
+    /// One evaluation of the map, of the derivatives of the curve and of its fourth one.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, LoftSection, SectionMap};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A unit circle run through at twice its parameter: the radius vector, times 2⁴.
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 1.0));
+    /// let section = LoftSection::new(circle, SectionMap::Affine { t_start: 0.0, t_end: 2.0 });
+    /// assert!(section.fourth_derivative(0.0).dist(Vec3::X * 16.0) < 1e-14);
+    /// ```
+    pub fn fourth_derivative(&self, u: f64) -> Vec3 {
+        match &self.shape {
+            SectionShape::Piece(p) => p.fourth_derivative(u),
+            SectionShape::Point(_) => Vec3::ZERO,
+        }
+    }
+
     /// The box of the curve over the image of [u0, u1] under the map, which is the range of the parameters between the
     /// images of the ends, the map being monotone.
     ///
@@ -1169,6 +1203,18 @@ impl CurvePiece {
             *slot = Vec3::ZERO;
         }
         p
+    }
+
+    /// See [`LoftSection::fourth_derivative`].
+    fn fourth_derivative(&self, u: f64) -> Vec3 {
+        let [f0, f1, f2, f3] = self.map.derivatives(u);
+        let fourth = self
+            .curve
+            .fourth_derivative(f0)
+            .expect("the curve of a section is no rational NURBS curve and no curve on a surface");
+        let c = self.curve.derivatives(f0, MAX_DERIVATIVE_ORDER);
+        let outer = [c.at(0), c.at(1), c.at(2), c.at(3), fourth];
+        composed(outer, [f0, f1, f2, f3, 0.0])[NEXT_DERIVATIVE_ORDER]
     }
 
     /// See [`LoftSection::bounding_box`].
@@ -2279,6 +2325,36 @@ impl SurfaceEval for LoftSurface {
                 .with_derivatives_at::<{ MAX_DERIVATIVE_ORDER + 1 }, _>(v, |w| self.derivatives_weighted(u, v, w)),
         };
         with(u, v)
+    }
+
+    /// Every section has its fourth derivative in closed form ([`LoftSection::fourth_derivative`]).
+    fn has_fourth_derivatives(&self) -> bool {
+        true
+    }
+
+    /// ∂uⁱ ∂v⁴⁻ⁱ S = Σⱼ Lⱼ⁽⁴⁻ⁱ⁾(v) · Pⱼ⁽ⁱ⁾(u), as [`LoftSurface::derivatives`] one order higher; ∂v⁴ S = 0, the
+    /// weights being at most cubic piece by piece. Never empty.
+    fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        let node = self.blend.node_at(v);
+        let sum = self
+            .blend
+            .with_derivatives_at::<{ MAX_DERIVATIVE_ORDER + 1 }, _>(v, |weights| {
+                let mut sum = [Vec3::ZERO; FOURTH_DERIVATIVES];
+                for (j, (section, l)) in self.sections.iter().zip(weights).enumerate() {
+                    let fourth = section.fourth_derivative(u);
+                    match node {
+                        Some(k) if k == j => sum[NEXT_DERIVATIVE_ORDER] = fourth,
+                        Some(_) => {}
+                        None => sum[NEXT_DERIVATIVE_ORDER] = sum[NEXT_DERIVATIVE_ORDER] + fourth * l[0],
+                    }
+                    let p = section.derivatives(u, MAX_DERIVATIVE_ORDER);
+                    for i in 1..=MAX_DERIVATIVE_ORDER {
+                        sum[i] = sum[i] + p[i] * l[NEXT_DERIVATIVE_ORDER - i];
+                    }
+                }
+                sum
+            });
+        Some(sum)
     }
 
     /// S_u × S_v normalized; on a pole, the node of a point within the parameter resolution, where S_u vanishes, the

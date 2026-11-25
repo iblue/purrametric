@@ -39,9 +39,9 @@ use pm_geometric_algorithms::{BranchEnds, BranchGuess, SearchRegion};
 use pm_geometry::{Circle, Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, equal_exact, floored_tolerance, larger_exact, larger_tolerance,
-    part_bound, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify,
+    compare_exact, compare_parameters, compare_with_tolerance, equal_exact, floored_tolerance, larger_exact,
+    larger_tolerance, part_bound, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -659,12 +659,28 @@ fn edge_plan(
         uv_a: moved(&first).eval(middle),
         uv_b: moved(&second).eval(middle),
     };
+    // An edge that closes on itself (a ring, or one that starts and ends at one vertex) goes once around.
+    let closes = match (edge.start(), edge.end()) {
+        (Some(start), Some(end)) => start.id() == end.id(),
+        _ => true,
+    };
+    // Where the faces are tangent at an end of the edge and move by one distance, the image of that end is a point of
+    // both offsets with one normal, where they cross in two branches: the new edge runs straight through it.
+    let mut through = Vec::new();
+    if !closes && same_distance(a.distance, b.distance) {
+        for t in [range.0, range.1] {
+            let normal = normal_at(first.face(), first.pcurve().eval(t));
+            if agree(normal, normal_at(second.face(), second.pcurve().eval(t)), reach) {
+                through.push(edge.curve().eval(t) + normal * a.distance);
+            }
+        }
+    }
     let found = a
         .surface
-        .branch_near(&b.surface, &region, &guess, tol)
+        .branch_near(&b.surface, &region, &guess, &through, tol)
         .map_err(|_| lost)?
         .ok_or(lost)?;
-    let (branch, at_middle) = (found.branch(), found.at);
+    let (branch, at_middle) = (&found.branch, found.at);
     // A point farther from the mitre than the faces moved is another meeting of the two surfaces.
     match compare_with_tolerance(branch.curve.eval(at_middle).dist(target), reach, tol) {
         Comparison::Less | Comparison::Within => {}
@@ -676,12 +692,7 @@ fn edge_plan(
         "the tangents of an edge and of the intersection of the offsets of its faces, which run along each other: \
          the sign of their product tells whether in one direction",
     ) == Ordering::Less;
-    // An edge that closes on itself (a ring, or one that starts and ends at one vertex) goes once around: so does
-    // the branch, from its start to its end in the direction of the edge.
-    let closes = match (edge.start(), edge.end()) {
-        (Some(start), Some(end)) => start.id() == end.id(),
-        _ => true,
-    };
+    // The branch of an edge that closes goes once around, from its start to its end in the direction of the edge.
     let at = if closes {
         if !matches!(branch.ends, BranchEnds::Closed) {
             return Err(lost);
@@ -1685,9 +1696,33 @@ pub(crate) fn offset_faces(
     faces: &[FaceId],
     distance: f64,
     name: impl Fn(SkinCell<'_>) -> Name,
-) -> Result<Skin, SkinError> {
-    let plan = planned(world, faces, &vec![distance; faces.len()])?;
-    Ok(built(world, &plan, BodyKind::Sheet, name))
+) -> Result<Vec<Skin>, SkinError> {
+    let mut plans = Vec::new();
+    for piece in connected(world, faces) {
+        plans.push(planned(world, &piece, &vec![distance; piece.len()])?);
+    }
+    Ok(plans
+        .iter()
+        .map(|plan| built(world, plan, BodyKind::Sheet, &name))
+        .collect())
+}
+
+/// The connected pieces of `faces`: two faces are connected that share an edge, directly or over others of `faces`.
+/// The faces of a piece in the order given, the pieces in the order of their first faces.
+///
+/// # Cost
+/// O(lanes of the faces · log(faces)).
+fn connected(world: &World, faces: &[FaceId]) -> Vec<Vec<FaceId>> {
+    let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
+    let mut sets = DisjointSets::new(faces.len());
+    for (k, &face) in faces.iter().enumerate() {
+        for lane in world.face(face).lanes() {
+            for other in lanes_in(lane.edge(), &index) {
+                sets.union(k, index[&other.face().id()]);
+            }
+        }
+    }
+    sets.groups_of(faces)
 }
 
 /// The skin of all faces of the solid `body`, each moved by its own distance (`distance`), as a new solid: the plan

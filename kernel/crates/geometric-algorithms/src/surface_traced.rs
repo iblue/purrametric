@@ -1092,10 +1092,12 @@ impl CrossingAt {
     }
 
     /// The zone of an end traced towards the crossing: fixed there, and as long as its reach, within which a branch
-    /// that passes the crossing passes it.
+    /// that passes the crossing passes it; the foot of the guide counts up to the zone of its half directions, which is
+    /// the same along all four (|Q · x| = √|det Q| where Q(x, x) = 0).
     fn fixed(&self) -> TouchZone {
         TouchZone {
             length: self.reach,
+            foot: self.halves.first().map_or(self.reach, |&(_, length)| length),
             end: Some(self.point),
         }
     }
@@ -1343,6 +1345,7 @@ impl CrestStop {
     fn zone(self) -> TouchZone {
         TouchZone {
             length: CREST_STOP_FACTOR * self.reach,
+            foot: CREST_STOP_FACTOR * self.reach,
             end: Some(self.point),
         }
     }
@@ -6153,7 +6156,11 @@ impl<'s> Search<'s> {
                     )
                 })
             {
-                zones[index] = Some(TouchZone { length, end: None });
+                zones[index] = Some(TouchZone {
+                    length,
+                    foot: length,
+                    end: None,
+                });
             }
         }
         let zones = zones_at_ends(&open, zones, (t0, t1));
@@ -7293,38 +7300,9 @@ impl<'s> Search<'s> {
         )
     }
 
-    /// The four half directions of a crossing at `p`: the lines x in the common tangent plane with Q(x, x) = 0 for
-    /// the indefinite Q of [`Search::second_order`], both ways; each with the length s₀ = √(tol / |Q · x|) at which
-    /// the band where the surfaces lie within the tolerance is as wide as the way from the crossing. With Q = m + r ·
-    /// cos(2φ − 2α) in the angle φ from e₁ (m the mean of the eigenvalues, r half their difference, α the angle of the
-    /// first eigenvector), the lines lie at φ = α ± acos(−m / r) / 2. Empty where Q is not indefinite.
+    /// [`crossing_directions`] at `p` of the surfaces of the search.
     fn crossing_directions(&self, p: &GuidePoint) -> Vec<(Vec3, f64)> {
-        let Some(([e1, e2], [q11, q12, q22])) = self.second_order(p) else {
-            return Vec::new();
-        };
-        let eigen = SymmetricEigen2::new(q11, q12, q22);
-        let (mean, radius) = (eigen.mean(), eigen.radius());
-        if compare_exact(
-            mean.abs(),
-            radius,
-            "the mean against the radius of the eigenvalues: below it Q is indefinite and the arccosine defined, at \
-             it an eigenvalue is zero and no branch crosses",
-        ) != Ordering::Less
-        {
-            return Vec::new();
-        }
-        let axis = eigen.angle();
-        let tilt = acos(-mean / radius) / 2.0;
-        let mut out = Vec::with_capacity(4);
-        for angle in [axis + tilt, axis - tilt] {
-            let (s, c) = sin_cos(angle);
-            let x = e1 * c + e2 * s;
-            let qx = Vec2::new(q11 * c + q12 * s, q12 * c + q22 * s).length();
-            let length = sqrt(self.tol / qx);
-            out.push((x, length));
-            out.push((x * -1.0, length));
-        }
-        out
+        crossing_directions([self.a, self.b], p, self.tol)
     }
 
     /// Resolves the crossing of the candidate `c` into the point `Junction` with the index `junction`: assigns the
@@ -7848,34 +7826,10 @@ impl<'s> Search<'s> {
         }
     }
 
-    /// The second order at `p` in an orthonormal basis (e₁, e₂) of the tangent plane of a: the entries (q₁₁, q₁₂,
-    /// q₂₂) of Q = σ · II_b − II_a, with σ the sign of n_a · n_b, see the module. Empty where a normal or a fundamental
-    /// form is not defined.
+    /// [`second_order`] at `p` of the surfaces of the search.
     #[allow(clippy::type_complexity)]
     fn second_order(&self, p: &GuidePoint) -> Option<([Vec3; 2], [f64; 3])> {
-        let da = self.a.derivatives(p.uv_a.x, p.uv_a.y, 2);
-        let db = self.b.derivatives(p.uv_b.x, p.uv_b.y, 2);
-        let (na, nb, fa, fb) = (
-            da.normal()?,
-            db.normal()?,
-            da.fundamental_forms()?,
-            db.fundamental_forms()?,
-        );
-        let sigma = facing_sign(na, nb);
-        let e1 = na.any_perpendicular();
-        let e2 = na.cross(e1);
-        let q = |x: Vec3, y: Vec3| {
-            let (Some(xa), Some(ya), Some(xb), Some(yb)) = (
-                da.parameters_of(x),
-                da.parameters_of(y),
-                db.parameters_of(x),
-                db.parameters_of(y),
-            ) else {
-                return 0.0;
-            };
-            sigma * fb.second(xb, yb) - fa.second(xa, ya)
-        };
-        Some(([e1, e2], [q(e1, e1), q(e1, e2), q(e2, e2)]))
+        second_order([self.a, self.b], p)
     }
 
     /// How far the surfaces stay within the tolerance of each other from `p` along both eigenvectors of Q (see
@@ -8021,6 +7975,70 @@ fn zones_at_ends(curve: &TracedBranch, zones: [Option<TouchZone>; 2], (t0, t1): 
     let zoned = curve.with_touch_zones(zones);
     [(zones[0], Direction::Behind, t0), (zones[1], Direction::Ahead, t1)]
         .map(|(zone, direction, t)| zone.filter(|_| zoned.in_touch_zone(direction, t)))
+}
+
+/// The second order at `p` in an orthonormal basis (e₁, e₂) of the tangent plane of a: the entries (q₁₁, q₁₂,
+/// q₂₂) of Q = σ · II_b − II_a, with σ the sign of n_a · n_b, see the module. Empty where a normal or a fundamental
+/// form is not defined.
+#[allow(clippy::type_complexity)]
+fn second_order([a, b]: [&Surface; 2], p: &GuidePoint) -> Option<([Vec3; 2], [f64; 3])> {
+    let da = a.derivatives(p.uv_a.x, p.uv_a.y, 2);
+    let db = b.derivatives(p.uv_b.x, p.uv_b.y, 2);
+    let (na, nb, fa, fb) = (
+        da.normal()?,
+        db.normal()?,
+        da.fundamental_forms()?,
+        db.fundamental_forms()?,
+    );
+    let sigma = facing_sign(na, nb);
+    let e1 = na.any_perpendicular();
+    let e2 = na.cross(e1);
+    let q = |x: Vec3, y: Vec3| {
+        let (Some(xa), Some(ya), Some(xb), Some(yb)) = (
+            da.parameters_of(x),
+            da.parameters_of(y),
+            db.parameters_of(x),
+            db.parameters_of(y),
+        ) else {
+            return 0.0;
+        };
+        sigma * fb.second(xb, yb) - fa.second(xa, ya)
+    };
+    Some(([e1, e2], [q(e1, e1), q(e1, e2), q(e2, e2)]))
+}
+
+/// The four half directions of a crossing at `p`: the lines x in the common tangent plane with Q(x, x) = 0 for
+/// the indefinite Q of [`second_order`], both ways; each with the length s₀ = √(tol / |Q · x|) at which
+/// the band where the surfaces lie within the tolerance is as wide as the way from the crossing. With Q = m + r ·
+/// cos(2φ − 2α) in the angle φ from e₁ (m the mean of the eigenvalues, r half their difference, α the angle of the
+/// first eigenvector), the lines lie at φ = α ± acos(−m / r) / 2. Empty where Q is not indefinite.
+pub(crate) fn crossing_directions(surfaces: [&Surface; 2], p: &GuidePoint, tol: f64) -> Vec<(Vec3, f64)> {
+    let Some(([e1, e2], [q11, q12, q22])) = second_order(surfaces, p) else {
+        return Vec::new();
+    };
+    let eigen = SymmetricEigen2::new(q11, q12, q22);
+    let (mean, radius) = (eigen.mean(), eigen.radius());
+    if compare_exact(
+        mean.abs(),
+        radius,
+        "the mean against the radius of the eigenvalues: below it Q is indefinite and the arccosine defined, at \
+         it an eigenvalue is zero and no branch crosses",
+    ) != Ordering::Less
+    {
+        return Vec::new();
+    }
+    let axis = eigen.angle();
+    let tilt = acos(-mean / radius) / 2.0;
+    let mut out = Vec::with_capacity(4);
+    for angle in [axis + tilt, axis - tilt] {
+        let (s, c) = sin_cos(angle);
+        let x = e1 * c + e2 * s;
+        let qx = Vec2::new(q11 * c + q12 * s, q12 * c + q22 * s).length();
+        let length = sqrt(tol / qx);
+        out.push((x, length));
+        out.push((x * -1.0, length));
+    }
+    out
 }
 
 /// The parameter of the foot of `p` on the branch `r` if `p` lies on it within the tolerance `tol` and the deviation
@@ -10548,6 +10566,7 @@ mod tests {
         let shared = [-1.0, 1.0].map(|side| Vec3::new(side * 39.92918110558, -1.27788901394, 96.0));
         let zone = Some(TouchZone {
             length: 0.05,
+            foot: 0.05,
             end: Some(border),
         });
         // The parameter along the first loft falls ahead, towards the border: the direction behind runs away from it.
@@ -12929,6 +12948,7 @@ mod tests {
             .expect("the seed lies on both surfaces");
         let zone = Some(TouchZone {
             length: LOBE_ZONE,
+            foot: LOBE_ZONE,
             end: Some(end),
         });
         let curve = Arc::new(TracedBranch::new(pair, seed, false).with_touch_zones([zone, zone]));
@@ -13026,6 +13046,7 @@ mod tests {
         let (lobe, crossing) = lobe_into_its_crossing();
         let zone = Some(TouchZone {
             length: LOBE_ZONE,
+            foot: LOBE_ZONE,
             end: None,
         });
         let open = Arc::new(lobe.traced.as_ref().expect("traced").with_touch_zones([None, zone]));

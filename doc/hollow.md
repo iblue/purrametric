@@ -114,9 +114,9 @@ Eine Auswahl unter Zweigen gibt es nicht, weil nur der eine entsteht.
 
 Die Suche bleibt der allgemeine Fall, gegen den `branch_near` getestet ist. Offset Surface und Thicken verwenden denselben `skin`.
 
-## Edges mit einem tangentialen Ende (Vorschlag, nicht abgenommen, nicht gebaut)
+## Edges mit einem tangentialen Ende
 
-Anlass ist der Bug-Report 2026-11-25-182236: Loft von einem Kreis auf ein Rechteck, Hollow 9 mm nach innen, beide Enden offen. Die Seiten gehen am Kreis tangential ineinander über und stoßen zum Rechteck hin scharf aneinander.
+Abgenommen und gebaut am 25.11.2026. Anlass ist der Bug-Report 2026-11-25-182236: Loft von einem Kreis auf ein Rechteck, Hollow 9 mm nach innen, beide Enden offen. Die Seiten gehen am Kreis tangential ineinander über und stoßen zum Rechteck hin scharf aneinander.
 
 **Prinzip.** *Was der rohe Offset von einer scharfen Edge schon weiß, wird nicht gesucht: Sind ihre Faces an einem Punkt P tangential und haben sie denselben Abstand d, dann ist Q = P + d·n ein Punkt beider Offsets und damit ein Punkt der neuen Edge. Die neue Edge läuft durch jeden solchen Punkt geradeaus.*
 
@@ -134,13 +134,9 @@ Die Enden der Edge kommen wie bisher aus den Vertices. Ob das neue Ende vor oder
 
 Die erste Zeile ist die heutige Regel. Ist Q zugleich der neue Vertex (alle Faces des Vertex mit demselben Abstand), gilt die Zeile „sein Bild“ der Tabelle der Vertices unverändert, und die Kurve läuft über ihr Ende hinaus.
 
-**Was dafür gebaut werden müsste:**
+**Wo es steht:** Der Skin (`edge_plan` in `pm-operations`) sammelt je scharfer, offener Edge die Enden, an denen ihre Faces tangential sind und denselben Abstand haben, und gibt ihre Punkte Q mit. `branch_near` nimmt sie als bekannte Punkte der Schnittkurve; die Verfolgung endet in ihnen, und `branch_through` setzt die gegenüberliegende Hälfte an. Innerhalb der Zone s₀ = √(tol/\|Q(x, x)\|) liegen die Flächen quer zum Zweig weiter beisammen, als Q entfernt ist, die Punkte der Hälften sind dort nicht exakt. Die gemeinsame Kurve ist deshalb die erste Hälfte bis zu ihrem letzten Knoten außerhalb der Zone, zwei quintische Stücke, die sich in Q treffen (Punkt, halbe Richtung, Krümmung), und die andere Hälfte ab ihrem ersten Knoten außerhalb. Hälften in geschlossener Form auf einer Kurve sind diese Kurve über beide Bereiche. Der Offset des Lofts ist exakt ([offset-flaeche.md](offset-flaeche.md#stufen), Stufe 3); mit einem Fit hätten die Flächen statt der Kreuzung zwei Äste einer engen Hyperbel.
 
-1. **Offset-Fläche über dem Loft** ([offset-flaeche.md](offset-flaeche.md#stufen), Stufe 3). Heute ist der Offset eines Lofts ein Fit. Q liegt dann nur bis auf die Abweichung des Fits auf beiden Flächen, und statt der Kreuzung haben die Fits dort zwei Äste einer engen Hyperbel.
-2. **`branch_near` mit bekannten Kreuzungen.** Der Aufrufer gibt die Punkte Q mit; die Verfolgung endet in ihnen (die Zonen dafür gibt es: `TouchZone`, `crossing_directions`), setzt auf der anderen Seite in der gegenüberliegenden Richtung neu an und gibt beide Stücke als eine Kurve zurück. Sie erkennt keine Kreuzung selbst, sie weiß sie. Die Länge der Zone folgt wie überall aus der Toleranz, hier rund 0,03 mm (√(tol/|Q(x, x)|) bei einer Toleranz von 2·10⁻⁵ mm und einem Winkel, der um 0,018 je mm wächst).
-3. **Der Skin** gibt je scharfer Edge die Enden mit, an denen ihre Faces tangential sind (`agree`, die Prüfung gibt es) und denselben Abstand haben.
-
-Tests: zwei Regelflächen, die sich an einem Ende ihrer gemeinsamen Kante berühren, gegen die Punkte aus einer Newton-Lösung auf beiden Offsets; je ein Test für die Zeilen `EdgeLost`; der Bug-Report als Part-Test gegen die Ecken unten.
+Die Zeile „indefinit“ trifft auch zwei gleich große Rundungen, die sich in einer Ellipse schneiden und an einem Ende ihrer Edge tangential sind (6 Teile der Library): Dort ist die Kurve die Ellipse über beide Seiten von Q.
 
 **Nicht abgedeckt:** eine Edge, deren Faces in ihrem Inneren tangential werden (konvex, dann konkav). Für sie gälte dieselbe Regel, der Punkt P müsste aber auf der Edge gesucht werden.
 
@@ -149,7 +145,60 @@ Tests: zwei Regelflächen, die sich an einem Ende ihrer gemeinsamen Kante berüh
 25.11.2026. Alle drei Dicken werden ohne Fehler gebaut: 10 Faces, jede Wand eine Offset-Fläche mit vier Edges, keine Ecke in Q. Verglichen ist eine der vier Ecken in z = 0 mit der Newton-Lösung auf den exakten Offsets der geradlinig über z = 0 verlängerten Regelflächen:
 
 
-Der Neuaufbau ist der des ganzen Dokuments (Import und Shell). Unser Stand: `VertexSplits` nach rund 2,6 s (Release, nativ, ein Thread), davon 0,35 s in den 12 Schnitten zweier Flächen; wie sich der Rest auf die Fits der Offsets und die Suche der Vertices verteilt, ist nicht gemessen.
+Der Neuaufbau ist der des ganzen Dokuments (Import und Shell).
+
+Unser Stand (Release, nativ, ein Thread): vorher `VertexSplits` nach rund 2,6 s; mit der Offset-Fläche über dem Loft statt des Fits kam dasselbe Scheitern nach 24 ms; mit der Regel oben baut das Hollow in 88 ms. Volumen 277945,95136 mm³ gegen 277945,95162 mm³ aus einer unabhängigen Integration der Querschnitte (exakte Offsets der Regelflächen, je Höhe die Ecken mit Newton).
+
+## Vertices, die sich teilen
+
+Abgenommen am 25.11.2026, noch nicht gebaut.
+
+Anlass sind die Bug-Reports 2026-11-25-201929 (Hollow), -202059 und -202134 (Offset Surface) sowie die 11 Teile der Library, die an `VertexSplits` scheitern. Er ersetzt den offenen Punkt 3.
+
+**Prinzip.** *Eine Ecke einer Face endet dort, wo sich ihre beiden neuen Kanten auf dem Offset der Face treffen. Ein Vertex wird zu so vielen Punkten, wie seine Ecken verschiedene haben; die Strecke zwischen zwei Punkten gehört genau den Faces, deren Ecken sie trennt.* Die Regel der Stufen („enden die beiden Edges einer Ecke an verschiedenen Punkten, ist die Strecke zwischen ihnen eine Edge dieser Face und der Stufenfläche“) ist ihr Fall mit einer Stufe.
+
+Ob die Faces der Skin den Vertex ganz umlaufen, entscheidet, wem die Strecke gehört:
+
+| Vertex | Ecken | in R |
+|---|---|---|
+| ein Punkt für alle Ecken | treffen sich | der Vertex, wie heute |
+| an einer Stufe | enden verschieden | wie heute: Strecke zwischen Face und Stufenfläche |
+| am Rand der Faces (Sheet): die Faces laufen von einer Randkante zur anderen | die Ecken zweier Nachbarn f, g enden an verschiedenen Punkten ihrer gemeinsamen neuen Edge | die Edge f–g endet am ersten der beiden Punkte; von dort bis zum zweiten läuft die Face, die weiter reicht, auf derselben Kurve mit einer freien Edge weiter |
+| umlaufen, vier oder mehr Faces | enden verschieden | zwei Faces, die an dem Vertex nicht benachbart waren, werden Nachbarn: je drei Faces ein Punkt, zwischen zwei Punkten eine neue Edge, die der Schnitt der Offsets der beiden neuen Nachbarn ist (Zerlegung des Umlaufs in Dreiecke, k − 2 Punkte und k − 3 neue Edges bei k Faces) |
+| umlaufen, drei Faces | enden verschieden | `VertexSplits` (drei Faces haben einen gemeinsamen Punkt, oder ihre Schnittkurven sind nicht die, die zusammengehören) |
+
+**Welche Zerlegung.** Bei k Faces gibt es mehrere. Es gilt die eine, in der keine Face am Vertex umgestülpt ist: Ihre Ecke läuft von der ankommenden Kante über die neuen Edges zur abgehenden, ohne dass sie sich überschlägt. Das ist die Regel der Windungszahl (w ≥ 1), am Vertex gelesen. Erfüllt sie keine Zerlegung oder mehr als eine (Sattel), ist es `VertexSplits`.
+
+| Fall | Faces im Umlauf | Zerlegung |
+|---|---|---|
+| 201929: Verrundung, die in einem tangentialen Ende ausläuft (Breite 0) | Boden, A, Verrundung, B | A–B werden Nachbarn: Die Verrundung endet in Q mit einer Spitze, von Q bis zum Boden läuft die Edge A–B. Die andere (Verrundung bis zum Boden) schneidet die beiden Kanten der Verrundung vor dem Boden: überschlagen |
+| Vertex mit vier Wänden, deren Offsets sich nicht in einem Punkt treffen | vier | die Diagonale, deren Edge in allen vier Faces richtig herum läuft |
+| 202059, 202134: zwei Faces eines Sheets mit zwei Randkanten, deren Bilder die neue Edge an verschiedenen Stellen treffen | A, B, Rand | freie Edge der weiter reichenden Face |
+
+
+**Was dafür gebaut werden müsste:** der Plan eines Vertex mit mehreren Punkten (den es für Stufen gibt) für die zwei neuen Zeilen, die neue Edge als Schnitt zweier Offsets mit bekanntem Anfangspunkt, die Namen der neuen Edges und Vertices, und Thicken: Es verbindet die Ränder von Skin und Original mit Seitenflächen; an der freien Edge einer geteilten Ecke hat das Original einen Vertex, die Seitenfläche dort wäre ein Dreieck. Bis das gebaut ist, bleibt Thicken dort bei `VertexSplits`.
+
+## Verlängerung des Lofts
+
+Abgenommen am 25.11.2026, noch nicht gebaut.
+
+Anlass ist der Bug-Report 2026-11-25-201055: derselbe Loft, Hollow 4 mm nach innen, offen ist eine der vier Seiten. Am Kreis ist die geöffnete Seite A (Abstand 0) tangential zu ihren Nachbarn B (Abstand −4). Das ist die Zeile „tangential, verschiedene Abstände“ der Tabelle oben: Die Offsets liegen am Kreis parallel auseinander, und ob sie sich weiter hinten treffen, entscheidet allein, wie B über sein Ende hinaus verlängert wird.
+
+| | Verlängerung in u | Folge |
+|---|---|---|
+| unser Loft | Die Abbildung des Parameters wird verlängert, der Punkt läuft auf der Kurve des Schnitts weiter: am Kreis auf dem Kreis | Die versetzte Wand läuft am Kreis konzentrisch zu A (45,6 und 49,6 mm) und trifft A dort nie. Der Zweig A ∩ B' kommt bis z = 10,6 mm herunter und steigt wieder; die Ebene des Bodens (z = 4) erreicht er nicht |
+
+**Prinzip.** *Ein Loft verlängert sich wie die Fläche, die er ist, nicht wie die Kurven, aus denen er gebaut ist: über sein Ende in u hinaus läuft jeder Schnitt geradeaus weiter, nach derselben Regel wie ein NURBS (C2-Übergang, dann Strahl).* In v tut er das schon. Das gilt für Loft und Guided Loft.
+
+| Schnitt | heute | dann |
+|---|---|---|
+| Linie | geradeaus | geradeaus (dasselbe) |
+| Kreisbogen, Ellipse | auf dem Kreis bzw. der Ellipse | Übergang und Strahl |
+| Stück eines Splines | auf dem Rest des Splines, dahinter dessen Verlängerung | Übergang und Strahl |
+
+Dazu gehört die Regel, dass die Bereiche der Faces wachsen, auch wenn ein **Vertex** jenseits liegt (heute nur für Edges): Endet der Zweig einer Edge am Bereich ihrer Faces auf dem Weg zu seinem Vertex, werden beide Faces doppelt so weit versetzt. Das ist als Versuch gebaut und wieder herausgenommen: Ohne die Verlängerung geradeaus wächst der Bereich, und der Vertex kommt trotzdem nicht.
+
+**Kosten:** die Auswertung, die Einschlüsse und die Schranken eines Schnitts jenseits von [0, 1] (`CurvePiece`, der Guided Loft entsprechend), die Enden der Spans dort. **Risiko:** Extend, Boolean und Verrundung, die einen Loft über sein u-Ende hinaus verwenden, ändern dort ihre Form.
 
 ## Verschachtelte Differenz
 

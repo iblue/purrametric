@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-25-181832: the loft from a circle to a rectangle hollowed by 9 inwards, open at the rectangle, the end and the floor at the circle deleted and the four walls extended by 10 at their free edges (Extend 1). Reported as a kernel error. Extended by more than about 8 the walls ended short, because their offsets were fits over a region only that wide; as offset surfaces they run on."
+# The numbers: the sheet has 62220.860 of area before the extend, and the area grows evenly with the length of the extend,
+# by 254.8 per length at first and 255.0 at 12: 63494.940 at 5, 64514.412 at 9, 65279.389 at 12.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 9
+edges = 24
+vertices = 16
+genus = 0
+area = 64769.35885033897

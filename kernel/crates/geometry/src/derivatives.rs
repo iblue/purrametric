@@ -335,6 +335,41 @@ impl SurfaceDerivatives {
         }
     }
 
+    /// The second derivative (u″, v″) of a curve on the surface with the rate `rate` = (u′, v′) and the second derivative
+    /// `second` in space: C″ = S_u u″ + S_v v″ + S_uu u′² + 2 S_uv u′v′ + S_vv v′², solved for the tangential part
+    /// ([`SurfaceDerivatives::parameters_of`]).
+    ///
+    /// # Parameters
+    /// - `rate`: the first derivative of the curve in the parameter plane.
+    /// - `second`: the second derivative of the curve in space.
+    ///
+    /// # Returns
+    /// The second derivative in the parameter plane; nothing where the surface is singular.
+    ///
+    /// # Preconditions
+    /// The order is at least 2.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cylinder, Frame, SurfaceEval};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // Around a cylinder of radius 2 at unit speed, with the rate 1/2: the angle grows evenly.
+    /// let cylinder = Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    /// let d = cylinder.derivatives(0.0, 0.0, 2);
+    /// let around = d.acceleration_of(Vec2::new(0.5, 0.0), Vec3::X * -0.5).expect("regular");
+    /// assert!(around.length() < 1e-15);
+    /// ```
+    pub fn acceleration_of(&self, rate: Vec2, second: Vec3) -> Option<Vec2> {
+        let bent = self.at(2, 0) * (rate.x * rate.x)
+            + self.at(1, 1) * (2.0 * rate.x * rate.y)
+            + self.at(0, 2) * (rate.y * rate.y);
+        self.parameters_of(second - bent)
+    }
+
     /// The gradient and the Hessian of D(u, v) = ½·|S(u, v) − p|² at the point: the gradient ((S − p) · S_u, (S − p) ·
     /// S_v) and the Hessian with the entries S_i · S_j + (S − p) · S_ij for i, j in {u, v}. The gradient vanishes
     /// where `p` projects onto the surface; the Hessian is the Jacobian Newton needs for that projection. The
@@ -969,6 +1004,31 @@ impl PCurveDerivatives {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_acceleration_of_a_curve_on_a_surface_inverts_the_chain_rule() {
+        // A curve on a torus with the rate (u', v') and the second derivative (u'', v''): what the chain rule makes of
+        // them in space gives them back, also with a part along the normal, which no curve on the surface has.
+        let frame = crate::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = crate::Surface::Torus(crate::Torus::new(frame, 5.0, 2.0));
+        let (rate, second) = (Vec2::new(0.7, -0.3), Vec2::new(-0.2, 0.9));
+        let d = crate::SurfaceEval::derivatives(&torus, 0.4, 1.1, 2);
+        let mut on = PCurveDerivatives::new(2);
+        on.set(0, Vec2::new(0.4, 1.1));
+        on.set(1, rate);
+        on.set(2, second);
+        let bent = d.along_curve(&on).at(2);
+        let normal = crate::SurfaceEval::normal(&torus, 0.4, 1.1);
+        for w in [bent, bent + normal * 3.0] {
+            let back = d.acceleration_of(rate, w).expect("a regular tangent plane");
+            assert!((back - second).length() < 1e-12, "{back:?}");
+        }
+        // Where the surface is singular there is none: both parameters run one way.
+        let mut flat = SurfaceDerivatives::new(2);
+        flat.set(1, 0, Vec3::X);
+        flat.set(0, 1, Vec3::X);
+        assert_eq!(flat.acceleration_of(rate, bent), None);
+    }
 
     #[test]
     fn the_derivatives_along_a_curve_on_a_surface_follow_the_chain_rule() {

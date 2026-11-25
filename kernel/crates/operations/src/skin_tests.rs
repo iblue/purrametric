@@ -61,7 +61,7 @@ fn skin_of(world: &mut World, body: BodyId, distance: f64) -> BodyId {
     name_all(world);
     let faces = faces_of(world, body);
     let before = counts(world, body);
-    let skin = world
+    let skins = world
         .offset_faces(&faces, distance, |cell| match cell {
             SkinCell::Body => name(Token::Body, 9),
             SkinCell::Face(source) => Name::created(name(Token::Extrude, 9), Token::Face, vec![source.clone()]),
@@ -72,6 +72,9 @@ fn skin_of(world: &mut World, body: BodyId, distance: f64) -> BodyId {
             ),
         })
         .expect("the faces have a skin");
+    let [skin] = skins.as_slice() else {
+        panic!("the faces of one shell have one skin, not {}", skins.len());
+    };
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     assert_eq!(counts(world, skin.body), before, "the topology stays");
     assert_eq!(
@@ -392,6 +395,40 @@ fn four_faces_whose_offsets_share_a_point_keep_their_vertex() {
         "{}",
         area(&world, skin)
     );
+}
+
+#[test]
+fn faces_that_share_no_edge_have_a_skin_each() {
+    // Of a pyramid two opposite sides, which share its apex and no edge: two sheets. With the sides between them they
+    // hang together.
+    let mut world = World::new();
+    let body = pyramid(&mut world, [(10.0, 0.0), (0.0, 10.0), (-10.0, 0.0), (0.0, -10.0)]);
+    name_all(&mut world);
+    let faces = faces_of(&world, body);
+    let beside = |a: FaceId, b: FaceId| {
+        let lanes = world.face(a).lanes();
+        lanes
+            .filter_map(|lane| lane.partner())
+            .any(|lane| lane.face().id() == b)
+    };
+    let (first, second) = faces
+        .iter()
+        .flat_map(|&a| faces.iter().map(move |&b| (a, b)))
+        .find(|&(a, b)| a < b && !beside(a, b))
+        .expect("opposite sides share no edge");
+    let skins = world
+        .offset_faces(&[first, second], 1.0, |_| name(Token::Body, 9))
+        .expect("planes have offsets");
+    assert_eq!(skins.len(), 2, "a sheet per face");
+    for (skin, face) in skins.iter().zip([first, second]) {
+        assert_eq!(counts(&world, skin.body), (1, 3, 3), "a triangle of its own");
+        assert_eq!(skin.faces[0].0, face, "in the order of the faces given");
+    }
+    let skins = world
+        .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
+        .expect("planes have offsets");
+    assert_eq!(skins.len(), 1, "the sides between hold both");
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
 }
 
 #[test]

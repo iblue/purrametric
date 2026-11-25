@@ -496,10 +496,11 @@ impl<const N: usize> Jet3<Range, N> {
     }
 }
 
-/// The derivatives of g ∘ f at a point up to the order 3, from those of g at f(x) (`outer`) and those of f at x
+/// The derivatives of g ∘ f at a point up to the order 4, from those of g at f(x) (`outer`) and those of f at x
 /// (`inner`), by the rule of Faà di Bruno: (g ∘ f)′ = g′ f′, (g ∘ f)″ = g″ f′² + g′ f″, (g ∘ f)‴ = g‴ f′³ +
-/// 3 g″ f′ f″ + g′ f‴. Place k of each holds the k-th derivative; places above the order of either are taken as given (0 for a
-/// derivative not computed gives 0 where it enters).
+/// 3 g″ f′ f″ + g′ f‴, (g ∘ f)⁗ = g⁗ f′⁴ + 6 g‴ f′² f″ + g″ (3 f″² + 4 f′ f‴) + g′ f⁗. Place k of each holds the k-th
+/// derivative; places above the order of either are taken as given (0 for a derivative not computed gives 0 where it
+/// enters).
 ///
 /// # Parameters
 /// - `outer`: the derivatives of g at f(x).
@@ -509,10 +510,10 @@ impl<const N: usize> Jet3<Range, N> {
 /// The derivatives of g ∘ f at x; place 0 is g(f(x)) as given.
 ///
 /// # Preconditions
-/// 1 ≤ N ≤ 4.
+/// 1 ≤ N ≤ 5.
 ///
 /// # Cost
-/// O(1), about twenty operations on `P`.
+/// O(1), about twenty operations on `P` up to the order 3, thirty up to 4.
 ///
 /// # Examples
 /// ```
@@ -523,8 +524,8 @@ impl<const N: usize> Jet3<Range, N> {
 /// ```
 pub fn composed<P: VectorSpace, const N: usize>(outer: [P; N], inner: [f64; N]) -> [P; N] {
     assert!(
-        (1..=4).contains(&N),
-        "the chain rule is written out up to the order 3, asked for {}",
+        (1..=5).contains(&N),
+        "the chain rule is written out up to the order 4, asked for {}",
         N - 1
     );
     let mut d = [P::ZERO; N];
@@ -538,6 +539,13 @@ pub fn composed<P: VectorSpace, const N: usize>(outer: [P; N], inner: [f64; N]) 
     if N > 3 {
         d[3] =
             outer[3] * (inner[1] * inner[1] * inner[1]) + outer[2] * (3.0 * inner[1] * inner[2]) + outer[1] * inner[3];
+    }
+    if N > 4 {
+        let square = inner[1] * inner[1];
+        d[4] = outer[4] * (square * square)
+            + outer[3] * (6.0 * square * inner[2])
+            + outer[2] * (3.0 * inner[2] * inner[2] + 4.0 * inner[1] * inner[3])
+            + outer[1] * inner[4];
     }
     d
 }
@@ -687,6 +695,18 @@ mod tests {
         let inner = [y, 2.0 * x, 2.0, 0.0];
         assert!(close(composed(outer, inner), power(6, x).derivatives()));
         assert_eq!(composed([1.0, 2.0], [3.0, 4.0]), [1.0, 8.0]);
+        // The order 4 on (x³)² = x⁶ at x = 2, g(y) = y² at y = 8: 6 · 5 · 4 · 3 · x².
+        let cube = [8.0, 12.0, 12.0, 6.0, 0.0];
+        assert_eq!(
+            composed([64.0, 16.0, 2.0, 0.0, 0.0], cube),
+            [64.0, 192.0, 480.0, 960.0, 1440.0]
+        );
+        // Every term of it: g(y) = y⁴ + y³ at y = 2, f with the derivatives 3, 5, 7, 11.
+        let outer = [24.0, 44.0, 60.0, 54.0, 24.0];
+        assert_eq!(
+            composed(outer, [2.0, 3.0, 5.0, 7.0, 11.0])[4],
+            24.0 * 81.0 + 54.0 * 270.0 + 60.0 * (75.0 + 84.0) + 44.0 * 11.0
+        );
     }
 
     /// (a · b − c) / a, written once over any arithmetic.

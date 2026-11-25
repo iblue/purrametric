@@ -229,6 +229,48 @@ fn a_box_far_from_the_origin_is_as_tight_as_near_it() {
 }
 
 #[test]
+fn the_fourth_derivatives_match_differences_inside_and_on_the_extensions() {
+    for s in lofts() {
+        assert!(s.has_fourth_derivatives());
+        let v1 = top(&s);
+        for (u, v) in [
+            (0.13, 0.3 * v1),
+            (0.71, 0.83 * v1),
+            (-0.1, 0.4 * v1),
+            (1.07, 0.6 * v1),
+            (0.4, -0.2 * v1),
+            (0.6, 1.1 * v1),
+        ] {
+            check_fourth_derivatives(&s, u, v);
+        }
+    }
+    // Between the nodes a weight is at most cubic: the derivative four times across the sections is 0.
+    assert_eq!(
+        four().fourth_derivatives(0.3, 0.7).expect("closed forms")[0],
+        Vec3::ZERO
+    );
+}
+
+#[test]
+fn at_a_node_the_fourth_derivative_along_the_section_is_that_of_the_section() {
+    use crate::derivatives::NEXT_DERIVATIVE_ORDER;
+    for s in lofts() {
+        for (section, &v) in s.sections().iter().zip(s.blend().nodes()) {
+            let fourth = s.fourth_derivatives(0.37, v).expect("closed forms");
+            assert_eq!(fourth[NEXT_DERIVATIVE_ORDER], section.fourth_derivative(0.37));
+        }
+    }
+}
+
+#[test]
+fn a_loft_to_a_point_has_fourth_derivatives() {
+    let point = LoftSection::of_point(Vec3::new(0.0, 0.0, 3.0));
+    assert_eq!(point.fourth_derivative(0.5), Vec3::ZERO);
+    let cone = LoftSurface::new(vec![arc(), point], LoftBlend::new(&[0.0, 1.0]));
+    check_fourth_derivatives(&cone, 0.4, 0.5);
+}
+
+#[test]
 fn the_derivative_bounds_hold_and_tighten_with_the_region() {
     // Over a whole face the ranges of the sections add without their cancellation, the more the more sections; over
     // a small region the bounds approach the largest speeds.

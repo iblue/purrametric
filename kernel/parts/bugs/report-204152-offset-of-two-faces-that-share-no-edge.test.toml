@@ -1,0 +1,30 @@
+description = "Bug report 2026-11-25-204152: a loft from a circle to a rectangle with one edge rounded by 12, its ends deleted, and the round and a side that shares no edge with it offset by 5 (OffsetSurface 1). Reported as a kernel bug: the two offsets were one sheet of two shells. Each connected piece is a sheet of its own."
+# The numbers: the loft keeps its five faces; a sheet with the side, four edges, and one with the round, which ends in a
+# point where the sides beside it become tangent: three edges.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 5
+edges = 14
+vertices = 9
+genus = 0
+area = 33954.280277749
+
+[[bodies]]
+name = "OffsetSurface 1 · Body() ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)))›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 9077.824933739057
+
+[[bodies]]
+name = "OffsetSurface 1 · Body() ‹OffsetSurface 1: Twin, Around(OffsetSurface 1 · Face(Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))))›"
+shells = 1
+faces = 1
+edges = 3
+vertices = 3
+genus = 0
+area = 1603.9038147971958

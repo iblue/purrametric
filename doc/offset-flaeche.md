@@ -132,7 +132,7 @@ Zähler des Hollow: 774.175 Auswertungen von Flächen, 1.936.339 von Kurven, 85 
 
 ## Stand
 
-Abgenommen am 25.11.2026. Gebaut sind die Stufen 1 und 2. Die Zeiten stehen in [hollow.md](hollow.md#messung-teil-204146).
+Abgenommen am 25.11.2026. Gebaut sind die Stufen 1 und 2 und von Stufe 3 der Loft. Die Zeiten stehen in [hollow.md](hollow.md#messung-teil-204146).
 
 ## Entscheidungen
 
