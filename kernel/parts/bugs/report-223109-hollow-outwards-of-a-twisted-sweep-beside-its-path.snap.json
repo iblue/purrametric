@@ -1,0 +1,108 @@
+{
+  "test": "bugs/report-223109-hollow-outwards-of-a-twisted-sweep-beside-its-path",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 36,
+      "vertices": 24,
+      "genus": 1,
+      "volume": 10157.65120321508,
+      "area": 7008.067243538915,
+      "centroid": [
+        0.10176612283603714,
+        17.003698256444864,
+        -0.349342431565458
+      ],
+      "min": [
+        -41.52499232632846,
+        -11.815448219579304,
+        -11.567350654208006
+      ],
+      "max": [
+        41.509915732592766,
+        40.57403832423915,
+        10.581739367738928
+      ],
+      "faceNames": [
+        "Hollow 3 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1))",
+        "Hollow 3 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2))",
+        "Hollow 3 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3))",
+        "Hollow 3 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4))",
+        "Hollow 3 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5))",
+        "Hollow 3 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6))",
+        "Hollow 3 · Side(Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))",
+        "Hollow 3 · Side(Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5)",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 713,
+        "NewtonSolves": 82,
+        "NewtonSteps": 10,
+        "Projections": 104
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {
+        "CurveEvaluations": 12,
+        "Projections": 1
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 68,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 8587,
+        "CurveSurfaceIntersections": 1,
+        "Projections": 3,
+        "QuadratureIntervals": 208,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 2676
+      }
+    },
+    {
+      "feature": "Hollow 3",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 160141,
+        "CurveSurfaceIntersections": 28,
+        "FaceIntersections": 12,
+        "IsolationParts": 8664,
+        "LeafCopies": 15,
+        "MarchingSteps": 432,
+        "NewtonSolves": 3528,
+        "NewtonSteps": 4160,
+        "NotConverged": 14,
+        "Projections": 668,
+        "QuadratureIntervals": 3127,
+        "RootSteps": 562,
+        "SubdivisionPairs": 40,
+        "SurfaceEvaluations": 102360,
+        "SurfaceIntersections": 30
+      }
+    }
+  ]
+}

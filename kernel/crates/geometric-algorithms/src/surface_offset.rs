@@ -404,6 +404,11 @@ pub(crate) fn inverted_by(surface: &Surface, distance: f64) -> bool {
     }
 }
 
+/// How often the room around a region is halved in the search for the part of it a proven or fitted offset has
+/// ([`with_part_of_room`]): three halvings find that part to an eighth of the room, at the cost of three more offsets
+/// where the offset over all of the room fails.
+const ROOM_HALVINGS: usize = 3;
+
 /// See [`crate::GeometricAlgorithmsSurface::offset_with_room`].
 pub(crate) fn offset_with_room(
     surface: &Surface,
@@ -437,9 +442,41 @@ pub(crate) fn offset_with_room(
         | Surface::Blend(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)
-        | Surface::GuidedLoft(_) => held,
+        | Surface::GuidedLoft(_) => return Ok(with_part_of_room(surface, distance, (found, held), around)),
     };
     Ok((found, has))
+}
+
+/// The offset of `surface` by `distance` over the largest part of the room between `held` and `around` that it is
+/// found over: of the regions that hold `held` and the share s of the room on every side, the one of the largest s
+/// in [0, 1) the halving of the room comes to in [`ROOM_HALVINGS`] steps, between the offset over `held` (`over`,
+/// with its region) and none over `around`.
+///
+/// # Preconditions
+/// `around` contains `held`; `surface` has no offset over `around`, and `over` is its offset over `held`.
+///
+/// # Cost
+/// [`ROOM_HALVINGS`] times that of [`offset`].
+fn with_part_of_room(
+    surface: &Surface,
+    distance: f64,
+    over: (SurfaceOffset, Box2),
+    around: Box2,
+) -> (SurfaceOffset, Box2) {
+    let held = over.1;
+    let (mut has, mut with, mut without) = (over, 0.0, 1.0);
+    for _ in 0..ROOM_HALVINGS {
+        let share = (with + without) / 2.0;
+        let part = Box2::new(
+            held.min + (around.min - held.min) * share,
+            held.max + (around.max - held.max) * share,
+        );
+        match offset(surface, distance, part) {
+            Ok(found) => (has, with) = ((found, part), share),
+            Err(_) => without = share,
+        }
+    }
+    has
 }
 
 /// The failure where `surface` is not defined and regular over the whole of `region`, with the reason of a side at
@@ -1025,9 +1062,10 @@ mod tests {
     }
 
     #[test]
-    fn a_proven_offset_has_all_the_room_or_none() {
-        // The graph z = x² / 2 as a NURBS surface: at x = 0 its radius of curvature is 1, at x = 2 and beyond above
-        // 11. Towards its centres by 2 it has an offset over x in [2, 3], and none over a region that holds x = 0.
+    fn a_proven_offset_has_the_part_of_its_room_it_is_proven_over() {
+        // The graph z = x² / 2 as a NURBS surface: its radius of curvature is (1 + x²) to the power of 1.5, 1 at
+        // x = 0, 2 near x = 0.77 and above 11 from x = 2. Towards its centres by 2 it has an offset over x in [2, 3],
+        // and none over a region that holds x = 0.
         let breaks = vec![-1.0, 1.0, 4.0];
         let (bowl, _) = NurbsSurface::fit(breaks.clone(), vec![-1.0, 0.0, 1.0], [false; 2], |x, y| {
             Ok(Vec3::new(x, y, 0.5 * x * x))
@@ -1040,8 +1078,23 @@ mod tests {
         let around = Box2::new(Vec2::new(-0.5, -0.8), Vec2::new(3.5, 0.8));
         assert_eq!(offset(&bowl, inwards, around).err(), Some(SurfaceOffsetError::Focal));
         let (found, has) = offset_with_room(&bowl, inwards, held, around).expect("far from the bottom of the bowl");
-        assert_eq!(has, held);
-        check(&bowl, &found, inwards, held, 2.0 * FIT_ACCURACY);
+        // Of the room down to x = −0.5 it has what the halving comes to: half of it reaches x = 0.75, below the
+        // centres; a quarter does not, and three eighths, down to x = 1.0625, do not either.
+        let with_share = |share: f64| {
+            Box2::new(
+                held.min + (around.min - held.min) * share,
+                held.max + (around.max - held.max) * share,
+            )
+        };
+        assert_eq!(has, with_share(0.375));
+        assert_eq!(has.min.x, 1.0625);
+        assert_eq!(
+            offset(&bowl, inwards, with_share(0.5)).err(),
+            Some(SurfaceOffsetError::Focal)
+        );
+        // It is the offset over that part.
+        assert_eq!(offset(&bowl, inwards, has).as_ref(), Ok(&found));
+        check(&bowl, &found, inwards, has, 2.0 * FIT_ACCURACY);
         // To the other side there is no centre of curvature, and the offset has all the room.
         let (_, has) = offset_with_room(&bowl, -inwards, held, around).expect("away from the centres");
         assert_eq!(has, around);

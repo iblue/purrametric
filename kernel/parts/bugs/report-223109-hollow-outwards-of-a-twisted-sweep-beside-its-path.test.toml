@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-26-223109: a hexagon swept along an arc of a spline with a twist of 71 degrees, 5.7 beside its path towards the centres of its curvature, hollowed by 3 outwards, open at both ends (Hollow 3). Beside two of its sides the offset is not proven regular over all of the room of 3 for the new edges, near a centre of curvature at the apex of the path; those offsets kept no room at all, a new edge left its region, and the hollow failed with VertexSplits."
+# The numbers are the kernel's.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 1
+volume = 10157.65120321508
+area = 7008.067243538915
+centroid = [0.10176612283603714, 17.003698256444864, -0.349342431565458]
+
+[budget.time_ms]
+"Hollow 3" = 600

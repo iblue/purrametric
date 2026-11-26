@@ -1425,10 +1425,12 @@ pub trait GeometricAlgorithmsSurface {
     /// around it: over as much of `around` as the offset is a surface over. For what is followed along the border of
     /// `held` and needs the offset on either side of it, e.g. the intersection of two offsets along a new edge.
     ///
-    /// The offset over all of `around` is taken where there is one. Otherwise it is the offset over `held`; a closed
-    /// form, which is a surface over all of its own domain, keeps the part of `around` it is defined over (a cone up
-    /// to its apex, a torus about a negative middle radius up to its pole), and a proven or fitted offset, which
-    /// holds over the region it was made for, keeps `held` alone.
+    /// The offset over all of `around` is taken where there is one. Otherwise a closed form, which is a surface over
+    /// all of its own domain, is the offset over `held` and keeps the part of `around` it is defined over (a cone up
+    /// to its apex, a torus about a negative middle radius up to its pole). A proven or fitted offset holds over the
+    /// region it was made for: it is the offset over the largest region it is found over of those that hold `held`
+    /// and the same share of the room on every side, the share found by halving it three times, to an eighth of the
+    /// room.
     ///
     /// # Parameters
     /// - `distance`: the signed distance along the normal of the surface, in mm.
@@ -1446,7 +1448,8 @@ pub trait GeometricAlgorithmsSurface {
     /// Those of [`GeometricAlgorithmsSurface::offset`] over `held`.
     ///
     /// # Cost
-    /// That of [`GeometricAlgorithmsSurface::offset`] over `around`, and over `held` as well where the first fails.
+    /// That of [`GeometricAlgorithmsSurface::offset`] over `around`; where that fails, over `held` as well, and for a
+    /// proven or fitted offset over three regions between the two.
     ///
     /// # Examples
     /// ```
