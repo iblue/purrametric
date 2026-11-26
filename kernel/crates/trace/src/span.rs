@@ -17,6 +17,8 @@ pub enum Span {
     Feature,
     /// Features: naming at the end of a feature.
     Naming,
+    /// Features: the full check of one body the feature created or changed, at its end.
+    FeatureCheck,
     /// Operations: a planar sheet from a profile.
     PlanarSheet,
     /// Operations: a sheet from a polygon in the parameter plane of a surface.
@@ -31,30 +33,53 @@ pub enum Span {
     Loft,
     /// Operations: the import of solids from a boundary description.
     Import,
+    /// Operations: the table of an arrangement of faces, its phases 1 to 4: the candidate pairs, the answers of all
+    /// pairs, the cuts of the faces and the groups of the points.
+    ArrangementTable,
+    /// Operations: phase 2 of the table of an arrangement for one pair below face against face (a vertex or an edge
+    /// against a vertex, an edge or a face): its events and the sections of edges lying on the other participant.
+    ArrangementEvents,
+    /// Operations: phase 3 of the table of an arrangement for one pair of faces: the pieces of the intersection of
+    /// their surfaces between the events, or the two faces lying on each other.
+    ArrangementCut,
+    /// Operations: phase 3b of the table of an arrangement: the events of every cut piece on the third faces whose
+    /// boxes meet it.
+    ArrangementEventsOnCuts,
+    /// Operations: phase 4 of the table of an arrangement: all points in groups, the cut pieces split at the groups of
+    /// their events on them.
+    ArrangementGroup,
+    /// Operations: the plan of the imprinting of an arrangement, from its table, before the world changes.
+    ArrangementPlan,
+    /// Operations: the imprinting of an arrangement: its plan carried out on the world.
+    ArrangementImprint,
+    /// Operations: the joining of the imprinted participants of an arrangement along their cut edges.
+    ArrangementJoin,
     /// Operations: a boolean.
     Boolean,
-    /// Operations: phase 1 of the boolean, presorting.
-    BooleanPresort,
-    /// Operations: phase 2 of the boolean, events.
-    BooleanEvents,
-    /// Operations: phase 3 of the boolean, intersection curves.
-    BooleanCurves,
-    /// Operations: phase 4 of the boolean, grouping.
-    BooleanGroup,
-    /// Operations: phase 5 of the boolean, imprinting.
-    BooleanImprint,
-    /// Operations: phase 6 of the boolean, classification.
+    /// Operations: the classification of a boolean: every region of the imprinted operands inside, outside or on.
     BooleanClassify,
-    /// Operations: phase 7 of the boolean, assembly.
+    /// Operations: the assembly of a boolean: the chosen pieces joined into shells and bodies.
     BooleanAssemble,
-    /// Operations: phase 8 of the boolean, the check.
+    /// Operations: the check of the topology at the end of a boolean.
     BooleanCheck,
+    /// Operations: merging the faces side by side on one surface across the edges an operation passes.
+    MergeFaces,
     /// Operations: a blend.
     Blend,
     /// Operations: phase A of the blend, the definition.
     BlendDefinition,
     /// Operations: phase B of the blend, the geometry.
     BlendGeometry,
+    /// Operations: in phase B of the blend, the blend surface of one edge of a chain.
+    BlendOfEdge,
+    /// Operations: in phase B of the blend, one piece of the sheet: the blend of one edge over its range, its contact
+    /// curves traced against the loops of their supports, and its rims.
+    BlendPiece,
+    /// Operations: in phase B of the blend, the changes of support of all pieces: where a contact curve leaves its
+    /// support over an edge, the pieces beyond it.
+    BlendChangeSupports,
+    /// Operations: inside [`Span::BlendChangeSupports`], the walk of one piece beyond one change of its support.
+    BlendWalkBeyond,
     /// Operations: phase C of the blend, sewing.
     BlendSew,
     /// Operations: phase D of the blend, the check.
@@ -65,8 +90,16 @@ pub enum Span {
     MassProperties,
     /// Analysis: the deep check.
     DeepCheck,
+    /// Face algorithms: the crossings of a curve on the surface of a face with the boundary of the face.
+    Crossings,
+    /// Face algorithms: whether two faces whose surfaces meet along a ring lie on each other, and how they face.
+    FaceCoincidence,
+    /// Face algorithms: the intersection of two faces, the pieces of the intersection of their surfaces in both.
+    FaceIntersection,
     /// Sketch: solving a sketch.
     SketchSolve,
+    /// Geometric algorithms: the curve in the parameter plane of a surface on which a curve in space lies, fitted.
+    PCurveOnSurface,
     /// Geometric algorithms: one intersection of two surfaces, with the kinds of both (e.g. `"Plane"`, `"Blend"`),
     /// from [`TraceLevel::Calls`].
     SurfaceIntersection(&'static str, &'static str),
@@ -77,12 +110,16 @@ pub enum Span {
     /// directly inside the span of the intersection, from [`TraceLevel::Calls`]. An intersection without it took its
     /// closed form.
     IntersectionWay(&'static str),
+    /// Geometry: the fit of a B-spline curve, open or closed, to an exact curve.
+    CurveFit,
+    /// Geometry: the fit of a B-spline surface to an exact surface.
+    SurfaceFit,
     /// All layers: one slot of a parallel phase, see [`crate::TraceFork`].
     Slot(u32),
 }
 
 impl Span {
-    /// The identifier of the span, as in the source, without its data (e.g. `"BooleanCurves"`, `"Slot"`).
+    /// The identifier of the span, as in the source, without its data (e.g. `"ArrangementCut"`, `"Slot"`).
     ///
     /// # Cost
     /// O(1), no allocation.
@@ -90,6 +127,7 @@ impl Span {
         match self {
             Span::Feature => "Feature",
             Span::Naming => "Naming",
+            Span::FeatureCheck => "FeatureCheck",
             Span::PlanarSheet => "PlanarSheet",
             Span::SurfaceSheet => "SurfaceSheet",
             Span::Extrude => "Extrude",
@@ -97,27 +135,41 @@ impl Span {
             Span::Sweep => "Sweep",
             Span::Loft => "Loft",
             Span::Import => "Import",
+            Span::ArrangementTable => "ArrangementTable",
+            Span::ArrangementEvents => "ArrangementEvents",
+            Span::ArrangementCut => "ArrangementCut",
+            Span::ArrangementEventsOnCuts => "ArrangementEventsOnCuts",
+            Span::ArrangementGroup => "ArrangementGroup",
+            Span::ArrangementPlan => "ArrangementPlan",
+            Span::ArrangementImprint => "ArrangementImprint",
+            Span::ArrangementJoin => "ArrangementJoin",
             Span::Boolean => "Boolean",
-            Span::BooleanPresort => "BooleanPresort",
-            Span::BooleanEvents => "BooleanEvents",
-            Span::BooleanCurves => "BooleanCurves",
-            Span::BooleanGroup => "BooleanGroup",
-            Span::BooleanImprint => "BooleanImprint",
             Span::BooleanClassify => "BooleanClassify",
             Span::BooleanAssemble => "BooleanAssemble",
             Span::BooleanCheck => "BooleanCheck",
+            Span::MergeFaces => "MergeFaces",
             Span::Blend => "Blend",
             Span::BlendDefinition => "BlendDefinition",
             Span::BlendGeometry => "BlendGeometry",
+            Span::BlendOfEdge => "BlendOfEdge",
+            Span::BlendPiece => "BlendPiece",
+            Span::BlendChangeSupports => "BlendChangeSupports",
+            Span::BlendWalkBeyond => "BlendWalkBeyond",
             Span::BlendSew => "BlendSew",
             Span::BlendCheck => "BlendCheck",
             Span::Tessellation => "Tessellation",
             Span::MassProperties => "MassProperties",
             Span::DeepCheck => "DeepCheck",
+            Span::Crossings => "Crossings",
+            Span::FaceCoincidence => "FaceCoincidence",
+            Span::FaceIntersection => "FaceIntersection",
             Span::SketchSolve => "SketchSolve",
+            Span::PCurveOnSurface => "PCurveOnSurface",
             Span::SurfaceIntersection(..) => "SurfaceIntersection",
             Span::CurveSurfaceIntersection(..) => "CurveSurfaceIntersection",
             Span::IntersectionWay(_) => "IntersectionWay",
+            Span::CurveFit => "CurveFit",
+            Span::SurfaceFit => "SurfaceFit",
             Span::Slot(_) => "Slot",
         }
     }
@@ -134,6 +186,7 @@ impl Span {
             }
             Span::Feature
             | Span::Naming
+            | Span::FeatureCheck
             | Span::PlanarSheet
             | Span::SurfaceSheet
             | Span::Extrude
@@ -141,24 +194,38 @@ impl Span {
             | Span::Sweep
             | Span::Loft
             | Span::Import
+            | Span::ArrangementTable
+            | Span::ArrangementEvents
+            | Span::ArrangementCut
+            | Span::ArrangementEventsOnCuts
+            | Span::ArrangementGroup
+            | Span::ArrangementPlan
+            | Span::ArrangementImprint
+            | Span::ArrangementJoin
             | Span::Boolean
-            | Span::BooleanPresort
-            | Span::BooleanEvents
-            | Span::BooleanCurves
-            | Span::BooleanGroup
-            | Span::BooleanImprint
             | Span::BooleanClassify
             | Span::BooleanAssemble
             | Span::BooleanCheck
+            | Span::MergeFaces
             | Span::Blend
             | Span::BlendDefinition
             | Span::BlendGeometry
+            | Span::BlendOfEdge
+            | Span::BlendPiece
+            | Span::BlendChangeSupports
+            | Span::BlendWalkBeyond
             | Span::BlendSew
             | Span::BlendCheck
             | Span::Tessellation
             | Span::MassProperties
             | Span::DeepCheck
+            | Span::Crossings
+            | Span::FaceCoincidence
+            | Span::FaceIntersection
             | Span::SketchSolve
+            | Span::PCurveOnSurface
+            | Span::CurveFit
+            | Span::SurfaceFit
             | Span::Slot(_) => TraceLevel::Spans,
         }
     }
@@ -174,6 +241,10 @@ mod tests {
         assert_eq!(Span::BlendSew.name(), "BlendSew");
         assert_eq!(format!("{:?}", Span::MassProperties), Span::MassProperties.name());
         assert_eq!(
+            format!("{:?}", Span::ArrangementEventsOnCuts),
+            Span::ArrangementEventsOnCuts.name()
+        );
+        assert_eq!(
             Span::SurfaceIntersection("Plane", "Blend").name(),
             "SurfaceIntersection"
         );
@@ -184,6 +255,8 @@ mod tests {
     fn only_the_calls_of_intersections_wait_for_their_level() {
         assert_eq!(Span::Blend.recorded_from(), TraceLevel::Spans);
         assert_eq!(Span::Slot(3).recorded_from(), TraceLevel::Spans);
+        assert_eq!(Span::ArrangementEvents.recorded_from(), TraceLevel::Spans);
+        assert_eq!(Span::CurveFit.recorded_from(), TraceLevel::Spans);
         assert_eq!(
             Span::SurfaceIntersection("Plane", "Blend").recorded_from(),
             TraceLevel::Calls

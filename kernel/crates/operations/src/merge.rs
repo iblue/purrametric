@@ -23,47 +23,50 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
+use pm_trace::{Module, Span, Trace};
 
 use crate::imprint::align_loops;
 
 /// See [`crate::OperationsWorld::merge_faces_along`].
 pub(crate) fn merge_faces_along(world: &mut World, edges: &[EdgeId]) {
-    let mut ends: BTreeSet<VertexId> = BTreeSet::new();
-    for group in groups(world, edges) {
-        let keep = group[0];
-        let mut left: Vec<FaceId> = group[1..].to_vec();
-        // Members are merged once they touch the face grown so far; a member none of whose neighbours could be merged
-        // stays apart.
-        loop {
-            let before = left.len();
-            left.retain(|&m| {
-                if !adjacent(world, keep, m) {
-                    return true;
+    Trace::span(Span::MergeFaces, Module::Operations, || {
+        let mut ends: BTreeSet<VertexId> = BTreeSet::new();
+        for group in groups(world, edges) {
+            let keep = group[0];
+            let mut left: Vec<FaceId> = group[1..].to_vec();
+            // Members are merged once they touch the face grown so far; a member none of whose neighbours could be
+            // merged stays apart.
+            loop {
+                let before = left.len();
+                left.retain(|&m| {
+                    if !adjacent(world, keep, m) {
+                        return true;
+                    }
+                    let Some(pcurves) = curves_on(world, keep, m) else {
+                        return true;
+                    };
+                    ends.extend(world.merge_faces(keep, m, pcurves));
+                    false
+                });
+                if left.len() == before {
+                    break;
                 }
-                let Some(pcurves) = curves_on(world, keep, m) else {
-                    return true;
-                };
-                ends.extend(world.merge_faces(keep, m, pcurves));
-                false
-            });
-            if left.len() == before {
-                break;
+            }
+            if group.len() > left.len() + 1 {
+                align_loops(world, keep);
             }
         }
-        if group.len() > left.len() + 1 {
-            align_loops(world, keep);
+        for &e in edges {
+            if world.edges().try_get(e).is_some() {
+                ends.extend(world.edge(e).vertices().map(|v| v.id()));
+            }
         }
-    }
-    for &e in edges {
-        if world.edges().try_get(e).is_some() {
-            ends.extend(world.edge(e).vertices().map(|v| v.id()));
+        for v in ends {
+            if world.vertices().try_get(v).is_some() {
+                merge_edges_at(world, v);
+            }
         }
-    }
-    for v in ends {
-        if world.vertices().try_get(v).is_some() {
-            merge_edges_at(world, v);
-        }
-    }
+    });
 }
 
 /// The places at which two edges with the same ends are compared: the quarters of their range, as many as tell two

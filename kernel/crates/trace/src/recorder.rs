@@ -777,7 +777,7 @@ mod tests {
             Trace::span(Span::Feature, Module::Features, || {
                 let caught = catch_unwind(AssertUnwindSafe(|| {
                     Trace::span(Span::Boolean, Module::Operations, || {
-                        Trace::span(Span::BooleanCurves, Module::Operations, || {
+                        Trace::span(Span::BooleanClassify, Module::Operations, || {
                             Trace::count(Counter::NewtonSteps, 4);
                             panic!("a bug inside a phase");
                         })
@@ -793,8 +793,8 @@ mod tests {
             vec![
                 "+Feature",
                 "+Boolean",
-                "+BooleanCurves",
-                "-BooleanCurves:4",
+                "+BooleanClassify",
+                "-BooleanClassify:4",
                 "-Boolean:4",
                 "-Feature:4"
             ]

@@ -277,7 +277,7 @@ impl<'a> Regeneration<'a> {
     pub(crate) fn finish(&mut self) -> Result<(), FeatureError> {
         let touched = Namer::finish(self);
         for body in touched {
-            self.check(body)?;
+            pm_trace::Trace::span(pm_trace::Span::FeatureCheck, Module::Features, || self.check(body))?;
         }
         Ok(())
     }

@@ -10,6 +10,8 @@
 //! - [`TestRunner`]: runs a test (validity, the same result with and without the trace, expectations, snapshot,
 //!   comparison) and approves changes.
 //! - [`IntersectionCall`] and [`CallSummary`]: the time and the counters of every call of an intersection in a run.
+//! - [`Phases`] and [`PhaseReport`]: where the time of the features of a run goes, as a tree of the spans of their
+//!   phases, per kind of feature.
 //! - [`robust`]: the robust run of the intersection of two faces, random pairs from a seed checked against what
 //!   holds for every pair.
 //! - [`FeatureScriptTranslator`]: a FeatureScript program of the library as a part ([`read_program`] reads it).
@@ -32,6 +34,7 @@ mod featurescript;
 mod intersection;
 mod library;
 mod parallel;
+mod phases;
 pub mod robust;
 mod runner;
 mod sketch_sources;
@@ -52,6 +55,7 @@ pub use library::{
     MANIFEST_FILE, ReferenceMetrics, build, chunk, measure_reference, panic_text, report, repository_library,
 };
 pub use parallel::{in_parallel, processors};
+pub use phases::{PathTime, PhaseReport, PhaseRow, Phases, feature_kind};
 pub use runner::{
     AREA_TOLERANCE, BugFiles, COUNTER_SLACK, COUNTER_TOLERANCE, MASS_TARGET, PLACE_TOLERANCE, SHAPE_DISTANCE,
     SweepPoint, TestRunner, VOLUME_TOLERANCE,

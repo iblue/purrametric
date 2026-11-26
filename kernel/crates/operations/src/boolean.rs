@@ -63,7 +63,7 @@ use pm_numerics::{Box3, BoxTree, MAX_LOCAL_TOL, Vec3};
 use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
-use pm_trace::Module;
+use pm_trace::{Module, Span, Trace};
 
 use crate::arrangement::join::seal_tolerances;
 use crate::arrangement::stamp::{Stamped, Stamping};
@@ -244,67 +244,72 @@ pub(crate) fn boolean(
     tools: &[BodyId],
     op: BoolOp,
 ) -> Result<BooleanResult, BooleanError> {
-    let mut operands: Vec<BodyId> = [target].iter().chain(tools).copied().collect();
-    operands.sort_unstable();
-    assert!(
-        operands.windows(2).all(|w| w[0] != w[1]),
-        "the target and the tools of a boolean are distinct bodies, got {target:?} and {tools:?}"
-    );
-    let sheets: BTreeMap<BodyId, bool> = [target]
-        .iter()
-        .chain(tools)
-        .map(|&b| (b, world.body(b).kind() == BodyKind::Sheet))
-        .collect();
-    let sheet = |b: BodyId| sheets[&b];
-    // The faces of all operands in one pass over the world, not one per body: a pattern has thousands of tools.
-    let operand_faces = world.faces_of_bodies(&[target].iter().chain(tools).copied().collect::<Vec<BodyId>>());
-    let faces_of = |i: usize| operand_faces[i].iter().map(|&f| world.face(f));
-    for (i, &body) in [target].iter().chain(tools).enumerate() {
-        if !sheet(body) && Closedness::of_faces(faces_of(i)) == Closedness::Open {
-            return Err(BooleanError::OpenOperand(body));
-        }
-    }
-    for &tool in tools {
-        if (sheet(tool) || sheet(target)) && op == BoolOp::Unite {
-            return Err(BooleanError::SheetOperands(if sheet(tool) { tool } else { target }));
-        }
-    }
-    let batched = op != BoolOp::Intersect && !sheet(target) && !tools.iter().any(|&t| sheet(t));
-    let boxes: Vec<Box3> = if batched {
-        (0..tools.len())
-            .map(|i| faces_space_box(faces_of(i + 1)).expanded(BATCH_GAP))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let mut overlaps = vec![false; tools.len()];
-    let mut edges = BTreeSet::new();
-    let bodies = steps(world, target, tools, &boxes, op, &mut overlaps, &mut edges)?;
-    let errors = world.check_topology(CheckScope::Operation);
-    // A shell left open: the pieces on both sides of a cut were decided differently from what they share, a seam the
-    // classification of the regions read the other way than its neighbours. The cuts did not decide the piece.
-    if let Some(CheckError::OpenShell { faces, .. }) = errors.iter().find(|e| matches!(e, CheckError::OpenShell { .. }))
-        && let Some(&face) = faces.first()
-    {
-        return Err(BooleanError::Unresolved(face));
-    }
-    if !errors.is_empty() {
-        Bug::raise(
-            BugKind::Check,
-            Module::Operations,
-            bodies.iter().map(|&b| world.body(b).name().clone()).collect(),
-            format!("the result of a boolean violates the topology: {errors:?}"),
+    Trace::span(Span::Boolean, Module::Operations, || {
+        let mut operands: Vec<BodyId> = [target].iter().chain(tools).copied().collect();
+        operands.sort_unstable();
+        assert!(
+            operands.windows(2).all(|w| w[0] != w[1]),
+            "the target and the tools of a boolean are distinct bodies, got {target:?} and {tools:?}"
         );
-    }
-    let edges: Vec<EdgeId> = edges
-        .into_iter()
-        .filter(|&e| world.edges().try_get(e).is_some())
-        .collect();
-    seal_tolerances(world, &edges)?;
-    Ok(BooleanResult {
-        bodies,
-        overlaps,
-        edges,
+        let sheets: BTreeMap<BodyId, bool> = [target]
+            .iter()
+            .chain(tools)
+            .map(|&b| (b, world.body(b).kind() == BodyKind::Sheet))
+            .collect();
+        let sheet = |b: BodyId| sheets[&b];
+        // The faces of all operands in one pass over the world, not one per body: a pattern has thousands of tools.
+        let operand_faces = world.faces_of_bodies(&[target].iter().chain(tools).copied().collect::<Vec<BodyId>>());
+        let faces_of = |i: usize| operand_faces[i].iter().map(|&f| world.face(f));
+        for (i, &body) in [target].iter().chain(tools).enumerate() {
+            if !sheet(body) && Closedness::of_faces(faces_of(i)) == Closedness::Open {
+                return Err(BooleanError::OpenOperand(body));
+            }
+        }
+        for &tool in tools {
+            if (sheet(tool) || sheet(target)) && op == BoolOp::Unite {
+                return Err(BooleanError::SheetOperands(if sheet(tool) { tool } else { target }));
+            }
+        }
+        let batched = op != BoolOp::Intersect && !sheet(target) && !tools.iter().any(|&t| sheet(t));
+        let boxes: Vec<Box3> = if batched {
+            (0..tools.len())
+                .map(|i| faces_space_box(faces_of(i + 1)).expanded(BATCH_GAP))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut overlaps = vec![false; tools.len()];
+        let mut edges = BTreeSet::new();
+        let bodies = steps(world, target, tools, &boxes, op, &mut overlaps, &mut edges)?;
+        let errors = Trace::span(Span::BooleanCheck, Module::Operations, || {
+            world.check_topology(CheckScope::Operation)
+        });
+        // A shell left open: the pieces on both sides of a cut were decided differently from what they share, a seam
+        // the classification of the regions read the other way than its neighbours. The cuts did not decide the piece.
+        if let Some(CheckError::OpenShell { faces, .. }) =
+            errors.iter().find(|e| matches!(e, CheckError::OpenShell { .. }))
+            && let Some(&face) = faces.first()
+        {
+            return Err(BooleanError::Unresolved(face));
+        }
+        if !errors.is_empty() {
+            Bug::raise(
+                BugKind::Check,
+                Module::Operations,
+                bodies.iter().map(|&b| world.body(b).name().clone()).collect(),
+                format!("the result of a boolean violates the topology: {errors:?}"),
+            );
+        }
+        let edges: Vec<EdgeId> = edges
+            .into_iter()
+            .filter(|&e| world.edges().try_get(e).is_some())
+            .collect();
+        seal_tolerances(world, &edges)?;
+        Ok(BooleanResult {
+            bodies,
+            overlaps,
+            edges,
+        })
     })
 }
 

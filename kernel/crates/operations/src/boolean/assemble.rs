@@ -33,6 +33,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_numerics::{Comparison, classify, compare_exact};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, ShellId, VertexId, World};
+use pm_trace::{Module, Span, Trace};
 
 use crate::arrangement::inconsistent;
 use crate::arrangement::join::{join, remove_slits, separate_fans};
@@ -87,92 +88,94 @@ pub(crate) fn assemble(
     classes: &Classes,
     op: BoolOp,
 ) -> Result<Assembled, BooleanError> {
-    for (&face, &(side, class)) in &classes.of_face {
-        if !kept(op, side, class) || (ops.sheets[0] && side == 1) {
-            world.remove_face(face);
-        }
-    }
-    if op == BoolOp::Subtract {
-        for &tool in ops.tools() {
-            let shells: Vec<ShellId> = world.body(tool).shells().map(|s| s.id()).collect();
-            for shell in shells {
-                world.reverse_shell(shell);
+    Trace::span(Span::BooleanAssemble, Module::Operations, || {
+        for (&face, &(side, class)) in &classes.of_face {
+            if !kept(op, side, class) || (ops.sheets[0] && side == 1) {
+                world.remove_face(face);
             }
         }
-    }
-    let joined = join(world, stamped);
-    let fans = separate_fans(world, &joined.at)?;
-    let mut edges = joined.anew;
-    edges.extend(fans.edges);
-    let pieces = arrange(world, ops, stamped);
-    let mut touching: BTreeSet<[BodyId; 2]> = BTreeSet::new();
-    let mut touch = |a: BodyId, b: BodyId| {
-        if a != b {
-            touching.insert(if a < b { [a, b] } else { [b, a] });
-        }
-    };
-    for [a, b] in joined.apart {
-        if body_of_edge(world, a).is_some() && body_of_edge(world, a) == body_of_edge(world, b) {
-            return Err(BooleanError::NotManifold(vec![a, b]));
-        }
-        if let (Some(of_a), Some(of_b)) = (body_of_edge(world, a), body_of_edge(world, b)) {
-            touch(of_a, of_b);
-        }
-    }
-    for vertices in fans.separated {
-        let bodies: BTreeSet<BodyId> = vertices.iter().filter_map(|&v| body_of_vertex(world, v)).collect();
-        for &a in &bodies {
-            for &b in &bodies {
-                touch(a, b);
+        if op == BoolOp::Subtract {
+            for &tool in ops.tools() {
+                let shells: Vec<ShellId> = world.body(tool).shells().map(|s| s.id()).collect();
+                for shell in shells {
+                    world.reverse_shell(shell);
+                }
             }
         }
-        if bodies.len() < vertices.len() {
-            // E.g. two cubes touching at a corner that hang together through a bar elsewhere: a wall of no thickness
-            // in a point.
-            return Err(BooleanError::NotManifold(
-                vertices
-                    .iter()
-                    .flat_map(|&v| world.vertex(v).edges().map(|e| e.id()))
-                    .collect(),
-            ));
-        }
-    }
-    for at in &table.touches {
-        let bodies = |root: FaceId| -> BTreeSet<BodyId> {
-            stamped
-                .root
-                .iter()
-                .filter(|&(&f, &r)| r == root && world.faces().try_get(f).is_some())
-                .filter(|&(&f, _)| {
-                    let face = world.face(f);
-                    let (uv, distance) = face.surface().project(at.position, face.uv_box());
-                    // Within the largest tolerance of a touch, the point lies on the surface. A distance is not
-                    // negative.
-                    let on_surface = match classify(distance, MAX_TOUCH_TOL) {
-                        Comparison::Less | Comparison::Within => true,
-                        Comparison::Greater => false,
-                    };
-                    on_surface && face.classify(uv) != Containment::Outside
-                })
-                .map(|(&f, _)| world.face(f).body().id())
-                .collect()
+        let joined = join(world, stamped);
+        let fans = separate_fans(world, &joined.at)?;
+        let mut edges = joined.anew;
+        edges.extend(fans.edges);
+        let pieces = arrange(world, ops, stamped);
+        let mut touching: BTreeSet<[BodyId; 2]> = BTreeSet::new();
+        let mut touch = |a: BodyId, b: BodyId| {
+            if a != b {
+                touching.insert(if a < b { [a, b] } else { [b, a] });
+            }
         };
-        let (first, second) = (bodies(at.faces[0]), bodies(at.faces[1]));
-        if first.intersection(&second).next().is_some() {
-            return Err(BooleanError::Touching(at.faces[0], at.faces[1]));
-        }
-        for &a in &first {
-            for &b in &second {
-                touch(a, b);
+        for [a, b] in joined.apart {
+            if body_of_edge(world, a).is_some() && body_of_edge(world, a) == body_of_edge(world, b) {
+                return Err(BooleanError::NotManifold(vec![a, b]));
+            }
+            if let (Some(of_a), Some(of_b)) = (body_of_edge(world, a), body_of_edge(world, b)) {
+                touch(of_a, of_b);
             }
         }
-    }
-    remove_slits(world, stamped);
-    edges.retain(|&e| world.edges().try_get(e).is_some());
-    Ok(Assembled {
-        bodies: pieces,
-        edges,
-        touching: touching.into_iter().collect(),
+        for vertices in fans.separated {
+            let bodies: BTreeSet<BodyId> = vertices.iter().filter_map(|&v| body_of_vertex(world, v)).collect();
+            for &a in &bodies {
+                for &b in &bodies {
+                    touch(a, b);
+                }
+            }
+            if bodies.len() < vertices.len() {
+                // E.g. two cubes touching at a corner that hang together through a bar elsewhere: a wall of no
+                // thickness in a point.
+                return Err(BooleanError::NotManifold(
+                    vertices
+                        .iter()
+                        .flat_map(|&v| world.vertex(v).edges().map(|e| e.id()))
+                        .collect(),
+                ));
+            }
+        }
+        for at in &table.touches {
+            let bodies = |root: FaceId| -> BTreeSet<BodyId> {
+                stamped
+                    .root
+                    .iter()
+                    .filter(|&(&f, &r)| r == root && world.faces().try_get(f).is_some())
+                    .filter(|&(&f, _)| {
+                        let face = world.face(f);
+                        let (uv, distance) = face.surface().project(at.position, face.uv_box());
+                        // Within the largest tolerance of a touch, the point lies on the surface. A distance is not
+                        // negative.
+                        let on_surface = match classify(distance, MAX_TOUCH_TOL) {
+                            Comparison::Less | Comparison::Within => true,
+                            Comparison::Greater => false,
+                        };
+                        on_surface && face.classify(uv) != Containment::Outside
+                    })
+                    .map(|(&f, _)| world.face(f).body().id())
+                    .collect()
+            };
+            let (first, second) = (bodies(at.faces[0]), bodies(at.faces[1]));
+            if first.intersection(&second).next().is_some() {
+                return Err(BooleanError::Touching(at.faces[0], at.faces[1]));
+            }
+            for &a in &first {
+                for &b in &second {
+                    touch(a, b);
+                }
+            }
+        }
+        remove_slits(world, stamped);
+        edges.retain(|&e| world.edges().try_get(e).is_some());
+        Ok(Assembled {
+            bodies: pieces,
+            edges,
+            touching: touching.into_iter().collect(),
+        })
     })
 }
 

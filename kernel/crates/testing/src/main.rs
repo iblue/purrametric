@@ -8,6 +8,7 @@
 //! pm-testing list [--parts <directory>] [<test>…]               the names of the tests
 //! pm-testing calls [--json] [--worst <n>] [--parts <dir>] [<test>…]
 //!                                                                 time and counters of every call of an intersection
+//! pm-testing phases [--json] [--parts <dir>] [<test>…]          where the time of the features goes, by phase
 //! pm-testing certify [--parts <dir>] [<test>…]                 the proof of the data of every intersection curve
 //! pm-testing step [--jobs <n>] [--out <dir>] [<test>…]           the solids of every part test that builds written as
 //!                                                               STEP (kept in <dir>), read back and compared
@@ -67,6 +68,14 @@
 //! intersections are not part of it; they have times of their own, and a filter that names only such tests names none
 //! for `calls`.
 //!
+//! `phases` regenerates the part of every part test once with the trace at `Spans` (see [`Phases`]) and writes, over
+//! all features and per kind of feature (its name without its number, e.g. `Fillet`; [`feature_kind`]), the phases as
+//! a tree of the paths of their spans: per path how often it was entered, its inclusive time, its exclusive time (the
+//! inclusive time minus that of the spans directly inside it) and the share of the exclusive time in the time of the
+//! features; the exclusive times sum to the time of the features. With `--json` the report as JSON instead, every path
+//! per kind ([`PhaseReport`]). Like `calls` it judges nothing, ends with status 0 once every part was read and
+//! [`NOT_RUN`] otherwise, and takes only the part tests.
+//!
 //! `certify` proves the data of the curves of intersections in every part test (each edge whose curve is data of a
 //! traced branch) and in every test of an intersection (each branch), knot interval by knot interval on each surface,
 //! and measures them (test case N2, see [`pm_testing::Certification`]). It writes one line per test with its verdict
@@ -109,11 +118,14 @@ use pm_testing::robust::{self, RobustOptions};
 use pm_testing::{
     BugFiles, CallKind, CallSummary, Certification, CertificationVerdict, DEFAULT_WORST, FeatureScriptTranslator,
     IntersectionCall, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE,
-    PERF_MIN_TIME, PartTest, SketchSources, TestRunner, Timing, audit_report, processors, repository_library,
-    repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree, unmatched_filters,
+    PERF_MIN_TIME, PartTest, PhaseReport, SketchSources, TestRunner, Timing, audit_report, processors,
+    repository_library, repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree,
+    unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, SURFACE_SURFACE_TARGET};
+#[cfg(doc)]
+use pm_testing::{Phases, feature_kind};
 
 mod library_run;
 
@@ -129,6 +141,7 @@ enum Command {
     List,
     New,
     Calls,
+    Phases,
     Certify,
 }
 
@@ -198,6 +211,10 @@ fn options() -> Result<Options, String> {
             options.command = Command::Calls;
             args.next();
         }
+        Some("phases") => {
+            options.command = Command::Phases;
+            args.next();
+        }
         _ => {}
     }
     while let Some(arg) = args.next() {
@@ -215,8 +232,9 @@ fn options() -> Result<Options, String> {
             }
             other if other.starts_with("--") => {
                 return Err(format!(
-                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls|certify] [--json] [--perf] \
-                     [--jobs <n>] [--parts <directory>] [--description <text>] [--worst <n>] [<test or directory>…]"
+                    "unknown option {other}; usage: pm-testing [run|approve|list|new|calls|phases|certify] [--json] \
+                     [--perf] [--jobs <n>] [--parts <directory>] [--description <text>] [--worst <n>] \
+                     [<test or directory>…]"
                 ));
             }
             _ => options.filters.push(arg),
@@ -399,6 +417,29 @@ fn calls(runner: &TestRunner, tests: &[PartTest], filters: &[String], json: bool
         for kind in [CallKind::SurfaceSurface, CallKind::CurveSurface] {
             print!("{}", CallSummary::of(&calls, kind, worst).text());
         }
+    }
+    Ok(())
+}
+
+/// Measures the phases of every feature in the part tests that match `filters` (see [`TestRunner::phases`]) and
+/// writes the tables over all features and per kind of feature, or with `json` the report as JSON.
+///
+/// # Errors
+/// A text for the developer naming the first test whose part cannot be read.
+fn phases(runner: &TestRunner, tests: &[PartTest], filters: &[String], json: bool) -> Result<(), String> {
+    let mut report = PhaseReport::default();
+    for test in tests.iter().filter(|t| t.matches(filters)) {
+        let measured = runner
+            .phases(test)
+            .map_err(|reason| format!("{}: {reason}", test.name))?;
+        for (feature, phases) in &measured {
+            report.add(feature, phases);
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string(&report).expect("the phases serialize"));
+    } else {
+        print!("{}", report.text());
     }
     Ok(())
 }
@@ -753,10 +794,10 @@ fn main() -> ExitCode {
             return ExitCode::from(NOT_RUN);
         }
     };
-    // `calls` measures only the part tests; every other command takes the tests of intersections too.
+    // `calls` and `phases` measure only the part tests; every other command takes the tests of intersections too.
     let names = tests.iter().map(|t| t.name.as_str());
     let unmatched = match options.command {
-        Command::Calls => unmatched_filters(&options.filters, names),
+        Command::Calls | Command::Phases => unmatched_filters(&options.filters, names),
         Command::Run | Command::Approve | Command::List | Command::New | Command::Certify => unmatched_filters(
             &options.filters,
             names.chain(intersections.iter().map(|t| t.name.as_str())),
@@ -782,6 +823,15 @@ fn main() -> ExitCode {
     let runner = TestRunner::new(options.parts.clone(), options.timing);
     if let Command::Calls = options.command {
         return match calls(&runner, &tests, &options.filters, options.json, options.worst) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::from(NOT_RUN)
+            }
+        };
+    }
+    if let Command::Phases = options.command {
+        return match phases(&runner, &tests, &options.filters, options.json) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("{message}");

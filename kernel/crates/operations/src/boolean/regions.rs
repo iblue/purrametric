@@ -34,6 +34,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
+use pm_trace::{Module, Span, Trace};
 
 use crate::arrangement::stamp::Stamped;
 use crate::arrangement::table::Table;
@@ -78,63 +79,67 @@ pub(crate) fn classify(
     table: &Table,
     stamped: &Stamped,
 ) -> Result<Classes, BooleanError> {
-    let mut counterparts: BTreeMap<EdgeId, Vec<EdgeId>> = BTreeMap::new();
-    for p in &stamped.pairs {
-        counterparts.entry(p.edges[0]).or_default().push(p.edges[1]);
-        counterparts.entry(p.edges[1]).or_default().push(p.edges[0]);
-    }
-    let on = coincident_pieces(world, table, stamped);
-    let mut of_face = BTreeMap::new();
-    for side in 0..2 {
-        let faces: Vec<FaceId> = stamped
-            .root
-            .iter()
-            .filter(|&(_, root)| ops.side_of_face(*root) == Some(side))
-            .map(|(&f, _)| f)
-            .collect();
-        let mut sets = DisjointSets::new(faces.len());
-        for (i, &f) in faces.iter().enumerate() {
-            for lane in world.face(f).lanes() {
-                let e = lane.edge().id();
-                if counterparts.contains_key(&e) || stamped.lonely.contains(&e) {
-                    continue;
-                }
-                if let Some(partner) = lane.partner()
-                    && let Ok(j) = faces.binary_search(&partner.face().id())
-                {
-                    sets.union(i, j);
+    Trace::span(Span::BooleanClassify, Module::Operations, || {
+        let mut counterparts: BTreeMap<EdgeId, Vec<EdgeId>> = BTreeMap::new();
+        for p in &stamped.pairs {
+            counterparts.entry(p.edges[0]).or_default().push(p.edges[1]);
+            counterparts.entry(p.edges[1]).or_default().push(p.edges[0]);
+        }
+        let on = coincident_pieces(world, table, stamped);
+        let mut of_face = BTreeMap::new();
+        for side in 0..2 {
+            let faces: Vec<FaceId> = stamped
+                .root
+                .iter()
+                .filter(|&(_, root)| ops.side_of_face(*root) == Some(side))
+                .map(|(&f, _)| f)
+                .collect();
+            let mut sets = DisjointSets::new(faces.len());
+            for (i, &f) in faces.iter().enumerate() {
+                for lane in world.face(f).lanes() {
+                    let e = lane.edge().id();
+                    if counterparts.contains_key(&e) || stamped.lonely.contains(&e) {
+                        continue;
+                    }
+                    if let Some(partner) = lane.partner()
+                        && let Ok(j) = faces.binary_search(&partner.face().id())
+                    {
+                        sets.union(i, j);
+                    }
                 }
             }
-        }
-        let regions = sets.groups_of(&faces);
-        if ops.sheets[0] && side == 1 {
-            // The faces of the tool of a sheet target all go; nothing decides about them.
+            let regions = sets.groups_of(&faces);
+            if ops.sheets[0] && side == 1 {
+                // The faces of the tool of a sheet target all go; nothing decides about them.
+                for region in regions.iter() {
+                    for &f in region {
+                        of_face.insert(f, (side, Class::Outside));
+                    }
+                }
+                continue;
+            }
+            let others = OnceCell::new();
+            let sheet = ops.sheets[1 - side].then(|| ops.tools()[0]);
             for region in regions.iter() {
+                let decided = match region_class(world, region, &counterparts, &on) {
+                    Ok(Some(class)) => Ok(class),
+                    Ok(None) => {
+                        by_point(world, region, others.get_or_init(|| other_indices(world, ops, side))).ok_or(())
+                    }
+                    Err(()) => Err(()),
+                };
+                let class = match (decided, sheet) {
+                    (Ok(class), _) => class,
+                    (Err(()), Some(tool)) => return Err(BooleanError::NotDividing(tool)),
+                    (Err(()), None) => return Err(BooleanError::Unresolved(region[0])),
+                };
                 for &f in region {
-                    of_face.insert(f, (side, Class::Outside));
+                    of_face.insert(f, (side, class));
                 }
             }
-            continue;
         }
-        let others = OnceCell::new();
-        let sheet = ops.sheets[1 - side].then(|| ops.tools()[0]);
-        for region in regions.iter() {
-            let decided = match region_class(world, region, &counterparts, &on) {
-                Ok(Some(class)) => Ok(class),
-                Ok(None) => by_point(world, region, others.get_or_init(|| other_indices(world, ops, side))).ok_or(()),
-                Err(()) => Err(()),
-            };
-            let class = match (decided, sheet) {
-                (Ok(class), _) => class,
-                (Err(()), Some(tool)) => return Err(BooleanError::NotDividing(tool)),
-                (Err(()), None) => return Err(BooleanError::Unresolved(region[0])),
-            };
-            for &f in region {
-                of_face.insert(f, (side, class));
-            }
-        }
-    }
-    Ok(Classes { of_face })
+        Ok(Classes { of_face })
+    })
 }
 
 /// The pieces of faces lying on each other, with their orientation: a piece of one face of a coincident pair whose
