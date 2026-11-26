@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-26-213448: the part of report 213351 with an upright edge of the block rounded by 3, hollowed by 4 inwards (Hollow 2). The offset of that round is turned inside out: it vanishes, and the two walls beside it meet in a sharp edge. Failed with SurfaceEnds."
+# The numbers are the kernel's.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 55
+vertices = 34
+genus = 1
+volume = 186124.82769995203
+area = 95694.3802851593
+centroid = [-0.03768666561373693, 0.03097112931326766, -4.682271005364658]
+
+[budget.time_ms]
+"Hollow 2" = 40

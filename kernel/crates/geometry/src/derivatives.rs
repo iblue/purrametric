@@ -4,8 +4,8 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, SymmetricEigen2, UMBILIC_RESOLUTION, Vec2, Vec3, classify,
-    compare_exact, compare_with_tolerance, sqrt,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SymmetricEigen2, UMBILIC_RESOLUTION, Vec2,
+    Vec3, classify, compare_exact, compare_with_tolerance, sqrt,
 };
 
 use crate::domain::ParameterAxis;
@@ -778,9 +778,12 @@ impl Principal {
         })
     }
 
-    /// Whether a radius of curvature is longer than the distance offset towards its centre by more than the linear
-    /// resolution, so that the offset is a surface there: the one rule for the radius of an analytic surface and the
-    /// principal radii of every other one ([`Principal::clears`]).
+    /// Whether a radius of curvature, offset towards its centre by the distance, leaves a radius the offset is a
+    /// surface with: one that is regular at the linear resolution ([`pm_numerics::is_regular_within`]), longer than
+    /// the least size of a feature, [`MIN_FEATURE_FACTOR`] resolutions, by more than the resolution. What is left
+    /// within the resolution of that size, or below it, is no radius of a surface: a move by the resolution changes
+    /// its normals by any amount. The one rule for the radius of an analytic surface and the principal radii of every
+    /// other one ([`Principal::clears`]).
     ///
     /// # Preconditions
     /// Neither is negative.
@@ -791,11 +794,17 @@ impl Principal {
     ///
     /// assert!(Principal::radius_clears(20.0, 5.0));
     /// assert!(!Principal::radius_clears(20.0, 20.0) && !Principal::radius_clears(20.0, 25.0));
+    /// // A radius of 2 offset by 1.9999 leaves a ten-thousandth, the least size of a feature: no surface.
+    /// assert!(Principal::radius_clears(2.0, 1.99) && !Principal::radius_clears(2.0, 1.9999));
     /// ```
     pub fn radius_clears(radius: f64, distance: f64) -> bool {
-        match compare_with_tolerance(distance, radius, LINEAR_RESOLUTION) {
-            Comparison::Less => true,
-            Comparison::Within | Comparison::Greater => false,
+        match compare_with_tolerance(
+            radius - distance,
+            MIN_FEATURE_FACTOR * LINEAR_RESOLUTION,
+            LINEAR_RESOLUTION,
+        ) {
+            Comparison::Greater => true,
+            Comparison::Within | Comparison::Less => false,
         }
     }
 }

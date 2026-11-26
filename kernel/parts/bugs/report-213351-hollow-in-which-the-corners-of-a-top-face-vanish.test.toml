@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-26-213351: a cylinder on a block, united, its foot rounded by 25 so that the round runs over the edges of the block and leaves four corner pieces of its top; hollowed by 12 inwards with the bottom of the block and the top of the cylinder open (Hollow 1). Inside, the walls and the offset of the round pass the corners of those pieces: they keep no region, and the round meets two walls in a point at each corner. Failed with Collapses."
+# The numbers are the kernel's.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 40
+vertices = 24
+genus = 1
+volume = 499194.58933253406
+area = 90706.56184250151
+centroid = [-0.0000000000000035195566383633516, 0.0000000000003182996080756995, -5.547433985574703]
+
+[budget.time_ms]
+"Hollow 1" = 60

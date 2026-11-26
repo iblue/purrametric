@@ -28,8 +28,9 @@
 //! | its corners end at different points | as many points as its corners have, with new edges between them ([`split`]) |
 //!
 //! An edge that has to run on beyond its old end to its new vertex runs on along its curve. What does not work out
-//! fails ([`SkinError`]); the topology changes only at steps and at vertices that split: no face vanishes, and none
-//! appears but the step faces.
+//! fails ([`SkinError`]); the topology changes only at steps, at vertices that split and where a face keeps no region
+//! on its offset: that face vanishes, and the faces around it close the gap ([`gap`]). No face appears but the step
+//! faces.
 //! Where it would have to, the plan finds it: an edge that turns around, two loops of a face that pass each other
 //! ([`loops_keep_sides`]), and for the offset of a solid two faces apart whose offsets cut each other.
 //!
@@ -43,7 +44,9 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{AtDistance, BranchEnds, BranchGuess, LiftedCurve, MeetingPoint, SearchRegion};
+use pm_geometric_algorithms::{
+    AtDistance, BranchEnds, BranchGuess, LiftedCurve, MeetingPoint, PROJECTION_TARGET, SearchRegion,
+};
 use pm_geometry::{
     Carrier, Circle, Curve, CurveEval, Frame, Line, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
 };
@@ -62,18 +65,23 @@ use pm_trace::{Module, Span, Trace};
 
 use crate::ruled::{SideMiss, line_between, normal_along, on_side, ruled_side};
 
+mod gap;
 mod split;
 
+use gap::{Gaps, Node, keeps_no_region};
 use split::split_vertex_plan;
 
 /// Why faces have no skin at a distance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkinError {
     /// The surface of the face has no offset at the distance over the face: the distance reaches a centre of
-    /// curvature (a cylinder of radius 20 by 25 towards its axis), or the surface ends within what the face needs.
+    /// curvature in a part of it (a cone beyond its apex), or the surface ends within what the face needs; or it has
+    /// none anywhere (a cylinder of radius 20 by 25 towards its axis) and the faces around the face do not close the
+    /// gap it leaves ([`gap`]).
     SurfaceEnds(FaceId),
-    /// The edge would keep no length or turn around: its new vertices pass each other (the middle one of three walls,
-    /// 20 wide, cut by 12 from both sides).
+    /// The edge would keep no length or turn around: its new vertices pass each other, and no face of it vanishes
+    /// with it, or the faces around the one that does do not close the gap (the middle one of three walls, 20 wide,
+    /// cut by 12 from both sides: its neighbours are parallel).
     Collapses(EdgeId),
     /// The step face at the smooth edge between faces that move by different distances does not close: no ruled
     /// surface holds its images, its images end at one point, or a corner of it is no edge of exactly two faces.
@@ -107,10 +115,13 @@ pub enum SkinCell<'a> {
 
 /// A skin built by [`crate::OperationsWorld::offset_faces`] or [`crate::OperationsWorld::offset_solid`].
 ///
-/// Invariant: every face of the faces given has exactly one image in `body`; every edge one, and a step edge two,
-/// one on the offset of each of its faces; every vertex one, and a vertex at a step one per point it resolves into.
-/// The maps list them in the order of the faces given, each object where it first occurs in their loops; the step
-/// faces and the edges at the corners of steps are images of nothing. Established by the operation.
+/// Invariant: every face of the faces given has exactly one image in `body`, except those that keep no region on
+/// their offset and vanish ([`gap`]), which have none; every edge of a face with an image has one, and a step edge
+/// two, one on the offset of each of its faces; every vertex has one, and a vertex at a step or one that splits one
+/// per point it resolves into. The vertices a face that vanishes draws together are listed as the one of the lowest
+/// ID among them. The maps list the objects in the order of the faces given, each where it first occurs in their
+/// loops; the step faces and the edges between the points of a vertex are images of nothing. Established by the
+/// operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skin {
     /// The new body: a sheet, or a solid for the offset of a solid.
@@ -275,9 +286,12 @@ struct StepPlan {
 pub(crate) struct Plan {
     faces: Vec<(FaceId, FacePlan)>,
     edges: Vec<(Image, EdgePlan)>,
+    /// Per node, by the vertex that names it.
     vertices: Vec<(VertexId, VertexPlan)>,
     ranges: Vec<(f64, f64)>,
     steps: Vec<StepPlan>,
+    /// The faces that vanish, with their edges and the vertices they draw together: they have no plan.
+    gaps: Gaps,
 }
 
 impl Plan {
@@ -344,10 +358,11 @@ impl Plan {
     /// # Preconditions
     /// The vertex is one of the faces the plan was made for.
     fn vertex_plan(&self, vertex: VertexId) -> &VertexPlan {
+        let node = self.gaps.node_of(vertex);
         &self
             .vertices
             .iter()
-            .find(|(id, _)| *id == vertex)
+            .find(|(id, _)| *id == node)
             .expect("a vertex of the faces of the plan")
             .1
     }
@@ -550,25 +565,33 @@ fn lane_beyond<'w>(lane: LaneRef<'w>, index: &BTreeMap<FaceId, usize>) -> LaneRe
         .expect("an edge between two faces of the skin has a lane in each")
 }
 
-/// The ends at `vertex` of the edges between the two faces `faces` of the skin: per end the lane of the edge in the
-/// first of the two and the end of the edge there (0 its start, 1 its end). Empty where they share no edge there.
+/// The ends at `node` of the edges between the two faces `faces` of the skin: per end the lane of the edge in the
+/// first of the two and the end of the edge there (0 its start, 1 its end). Empty where they share no edge there;
+/// the edges of `gaps` are none.
 fn ends_between<'w>(
-    vertex: VertexRef<'w>,
+    node: &Node<'w>,
     faces: [FaceId; 2],
     index: &BTreeMap<FaceId, usize>,
+    gaps: &Gaps,
 ) -> Vec<(LaneRef<'w>, usize)> {
     let mut found = Vec::new();
-    for edge in vertex.edges() {
-        let lanes = lanes_in(edge, index);
-        let Some(lane) = lanes.iter().find(|lane| lane.face().id() == faces[0]) else {
-            continue;
-        };
-        if !lanes.iter().any(|lane| lane.face().id() == faces[1]) {
-            continue;
-        }
-        for (end, at) in [edge.start(), edge.end()].into_iter().enumerate() {
-            if at.is_some_and(|at| at.id() == vertex.id()) {
-                found.push((*lane, end));
+    let mut seen = BTreeSet::new();
+    for vertex in node.vertices() {
+        for edge in vertex.edges() {
+            if gaps.holds_edge(edge.id()) || !seen.insert(edge.id()) {
+                continue;
+            }
+            let lanes = lanes_in(edge, index);
+            let Some(lane) = lanes.iter().find(|lane| lane.face().id() == faces[0]) else {
+                continue;
+            };
+            if !lanes.iter().any(|lane| lane.face().id() == faces[1]) {
+                continue;
+            }
+            for (end, at) in [edge.start(), edge.end()].into_iter().enumerate() {
+                if at.is_some_and(|at| node.holds(at.id())) {
+                    found.push((*lane, end));
+                }
             }
         }
     }
@@ -668,12 +691,14 @@ struct CornerPoint {
 ///
 /// None where the corner has no such point: an image runs along the offset of the face it is to reach, no new edge of
 /// the corner has a point beside the vertex, the faces have no point at their distances from there, or it lies beyond
-/// an end of a surface.
+/// an end of a surface; and for a corner across a gap ([`Gaps`]) whose two edges both keep an image on the face, which
+/// end at two vertices and so in two images.
 ///
 /// # Cost
 /// One point problem; a second one where the three distances have no point from the first of the two edges.
 fn corner_point(
-    vertex: VertexRef<'_>,
+    node: &Node<'_>,
+    gaps: &Gaps,
     corner: &Corner<'_>,
     kinds: &BTreeMap<EdgeId, EdgeKind>,
     index: &BTreeMap<FaceId, usize>,
@@ -681,6 +706,9 @@ fn corner_point(
     places: &BTreeMap<EdgeId, Vec<Option<Beside>>>,
 ) -> Option<CornerPoint> {
     let none = BTreeSet::new();
+    // The vertex the lane that arrives ends at: one of the node.
+    let vertex = corner.into.end_vertex()?;
+    let across_gap = corner.out.start_vertex().is_none_or(|start| start.id() != vertex.id());
     let lanes = [corner.into, corner.out];
     let ends = [
         lane_end(corner.into, true, &none).1,
@@ -705,6 +733,7 @@ fn corner_point(
         lift: of(lane).signed,
     };
     match (beyond(0), beyond(1)) {
+        (None, None) if across_gap => None,
         (None, None) => Some(CornerPoint {
             position: own.image_of(here),
             at: [Some(at_vertex(0)), Some(at_vertex(1))],
@@ -753,7 +782,7 @@ fn corner_point(
             let joining = [(lanes[0], ends[0], [0, 1, 2]), (lanes[1], ends[1], [0, 2, 1])]
                 .into_iter()
                 .chain(
-                    ends_between(vertex, [faces[1], faces[2]], index)
+                    ends_between(node, [faces[1], faces[2]], index, gaps)
                         .into_iter()
                         .map(|(lane, end)| (lane, end, [1, 2, 0])),
                 );
@@ -772,7 +801,7 @@ fn corner_point(
                             sides[k],
                             touch.position,
                             along,
-                            vertex.tolerance(),
+                            node.tolerance(),
                         )
                         .ok()?;
                         return Some(CornerPoint {
@@ -1130,21 +1159,25 @@ struct Corner<'w> {
     out: LaneRef<'w>,
 }
 
-/// The corners of the faces of the skin (`index` by their IDs) at `vertex`, in the order of its faces and their loops.
-fn corners_at<'w>(vertex: VertexRef<'w>, index: &BTreeMap<FaceId, usize>) -> Vec<Corner<'w>> {
-    let here = |v: Option<VertexRef<'_>>| v.is_some_and(|v| v.id() == vertex.id());
+/// The corners of the faces of the skin (`index` by their IDs) at `node`, in the order of its vertices, their faces
+/// and the loops of those. The lanes of the edges of `gaps` are left out of their loops: a corner across a gap runs
+/// from the lane before it to the lane after it.
+fn corners_at<'w>(node: &Node<'w>, index: &BTreeMap<FaceId, usize>, gaps: &Gaps) -> Vec<Corner<'w>> {
+    let here = |v: Option<VertexRef<'_>>| v.is_some_and(|v| node.holds(v.id()));
     let mut corners: Vec<Corner<'w>> = Vec::new();
-    for face in vertex.faces().filter(|f| index.contains_key(&f.id())) {
-        for l in face.loops() {
-            let lanes: Vec<LaneRef<'w>> = l.lanes().collect();
-            for k in 0..lanes.len() {
-                let (into, out) = (lanes[k], lanes[(k + 1) % lanes.len()]);
-                if here(into.end_vertex()) && !corners.iter().any(|c| c.into.id() == into.id()) {
-                    corners.push(Corner {
-                        face: face.id(),
-                        into,
-                        out,
-                    });
+    for vertex in node.vertices() {
+        for face in vertex.faces().filter(|f| index.contains_key(&f.id())) {
+            for l in face.loops() {
+                let lanes: Vec<LaneRef<'w>> = l.lanes().filter(|lane| !gaps.holds_edge(lane.edge().id())).collect();
+                for k in 0..lanes.len() {
+                    let (into, out) = (lanes[k], lanes[(k + 1) % lanes.len()]);
+                    if here(into.end_vertex()) && !corners.iter().any(|c| c.into.id() == into.id()) {
+                        corners.push(Corner {
+                            face: face.id(),
+                            into,
+                            out,
+                        });
+                    }
                 }
             }
         }
@@ -1225,23 +1258,27 @@ impl VertexPoints<'_> {
     }
 }
 
-/// The points of the new vertex of `vertex` ([`VertexPoints`]), from the old geometry alone: its image where every face
-/// of the skin at it moves by one distance and their normals agree there; otherwise per corner of a face the point it
+/// The points of the new vertex of `node` ([`VertexPoints`]), from the old geometry alone: the image of a vertex where
+/// every face of the skin at it moves by one distance and their normals agree there; otherwise, and at a node of
+/// several vertices, per corner of a face the point it
 /// ends at ([`corner_point`], with the points of the sharp edges beside their ends, `places`). Where the corners end at
 /// different points around a closed fan without a step, or one of them has no point, also the points every three faces
-/// of the fan meet in.
+/// of the fan meet in. At a node of several vertices a point counts only within the reach of each of its faces: the
+/// box of the face in its parameter plane with the feet of the vertices of the node on its surface, and the room of
+/// the longest distance around the node beside it.
 ///
 /// # Cost
 /// Per corner one point problem; for a closed fan that may split, one per triple of its faces.
 fn vertex_points<'w>(
-    vertex: VertexRef<'w>,
+    node: &Node<'w>,
+    gaps: &Gaps,
     index: &BTreeMap<FaceId, usize>,
     moving: &[Moving],
     kinds: &BTreeMap<EdgeId, EdgeKind>,
     places: &BTreeMap<EdgeId, Vec<Option<Beside>>>,
 ) -> VertexPoints<'w> {
     let none = BTreeSet::new();
-    let corners = corners_at(vertex, index);
+    let corners = corners_at(node, index, gaps);
     // The normals of the faces of the skin around the vertex, with the distances of the faces.
     let normals: Vec<(Vec3, f64)> = corners
         .iter()
@@ -1258,20 +1295,71 @@ fn vertex_points<'w>(
         .first()
         .expect("a vertex of the skin lies on an edge with a lane in it");
     let reach = normals.iter().fold(0.0, |most, (_, d)| lever(most, *d));
-    if normals
-        .iter()
-        .all(|(n, d)| same_distance(distance, *d) && agree(first, *n, reach))
+    if !node.is_drawn()
+        && normals
+            .iter()
+            .all(|(n, d)| same_distance(distance, *d) && agree(first, *n, reach))
     {
         return VertexPoints {
-            image: Some(vertex.point() + first * distance),
+            image: Some(node.vertices()[0].point() + first * distance),
             points: corners.iter().map(|_| None).collect(),
             corners,
             triples: split::Triples::new(),
         };
     }
+    // Around a gap a face reaches over itself and the gap beside it, and no further: its box in its parameter plane
+    // with the feet of the vertices of the node, and the room of the longest distance around it. The surfaces of
+    // faces at the two ends of a long gap may meet far from both; such a point is none of the node.
+    let within_reach: Vec<(FaceId, &Surface, Box2)> = if node.is_drawn() {
+        corners
+            .iter()
+            .map(|corner| {
+                let face = &moving[index[&corner.face]];
+                // The two ends of the corner on the face: where its lane that arrives ends and where the one that
+                // leaves starts, at the two sides of the gap.
+                let end = |lane: LaneRef<'_>, entering: bool| {
+                    let edge = lane.edge();
+                    lane.pcurve()
+                        .eval([edge.t0(), edge.t1()][lane_end(lane, entering, &none).1])
+                };
+                let ends = [end(corner.into, true), end(corner.out, false)];
+                let domain = face.surface.domain(Box2::unbounded()).range;
+                let mut held = Needed::of(face);
+                for vertex in node.vertices() {
+                    // The foot of a vertex of the gap, sought from the end of the corner nearer to it.
+                    let off = |uv: Vec2| face.surface.eval(uv.x, uv.y).dist(vertex.point());
+                    let near = match compare_exact(
+                        off(ends[1]),
+                        off(ends[0]),
+                        "distances of the two ends of a corner from a vertex, the nearer of which is taken; a tie \
+                         keeps the first",
+                    ) {
+                        Ordering::Less => ends[1],
+                        Ordering::Equal | Ordering::Greater => ends[0],
+                    };
+                    if let Ok(foot) = face.surface.foot(vertex.point(), near, domain, PROJECTION_TARGET) {
+                        held.hold(face.surface.unrolled(foot, face.own.center()));
+                    }
+                }
+                (corner.face, &face.surface, held.widened(&face.surface, reach))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let reached = |feet: &[(FaceId, Vec2)]| {
+        feet.iter().all(|&(face, uv)| {
+            within_reach
+                .iter()
+                .filter(|(of, ..)| *of == face)
+                .all(|(_, surface, held)| held.contains(surface.unrolled(uv, held.center())))
+        })
+    };
     let points: Vec<Option<CornerPoint>> = corners
         .iter()
-        .map(|corner| corner_point(vertex, corner, kinds, index, moving, places))
+        .map(|corner| {
+            corner_point(node, gaps, corner, kinds, index, moving, places).filter(|found| reached(&found.feet))
+        })
         .collect();
     let at_step = corners.iter().any(|corner| {
         [corner.into, corner.out]
@@ -1280,14 +1368,15 @@ fn vertex_points<'w>(
     });
     let mut ends = Vec::new();
     for found in points.iter().flatten() {
-        place(&mut ends, found.position, vertex.tolerance());
+        place(&mut ends, found.position, node.tolerance());
     }
     let undecided = points.iter().any(Option::is_none);
-    let triples = if (ends.len() > 1 || undecided) && !at_step {
-        split::triples(vertex, index, moving, &corners, &points)
+    let mut triples = if (ends.len() > 1 || undecided) && !at_step {
+        split::triples(node, gaps, index, moving, &corners, &points)
     } else {
         split::Triples::new()
     };
+    triples.retain(|_, triple| reached(triple.feet()));
     VertexPoints {
         image: None,
         corners,
@@ -1313,7 +1402,7 @@ fn vertex_points<'w>(
 /// Per corner of a face at the vertex the parameters of its point on its two new edges, per new edge at most its curve on
 /// a face.
 fn step_vertex_plan(
-    vertex: VertexRef<'_>,
+    vertex: &Node<'_>,
     at: &VertexPoints<'_>,
     index: &BTreeMap<FaceId, usize>,
     faces: &[(FaceId, FacePlan)],
@@ -1321,6 +1410,10 @@ fn step_vertex_plan(
     steps: &BTreeSet<EdgeId>,
 ) -> Result<VertexPlan, SkinError> {
     let splits = SkinError::VertexSplits(vertex.id());
+    // A gap at a step is not covered.
+    if vertex.is_drawn() {
+        return Err(splits);
+    }
     let corners = &at.corners;
     // Per end of a new edge at the vertex: where it ends, its parameter there and the tolerance of that point.
     let mut ends: BTreeMap<(Image, usize), (Vec3, f64, f64)> = BTreeMap::new();
@@ -1474,7 +1567,8 @@ fn step_vertex_plan(
 /// # Cost
 /// Per end of a new edge at the vertex its parameter at the point: a projection onto a branch.
 fn vertex_plan(
-    vertex: VertexRef<'_>,
+    vertex: &Node<'_>,
+    gaps: &Gaps,
     at: &VertexPoints<'_>,
     index: &BTreeMap<FaceId, usize>,
     faces: &[(FaceId, FacePlan)],
@@ -1513,7 +1607,7 @@ fn vertex_plan(
     {
         return Ok(plan);
     }
-    split_vertex_plan(vertex, at, index, faces, edges)
+    split_vertex_plan(vertex, gaps, at, index, faces, edges)
 }
 
 /// The plan of a vertex all of whose new edges run through `point` (with the tolerance `tol`), the one point its
@@ -1744,12 +1838,18 @@ fn step_plan(
 ///    vertex that splits ([`vertex_plan`]); then the range of every edge between its vertices ([`new_range`]) and the
 ///    step faces ([`step_plan`]).
 ///
+/// Before the first step the faces whose surface is turned inside out everywhere by their distance are taken out as
+/// gaps ([`gap`]), and where an edge collapses in step 4, the faces of it that keep no region are; the plan is then
+/// made again around the gaps, until it holds or fails. A plan that fails at the node of a gap fails with what showed
+/// the gap.
+///
 /// # Preconditions
 /// At least one face, each named once; as many distances as faces, all finite and not all zero.
 ///
 /// # Cost
 /// Per place of a sharp edge and per corner at a vertex one point problem, per face one offset of its surface, per
-/// sharp edge the tracing of one branch of two offsets, per end of an edge a projection onto its new curve.
+/// sharp edge the tracing of one branch of two offsets, per end of an edge a projection onto its new curve; all of it
+/// once more per round in which a face is found to vanish.
 pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Result<Plan, SkinError> {
     Trace::span(Span::SkinPlan, Module::Operations, || {
         assert!(!faces.is_empty(), "a skin is the offset of at least one face");
@@ -1764,21 +1864,106 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
             "a skin has a finite distance per face, not all zero, got {distances:?} for {} faces",
             faces.len()
         );
+        let all: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
+        let mut gaps = Gaps::default();
+        for (&face, &distance) in faces.iter().zip(distances) {
+            let moving = Moving::of(world.face(face), distance);
+            if moving.surface.inverted_by(moving.signed)
+                && let Some(with) = gaps.with(world, &all, face, SkinError::SurfaceEnds(face))
+            {
+                gaps = with;
+            }
+        }
+        loop {
+            let (kept, at): (Vec<FaceId>, Vec<f64>) = faces
+                .iter()
+                .zip(distances)
+                .filter(|(face, _)| !gaps.holds_face(**face))
+                .map(|(&face, &distance)| (face, distance))
+                .unzip();
+            let failed = gaps.first_cause();
+            if kept.is_empty() {
+                return Err(failed.expect("a skin without faces left has gaps"));
+            }
+            match planned_around(world, &kept, &at, &gaps) {
+                Ok(plan) => return Ok(plan),
+                Err(Stop::Fails(error)) => return Err(error),
+                Err(Stop::Gone(gone, why)) => {
+                    let mut grown = false;
+                    for face in gone {
+                        if let Some(with) = gaps.with(world, &all, face, why) {
+                            gaps = with;
+                            grown = true;
+                        }
+                    }
+                    if !grown {
+                        return Err(why);
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// Why a plan around gaps stops ([`planned_around`]).
+enum Stop {
+    /// It fails, with this failure.
+    Fails(SkinError),
+    /// An edge collapses (the failure), and these faces of it keep no region: they are gaps of the next plan.
+    Gone(Vec<FaceId>, SkinError),
+}
+
+/// The plan of the skin of `faces` at `distances` around `gaps` ([`planned`]): the faces that vanish are none of
+/// `faces`, their edges are left out of the loops of the faces around them, and the vertices they draw together are
+/// one node each.
+///
+/// # Preconditions
+/// At least one face, none of them one of the gaps, and the gaps are those of faces beside them.
+///
+/// # Errors
+/// [`Stop::Fails`] with the failure of the plan: at the node of a gap, and where a gap is no disk, the failure that
+/// showed the gap; [`Stop::Gone`] where an edge collapses and a face of it keeps no region.
+fn planned_around(world: &World, faces: &[FaceId], distances: &[f64], gaps: &Gaps) -> Result<Plan, Stop> {
+    // A failure at the node `node` of a gap is the failure that showed the gap.
+    let at_node = |node: VertexId, error: SkinError| gaps.cause(world, node).unwrap_or(error);
+    {
         let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
-        // The edges and the vertices in the order they first occur in the loops of the faces.
+        // The edges and the nodes in the order they first occur in the loops of the faces.
         let mut edge_ids: Vec<EdgeId> = Vec::new();
         let mut vertex_ids: Vec<VertexId> = Vec::new();
         for &face in faces {
+            let mut kept = false;
             for lane in world.face(face).lanes() {
                 let edge = lane.edge();
+                if gaps.holds_edge(edge.id()) {
+                    continue;
+                }
+                kept = true;
                 if !edge_ids.contains(&edge.id()) {
                     edge_ids.push(edge.id());
-                    for vertex in [edge.start(), edge.end()].into_iter().flatten() {
-                        if !vertex_ids.contains(&vertex.id()) {
-                            vertex_ids.push(vertex.id());
+                    let nodes: Vec<VertexId> = [edge.start(), edge.end()]
+                        .into_iter()
+                        .flatten()
+                        .map(|vertex| gaps.node_of(vertex.id()))
+                        .collect();
+                    // An edge outside a gap that joins two of its vertices would close on the node: the gap is no
+                    // disk.
+                    if let (Some(start), Some(end), [a, b]) = (edge.start(), edge.end(), nodes.as_slice())
+                        && a == b
+                        && start.id() != end.id()
+                    {
+                        return Err(Stop::Fails(at_node(*a, SkinError::Collapses(edge.id()))));
+                    }
+                    for node in nodes {
+                        if !vertex_ids.contains(&node) {
+                            vertex_ids.push(node);
                         }
                     }
                 }
+            }
+            // A face that loses every edge to the gaps beside it without vanishing itself: the gap is no disk.
+            if !kept {
+                return Err(Stop::Fails(gaps.first_cause().unwrap_or(SkinError::LoopsPass(face))));
             }
         }
         let moving: Vec<Moving> = faces
@@ -1816,7 +2001,7 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
             }
             let mut vertex_points_of = Vec::with_capacity(vertex_ids.len());
             for &id in &vertex_ids {
-                let at = vertex_points(world.vertex(id), &index, &moving, &kinds, &places);
+                let at = vertex_points(&gaps.node(world, id), gaps, &index, &moving, &kinds, &places);
                 for &(face, uv) in at.points.iter().flatten().flat_map(|found| &found.feet) {
                     needed[index[&face]].hold(uv);
                 }
@@ -1834,7 +2019,8 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
                 face_plans.push((id, face_plan(id, &moving[k], &needed[k])?));
             }
             Ok(face_plans)
-        })?;
+        })
+        .map_err(Stop::Fails)?;
         // 3. The new edges, through their known points.
         let mut edge_plans = Trace::span(Span::SkinEdges, Module::Operations, || {
             let mut edge_plans = Vec::with_capacity(edge_ids.len());
@@ -1843,21 +2029,43 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
                 edge_plans.extend(edge_plan(world.edge(id), kinds[&id], &index, &face_plans, beside)?);
             }
             Ok(edge_plans)
-        })?;
+        })
+        .map_err(Stop::Fails)?;
         // 4. The new vertices on those edges, and the ranges of the edges between them.
         Trace::span(Span::SkinVertices, Module::Operations, || {
             let by_edge: BTreeMap<Image, &EdgePlan> = edge_plans.iter().map(|(image, plan)| (*image, plan)).collect();
             let mut vertex_plans = Vec::with_capacity(vertex_ids.len());
             for (id, at) in &vertex_points_of {
-                vertex_plans.push((
-                    *id,
-                    vertex_plan(world.vertex(*id), at, &index, &face_plans, &by_edge, &steps)?,
-                ));
+                let node = gaps.node(world, *id);
+                let plan = vertex_plan(&node, gaps, at, &index, &face_plans, &by_edge, &steps)
+                    .map_err(|error| Stop::Fails(at_node(*id, error)))?;
+                vertex_plans.push((*id, plan));
             }
             let by_vertex: BTreeMap<VertexId, &VertexPlan> = vertex_plans.iter().map(|(id, v)| (*id, v)).collect();
             let mut ranges = Vec::with_capacity(edge_plans.len());
             for (image, edge) in &edge_plans {
-                ranges.push(new_range(world.edge(image.edge()), *image, edge, &by_vertex)?);
+                let old = world.edge(image.edge());
+                match new_range(old, *image, edge, &by_vertex, gaps) {
+                    Ok(range) => ranges.push(range),
+                    // Where an edge collapses, a face of it may keep no region: its edges have moved past its corners.
+                    Err(collapses @ SkinError::Collapses(_)) => {
+                        let gone: Vec<FaceId> = lanes_in(old, &index)
+                            .into_iter()
+                            .map(|lane| lane.face())
+                            .filter(|face| {
+                                let offset = &face_plans[index[&face.id()]].1;
+                                keeps_no_region(*face, offset, gaps, &steps, &by_edge, &by_vertex)
+                            })
+                            .map(|face| face.id())
+                            .collect();
+                        return Err(if gone.is_empty() {
+                            Stop::Fails(collapses)
+                        } else {
+                            Stop::Gone(gone, collapses)
+                        });
+                    }
+                    Err(other) => return Err(Stop::Fails(other)),
+                }
             }
             let mut step_plans = Vec::with_capacity(steps.len());
             for &step in &steps {
@@ -1867,7 +2075,8 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
                     .filter(|((image, _), _)| image.edge() == step)
                     .map(|((image, plan), range)| (*image, plan, *range))
                     .collect();
-                step_plans.push(step_plan(world.edge(step), &index, &face_plans, &images, &by_vertex)?);
+                step_plans
+                    .push(step_plan(world.edge(step), &index, &face_plans, &images, &by_vertex).map_err(Stop::Fails)?);
             }
             // The images of a step and the corners of its face lie on it within its deviation.
             for step in &step_plans {
@@ -1892,15 +2101,16 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
                 vertices: vertex_plans,
                 ranges,
                 steps: step_plans,
+                gaps: gaps.clone(),
             };
             for &face in faces {
                 if !loops_keep_sides(world.face(face), &plan, &index) {
-                    return Err(SkinError::LoopsPass(face));
+                    return Err(Stop::Fails(SkinError::LoopsPass(face)));
                 }
             }
             Ok(plan)
         })
-    })
+    }
 }
 
 /// The places along a lane at which a loop is tested against the other loops of its face: its start and its middle.
@@ -2026,7 +2236,16 @@ fn side_of(lanes: &[SideLane<'_>], surface: &Surface, sign: f64, p: Vec3) -> Ord
 /// # Cost
 /// For a face of k loops of n lanes, O(k · n²) projections onto curves; nothing for a face of one loop.
 fn loops_keep_sides(face: FaceRef<'_>, plan: &Plan, index: &BTreeMap<FaceId, usize>) -> bool {
-    let loops: Vec<Vec<LaneRef<'_>>> = face.loops().map(|l| l.lanes().collect()).collect();
+    // The edges of a gap are drawn together: they are no lanes of the loops, old or new.
+    let loops: Vec<Vec<LaneRef<'_>>> = face
+        .loops()
+        .map(|l| {
+            l.lanes()
+                .filter(|lane| !plan.gaps.holds_edge(lane.edge().id()))
+                .collect()
+        })
+        .filter(|lanes: &Vec<LaneRef<'_>>| !lanes.is_empty())
+        .collect();
     if loops.len() < 2 {
         return true;
     }
@@ -2103,9 +2322,10 @@ fn new_range(
     image: Image,
     plan: &EdgePlan,
     vertices: &BTreeMap<VertexId, &VertexPlan>,
+    gaps: &Gaps,
 ) -> Result<(f64, f64), SkinError> {
     let on = |end: usize, vertex: Option<VertexRef<'_>>| {
-        vertex.map_or(plan.at[end], |v| vertices[&v.id()].on[&(image, end)].1)
+        vertex.map_or(plan.at[end], |v| vertices[&gaps.node_of(v.id())].on[&(image, end)].1)
     };
     let mut ends = (on(0, edge.start()), on(1, edge.end()));
     // An edge that starts and ends at one vertex goes once around from there.
@@ -2222,7 +2442,8 @@ pub(crate) fn solid_skin(
 }
 
 /// Builds the body of `plan`, of the kind `kind`: a new body with the topology of the faces the plan was made for, on
-/// its geometry.
+/// its geometry. A face that vanishes in the plan ([`gap`]) has no image, nor have its edges; the vertices it draws
+/// together have the points of their node.
 ///
 /// # Preconditions
 /// The world is the one the plan was made in, unchanged in those faces since; a solid is built of all faces of a
@@ -2245,9 +2466,12 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             }
         }
         let vertex_plans: BTreeMap<VertexId, &VertexPlan> = plan.vertices.iter().map(|(id, v)| (*id, v)).collect();
-        // The new vertex at which the end `end` of the image `image` lies, at the old vertex `old`.
+        // The new vertex at which the end `end` of the image `image` lies, at the node of the old vertex `old`.
         let at = |old: Option<VertexRef<'_>>, image: Image, end: usize| {
-            old.map(|v| vertex_of[&(v.id(), vertex_plans[&v.id()].on[&(image, end)].0)])
+            old.map(|v| {
+                let node = plan.gaps.node_of(v.id());
+                vertex_of[&(node, vertex_plans[&node].on[&(image, end)].0)]
+            })
         };
         let mut edges = Vec::with_capacity(plan.edges.len());
         let mut edge_of: BTreeMap<Image, EdgeId> = BTreeMap::new();
@@ -2327,7 +2551,8 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                 .loops()
                 .map(|lane_loop| {
                     let mut lanes = Vec::new();
-                    for lane in lane_loop.lanes() {
+                    // An edge of a gap is drawn together: the lane before it is followed by the one after it.
+                    for lane in lane_loop.lanes().filter(|lane| !plan.gaps.holds_edge(lane.edge().id())) {
                         let (pcurve, reversed, image) = lane_plans[&lane.id()];
                         let direction = match (lane.direction(), reversed) {
                             (direction, false) => direction,

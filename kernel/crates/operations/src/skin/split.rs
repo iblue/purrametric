@@ -4,7 +4,9 @@
 //! corners at a vertex end at different points, the vertex becomes those points, and what lies between two of them
 //! belongs to the faces whose corners it separates. The faces around the vertex are its **fan**, each the neighbour of
 //! the next over the edge between them; it is open where it runs from one boundary edge of the faces of the skin to
-//! another, and closed where it runs around.
+//! another, and closed where it runs around. The vertex is a node ([`super::gap`]): where a gap draws several vertices
+//! together, the fan runs around the gap, which the rule for a closed fan then closes; an open fan around a gap is
+//! not covered.
 //!
 //! | Fan | Its corners | The new vertex |
 //! |---|---|---|
@@ -28,11 +30,11 @@ use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_tolerance,
 };
-use pm_topology::{FaceId, LaneRef, VertexRef};
+use pm_topology::{FaceId, LaneRef};
 
 use super::{
-    Corner, CornerPlan, CornerPoint, EdgePlan, FacePlan, Image, Moving, SkinError, VertexPlan, VertexPoints, agree,
-    at_point, corners_at, facing_sign, lane_end, lanes_in, lever, passes, place, search_region,
+    Corner, CornerPlan, CornerPoint, EdgePlan, FacePlan, Gaps, Image, Moving, Node, SkinError, VertexPlan,
+    VertexPoints, agree, at_point, corners_at, facing_sign, lane_end, lanes_in, lever, passes, place, search_region,
 };
 
 /// A split of a vertex: the pairs of new neighbours whose edge has a length, and the plan of the vertex.
@@ -55,27 +57,36 @@ pub(super) struct TriplePoint {
     at: Vec<((usize, usize), f64)>,
 }
 
+impl TriplePoint {
+    /// (u, v) of the foot of the point on the surface of each of its three faces.
+    pub(super) fn feet(&self) -> &[(FaceId, Vec2)] {
+        &self.feet
+    }
+}
+
 /// The points three faces of a closed fan meet in, per triple of their numbers in the fan, ascending.
 pub(super) type Triples = BTreeMap<[usize; 3], TriplePoint>;
 
 /// The points every three faces of the closed fan at `vertex` meet in ([`Triples`]), from the old geometry alone: for
 /// three faces that follow each other in the fan the point the corner of the middle one ends at (`points`, in the order
 /// of `corners`); for any other three, and where that corner has no point, the point at the distances of the three
-/// faces ([`MeetingPoint::at_distances`]), sought from the vertex and then from the points the corners end at. A triple
+/// faces ([`MeetingPoint::at_distances`]), sought from the vertices of the node and then from the points the corners
+/// end at. A triple
 /// without a point is left out. Empty for an open fan and for a closed one of fewer than four or more than
 /// [`SPLIT_FACES_MAX`] faces.
 ///
 /// # Cost
 /// Per triple of faces a point problem (up to one per corner where the faces are tangent at the vertex) and three feet.
 pub(super) fn triples(
-    vertex: VertexRef<'_>,
+    vertex: &Node<'_>,
+    gaps: &Gaps,
     index: &BTreeMap<FaceId, usize>,
     moving: &[Moving],
     corners: &[Corner<'_>],
     points: &[Option<CornerPoint>],
 ) -> Triples {
     let mut found = Triples::new();
-    let Some((fan, true)) = fan(vertex, index) else {
+    let Some((fan, true)) = fan(vertex, index, gaps) else {
         return found;
     };
     let k = fan.len();
@@ -84,20 +95,34 @@ pub(super) fn triples(
     }
     let none = BTreeSet::new();
     let of = |i: usize| &moving[index[&fan[i].face]];
-    // (u, v) of the vertex on the face of a corner.
-    let at_vertex = |i: usize| {
-        let edge = fan[i].into.edge();
-        fan[i]
-            .into
-            .pcurve()
-            .eval([edge.t0(), edge.t1()][lane_end(fan[i].into, true, &none).1])
+    // (u, v) on the face of a corner of the vertex nearest to `position`: where its lane that arrives ends or, across
+    // a gap, where the one that leaves starts.
+    let at_vertex = |i: usize, position: Vec3| {
+        let end = |lane: LaneRef<'_>, entering: bool| {
+            let edge = lane.edge();
+            lane.pcurve()
+                .eval([edge.t0(), edge.t1()][lane_end(lane, entering, &none).1])
+        };
+        let (into, out) = (end(fan[i].into, true), end(fan[i].out, false));
+        let off = |uv: Vec2| of(i).surface.eval(uv.x, uv.y).dist(position);
+        match compare_exact(
+            off(out),
+            off(into),
+            "distances of the two ends of a corner from a point, the nearer of which is taken; a tie keeps the first",
+        ) {
+            std::cmp::Ordering::Less => out,
+            std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => into,
+        }
     };
     let corner_point = |i: usize| {
         let at = corners.iter().position(|corner| corner.into.id() == fan[i].into.id())?;
         points[at].as_ref()
     };
-    // Where a point at distances is sought from: the vertex, then where the corners end.
-    let starts: Vec<Vec3> = std::iter::once(vertex.point())
+    // Where a point at distances is sought from: the vertices of the node, then where the corners end.
+    let starts: Vec<Vec3> = vertex
+        .vertices()
+        .iter()
+        .map(|own| own.point())
         .chain(points.iter().flatten().map(|point| point.position))
         .collect();
     for a in 0..k {
@@ -108,33 +133,40 @@ pub(super) fn triples(
                     .into_iter()
                     .find(|&(before, middle, after)| (before + 1) % k == middle && (middle + 1) % k == after)
                     .map(|(_, middle, _)| middle);
-                // Where the corner of the middle one ends, with its parameters on the side before it and on its own.
+                // Where the corner of the middle one ends, with its parameters on the side before it and on its own, and
+                // the feet it was found with.
                 let of_corner = middle.and_then(|m| Some((m, corner_point(m)?))).map(|(m, point)| {
                     let before = (m + k - 1) % k;
                     let at = [(before, point.at[0]), ((m + 1) % k, point.at[1])]
                         .into_iter()
                         .filter_map(|(other, t)| Some(((m.min(other), m.max(other)), t?)))
                         .collect();
-                    (point.position, at)
+                    (point.position, at, point.feet.clone())
                 });
                 let met = of_corner.or_else(|| {
                     starts.iter().find_map(|&start| {
-                        let sides = [a, b, c].map(|i| of(i).side(at_vertex(i)));
-                        MeetingPoint::at_distances(sides, start)
-                            .ok()
-                            .map(|met| (met.position, Vec::new()))
+                        let sides = [a, b, c].map(|i| of(i).side(at_vertex(i, start)));
+                        MeetingPoint::at_distances(sides, start).ok().map(|met| {
+                            let feet = [a, b, c].into_iter().zip(met.feet).map(|(i, uv)| (fan[i].face, uv));
+                            (met.position, Vec::new(), feet.collect())
+                        })
                     })
                 });
-                let Some((position, at)) = met else { continue };
+                let Some((position, at, known)) = met else { continue };
+                // The foot the point was found with, where it was found on that face; else its foot from the vertex.
                 let feet: Option<Vec<(FaceId, Vec2)>> = [a, b, c]
                     .into_iter()
                     .map(|i| {
+                        let face = fan[i].face;
+                        if let Some(&foot) = known.iter().find(|(of, _)| *of == face) {
+                            return Some(foot);
+                        }
                         let surface = &of(i).surface;
                         let region = surface.domain(Box2::unbounded()).range;
                         surface
-                            .foot(position, at_vertex(i), region, PROJECTION_TARGET)
+                            .foot(position, at_vertex(i, position), region, PROJECTION_TARGET)
                             .ok()
-                            .map(|uv| (fan[i].face, uv))
+                            .map(|uv| (face, uv))
                     })
                     .collect();
                 if let Some(feet) = feet {
@@ -154,25 +186,26 @@ pub(super) fn triples(
 /// No edge at the vertex is a step.
 ///
 /// # Errors
-/// [`SkinError::VertexSplits`] where the rule gives no split or several.
+/// [`SkinError::VertexSplits`] where the rule gives no split or several, and for an open fan around a gap.
 ///
 /// # Cost
 /// Per corner the parameters of its point on its two new edges; for a closed fan of k faces, per triangulation of a
 /// polygon of k corners k − 3 branches of intersections and a closest approach per pair of pieces of the path of a face.
 pub(super) fn split_vertex_plan(
-    vertex: VertexRef<'_>,
+    vertex: &Node<'_>,
+    gaps: &Gaps,
     at: &VertexPoints<'_>,
     index: &BTreeMap<FaceId, usize>,
     faces: &[(FaceId, FacePlan)],
     edges: &BTreeMap<Image, &EdgePlan>,
 ) -> Result<VertexPlan, SkinError> {
     let splits = SkinError::VertexSplits(vertex.id());
-    let (corners, closed) = fan(vertex, index).ok_or(splits)?;
+    let (corners, closed) = fan(vertex, index, gaps).ok_or(splits)?;
     let none = BTreeSet::new();
     let ends = |corner: &Corner<'_>| (lane_end(corner.into, true, &none), lane_end(corner.out, false, &none));
     if closed {
         let fan = ClosedFan {
-            vertex,
+            tolerance: vertex.tolerance(),
             corners: &corners,
             plans: corners.iter().map(|c| &faces[index[&c.face]].1).collect(),
             sides: corners
@@ -188,6 +221,9 @@ pub(super) fn split_vertex_plan(
             triples: &at.triples,
         };
         return fan.split().ok_or(splits);
+    }
+    if vertex.is_drawn() {
+        return Err(splits);
     }
     // Where every corner ends, with its parameters on the edge that arrives and on the one that leaves.
     let mut points = Vec::new();
@@ -252,8 +288,8 @@ pub(super) fn split_vertex_plan(
 /// The corners of the faces of the skin at `vertex` in the order of its fan, each the neighbour of the next over the
 /// edge its path leaves along, and whether the fan is closed. None where the faces form several fans or an edge has more
 /// than two faces.
-fn fan<'w>(vertex: VertexRef<'w>, index: &BTreeMap<FaceId, usize>) -> Option<(Vec<Corner<'w>>, bool)> {
-    let corners = corners_at(vertex, index);
+fn fan<'w>(vertex: &Node<'w>, index: &BTreeMap<FaceId, usize>, gaps: &Gaps) -> Option<(Vec<Corner<'w>>, bool)> {
+    let corners = corners_at(vertex, index, gaps);
     let beside = |lane: LaneRef<'w>| {
         let mut others = lanes_in(lane.edge(), index).into_iter().filter(|l| l.id() != lane.id());
         let other = others.next();
@@ -347,7 +383,8 @@ struct Triple {
 
 /// A closed fan as it is split: its faces are the corners of a polygon, numbered in the order of the fan.
 struct ClosedFan<'a> {
-    vertex: VertexRef<'a>,
+    /// The tolerance of the vertex.
+    tolerance: f64,
     corners: &'a [Corner<'a>],
     plans: Vec<&'a FacePlan>,
     /// Side i lies between the faces i and i + 1.
@@ -436,7 +473,7 @@ impl ClosedFan<'_> {
         for (triangle, found) in triangles.iter().zip(&points) {
             let mut triple = Triple {
                 point: found.position,
-                tol: self.vertex.tolerance(),
+                tol: self.tolerance,
                 at: BTreeMap::new(),
             };
             for pair in pairs(triangle) {
@@ -516,7 +553,7 @@ impl ClosedFan<'_> {
         let (guess, _) = start?;
         let region = search_region(a, b)?;
         let tol = floored_tolerance(larger_tolerance(
-            self.vertex.tolerance(),
+            self.tolerance,
             larger_tolerance(a.deviation, b.deviation),
         ));
         let found = a

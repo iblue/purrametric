@@ -72,7 +72,7 @@ Der Erzeuger (`offset` mit Fläche, Abstand und Bereich) gibt die Offset-Fläche
 | Prüfung | Fehler |
 |---|---|
 | Die Basis ist über dem Bereich definiert und regulär, ohne Pol | `SurfaceEnds` mit dem Grund der Basis |
-| An der Mitte des Bereichs sind beide Faktoren 1 − d·κᵢ positiv, um mehr als die lineare Auflösung vom Krümmungsradius entfernt | `Focal` |
+| An der Mitte des Bereichs sind beide Faktoren 1 − d·κᵢ positiv, und was vom Krümmungsradius bleibt, ist an der linearen Auflösung eine Fläche: länger als die kleinste Größe eines Features, 10 Auflösungen, um mehr als eine Auflösung (`Principal::radius_clears`, seit dem 26.11.2026; vorher eine Auflösung) | `Focal` |
 | Über dem ganzen Bereich ist (1 − d·κ₁)(1 − d·κ₂) > 0, bewiesen aus denselben Schranken: \|S_u × S_v\| und (O_u × O_v)·n sind in der Mitte positiv und bleiben es bis zum Rand, weil ihre Steigungen mal der Reichweite weniger wegnehmen (die Steigung des Zweiten enthält n_u nicht, weil n_u senkrecht auf n steht: höchstens \|O_uu\|·\|O_v\| + \|O_u\|·\|O_uv\| in u). Wo das nicht reicht, wird in der Richtung halbiert, die von der ersten unbewiesenen der beiden Aussagen mehr wegnimmt | `Focal`, wo zwölf Halbierungen nicht reichen oder ein Punkt mit einem Faktor ≤ 0 gefunden ist |
 
 Aus dem Zweiten und dem Dritten folgt, dass beide Faktoren überall im Bereich positiv sind: Sie sind stetig, ihr Produkt verschwindet nirgends, also wechselt keiner das Vorzeichen. Das ersetzt die Stichprobe des Fits (die Hauptradien an den Stellen, an denen der Fit einen Punkt nimmt) durch einen Beweis über dem Bereich. Der Fit behält seine Stichprobe.

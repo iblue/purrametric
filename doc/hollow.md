@@ -75,8 +75,8 @@ Der rohe Offset wird gebaut, wenn er die Topologie von B halten kann. Der Plan p
 
 | Prüfung | Fehler (`SkinError`) | Beispiel |
 |---|---|---|
-| Die Fläche hat über der Face einen Offset | `SurfaceEnds(Face)` | Rundung vom Radius r ≤ t nach innen |
-| Jede Edge behält Länge und Richtung | `Collapses(Edge)` | Kante einer Face, die schmaler als die Dicke wird |
+| Die Fläche hat über der Face einen Offset | `SurfaceEnds(Face)` | Kegel über seine Spitze; eine Rundung vom Radius r ≤ t nach innen verschwindet ([Faces, die verschwinden](#faces-die-verschwinden)) und scheitert nur, wo ihre Nachbarn die Lücke nicht schließen |
+| Jede Edge behält Länge und Richtung | `Collapses(Edge)` | Wand zwischen parallelen Faces, die aneinander vorbeilaufen; eine Face, die dabei kein Gebiet behält, verschwindet |
 | Die Offsets einer scharfen Edge treffen sich bei ihr | `EdgeLost(Edge)` | Messerkante, deren Offsets weit von ihr auseinanderlaufen |
 | Die Ecken eines Vertex enden in einem Punkt, durch den seine Edges laufen | `VertexSplits(Vertex)` | Vertex mit vier Faces, an dem eine neue Edge entstehen müsste |
 | Die Stufenfläche hat eine Fläche, und ihre Ecken schließen | `Steps(Edge)` | Ecke einer Face, deren Edges an Stufen verschiedener Edges enden |
@@ -189,6 +189,42 @@ Ob die Faces der Skin den Vertex ganz umlaufen, entscheidet, wem die Strecke geh
 
 **Offen: gekrümmte Seiten an einer geteilten Ecke.** Im Report selbst ist die Randkante eine Gerade auf der gekrümmten Seite des Lofts; ihre Normale dreht sich entlang der Kante, die Seitenfläche C(t) + s·n(t) ist keine Ebene, und das Bild der Kante reicht über ihr Ende hinaus (bis P1). Die Regelfläche über dem Bereich der Kante trägt diese Verlängerung nicht, Thicken scheitert sauber mit `SideFails`. Zwei Regeln kommen in Frage: die Regelfläche entlang der Normalen über das Ende der Kante hinaus verlängert, auf der die Linie V–P1 dann im Allgemeinen nicht liegt (die Seitenfläche bräuchte eine gekrümmte Edge von V nach P1), oder die Fläche der Linien zwischen Kante und Bild nach gleichem Anteil ihrer Bereiche, die mit der Linie V–P1 endet und im ebenen Fall dieselbe Ebene ist. Die zweite Regel änderte auch den Test `sides_that_no_straight_edge_closes_fail_at_their_vertex`, der dann baut.
 
+## Faces, die verschwinden
+
+Abgenommen und gebaut am 26.11.2026 (Modul `skin/gap` im Kernel). Anlass sind die Bug-Reports 2026-11-26-213351 (Hollow 12 mm, `Collapses`), -213448 (Hollow 4 mm, `SurfaceEnds`) und -221452 (Hollow 2,1 mm an einem verdrehten Sweep, `SurfaceEnds`): Alle drei Hollows sollten bauen, und in allen hat eine Face innen keinen Platz. Der Abschnitt ersetzt für Faces mit einem Loop den offenen Punkt 1.
+
+**Prinzip.** *Eine Face, die auf ihrem Offset kein Gebiet behält, verschwindet, und ihre Nachbarn schließen die Lücke. Die Lücke wird zu einem Vertex zusammengezogen, und für ihn gilt die Regel der Vertices: Die Faces um ihn treffen sich in einem Punkt, oder er teilt sich.* Das ist die Zeile „umgestülpt“ der Windungszahl (w ≤ 0 fällt weg, die Nachbarn treffen sich direkt), als Rechnung: Die neuen Edges in der Lücke bilden einen Baum zwischen den Faces des Umlaufs, dual zu einer Zerlegung des Umlaufs in Dreiecke, und welche Zerlegung gilt, entscheidet die Regel von [Vertices, die sich teilen](#vertices-die-sich-teilen) (keine Face umgestülpt).
+
+Wann eine Face kein Gebiet behält:
+
+| Die Face | woran erkannt | Beispiel |
+|---|---|---|
+| ihre Fläche ist um ihren Abstand überall umgestülpt, oder was vom Radius bleibt, ist an der linearen Auflösung keine Fläche mehr (unter der kleinsten Größe eines Features, 10 Auflösungen = 10⁻⁴ mm, `Principal::radius_clears`) | an der Fläche allein, vor allen Punkten (`inverted_by`): Zylinder, Kugel, Rohr eines Torus und Rundung, zur Achse hin versetzt | Rundung r = 3 bei Wand 4 (213448), Rundungen r = 2 bei Wand 2,1, 2 und 1,9999 (221452) |
+| jede ihrer Edges ist an der Ecke gegenüber vorbeigelaufen: Keine Ecke ihres neuen Loops liegt auf ihrer Seite aller anderen Edges (`keeps_no_region`) | wenn eine ihrer Edges kollabiert, für Faces mit drei bis fünf Edges: Ein Gebiet ohne eine alte Ecke bräuchte drei Edges, von denen keine zwei Nachbarn waren | Eckstück einer Deckfläche neben einer Fußrundung (213351), Band einer Fase, das schmaler ist, als seine Nachbarn wachsen |
+
+Der Umlaufsinn des Loops taugt dafür nicht: Eine Face, die durch einen Punkt schrumpft, kommt punktgespiegelt wieder heraus, mit demselben Umlaufsinn und jeder Edge rückwärts.
+
+**Reichweite am Knoten.** Um eine Lücke reicht eine Face über sich selbst und die Lücke neben ihr, nicht weiter: ihre Box in ihrer Parameterebene mit den Fußpunkten der Vertices des Knotens, dazu der Raum des längsten Abstands. Die Flächen der Faces an den zwei Enden einer langen Lücke können sich weit entfernt noch einmal treffen (221452: die zwei Endflächen des Sweeps und eine Seite 30 bis 70 mm neben dem Teil); ein solcher Punkt ist keiner des Knotens.
+
+Zusammengezogen wird die Face mit allen Edges ihres Loops; ihre Vertices werden einer (ein **Knoten**). Verschwinden Faces, die aneinander grenzen, sind sie zusammen eine Lücke mit einem Knoten. Jede Face um die Lücke behält ihre übrigen Edges: In ihrem Loop folgt auf die Edge vor der Lücke die Edge nach ihr, das ist ihre Ecke am Knoten. Danach wird der Plan neu gemacht, auf der Topologie mit dem Knoten; kollabiert dort wieder etwas, wiederholt sich das.
+
+| Lücke | Faces im Umlauf | in R |
+|---|---|---|
+| Dreieck: eine Face mit drei Nachbarn | 3 | ein Punkt der drei Nachbarn (213351: Torus und zwei Wände) |
+| Streifen zwischen zwei Faces A und B mit zwei Enden (Rundung, Fase) | 4: A, Ende, B, Ende | A und B werden Nachbarn: je ein Punkt an jedem Ende, dazwischen die Edge A–B als Schnitt ihrer Offsets (213448: die scharfe Kante zwischen den Wänden) |
+| Face mit k Nachbarn, oder mehrere Faces, die zusammen eine Scheibe sind (drei Rundungen mit ihrer Kugelecke) | k | Zerlegung des Umlaufs in Dreiecke, k − 2 Punkte und k − 3 neue Edges |
+| keine Zerlegung, in der keine Face umgestülpt ist: Die Nachbarn treffen sich nicht (Rippe dünner als 2t zwischen parallelen Seiten) | – | der Fehler, an dem die Lücke erkannt wurde: `SurfaceEnds(Face)` oder `Collapses(Edge)` |
+| Lücke am Rand eines Sheets, oder an einer Stufe | offen | wie bisher der Fehler |
+| Lücke, die keine Scheibe ist: Face mit mehreren Loops (Zapfen dünner als 2t, soweit ihn die Merkmale an inneren Loops nicht lösen), Ring von Rundungen um eine Face | mehrere Umläufe | offen: wie bisher der Fehler |
+| Face, die nur in einem Teil umgestülpt ist (Spline mit engem Bogen, Kegel über seine Spitze) | – | offen: wie bisher `SurfaceEnds` |
+| Edge, die kollabiert, ohne dass eine ihrer Faces verschwindet (zwei Faces tauschen die Nachbarschaft) | 4 | offen: wie bisher `Collapses` |
+| Face, die wiederkommt, weil ihre Nachbarn verschwinden | – | offen: scheitert an dem, was verschwindet |
+
+
+213448: 23 Faces, 55 Edges, 186.124,83 mm³, 7 ms. 221452: 21 Faces, 3.817,35 mm³, 203 ms; von Hand ist der Hohlraum das scharfe Sechseck mit Inkreis 2,05 über 84,4 mm, 1.229 mm³. Alle drei sind Part-Tests mit Zeitbudget. Alle 674 Part-Tests davor bauen dieselben Formen; `offset/a-block-offset-into-itself-by-more-than-half-its-height` scheitert weiter mit `Collapses` (parallele Nachbarn), braucht dafür eine Runde mehr.
+
+**Offen: Freiform-Rundung mit kleinem Rest-Radius** (221452 bei 1,99 und 1,999: `EdgeLost`). Zwischen der Dicke, bei der die innere Rundung noch gut baut (1,9: r = 0,1), und der, ab der sie verschwindet (1,9999: r = 10⁻⁴), müsste die Rundung mit r = 0,01 oder 0,001 gebaut werden. Das scheitert an den Punkten ihrer scharfen Edges an den Enden: Sie werden in den Ebenen quer zur alten Edge gesucht ([Kanten aus ihrer Nachbarschaft](#kanten-aus-ihrer-nachbarschaft)), und die neue Edge ist ein Bogen vom Radius 0,01 um die Mittelpunktskurve, den diese Ebenen an einem gekrümmten und verdrehten Sweep nach 1,99 mm Weg nicht mehr treffen (die Mittelpunktskurve weicht dort weiter aus, als der Bogen groß ist). Eine Fortsetzung im Abstand am Punktproblem hilft nicht, weil es keine Lösung in diesen Ebenen gibt. Es braucht die scharfe Edge von Vertex zu Vertex: Ihre Enden sind Punkte dreier Faces, die es gibt, und die Edge ist der Zweig zwischen ihnen (offener Punkt 4 in „Aufbau von unten nach oben“).
+
 ## Verlängerung des Lofts
 
 Abgenommen am 25.11.2026, gebaut am 26.11.2026 mit der Abweichung unten.
@@ -266,7 +302,7 @@ Gemessen mit `library run --out` über die 445 Teile, auf main mit diesem Branch
 
 ## Offene Punkte
 
-1. **Umgestülpte Faces** (`SurfaceEnds`, `Collapses`): Rundungen und Bögen mit r ≤ t, schmale Fasen, Kegel, deren Offset über die Spitze läuft. Ihr Stück von R hat w = −1 und fällt weg; die Nachbarn treffen sich direkt. Für Rundungen eines Blends ist das der Offset von B ohne die Rundung (`unblend` des Moduls `reblend`, die scharfe Kante kommt zurück), was für t ≥ r exakt dasselbe ergibt; `unblend` kennt noch keine Eckfaces (Kugelecken), und für Zylinder aus Bögen eines Sketches fehlt die Erkennung als Rundung. Allgemein braucht es den Bau von R mit umgestülpten Faces (die Fläche jenseits des Krümmungszentrums, mit umgekehrter Normale) und seine Regularisierung durch eine Selbstvereinigung, für die das Arrangement des Booleans Paare von Faces desselben Körpers und eine Auswahl nach der Windungszahl braucht.
+1. **Umgestülpte Faces** (`SurfaceEnds`, `Collapses`): gebaut für Faces mit einem Loop, die ganz verschwinden, siehe [Faces, die verschwinden](#faces-die-verschwinden); offen bleibt, was dort als offen steht (Lücke ohne Scheibe, teilweise umgestülpt, Freiform-Rundung mit kleinem Rest-Radius). Der Text unten ist der Stand davor. Rundungen und Bögen mit r ≤ t, schmale Fasen, Kegel, deren Offset über die Spitze läuft. Ihr Stück von R hat w = −1 und fällt weg; die Nachbarn treffen sich direkt. Für Rundungen eines Blends ist das der Offset von B ohne die Rundung (`unblend` des Moduls `reblend`, die scharfe Kante kommt zurück), was für t ≥ r exakt dasselbe ergibt; `unblend` kennt noch keine Eckfaces (Kugelecken), und für Zylinder aus Bögen eines Sketches fehlt die Erkennung als Rundung. Allgemein braucht es den Bau von R mit umgestülpten Faces (die Fläche jenseits des Krümmungszentrums, mit umgekehrter Normale) und seine Regularisierung durch eine Selbstvereinigung, für die das Arrangement des Booleans Paare von Faces desselben Körpers und eine Auswahl nach der Windungszahl braucht.
 2. **Dünne Bereiche ohne inneren Loop** (Rippe dünner als 2t, Band einer Fase): Die Zerlegung an inneren Loops greift nicht. Es braucht einen Schnitt durch B, dessen Faces bleiben (Abstand 0) und sich in R(B₁) + R(B₂) aufheben, oder die Selbstvereinigung.
 3. **Thicken an einer geteilten Ecke mit gekrümmten Seiten** (siehe [Vertices, die sich teilen](#vertices-die-sich-teilen)): welche Fläche die Seite jenseits des Endes ihrer Kante hat; ebene Seiten sind gebaut. Report 213724 scheitert daran mit `SideFails`.
 4. **Splines mit engen Bögen**: Ein Teil einer Face ist umgestülpt (Schwalbenschwanz in der Face); nur die Selbstvereinigung erklärt ihn.
@@ -296,3 +332,4 @@ Gemessen mit `library run --out` über die 445 Teile, auf main mit diesem Branch
 - Zeit: Bei Lofts bestimmen die Fits der Offsets der NURBS-Flächen und der Boolean die Kosten (Teil 00495736: Plan 17 s, Boolean 17 s, Prüfung auf Durchdringung 0,2 s); Teil 00955558 läuft in die Zeitgrenze.
 - 26.11.: Vertices, die sich teilen, und die gerade Verlängerung des Lofts für den Skin gebaut, dazu die Knicke der Offset-Fläche (siehe [offset-flaeche.md](offset-flaeche.md#knicke)). Die Reports 181832, 182236, 201055, 201929, 202059, 202134 und 214759 bauen; 213439 scheitert sauber an `CrossesItself` (nach 3,4 s, offener Punkt 5). Thicken an einer geteilten Randecke ist für ebene Seiten gebaut; 213724 scheitert an der gekrümmten Seite sauber mit `SideFails` (offener Punkt 3).
 - 26.11. (Aufbau von unten): Der Skin baut erst Punkte, dann Faces, dann Edges, dann Vertices („Aufbau von unten nach oben“). Die Schätzung der Gehrung, das Verdoppeln der Bereiche und die Suche der Vertices als Treffen zweier Kurven sind entfernt. Alle Part-Tests bauen dieselben Formen.
+- 26.11. (Faces, die verschwinden): Eine Face ohne Gebiet auf ihrem Offset wird mit ihren Edges zu einem Knoten zusammengezogen, und die Regel der Vertices schließt die Lücke ([Faces, die verschwinden](#faces-die-verschwinden)). Was vom Radius einer Fläche bleiben muss, damit ihr Offset eine Fläche ist, ist jetzt die kleinste Größe eines Features (10 Auflösungen) statt einer Auflösung.

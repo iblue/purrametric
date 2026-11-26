@@ -26,7 +26,7 @@
 //! **Where the offset is no surface.** Along a principal direction the offset is the surface scaled by 1 − d · k, k
 //! the principal curvature (positive where the surface bends towards its normal): at d = 1 / k, a centre of curvature,
 //! its points run together, and beyond it the offset is turned inside out. An offset is given only where every radius
-//! of curvature on the side it moves to is longer than the distance by more than the linear resolution
+//! of curvature on the side it moves to leaves, less the distance, a radius that is regular at the linear resolution
 //! ([`Principal::radius_clears`]): the radius of a cylinder, a sphere or the tube of a torus offset inwards; an offset
 //! surface where that is proven over the whole region ([`pm_geometry::OffsetSurface::is_regular_over`]); and the
 //! principal radii of a fitted surface at every place the fit takes a point.
@@ -260,17 +260,7 @@ fn offset_round(
     whole_over(surface, region)?;
     let no_section = |_| SurfaceOffsetError::SurfaceEnds(DomainLimit::NoSection);
     let (t0, t1) = blend.range();
-    let first = blend.section_at(t0).map_err(no_section)?;
-    // Whether the normal of the surface points away from the centres of its balls, read at the shoulder point of the
-    // first cross section: the radius grows by the distance, or shrinks by it. The radius vector there has the length
-    // of the radius, and the normal lies along it; neither where the surface is not regular there.
-    let singular = SurfaceOffsetError::SurfaceEnds(DomainLimit::Singular);
-    let away = blend.placement().apply_vector(first.x).normalized().ok_or(singular)?;
-    let grow = match surface.normal(t0, 0.0).side_within(away, radius, LINEAR_RESOLUTION) {
-        Comparison::Greater => distance,
-        Comparison::Less => -distance,
-        Comparison::Within => return Err(singular),
-    };
+    let (grow, first) = ball_growth(surface, blend, radius, distance, t0)?;
     let lifted = offset_radius(radius, grow)?;
     // Where the cross sections of the base touch each support, over the edge and the region: what the offset of the
     // support is needed over.
@@ -349,6 +339,68 @@ fn offset_round(
             deviation,
         })),
         Comparison::Greater => Err(SurfaceOffsetError::NotConverged),
+    }
+}
+
+/// What the radius `radius` of the balls of the blend surface `blend` (the surface `surface`, with a circle of one
+/// radius for its cross section) grows by where the surface is offset by `distance`, with the cross section at `u` it
+/// is read at: `distance` where the normal of the surface points away from the centres of its balls, −`distance` where
+/// it points towards them. Read at the shoulder point of that cross section: the radius vector there has the length
+/// of the radius, and the normal lies along it.
+///
+/// # Errors
+/// [`SurfaceOffsetError::SurfaceEnds`] where the surface has no cross section at `u`, or is not regular at its
+/// shoulder point there.
+///
+/// # Cost
+/// One cross section and one normal.
+fn ball_growth(
+    surface: &Surface,
+    blend: &BlendSurface,
+    radius: f64,
+    distance: f64,
+    u: f64,
+) -> Result<(f64, pm_geometry::CrossSection), SurfaceOffsetError> {
+    let section = blend
+        .section_at(u)
+        .map_err(|_| SurfaceOffsetError::SurfaceEnds(DomainLimit::NoSection))?;
+    let singular = SurfaceOffsetError::SurfaceEnds(DomainLimit::Singular);
+    let away = blend.placement().apply_vector(section.x).normalized().ok_or(singular)?;
+    match surface.normal(u, 0.0).side_within(away, radius, LINEAR_RESOLUTION) {
+        Comparison::Greater => Ok((distance, section)),
+        Comparison::Less => Ok((-distance, section)),
+        Comparison::Within => Err(singular),
+    }
+}
+
+/// See [`crate::GeometricAlgorithmsSurface::inverted_by`].
+pub(crate) fn inverted_by(surface: &Surface, distance: f64) -> bool {
+    match surface {
+        Surface::Cylinder(cylinder) => offset_radius(cylinder.radius(), cylinder.frame().sigma() * distance).is_err(),
+        Surface::Sphere(sphere) => offset_radius(sphere.radius(), sphere.frame().sigma() * distance).is_err(),
+        Surface::Torus(torus) => offset_radius(torus.minor(), torus.frame().sigma() * distance).is_err(),
+        // The points of an offset surface lie both distances from its base along the same normal.
+        Surface::Offset(inner) => inverted_by(inner.base(), inner.distance() + distance),
+        Surface::Blend(blend) => {
+            let BlendSection::Circular(Law::Constant(radius)) = **blend.section() else {
+                return false;
+            };
+            // A parameter at which the surface has a cross section by its definition.
+            let at = match blend.definition().start() {
+                BlendStart::Edge(_) => blend.range().0,
+                BlendStart::Section(u, _) => *u,
+                BlendStart::RunOuts(runs) => runs.start.0,
+            };
+            ball_growth(surface, blend, radius, distance, at)
+                .is_ok_and(|(grow, _)| offset_radius(radius, grow).is_err())
+        }
+        Surface::Plane(_)
+        | Surface::Cone(_)
+        | Surface::Nurbs(_)
+        | Surface::Extrusion(_)
+        | Surface::Sweep(_)
+        | Surface::Loft(_)
+        | Surface::GuidedLoft(_) => false,
     }
 }
 
@@ -860,6 +912,57 @@ mod tests {
             )
         };
         assert!(matches!(found.surface, Surface::Blend(_)), "{}", found.surface);
+    }
+
+    #[test]
+    fn a_surface_of_one_radius_is_inverted_by_a_distance_that_reaches_its_axis() {
+        // The surfaces that are curved the same everywhere on the side of their axis, their centre or their middle
+        // circle: towards it by their radius or more the offset is turned inside out at every point, by less it is a
+        // surface, and away from it by any distance. The offset fails as focal exactly where the surface is inverted.
+        for frame in [frame(), mirrored()] {
+            let inwards = -frame.sigma();
+            for surface in [
+                Surface::Cylinder(Cylinder::new(frame, 5.0)),
+                Surface::Sphere(Sphere::new(frame, 5.0)),
+                Surface::Torus(Torus::new(frame, 20.0, 5.0)),
+            ] {
+                for (distance, inverted) in [(4.0, false), (5.0, true), (6.0, true), (-4.0, false), (-6.0, false)] {
+                    let distance = inwards * distance;
+                    assert_eq!(inverted_by(&surface, distance), inverted, "{surface} by {distance}");
+                    assert_eq!(
+                        offset(&surface, distance, region()).err() == Some(SurfaceOffsetError::Focal),
+                        inverted,
+                        "{surface} by {distance}"
+                    );
+                }
+            }
+        }
+        // A plane and a cone are inverted by no distance: a cone passes its apex in a part only.
+        let flat = Surface::Plane(Plane::new(frame()));
+        let cone = Surface::Cone(Cone::new(frame(), 5.0, 0.4));
+        assert!(!inverted_by(&flat, 50.0) && !inverted_by(&flat, -50.0));
+        assert!(!inverted_by(&cone, 50.0) && !inverted_by(&cone, -50.0));
+    }
+
+    #[test]
+    fn a_round_is_inverted_by_a_distance_that_reaches_the_centres_of_its_balls() {
+        // The round of radius 2 of the box and the one that runs out between two tubes (radius 10): towards the
+        // centres of their balls by the radius or more, whichever way their normals point; a blend whose radius
+        // changes is not asked.
+        for (round, radius) in [
+            (box_blend(), 2.0),
+            (Surface::Blend(Arc::new(tubes_in_a_t(7.25, 10.0))), 10.0),
+        ] {
+            let inverted = [1.0, -1.0].map(|sign| inverted_by(&round, sign * (radius + 0.5)));
+            assert!(
+                inverted[0] != inverted[1],
+                "{round}: to one side only, got {inverted:?}"
+            );
+            let inwards = if inverted[0] { 1.0 } else { -1.0 };
+            assert!(inverted_by(&round, inwards * radius));
+            assert!(!inverted_by(&round, inwards * (radius - 0.5)));
+        }
+        assert!(!inverted_by(&growing_blend(), 5.0) && !inverted_by(&growing_blend(), -5.0));
     }
 
     #[test]

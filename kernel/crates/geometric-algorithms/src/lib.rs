@@ -1388,6 +1388,39 @@ pub trait GeometricAlgorithmsSurface {
     /// ```
     fn offset(&self, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError>;
 
+    /// Whether the offset of the surface by `distance` is turned inside out at every point of it: the distance
+    /// reaches a centre of curvature of the surface everywhere, or passes it. That holds for the surfaces curved the
+    /// same everywhere towards one side, moved to that side by their radius or more (within the linear resolution):
+    /// a cylinder towards its axis, a sphere towards its centre, a torus towards its middle circle by the radius of
+    /// its tube, and a round (a blend surface with a circle of one radius) towards the centres of its balls; an offset
+    /// surface is asked for its base by both distances. Such a surface has no offset anywhere
+    /// ([`GeometricAlgorithmsSurface::offset`] fails with [`SurfaceOffsetError::Focal`] over every region); a face
+    /// on it keeps no region where its body is offset. False for every other surface, also where its offset is
+    /// turned inside out in a part (a cone beyond its apex, a free-form surface beside a tight bend).
+    ///
+    /// # Parameters
+    /// - `distance`: the signed distance along the normal of the surface, in mm.
+    ///
+    /// # Preconditions
+    /// `distance` is finite.
+    ///
+    /// # Cost
+    /// O(1); for a round one cross section.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Cylinder, Frame, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A cylinder of radius 3 whose normal points away from its axis: towards the axis by 4 nothing is left of it.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 3.0));
+    /// assert!(cylinder.inverted_by(-4.0));
+    /// assert!(!cylinder.inverted_by(-2.0) && !cylinder.inverted_by(4.0));
+    /// ```
+    fn inverted_by(&self, distance: f64) -> bool;
+
     /// The offset of the surface by `distance` over `held` ([`GeometricAlgorithmsSurface::offset`]), with room
     /// around it: over as much of `around` as the offset is a surface over. For what is followed along the border of
     /// `held` and needs the offset on either side of it, e.g. the intersection of two offsets along a new edge.
@@ -2143,6 +2176,14 @@ impl GeometricAlgorithmsSurface for Surface {
 
     fn offset(&self, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError> {
         surface_offset::offset(self, distance, region)
+    }
+
+    fn inverted_by(&self, distance: f64) -> bool {
+        assert!(
+            distance.is_finite(),
+            "a surface is offset by a finite distance, got {distance}"
+        );
+        surface_offset::inverted_by(self, distance)
     }
 
     fn offset_with_room(

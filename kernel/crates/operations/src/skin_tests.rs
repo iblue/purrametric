@@ -902,3 +902,111 @@ fn a_curved_face_grows_to_meet_a_face_that_stays_at_a_flat_angle() {
         .volume;
     assert!((measured - expected).abs() < 1e-6 * expected, "{measured}");
 }
+
+/// The block 10 × 10 × 20 at the origin whose edge along z at the origin is replaced by `corner`, the segments from
+/// (0, c, 0) to (c, 0, 0) for its leg `c`.
+fn block_with_corner(world: &mut World, c: f64, corner: Vec<crate::ProfileSegment>) -> BodyId {
+    let p = [
+        Vec3::new(c, 0.0, 0.0),
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, 0.0),
+        Vec3::new(0.0, c, 0.0),
+    ];
+    let mut segments: Vec<crate::ProfileSegment> = (0..4).map(|i| segment(p[i], p[i + 1], i as u32 + 1)).collect();
+    segments.extend(corner);
+    let loops = [ProfileLoop {
+        segments,
+        corners: p.to_vec(),
+    }];
+    extruded(world, 1, 0.0, &loops, 20.0)
+}
+
+#[test]
+fn a_band_narrower_than_its_neighbours_grow_vanishes_and_they_meet_in_an_edge() {
+    // The block with its edge along z at the origin cut by a flat band of legs 1. Moved inwards by t, the walls x = 0
+    // and y = 0 meet at (t, t) and the band lies on x + y = 1 + t · √2: it keeps a width up to t = 1 / (2 − √2), about
+    // 1.707. The general case, by 1: the band stays, with legs of √2 − 1 at the corner (1, 1) of the square from 1 to
+    // 9, 18 high.
+    let mut world = World::new();
+    let band = |c: f64| vec![segment(Vec3::new(0.0, c, 0.0), Vec3::new(c, 0.0, 0.0), 5)];
+    let body = block_with_corner(&mut world, 1.0, band(1.0));
+    let [kept] = regular_offset(&mut world, body, |_| -1.0)[..] else {
+        panic!("one solid");
+    };
+    let leg = sqrt(2.0) - 1.0;
+    assert_eq!(counts(&world, kept), (7, 15, 10));
+    assert!(
+        near(volume(&world, kept), (64.0 - leg * leg / 2.0) * 18.0),
+        "{}",
+        volume(&world, kept)
+    );
+    // By 2 the band is gone: the walls beside it meet in the edge at (2, 2), and the solid is the box from (2, 2, 2)
+    // to (8, 8, 18).
+    let [gone] = regular_offset(&mut world, body, |_| -2.0)[..] else {
+        panic!("one solid");
+    };
+    assert_eq!(counts(&world, gone), (6, 12, 8));
+    assert!(near(volume(&world, gone), 6.0 * 6.0 * 16.0), "{}", volume(&world, gone));
+    assert!(has_vertex(&world, gone, Vec3::new(2.0, 2.0, 2.0)));
+    assert!(has_vertex(&world, gone, Vec3::new(2.0, 2.0, 18.0)));
+}
+
+#[test]
+fn a_round_of_a_radius_below_the_distance_vanishes_and_its_neighbours_meet_in_an_edge() {
+    // The block with its edge along z at the origin rounded by 1: a quarter of a cylinder about the axis through
+    // (1, 1). Moved inwards by 0.5 it is the cylinder of radius 0.5 about the same axis, which takes 0.25 · (1 − π / 4)
+    // off the square from 0.5 to 9.5, 19 high.
+    let mut world = World::new();
+    let round = |r: f64| {
+        vec![crate::ProfileSegment {
+            curve: Curve::Circle(pm_geometry::Circle::new(
+                Frame::new(Vec3::new(r, r, 0.0), Vec3::Z, Vec3::X).expect("not parallel"),
+                r,
+            )),
+            t0: PI,
+            t1: 1.5 * PI,
+            direction: pm_topology::Direction::Along,
+            name: name(Token::Arc, 5),
+        }]
+    };
+    let body = block_with_corner(&mut world, 1.0, round(1.0));
+    let [kept] = regular_offset(&mut world, body, |_| -0.5)[..] else {
+        panic!("one solid");
+    };
+    assert_eq!(counts(&world, kept), (7, 15, 10));
+    assert!(
+        near(volume(&world, kept), (81.0 - 0.25 * (1.0 - PI / 4.0)) * 19.0),
+        "{}",
+        volume(&world, kept)
+    );
+    // By 2 its offset is turned inside out everywhere: the walls beside it meet in the edge at (2, 2), as those beside
+    // the band do. By its radius within the resolution likewise.
+    for (distance, side) in [(2.0, 6.0), (1.0, 8.0)] {
+        let [gone] = regular_offset(&mut world, body, |_| -distance)[..] else {
+            panic!("one solid");
+        };
+        assert_eq!(counts(&world, gone), (6, 12, 8), "by {distance}");
+        assert!(
+            near(volume(&world, gone), side * side * (20.0 - 2.0 * distance)),
+            "by {distance}: {}",
+            volume(&world, gone)
+        );
+        assert!(has_vertex(&world, gone, Vec3::new(distance, distance, distance)));
+    }
+}
+
+#[test]
+fn a_band_between_parallel_faces_that_pass_each_other_closes_no_gap() {
+    // The plate 20 × 10 × 3 moved inwards by 2: its sides are bands whose neighbours, the top and the bottom, pass each
+    // other. They are parallel and meet nowhere: the plate has no skin, and the failure names an edge that collapses.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 3.0));
+    let before = sizes(&world);
+    let failed = raw_skin(&mut world, body, -2.0);
+    assert!(
+        matches!(failed, Err(SkinError::Collapses(_) | SkinError::LoopsPass(_))),
+        "{failed:?}"
+    );
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}

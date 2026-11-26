@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-26-221452: a hexagon swept along a spline with a twist, its six long edges rounded by 2, hollowed by 2.1 inwards with one end open (Hollow 2). The six rounds vanish, and each pair of sides beside one meets in an edge along the whole sweep. Failed with SurfaceEnds."
+# The numbers are the kernel's. By hand the cavity is the sharp hexagon of inradius 2.05 over 84.4 mm, 1,229 mm3 of 5,045.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 21
+edges = 54
+vertices = 36
+genus = 0
+volume = 3817.345412986433
+area = 3688.0687416148644
+centroid = [-0.13045231732764528, 16.620645405784913, -0.3463337354884109]
+
+[budget.time_ms]
+"Hollow 2" = 500
