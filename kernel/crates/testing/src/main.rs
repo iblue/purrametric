@@ -54,10 +54,11 @@
 //! are those of the repository.
 //!
 //! Built with the feature `verify-special-cases`, `run` is the comparison run of the special cases: where an
-//! operation takes a special case that has a check, it also computes the general case, and a contradiction of the
-//! two fails the feature as a bug (`Internal.Inconsistent`). The models are those of the plain run and the checks
-//! count into no counter of a feature, so that every test is expected unchanged; a counter can come out lower where
-//! a check filled a cache the feature reads afterwards. The run is slower than the plain one and no part of the gate.
+//! operation, or the check at the end of a feature, takes a special case that has a check, it also computes the
+//! general case, and a contradiction of the two fails the feature as a bug (`Internal.Inconsistent`). The models are
+//! those of the plain run and the checks count into no counter of a feature, so that every test is expected
+//! unchanged; a counter can come out lower where a check filled a cache the feature reads afterwards. The run is
+//! slower than the plain one and no part of the gate.
 //!
 //! `calls` regenerates the part of every part test once with the trace at `Calls` (see [`IntersectionCall`]) and
 //! writes, per kind (two surfaces, a curve and a surface), the number of calls, their total, median, 95th percentile

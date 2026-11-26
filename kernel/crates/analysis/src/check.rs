@@ -1,10 +1,12 @@
 //! The full check: the topology, the full Euler–Poincaré formula, the minimum size of edges and the geometry within
-//! the tolerances; and apart from it, for the tests, faces that fold their surface.
+//! the tolerances, over whole bodies or repeated only for what changed since an earlier version of the world; and
+//! apart from it, for the tests, faces that fold their surface.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::f64::consts::FRAC_PI_2;
 
+use pm_arena::ArenaChange;
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, UV_CROSSING_TOL};
 use pm_geometric_algorithms::DistanceCheck;
@@ -16,7 +18,8 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, CheckError, CheckScope, EdgeId, EdgeRef, FaceId, FaceRef, GenusError, LoopId, VertexId, VertexRef, World,
+    BodyId, CheckError, CheckScope, EdgeId, EdgeRef, FaceId, FaceRef, GenusError, LaneRef, LoopId, LoopRef, VertexId,
+    VertexRef, World,
 };
 use pm_trace::Module;
 
@@ -91,17 +94,43 @@ pub enum DeepCheckError {
 
 /// See [`crate::AnalysisWorld::deep_check`].
 pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckError> {
+    let bodies = bodies_of(world, body);
+    check_bodies(world, &bodies, || {
+        let faces: Vec<FaceId> = bodies
+            .iter()
+            .flat_map(|&b| world.body(b).faces().map(|f| f.id()))
+            .collect();
+        CheckedObjects::of_faces(world, &faces)
+    })
+}
+
+/// See [`crate::AnalysisWorld::deep_check_since`].
+pub(crate) fn deep_check_since(world: &World, previous: &World, body: Option<BodyId>) -> Vec<DeepCheckError> {
+    let bodies = bodies_of(world, body);
+    check_bodies(world, &bodies, || {
+        CheckedObjects::changed_since(world, previous, &bodies)
+    })
+}
+
+/// `body` alone, or every body of the world if it is empty.
+fn bodies_of(world: &World, body: Option<BodyId>) -> Vec<BodyId> {
+    match body {
+        Some(b) => vec![b],
+        None => world.bodies().iter().map(|(b, _)| b).collect(),
+    }
+}
+
+/// The full check of `bodies` with the geometric checks of the objects `objects` gives: first the topology of the
+/// world, and only if it holds, the full Euler–Poincaré formula of every shell of the bodies, then the checks of the
+/// objects ([`CheckedObjects::check`]). `objects` is called only after the topology holds, so that it may follow the
+/// relations of the world.
+fn check_bodies(world: &World, bodies: &[BodyId], objects: impl FnOnce() -> CheckedObjects) -> Vec<DeepCheckError> {
     let topology = world.check_topology(CheckScope::Feature);
     if !topology.is_empty() {
         return topology.into_iter().map(DeepCheckError::Topology).collect();
     }
-    let bodies: Vec<BodyId> = match body {
-        Some(b) => vec![b],
-        None => world.bodies().iter().map(|(b, _)| b).collect(),
-    };
     let mut errors = Vec::new();
-    let mut faces: Vec<FaceId> = Vec::new();
-    for &b in &bodies {
+    for &b in bodies {
         for shell in world.body(b).shells() {
             match shell.genus() {
                 Ok(_) => {}
@@ -116,43 +145,202 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
                 Err(GenusError::UndecidedLoop(r#loop)) => errors.push(DeepCheckError::LoopUndecided { r#loop }),
             }
         }
-        faces.extend(world.body(b).faces().map(|f| f.id()));
     }
-    errors.extend(check_faces(world, &faces));
+    errors.extend(objects().check(world));
     errors
 }
 
 /// See [`crate::AnalysisWorld::check_faces`].
 pub(crate) fn check_faces(world: &World, faces: &[FaceId]) -> Vec<DeepCheckError> {
-    let mut errors = Vec::new();
-    // In the order of the IDs, so that the errors are.
-    let (mut edges, mut vertices) = world.edges_and_vertices(faces);
-    edges.sort_unstable();
-    vertices.sort_unstable();
-    let loops: BTreeSet<LoopId> = faces
-        .iter()
-        .flat_map(|&f| world.face(f).loops().map(|l| l.id()))
-        .collect();
-    for &e in &edges {
-        check_edge(world, e, &mut errors);
-    }
-    for &v in &vertices {
-        check_vertex(world, v, &mut errors);
-    }
-    for &l in &loops {
-        if !world.r#loop(l).is_aligned() {
-            errors.push(DeepCheckError::LoopNotChained { r#loop: l });
+    CheckedObjects::of_faces(world, faces).check(world)
+}
+
+/// The objects the geometric checks of the full check look at, one check per object: per edge its minimum size and
+/// its deviation ([`check_edge`]), per vertex its deviation ([`check_vertex`]), per loop whether its curves are
+/// chained in the parameter plane ([`LoopRef::is_aligned`]), per face whether a loop of it lies on another one
+/// ([`coinciding_loops`]).
+///
+/// Each check reads these stored objects, and nothing else of the world:
+///
+/// | Check of | Reads |
+/// |---|---|
+/// | edge | the edge, its vertices, its lanes, their loops, the faces of those |
+/// | vertex | the vertex, its edges, their lanes, their loops, the faces of those |
+/// | loop | the loop, its face, its lanes, their edges, the vertices of those |
+/// | face | the face, its loops, their lanes, their edges |
+///
+/// Invariants: the sets hold objects living in the world they were made for. Established by the constructors.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct CheckedObjects {
+    /// The edges to check.
+    pub(crate) edges: BTreeSet<EdgeId>,
+    /// The vertices to check.
+    pub(crate) vertices: BTreeSet<VertexId>,
+    /// The loops to check.
+    pub(crate) loops: BTreeSet<LoopId>,
+    /// The faces to check.
+    pub(crate) faces: BTreeSet<FaceId>,
+}
+
+impl CheckedObjects {
+    /// Every object of `faces`: the faces, their loops, the edges of their lanes and the vertices of those edges.
+    ///
+    /// # Cost
+    /// O(lanes of the faces · log).
+    pub(crate) fn of_faces(world: &World, faces: &[FaceId]) -> CheckedObjects {
+        let (edges, vertices) = world.edges_and_vertices(faces);
+        CheckedObjects {
+            edges: edges.into_iter().collect(),
+            vertices: vertices.into_iter().collect(),
+            loops: faces
+                .iter()
+                .flat_map(|&f| world.face(f).loops().map(|l| l.id()))
+                .collect(),
+            faces: faces.iter().copied().collect(),
         }
     }
-    let mut faces = faces.to_vec();
-    faces.sort_unstable();
-    faces.dedup();
-    for &f in &faces {
-        if let Some(edges) = coinciding_loops(world.face(f)) {
-            errors.push(DeepCheckError::LoopsCoincide { face: f, edges });
+
+    /// The objects of `bodies` whose check must be repeated in `world` after `previous`: a check of an object is
+    /// repeated exactly if the object or a stored object that the check reads (see [`CheckedObjects`]) differs from
+    /// `previous`, added or changed as the arenas tell ([`pm_arena::Arena::diff`]); every other check reads what it
+    /// read in `previous` and finds what it found there. So this is the closure of the changed faces, loops, lanes,
+    /// edges and vertices under "is read by the check of", inverted along the relations that the world stores both
+    /// ways, limited to the objects of `bodies` that [`CheckedObjects::of_faces`] gives for their faces. Shells and
+    /// bodies are read by no check. A removed object is read by none either: whatever referred to it changed.
+    ///
+    /// A changed object is read by these checks:
+    ///
+    /// | Changed | Checks repeated |
+    /// |---|---|
+    /// | face | its loops' (as below), and its own |
+    /// | loop | the edges of its lanes and their vertices, its own, its face's |
+    /// | lane | its edge and the vertices of that, its loop's, its face's |
+    /// | edge | its own, its vertices', the loops and the faces of its lanes |
+    /// | vertex | its own, its edges', the loops of their lanes |
+    ///
+    /// A body new to the world consists of new objects, whose checks all run; objects it took over unchanged from
+    /// another body, e.g. a lump split off, were checked there.
+    ///
+    /// # Preconditions
+    /// `previous` belongs to the family of `world` (`world` is a later version of it), and the local invariants of
+    /// `world` hold.
+    ///
+    /// # Cost
+    /// The diff of five arenas, O(changed leaves · (`LEAF_WIDTH` + height)) each, independent of the size of the
+    /// world; per changed object O(incident objects · log) for its readers, and per reader the walk to its body
+    /// (O(lanes of the edges of a vertex) at most). Four sets of IDs, freed with the result.
+    pub(crate) fn changed_since(world: &World, previous: &World, bodies: &[BodyId]) -> CheckedObjects {
+        let mut objects = CheckedObjects::default();
+        for change in world.faces().diff(previous.faces()) {
+            if let ArenaChange::Added(f) | ArenaChange::Changed(f) = change {
+                objects.read_by_face(world.face(f));
+            }
+        }
+        for change in world.loops().diff(previous.loops()) {
+            if let ArenaChange::Added(l) | ArenaChange::Changed(l) = change {
+                objects.read_by_loop(world.r#loop(l));
+            }
+        }
+        for change in world.lanes().diff(previous.lanes()) {
+            if let ArenaChange::Added(l) | ArenaChange::Changed(l) = change {
+                objects.read_by_lane(world.lane(l));
+            }
+        }
+        for change in world.edges().diff(previous.edges()) {
+            if let ArenaChange::Added(e) | ArenaChange::Changed(e) = change {
+                let edge = world.edge(e);
+                objects.edge_and_vertices(edge);
+                for lane in edge.lanes() {
+                    objects.loops.insert(lane.r#loop().id());
+                    objects.faces.insert(lane.face().id());
+                }
+            }
+        }
+        for change in world.vertices().diff(previous.vertices()) {
+            if let ArenaChange::Added(v) | ArenaChange::Changed(v) = change {
+                let vertex = world.vertex(v);
+                objects.vertices.insert(v);
+                for edge in vertex.edges() {
+                    objects.edges.insert(edge.id());
+                    objects.loops.extend(edge.lanes().map(|l| l.r#loop().id()));
+                }
+            }
+        }
+        objects.retain_of(world, bodies);
+        objects
+    }
+
+    /// Notes the checks that read the changed face `face`: those that read its loops, and its own (which a face
+    /// without loops, a whole sphere, has alone).
+    fn read_by_face(&mut self, face: FaceRef<'_>) {
+        self.faces.insert(face.id());
+        for l in face.loops() {
+            self.read_by_loop(l);
         }
     }
-    errors
+
+    /// Notes the checks that read the changed loop `l`: those of the lanes it lists, its own and its face's.
+    fn read_by_loop(&mut self, l: LoopRef<'_>) {
+        self.loops.insert(l.id());
+        self.faces.insert(l.face().id());
+        for lane in l.lanes() {
+            self.read_by_lane(lane);
+        }
+    }
+
+    /// Notes the checks that read the changed lane `lane`: its edge's and those of the vertices of the edge, its
+    /// loop's and its face's.
+    fn read_by_lane(&mut self, lane: LaneRef<'_>) {
+        self.edge_and_vertices(lane.edge());
+        self.loops.insert(lane.r#loop().id());
+        self.faces.insert(lane.face().id());
+    }
+
+    /// Notes `edge` and its vertices.
+    fn edge_and_vertices(&mut self, edge: EdgeRef<'_>) {
+        self.edges.insert(edge.id());
+        self.vertices.extend(edge.data().vertices());
+    }
+
+    /// Keeps the objects of `bodies` as [`CheckedObjects::of_faces`] gives them for their faces: a face of one of the
+    /// bodies, a loop of such a face, an edge with a lane in such a face, a vertex of such an edge.
+    ///
+    /// # Cost
+    /// Per object the walk to its body: O(1) per face and loop, O(lanes) per edge, O(lanes of its edges) per vertex.
+    fn retain_of(&mut self, world: &World, bodies: &[BodyId]) {
+        let face_in = |f: FaceRef<'_>| bodies.contains(&f.body().id());
+        let edge_in = |e: EdgeRef<'_>| e.faces().any(face_in);
+        self.faces.retain(|&f| face_in(world.face(f)));
+        self.loops.retain(|&l| face_in(world.r#loop(l).face()));
+        self.edges.retain(|&e| edge_in(world.edge(e)));
+        self.vertices.retain(|&v| world.vertex(v).edges().any(edge_in));
+    }
+
+    /// The findings of the checks of the objects, in the order of the IDs per kind: edges, vertices, loops, faces.
+    ///
+    /// # Cost
+    /// A few evaluations per span of every edge, for every edge, every vertex at the ends of its edges and every loop
+    /// on a periodic surface; per face of several loops the sweep of [`coinciding_loops`].
+    pub(crate) fn check(&self, world: &World) -> Vec<DeepCheckError> {
+        let mut errors = Vec::new();
+        for &e in &self.edges {
+            check_edge(world, e, &mut errors);
+        }
+        for &v in &self.vertices {
+            check_vertex(world, v, &mut errors);
+        }
+        for &l in &self.loops {
+            if !world.r#loop(l).is_aligned() {
+                errors.push(DeepCheckError::LoopNotChained { r#loop: l });
+            }
+        }
+        for &f in &self.faces {
+            if let Some(edges) = coinciding_loops(world.face(f)) {
+                errors.push(DeepCheckError::LoopsCoincide { face: f, edges });
+            }
+        }
+        errors
+    }
 }
 
 /// An edge of a loop of `face` that lies on an edge of another loop of it, with that edge; none if no such pair

@@ -7,6 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Checks a special case of the end of a feature against its general case while it runs, and raises a bug where they
+# contradict each other: for the comparison run of the test tool, which the tests of this crate always make. It is no
+# part of the API of the kernel and never on in a build of the application.
+verify-special-cases = []
+
 [dependencies]
 pm-analysis = { path = "../analysis" }
 pm-arena = { path = "../arena" }

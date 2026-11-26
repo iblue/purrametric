@@ -269,7 +269,9 @@ impl<'a> Regeneration<'a> {
     }
 
     /// The end of every feature: the naming (see [`Namer::finish`]), then the full check of every body the feature
-    /// created or changed. The part calls it after every feature; a feature does not call it itself.
+    /// created or changed, repeated for the objects whose check reads what the feature changed
+    /// ([`AnalysisWorld::deep_check_since`] after the input, which passed it). The part calls it after every feature;
+    /// a feature does not call it itself.
     ///
     /// # Errors
     /// [`FeatureError::Check`] for the first body with edges below the minimum size. Every other finding of the check
@@ -287,15 +289,19 @@ impl<'a> Regeneration<'a> {
         (self.state, self.resolutions)
     }
 
-    /// The full check of one body of the result.
+    /// The full check of one body of the result after the input ([`AnalysisWorld::deep_check_since`]).
     ///
     /// # Cost
-    /// O(objects of the world) for the topology plus a few evaluations per edge of the body.
+    /// O(objects of the world) for the topology, the genus of the shells of the body, plus a few evaluations per edge
+    /// whose check reads an object the feature changed.
     fn check(&self, body: BodyId) -> Result<(), FeatureError> {
         let world = self.state.world();
+        let findings = world.deep_check_since(self.input.world(), Some(body));
+        #[cfg(any(test, feature = "verify-special-cases"))]
+        self.verify_check(body, &findings);
         let mut violations = Vec::new();
         let mut bugs = Vec::new();
-        for error in world.deep_check(Some(body)) {
+        for error in findings {
             match error {
                 DeepCheckError::EdgeTooShort { edge, length } => violations.push(CheckError::EdgeTooShort {
                     edge: self.state.name_of(Located::Edge(edge)),
@@ -324,6 +330,34 @@ impl<'a> Regeneration<'a> {
                 body: name,
                 errors: violations,
             }))
+        }
+    }
+
+    /// The special case of the check at the end of the feature against its general case: the full check of `body`
+    /// over all its objects ([`AnalysisWorld::deep_check`]) must find exactly `findings`, those of the check repeated
+    /// after the input. Unrecorded ([`pm_trace::Trace::unrecorded`]): the full check is no work of the feature, whose
+    /// record and counters stay those of the special case.
+    ///
+    /// Raises [`BugKind::Inconsistent`], with the body, where the findings differ: the input held a violation that the
+    /// check at the end of an earlier feature did not report, or the check after the input missed an object whose
+    /// check reads what the feature changed.
+    ///
+    /// # Cost
+    /// That of the full check of the body.
+    #[cfg(any(test, feature = "verify-special-cases"))]
+    fn verify_check(&self, body: BodyId, findings: &[DeepCheckError]) {
+        let world = self.state.world();
+        let full = pm_trace::Trace::unrecorded(|| world.deep_check(Some(body)));
+        if full.as_slice() != findings {
+            Bug::raise(
+                BugKind::Inconsistent,
+                Module::Analysis,
+                vec![world.body(body).name().clone()],
+                format!(
+                    "the check of the objects the feature changed found {findings:?}, the full check of the body \
+                     {full:?}"
+                ),
+            );
         }
     }
 }
