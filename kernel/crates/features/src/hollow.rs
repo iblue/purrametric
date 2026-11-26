@@ -161,7 +161,8 @@ impl HollowFeature {
     ///
     /// # Errors
     /// [`ParameterError::LengthNotPositive`] for a thickness not above 0; [`FeatureError::Reference`] for a face or a
-    /// body that does not resolve; [`ParameterError::NotSolid`] for a sheet; [`FeatureError::Operation`] with the
+    /// body that does not resolve; [`ParameterError::NotSolid`] for a sheet; [`ParameterError::EveryFaceOpen`] for a
+    /// solid every face of which is chosen to be open; [`FeatureError::Operation`] with the
     /// error of the offset ([`OperationKind::OffsetSolid`]) and the face, the edge or the vertex it names (a boolean
     /// between pieces of the offset names none), or that of the boolean.
     ///
@@ -201,6 +202,15 @@ impl HollowFeature {
             .find(|(_, body)| world.body(*body).kind() != BodyKind::Solid)
         {
             return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
+        }
+        // A solid all of whose faces are open has no face left to become a wall.
+        if let Some((name, _)) = solids
+            .iter()
+            .find(|(_, body)| world.body(*body).faces().all(|face| open.contains(&face.id())))
+        {
+            return Err(FeatureError::Parameter(ParameterError::EveryFaceOpen {
+                body: name.clone(),
+            }));
         }
         let moved = match self.side {
             HollowSide::Inside => -self.thickness,

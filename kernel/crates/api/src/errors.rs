@@ -285,6 +285,9 @@ impl Coded for ParameterError {
             ParameterError::NotSolid { body } => {
                 data.segment("NotSolid").objects([body]);
             }
+            ParameterError::EveryFaceOpen { body } => {
+                data.segment("EveryFaceOpen").objects([body]);
+            }
             ParameterError::NotSheet { body } => {
                 data.segment("NotSheet").objects([body]);
             }

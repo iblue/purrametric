@@ -1188,6 +1188,7 @@ export const en = {
     '{o0} pierces the plane of the sketch at two places equally near to the point. Move the point closer to one of them.',
   'error.Parameter.PierceFailed': 'The points where {o0} pierces the plane of the sketch could not be found.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
+  'error.Parameter.EveryFaceOpen': 'Every face of {o0} is open: no face is left to become a wall.',
   'error.Parameter.NotSolid': '{o0} is a sheet; only solids can be combined.',
   'error.Parameter.NoContact': 'The body of {objects} does not touch any body to add to.',
   'error.Parameter.NothingRemoved': 'Nothing was removed: no tool meets a body. For a cut, reverse the direction?',

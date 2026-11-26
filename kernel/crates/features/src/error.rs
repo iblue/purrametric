@@ -245,6 +245,11 @@ pub enum ParameterError {
         /// The body.
         body: Name,
     },
+    /// Hollow: every face of a solid is chosen to be open, so that no face is left to become a wall.
+    EveryFaceOpen {
+        /// The solid.
+        body: Name,
+    },
     /// Trim surface, knit: a resolved body to trim or to knit is a solid, and only sheets are trimmed and knit.
     NotSheet {
         /// The body.

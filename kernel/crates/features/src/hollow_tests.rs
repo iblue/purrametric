@@ -126,7 +126,7 @@ fn a_block_hollowed_closed_keeps_a_cavity() {
 }
 
 #[test]
-fn a_thickness_that_is_not_positive_a_sheet_and_walls_too_thick_are_refused() {
+fn a_thickness_that_is_not_positive_a_sheet_no_face_left_and_walls_too_thick_are_refused() {
     for thickness in [0.0, -2.0, f64::INFINITY] {
         let mut part = block().part;
         let top = face_facing(last(&part), Vec3::Z);
@@ -144,6 +144,23 @@ fn a_thickness_that_is_not_positive_a_sheet_and_walls_too_thick_are_refused() {
     let failed = hollow(&mut sheets, &[], &walls, 1.0, HollowSide::Inside);
     assert!(
         matches!(failed, Err(FeatureError::Parameter(ParameterError::NotSolid { .. }))),
+        "{failed:?}"
+    );
+    // Every face of the block open: no face is left to become a wall.
+    let mut part = block().part;
+    let all: Vec<Name> = {
+        let state = last(&part);
+        let world = state.world();
+        world
+            .body(state.bodies()[0])
+            .faces()
+            .map(|face| face.name().clone())
+            .collect()
+    };
+    let solid = bodies(last(&part));
+    let failed = hollow(&mut part, &all, &[], 1.0, HollowSide::Inside);
+    assert!(
+        matches!(&failed, Err(FeatureError::Parameter(ParameterError::EveryFaceOpen { body })) if *body == solid[0]),
         "{failed:?}"
     );
     // Walls of 3 from both sides of the block 5 high: its top and its bottom would pass each other.

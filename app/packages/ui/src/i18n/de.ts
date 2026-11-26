@@ -1245,6 +1245,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.PierceFailed':
     'Die Punkte, an denen {o0} die Ebene der Skizze durchstößt, ließen sich nicht finden.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
+  'error.Parameter.EveryFaceOpen': 'Jede Fläche von {o0} ist geöffnet: Es bleibt keine Fläche, die zur Wand wird.',
   'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; verknüpfen lassen sich nur Volumenkörper.',
   'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; dieses Feature arbeitet nur mit Flächenkörpern.',
   'error.Parameter.NothingTrimmed': 'Nichts wurde getrimmt: Das Werkzeug schneidet {o0} nicht.',
