@@ -19,6 +19,7 @@ use pm_numerics::{
     smallest_exact, sqrt,
 };
 
+use crate::derivatives::{FOURTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER};
 use crate::domain::SurfaceSide;
 use crate::knots::{KnotVector, MAX_NURBS_DEGREE};
 use crate::normal_cone::NormalCone;
@@ -1016,6 +1017,111 @@ impl Patch {
             (h_u - s * (weight_u / wu)) * (1.0 / weight),
             (h_v - s * (weight_v / wv)) * (1.0 / weight),
         )
+    }
+
+    /// The partial derivatives of the fourth order at (u, v), place i holding ∂uⁱ ∂v⁴⁻ⁱ S: one order above what
+    /// [`Patch::derivatives_at`] and the evaluation of a surface give. Every derivative ∂uᵏ ∂vˡ with k + l ≤ 4 of the
+    /// homogeneous coefficients, and of the weights of a rational patch, is the Bernstein polynomial of their k-th
+    /// forward differences along u and l-th along v, times p!/(p − k)! · q!/(q − l)! / (Δuᵏ Δvˡ); a rational patch
+    /// then takes the rule of the quotient in the order of growing k and l: S^(k,l) = (A^(k,l) − Σ binom(k, i) ·
+    /// binom(l, j) · w^(i,j) · S^(k−i,l−j)) / w, the sum over i ≤ k, j ≤ l without i = j = 0. Also beyond the region,
+    /// where the polynomial continues.
+    ///
+    /// # Preconditions
+    /// The region has a width in both directions.
+    ///
+    /// # Cost
+    /// Fifteen derivatives of the coefficients (thirty for a rational patch), each O((degree_u + 1) · (degree_v + 1) ·
+    /// (degree_u + degree_v)); a buffer of the coefficients on the stack, no allocation.
+    pub fn fourth_derivatives_at(&self, u: f64, v: f64) -> [Vec3; FOURTH_DERIVATIVES] {
+        const ORDERS: usize = NEXT_DERIVATIVE_ORDER + 1;
+        let r = self.region;
+        let widths = (r.max.x - r.min.x, r.max.y - r.min.y);
+        let place = ((u - r.min.x) / widths.0, (v - r.min.y) / widths.1);
+        let mut a = [[Vec3::ZERO; ORDERS]; ORDERS];
+        let mut w = [[0.0; ORDERS]; ORDERS];
+        for k in 0..=NEXT_DERIVATIVE_ORDER {
+            for l in 0..=NEXT_DERIVATIVE_ORDER - k {
+                a[k][l] = self.coefficient_derivative_at(k, l, place, widths, |n| self.points[n]);
+                if self.rational {
+                    w[k][l] = self.coefficient_derivative_at(k, l, place, widths, |n| self.weights[n]);
+                }
+            }
+        }
+        if !self.rational {
+            return std::array::from_fn(|i| a[i][NEXT_DERIVATIVE_ORDER - i]);
+        }
+        let mut s = [[Vec3::ZERO; ORDERS]; ORDERS];
+        for k in 0..=NEXT_DERIVATIVE_ORDER {
+            for l in 0..=NEXT_DERIVATIVE_ORDER - k {
+                let mut x = a[k][l];
+                for i in 0..=k {
+                    for j in 0..=l {
+                        if i + j > 0 {
+                            x = x - s[k - i][l - j] * (binomial(k, i) * binomial(l, j) * w[i][j]);
+                        }
+                    }
+                }
+                s[k][l] = x * (1.0 / w[0][0]);
+            }
+        }
+        std::array::from_fn(|i| s[i][NEXT_DERIVATIVE_ORDER - i])
+    }
+
+    /// ∂uᵏ ∂vˡ at the place (x, y) of [0, 1]² of the Bernstein polynomial whose coefficients `of` gives by their place
+    /// in the patch (the homogeneous points or the weights): the polynomial of the k-th forward differences along u
+    /// and the l-th along v, of the degrees (p − k, q − l), times p!/(p − k)! · q!/(q − l)! over the widths of the
+    /// region to the powers k and l. Zero where k or l exceeds the degree.
+    ///
+    /// # Cost
+    /// O((degree_u + 1) · (degree_v + 1) · (k + l + degree_u + degree_v)), no allocation.
+    fn coefficient_derivative_at<P: VectorSpace>(
+        &self,
+        k: usize,
+        l: usize,
+        (x, y): (f64, f64),
+        (wu, wv): (f64, f64),
+        of: impl Fn(usize) -> P,
+    ) -> P {
+        let (p, q) = (self.degree_u, self.degree_v);
+        if k > p || l > q {
+            return P::ZERO;
+        }
+        let across = q + 1;
+        let mut grid = [P::ZERO; PATCH_CAPACITY];
+        for i in 0..=p {
+            for j in 0..=q {
+                grid[i * across + j] = of(self.index(i, j));
+            }
+        }
+        for step in 0..l {
+            for i in 0..=p {
+                for j in 0..q - step {
+                    grid[i * across + j] = grid[i * across + j + 1] - grid[i * across + j];
+                }
+            }
+        }
+        for step in 0..k {
+            for i in 0..p - step {
+                for j in 0..=q - l {
+                    grid[i * across + j] = grid[(i + 1) * across + j] - grid[i * across + j];
+                }
+            }
+        }
+        let mut rows = [P::ZERO; BERNSTEIN_CAPACITY];
+        for (i, row) in rows.iter_mut().enumerate().take(p - k + 1) {
+            *row = bernstein_value_and_slope(&grid[i * across..=i * across + q - l], y).0;
+        }
+        let value = bernstein_value_and_slope(&rows[..=p - k], x).0;
+        // p!/(p − k)! and q!/(q − l)!, and the widths to the powers k and l.
+        let mut factor = 1.0;
+        for step in 0..k {
+            factor *= (p - step) as f64 / wu;
+        }
+        for step in 0..l {
+            factor *= (q - step) as f64 / wv;
+        }
+        value * factor
     }
 
     /// A bound of |∂uⁱ ∂vʲ S| over the patch, not rational: the largest length of the coefficients of that derivative,

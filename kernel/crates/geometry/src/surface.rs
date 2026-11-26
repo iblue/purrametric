@@ -704,12 +704,15 @@ impl Surface {
     }
 
     /// Whether an offset surface can stand on this surface ([`OffsetSurface::on`]): it has fourth derivatives at a
-    /// point ([`SurfaceEval::has_fourth_derivatives`]), from which the third ones of the offset come, it encloses its
-    /// derivatives over the regions of its spans ([`SurfaceEval::derivative_enclosures`]), from which the bounds of
-    /// the offset and the proof of its regularity come, and it has no pole, where it has no normal from its first
-    /// derivatives. False for the plane, the cylinder, the cone, the sphere and the torus, whose offsets are surfaces
-    /// of their own types, and for an offset surface, whose offset is that of its base; for a NURBS surface and a
-    /// blend surface, which do not enclose their derivatives.
+    /// point ([`SurfaceEval::has_fourth_derivatives`]), from which the third ones of the offset come, it bounds its
+    /// derivatives up to the fourth order over the regions of its spans
+    /// ([`SurfaceEval::higher_derivative_bounds`]), from which the bounds of the offset and the proof of its
+    /// regularity come, and it has no pole, where it has no normal from its first derivatives. False for the plane,
+    /// the cylinder, the cone, the sphere and the torus, whose offsets are surfaces of their own types, for an offset
+    /// surface, whose offset is that of its base, and for a blend surface, whose offset is the round between the
+    /// offsets of its supports or a fit. A NURBS surface bounds its fourth derivatives over one piece at a time: the
+    /// bounds of an offset surface on it hold within a pair of knot intervals, and across a knot the offset has a
+    /// joint one order below that of the surface.
     ///
     /// # Cost
     /// O(1) for the types that carry none; otherwise what the type needs to name its poles.
@@ -735,11 +738,12 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Offset(_)
-            | Surface::Nurbs(_)
             | Surface::Blend(_) => false,
-            Surface::Extrusion(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => {
-                self.has_fourth_derivatives() && self.poles().is_empty()
-            }
+            Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_) => self.has_fourth_derivatives() && self.poles().is_empty(),
         }
     }
 

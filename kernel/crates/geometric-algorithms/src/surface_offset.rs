@@ -606,8 +606,9 @@ mod tests {
     }
 
     #[test]
-    fn a_fitted_surface_is_offset_by_a_fit() {
-        // A saddle as a NURBS surface has no closed form: its offset is fitted over the region, within the accuracy.
+    fn a_nurbs_surface_without_a_pole_carries_its_offset() {
+        // A saddle as a NURBS surface has no closed form: its offset is the offset surface on it, exact, with the
+        // parameters of the saddle. The special case against the general one: the fit of the moved points.
         let breaks = vec![-1.0, 0.0, 1.0];
         let (saddle, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
             Ok(Vec3::new(4.0 * x, 4.0 * y, x * y))
@@ -617,9 +618,15 @@ mod tests {
         let region = Box2::new(Vec2::new(-0.8, -0.6), Vec2::new(0.7, 0.9));
         for distance in [0.5, -0.5] {
             let found = offset(&saddle, distance, region).expect("far from its centres of curvature");
-            assert!(matches!(found.surface, Surface::Nurbs(_)));
-            assert!(found.deviation > 0.0 && found.deviation <= FIT_ACCURACY);
-            check(&saddle, &found, distance, region, 2.0 * FIT_ACCURACY);
+            assert!(matches!(found.surface, Surface::Offset(_)), "{}", found.surface);
+            assert_eq!((found.shift, found.deviation), (Vec2::ZERO, 0.0));
+            check(&saddle, &found, distance, region, 1e-12);
+            let (fitted, deviation) = fitted_offset(&saddle, distance, region).expect("a fit of the moved points");
+            assert!(deviation > 0.0 && deviation <= FIT_ACCURACY);
+            for (u, v) in [(-0.7, -0.5), (0.0, 0.2), (0.6, 0.8)] {
+                let d = found.surface.eval(u, v).dist(fitted.eval(u, v));
+                assert!(d < 2.0 * FIT_ACCURACY, "{d:e} at ({u}, {v})");
+            }
         }
     }
 
@@ -798,7 +805,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fitted_offset_has_all_the_room_or_none() {
+    fn a_proven_offset_has_all_the_room_or_none() {
         // The graph z = x² / 2 as a NURBS surface: at x = 0 its radius of curvature is 1, at x = 2 and beyond above
         // 11. Towards its centres by 2 it has an offset over x in [2, 3], and none over a region that holds x = 0.
         let breaks = vec![-1.0, 1.0, 4.0];

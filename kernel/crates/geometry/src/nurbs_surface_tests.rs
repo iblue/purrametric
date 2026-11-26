@@ -188,6 +188,58 @@ fn boxes_and_cones_hold_every_kind_of_piece() {
 }
 
 #[test]
+fn the_fourth_derivatives_are_the_differences_of_the_third() {
+    // ∂uⁱ ∂v⁴⁻ⁱ S against the central differences of the third derivatives, by u and by v: in the range of the knots,
+    // in the transition of the extension and on its ray, for a polynomial, a rational and a periodic surface.
+    let step = 1e-4;
+    let check = |s: &NurbsSurface, u: f64, v: f64| {
+        let fourth = s
+            .fourth_derivatives(u, v)
+            .expect("every piece is a polynomial or a quotient of two");
+        let third = |u: f64, v: f64| s.derivatives(u, v, 3);
+        for (i, exact) in fourth.into_iter().enumerate() {
+            let by_u = (i >= 1).then(|| third(u + step, v).at(i - 1, 4 - i) - third(u - step, v).at(i - 1, 4 - i));
+            let by_v = (i <= 3).then(|| third(u, v + step).at(i, 3 - i) - third(u, v - step).at(i, 3 - i));
+            for difference in [by_u, by_v].into_iter().flatten() {
+                let quotient = difference * (0.5 / step);
+                let off = (exact - quotient).length();
+                assert!(
+                    off < 1e-5 * (1.0 + quotient.length()),
+                    "∂u^{i} ∂v^{} at ({u}, {v}): {exact:?} against {quotient:?}",
+                    4 - i
+                );
+            }
+        }
+    };
+    let wave = wave();
+    for (u, v) in [
+        (0.3, 0.4),
+        (0.7, 0.6),
+        (1.02, 0.3),
+        (-0.03, 1.04),
+        (4.0, 0.5),
+        (0.2, -3.0),
+        (2.5, 2.5),
+    ] {
+        check(&wave, u, v);
+    }
+    let cylinder = quarter_cylinder();
+    for (u, v) in [(0.3, 0.4), (0.8, 0.1), (1.05, 0.5), (-2.0, 0.5), (0.4, 1.5)] {
+        check(&cylinder, u, v);
+    }
+    let tube = tube();
+    for (u, v) in [(1.3, 0.4), (4.6, 0.7), (2.2, 1.03), (3.4, -2.0)] {
+        check(&tube, u, v);
+    }
+    // A period on the same piece holds, and so the same derivatives.
+    let (here, there) = (tube.fourth_derivatives(1.3, 0.4), tube.fourth_derivatives(6.3, 0.4));
+    for (a, b) in here.into_iter().flatten().zip(there.into_iter().flatten()) {
+        assert!((a - b).length() < 1e-9 * (1.0 + a.length()), "{a:?} {b:?}");
+    }
+    assert!(wave.has_fourth_derivatives());
+}
+
+#[test]
 fn the_bounds_over_a_region_do_not_depend_on_what_was_asked_before() {
     // What a bound keeps for a pair of knot intervals that lies whole in a region is what every other region that
     // holds the pair whole computes: a surface asked about one region answers the next as one never asked does, for

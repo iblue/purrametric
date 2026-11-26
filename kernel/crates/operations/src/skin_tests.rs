@@ -257,9 +257,9 @@ fn a_rim_between_a_mantle_and_its_lid_is_where_their_offsets_meet() {
 }
 
 #[test]
-fn a_face_without_a_closed_form_lies_on_a_fit_of_its_offset() {
-    // A face on a saddle given as a NURBS surface: its skin lies on a fit of the offset of the saddle, every vertex
-    // moved by the distance along the normal there, and its edges are the curves of the old ones on that fit.
+fn a_face_without_a_closed_form_lies_on_the_offset_surface_of_its_surface() {
+    // A face on a saddle given as a NURBS surface: its skin lies on the offset surface on the saddle, every vertex
+    // moved by the distance along the normal there, and its edges are the curves of the old ones on that surface.
     let breaks = vec![-1.0, 0.0, 1.0];
     let (saddle, _) = pm_geometry::NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
         Ok(Vec3::new(10.0 * x, 10.0 * y, 2.0 * x * y))
@@ -280,7 +280,7 @@ fn a_face_without_a_closed_form_lies_on_a_fit_of_its_offset() {
             .expect("corners apart");
         let skin = skin_of(&mut world, body, distance);
         let face = world.body(skin).faces().next().expect("a face");
-        assert!(matches!(face.surface(), Surface::Nurbs(_)));
+        assert!(matches!(face.surface(), Surface::Offset(_)));
         for corner in corners {
             let moved = saddle.eval(corner.x, corner.y) + saddle.normal(corner.x, corner.y) * distance;
             assert!(

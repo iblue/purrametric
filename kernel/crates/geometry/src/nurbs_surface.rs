@@ -43,7 +43,7 @@ use pm_numerics::{
 use crate::approximation::HigherDerivativeBounds;
 use crate::bernstein::{NormalBuffer, Patch, Segment, cone_of};
 use crate::curve::Curve;
-use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
+use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::SurfaceEval;
 use crate::knots::{KnotVector, MAX_NURBS_DEGREE, NurbsError, check_weights};
@@ -1130,6 +1130,29 @@ fn linear_parts(normals: &NormalBuffer, along: usize, end: End) -> (Vec<Vec3>, V
     (base, slope)
 }
 
+/// The piece of the direction `axis` that holds the parameter t, with a part of positive width for the form of its
+/// patch: on a knot the piece that starts there (the last of the two that meet), and of a ray, whose patch lies over
+/// its part, a part of unit length from t along the ray, on which the ray is the same line.
+///
+/// # Cost
+/// The pieces of the axis at t: O(log knots).
+fn piece_at(axis: &Axis, t: f64) -> Piece {
+    let mut found: Option<Piece> = None;
+    axis.pieces(t, t, |piece| found = Some(piece));
+    let piece = found.expect("every parameter lies in a piece of the range or of its extension");
+    match piece.kind {
+        Kind::Interval(_) | Kind::Transition(_) => piece,
+        Kind::Ray(End::Max) => Piece {
+            hi: piece.lo + 1.0,
+            ..piece
+        },
+        Kind::Ray(End::Min) => Piece {
+            lo: piece.hi - 1.0,
+            ..piece
+        },
+    }
+}
+
 /// The parts of the pieces `pu` × `pv` in the range of the knots, as a region.
 fn part_of(pu: &Piece, pv: &Piece) -> Box2 {
     let (u0, u1) = pu.part();
@@ -1402,6 +1425,24 @@ impl SurfaceEval for NurbsSurface {
             });
         });
         Some(bound)
+    }
+
+    /// True: every piece of the surface is a polynomial or a quotient of two, in the range of the knots and in its
+    /// extension.
+    fn has_fourth_derivatives(&self) -> bool {
+        true
+    }
+
+    /// The fourth derivatives of the piece that holds (u, v) ([`Patch::fourth_derivatives_at`]): a knot interval in
+    /// Bernstein form, a transition or a ray of the extension. On a knot those of the piece that starts there, a
+    /// period on those of the same piece. Never empty.
+    fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        let [au, av] = self.axes();
+        let (pu, pv) = (piece_at(&au, u), piece_at(&av, v));
+        Some(
+            self.whole_patch(&pu, &pv)
+                .fourth_derivatives_at(u - pu.shift, v - pv.shift),
+        )
     }
 
     /// The piece of the surface that holds `region`, whole over its knot intervals, as extracted from the control
