@@ -27,6 +27,7 @@ use pm_numerics::{
     FIT_ACCURACY, InnerProductSpace, SolveError, SymmetricEnvelope, Vec2, Vec3, Vector, compare_exact, larger_exact,
     largest_exact,
 };
+use pm_trace::{Module, Span, Trace};
 
 use crate::eval::SurfaceEval;
 use crate::knots::{KnotVector, NurbsError};
@@ -383,106 +384,108 @@ fn refine<P: FitPoint>(
     exact: impl Fn(f64) -> Result<P, SolveError>,
     deviation: impl Fn(f64, P, P) -> f64,
 ) -> Result<(Nurbs<P>, f64), SolveError> {
-    assert!(
-        breaks.len() >= 2
-            && breaks
-                .windows(2)
-                .all(|w| compare_exact(w[0], w[1], "breaks as given, checked as the precondition") == Ordering::Less),
-        "a fit needs ascending breaks, got {breaks:?}"
-    );
-    pm_trace::Trace::count(pm_trace::Counter::Fits, 1);
-    let last = breaks.len() - 1;
-    let mut places = Places {
-        breaks: &breaks,
-        exact,
-        known: BTreeMap::new(),
-    };
-    let mut spans: Vec<Place> = (0..=last).map(Place::start).collect();
-    let mut irregular = 0;
-    loop {
-        let n = spans.len() - 1;
-        if n > FIT_MAX_SPANS {
-            return Err(SolveError::NotConverged);
-        }
-        let ts: Vec<f64> = spans.iter().map(|&p| places.t(p)).collect();
-        let laid = match layout {
-            Layout::Open => open_points(&ts)?,
-            Layout::Periodic(winding) => periodic_points(&ts, winding)?,
+    Trace::span(Span::CurveFit, Module::Geometry, || {
+        assert!(
+            breaks.len() >= 2
+                && breaks.windows(2).all(
+                    |w| compare_exact(w[0], w[1], "breaks as given, checked as the precondition") == Ordering::Less
+                ),
+            "a fit needs ascending breaks, got {breaks:?}"
+        );
+        Trace::count(pm_trace::Counter::Fits, 1);
+        let last = breaks.len() - 1;
+        let mut places = Places {
+            breaks: &breaks,
+            exact,
+            known: BTreeMap::new(),
         };
-        let Some((knots, points, offset, free)) = laid else {
-            spans = Place::halved(&spans, |_| true);
-            continue;
-        };
-        let mut samples = Vec::with_capacity(n * FIT_SAMPLES_PER_SPAN + 1);
-        for w in spans.windows(2) {
-            for k in 0..FIT_SAMPLES_PER_SPAN {
-                let p = within(w[0], w[1], k, false);
-                samples.push((places.t(p), places.exact(p)?));
+        let mut spans: Vec<Place> = (0..=last).map(Place::start).collect();
+        let mut irregular = 0;
+        loop {
+            let n = spans.len() - 1;
+            if n > FIT_MAX_SPANS {
+                return Err(SolveError::NotConverged);
             }
-        }
-        samples.push((ts[n], places.exact(spans[n])?));
-        // Held before anything is measured, so that the deviation of the spline that is returned holds the move.
-        let solved: Vec<P> = least_squares(&knots, &points, offset, free, &samples)?
-            .into_iter()
-            .map(&hold)
-            .collect();
-        let spline = match layout {
-            Layout::Open => {
-                let control: Vec<P> = points.iter().map(|p| p.value(&solved)).collect();
-                Nurbs::new(knots, control, Vec::new())
-            }
-            Layout::Periodic(winding) => Nurbs::wound(knots, solved, Vec::new(), winding),
-        };
-        // A spline too coarse for a steep stretch can stand still between its knots although the curve never does: no
-        // verdict on the curve yet, see [`FIT_IRREGULAR_HALVINGS`].
-        let spline = match spline {
-            Ok(spline) => spline,
-            Err(NurbsError::Singular(_)) if irregular < FIT_IRREGULAR_HALVINGS => {
-                irregular += 1;
+            let ts: Vec<f64> = spans.iter().map(|&p| places.t(p)).collect();
+            let laid = match layout {
+                Layout::Open => open_points(&ts)?,
+                Layout::Periodic(winding) => periodic_points(&ts, winding)?,
+            };
+            let Some((knots, points, offset, free)) = laid else {
                 spans = Place::halved(&spans, |_| true);
                 continue;
+            };
+            let mut samples = Vec::with_capacity(n * FIT_SAMPLES_PER_SPAN + 1);
+            for w in spans.windows(2) {
+                for k in 0..FIT_SAMPLES_PER_SPAN {
+                    let p = within(w[0], w[1], k, false);
+                    samples.push((places.t(p), places.exact(p)?));
+                }
             }
-            Err(other) => return Err(refinement_failed(other)),
-        };
-        irregular = 0;
-        let mut errors = Vec::with_capacity(n);
-        for w in spans.windows(2) {
-            let mut worst: f64 = 0.0;
-            for k in 0..FIT_SAMPLES_PER_SPAN {
-                let p = within(w[0], w[1], k, true);
-                let t = places.t(p);
-                worst = larger_exact(
-                    worst,
-                    deviation(t, spline.eval(t), places.exact(p)?),
-                    "deviations of one span, the largest of which is its error; a tie changes nothing",
-                );
+            samples.push((ts[n], places.exact(spans[n])?));
+            // Held before anything is measured, so that the deviation of the spline that is returned holds the move.
+            let solved: Vec<P> = least_squares(&knots, &points, offset, free, &samples)?
+                .into_iter()
+                .map(&hold)
+                .collect();
+            let spline = match layout {
+                Layout::Open => {
+                    let control: Vec<P> = points.iter().map(|p| p.value(&solved)).collect();
+                    Nurbs::new(knots, control, Vec::new())
+                }
+                Layout::Periodic(winding) => Nurbs::wound(knots, solved, Vec::new(), winding),
+            };
+            // A spline too coarse for a steep stretch can stand still between its knots although the curve never does:
+            // no verdict on the curve yet, see [`FIT_IRREGULAR_HALVINGS`].
+            let spline = match spline {
+                Ok(spline) => spline,
+                Err(NurbsError::Singular(_)) if irregular < FIT_IRREGULAR_HALVINGS => {
+                    irregular += 1;
+                    spans = Place::halved(&spans, |_| true);
+                    continue;
+                }
+                Err(other) => return Err(refinement_failed(other)),
+            };
+            irregular = 0;
+            let mut errors = Vec::with_capacity(n);
+            for w in spans.windows(2) {
+                let mut worst: f64 = 0.0;
+                for k in 0..FIT_SAMPLES_PER_SPAN {
+                    let p = within(w[0], w[1], k, true);
+                    let t = places.t(p);
+                    worst = larger_exact(
+                        worst,
+                        deviation(t, spline.eval(t), places.exact(p)?),
+                        "deviations of one span, the largest of which is its error; a tie changes nothing",
+                    );
+                }
+                errors.push(worst);
             }
-            errors.push(worst);
+            let error = largest_exact(
+                errors.iter().copied(),
+                0.0,
+                "errors of the spans of one fit, the largest of which is its error; a tie changes nothing",
+            );
+            // The deviation against the accuracy of the fit is the decision, no measurement with a tolerance: a
+            // deviation at the accuracy meets it, and the refinement has no third answer.
+            let meets = |e: f64| {
+                compare_exact(
+                    e,
+                    FIT_ACCURACY,
+                    "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
+                ) != Ordering::Greater
+            };
+            if meets(error) {
+                return Ok((spline, error));
+            }
+            let mut span = 0;
+            spans = Place::halved(&spans, |_| {
+                let bad = !meets(errors[span]);
+                span += 1;
+                bad
+            });
         }
-        let error = largest_exact(
-            errors.iter().copied(),
-            0.0,
-            "errors of the spans of one fit, the largest of which is its error; a tie changes nothing",
-        );
-        // The deviation against the accuracy of the fit is the decision, no measurement with a tolerance: a deviation
-        // at the accuracy meets it, and the refinement has no third answer.
-        let meets = |e: f64| {
-            compare_exact(
-                e,
-                FIT_ACCURACY,
-                "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
-            ) != Ordering::Greater
-        };
-        if meets(error) {
-            return Ok((spline, error));
-        }
-        let mut span = 0;
-        spans = Place::halved(&spans, |_| {
-            let bad = !meets(errors[span]);
-            span += 1;
-            bad
-        });
-    }
+    })
 }
 
 /// The failure of a refinement whose spline cannot be built: the halving brought two knots within the parameter
@@ -803,179 +806,185 @@ impl NurbsSurface {
         closed: [bool; 2],
         exact: impl Fn(f64, f64) -> Result<Vec3, SolveError>,
     ) -> Result<(NurbsSurface, f64), SolveError> {
-        for breaks in [&u_breaks, &v_breaks] {
-            assert!(
-                breaks.len() >= 2
-                    && breaks.windows(2).all(|w| {
-                        compare_exact(w[0], w[1], "breaks as given, checked as the precondition") == Ordering::Less
-                    }),
-                "a fit needs ascending breaks, got {breaks:?}"
-            );
-        }
-        pm_trace::Trace::count(pm_trace::Counter::Fits, 1);
-        // The exact points by their places in both directions, computed once over all rounds.
-        let mut known: BTreeMap<[(usize, u64); 2], Vec3> = BTreeMap::new();
-        let mut point = |u: Place, v: Place| -> Result<Vec3, SolveError> {
-            let key = [(u.interval, u.fraction.to_bits()), (v.interval, v.fraction.to_bits())];
-            if let Some(&x) = known.get(&key) {
-                return Ok(x);
+        Trace::span(Span::SurfaceFit, Module::Geometry, || {
+            for breaks in [&u_breaks, &v_breaks] {
+                assert!(
+                    breaks.len() >= 2
+                        && breaks.windows(2).all(|w| {
+                            compare_exact(w[0], w[1], "breaks as given, checked as the precondition") == Ordering::Less
+                        }),
+                    "a fit needs ascending breaks, got {breaks:?}"
+                );
             }
-            let x = exact(u.t(&u_breaks), v.t(&v_breaks))?;
-            known.insert(key, x);
-            Ok(x)
-        };
-        let start = |breaks: &[f64]| -> Vec<Place> { (0..breaks.len()).map(Place::start).collect() };
-        let (mut us, mut vs) = (start(&u_breaks), start(&v_breaks));
-        let mut irregular = 0;
-        loop {
-            let (nu, nv) = (us.len() - 1, vs.len() - 1);
-            if nu > FIT_MAX_SPANS || nv > FIT_MAX_SPANS || nu * nv > FIT_MAX_PATCHES {
-                return Err(SolveError::NotConverged);
-            }
-            let tu: Vec<f64> = us.iter().map(|p| p.t(&u_breaks)).collect();
-            let tv: Vec<f64> = vs.iter().map(|p| p.t(&v_breaks)).collect();
-            let (Some(along_u), Some(along_v)) = (laid_direction(&tu, closed[0])?, laid_direction(&tv, closed[1])?)
-            else {
-                // A periodic direction with fewer intervals than its control points need: more of them, in both.
-                us = Place::halved(&us, |_| true);
-                vs = Place::halved(&vs, |_| true);
-                continue;
+            Trace::count(pm_trace::Counter::Fits, 1);
+            // The exact points by their places in both directions, computed once over all rounds.
+            let mut known: BTreeMap<[(usize, u64); 2], Vec3> = BTreeMap::new();
+            let mut point = |u: Place, v: Place| -> Result<Vec3, SolveError> {
+                let key = [(u.interval, u.fraction.to_bits()), (v.interval, v.fraction.to_bits())];
+                if let Some(&x) = known.get(&key) {
+                    return Ok(x);
+                }
+                let x = exact(u.t(&u_breaks), v.t(&v_breaks))?;
+                known.insert(key, x);
+                Ok(x)
             };
-            let (u_knots, u_points, u_offset, u_free) = along_u;
-            let (v_knots, v_points, v_offset, v_free) = along_v;
-            let (u_samples, v_samples) = (sample_places(&us), sample_places(&vs));
-            let v_between: Vec<Place> = vs
-                .windows(2)
-                .flat_map(|w| (0..FIT_SAMPLES_PER_SPAN).map(move |l| within(w[0], w[1], l, true)))
-                .collect();
-            // Every row fitted along u: at the samples in v, for the columns, and between them, for the deviation of
-            // the columns.
-            let mut row_at = |v: Place| -> Result<Vec<Vec3>, SolveError> {
-                let samples = u_samples
-                    .iter()
-                    .map(|&u| Ok((u.t(&u_breaks), point(u, v)?)))
-                    .collect::<Result<Vec<_>, SolveError>>()?;
-                least_squares(&u_knots, &u_points, u_offset, u_free, &samples)
-            };
-            let rows = v_samples.iter().map(|&v| row_at(v)).collect::<Result<Vec<_>, _>>()?;
-            let rows_between = v_between.iter().map(|&v| row_at(v)).collect::<Result<Vec<_>, _>>()?;
-            // Every column of the control points of the rows fitted along v.
-            let ts: Vec<f64> = v_samples.iter().map(|v| v.t(&v_breaks)).collect();
-            let mut columns = Vec::with_capacity(u_free);
-            for i in 0..u_free {
-                let samples: Vec<(f64, Vec3)> = ts.iter().zip(&rows).map(|(&t, row)| (t, row[i])).collect();
-                columns.push(least_squares(&v_knots, &v_points, v_offset, v_free, &samples)?);
-            }
-            // How far each direction alone misses: per span in u the rows between their places, per span in v the
-            // columns against the rows fitted between their places. The fit deviates from `exact` by at most the sum
-            // of both, as the basis functions in u sum to 1 and are not negative.
-            let mut along_u = vec![0.0; nu];
-            for (i, w) in us.windows(2).enumerate() {
-                for k in 0..FIT_SAMPLES_PER_SPAN {
-                    let u = within(w[0], w[1], k, true);
-                    let t = u.t(&u_breaks);
-                    for (&v, row) in v_samples.iter().zip(&rows).chain(v_between.iter().zip(&rows_between)) {
-                        along_u[i] = larger_exact(
-                            along_u[i],
-                            spline_at(&u_knots, &u_points, u_offset, row, t).dist(point(u, v)?),
-                            "deviations of the rows in one span, the largest of which is its error; a tie changes \
+            let start = |breaks: &[f64]| -> Vec<Place> { (0..breaks.len()).map(Place::start).collect() };
+            let (mut us, mut vs) = (start(&u_breaks), start(&v_breaks));
+            let mut irregular = 0;
+            loop {
+                let (nu, nv) = (us.len() - 1, vs.len() - 1);
+                if nu > FIT_MAX_SPANS || nv > FIT_MAX_SPANS || nu * nv > FIT_MAX_PATCHES {
+                    return Err(SolveError::NotConverged);
+                }
+                let tu: Vec<f64> = us.iter().map(|p| p.t(&u_breaks)).collect();
+                let tv: Vec<f64> = vs.iter().map(|p| p.t(&v_breaks)).collect();
+                let (Some(along_u), Some(along_v)) = (laid_direction(&tu, closed[0])?, laid_direction(&tv, closed[1])?)
+                else {
+                    // A periodic direction with fewer intervals than its control points need: more of them, in both.
+                    us = Place::halved(&us, |_| true);
+                    vs = Place::halved(&vs, |_| true);
+                    continue;
+                };
+                let (u_knots, u_points, u_offset, u_free) = along_u;
+                let (v_knots, v_points, v_offset, v_free) = along_v;
+                let (u_samples, v_samples) = (sample_places(&us), sample_places(&vs));
+                let v_between: Vec<Place> = vs
+                    .windows(2)
+                    .flat_map(|w| (0..FIT_SAMPLES_PER_SPAN).map(move |l| within(w[0], w[1], l, true)))
+                    .collect();
+                // Every row fitted along u: at the samples in v, for the columns, and between them, for the deviation
+                // of the columns.
+                let mut row_at = |v: Place| -> Result<Vec<Vec3>, SolveError> {
+                    let samples = u_samples
+                        .iter()
+                        .map(|&u| Ok((u.t(&u_breaks), point(u, v)?)))
+                        .collect::<Result<Vec<_>, SolveError>>()?;
+                    least_squares(&u_knots, &u_points, u_offset, u_free, &samples)
+                };
+                let rows = v_samples.iter().map(|&v| row_at(v)).collect::<Result<Vec<_>, _>>()?;
+                let rows_between = v_between.iter().map(|&v| row_at(v)).collect::<Result<Vec<_>, _>>()?;
+                // Every column of the control points of the rows fitted along v.
+                let ts: Vec<f64> = v_samples.iter().map(|v| v.t(&v_breaks)).collect();
+                let mut columns = Vec::with_capacity(u_free);
+                for i in 0..u_free {
+                    let samples: Vec<(f64, Vec3)> = ts.iter().zip(&rows).map(|(&t, row)| (t, row[i])).collect();
+                    columns.push(least_squares(&v_knots, &v_points, v_offset, v_free, &samples)?);
+                }
+                // How far each direction alone misses: per span in u the rows between their places, per span in v the
+                // columns against the rows fitted between their places. The fit deviates from `exact` by at most the
+                // sum of both, as the basis functions in u sum to 1 and are not negative.
+                let mut along_u = vec![0.0; nu];
+                for (i, w) in us.windows(2).enumerate() {
+                    for k in 0..FIT_SAMPLES_PER_SPAN {
+                        let u = within(w[0], w[1], k, true);
+                        let t = u.t(&u_breaks);
+                        for (&v, row) in v_samples.iter().zip(&rows).chain(v_between.iter().zip(&rows_between)) {
+                            along_u[i] = larger_exact(
+                                along_u[i],
+                                spline_at(&u_knots, &u_points, u_offset, row, t).dist(point(u, v)?),
+                                "deviations of the rows in one span, the largest of which is its error; a tie changes \
+                                 nothing",
+                            );
+                        }
+                    }
+                }
+                let mut along_v = vec![0.0; nv];
+                for (index, (&v, row)) in v_between.iter().zip(&rows_between).enumerate() {
+                    let (j, t) = (index / FIT_SAMPLES_PER_SPAN, v.t(&v_breaks));
+                    for (column, &exact) in columns.iter().zip(row) {
+                        along_v[j] = larger_exact(
+                            along_v[j],
+                            spline_at(&v_knots, &v_points, v_offset, column, t).dist(exact),
+                            "deviations of the columns in one span, the largest of which is its error; a tie changes \
                              nothing",
                         );
                     }
                 }
-            }
-            let mut along_v = vec![0.0; nv];
-            for (index, (&v, row)) in v_between.iter().zip(&rows_between).enumerate() {
-                let (j, t) = (index / FIT_SAMPLES_PER_SPAN, v.t(&v_breaks));
-                for (column, &exact) in columns.iter().zip(row) {
-                    along_v[j] = larger_exact(
-                        along_v[j],
-                        spline_at(&v_knots, &v_points, v_offset, column, t).dist(exact),
-                        "deviations of the columns in one span, the largest of which is its error; a tie changes \
-                         nothing",
-                    );
-                }
-            }
-            let points = columns.into_iter().flatten().collect();
-            let surface = match NurbsSurface::new(u_knots, v_knots, points, Vec::new()) {
-                Ok(surface) => surface,
-                // As for a curve: a net too coarse for a steep stretch, no verdict yet ([`FIT_IRREGULAR_HALVINGS`]).
-                Err(NurbsError::Singular(_)) if irregular < FIT_IRREGULAR_HALVINGS => {
-                    irregular += 1;
-                    us = Place::halved(&us, |_| true);
-                    vs = Place::halved(&vs, |_| true);
-                    continue;
-                }
-                Err(other) => return Err(refinement_failed(other)),
-            };
-            irregular = 0;
-            // As for a curve: the deviation against the accuracy of the fit is the decision.
-            let meets = |e: f64| {
-                compare_exact(
-                    e,
-                    FIT_ACCURACY,
-                    "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
-                ) != Ordering::Greater
-            };
-            let (mut split_u, mut split_v) = (vec![false; nu], vec![false; nv]);
-            let mut error: f64 = 0.0;
-            for (i, uw) in us.windows(2).enumerate() {
-                for (j, vw) in vs.windows(2).enumerate() {
-                    let mut deviation = |between_u: bool, between_v: bool| -> Result<f64, SolveError> {
-                        let mut worst: f64 = 0.0;
-                        for k in 0..FIT_SAMPLES_PER_SPAN {
-                            let u = within(uw[0], uw[1], k, between_u);
-                            for l in 0..FIT_SAMPLES_PER_SPAN {
-                                let v = within(vw[0], vw[1], l, between_v);
-                                worst = larger_exact(
-                                    worst,
-                                    surface.eval(u.t(&u_breaks), v.t(&v_breaks)).dist(point(u, v)?),
-                                    "deviations of one patch, the largest of which is its error; a tie changes nothing",
-                                );
+                let points = columns.into_iter().flatten().collect();
+                let surface = match NurbsSurface::new(u_knots, v_knots, points, Vec::new()) {
+                    Ok(surface) => surface,
+                    // As for a curve: a net too coarse for a steep stretch, no verdict yet
+                    // ([`FIT_IRREGULAR_HALVINGS`]).
+                    Err(NurbsError::Singular(_)) if irregular < FIT_IRREGULAR_HALVINGS => {
+                        irregular += 1;
+                        us = Place::halved(&us, |_| true);
+                        vs = Place::halved(&vs, |_| true);
+                        continue;
+                    }
+                    Err(other) => return Err(refinement_failed(other)),
+                };
+                irregular = 0;
+                // As for a curve: the deviation against the accuracy of the fit is the decision.
+                let meets = |e: f64| {
+                    compare_exact(
+                        e,
+                        FIT_ACCURACY,
+                        "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets \
+                         it",
+                    ) != Ordering::Greater
+                };
+                let (mut split_u, mut split_v) = (vec![false; nu], vec![false; nv]);
+                let mut error: f64 = 0.0;
+                for (i, uw) in us.windows(2).enumerate() {
+                    for (j, vw) in vs.windows(2).enumerate() {
+                        let mut deviation = |between_u: bool, between_v: bool| -> Result<f64, SolveError> {
+                            let mut worst: f64 = 0.0;
+                            for k in 0..FIT_SAMPLES_PER_SPAN {
+                                let u = within(uw[0], uw[1], k, between_u);
+                                for l in 0..FIT_SAMPLES_PER_SPAN {
+                                    let v = within(vw[0], vw[1], l, between_v);
+                                    worst = larger_exact(
+                                        worst,
+                                        surface.eval(u.t(&u_breaks), v.t(&v_breaks)).dist(point(u, v)?),
+                                        "deviations of one patch, the largest of which is its error; a tie changes \
+                                         nothing",
+                                    );
+                                }
                             }
-                        }
-                        Ok(worst)
-                    };
-                    let patch = largest_exact(
-                        [deviation(true, false)?, deviation(false, true)?, deviation(true, true)?],
-                        0.0,
-                        "deviations of one patch, the largest of which is its error; a tie changes nothing",
-                    );
-                    error = larger_exact(
-                        error,
-                        patch,
-                        "errors of the patches of one fit, the largest of which is its error; a tie changes nothing",
-                    );
-                    if !meets(patch) {
-                        // The error of the patch is at most the sum of the errors along u and along v: at least one of
-                        // them misses half the accuracy, unless both lie just below it.
-                        let misses = |e: f64| {
-                            compare_exact(
-                                e,
-                                FIT_ACCURACY / 2.0,
-                                "the error along one direction against half the accuracy of the fit, which decides \
-                                 the direction refined: at it the direction is refined",
-                            ) != Ordering::Less
+                            Ok(worst)
                         };
-                        let (u_misses, v_misses) = (misses(along_u[i]), misses(along_v[j]));
-                        split_u[i] |= u_misses || !v_misses;
-                        split_v[j] |= v_misses || !u_misses;
+                        let patch = largest_exact(
+                            [deviation(true, false)?, deviation(false, true)?, deviation(true, true)?],
+                            0.0,
+                            "deviations of one patch, the largest of which is its error; a tie changes nothing",
+                        );
+                        error = larger_exact(
+                            error,
+                            patch,
+                            "errors of the patches of one fit, the largest of which is its error; a tie changes \
+                             nothing",
+                        );
+                        if !meets(patch) {
+                            // The error of the patch is at most the sum of the errors along u and along v: at least
+                            // one of them misses half the accuracy, unless both lie just below it.
+                            let misses = |e: f64| {
+                                compare_exact(
+                                    e,
+                                    FIT_ACCURACY / 2.0,
+                                    "the error along one direction against half the accuracy of the fit, which decides \
+                                     the direction refined: at it the direction is refined",
+                                ) != Ordering::Less
+                            };
+                            let (u_misses, v_misses) = (misses(along_u[i]), misses(along_v[j]));
+                            split_u[i] |= u_misses || !v_misses;
+                            split_v[j] |= v_misses || !u_misses;
+                        }
                     }
                 }
+                if meets(error) {
+                    return Ok((surface, error));
+                }
+                let (mut i, mut j) = (0, 0);
+                us = Place::halved(&us, |_| {
+                    i += 1;
+                    split_u[i - 1]
+                });
+                vs = Place::halved(&vs, |_| {
+                    j += 1;
+                    split_v[j - 1]
+                });
             }
-            if meets(error) {
-                return Ok((surface, error));
-            }
-            let (mut i, mut j) = (0, 0);
-            us = Place::halved(&us, |_| {
-                i += 1;
-                split_u[i - 1]
-            });
-            vs = Place::halved(&vs, |_| {
-                j += 1;
-                split_v[j - 1]
-            });
-        }
+        })
     }
 }
 

@@ -76,6 +76,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BlendKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, VertexId, VertexRef, World,
 };
+use pm_trace::{Module, Span, Trace};
 
 use super::definition::{Chain, RunOut};
 use super::sheet::{
@@ -3164,7 +3165,9 @@ fn trace_reaching(
     let mut standing: Vec<(usize, EdgeId, BlendError)> = Vec::new();
     let mut rolling = Vec::with_capacity(edges.len());
     for &(c, edge) in &edges {
-        match blend_of_edge(world, edge, &chains[c], along) {
+        match Trace::span(Span::BlendOfEdge, Module::Operations, || {
+            blend_of_edge(world, edge, &chains[c], along)
+        }) {
             Ok(blend) => {
                 blends.push(blend);
                 rolling.push((c, edge));
@@ -3331,19 +3334,23 @@ fn trace_reaching(
                 )?);
             }
         }
-        traced.push(builder.piece(edge, c, &blends[i], ends[i], widths[i], [need, reach], cut)?);
+        traced.push(Trace::span(Span::BlendPiece, Module::Operations, || {
+            builder.piece(edge, c, &blends[i], ends[i], widths[i], [need, reach], cut)
+        })?);
         step_blend_surface(world, edge, &traced[traced.len() - 1]);
     }
     step_extended(world, &traced);
-    if let Some((edge, failure)) = change_supports(
-        world,
-        (options, chains),
-        &mut traced,
-        &mut ends,
-        &mut builder.crossings,
-        &mut builder.bounded,
-        along,
-    )? {
+    if let Some((edge, failure)) = Trace::span(Span::BlendChangeSupports, Module::Operations, || {
+        change_supports(
+            world,
+            (options, chains),
+            &mut traced,
+            &mut ends,
+            &mut builder.crossings,
+            &mut builder.bounded,
+            along,
+        )
+    })? {
         return Ok(Attempt::NoRoll(edge, failure));
     }
     if let Some(failure) = unfitted_fold(world, &traced, &unjoined) {
@@ -3863,7 +3870,9 @@ fn change_supports(
         }
         // The part outside the old support lies after the crossing where the contact curve leaves it.
         let upper = matches!(change.kind, Transition::Leaving);
-        let walked = walk_beyond(world, (options, chains), piece, change, upper, bounded, along);
+        let walked = Trace::span(Span::BlendWalkBeyond, Module::Operations, || {
+            walk_beyond(world, (options, chains), piece, change, upper, bounded, along)
+        });
         // Where the ball does not get on along an edge it was sent along by the table of overflows, not named by the
         // caller, that is the wish of the table, and the blend notches over the edge (a peg on the top whose foot the
         // contact curve runs into, the round going on below it, and the wall of the peg growing down to it).

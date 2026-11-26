@@ -22,6 +22,7 @@ use pm_numerics::{
     compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact, part_bound,
     same_parameter, sin_cos, smaller_exact,
 };
+use pm_trace::{Module, Span, Trace};
 
 use crate::curve_distance::is_longer_than;
 use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
@@ -2065,41 +2066,45 @@ pub(crate) fn pcurve_on(
     t1: f64,
     closed: bool,
 ) -> Result<(PCurve, f64), IntersectionError> {
-    assert!(
-        compare_exact(
-            t0,
-            t1,
-            "the ends of a range, whose order is a precondition checked as given"
-        ) == Ordering::Less
-            && t0.is_finite()
-            && t1.is_finite(),
-        "a curve in the parameter plane is fitted over a finite range, got [{t0}, {t1}]"
-    );
-    if closed {
+    Trace::span(Span::PCurveOnSurface, Module::GeometricAlgorithms, || {
         assert!(
-            curve
-                .period()
-                .is_some_and(|p| compare_with_tolerance(t1 - t0, p, CLOSED_RANGE_SLACK * p) == Comparison::Within),
-            "a closed curve is fitted over one period, got [{t0}, {t1}] for {curve}"
+            compare_exact(
+                t0,
+                t1,
+                "the ends of a range, whose order is a precondition checked as given"
+            ) == Ordering::Less
+                && t0.is_finite()
+                && t1.is_finite(),
+            "a curve in the parameter plane is fitted over a finite range, got [{t0}, {t1}]"
         );
-    }
-    let table = unrolled(curve, surface, t0, t1)?;
-    let exact =
-        |t: f64| -> Result<Vec2, SolveError> { Ok(inverse_at(curve, surface, t, t0, t1, Some(reference(&table, t)))) };
-    // The fit holds its control points in the domain of the surface (a pole of a NURBS surface, the end of the data of
-    // a blend surface), which a curve that ends on or runs along such an end would overshoot by the accuracy of the
-    // fit; what it measures is the held curve.
-    let breaks = fit_breaks(curve, t0, t1);
-    let winding = closed.then(|| {
-        let (_, first) = table[0];
-        let (_, last) = table[table.len() - 1];
-        let (pu, pv) = surface.periods();
-        let turns = |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| periods_between(from, to, p) * p);
-        Vec2::new(turns(first.x, last.x, pu), turns(first.y, last.y, pv))
-    });
-    surface
-        .fit_pcurve(breaks, winding, exact)
-        .map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))
+        if closed {
+            assert!(
+                curve
+                    .period()
+                    .is_some_and(|p| compare_with_tolerance(t1 - t0, p, CLOSED_RANGE_SLACK * p) == Comparison::Within),
+                "a closed curve is fitted over one period, got [{t0}, {t1}] for {curve}"
+            );
+        }
+        let table = unrolled(curve, surface, t0, t1)?;
+        let exact = |t: f64| -> Result<Vec2, SolveError> {
+            Ok(inverse_at(curve, surface, t, t0, t1, Some(reference(&table, t))))
+        };
+        // The fit holds its control points in the domain of the surface (a pole of a NURBS surface, the end of the data
+        // of a blend surface), which a curve that ends on or runs along such an end would overshoot by the accuracy of
+        // the fit; what it measures is the held curve.
+        let breaks = fit_breaks(curve, t0, t1);
+        let winding = closed.then(|| {
+            let (_, first) = table[0];
+            let (_, last) = table[table.len() - 1];
+            let (pu, pv) = surface.periods();
+            let turns =
+                |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| periods_between(from, to, p) * p);
+            Vec2::new(turns(first.x, last.x, pu), turns(first.y, last.y, pv))
+        });
+        surface
+            .fit_pcurve(breaks, winding, exact)
+            .map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))
+    })
 }
 
 /// The breaks of the fit of [`pcurve_on`] over [t0, t1]: the boundaries of the spans of the curve, without one that

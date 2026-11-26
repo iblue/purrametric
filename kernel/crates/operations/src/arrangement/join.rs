@@ -36,6 +36,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, LaneId, LaneRef, VertexId, World};
+use pm_trace::{Module, Span, Trace};
 
 use crate::arrangement::stamp::{EdgePair, Stamped};
 use crate::arrangement::{ArrangementError, inconsistent};
@@ -74,42 +75,44 @@ pub(crate) struct Joined {
 /// Per pair a lookup of both edges; per joined pair a merge of two vertices and two edges, O(lanes at them); per pair
 /// with two lanes on each side a projection and three normals; an alignment per face with moved lanes.
 pub(crate) fn join(world: &mut World, stamped: &Stamped) -> Joined {
-    let mut joined = Joined {
-        apart: Vec::new(),
-        at: BTreeSet::new(),
-        anew: Vec::new(),
-    };
-    let mut moved: BTreeSet<FaceId> = BTreeSet::new();
-    for pair in &stamped.pairs {
-        let [a, b] = pair.edges;
-        if world.edges().try_get(a).is_none() || world.edges().try_get(b).is_none() {
-            continue;
-        }
-        let counts = [a, b].map(|e| world.edge(e).data().lane_count());
-        if counts == [2, 2] && paired_by_participant(world, pair) == Some(false) {
+    Trace::span(Span::ArrangementJoin, Module::Operations, || {
+        let mut joined = Joined {
+            apart: Vec::new(),
+            at: BTreeSet::new(),
+            anew: Vec::new(),
+        };
+        let mut moved: BTreeSet<FaceId> = BTreeSet::new();
+        for pair in &stamped.pairs {
+            let [a, b] = pair.edges;
+            if world.edges().try_get(a).is_none() || world.edges().try_get(b).is_none() {
+                continue;
+            }
+            let counts = [a, b].map(|e| world.edge(e).data().lane_count());
+            if counts == [2, 2] && paired_by_participant(world, pair) == Some(false) {
+                joined.at.extend(merge_ends(world, pair));
+                let second = pair_anew(world, stamped, pair, &mut moved);
+                joined.apart.push([a, second]);
+                joined.anew.push(second);
+                continue;
+            }
+            let lanes = counts[0] + counts[1];
+            if lanes > 2 {
+                joined.apart.push([a, b]);
+                continue;
+            }
+            if lanes < 2 {
+                continue;
+            }
             joined.at.extend(merge_ends(world, pair));
-            let second = pair_anew(world, stamped, pair, &mut moved);
-            joined.apart.push([a, second]);
-            joined.anew.push(second);
-            continue;
+            merge_pair(world, stamped, pair, [a, b], &mut moved);
         }
-        let lanes = counts[0] + counts[1];
-        if lanes > 2 {
-            joined.apart.push([a, b]);
-            continue;
+        for face in moved {
+            if world.faces().try_get(face).is_some() {
+                align_loops(world, face);
+            }
         }
-        if lanes < 2 {
-            continue;
-        }
-        joined.at.extend(merge_ends(world, pair));
-        merge_pair(world, stamped, pair, [a, b], &mut moved);
-    }
-    for face in moved {
-        if world.faces().try_get(face).is_some() {
-            align_loops(world, face);
-        }
-    }
-    joined
+        joined
+    })
 }
 
 /// What separating the fans of faces at the vertices of a join leaves.

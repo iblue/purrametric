@@ -52,6 +52,7 @@ use crate::calls::IntersectionCall;
 use crate::certify::Certification;
 use crate::intersection::IntersectionTest;
 use crate::parallel::in_parallel;
+use crate::phases::Phases;
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
 /// The largest distance of two shapes that should be the same: each may deviate from the ideal shape by up to the
@@ -509,6 +510,26 @@ impl TestRunner {
             .records
             .iter()
             .flat_map(|record| IntersectionCall::of(&test.name, record))
+            .collect())
+    }
+
+    /// Regenerates the part of `test` once with the trace at [`TraceLevel::Spans`] on the monotonic clock, and returns
+    /// the phases of every feature computed in it (see [`crate::Phases`]) with the name of the feature, in the order of
+    /// the features; a suppressed feature has no recording and no phases. Neither expectations nor snapshots are
+    /// checked: the run of the test does that.
+    ///
+    /// # Errors
+    /// A text for the developer if the part file cannot be read or is refused.
+    ///
+    /// # Cost
+    /// One regeneration of the part at the cost of the trace at `Spans`: two readings of the clock per span and one
+    /// addition per count; the recording of a feature holds two entries per span until it is read.
+    pub fn phases(&self, test: &PartTest) -> Result<Vec<(String, Phases)>, String> {
+        let regenerated = self.regenerate_measured(test, TraceLevel::Spans)?;
+        Ok(regenerated
+            .records
+            .iter()
+            .map(|record| (record.feature.clone(), Phases::of(record)))
             .collect())
     }
 
@@ -1416,5 +1437,38 @@ mod tests {
         assert!(compare(&new, Some(&old)).1.is_empty(), "a new counter of a few counts");
         new.counters[0].counters.insert("Fits".to_string(), COUNTER_SLACK + 1);
         assert_eq!(compare(&new, Some(&old)).1.len(), 1, "a new counter of more");
+    }
+
+    #[test]
+    fn the_phases_of_every_feature_sum_to_its_time_and_show_the_phases_of_a_blend() {
+        let parts = crate::repository_parts();
+        let runner = TestRunner::new(parts.clone(), Timing::Reported);
+        let test = PartTest::discover(&parts)
+            .expect("reads")
+            .into_iter()
+            .find(|t| t.name == "fillet/corner-of-a-cube")
+            .expect("the test of a rounded corner");
+        let phases = runner.phases(&test).expect("the part regenerates");
+        let names: Vec<&str> = phases.iter().map(|(feature, _)| feature.as_str()).collect();
+        assert!(names.contains(&"Fillet 1"), "{names:?}");
+        for (feature, p) in &phases {
+            let exclusive: i64 = p.paths.values().map(|t| t.exclusive).sum();
+            let feature_span = p.paths[&["Feature"][..]].inclusive;
+            assert_eq!(exclusive, i64::try_from(feature_span).expect("fits"), "{feature}");
+            assert_eq!(
+                p.time(),
+                feature_span,
+                "{feature}: the feature is the only outermost span"
+            );
+        }
+        let (_, fillet) = phases.iter().find(|(f, _)| f == "Fillet 1").expect("the fillet");
+        for path in [
+            &["Feature", "Blend", "BlendGeometry", "BlendOfEdge"][..],
+            &["Feature", "Blend", "BlendGeometry", "BlendPiece"],
+            &["Feature", "Blend", "BlendGeometry", "BlendChangeSupports"],
+            &["Feature", "FeatureCheck"],
+        ] {
+            assert!(fillet.paths.contains_key(path), "{path:?} in {:?}", fillet.paths.keys());
+        }
     }
 }

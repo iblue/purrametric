@@ -7,6 +7,7 @@ use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval};
 use std::cmp::Ordering;
 
 use pm_numerics::{Comparison, compare_exact, compare_parameters, larger_exact};
+use pm_trace::{Module, Span, Trace};
 
 use crate::classify::classify;
 use crate::source::FaceSource;
@@ -29,50 +30,52 @@ pub(crate) fn crossings<'w, S: FaceSource<'w>>(
     t1: f64,
     tol: f64,
 ) -> Result<Vec<Crossing>, IntersectionError> {
-    assert!(
-        compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") != Ordering::Greater,
-        "crossings need a range t0 <= t1, got [{t0}, {t1}]"
-    );
-    assert!(
-        compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
-        "a tolerance is positive, got {tol}"
-    );
-    let mut joined: Vec<Crossing> = Vec::new();
-    for hit in hits(source, curve, t0, t1, tol)? {
-        let joint = tol + source.lane_edge(hit.span.lane).largest_vertex_tolerance();
-        // A hit that begins before the last place ends, or at its end within the parameter resolution (the same
-        // point of the curve), belongs to it; else it belongs to it if its start lies within the joint tolerance.
-        let joins = |last: &Crossing| match compare_parameters(hit.t0, last.t1) {
-            Comparison::Less | Comparison::Within => true,
-            Comparison::Greater => curve.eval(last.t1).coincides(curve.eval(hit.t0), joint),
-        };
-        match joined.last_mut() {
-            Some(last) if joins(last) => {
-                last.t1 = larger_exact(
-                    last.t1,
-                    hit.t1,
-                    "ends of hits on one curve, the later of which ends the joined place; a tie changes nothing",
-                );
-                last.lanes.push(hit.span);
+    Trace::span(Span::Crossings, Module::FaceAlgorithms, || {
+        assert!(
+            compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") != Ordering::Greater,
+            "crossings need a range t0 <= t1, got [{t0}, {t1}]"
+        );
+        assert!(
+            compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
+            "a tolerance is positive, got {tol}"
+        );
+        let mut joined: Vec<Crossing> = Vec::new();
+        for hit in hits(source, curve, t0, t1, tol)? {
+            let joint = tol + source.lane_edge(hit.span.lane).largest_vertex_tolerance();
+            // A hit that begins before the last place ends, or at its end within the parameter resolution (the same
+            // point of the curve), belongs to it; else it belongs to it if its start lies within the joint tolerance.
+            let joins = |last: &Crossing| match compare_parameters(hit.t0, last.t1) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => curve.eval(last.t1).coincides(curve.eval(hit.t0), joint),
+            };
+            match joined.last_mut() {
+                Some(last) if joins(last) => {
+                    last.t1 = larger_exact(
+                        last.t1,
+                        hit.t1,
+                        "ends of hits on one curve, the later of which ends the joined place; a tie changes nothing",
+                    );
+                    last.lanes.push(hit.span);
+                }
+                _ => joined.push(Crossing {
+                    t0: hit.t0,
+                    t1: hit.t1,
+                    lanes: vec![hit.span],
+                    kind: Transition::Touching,
+                }),
             }
-            _ => joined.push(Crossing {
-                t0: hit.t0,
-                t1: hit.t1,
-                lanes: vec![hit.span],
-                kind: Transition::Touching,
-            }),
         }
-    }
-    let sides = sides_between(source, curve, pcurve, (t0, t1), tol, &mut joined);
-    for (i, crossing) in joined.iter_mut().enumerate() {
-        crossing.kind = match (sides[i], sides[i + 1]) {
-            (Some(b), Some(a)) => transition(b, a),
-            (None, Some(a)) => transition(!a, a),
-            (Some(b), None) => transition(b, !b),
-            (None, None) => Transition::Touching,
-        };
-    }
-    Ok(joined)
+        let sides = sides_between(source, curve, pcurve, (t0, t1), tol, &mut joined);
+        for (i, crossing) in joined.iter_mut().enumerate() {
+            crossing.kind = match (sides[i], sides[i + 1]) {
+                (Some(b), Some(a)) => transition(b, a),
+                (None, Some(a)) => transition(!a, a),
+                (Some(b), None) => transition(b, !b),
+                (None, None) => Transition::Touching,
+            };
+        }
+        Ok(joined)
+    })
 }
 
 /// The sides of the stretches of the curve before, between and after the places `joined` (one more than places),

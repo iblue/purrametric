@@ -25,7 +25,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
-use pm_trace::{Counter, Trace};
+use pm_trace::{Counter, Module, Span, Trace};
 
 use crate::arrangement::{
     ArrangementError, CandidatePair, Participant, ParticipantId, Participants, face_names, inconsistent,
@@ -250,28 +250,38 @@ impl Table {
     /// Phase 1 O(N log N) for N objects; per pair one question; phase 3b one curve × surface per cut piece and third
     /// face whose boxes meet, none for two embedded participants; phase 4 O(events · log vertices).
     pub(crate) fn build(world: &World, participants: &Participants) -> Result<Table, ArrangementError> {
-        let pairs = candidates(world, participants);
-        Trace::count(Counter::CandidatePairs, pairs.len() as u64);
-        let mut table = Table::empty();
-        let mut faces = Vec::new();
-        for &pair in &pairs {
-            let fail = |e| ArrangementError::IntersectionFailed(pair, e);
-            match pair {
-                CandidatePair::FaceFace(a, b) => faces.push((a, b)),
-                _ => table.answer(world, participants, pair).map_err(fail)?,
+        Trace::span(Span::ArrangementTable, Module::Operations, || {
+            let pairs = candidates(world, participants);
+            Trace::count(Counter::CandidatePairs, pairs.len() as u64);
+            let mut table = Table::empty();
+            let mut faces = Vec::new();
+            for &pair in &pairs {
+                let fail = |e| ArrangementError::IntersectionFailed(pair, e);
+                match pair {
+                    CandidatePair::FaceFace(a, b) => faces.push((a, b)),
+                    _ => Trace::span(Span::ArrangementEvents, Module::Operations, || {
+                        table.answer(world, participants, pair)
+                    })
+                    .map_err(fail)?,
+                }
             }
-        }
-        table.parameterize_sections(world)?;
-        table.index_sections(world);
-        table.index_events(world, participants.list.len());
-        for (a, b) in faces {
-            table
-                .cut(world, participants, a, b)
+            table.parameterize_sections(world)?;
+            table.index_sections(world);
+            table.index_events(world, participants.list.len());
+            for (a, b) in faces {
+                Trace::span(Span::ArrangementCut, Module::Operations, || {
+                    table.cut(world, participants, a, b)
+                })
                 .map_err(|e| ArrangementError::IntersectionFailed(CandidatePair::FaceFace(a, b), e))?;
-        }
-        table.events_on_cuts(world, participants)?;
-        table.group(world, participants)?;
-        Ok(table)
+            }
+            Trace::span(Span::ArrangementEventsOnCuts, Module::Operations, || {
+                table.events_on_cuts(world, participants)
+            })?;
+            Trace::span(Span::ArrangementGroup, Module::Operations, || {
+                table.group(world, participants)
+            })?;
+            Ok(table)
+        })
     }
 
     /// The group of an event.

@@ -20,7 +20,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, Facing};
-use pm_trace::{Counter, Trace};
+use pm_trace::{Counter, Module, Span, Trace};
 
 use crate::classify::{classify, classify_in, first_crossing};
 use crate::lanes::LaneIndex;
@@ -89,54 +89,56 @@ pub(crate) fn intersect_over(
     ranges: [Option<Box2>; 2],
     hints: &Hints,
 ) -> Result<FaceIntersection, IntersectionError> {
-    Trace::count(Counter::FaceIntersections, 1);
-    let known = &hints.known;
-    let tol = tolerance(a, b);
-    let Some(region) = search_region_over([a, b], ranges, hints, tol) else {
-        return Ok(FaceIntersection::default());
-    };
-    let x = a.surface().intersect(b.surface(), &region, hints, tol)?;
-    let mut pieces = Vec::new();
-    // Per branch of the intersection of the surfaces, whether it is a piece of the faces.
-    let mut kept = vec![false; x.branches.len()];
-    for (i, branch) in x.branches.iter().enumerate() {
-        let piece = |known: Option<usize>, beyond: [bool; 2]| FacePiece {
-            curve: branch.curve.clone(),
-            pcurve_a: branch.pcurve_a.clone(),
-            pcurve_b: branch.pcurve_b.clone(),
-            t0: branch.t0,
-            t1: branch.t1,
-            ends: branch.ends,
-            contact: branch.contact,
-            deviation: branch.deviation,
-            known,
-            beyond,
+    Trace::span(Span::FaceIntersection, Module::FaceAlgorithms, || {
+        Trace::count(Counter::FaceIntersections, 1);
+        let known = &hints.known;
+        let tol = tolerance(a, b);
+        let Some(region) = search_region_over([a, b], ranges, hints, tol) else {
+            return Ok(FaceIntersection::default());
         };
-        // The intersection lists the known branches first, in their order.
-        if i < known.len() {
-            pieces.push(piece(Some(i), [false; 2]));
-            kept[i] = true;
-            continue;
-        }
-        match piece_class(a, b, branch, [ranges[0].is_some(), ranges[1].is_some()]) {
-            Some(Some(beyond)) => {
-                pieces.push(piece(None, beyond));
+        let x = a.surface().intersect(b.surface(), &region, hints, tol)?;
+        let mut pieces = Vec::new();
+        // Per branch of the intersection of the surfaces, whether it is a piece of the faces.
+        let mut kept = vec![false; x.branches.len()];
+        for (i, branch) in x.branches.iter().enumerate() {
+            let piece = |known: Option<usize>, beyond: [bool; 2]| FacePiece {
+                curve: branch.curve.clone(),
+                pcurve_a: branch.pcurve_a.clone(),
+                pcurve_b: branch.pcurve_b.clone(),
+                t0: branch.t0,
+                t1: branch.t1,
+                ends: branch.ends,
+                contact: branch.contact,
+                deviation: branch.deviation,
+                known,
+                beyond,
+            };
+            // The intersection lists the known branches first, in their order.
+            if i < known.len() {
+                pieces.push(piece(Some(i), [false; 2]));
                 kept[i] = true;
+                continue;
             }
-            Some(None) => {}
-            None if ends_at_hint(branch, &x.points) => {}
-            None => {
-                let middle = (branch.t0 + branch.t1) / 2.0;
-                return Err(IntersectionError::NotConverged(branch.curve.eval(middle)));
+            match piece_class(a, b, branch, [ranges[0].is_some(), ranges[1].is_some()]) {
+                Some(Some(beyond)) => {
+                    pieces.push(piece(None, beyond));
+                    kept[i] = true;
+                }
+                Some(None) => {}
+                None if ends_at_hint(branch, &x.points) => {}
+                None => {
+                    let middle = (branch.t0 + branch.t1) / 2.0;
+                    return Err(IntersectionError::NotConverged(branch.curve.eval(middle)));
+                }
             }
         }
-    }
-    // A face asked over a range of its own decides nothing beside itself: a region there is a region of the search.
-    let faces = [ranges[0].is_none().then_some(a), ranges[1].is_none().then_some(b)];
-    settle_uncertain(&x, faces, tol, |i| kept[i])?;
-    Ok(FaceIntersection {
-        uncertain: x.uncertain,
-        ..in_both((a, b), pieces, x.points, tol)
+        // A face asked over a range of its own decides nothing beside itself: a region there is a region of the search.
+        let faces = [ranges[0].is_none().then_some(a), ranges[1].is_none().then_some(b)];
+        settle_uncertain(&x, faces, tol, |i| kept[i])?;
+        Ok(FaceIntersection {
+            uncertain: x.uncertain,
+            ..in_both((a, b), pieces, x.points, tol)
+        })
     })
 }
 
@@ -294,59 +296,61 @@ pub(crate) fn coincidence(
     ring: &[IntersectionBranch],
     indices: [Option<&LaneIndex>; 2],
 ) -> Option<Orientation> {
-    assert!(
-        !ring.is_empty(),
-        "the common region of two faces is bounded by a ring of edges lying on the other face"
-    );
-    let tol = tolerance(a, b);
-    let ring_box = |curve: RingCurve| {
-        ring.iter().fold(Box2::empty(), |all, branch| {
-            all.union(&curve(branch).bounding_box(branch.t0, branch.t1))
-        })
-    };
-    let (on_a, on_b): (RingCurve, RingCurve) = (|branch| &branch.pcurve_a, |branch| &branch.pcurve_b);
-    let (ring_a, ring_b) = (
-        region_box(a, indices[0], ring_box(on_a), tol),
-        region_box(b, indices[1], ring_box(on_b), tol),
-    );
-    if encloses_nothing(ring_a) || encloses_nothing(ring_b) {
-        return None;
-    }
-    let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
-    let smaller_b = compare_exact(
-        size(b, indices[1]),
-        size(a, indices[0]),
-        "diagonals of boxes, the smaller of which is tried first; both are tried, so a tie changes nothing",
-    ) == Ordering::Less;
-    let (small, large) = if smaller_b {
-        ((b, indices[1], ring_b, on_b), (a, indices[0], ring_a, on_a))
-    } else {
-        ((a, indices[0], ring_a, on_a), (b, indices[1], ring_b, on_b))
-    };
-    let orientation = |from: FaceRef<'_>, onto: FaceRef<'_>, p: Vec2, q: Vec2| match compare_exact(
-        from.normal(p).dot(onto.normal(q)),
-        0.0,
-        "the dot product of the normals of faces lying on each other, which are parallel: ±1, far from zero",
-    ) {
-        Ordering::Greater => Orientation::Same,
-        Ordering::Less | Ordering::Equal => Orientation::Opposite,
-    };
-    for (from, onto) in [(small, large), (large, small)] {
-        match lying_on((from.0, from.1, from.2), (onto.0, onto.1), tol) {
-            Lying::Apart => return None,
-            Lying::On(p, q) => return Some(orientation(from.0, onto.0, p, q)),
-            Lying::NoCommonPoint => {}
+    Trace::span(Span::FaceCoincidence, Module::FaceAlgorithms, || {
+        assert!(
+            !ring.is_empty(),
+            "the common region of two faces is bounded by a ring of edges lying on the other face"
+        );
+        let tol = tolerance(a, b);
+        let ring_box = |curve: RingCurve| {
+            ring.iter().fold(Box2::empty(), |all, branch| {
+                all.union(&curve(branch).bounding_box(branch.t0, branch.t1))
+            })
+        };
+        let (on_a, on_b): (RingCurve, RingCurve) = (|branch| &branch.pcurve_a, |branch| &branch.pcurve_b);
+        let (ring_a, ring_b) = (
+            region_box(a, indices[0], ring_box(on_a), tol),
+            region_box(b, indices[1], ring_box(on_b), tol),
+        );
+        if encloses_nothing(ring_a) || encloses_nothing(ring_b) {
+            return None;
         }
-    }
-    for (from, onto) in [(small, large), (large, small)] {
-        let points = beside_ring(from.0, ring, from.3, from.2.diagonal());
-        match lying_on_at((from.0, from.1, &points), (onto.0, onto.1), tol) {
-            Lying::Apart => return None,
-            Lying::On(p, q) => return Some(orientation(from.0, onto.0, p, q)),
-            Lying::NoCommonPoint => {}
+        let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
+        let smaller_b = compare_exact(
+            size(b, indices[1]),
+            size(a, indices[0]),
+            "diagonals of boxes, the smaller of which is tried first; both are tried, so a tie changes nothing",
+        ) == Ordering::Less;
+        let (small, large) = if smaller_b {
+            ((b, indices[1], ring_b, on_b), (a, indices[0], ring_a, on_a))
+        } else {
+            ((a, indices[0], ring_a, on_a), (b, indices[1], ring_b, on_b))
+        };
+        let orientation = |from: FaceRef<'_>, onto: FaceRef<'_>, p: Vec2, q: Vec2| match compare_exact(
+            from.normal(p).dot(onto.normal(q)),
+            0.0,
+            "the dot product of the normals of faces lying on each other, which are parallel: ±1, far from zero",
+        ) {
+            Ordering::Greater => Orientation::Same,
+            Ordering::Less | Ordering::Equal => Orientation::Opposite,
+        };
+        for (from, onto) in [(small, large), (large, small)] {
+            match lying_on((from.0, from.1, from.2), (onto.0, onto.1), tol) {
+                Lying::Apart => return None,
+                Lying::On(p, q) => return Some(orientation(from.0, onto.0, p, q)),
+                Lying::NoCommonPoint => {}
+            }
         }
-    }
-    None
+        for (from, onto) in [(small, large), (large, small)] {
+            let points = beside_ring(from.0, ring, from.3, from.2.diagonal());
+            match lying_on_at((from.0, from.1, &points), (onto.0, onto.1), tol) {
+                Lying::Apart => return None,
+                Lying::On(p, q) => return Some(orientation(from.0, onto.0, p, q)),
+                Lying::NoCommonPoint => {}
+            }
+        }
+        None
+    })
 }
 
 /// The curve of a branch of a ring on one of the two faces (`pcurve_a` or `pcurve_b`).
