@@ -2877,7 +2877,14 @@ fn overlap_starts(
                 PCurve::Line2(Line2::new(from, across)),
             )));
             let length = (to - from).length();
-            let hits = section.intersect_surface(&q.blended.surface, 0.0, length, q.tight_band(), LINEAR_RESOLUTION)?;
+            // A cross section that lies on the other piece starts no cut: the pieces lie on each other there, which
+            // their intersection says as a region.
+            let hits =
+                match section.intersect_surface(&q.blended.surface, 0.0, length, q.tight_band(), LINEAR_RESOLUTION) {
+                    Ok(hits) => hits,
+                    Err(IntersectionError::Coincident(_)) => continue,
+                    Err(why) => return Err(why),
+                };
             for hit in hits.points {
                 let on_over = from + across * hit.t;
                 if p.locate(on_over, hit.position, LINEAR_RESOLUTION) != PiecePlace::Inside
@@ -2915,7 +2922,8 @@ fn overlap_starts(
 /// whose strips lie over each other on a common support are cut from where a cross section of one meets the other
 /// as well ([`overlap_starts`]). Empty where the boxes of the tight bands miss each other by more than twice the
 /// largest local tolerance, and for two pieces that share no such point and whose strips do not lie over each other:
-/// nothing is searched.
+/// nothing is searched. Two pieces that lie on each other at a point they share have no branch through it; for them
+/// the intersection over both bands answers, with the region in which they lie on each other.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] where the intersection fails or leaves a region undecided.
@@ -2994,10 +3002,20 @@ fn cut_of_two_pieces(
     let mut x = if hints.through.is_empty() && hints.known.is_empty() {
         SurfaceIntersection::default()
     } else {
-        a.blended
+        let traced = a
+            .blended
             .surface
-            .intersect_through(&b.blended.surface, &search, &hints, LINEAR_RESOLUTION)
-            .map_err(fail)?
+            .intersect_through(&b.blended.surface, &search, &hints, LINEAR_RESOLUTION);
+        match traced {
+            // The pieces lie on each other at a point they share: no branch runs through it, and what they have in
+            // common is the region in which they lie on each other, which their intersection over the bands gives.
+            Err(IntersectionError::Coincident(_)) => a
+                .blended
+                .surface
+                .intersect(&b.blended.surface, &search, &hints, LINEAR_RESOLUTION)
+                .map_err(fail)?,
+            traced => traced.map_err(fail)?,
+        }
     };
     for start in overlap_starts(world, traced, (i, j)).map_err(fail)? {
         let on_a_branch = x.branches.iter().any(|branch| {
