@@ -188,6 +188,46 @@ fn boxes_and_cones_hold_every_kind_of_piece() {
 }
 
 #[test]
+fn the_bounds_over_a_region_do_not_depend_on_what_was_asked_before() {
+    // What a bound keeps for a pair of knot intervals that lies whole in a region is what every other region that
+    // holds the pair whole computes: a surface asked about one region answers the next as one never asked does, for
+    // regions that hold a piece whole, cut it, or end at its knot.
+    let all = |s: &NurbsSurface, r: Box2| {
+        (
+            s.bounding_box(r),
+            s.normal_cone(r),
+            s.derivative_bounds(r),
+            s.higher_derivative_bounds(r),
+        )
+    };
+    let waves = [
+        region(0.0, 1.0, 0.0, 1.0),
+        region(0.25, 1.0, 0.0, 1.0),
+        region(0.5, 1.0, 0.0, 1.0),
+        region(0.5, 1.0, 0.25, 0.75),
+    ];
+    // The tube is periodic in u over [0, 5]: a region a period on holds the same pieces.
+    let tubes = [
+        region(0.0, 5.0, 0.0, 1.0),
+        region(1.0, 3.0, 0.0, 1.0),
+        region(0.5, 3.5, 0.0, 1.0),
+        region(6.0, 8.0, 0.0, 1.0),
+        region(1.0, 3.0, 0.2, 0.9),
+    ];
+    let unasked = |make: fn() -> NurbsSurface, regions: &[Box2]| {
+        for &first in regions {
+            for &second in regions {
+                let asked = make();
+                let _ = all(&asked, first);
+                assert_eq!(all(&asked, second), all(&make(), second), "{second:?} after {first:?}");
+            }
+        }
+    };
+    unasked(wave, &waves);
+    unasked(tube, &tubes);
+}
+
+#[test]
 fn a_plane_as_nurbs_has_a_cone_of_the_angular_resolution() {
     let (u, v) = (clamped(3, &[0.4]), clamped(2, &[]));
     let mut points = Vec::new();

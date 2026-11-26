@@ -91,8 +91,9 @@ pub struct RegularRange {
 ///
 /// # Cost
 /// 24 bytes per control point, 8 per weight, both knot vectors, 64 bytes of transitions and the cache of the regular
-/// range: about 2.8 KB for a bicubic surface with 10 × 10 control points, 3.6 KB rational. Behind the `Arc` of
-/// [`Surface::Nurbs`].
+/// range: about 2.8 KB for a bicubic surface with 10 × 10 control points, 3.6 KB rational. Once a bound over a region
+/// is asked, 200 bytes per pair of knots for the values kept per pair of knot intervals ([`KeptSpan`]): about 39 KB
+/// for that surface. Behind the `Arc` of [`Surface::Nurbs`].
 #[derive(Clone, Debug)]
 pub struct NurbsSurface {
     u_knots: Arc<KnotVector>,
@@ -102,7 +103,37 @@ pub struct NurbsSurface {
     poles: [bool; 4],
     transitions: [[Option<f64>; 2]; 2],
     regular: Cache<RegularRange>,
+    /// Per pair of knot intervals what the bounds over a region take from it where it lies whole in the region, kept
+    /// from one region to the next ([`NurbsSurface::kept`]): the table on first use, an entry when it is first asked
+    /// for. Index su · (knots of v) + sv for the intervals that start at the knots su and sv.
+    spans: Cache<Box<[KeptSpan]>>,
 }
+
+/// What the bounds of a NURBS surface over a region take from one pair of knot intervals that lies whole in the
+/// region: each a function of the control points of that piece alone, so the same for every region that holds the
+/// piece whole. A region of a search holds hundreds of pieces whole and cuts those at its border; without these
+/// values every question extracted every piece anew.
+///
+/// Invariant: a value present is the one the bound computes for the whole piece. Established by the bounds, which
+/// build it on first use.
+///
+/// # Cost
+/// 200 bytes: four values with a word of state each.
+#[derive(Clone, Debug, Default)]
+struct KeptSpan {
+    /// The box of the Bézier points of the piece ([`SurfaceEval::bounding_box`]).
+    hull: Cache<Box3>,
+    /// The cone of the coefficients of the numerator of its normal ([`SurfaceEval::normal_cone`]).
+    cone: Cache<NormalCone>,
+    /// The bounds of its first derivatives ([`SurfaceEval::derivative_bounds`]).
+    rates: Cache<Vec2>,
+    /// The bounds of its mixed derivatives of the third and of the fourth order
+    /// ([`SurfaceEval::higher_derivative_bounds`]).
+    higher: Cache<HigherPieceBounds>,
+}
+
+/// The bounds of the mixed derivatives of one piece: four of the third order, five of the fourth.
+type HigherPieceBounds = ([UpperBound; 4], [UpperBound; 5]);
 
 impl PartialEq for NurbsSurface {
     fn eq(&self, o: &NurbsSurface) -> bool {
@@ -199,6 +230,7 @@ impl NurbsSurface {
             poles,
             transitions,
             regular: Cache::new(),
+            spans: Cache::new(),
         };
         surface.check_regular()?;
         Ok(surface)
@@ -690,6 +722,35 @@ impl NurbsSurface {
             }
         }
         patch
+    }
+
+    /// The values kept for the pair of knot intervals the pieces `pu` × `pv` are ([`KeptSpan`]), where each is a whole
+    /// knot interval; nothing for a piece the region cuts, a transition or a ray, whose values are computed as they
+    /// are asked.
+    ///
+    /// # Cost
+    /// O(1); the first call allocates the table, 200 bytes per pair of knots.
+    fn kept(&self, pu: &Piece, pv: &Piece) -> Option<&KeptSpan> {
+        let whole = |piece: &Piece, knots: &KnotVector| match piece.kind {
+            Kind::Interval(s) => {
+                let (lo, hi) = piece.part();
+                equal_exact(
+                    &[lo, hi],
+                    &[knots.knot(s as isize), knots.knot(s as isize + 1)],
+                    "the part of a piece against its knot interval: only the same values are the whole interval",
+                )
+                .then_some(s)
+            }
+            Kind::Transition(_) | Kind::Ray(_) => None,
+        };
+        let (su, sv) = (whole(pu, &self.u_knots)?, whole(pv, &self.v_knots)?);
+        let across = self.v_knots.knots().len();
+        let table = self.spans.get_or_build(|| {
+            (0..self.u_knots.knots().len() * across)
+                .map(|_| KeptSpan::default())
+                .collect()
+        });
+        Some(&table[su * across + sv])
     }
 
     /// The piece of the surface over the pieces `pu` × `pv` in Bernstein form, cut to their parts.
@@ -1210,7 +1271,11 @@ impl SurfaceEval for NurbsSurface {
                     unbounded = true;
                     return;
                 }
-                b = b.union(&Box3::from_points(self.patch(&pu, &pv).hull()));
+                let hull = || Box3::from_points(self.patch(&pu, &pv).hull());
+                b = b.union(&match self.kept(&pu, &pv) {
+                    Some(kept) => *kept.hull.get_or_build(hull),
+                    None => hull(),
+                });
             });
         });
         if unbounded {
@@ -1272,12 +1337,16 @@ impl SurfaceEval for NurbsSurface {
         let mut cone: Option<NormalCone> = None;
         au.pieces(region.min.x, region.max.x, |pu| {
             av.pieces(region.min.y, region.max.y, |pv| {
-                let normals = self.normals(&self.patch(&pu.representative(), &pv.representative()));
+                let normals = || self.normals(&self.patch(&pu.representative(), &pv.representative()));
                 let piece = match (pu.is_bounded(), pv.is_bounded()) {
-                    (true, true) => normals.cone(),
-                    (false, true) => cone_of(linear_directions(&normals, 0, &pu).into_iter()),
-                    (true, false) => cone_of(linear_directions(&normals, 1, &pv).into_iter()),
+                    (true, true) => match self.kept(&pu, &pv) {
+                        Some(kept) => *kept.cone.get_or_build(|| normals().cone()),
+                        None => normals().cone(),
+                    },
+                    (false, true) => cone_of(linear_directions(&normals(), 0, &pu).into_iter()),
+                    (true, false) => cone_of(linear_directions(&normals(), 1, &pv).into_iter()),
                     (false, false) => {
+                        let normals = normals();
                         let (du, dv) = normals.degrees();
                         let near = |p: &Piece, n: usize| if p.lo.is_finite() { 0 } else { n };
                         let far = |p: &Piece, n: usize| if p.lo.is_finite() { n } else { 0 };
@@ -1308,9 +1377,14 @@ impl SurfaceEval for NurbsSurface {
         let mut bound = Vec2::ZERO;
         au.pieces(region.min.x, region.max.x, |pu| {
             av.pieces(region.min.y, region.max.y, |pv| {
-                let piece = self
-                    .patch(&pu.representative(), &pv.representative())
-                    .derivative_bounds();
+                let rates = || {
+                    self.patch(&pu.representative(), &pv.representative())
+                        .derivative_bounds()
+                };
+                let piece = match self.kept(&pu, &pv) {
+                    Some(kept) => *kept.rates.get_or_build(rates),
+                    None => rates(),
+                };
                 let along_u = if pv.is_bounded() { piece.x } else { f64::INFINITY };
                 let along_v = if pu.is_bounded() { piece.y } else { f64::INFINITY };
                 bound = Vec2::new(
@@ -1374,16 +1448,26 @@ impl SurfaceEval for NurbsSurface {
                 if !wide(&pv) {
                     return;
                 }
-                let whole = self.whole_patch(&pu, &pv);
-                let (of_whole, of_part) = (
-                    whole.derivative_bounds_to_fourth(),
-                    whole.subdivided(part_of(&pu, &pv)).derivative_bounds_to_fourth(),
-                );
-                for (slot, (bound, tight)) in third.iter_mut().zip(of_whole.0.into_iter().zip(of_part.0)) {
-                    *slot = slot.larger(bound.smaller(tight));
+                let bounds = || -> HigherPieceBounds {
+                    let whole = self.whole_patch(&pu, &pv);
+                    let (of_whole, of_part) = (
+                        whole.derivative_bounds_to_fourth(),
+                        whole.subdivided(part_of(&pu, &pv)).derivative_bounds_to_fourth(),
+                    );
+                    (
+                        std::array::from_fn(|k| of_whole.0[k].smaller(of_part.0[k])),
+                        std::array::from_fn(|k| of_whole.1[k].smaller(of_part.1[k])),
+                    )
+                };
+                let (thirds, fourths) = match self.kept(&pu, &pv) {
+                    Some(kept) => *kept.higher.get_or_build(bounds),
+                    None => bounds(),
+                };
+                for (slot, bound) in third.iter_mut().zip(thirds) {
+                    *slot = slot.larger(bound);
                 }
-                for (slot, (bound, tight)) in fourth.iter_mut().zip(of_whole.1.into_iter().zip(of_part.1)) {
-                    *slot = slot.larger(bound.smaller(tight));
+                for (slot, bound) in fourth.iter_mut().zip(fourths) {
+                    *slot = slot.larger(bound);
                 }
             });
         });
@@ -1547,6 +1631,7 @@ impl SurfaceEval for NurbsSurface {
                 Some(&r) => Cache::with_value(r),
                 None => Cache::new(),
             },
+            spans: Cache::new(),
         })))
     }
 }
