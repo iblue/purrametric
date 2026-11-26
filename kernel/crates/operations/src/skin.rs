@@ -49,6 +49,7 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     Carrier, Circle, Curve, CurveEval, Frame, Line, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
+    covers_period,
 };
 use pm_naming::Name;
 use pm_numerics::{
@@ -917,12 +918,25 @@ impl Needed {
     }
 
     /// The box of everything held, widened on `surface` by `room` and by the linear resolution, so that a point on
-    /// the border of the box lies inside.
+    /// the border of the box lies inside; in a direction in which that covers a period of the surface, one period.
     fn widened(&self, surface: &Surface, room: f64) -> Box2 {
         let (min, max) = (self.region.min, self.region.max);
         let corners = [min, max, Vec2::new(min.x, max.y), Vec2::new(max.x, min.y)];
         let reach = surface.parameter_reach(corners, room + LINEAR_RESOLUTION);
-        Box2::new(min - reach, max + reach)
+        let (mut lo, mut hi) = (min - reach, max + reach);
+        // A box that covers a period of the surface holds every place of it that way: one period about the middle
+        // of what is held. Beside a pole a step along it has no length, and the room there has no bound.
+        let (period_u, period_v) = surface.periods();
+        for (axis, period) in [period_u, period_v].into_iter().enumerate() {
+            if let Some(period) = period
+                && covers_period(lo.component(axis), hi.component(axis), period)
+            {
+                let middle = (min.component(axis) + max.component(axis)) / 2.0;
+                lo = lo.with_component(axis, middle - period / 2.0);
+                hi = hi.with_component(axis, middle + period / 2.0);
+            }
+        }
+        Box2::new(lo, hi)
     }
 }
 
@@ -2710,5 +2724,43 @@ mod tests {
         assert!((end - (TAU - 0.3)).abs() < 1e-12 && off < 1e-12, "{end} {off}");
         let (foot, _) = at_point(&on_a_circle(None, false), 0, point, None).expect("on the circle");
         assert!((foot - (TAU - 0.3)).abs() < 1e-12, "{foot}");
+    }
+
+    #[test]
+    fn the_room_of_a_face_covers_at_most_a_period_of_its_surface() {
+        // A band of a sphere of radius 10 about its equator, with a room of 1 beside it: a tenth of a radian either
+        // way, a little more along u at its rims, where the circles of latitude are shorter.
+        let sphere = Surface::Sphere(pm_geometry::Sphere::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            10.0,
+        ));
+        let held = |min: Vec2, max: Vec2| Needed {
+            region: Box2::new(min, max),
+            room: 0.0,
+        };
+        let band = held(Vec2::new(0.2, -0.3), Vec2::new(1.0, 0.3)).widened(&sphere, 1.0);
+        assert!(
+            (band.max.y - 0.4).abs() < 1e-4 && (band.min.y + 0.4).abs() < 1e-4,
+            "{band:?}"
+        );
+        assert!(
+            band.min.x < 0.1 && band.min.x > 0.05 && band.max.x > 1.1 && band.max.x < 1.15,
+            "{band:?}"
+        );
+        // The general case told the room; a face up to a pole is the special one: a step along u has no length there,
+        // the room along u has no bound, and the box is one turn about the middle of what was held.
+        let cap = held(Vec2::new(0.2, 0.5), Vec2::new(1.0, std::f64::consts::FRAC_PI_2)).widened(&sphere, 1.0);
+        assert!((cap.max.x - cap.min.x - TAU).abs() < 1e-12, "{cap:?}");
+        assert!(((cap.min.x + cap.max.x) / 2.0 - 0.6).abs() < 1e-12, "{cap:?}");
+        assert!((cap.min.y - 0.4).abs() < 1e-4, "{cap:?}");
+        // A plane has no period: its room is the room.
+        let flat = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let wide = held(Vec2::new(0.0, 0.0), Vec2::new(100.0, 1.0)).widened(&flat, 1.0);
+        assert!(
+            (wide.max.x - 101.0).abs() < 1e-4 && (wide.min.x + 1.0).abs() < 1e-4,
+            "{wide:?}"
+        );
     }
 }

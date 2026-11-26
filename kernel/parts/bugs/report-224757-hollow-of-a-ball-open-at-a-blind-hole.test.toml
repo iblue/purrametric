@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-26-224757: the ball of report 224827 with a blind hole instead of the boss, hollowed by 2 inwards, open at the wall and the bottom of the hole (Hollow 4). Failed with EdgeLost for the same reason."
+# The numbers are the kernel's.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 31921.543680501243
+area = 32040.71743473997
+centroid = [0.000000009966898551085459, 0.4457948656388382, 12.969683455999531]
+
+[budget.time_ms]
+"Hollow 4" = 40

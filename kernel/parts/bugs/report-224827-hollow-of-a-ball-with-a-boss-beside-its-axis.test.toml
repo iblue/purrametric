@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-26-224827: a ball of radius 36.86 with a boss of radius 7.95 extruded from inside it, 0.4 beside its axis; hollowed by 1 inwards, open at the end of the boss (Hollow 4). The face on the sphere reaches over both poles, where the room beside its region had no bound along u, and the branch of the new rim between the sphere and the boss was not followed: EdgeLost."
+# The numbers are the kernel's.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 16969.695453781464
+area = 33987.71741305324
+centroid = [0.000000009614175763929154, -0.9247774530023491, 12.983555685117938]
+
+[budget.time_ms]
+"Hollow 4" = 40

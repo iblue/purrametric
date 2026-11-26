@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-26-224421: an arc revolved about the line through its ends (the outer lobe of a spindle torus, an apple), cut flat 38 from its axis and hollowed by 2 inwards, open at the cut (Hollow 2). Failed with EdgeLost: the face on the torus reaches over both poles."
+# The numbers are the kernel's.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 35918.70605643111
+area = 36370.52332729681
+centroid = [0.0000000000019860692951345627, 1.4402500031545529, 10.833331366270341]
+
+[budget.time_ms]
+"Hollow 2" = 40
