@@ -301,6 +301,47 @@ fn a_face_split_off_an_existing_face_is_not_on_a_new_surface() {
 }
 
 #[test]
+fn a_body_changes_with_any_object_of_it() {
+    let mut world = World::new();
+    let (first, second) = (cube(&mut world, 1), cube_at(&mut world, 2, Vec3::new(5.0, 0.0, 0.0)));
+    let original = world.clone();
+    assert!(world.changed_bodies(&original).is_empty());
+    let only = |body: BodyId| [body].into_iter().collect::<std::collections::BTreeSet<BodyId>>();
+
+    // A vertex, a lane, an edge and a face each lead to the body they lie in, and to no other.
+    let face = world.body(first).faces().next().expect("cube faces").id();
+    let lane = world.face(face).lanes().next().expect("face lanes");
+    let (lane, edge) = (lane.id(), lane.edge().id());
+    let vertex = world.edge(edge).start().expect("an edge of a cube has vertices").id();
+    world.vertex_mut(vertex).raise_tol(1e-3);
+    assert_eq!(world.changed_bodies(&original), only(first));
+    let mut by_lane = original.clone();
+    let elsewhere = PCurve::Line2(Line2::new(Vec2::new(0.25, 0.5), Vec2::new(0.0, 1.0)));
+    by_lane.lane_mut(lane).set_pcurve(elsewhere);
+    assert_eq!(by_lane.changed_bodies(&original), only(first));
+    let mut by_edge = original.clone();
+    by_edge.edge_mut(edge).set_tol(1e-3);
+    assert_eq!(by_edge.changed_bodies(&original), only(first));
+    let mut by_face = original.clone();
+    let moved = Plane::new(Frame::new(Vec3::new(0.0, 0.0, 9.0), Vec3::Z, Vec3::X).expect("not parallel"));
+    by_face.face_mut(face).set_surface(Surface::Plane(moved));
+    assert_eq!(by_face.changed_bodies(&original), only(first));
+
+    // The body itself: its name.
+    let mut renamed = original.clone();
+    renamed.body_mut(second).set_name(name(99));
+    assert_eq!(renamed.changed_bodies(&original), only(second));
+
+    // A new body is changed, a removed one is absent.
+    let mut grown = original.clone();
+    let added = cube_at(&mut grown, 4, Vec3::new(10.0, 0.0, 0.0));
+    assert_eq!(grown.changed_bodies(&original), only(added));
+    let mut shrunk = original.clone();
+    shrunk.remove_body(second);
+    assert!(shrunk.changed_bodies(&original).is_empty());
+}
+
+#[test]
 #[should_panic(expected = "same family")]
 fn comparing_new_surfaces_across_families_is_a_bug() {
     World::new().faces_on_new_surfaces(&World::new());

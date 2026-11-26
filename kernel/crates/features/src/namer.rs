@@ -38,7 +38,6 @@
 //! on dimensions. The location is ranked by bounding boxes in space, where pieces on periodic surfaces and opposite
 //! pieces stay apart.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_arena::{Arena, ArenaChange, Id};
@@ -89,15 +88,14 @@ impl<I: Id + Ord> Changes<I> {
 pub enum Namer {}
 
 impl Namer {
-    /// The steps of the module in their order. Returns the living bodies the feature created or changed, ascending
-    /// by ID, for the check of the result.
+    /// The steps of the module in their order.
     ///
     /// An edge or vertex without a name, or two objects with the same name, are bugs: [`BugKind::Unnamed`] and
     /// [`BugKind::DuplicateName`].
     ///
     /// # Cost
     /// O(changes · log), plus per group of same-named objects their neighbourhoods and boxes.
-    pub fn finish(ctx: &mut Regeneration<'_>) -> Vec<BodyId> {
+    pub fn finish(ctx: &mut Regeneration<'_>) {
         Trace::span(Span::Naming, Module::Features, || finish(ctx))
     }
 
@@ -217,7 +215,7 @@ impl Namer {
 }
 
 /// The steps of the module.
-fn finish(ctx: &mut Regeneration<'_>) -> Vec<BodyId> {
+fn finish(ctx: &mut Regeneration<'_>) {
     let (input, state) = (ctx.input().world(), ctx.state().world());
     let faces = Changes::of(state.faces(), input.faces());
     let edges = Changes::of(state.edges(), input.edges());
@@ -272,17 +270,6 @@ fn finish(ctx: &mut Regeneration<'_>) -> Vec<BodyId> {
         check_unique_in_index(ctx.state(), touched);
     }
     check_unique_bodies(ctx.state(), &touched_bodies);
-
-    let world = ctx.state().world();
-    let mut changed: BTreeSet<BodyId> = BTreeSet::new();
-    for &f in faces.added.iter().chain(&faces.changed) {
-        changed.insert(world.face(f).body().id());
-    }
-    for &e in edges.added.iter().chain(&edges.changed) {
-        changed.extend(world.edge(e).lanes().map(|l| l.face().body().id()));
-    }
-    changed.extend(bodies.added.iter().chain(&bodies.changed).copied());
-    changed.into_iter().collect()
 }
 
 /// The name of a new vertex: the faces around it and the boundary edges (edges with one lane) at it.

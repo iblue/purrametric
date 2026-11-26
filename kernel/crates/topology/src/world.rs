@@ -243,6 +243,36 @@ impl World {
         touched
     }
 
+    /// The surviving bodies that may differ from `previous`, including new bodies: a body that is new or changed
+    /// itself, one whose shell is, and one with a face among [`World::changed_faces`], which follows the loops, lanes,
+    /// edges and vertices to their faces. Removed bodies are absent. For what is due per body after a change, e.g.
+    /// its check at the end of a feature.
+    ///
+    /// # Preconditions
+    /// Both worlds belong to the same family and satisfy their local topology invariants.
+    ///
+    /// # Cost
+    /// That of [`World::changed_faces`] and the differences of the shells and of the bodies; one ordered set entry
+    /// per body.
+    pub fn changed_bodies(&self, previous: &World) -> BTreeSet<BodyId> {
+        let mut touched: BTreeSet<BodyId> = self
+            .changed_faces(previous)
+            .into_iter()
+            .map(|face| self.face(face).body().id())
+            .collect();
+        for change in self.shells.diff(&previous.shells) {
+            if let ArenaChange::Added(shell) | ArenaChange::Changed(shell) = change {
+                touched.insert(self.shell(shell).body().id());
+            }
+        }
+        for change in self.bodies.diff(&previous.bodies) {
+            if let ArenaChange::Added(body) | ArenaChange::Changed(body) = change {
+                touched.insert(body);
+            }
+        }
+        touched
+    }
+
     /// The surviving faces that carry geometry `previous` does not have: new faces and faces whose surface or facing
     /// differs. A face that was only trimmed is absent, and so is a face split off an existing face, which lies on a
     /// surface its body already has. A face of a body new to the world is always present, even if it coincides with a

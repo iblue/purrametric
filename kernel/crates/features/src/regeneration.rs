@@ -268,16 +268,17 @@ impl<'a> Regeneration<'a> {
         });
     }
 
-    /// The end of every feature: the naming (see [`Namer::finish`]), then the full check of every body the feature
-    /// created or changed, repeated for the objects whose check reads what the feature changed
-    /// ([`AnalysisWorld::deep_check_since`] after the input, which passed it). The part calls it after every feature;
-    /// a feature does not call it itself.
+    /// The end of every feature: the naming (see [`Namer::finish`]), then the full check of every body that differs
+    /// from the input in any of its objects ([`World::changed_bodies`]), repeated for the objects whose check reads
+    /// what the feature changed ([`AnalysisWorld::deep_check_since`] after the input, which passed it). The part
+    /// calls it after every feature; a feature does not call it itself.
     ///
     /// # Errors
     /// [`FeatureError::Check`] for the first body with edges below the minimum size. Every other finding of the check
     /// is a bug of the operation that left it ([`BugKind::Check`]).
     pub(crate) fn finish(&mut self) -> Result<(), FeatureError> {
-        let touched = Namer::finish(self);
+        Namer::finish(self);
+        let touched = self.state.world().changed_bodies(self.input.world());
         for body in touched {
             pm_trace::Trace::span(pm_trace::Span::FeatureCheck, Module::Features, || self.check(body))?;
         }
