@@ -1043,3 +1043,41 @@ fn the_image_of_a_closed_edge_closes_with_the_period_of_the_edge() {
         }
     }
 }
+
+#[test]
+fn the_image_of_an_edge_with_one_face_in_the_skin_is_not_smooth() {
+    // Two walls of a box at a right angle, as a sheet. A boundary edge of it that still says it joins two faces
+    // tangentially has one face in the skin: its image joins nothing, whatever the edge says.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 30.0));
+    let keep = [Vec3::X, Vec3::Y];
+    let gone: Vec<FaceId> = world
+        .body(body)
+        .faces()
+        .filter(|f| !keep.iter().any(|k| f.normal(f.inner_point()).coincides(*k, 1e-9)))
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(world.delete_faces(&gone), vec![body]);
+    let rim: Vec<_> = world
+        .body(body)
+        .edges()
+        .filter(|e| e.lanes().count() == 1)
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(rim.len(), 6);
+    for &edge in &rim {
+        world.edge_mut(edge).set_smooth(true);
+    }
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let skin = world
+        .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
+        .expect("two walls move");
+    assert_eq!(skin.len(), 1);
+    let edges: Vec<(usize, bool)> = world
+        .body(skin[0].body)
+        .edges()
+        .map(|e| (e.lanes().count(), e.is_smooth()))
+        .collect();
+    assert_eq!(edges.iter().filter(|&&(lanes, _)| lanes == 1).count(), 6);
+    assert!(edges.iter().all(|&(_, smooth)| !smooth), "{edges:?}");
+}

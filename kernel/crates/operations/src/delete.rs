@@ -1,7 +1,8 @@
 //! Deleting faces of bodies ([`crate::OperationsWorld::delete_faces`]): a body without one of its faces bounds no
-//! material, so what remains of it are sheets, one per connected piece of its faces.
+//! material, so what remains of it are sheets, one per connected piece of its faces. An edge between a deleted face
+//! and one that stays is a boundary edge of its sheet from then on, and joins no two faces tangentially.
 
-use pm_topology::{BodyId, BodyKind, FaceId, World};
+use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, World};
 
 use crate::product::sheet_bodies;
 
@@ -10,8 +11,18 @@ pub(crate) fn delete_faces(world: &mut World, faces: &[FaceId]) -> Vec<BodyId> {
     let mut bodies: Vec<BodyId> = faces.iter().map(|&f| world.face(f).body().id()).collect();
     bodies.sort_unstable();
     bodies.dedup();
+    // The edges that keep a face: those of a deleted face whose other lane lies in a face that stays.
+    let kept: Vec<EdgeId> = faces
+        .iter()
+        .flat_map(|&face| world.face(face).lanes())
+        .filter(|lane| lane.partner().is_some_and(|other| !faces.contains(&other.face().id())))
+        .map(|lane| lane.edge().id())
+        .collect();
     for &face in faces {
         world.remove_face(face);
+    }
+    for edge in kept {
+        world.edge_mut(edge).set_smooth(false);
     }
     let mut remaining = Vec::new();
     for body in bodies {

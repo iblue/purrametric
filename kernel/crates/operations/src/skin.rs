@@ -529,6 +529,9 @@ impl Moving {
     }
 }
 
+/// The faces an edge joins: one on either side of it.
+const FACES_OF_A_JOIN: usize = 2;
+
 /// What the new curve of an edge of a skin is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EdgeKind {
@@ -2502,8 +2505,10 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         let mut lane_plans: BTreeMap<LaneId, (&PCurve, bool, Image)> = BTreeMap::new();
         for ((image, edge), &(lo, hi)) in plan.edges.iter().zip(&plan.ranges) {
             let old = world.edge(image.edge());
-            // An image of a step borders the step face, across a sharp edge.
-            let smooth = old.is_smooth() && matches!(image, Image::Of(_));
+            // The image of a smooth edge joins the offsets of its two faces as they joined. An image of a step
+            // borders the step face across a sharp edge, and the image of an edge with one face in the skin joins
+            // nothing yet.
+            let smooth = old.is_smooth() && matches!(image, Image::Of(_)) && edge.lanes.len() == FACES_OF_A_JOIN;
             let (start, end) = (at(old.start(), *image, 0), at(old.end(), *image, 1));
             let (start, end) = if edge.reversed { (end, start) } else { (start, end) };
             let new = world.add_edge(edge.curve.clone(), lo, hi, start, end, Some(edge.tol), None);

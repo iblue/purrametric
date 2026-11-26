@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Cylinder, Frame, Plane, Sphere, Surface};
+use pm_geometry::{Curve, Cylinder, Frame, Plane, Sphere, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, sin};
 use pm_oriented_geometry::prelude::*;
@@ -14,7 +14,7 @@ use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, Facing, World
 
 use crate::boolean_tests::{block, name_all, tube};
 use crate::prelude::*;
-use crate::tests::{circle, sheet};
+use crate::tests::{circle, faces_only, sheet, slot};
 use crate::{SkinError, ThickenCell, ThickenError};
 
 fn name(token: Token, n: u32) -> Name {
@@ -390,4 +390,52 @@ fn a_vertex_of_the_rim_that_splits_closes_with_a_triangle_between_its_images() {
             assert!(found, "a point of the split vertex at {point:?}");
         }
     }
+}
+
+#[test]
+fn the_sides_of_a_channel_join_its_faces_across_sharp_edges() {
+    // A slot of height 3 without its caps and without one half cylinder: a channel of two flat walls and the other
+    // half cylinder, tangent along its two rails. Its two free rails joined the walls and the deleted half cylinder
+    // tangentially. Thickened by 0.2, the images of the rails inside the channel are smooth as the rails are; every
+    // edge of a side face is sharp, the side standing along the normal of the face it borders.
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[slot()]);
+    let solid = world
+        .extrude(profile, Vec3::new(0.0, 0.0, 3.0), name(Token::Body, 2), faces_only)
+        .expect("a slot");
+    world.remove_body(profile);
+    let round = world
+        .body(solid)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        .expect("a half cylinder")
+        .id();
+    let gone: Vec<FaceId> = world
+        .body(solid)
+        .faces()
+        .filter(|f| f.id() == round || f.normal(f.inner_point()).cross(Vec3::Z).length() < 1e-9)
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(gone.len(), 3, "a half cylinder and the two caps");
+    assert_eq!(world.delete_faces(&gone), vec![solid]);
+    let body = thickened(&mut world, solid, 0.2, 0.0);
+    // The sides the thickening made, apart from the walls, which the extrusion names sides as well.
+    let thicken = name(Token::Thicken, 1);
+    let side = |f: pm_topology::FaceRef<'_>| {
+        matches!(
+            f.name().body(),
+            pm_naming::NameBody::Created { creator, role, .. } if *role == Token::Side && *creator == thicken
+        )
+    };
+    let mut smooth = 0;
+    for edge in world.body(body).edges() {
+        assert_eq!(edge.lanes().count(), 2, "a solid");
+        if edge.faces().any(side) {
+            assert!(!edge.is_smooth(), "an edge of a side face");
+        } else if edge.is_smooth() {
+            assert!(matches!(edge.curve(), Curve::Line(l) if l.direction().cross(Vec3::Z).length() < 1e-9));
+            smooth += 1;
+        }
+    }
+    assert_eq!(smooth, 4, "the two rails inside the channel, in either layer");
 }

@@ -1,12 +1,13 @@
 //! Tests of deleting faces: the body that remains is a sheet of its other faces, the pieces that share no edge are
 //! sheets of their own, a body without faces is gone, and what the removed faces alone used goes with them.
 
+use pm_geometry::{Curve, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, FaceId, World};
 
 use crate::prelude::*;
-use crate::tests::{faces_only, name, rectangle, sheet};
+use crate::tests::{faces_only, name, rectangle, sheet, slot};
 
 /// A box of 4 by 2 by 3 from the origin; its faces named `Start`, `End` and `Side(line)` after the four lines of its
 /// rectangle.
@@ -111,4 +112,36 @@ fn a_face_of_a_sheet_goes_as_one_of_a_solid() {
     assert_eq!(world.delete_faces(&floor), vec![solid]);
     assert_open_sheet(&world, solid);
     assert_eq!(counts(&world, solid), (4, 12, 8, 8));
+}
+
+#[test]
+fn an_edge_that_loses_a_face_is_smooth_no_more() {
+    // A slot of height 1: its four rails join a flat side and a half cylinder tangentially. Without one half
+    // cylinder, the two rails it shared with the flat sides are boundary edges that join nothing; the two rails of
+    // the other half cylinder join their faces as before.
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[slot()]);
+    let solid = world
+        .extrude(profile, Vec3::new(0.0, 0.0, 1.0), name(Token::Body, 2), faces_only)
+        .expect("a slot");
+    world.remove_body(profile);
+    let rails = |world: &World| -> Vec<(usize, bool)> {
+        let edges = world.body(solid).edges();
+        edges
+            .filter(|e| matches!(e.curve(), Curve::Line(l) if l.direction() == Vec3::Z))
+            .map(|e| (e.lanes().count(), e.is_smooth()))
+            .collect()
+    };
+    assert_eq!(rails(&world), vec![(2, true); 4]);
+    let round = world
+        .body(solid)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Cylinder(_)))
+        .expect("a half cylinder")
+        .id();
+    assert_eq!(world.delete_faces(&[round]), vec![solid]);
+    assert_open_sheet(&world, solid);
+    let mut after = rails(&world);
+    after.sort_unstable();
+    assert_eq!(after, vec![(1, false), (1, false), (2, true), (2, true)]);
 }

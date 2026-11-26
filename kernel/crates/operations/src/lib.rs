@@ -1348,7 +1348,8 @@ pub trait OperationsWorld {
     /// of its faces bounds no material: what remains of it is a sheet, and where its remaining faces fall into pieces
     /// that share no edge, a sheet per piece. The first piece stays the body, every further one is a new sheet of the
     /// same name. A body that loses all its faces is removed. The edges the removed faces shared with remaining ones
-    /// stay, as boundary edges of the sheets, with their names.
+    /// stay, as boundary edges of the sheets, with their names; none of them is smooth any more
+    /// ([`pm_topology::EdgeRef::is_smooth`]), since it joins no two faces.
     ///
     /// | Body | Faces removed | What remains |
     /// |---|---|---|
