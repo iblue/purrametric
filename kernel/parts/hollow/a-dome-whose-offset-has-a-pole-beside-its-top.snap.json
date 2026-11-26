@@ -1,0 +1,73 @@
+{
+  "test": "hollow/a-dome-whose-offset-has-a-pole-beside-its-top",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 4,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 121.75455639519511,
+      "area": 267.6431179167522,
+      "centroid": [
+        2.9950658867098694,
+        1.0037563506909694e-16,
+        -3.5489956685144993e-16
+      ],
+      "min": [
+        0.0,
+        -4.0,
+        -4.0
+      ],
+      "max": [
+        7.173560908995229,
+        4.0,
+        4.0
+      ],
+      "faceNames": [
+        "Hollow 1 · Offset(Revolve 1 · Side(Sketch 1 / Arc 1))",
+        "Hollow 1 · Offset(Revolve 1 · Side(Sketch 1 / Line 3))",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 58,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 246,
+        "Projections": 8,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 367,
+        "FaceIntersections": 3,
+        "IsolationParts": 70,
+        "LeafCopies": 4,
+        "NewtonSolves": 12,
+        "NewtonSteps": 20,
+        "Projections": 31,
+        "SurfaceEvaluations": 414,
+        "SurfaceIntersections": 5
+      }
+    }
+  ]
+}

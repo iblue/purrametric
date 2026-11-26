@@ -174,6 +174,44 @@ pub(crate) fn offset(surface: &Surface, distance: f64, region: Box2) -> Result<S
     Ok(found)
 }
 
+/// See [`crate::GeometricAlgorithmsSurface::offset_with_room`].
+pub(crate) fn offset_with_room(
+    surface: &Surface,
+    distance: f64,
+    held: Box2,
+    around: Box2,
+) -> Result<(SurfaceOffset, Box2), SurfaceOffsetError> {
+    assert!(
+        around.contains(held.min) && around.contains(held.max),
+        "the room around a region contains it, got {around:?} around {held:?}"
+    );
+    if let Ok(found) = offset(surface, distance, around) {
+        return Ok((found, around));
+    }
+    let found = offset(surface, distance, held)?;
+    // A closed form is a surface over all of its own domain, whatever region it was asked over; a proof or a fit
+    // holds over the region it was made for.
+    let has = match &found.surface {
+        Surface::Plane(_) | Surface::Cylinder(_) | Surface::Sphere(_) | Surface::Torus(_) | Surface::Cone(_) => {
+            let defined = found.surface.domain(around.translated(found.shift)).range;
+            let part = defined.translated(-found.shift);
+            if part.contains(held.min) && part.contains(held.max) {
+                part
+            } else {
+                held
+            }
+        }
+        Surface::Offset(_)
+        | Surface::Nurbs(_)
+        | Surface::Extrusion(_)
+        | Surface::Blend(_)
+        | Surface::Sweep(_)
+        | Surface::Loft(_)
+        | Surface::GuidedLoft(_) => held,
+    };
+    Ok((found, has))
+}
+
 /// The failure where `surface` is not defined and regular over the whole of `region`, with the reason of a side at
 /// which it ends.
 fn whole_over(surface: &Surface, region: Box2) -> Result<(), SurfaceOffsetError> {
@@ -450,6 +488,61 @@ mod tests {
             }
             assert!(offset(&surface, 100.0 * away, region()).is_ok(), "{surface}");
         }
+    }
+
+    #[test]
+    fn room_around_a_region_reaches_as_far_as_the_offset_does() {
+        // The cone of radius 5 at its origin, towards its axis by 6: the apex of the offset lies between v = 0 and
+        // v = 4. Over v in [4, 6] it has its offset; of the room around that, v in [−0.5, 7], it has what lies above
+        // the apex.
+        let cone = Surface::Cone(Cone::new(frame(), 5.0, 0.4));
+        let held = Box2::new(Vec2::new(0.2, 4.0), Vec2::new(1.4, 6.0));
+        let around = Box2::new(Vec2::new(0.0, -0.5), Vec2::new(1.6, 7.0));
+        assert!(offset(&cone, -6.0, around).is_err());
+        let (found, has) = offset_with_room(&cone, -6.0, held, around).expect("above the apex");
+        check(&cone, &found, -6.0, held, 1e-12);
+        assert!(has.contains(held.min) && has.contains(held.max));
+        assert_eq!(
+            (has.min.x, has.max.x, has.max.y),
+            (around.min.x, around.max.x, around.max.y)
+        );
+        assert!(has.min.y > around.min.y && has.min.y < held.min.y, "{has:?}");
+        // The offset over the part it has is the same surface, and it is whole there.
+        let again = offset(&cone, -6.0, has).expect("the offset is whole over what it has");
+        assert_eq!(again, found);
+        // Away from its axis the offset is a surface over all the room.
+        let (found, has) = offset_with_room(&cone, 1.0, held, around).expect("away from the axis");
+        check(&cone, &found, 1.0, around, 1e-12);
+        assert_eq!(has, around);
+        // No offset over the region itself: none with room.
+        let below = Box2::new(Vec2::new(0.2, -0.4), Vec2::new(1.4, 6.0));
+        assert!(matches!(
+            offset_with_room(&cone, -6.0, below, around),
+            Err(SurfaceOffsetError::SurfaceEnds(_))
+        ));
+    }
+
+    #[test]
+    fn a_fitted_offset_has_all_the_room_or_none() {
+        // The graph z = x² / 2 as a NURBS surface: at x = 0 its radius of curvature is 1, at x = 2 and beyond above
+        // 11. Towards its centres by 2 it has an offset over x in [2, 3], and none over a region that holds x = 0.
+        let breaks = vec![-1.0, 1.0, 4.0];
+        let (bowl, _) = NurbsSurface::fit(breaks.clone(), vec![-1.0, 0.0, 1.0], [false; 2], |x, y| {
+            Ok(Vec3::new(x, y, 0.5 * x * x))
+        })
+        .expect("fits");
+        let bowl = Surface::Nurbs(Arc::new(bowl));
+        // The side the centres of curvature lie on: the side its normal at the middle points to, or the other.
+        let inwards = if bowl.normal(0.0, 0.0).z > 0.0 { 2.0 } else { -2.0 };
+        let held = Box2::new(Vec2::new(2.0, -0.5), Vec2::new(3.0, 0.5));
+        let around = Box2::new(Vec2::new(-0.5, -0.8), Vec2::new(3.5, 0.8));
+        assert_eq!(offset(&bowl, inwards, around).err(), Some(SurfaceOffsetError::Focal));
+        let (found, has) = offset_with_room(&bowl, inwards, held, around).expect("far from the bottom of the bowl");
+        assert_eq!(has, held);
+        check(&bowl, &found, inwards, held, 2.0 * FIT_ACCURACY);
+        // To the other side there is no centre of curvature, and the offset has all the room.
+        let (_, has) = offset_with_room(&bowl, -inwards, held, around).expect("away from the centres");
+        assert_eq!(has, around);
     }
 
     #[test]

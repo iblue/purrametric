@@ -1,0 +1,19 @@
+description = "A block of 20 by 20 by 10 with an ear of radius 5 about one of its corners, open at its top, with walls of 1 inside it."
+
+# The wall of the ear is a cylinder that meets its two neighbours in concave edges: moved inwards, its arcs at the
+# bottom and at the rim grow past both of their old ends.
+# Checked by hand: the profile is the square of 20 and three quarters of a disc of radius 5, 400 + 18.75 π =
+# 458.9049; the hollow has the square of 18 and the disc of radius 4 about the same corner, 324 + 16 π less their
+# common part 5.6505 = 368.6150, over a height of 9. 4589.0486 − 3317.5348 = 1271.5138.
+# Faces: the bottom, five walls, their six offsets and the rim.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 20
+genus = 0
+volume = 1271.5138091040612
+area = 2637.554454961197
+centroid = [8.28273944687513, 8.28273944687513, 3.6954389367656]

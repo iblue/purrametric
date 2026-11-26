@@ -92,7 +92,7 @@ Die Seite eines Loops gegenüber einem anderen wird am nächsten Punkt des ander
 Die Regel für eine scharfe Edge:
 
 1. **Punkte.** An fünf Stellen der alten Edge (Anfang, Ende, drei dazwischen) der Punkt in den Abständen ihrer zwei Faces in der Ebene durch die Stelle senkrecht zur Tangente der alten Edge (`beside`, `MeetingPoint::at_distances`: drei Gleichungen in den drei Koordinaten, die Jacobi-Matrix sind die drei Normalen). Gerechnet wird auf den alten Flächen, gestartet am alten Punkt. Wo die Faces an einer Stelle tangential sind und denselben Abstand haben, ist der Punkt das Bild der Stelle.
-2. **Bereiche.** Die Fußpunkte dieser Punkte und der Punkte der Vertices legen fest, über welchem Bereich jede Fläche versetzt wird.
+2. **Bereiche.** Jedes Stück der alten Kurve der Edge zwischen zwei Stellen, verschoben um das, was der Punkt an jedem seiner Enden von ihr entfernt liegt, dazu die Fußpunkte der Punkte der Vertices: Das legt fest, über welchem Bereich jede Fläche versetzt wird. Daneben bekommt die Fläche Raum für das Verfolgen, soweit ihr Offset ihn hat.
 3. **Kurve.** Vom Punkt nahe der Mitte wird der Zweig nach beiden Seiten bis zum Ende der Bereiche verfolgt, ohne Suche, mit den Beweisen, die jede verfolgte Schnittkurve hat (`GeometricAlgorithmsSurface::branch_near`).
 4. **Enden.** Aus den Vertices.
 
@@ -109,7 +109,7 @@ Eine Auswahl unter Zweigen gibt es nicht, weil nur der eine entsteht.
 | scharf, eine der Faces mit Abstand 0 (Rand einer Öffnung) | fünf | der Zweig durch ihn |
 | scharf, kein Punkt zwischen den Enden (die Offsets treffen sich neben der Edge nicht) | keiner | `EdgeLost` |
 | scharf, die Offsets berühren sich am Punkt, statt sich zu schneiden | – | `EdgeLost` |
-| scharf, der Zweig verlässt zwischen zwei bekannten Punkten den Bereich (er baucht weiter aus als die halbe Sehne) | – | was folgt, scheitert an `VertexSplits` |
+| scharf, der Zweig verlässt zwischen zwei bekannten Punkten den Bereich (die Edge verschiebt sich dazwischen anders als an ihren Punkten) | – | was folgt, scheitert an `VertexSplits` oder `EdgeLost` |
 
 Die Suche bleibt der allgemeine Fall, gegen den `branch_near` getestet ist. Offset Surface und Thicken verwenden denselben `skin`.
 

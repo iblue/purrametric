@@ -8,7 +8,8 @@
 //!    corner of a face at a vertex the point it ends at ([`corner_point`]).
 //! 2. **Faces.** Every face lies on the offset of its surface, the surface of the points S(u, v) + d · n(u, v)
 //!    ([`GeometricAlgorithmsSurface::offset`]), with the parameters of the surface up to a fixed move; at d = 0 on
-//!    the surface itself. The offset is taken over the box of the face and of those points ([`Needed`]).
+//!    the surface itself. The offset is taken over the box of the face, of the points of its vertices and of the
+//!    curves of its edges moved as their points moved ([`Needed`]).
 //! 3. **Edges.** Every edge lies where the offsets of its faces meet, on the branch through its points.
 //! 4. **Vertices.** Every vertex lies at the point its corners end at, with the parameters of its new edges there.
 //!
@@ -159,8 +160,35 @@ struct EdgePlan {
     /// The range of the new curve over which it is the branch of the intersection of the offsets of its two faces that
     /// continues the edge; none for an image, which runs on as its curve does.
     span: Option<(f64, f64)>,
+    /// For a branch that closes while the edge does not: the parameter of the known point the branch was followed
+    /// from, which lies between the ends of the edge. The branch runs over one period, and an end of the edge has
+    /// its parameter in the turn in which the edge reaches it from that point ([`EdgePlan::in_turn`]).
+    around: Option<f64>,
     /// The tolerance of the new edge.
     tol: f64,
+}
+
+impl EdgePlan {
+    /// The parameter `t` of the new curve as that of the end `end` of the edge (0 its start, 1 its end). On a branch
+    /// that closes while the edge does not, a point has a parameter per turn; the edge runs from its start through
+    /// the known point it was followed from to its end within one turn, so the parameter of an end is the one before
+    /// that point for the end the curve runs from, and the one after it for the other. Any other curve keeps `t`.
+    ///
+    /// # Preconditions
+    /// On a branch, `t` lies in its range.
+    fn in_turn(&self, end: usize, t: f64) -> f64 {
+        let (Some((lo, hi)), Some(from)) = (self.span, self.around) else {
+            return t;
+        };
+        let period = hi - lo;
+        // The curve runs from the start of the edge to its end, or against it.
+        let before = (end == 0) != self.reversed;
+        match (compare_parameters(t, from), before) {
+            (Comparison::Greater, true) => t - period,
+            (Comparison::Less, false) => t + period,
+            (Comparison::Less | Comparison::Within, true) | (Comparison::Greater | Comparison::Within, false) => t,
+        }
+    }
 }
 
 /// What a new edge of a skin is the image of.
@@ -431,13 +459,6 @@ fn image(curve: &Curve, (t0, t1): (f64, f64), base: &Surface, plan: &FacePlan, o
         Ordering::Greater => general(),
     }
 }
-
-/// How far the new curve of an edge may leave the chord between two of its neighbouring places ([`EDGE_PLACES`]) in
-/// the parameter plane of a face, as a share of the length of that chord: a half, how far a half circle over the chord
-/// bulges. The offset of a face is taken over the box of the places of its new edges widened by that ([`Needed`]); an
-/// edge that turns further between two of its places leaves that region and is lost. Depends on [`EDGE_PLACES`]: with
-/// more places the chords are shorter.
-const BULGE_SHARE: f64 = 0.5;
 
 /// A face of a skin before its offset is a surface: what the points of its new vertices and edges are sought on. Its
 /// offset is the set of the points at its distance from its surface ([`AtDistance`]), which needs no region and no
@@ -804,21 +825,23 @@ fn corner_point(
     }
 }
 
-/// The region of the parameter plane of the surface of a face that its offset is needed over, as the places of its new
+/// The region of the parameter plane of the surface of a face that its offset is needed over, as the points of its new
 /// edges and vertices are found.
 struct Needed {
-    /// The box of the face and of every place found.
+    /// The box of the face and of everything held.
     region: Box2,
-    /// The longest chord between two neighbouring places of one new edge.
-    chord: f64,
+    /// The room beside that box, as a length on the surface: the longest distance by which the face or a face
+    /// beyond one of its sharp edges moves ([`lever`]). A new sharp edge lies on the border of the box of the new
+    /// loops, and the intersection that follows it needs both offsets on either side of it.
+    room: f64,
 }
 
 impl Needed {
-    /// The region of a face before any place is found: its box.
+    /// The region of a face before any point is found: its box.
     fn of(moving: &Moving) -> Needed {
         Needed {
             region: moving.own,
-            chord: 0.0,
+            room: 0.0,
         }
     }
 
@@ -827,47 +850,56 @@ impl Needed {
         self.region = self.region.union(&Box2::from_point(uv));
     }
 
-    /// Holds the places `places` of one new edge, in their order along it, and what the edge may bulge by between
-    /// two neighbours.
-    fn hold_along(&mut self, places: impl IntoIterator<Item = Vec2>) {
-        let mut last: Option<Vec2> = None;
-        for uv in places {
-            self.hold(uv);
-            if let Some(before) = last {
-                self.chord = larger_exact(
-                    self.chord,
-                    (uv - before).length(),
-                    "lengths of chords between places of an edge, the longest of which bounds the bulge; a tie changes \
-                     nothing",
-                );
+    /// Holds the new curve of a sharp edge on the face, as far as its points tell it. The new curve runs beside the
+    /// old one and leaves it as its points do: the old curve `old` of the edge in the parameter plane over `range`
+    /// is taken piece by piece between the places of the edge ([`EDGE_PLACES`]), each piece moved by how far the
+    /// point at either of its ends lies from the old curve (`feet`: per place (u, v) of the foot of its point, none
+    /// for a place without one). A piece without a point at either end is not held. `lever` is the longer of the
+    /// distances by which the two faces of the edge move, the room the edge needs beside it.
+    ///
+    /// # Cost
+    /// Per piece the box of a curve in the parameter plane.
+    fn hold_beside(&mut self, old: &PCurve, range: (f64, f64), feet: impl Fn(usize) -> Option<Vec2>, lever: f64) {
+        for k in 0..EDGE_PLACES {
+            let ends = [k, k + 1].map(|place| (place, part_bound(range.0, range.1, EDGE_PLACES, place)));
+            let piece = old.bounding_box(ends[0].1, ends[1].1);
+            for (place, t) in ends {
+                if let Some(foot) = feet(place) {
+                    self.region = self.region.union(&piece.translated(foot - old.eval(t)));
+                }
             }
-            last = Some(uv);
         }
+        self.room = larger_exact(
+            self.room,
+            lever,
+            "distances as given, the longest of which is the room beside the edges; a tie changes nothing",
+        );
     }
 
-    /// The region the offset of the face is taken over: the box of the places, widened by what an edge may bulge by
-    /// between two of its places ([`BULGE_SHARE`]) and by the linear resolution on `surface`, so that a place on the
-    /// border of the box lies inside.
-    fn widened(&self, surface: &Surface) -> Box2 {
+    /// The box of everything held, widened on `surface` by `room` and by the linear resolution, so that a point on
+    /// the border of the box lies inside.
+    fn widened(&self, surface: &Surface, room: f64) -> Box2 {
         let (min, max) = (self.region.min, self.region.max);
         let corners = [min, max, Vec2::new(min.x, max.y), Vec2::new(max.x, min.y)];
-        let reach = surface.parameter_reach(corners, LINEAR_RESOLUTION);
-        let bulge = Vec2::new(self.chord, self.chord) * BULGE_SHARE;
-        Box2::new(min - reach - bulge, max + reach + bulge)
+        let reach = surface.parameter_reach(corners, room + LINEAR_RESOLUTION);
+        Box2::new(min - reach, max + reach)
     }
 }
 
-/// The offset of the face `id` ([`FacePlan`]), the face `moving`, over `region` of the parameter plane of its surface:
-/// the box that holds the face and the places of its new edges and vertices ([`Needed::widened`]).
+/// The offset of the face `id` ([`FacePlan`]), the face `moving`, over what its new edges and vertices need: the box
+/// of everything held (`needed`), with the room beside its sharp edges as far as the offset has it
+/// ([`GeometricAlgorithmsSurface::offset_with_room`]).
 ///
 /// # Errors
-/// [`SkinError::SurfaceEnds`] where its surface has no offset over that region.
-fn face_plan(id: FaceId, moving: &Moving, region: Box2) -> Result<FacePlan, SkinError> {
+/// [`SkinError::SurfaceEnds`] where its surface has no offset over the box of what is held.
+fn face_plan(id: FaceId, moving: &Moving, needed: &Needed) -> Result<FacePlan, SkinError> {
     // What of that the surface has: beyond an end of the surface there is nothing to offset.
-    let region = moving.surface.domain(region).range;
-    let found = moving
+    let within = |region: Box2| moving.surface.domain(region).range;
+    let held = within(needed.widened(&moving.surface, 0.0));
+    let around = within(needed.widened(&moving.surface, needed.room));
+    let (found, region) = moving
         .surface
-        .offset(moving.signed, region)
+        .offset_with_room(moving.signed, held, around)
         .map_err(|_| SkinError::SurfaceEnds(id))?;
     Ok(FacePlan {
         region: region.translated(found.shift),
@@ -939,6 +971,7 @@ fn edge_plan(
                         lanes: vec![(lane.id(), on_offset)],
                         reversed: false,
                         span: None,
+                        around: None,
                         tol: floored_tolerance(larger_tolerance(edge.tolerance(), deviation)),
                     };
                     (Image::Step(edge.id(), lane.face().id()), image)
@@ -968,6 +1001,7 @@ fn edge_plan(
                     lanes: on,
                     reversed: false,
                     span: None,
+                    around: None,
                     tol: floored_tolerance(larger_tolerance(edge.tolerance(), deviation)),
                 },
             )]);
@@ -1044,35 +1078,33 @@ fn edge_plan(
     } else {
         [branch.t0, branch.t1]
     };
-    let at = if closes {
-        if !matches!(branch.ends, BranchEnds::Closed) {
-            return Err(lost);
-        }
-        ends
-    } else {
-        // Beside its old ends; where the offsets do not meet beside an end, the end of the branch.
-        [0, 1].map(|end| {
-            at_end(end).map_or(ends[end], |place| {
-                branch.curve.project(place.position, branch.t0, branch.t1).0
-            })
-        })
-    };
+    if closes && !matches!(branch.ends, BranchEnds::Closed) {
+        return Err(lost);
+    }
     // The curves of the intersection, laid where the moved curves of the lanes lie on periodic surfaces.
     let laid = |plan: &FacePlan, pcurve: &PCurve, near: Vec2| plan.surface.unrolled_pcurve(pcurve, at_start, near);
-    Ok(vec![(
-        Image::Of(edge.id()),
-        EdgePlan {
-            curve: branch.curve.clone(),
-            at,
-            lanes: vec![
-                (first.id(), laid(a, &branch.pcurve_a, guess.uv_a)),
-                (second.id(), laid(b, &branch.pcurve_b, guess.uv_b)),
-            ],
-            reversed,
-            span: Some((branch.t0, branch.t1)),
-            tol: floored_tolerance(larger_tolerance(tol, branch.tolerance())),
-        },
-    )])
+    let mut plan = EdgePlan {
+        curve: branch.curve.clone(),
+        at: ends,
+        lanes: vec![
+            (first.id(), laid(a, &branch.pcurve_a, guess.uv_a)),
+            (second.id(), laid(b, &branch.pcurve_b, guess.uv_b)),
+        ],
+        reversed,
+        span: Some((branch.t0, branch.t1)),
+        around: (!closes && matches!(branch.ends, BranchEnds::Closed)).then_some(at_start),
+        tol: floored_tolerance(larger_tolerance(tol, branch.tolerance())),
+    };
+    if !closes {
+        // Beside its old ends; where the offsets do not meet beside an end, the end of the branch.
+        for end in [0, 1] {
+            if let Some(place) = at_end(end) {
+                let t = branch.curve.project(place.position, branch.t0, branch.t1).0;
+                plan.at[end] = plan.in_turn(end, t);
+            }
+        }
+    }
+    Ok(vec![(Image::Of(edge.id()), plan)])
 }
 
 /// Where the offsets `a` and `b` can meet: their regions, in the space where both have points; none where that is empty.
@@ -1144,15 +1176,16 @@ fn lane_end(lane: LaneRef<'_>, entering: bool, steps: &BTreeSet<EdgeId>) -> (Ima
     (Image::of_lane(lane, steps), end)
 }
 
-/// The parameter of the new curve `plan` of an edge at `point`, a point the curve is to run through, with the distance of
-/// the point from the curve there: on a branch the foot of the point; on an image `known`, the parameter of the place
-/// the point was found at. None for an image without that parameter, and where the curve is not defined there.
+/// The parameter of the new curve `plan` of an edge at `point`, a point the end `end` of the edge (0 its start, 1 its
+/// end) is to lie at, with the distance of the point from the curve there: on a branch the foot of the point, in the
+/// turn of that end ([`EdgePlan::in_turn`]); on an image `known`, the parameter of the place the point was found at.
+/// None for an image without that parameter, and where the curve is not defined there.
 ///
 /// # Cost
 /// One projection onto a branch; one evaluation.
-fn at_point(plan: &EdgePlan, point: Vec3, known: Option<f64>) -> Option<(f64, f64)> {
+fn at_point(plan: &EdgePlan, end: usize, point: Vec3, known: Option<f64>) -> Option<(f64, f64)> {
     let t = match (plan.span, known) {
-        (Some((lo, hi)), _) => plan.curve.project(point, lo, hi).0,
+        (Some((lo, hi)), _) => plan.in_turn(end, plan.curve.project(point, lo, hi).0),
         (None, Some(t)) => t,
         (None, None) => return None,
     };
@@ -1308,7 +1341,7 @@ fn step_vertex_plan(
         let found = found.as_ref().ok_or(splits)?;
         for (k, key) in keys.into_iter().enumerate() {
             let plan = edges[&key.0];
-            let (t, off) = at_point(plan, found.position, found.at[k]).ok_or(splits)?;
+            let (t, off) = at_point(plan, key.1, found.position, found.at[k]).ok_or(splits)?;
             if !passes(plan, off, vertex.tolerance()) {
                 return Err(splits);
             }
@@ -1514,7 +1547,7 @@ fn one_point(
                 continue;
             }
             let plan = edges[&key.0];
-            let (t, off) = at_point(plan, point, known.get(&key).copied())?;
+            let (t, off) = at_point(plan, key.1, point, known.get(&key).copied())?;
             if !passes(plan, off, tol) {
                 return None;
             }
@@ -1771,8 +1804,10 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
         let (first, second) = (lanes[0], lanes[1]);
         let (a, b) = (index[&first.face().id()], index[&second.face().id()]);
         let found = beside(edge, [first, second], [&moving[a], &moving[b]]);
-        needed[a].hold_along(found.iter().flatten().map(|place| place.uv[0]));
-        needed[b].hold_along(found.iter().flatten().map(|place| place.uv[1]));
+        let range = (edge.t0(), edge.t1());
+        let room = lever(moving[a].distance, moving[b].distance);
+        needed[a].hold_beside(first.pcurve(), range, |k| found[k].map(|place| place.uv[0]), room);
+        needed[b].hold_beside(second.pcurve(), range, |k| found[k].map(|place| place.uv[1]), room);
         places.insert(id, found);
     }
     let mut vertex_points_of = Vec::with_capacity(vertex_ids.len());
@@ -1789,8 +1824,7 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
     // 2. The offsets of the faces, over what their new edges and vertices need.
     let mut face_plans = Vec::with_capacity(faces.len());
     for (k, &id) in faces.iter().enumerate() {
-        let region = needed[k].widened(&moving[k].surface);
-        face_plans.push((id, face_plan(id, &moving[k], region)?));
+        face_plans.push((id, face_plan(id, &moving[k], &needed[k])?));
     }
     // 3. The new edges, through their known points.
     let mut edge_plans = Vec::with_capacity(edge_ids.len());
@@ -2366,5 +2400,63 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         vertices,
         points: vertex_of.into_iter().collect(),
         corners: corner_of.into_iter().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use pm_numerics::sin_cos;
+
+    use super::*;
+
+    /// The plan of an edge on the unit circle about z, a branch over one period from 0, followed from `around` where
+    /// the branch closes while the edge does not.
+    fn on_a_circle(around: Option<f64>, reversed: bool) -> EdgePlan {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        EdgePlan {
+            curve: Curve::Circle(Circle::new(frame, 1.0)),
+            at: [0.0, 0.0],
+            lanes: Vec::new(),
+            reversed,
+            span: Some((0.0, TAU)),
+            around,
+            tol: LINEAR_RESOLUTION,
+        }
+    }
+
+    #[test]
+    fn an_end_of_an_edge_on_a_closed_branch_lies_in_the_turn_the_edge_reaches_it_in() {
+        // An edge along the circle, followed from the parameter 2: its start lies before 2, its end after it. The
+        // parameter 6 as its start is the one a turn back, the parameter 1 as its end the one a turn on.
+        let along = on_a_circle(Some(2.0), false);
+        assert_eq!(along.in_turn(0, 1.0), 1.0);
+        assert_eq!(along.in_turn(0, 6.0), 6.0 - TAU);
+        assert_eq!(along.in_turn(1, 3.0), 3.0);
+        assert_eq!(along.in_turn(1, 1.0), 1.0 + TAU);
+        // Against the circle its start lies after 2 and its end before it.
+        let against = on_a_circle(Some(2.0), true);
+        assert_eq!(against.in_turn(0, 3.0), 3.0);
+        assert_eq!(against.in_turn(0, 1.0), 1.0 + TAU);
+        assert_eq!(against.in_turn(1, 1.0), 1.0);
+        assert_eq!(against.in_turn(1, 6.0), 6.0 - TAU);
+        // A branch that does not close keeps the parameter.
+        assert_eq!(on_a_circle(None, false).in_turn(0, 6.0), 6.0);
+    }
+
+    #[test]
+    fn a_point_before_the_start_of_the_period_has_the_parameter_of_the_end_it_is() {
+        // The point of the circle 0.3 before the start of its period: as the start of the edge it lies at −0.3, as
+        // its end a turn on; on a branch that does not close it is the foot in the range.
+        let (sin, cos) = sin_cos(-0.3);
+        let point = Vec3::new(cos, sin, 0.0);
+        let plan = on_a_circle(Some(2.0), false);
+        let (start, off) = at_point(&plan, 0, point, None).expect("on the circle");
+        assert!((start + 0.3).abs() < 1e-12 && off < 1e-12, "{start} {off}");
+        let (end, off) = at_point(&plan, 1, point, None).expect("on the circle");
+        assert!((end - (TAU - 0.3)).abs() < 1e-12 && off < 1e-12, "{end} {off}");
+        let (foot, _) = at_point(&on_a_circle(None, false), 0, point, None).expect("on the circle");
+        assert!((foot - (TAU - 0.3)).abs() < 1e-12, "{foot}");
     }
 }

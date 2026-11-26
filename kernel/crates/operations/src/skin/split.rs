@@ -195,8 +195,8 @@ pub(super) fn split_vertex_plan(
     for corner in &corners {
         let found = at.of_corner(corner.into.id()).ok_or(splits)?;
         let (into, out) = ends(corner);
-        let (t, off_into) = at_point(edges[&into.0], found.position, found.at[0]).ok_or(splits)?;
-        let (s, off_out) = at_point(edges[&out.0], found.position, found.at[1]).ok_or(splits)?;
+        let (t, off_into) = at_point(edges[&into.0], into.1, found.position, found.at[0]).ok_or(splits)?;
+        let (s, off_out) = at_point(edges[&out.0], out.1, found.position, found.at[1]).ok_or(splits)?;
         if !passes(edges[&into.0], off_into, vertex.tolerance()) || !passes(edges[&out.0], off_out, vertex.tolerance())
         {
             return Err(splits);
@@ -444,7 +444,7 @@ impl ClosedFan<'_> {
                     Some(i) => {
                         let edge = self.sides[i].edge;
                         let known = found.at.iter().find(|(side, _)| *side == pair).map(|&(_, t)| t);
-                        let (t, off) = at_point(edge, triple.point, known)?;
+                        let (t, off) = at_point(edge, self.sides[i].key.1, triple.point, known)?;
                         (t, off, edge.tol)
                     }
                     None => {
