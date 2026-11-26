@@ -54,7 +54,7 @@ use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, Range, Transform, Vec2, Vec3, classify,
     compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact, larger_tolerance, part_bound,
-    smaller_exact,
+    same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -408,8 +408,9 @@ fn lanes_in<'w>(edge: EdgeRef<'w>, faces: &BTreeMap<FaceId, usize>) -> Vec<LaneR
 /// The image of the curve `curve` of an edge over [t0, t1] on the offset `plan` of the surface `base` of one of its
 /// faces: the curve with the parameter of the old one whose point at t is that of the old curve moved along the normal
 /// of the face, with how far it lies from that. The general case is the curve on the offset with the moved curve
-/// `on_offset` in its parameter plane. Special cases, each measured against it at [`EDGE_PLACES`] parts and taken
-/// only where it lies within the linear resolution of it:
+/// `on_offset` in its parameter plane, which closes with the period of the old curve where that has one and
+/// `on_offset` repeats with it. Special cases, each measured against it at [`EDGE_PLACES`] parts and taken only where
+/// it lies within the linear resolution of it:
 ///
 /// | Old curve | Image |
 /// |---|---|
@@ -451,7 +452,16 @@ fn image(curve: &Curve, (t0, t1): (f64, f64), base: &Surface, plan: &FacePlan, o
         Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => None,
     };
     let general = || {
-        let on = SurfaceCurve::new(plan.surface.clone(), on_offset.clone());
+        // The image has the parameter of the old curve and closes where that does: with the period of the old curve,
+        // after which its curve in the parameter plane repeats. The winding of that curve is a whole number of periods
+        // of the surface only up to its rounding, which tells no closure.
+        let closes = curve
+            .period()
+            .filter(|&period| on_offset.repeat().is_some_and(|repeat| same_parameter(repeat, period)));
+        let on = match closes {
+            Some(period) => SurfaceCurve::closing(plan.surface.clone(), on_offset.clone(), period),
+            None => SurfaceCurve::new(plan.surface.clone(), on_offset.clone()),
+        };
         (Curve::Surface(Arc::new(on)), 0.0)
     };
     let Some(candidate) = candidate else {

@@ -2087,7 +2087,8 @@ pub(crate) fn pcurve_on(
                 curve
                     .period()
                     .is_some_and(|p| compare_with_tolerance(t1 - t0, p, CLOSED_RANGE_SLACK * p) == Comparison::Within),
-                "a closed curve is fitted over one period, got [{t0}, {t1}] for {curve}"
+                "a closed curve is fitted over one period, got [{t0}, {t1}] for {curve} of the period {:?}",
+                curve.period()
             );
         }
         let table = unrolled(curve, surface, t0, t1)?;

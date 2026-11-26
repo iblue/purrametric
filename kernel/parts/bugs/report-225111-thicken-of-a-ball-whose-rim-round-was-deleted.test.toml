@@ -1,0 +1,14 @@
+description = "Bug report 2026-11-26-225111: a ball with a flat top, a boss of radius 7.9 extruded from it 0.4 beside its axis and rounded into it by 11; the round, the mantle and the end of the boss deleted, and the sheet that is left thickened by 2 to the front (Thicken 1). The rim of the hole in the ball is no circle; its curve on the sphere winds once around by a turn only up to its rounding, and its image on the offset of the sphere did not count as closed: the kernel bug 'a closed curve is fitted over one period'."
+# The numbers are the kernel's: the wall between the sphere of radius 36.86 and the one of 38.86, without the flat top
+# and the hole of the boss. The whole shell between the two spheres has 36,031 mm3.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 34556.72409960117
+area = 34761.14730800103
+centroid = [0.000000010182219932747922, 1.5474309872429188, 12.96099270665875]

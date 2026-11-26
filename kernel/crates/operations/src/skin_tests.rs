@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Curve, Cylinder, Frame, PCurveEval, Plane, Surface, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, Cylinder, Frame, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, acos, sqrt};
 use pm_oriented_geometry::prelude::*;
@@ -1009,4 +1009,37 @@ fn a_band_between_parallel_faces_that_pass_each_other_closes_no_gap() {
         "{failed:?}"
     );
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+#[test]
+fn the_image_of_a_closed_edge_closes_with_the_period_of_the_edge() {
+    // A ball of radius 10 with a hole of radius 3 bored through it 1 beside its axis: a rim of the hole on the ball is
+    // no circle, and its curve on the sphere is a fitted one that winds once around. Moved outwards by 2, the image of
+    // the rim on the sphere of radius 12 closes as the rim does, with its period.
+    let mut world = World::new();
+    let body = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
+    let tool = column(&mut world, 2, 1.0, 0.0, 3.0, -20.0, 40.0);
+    let holed = world.boolean(body, &[tool], BoolOp::Subtract).expect("a hole").bodies[0];
+    let round = world
+        .body(holed)
+        .faces()
+        .find(|face| matches!(face.surface(), Surface::Sphere(_)))
+        .expect("the face on the sphere")
+        .id();
+    let rims: Vec<_> = world.face(round).lanes().map(|lane| lane.edge().id()).collect();
+    assert_eq!(rims.len(), 2, "a rim at either end of the hole");
+    let plan = crate::skin::planned(&world, &[round], &[2.0]).expect("a sphere grows");
+    for rim in rims {
+        let old = world.edge(rim);
+        assert!(old.is_ring());
+        let period = old.curve().period().expect("a rim closes");
+        let (image, (t0, t1), _) = plan.edge(rim);
+        assert_eq!(image.period(), Some(period), "the image of the rim");
+        assert!(near(t1 - t0, period));
+        // It lies on the sphere of radius 12, over the point of the rim.
+        for part in [0.0, 0.3, 0.7] {
+            let t = old.t0() + part * period;
+            assert!(image.eval(t).dist(old.curve().eval(t) * 1.2) < 1e-6);
+        }
+    }
 }
