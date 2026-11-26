@@ -379,6 +379,72 @@ pub trait AnalysisWorld {
     /// O(objects of the world) for the topology, plus a few evaluations per span of every edge of the body.
     fn deep_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
 
+    /// The full check ([`AnalysisWorld::deep_check`]) of a body, or of the whole world if `body` is empty, after
+    /// `previous`, an earlier version of this world whose objects passed it: the topology of the world and the full
+    /// Euler–Poincaré formula of every shell of the bodies as there, and the checks of single edges, vertices, loops
+    /// and faces only where the object or a stored object that its check reads differs from `previous`, as the arenas
+    /// tell. Every other check would read what it read in `previous` and find what it found there. The check at the
+    /// end of a feature, whose input is such a version.
+    ///
+    /// A violation in an object of `previous` that this world did not change is not reported again; the full check
+    /// reports it.
+    ///
+    /// # Parameters
+    /// - `previous`: the version before the change, e.g. the input of a feature.
+    /// - `body`: the body to check, or empty for every body.
+    ///
+    /// # Returns
+    /// The findings of [`AnalysisWorld::deep_check`] on this world, in its order, if every object of `previous` passed
+    /// the checks of single objects; otherwise without those of the objects that did not change.
+    ///
+    /// # Preconditions
+    /// `previous` belongs to the family of this world, which is a later version of it.
+    ///
+    /// # Cost
+    /// O(objects of the world) for the topology, a pass over the loops of the shells of the bodies for their genus,
+    /// the diff of the arenas (O(changed leaves), independent of the size of the world), plus a few evaluations per
+    /// span of every edge whose check is repeated.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_analysis::DeepCheckError;
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Cylinder, Frame, Line2, PCurve, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // The mantle of a cylinder of radius 1 between its rings at z = 0 and z = 2, as a sheet.
+    /// let name = |n| Name::numbered(None, Token::Extrude, n);
+    /// let frame = |z: f64| Frame::new(Vec3::Z * z, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Sheet, name(1));
+    /// let shell = world.add_shell(body);
+    /// let mut rings = Vec::new();
+    /// let mut loops = Vec::new();
+    /// for (z, direction, n) in [(0.0, Direction::Along, 3), (2.0, Direction::Against, 4)] {
+    ///     let circle = Curve::Circle(Circle::new(frame(z), 1.0));
+    ///     let edge = world.add_edge(circle, 0.0, TAU, None, None, None, Some(name(n)));
+    ///     let pcurve = PCurve::Line2(Line2::new(Vec2::new(0.0, z), Vec2::new(1.0, 0.0)));
+    ///     rings.push(edge);
+    ///     loops.push(LoopSpec { lanes: vec![LaneSpec { edge, direction, pcurve }] });
+    /// }
+    /// let mantle = Surface::Cylinder(Cylinder::new(frame(0.0), 1.0));
+    /// world.add_face(shell, mantle, Facing::Outward, name(2), None, loops);
+    /// let previous = world.clone();
+    /// assert_eq!(world.deep_check_since(&previous, Some(body)), vec![]);
+    ///
+    /// // The upper ring moved up by 0.1 off the mantle, where its lane still lies: the check of that ring is
+    /// // repeated and finds it off its tolerance, as the full check does.
+    /// world.edge_mut(rings[1]).set_curve(Curve::Circle(Circle::new(frame(2.1), 1.0)));
+    /// let found = world.deep_check_since(&previous, Some(body));
+    /// assert!(matches!(found[..], [DeepCheckError::EdgeOffTolerance { edge, .. }] if edge == rings[1]));
+    /// assert_eq!(found, world.deep_check(Some(body)));
+    /// ```
+    fn deep_check_since(&self, previous: &World, body: Option<BodyId>) -> Vec<DeepCheckError>;
+
     /// The part of the full check ([`AnalysisWorld::deep_check`]) that looks at the geometry of faces, for `faces`
     /// alone: every edge of them at least as long as its minimum size, the curve of every lane on its surface at the
     /// same parameter as the curve of its edge, every vertex at the ends of the curves of its edges and of its lanes,
@@ -649,6 +715,10 @@ impl AnalysisBodyRef for BodyRef<'_> {
 impl AnalysisWorld for World {
     fn deep_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError> {
         check::deep_check(self, body)
+    }
+
+    fn deep_check_since(&self, previous: &World, body: Option<BodyId>) -> Vec<DeepCheckError> {
+        check::deep_check_since(self, previous, body)
     }
 
     fn check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError> {

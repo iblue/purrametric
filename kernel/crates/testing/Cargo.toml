@@ -11,10 +11,11 @@ publish.workspace = true
 default-run = "pm-testing"
 
 [features]
-# The comparison run of the part tests: every special case of an operation that has a check is also computed the
-# general way, and a contradiction is a bug of the feature (`cargo run --release -p pm-testing --features
-# verify-special-cases`). Slower than a plain run; the models and the counters are those of the plain run.
-verify-special-cases = ["pm-operations/verify-special-cases"]
+# The comparison run of the part tests: every special case of an operation or of the check at the end of a feature
+# that has a check is also computed the general way, and a contradiction is a bug of the feature (`cargo run --release
+# -p pm-testing --features verify-special-cases`). Slower than a plain run; the models and the counters are those of
+# the plain run.
+verify-special-cases = ["pm-operations/verify-special-cases", "pm-features/verify-special-cases"]
 
 [dependencies]
 pm-analysis = { path = "../analysis" }

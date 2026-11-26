@@ -13,15 +13,17 @@ use pm_geometry::{
     Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, QuadratureTarget, Transform, Vec2, Vec3};
+use pm_numerics::{Box2, MAX_LOCAL_TOL, QuadratureTarget, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, BodyKind, CheckError, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, ShellId, World,
+    BodyId, BodyKind, CheckError, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopId, LoopSpec, ShellId, VertexId,
+    World,
 };
 use pm_trace::{
     Counter, DrawnShape, RenderedValue, TopologyKind, Trace, TraceLevel, TraceShape, TraceValue, monotonic_clock,
 };
 
+use crate::check::CheckedObjects;
 use crate::prelude::*;
 use crate::{
     DeepCheckError, FaceMesh, MassProperties, MeshQuality, Tessellation, TracedSurface, TracedTessellation, TracedWorld,
@@ -1078,6 +1080,183 @@ fn the_check_of_single_faces_is_the_part_of_the_full_check_that_looks_at_them() 
     assert_eq!(tiny.check_faces(&[]), vec![]);
     // A face named twice is checked once.
     assert_eq!(tiny.check_faces(&[faces[0], faces[0]]), short);
+}
+
+/// The objects of the square of [`square`] in `world`, in the order of their IDs: its body, edges (from the
+/// corner i to the corner i + 1), vertices (at the corners), loop and face.
+fn square_objects(world: &World) -> (BodyId, Vec<EdgeId>, Vec<VertexId>, LoopId, FaceId) {
+    let face = world.faces().iter().map(|(f, _)| f).next().expect("a face");
+    (
+        world.face(face).body().id(),
+        world.edges().iter().map(|(e, _)| e).collect(),
+        world.vertices().iter().map(|(v, _)| v).collect(),
+        world.face(face).loops().next().expect("a loop").id(),
+        face,
+    )
+}
+
+/// The checked objects of these IDs.
+fn checked(edges: &[EdgeId], vertices: &[VertexId], loops: &[LoopId], faces: &[FaceId]) -> CheckedObjects {
+    CheckedObjects {
+        edges: edges.iter().copied().collect(),
+        vertices: vertices.iter().copied().collect(),
+        loops: loops.iter().copied().collect(),
+        faces: faces.iter().copied().collect(),
+    }
+}
+
+/// The line from `a` along the unit direction `d`, lifted by `lift` in z.
+fn lifted_line(a: Vec3, d: Vec3, lift: f64) -> Curve {
+    Curve::Line(Line::new(a + Vec3::Z * lift, d))
+}
+
+#[test]
+fn the_check_after_a_changed_edge_repeats_the_checks_that_read_the_edge_and_finds_its_violation() {
+    let mut world = World::new();
+    square(&mut world, 1.0, Facing::Outward);
+    name_all(&mut world);
+    let previous = world.clone();
+    let (body, e, v, l, f) = square_objects(&world);
+    assert_eq!(
+        CheckedObjects::changed_since(&world, &previous, &[body]),
+        CheckedObjects::default()
+    );
+    assert_eq!(world.deep_check_since(&previous, Some(body)), vec![]);
+    // The first edge lifted off its lane by 0.01: its own check, those of its two vertices (which read the ends of
+    // its curve), of its loop and of its face (which read the edge) are repeated, and no other.
+    world.edge_mut(e[0]).set_curve(lifted_line(Vec3::ZERO, Vec3::X, 0.01));
+    assert_eq!(
+        CheckedObjects::changed_since(&world, &previous, &[body]),
+        checked(&[e[0]], &[v[0], v[1]], &[l], &[f])
+    );
+    let found = world.deep_check_since(&previous, Some(body));
+    assert_eq!(found, world.deep_check(Some(body)));
+    assert!(matches!(
+        found[..],
+        [
+            DeepCheckError::EdgeOffTolerance { edge, .. },
+            DeepCheckError::VertexOffTolerance { vertex: a, .. },
+            DeepCheckError::VertexOffTolerance { vertex: b, .. },
+        ] if edge == e[0] && [a, b] == [v[0], v[1]]
+    ));
+}
+
+#[test]
+fn the_check_after_a_changed_vertex_repeats_its_own_its_edges_and_their_loops() {
+    // The face reads no vertex: its check is not repeated. The largest local tolerance makes both edges of the
+    // vertex, 0.005 long, shorter than their minimum size, ten times that tolerance.
+    let mut world = World::new();
+    square(&mut world, 0.005, Facing::Outward);
+    name_all(&mut world);
+    let previous = world.clone();
+    let (body, e, v, l, _) = square_objects(&world);
+    world.vertex_mut(v[2]).set_tol(MAX_LOCAL_TOL);
+    assert_eq!(
+        CheckedObjects::changed_since(&world, &previous, &[body]),
+        checked(&[e[1], e[2]], &[v[2]], &[l], &[])
+    );
+    let found = world.deep_check_since(&previous, Some(body));
+    assert_eq!(found, world.deep_check(Some(body)));
+    assert!(matches!(
+        found[..],
+        [DeepCheckError::EdgeTooShort { edge: a, .. }, DeepCheckError::EdgeTooShort { edge: b, .. }]
+            if [a, b] == [e[1], e[2]]
+    ));
+}
+
+#[test]
+fn the_check_after_a_changed_lane_repeats_those_of_its_edge_its_vertices_its_loop_and_its_face() {
+    // The lane of the second edge moved by 0.01 in the parameter plane, off its edge.
+    let mut world = World::new();
+    square(&mut world, 1.0, Facing::Outward);
+    name_all(&mut world);
+    let previous = world.clone();
+    let (body, e, v, l, f) = square_objects(&world);
+    let lane = world.edge(e[1]).lanes().next().expect("a lane").id();
+    let moved = PCurve::Line2(Line2::new(Vec2::new(1.01, 0.0), Vec2::new(0.0, 1.0)));
+    world.lane_mut(lane).set_pcurve(moved);
+    assert_eq!(
+        CheckedObjects::changed_since(&world, &previous, &[body]),
+        checked(&[e[1]], &[v[1], v[2]], &[l], &[f])
+    );
+    let found = world.deep_check_since(&previous, Some(body));
+    assert_eq!(found, world.deep_check(Some(body)));
+    assert!(
+        matches!(found[0], DeepCheckError::EdgeOffTolerance { edge, .. } if edge == e[1]),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn the_check_after_a_changed_face_repeats_every_check_of_its_objects() {
+    // The face moved to the plane z = 0.01, off its edges: every edge, vertex, loop and the face are checked again.
+    let mut world = World::new();
+    square(&mut world, 1.0, Facing::Outward);
+    name_all(&mut world);
+    let previous = world.clone();
+    let (body, e, v, l, f) = square_objects(&world);
+    world.face_mut(f).set_surface(Surface::Plane(Plane::new(frame(0.01))));
+    assert_eq!(
+        CheckedObjects::changed_since(&world, &previous, &[body]),
+        checked(&e, &v, &[l], &[f])
+    );
+    let found = world.deep_check_since(&previous, Some(body));
+    assert_eq!(found, world.deep_check(Some(body)));
+    let off = found
+        .iter()
+        .filter(|x| matches!(x, DeepCheckError::EdgeOffTolerance { .. }))
+        .count();
+    assert_eq!(off, 4, "{found:?}");
+}
+
+#[test]
+fn a_body_new_to_the_world_is_checked_whole_and_another_body_not_at_all() {
+    let mut world = World::new();
+    square(&mut world, 1.0, Facing::Outward);
+    let previous = world.clone();
+    let face = square(&mut world, 2.0, Facing::Outward);
+    let body = world.face(face).body().id();
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    assert_eq!(
+        CheckedObjects::changed_since(&world, &previous, &[body]),
+        CheckedObjects::of_faces(&world, &faces)
+    );
+    let other = world
+        .bodies()
+        .iter()
+        .map(|(b, _)| b)
+        .find(|&b| b != body)
+        .expect("two bodies");
+    assert_eq!(
+        CheckedObjects::changed_since(&world, &previous, &[other]),
+        CheckedObjects::default()
+    );
+}
+
+#[test]
+fn the_check_after_a_change_does_not_report_again_a_violation_of_an_object_it_did_not_change() {
+    // The contract: the earlier version passed the check. Here it did not: its third edge lies 0.01 off its lane.
+    // The change, a larger tolerance of the first edge, touches nothing the checks of that edge and its vertices
+    // read, so only the full check reports them.
+    let mut world = World::new();
+    square(&mut world, 1.0, Facing::Outward);
+    name_all(&mut world);
+    let (body, e, v, ..) = square_objects(&world);
+    world
+        .edge_mut(e[2])
+        .set_curve(lifted_line(Vec3::new(1.0, 1.0, 0.0), -Vec3::X, 0.01));
+    let previous = world.clone();
+    world.edge_mut(e[0]).set_tol(1e-4);
+    assert_eq!(world.deep_check_since(&previous, Some(body)), vec![]);
+    let full = world.deep_check(Some(body));
+    assert!(matches!(
+        full[..],
+        [
+            DeepCheckError::EdgeOffTolerance { edge, .. },
+            DeepCheckError::VertexOffTolerance { vertex: a, .. },
+            DeepCheckError::VertexOffTolerance { vertex: b, .. },
+        ] if edge == e[2] && [a, b] == [v[2], v[3]]
+    ));
 }
 
 #[test]
