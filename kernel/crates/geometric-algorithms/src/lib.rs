@@ -45,6 +45,7 @@ mod imported_edge_tests;
 #[cfg(test)]
 mod lying_tests;
 mod march;
+mod meeting;
 mod offset;
 mod patch_tree;
 mod planar_loop;
@@ -77,6 +78,7 @@ pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft,
 pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
 pub use march::IntersectionContinuation;
+pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
 pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
 pub use result::{

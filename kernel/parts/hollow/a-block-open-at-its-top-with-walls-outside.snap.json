@@ -22,7 +22,7 @@
       "min": [
         -2.0,
         -2.0,
-        -2.0
+        -2.0000000000000004
       ],
       "max": [
         22.0,
@@ -62,13 +62,13 @@
       "feature": "Hollow 1",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 1114,
+        "CurveEvaluations": 706,
         "FaceIntersections": 4,
         "LeafCopies": 10,
-        "NewtonSolves": 12,
-        "NewtonSteps": 8,
-        "Projections": 166,
-        "SurfaceEvaluations": 586,
+        "NewtonSolves": 96,
+        "NewtonSteps": 80,
+        "Projections": 98,
+        "SurfaceEvaluations": 1370,
         "SurfaceIntersections": 16
       }
     }

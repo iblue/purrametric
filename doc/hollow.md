@@ -34,18 +34,19 @@ Ohne geöffnete Face liegt O ganz in B (innen) bzw. B ganz in O (außen), und de
 | umgestülpt: eine Face, deren Ränder aneinander vorbeigelaufen sind oder deren Fläche über ein Krümmungszentrum hinaus versetzt ist | −1 oder 0 | fällt weg, die Nachbarn treffen sich direkt |
 | durchdrungen: zwei Teile von R laufen ineinander (Bohrung nahe der Wand) | 2 im gemeinsamen Teil | vereinigt, die Durchdringung wird zur Edge |
 
-**Der rohe Offset, Objekt für Objekt** (Modul `skin` in `pm-operations`, dieselben Regeln wie für Offset Surface und Thicken, mit einem Abstand je Face). Jede Face wird über ihren Rand hinaus so weit versetzt, wie ihre Edges es brauchen: bis zur Gehrung, gemessen vom Bild der Edge auf ihrem eigenen Offset, und auf ihrer Fläche gestreckt um 1 / (1 − d · k) mit der Normalkrümmung k in der Richtung, in die sie wächst (der Offset verkürzt Längen dort, wo er zu einem Krümmungszentrum hin läuft). Die Gehrung ist der Schnitt der Tangentialebenen, eine Schätzung erster Ordnung; wo sich die Offsets einer Edge nicht innerhalb der Bereiche ihrer Faces treffen (gekrümmte Faces unter flachem Winkel), werden beide Faces doppelt so weit versetzt, bis zu sechs Mal, wie die Suche nach den Vertices wächst.
+**Der rohe Offset, Objekt für Objekt** (Modul `skin` in `pm-operations`, dieselben Regeln wie für Offset Surface und Thicken, mit einem Abstand je Face). Gebaut wird in der Reihenfolge der Dimension, siehe „Aufbau von unten nach oben“: zuerst Punkte der neuen Edges und Vertices, jeder ein Punkt in gegebenen Abständen von den Flächen der alten Faces, gefunden von einem bekannten Punkt aus; dann der Offset jeder Fläche über der Box ihrer Face und dieser Punkte; dann die Edges als Zweige durch ihre Punkte; zuletzt die Vertices auf den Edges. Wie weit eine Face über ihren Rand hinaus versetzt wird, folgt damit aus den Punkten und wird nicht geschätzt.
 
 | Edge von B | in R |
 |---|---|
 | zwischen zwei Faces, deren Bilder eines Punktes übereinstimmen (\|n_a − n_b\| · d innerhalb der Auflösung): tangential mit demselben Abstand, oder beide mit dem Abstand 0 | ihr Bild, auf beiden Offsets dasselbe |
-| scharf | Schnitt der beiden Offsets (Gehrung): zur konvexen Seite wachsen die Faces bis dorthin, zur konkaven werden sie dort beschnitten. Der erste Näherungspunkt ist p + m·(a + b)/(1 + c) + h·(a − b)/(1 − c) mit den Normalen a, b, c = a·b, dem Mittel m und der halben Differenz h der beiden Abstände; die neue Edge ist der Zweig durch den Punkt beider Offsets bei ihm in der Mitte der Edge, innerhalb des Abstands und der Toleranz ([Kanten aus ihrer Nachbarschaft](#kanten-aus-ihrer-nachbarschaft)) |
+| scharf | Schnitt der beiden Offsets: zur konvexen Seite wachsen die Faces bis dorthin, zur konkaven werden sie dort beschnitten. Die neue Edge ist der Zweig durch den Punkt beider Offsets neben der Mitte der alten Edge ([Kanten aus ihrer Nachbarschaft](#kanten-aus-ihrer-nachbarschaft)) |
 | glatt, Faces mit verschiedenem Abstand (eine geschlossene Face tangential an eine geöffnete) | zwei Bilder, eines auf jedem Offset, und zwischen ihnen die Stufenfläche (siehe Stufen) |
 
 | Vertex von B | in R |
 |---|---|
 | alle Faces mit demselben Abstand und übereinstimmenden Bildern (eine Normale, oder der Abstand 0) | sein Bild P + d·n |
-| sonst | der Punkt, an dem sich seine neuen Edges treffen: die zwei, die sich am steilsten treffen, geben ihn, jede weitere läuft durch ihn. Jede Edge wird dafür von ihrem alten Ende aus entlang ihrer Kurve gesucht, über eine Länge, die vom Abstand an wächst, solange der nächste Punkt am Ende des Gesuchten liegt |
+| sonst | der Punkt, an dem die Ecken seiner Faces enden, durch den jede seiner neuen Edges läuft. Je Ecke ist er ein Punktproblem auf den alten Flächen (Bild des Vertex, Bild einer Edge gegen den Abstand einer Face, drei Abstände), siehe „Aufbau von unten nach oben“ |
+| die Ecken enden an verschiedenen Punkten | siehe [Vertices, die sich teilen](#vertices-die-sich-teilen) |
 | an einer Stufe | siehe Stufen |
 
 **Stufen.** An einer glatten Edge zwischen Faces verschiedenen Abstands (eine geschlossene Rundung tangential an eine geöffnete Face) liegen die Offsets parallel auseinander; R verbindet sie mit der Stufenfläche, der Regelfläche C(t) + s·n(t) entlang der gemeinsamen Normalen zwischen den beiden Bildern (dieselbe Fläche wie die Seitenfläche von Thicken). Die Edge hat zwei Bilder, eines auf jedem Offset. Für die Vertices an ihr gilt: Eine Edge, die an einem Vertex endet, an dem eine ihrer Faces eine Stufe hat, endet dort, wo sie das Bild der Stufe auf dieser Face trifft, sonst dort, wo sie ihre Nachbarn trifft. Enden die beiden Edges einer Ecke einer Face an verschiedenen Punkten, ist die Strecke zwischen ihnen eine Edge dieser Face und der Stufenfläche; Strecken mit denselben Enden sind eine Edge. Das erklärt die drei Fälle der Library: den Vertex aus Stufe, Wand und Boden (die Bodenface bekommt die Strecke), die Kugelecke dreier Rundungen an der Öffnung und die Gehrung zweier Rundungen (beide Stufen teilen die Strecke).
@@ -77,7 +78,7 @@ Der rohe Offset wird gebaut, wenn er die Topologie von B halten kann. Der Plan p
 | Die Fläche hat über der Face einen Offset | `SurfaceEnds(Face)` | Rundung vom Radius r ≤ t nach innen |
 | Jede Edge behält Länge und Richtung | `Collapses(Edge)` | Kante einer Face, die schmaler als die Dicke wird |
 | Die Offsets einer scharfen Edge treffen sich bei ihr | `EdgeLost(Edge)` | Messerkante, deren Offsets weit von ihr auseinanderlaufen |
-| Die Edges eines Vertex treffen sich in einem Punkt | `VertexSplits(Vertex)` | Vertex mit vier Faces, an dem eine neue Edge entstehen müsste |
+| Die Ecken eines Vertex enden in einem Punkt, durch den seine Edges laufen | `VertexSplits(Vertex)` | Vertex mit vier Faces, an dem eine neue Edge entstehen müsste |
 | Die Stufenfläche hat eine Fläche, und ihre Ecken schließen | `Steps(Edge)` | Ecke einer Face, deren Edges an Stufen verschiedener Edges enden |
 | Die Loops einer Face behalten ihre Seiten | `LoopsPass(Face)` | Platte dünner als 2t, Bohrung, deren Offset über die Außenkontur wächst |
 | Keine zwei Faces ohne gemeinsame Edge schneiden sich | `Crosses(Face, Face)` | Hohlraum, der in die Wand wächst |
@@ -90,27 +91,25 @@ Die Seite eines Loops gegenüber einem anderen wird am nächsten Punkt des ander
 
 Die Regel für eine scharfe Edge:
 
-1. **Näherung.** Am alten Punkt p in der Mitte der Edge die Gehrung p + m·(a + b)/(1 + c) + h·(a − b)/(1 − c) (`mitre`).
-2. **Startpunkt.** Newton zieht sie auf beide Offsets, in der Ebene durch die Gehrung senkrecht zur Tangente der alten Edge (vier Unbekannte: zwei Parameter je Fläche; drei Gleichungen aus demselben Punkt auf beiden Offsets, eine aus der Ebene). Gestartet wird in den Parametern der alten Edge auf beiden Flächen.
-3. **Kurve.** Von dort wird der Zweig nach beiden Seiten bis zum Ende der Bereiche verfolgt, ohne Suche, mit den Beweisen, die jede verfolgte Schnittkurve hat (`GeometricAlgorithmsSurface::branch_near`).
+1. **Punkte.** An fünf Stellen der alten Edge (Anfang, Ende, drei dazwischen) der Punkt in den Abständen ihrer zwei Faces in der Ebene durch die Stelle senkrecht zur Tangente der alten Edge (`beside`, `MeetingPoint::at_distances`: drei Gleichungen in den drei Koordinaten, die Jacobi-Matrix sind die drei Normalen). Gerechnet wird auf den alten Flächen, gestartet am alten Punkt. Wo die Faces an einer Stelle tangential sind und denselben Abstand haben, ist der Punkt das Bild der Stelle.
+2. **Bereiche.** Die Fußpunkte dieser Punkte und der Punkte der Vertices legen fest, über welchem Bereich jede Fläche versetzt wird.
+3. **Kurve.** Vom Punkt nahe der Mitte wird der Zweig nach beiden Seiten bis zum Ende der Bereiche verfolgt, ohne Suche, mit den Beweisen, die jede verfolgte Schnittkurve hat (`GeometricAlgorithmsSurface::branch_near`).
 4. **Enden.** Aus den Vertices.
 
 Eine Auswahl unter Zweigen gibt es nicht, weil nur der eine entsteht.
 
-| Edge | Startpunkt | Kurve |
+| Edge | bekannte Punkte | Kurve |
 |---|---|---|
-| zwischen Faces mit demselben Bild (glatt, oder beide Abstand 0) | keiner | ihr Bild |
-| am Rand der Faces (eine Face) | keiner | ihr Bild |
-| glatt, verschiedene Abstände (Stufe) | keiner | zwei Bilder und die Stufenfläche |
-| scharf, offen | Newton in der Mitte | der Zweig durch ihn |
-| scharf, geschlossen (Ring) | Newton in der Mitte | der Zweig durch ihn, der sich schließen muss, sonst `EdgeLost` |
-| scharf, Offsets mit geschlossener Form (zwei Ebenen, gemeinsame Achse) | Newton in der Mitte | von der geschlossenen Form der Zweig durch ihn |
-| scharf, eine der Faces mit Abstand 0 (Rand einer Öffnung) | Newton in der Mitte | der Zweig durch ihn |
-| scharf, Newton konvergiert nicht oder verlässt die Bereiche | – | beide Faces doppelt so weit versetzt und neu, bis zu sechs Mal, dann `EdgeLost` |
-| scharf, der Startpunkt liegt weiter als der Abstand von der Gehrung | – | wie die Zeile darüber |
-| scharf, die Offsets berühren sich am Startpunkt, statt sich zu schneiden | Newton | `EdgeLost` |
-| scharf, zwei Zweige kreuzen sich am Startpunkt | Newton | `EdgeLost` |
-| scharf, die neue Edge existiert in der Mitte der alten nicht | Newton | was folgt, scheitert an `Collapses`, `LoopsPass` oder `VertexSplits` |
+| zwischen Faces mit demselben Bild (glatt, oder beide Abstand 0) | keine | ihr Bild |
+| am Rand der Faces (eine Face) | keine | ihr Bild |
+| glatt, verschiedene Abstände (Stufe) | keine | zwei Bilder und die Stufenfläche |
+| scharf, offen | fünf | der Zweig durch den nahe der Mitte |
+| scharf, geschlossen (Ring) | fünf | der Zweig durch ihn, der sich schließen muss, sonst `EdgeLost` |
+| scharf, Offsets mit geschlossener Form (zwei Ebenen, gemeinsame Achse) | fünf | von der geschlossenen Form der Zweig durch ihn |
+| scharf, eine der Faces mit Abstand 0 (Rand einer Öffnung) | fünf | der Zweig durch ihn |
+| scharf, kein Punkt zwischen den Enden (die Offsets treffen sich neben der Edge nicht) | keiner | `EdgeLost` |
+| scharf, die Offsets berühren sich am Punkt, statt sich zu schneiden | – | `EdgeLost` |
+| scharf, der Zweig verlässt zwischen zwei bekannten Punkten den Bereich (er baucht weiter aus als die halbe Sehne) | – | was folgt, scheitert an `VertexSplits` |
 
 Die Suche bleibt der allgemeine Fall, gegen den `branch_near` getestet ist. Offset Surface und Thicken verwenden denselben `skin`.
 
@@ -130,13 +129,21 @@ Die Enden der Edge kommen wie bisher aus den Vertices. Ob das neue Ende vor oder
 | tangential, derselbe Abstand | indefinit: zwei Zweige kreuzen sich | der Zweig durch den Startpunkt bis Q, jenseits von Q derselbe Zweig geradeaus weiter: von den vier halben Richtungen in Q die, die der ankommenden gegenüberliegt. Eine Kurve, ihre Tangente ist in Q stetig |
 | tangential, derselbe Abstand | definit: die Offsets berühren sich nur in Q | `EdgeLost` |
 | tangential, derselbe Abstand | entartet: höhere Ordnung, die Richtungen fallen zusammen | `EdgeLost` |
-| tangential, verschiedene Abstände | – (die Offsets liegen dort parallel auseinander, Q gibt es nicht) | der Zweig durch den Startpunkt; was er nicht erreicht, scheitert wie bisher an `VertexSplits` |
+| tangential, verschiedene Abstände | – (die Offsets liegen dort parallel auseinander, Q gibt es nicht) | der Zweig durch den Punkt nahe der Mitte; neben dem Ende hat die Edge keinen Punkt |
 
 Die erste Zeile ist die heutige Regel. Ist Q zugleich der neue Vertex (alle Faces des Vertex mit demselben Abstand), gilt die Zeile „sein Bild“ der Tabelle der Vertices unverändert, und die Kurve läuft über ihr Ende hinaus.
 
 **Wo es steht:** Der Skin (`edge_plan` in `pm-operations`) sammelt je scharfer, offener Edge die Enden, an denen ihre Faces tangential sind und denselben Abstand haben, und gibt ihre Punkte Q mit. `branch_near` nimmt sie als bekannte Punkte der Schnittkurve; die Verfolgung endet in ihnen, und `branch_through` setzt die gegenüberliegende Hälfte an. Innerhalb der Zone s₀ = √(tol/\|Q(x, x)\|) liegen die Flächen quer zum Zweig weiter beisammen, als Q entfernt ist, die Punkte der Hälften sind dort nicht exakt. Die gemeinsame Kurve ist deshalb die erste Hälfte bis zu ihrem letzten Knoten außerhalb der Zone, zwei quintische Stücke, die sich in Q treffen (Punkt, halbe Richtung, Krümmung), und die andere Hälfte ab ihrem ersten Knoten außerhalb. Hälften in geschlossener Form auf einer Kurve sind diese Kurve über beide Bereiche. Der Offset des Lofts ist exakt ([offset-flaeche.md](offset-flaeche.md#stufen), Stufe 3); mit einem Fit hätten die Flächen statt der Kreuzung zwei Äste einer engen Hyperbel.
 
 Die Zeile „indefinit“ trifft auch zwei gleich große Rundungen, die sich in einer Ellipse schneiden und an einem Ende ihrer Edge tangential sind (6 Teile der Library): Dort ist die Kurve die Ellipse über beide Seiten von Q.
+
+**Der Vertex an einem tangentialen Ende.** Die Ecke dreier Faces, von denen zwei am Vertex tangential sind, hat ihren Punkt nicht aus drei Abständen vom Vertex aus: Die drei Normalen liegen dort in einer Ebene.
+
+| Die zwei tangentialen Faces | Punkt der Ecke |
+|---|---|
+| derselbe Abstand: Die Offsets berühren sich in Q und kreuzen sich in zwei Zweigen, und jeder Zweig erreicht die dritte Face | der Punkt auf dem Zweig, der Q entlang der alten Edge verlässt: Newton startet dort, wo die Gerade durch Q entlang der Edge den Abstand der dritten Face in erster Ordnung erreicht (`MeetingPoint::leaving_touch`). Liegt Q selbst im Abstand der dritten Face, ist es der Punkt |
+| verschiedene Abstände: Die Offsets liegen am Vertex parallel auseinander | der Punkt in den drei Abständen, gesucht vom Punkt einer neuen Edge der Ecke neben dem Vertex aus; er liegt um ein Vielfaches des Abstands entfernt, dort, wo die gerade verlängerte Wand die andere Face trifft ([Verlängerung des Lofts](#verlängerung-des-lofts)) |
+| eine glatte Edge zwischen ihnen | wo das Bild dieser Edge den Abstand der dritten Face erreicht |
 
 **Nicht abgedeckt:** eine Edge, deren Faces in ihrem Inneren tangential werden (konvex, dann konkav). Für sie gälte dieselbe Regel, der Punkt P müsste aber auf der Edge gesucht werden.
 
@@ -200,7 +207,7 @@ Anlass ist der Bug-Report 2026-11-25-201055: derselbe Loft, Hollow 4 mm nach inn
 | Kreisbogen, Ellipse | auf dem Kreis bzw. der Ellipse | Übergang und Strahl |
 | Stück eines Splines | auf dem Rest des Splines, dahinter dessen Verlängerung | Übergang und Strahl |
 
-Dazu gehört die Regel, dass die Bereiche der Faces wachsen, auch wenn ein **Vertex** jenseits liegt (heute nur für Edges): Endet der Zweig einer Edge am Bereich ihrer Faces auf dem Weg zu seinem Vertex, werden beide Faces doppelt so weit versetzt. Das ist als Versuch gebaut und wieder herausgenommen: Ohne die Verlängerung geradeaus wächst der Bereich, und der Vertex kommt trotzdem nicht.
+Die Regel, dass die Bereiche der Faces wachsen, bis der Zweig einer Edge ihren Vertex erreicht, war als Versuch gebaut und ist wieder herausgenommen: Ohne die Verlängerung geradeaus wuchs der Bereich, und der Vertex kam trotzdem nicht. Seit dem Aufbau von unten folgt der Bereich aus dem Punkt des Vertex, der vor den Edges bekannt ist.
 
 **Kosten:** die Auswertung, die Einschlüsse und die Schranken eines Schnitts jenseits von [0, 1] (`CurvePiece`, der Guided Loft entsprechend), die Enden der Spans dort. **Risiko:** Extend, Boolean und Verrundung, die einen Loft über sein u-Ende hinaus verwenden, ändern dort ihre Form.
 
@@ -245,8 +252,8 @@ Die Teile der Library, deren Programm `shell(` ruft (445), nach dem ersten Grund
 | Fall | Teile | R | Berechnung | Stand |
 |---|---|---|---|---|
 | Edges und Vertices zwischen Faces, die bleiben (zwei oder drei geöffnete Faces an einer Ecke) | 6 | eingebettet | die Bilder stimmen überein: die Edge und der Vertex selbst | gebaut |
-| Edge, an der eine Face nicht bis zur Gehrung wuchs (gemessen am Bild der anderen Face, ohne Krümmung) | 5 | eingebettet | Wachstum vom eigenen Bild aus, gestreckt, und verdoppelt, wo die Offsets sich nicht treffen | gebaut |
-| weitere Edge eines Vertex, die weiter als der Abstand von ihrem alten Ende läuft | 3 | eingebettet | die Suche wächst wie für die ersten zwei | gebaut |
+| Edge, an der eine Face nicht bis zu ihrer neuen Edge wuchs | 5 | eingebettet | der Bereich der Face folgt aus den Punkten der neuen Edge | gebaut |
+| weitere Edge eines Vertex, die weiter als der Abstand von ihrem alten Ende läuft | 3 | eingebettet | der Punkt des Vertex ist vor den Edges bekannt | gebaut |
 | Stufe (Rundung tangential an die Öffnung) | 8 | eingebettet | Stufenfläche | gebaut |
 | Bohrung oder Boss nahe der Wand, Ring dünner als 2t (`LoopsPass` an inneren Loops) | 16 | durchdrungen | Zerlegung an inneren Loops und Shells | gebaut |
 | Rundung, Bogen, Kugel- oder Torusecke mit r ≤ t, Kegel über seine Spitze (`SurfaceEnds`) | 18 | umgestülpt | | offen |
@@ -288,3 +295,4 @@ Gemessen mit `library run --out` über die 445 Teile, auf main mit diesem Branch
 - 22.11. (Branch des Regularisierens): Bilder, die übereinstimmen (Abstand 0), Wachstum vom eigenen Bild, die Suche weiterer Edges eines Vertex, Zerlegung an Shells und inneren Loops, Stufen: 226 der 445 Teile mit `shell(` korrekt (vorher 198); auf dem neueren main 237 (main 209).
 - Zeit: Bei Lofts bestimmen die Fits der Offsets der NURBS-Flächen und der Boolean die Kosten (Teil 00495736: Plan 17 s, Boolean 17 s, Prüfung auf Durchdringung 0,2 s); Teil 00955558 läuft in die Zeitgrenze.
 - 26.11.: Vertices, die sich teilen, und die gerade Verlängerung des Lofts für den Skin gebaut, dazu die Knicke der Offset-Fläche (siehe [offset-flaeche.md](offset-flaeche.md#knicke)). Die Reports 181832, 182236, 201055, 201929, 202059, 202134 und 214759 bauen; 213439 scheitert sauber an `CrossesItself` (nach 3,4 s, offener Punkt 5). Thicken an einer geteilten Randecke ist für ebene Seiten gebaut; 213724 scheitert an der gekrümmten Seite sauber mit `SideFails` (offener Punkt 3).
+- 26.11. (Aufbau von unten): Der Skin baut erst Punkte, dann Faces, dann Edges, dann Vertices („Aufbau von unten nach oben“). Die Schätzung der Gehrung, das Verdoppeln der Bereiche und die Suche der Vertices als Treffen zweier Kurven sind entfernt. Alle Part-Tests bauen dieselben Formen.

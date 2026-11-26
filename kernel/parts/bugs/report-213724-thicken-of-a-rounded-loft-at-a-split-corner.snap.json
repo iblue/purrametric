@@ -128,18 +128,18 @@
     {
       "feature": "Thicken 1",
       "counters": {
-        "BandParts": 22,
-        "CurveEvaluations": 278978,
+        "BandParts": 26,
+        "CurveEvaluations": 274385,
         "Fits": 21,
-        "IsolationParts": 1272,
+        "IsolationParts": 862,
         "MarchingSteps": 117,
-        "NewtonSolves": 9312,
-        "NewtonSteps": 11127,
-        "NotConverged": 21,
-        "Projections": 537,
+        "NewtonSolves": 9567,
+        "NewtonSteps": 12186,
+        "NotConverged": 66,
+        "Projections": 218,
         "QuadratureIntervals": 254,
-        "RootSteps": 239,
-        "SurfaceEvaluations": 233347,
+        "RootSteps": 108,
+        "SurfaceEvaluations": 248308,
         "SurfaceIntersections": 2
       }
     }

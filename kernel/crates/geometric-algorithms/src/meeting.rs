@@ -1,0 +1,759 @@
+//! Points with a known start: the point at given distances from three surfaces, and the place where a curve lifted off
+//! its surface reaches a given distance from another surface. Each is one small system that Newton solves from a start
+//! the caller knows; nothing is searched, and nothing is asked of a surface beyond its points and derivatives near
+//! that start.
+//!
+//! They are the points an operation builds its vertices from before it builds an edge: the corner of three faces that
+//! each move by a distance is the point at those distances from their three surfaces, whatever the offset of each
+//! surface is as a surface; a corner where an edge keeps its image on one face is the place where that image reaches
+//! the distance of the next face. A distance of 0 is the surface itself, so the point of three surfaces is the case of
+//! three distances 0. Where two of the three surfaces touch at the start, the three distances have two points beside
+//! it, and the direction of the branch that is meant tells which ([`MeetingPoint::leaving_touch`]).
+
+use pm_geometry::{Carrier, PCurveEval, Surface, SurfaceEval};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, NEWTON_MAX_STEPS, Newton, SolveError, Vec2,
+    Vec3, classify,
+};
+
+use crate::PROJECTION_TARGET;
+
+/// A surface and a signed distance from it: the points S(u, v) + distance · n(u, v), n the unit normal S_u × S_v of
+/// the surface, as far as each has (u, v) for its foot on the surface.
+///
+/// # Cost
+/// A reference and 24 bytes, `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub struct AtDistance<'s> {
+    /// The surface the distance is measured from.
+    pub surface: &'s Surface,
+    /// The signed distance along the normal of the surface, in mm: 0 for the surface itself, negative against its
+    /// normal.
+    pub distance: f64,
+    /// (u, v) near the foot of the point sought: where the foot is first sought from, and the turn a periodic
+    /// parameter is taken in.
+    pub near: Vec2,
+}
+
+impl AtDistance<'_> {
+    /// The part of the parameter plane the foot of a point is sought in: where the surface is defined and regular.
+    fn region(&self) -> Box2 {
+        self.surface.domain(Box2::unbounded()).range
+    }
+
+    /// How far `p` lies from where it should: its signed distance from the surface along the normal at its foot, less
+    /// the distance asked, with the foot (sought from `from`, within `region`) and the unit normal there. None where
+    /// no foot is found from there or the surface has no normal at it.
+    ///
+    /// # Cost
+    /// One foot ([`Surface::foot`]) and the first derivatives of the surface there.
+    fn miss(&self, region: Box2, p: Vec3, from: Vec2) -> Option<(f64, Vec2, Vec3)> {
+        let foot = self.surface.foot(p, from, region, PROJECTION_TARGET).ok()?;
+        let at = self.surface.derivatives(foot.x, foot.y, 1);
+        let normal = at.normal()?;
+        Some(((p - at.at(0, 0)).dot(normal) - self.distance, foot, normal))
+    }
+}
+
+/// A point at given distances from three surfaces.
+///
+/// Invariant: the signed distance of `position` from each surface, along the normal at `feet` of it, is the distance
+/// asked: within [`CORRECTOR_TARGET`] from [`MeetingPoint::at_distances`]; within the tolerance given to
+/// [`MeetingPoint::leaving_touch`] where the touch itself is the point.
+///
+/// # Cost
+/// 72 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeetingPoint {
+    /// The point.
+    pub position: Vec3,
+    /// (u, v) of its foot on each surface, in their order.
+    pub feet: [Vec2; 3],
+}
+
+impl MeetingPoint {
+    /// The point near `start` that lies at the distance of each of `sides` from its surface.
+    ///
+    /// Newton on the point: the signed distance of a point from a surface has the unit normal at its foot for its
+    /// gradient, so the three distances are three equations in the three coordinates whose Jacobian has the three
+    /// normals for its rows. The first step from a start on all three surfaces is the common point of the three
+    /// tangent planes, each moved by its distance. A step to a point without a foot on one of the surfaces is
+    /// shortened like one that does not improve.
+    ///
+    /// # Parameters
+    /// - `sides`: the three surfaces with the distance from each and (u, v) near the foot on each. A plane through a
+    ///   point with the distance 0 holds the point sought in that plane, e.g. across an edge.
+    /// - `start`: the point Newton starts from, in mm, near the one sought: e.g. the common point of the three
+    ///   surfaces, whose moved neighbour is sought.
+    ///
+    /// # Returns
+    /// The point with its feet on the three surfaces.
+    ///
+    /// # Preconditions
+    /// Every distance is finite, `start` is finite, and every `near` lies where its surface is defined.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] where the three normals lie in one plane at an iterate (two of the surfaces are
+    /// tangent there, or all three contain one direction): the distances leave a line or nothing, not a point;
+    /// [`SolveError::Unheld`] where `start` has no foot on one of the surfaces; [`SolveError::NotConverged`] where
+    /// Newton does not reach [`CORRECTOR_TARGET`], also because the point would lie beyond the end of a surface.
+    ///
+    /// # Cost
+    /// Per step of Newton three feet and three evaluations of first derivatives, no allocation; a few steps from a
+    /// start in the basin of convergence.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{AtDistance, MeetingPoint};
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // The three coordinate planes, with their normals along z, x and y, moved by 1, 2 and 3: they meet in (2, 3, 1).
+    /// let plane = |normal: Vec3, x: Vec3| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, normal, x).expect("a frame")));
+    /// let (floor, wall, side) = (plane(Vec3::Z, Vec3::X), plane(Vec3::X, Vec3::Y), plane(Vec3::Y, Vec3::Z));
+    /// let at = |surface, distance| AtDistance { surface, distance, near: Vec2::ZERO };
+    /// let corner = MeetingPoint::at_distances([at(&floor, 1.0), at(&wall, 2.0), at(&side, 3.0)], Vec3::ZERO)
+    ///     .expect("three planes across each other");
+    /// assert!(corner.position.coincides(Vec3::new(2.0, 3.0, 1.0), 1e-9));
+    /// ```
+    pub fn at_distances(sides: [AtDistance<'_>; 3], start: Vec3) -> Result<MeetingPoint, SolveError> {
+        assert!(
+            start.is_finite() && sides.iter().all(|side| side.distance.is_finite()),
+            "a point is sought from a finite start at finite distances, got {start:?} and {sides:?}"
+        );
+        let regions = sides.map(|side| side.region());
+        let mut feet = sides.map(|side| side.near);
+        let system = |x: &[f64; 3]| {
+            let p = Vec3::new(x[0], x[1], x[2]);
+            let mut values = [0.0; 3];
+            let mut jacobian = [[0.0; 3]; 3];
+            for k in 0..3 {
+                let Some((miss, foot, normal)) = sides[k].miss(regions[k], p, feet[k]) else {
+                    return (values, jacobian, false);
+                };
+                feet[k] = foot;
+                values[k] = miss;
+                jacobian[k] = [normal.x, normal.y, normal.z];
+            }
+            (values, jacobian, true)
+        };
+        let unbounded = ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
+        let x = Newton::solve_held(
+            system,
+            [start.x, start.y, start.z],
+            unbounded,
+            CORRECTOR_TARGET,
+            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+        )?;
+        let position = Vec3::new(x[0], x[1], x[2]);
+        // The feet of the point itself: the last evaluation of the system may have been a step that was not taken.
+        let mut at = feet;
+        for k in 0..3 {
+            let (_, foot, _) = sides[k]
+                .miss(regions[k], position, feet[k])
+                .ok_or(SolveError::NotConverged)?;
+            at[k] = foot;
+        }
+        Ok(MeetingPoint { position, feet: at })
+    }
+
+    /// The point at the distances of three surfaces of which the first two touch: where the branch of the points at
+    /// the distances of the two that leaves their touch along `along` reaches the distance of the third.
+    ///
+    /// Two surfaces that are tangent at a point, but not around it, cross there in two branches. Near the point each
+    /// branch reaches the distance of a third surface once, so the three distances do not tell one point, and Newton
+    /// has no step at the touch itself, where two of the three normals are one. The direction of the branch at the
+    /// touch tells the point: Newton starts where the line through `touch` along `along` reaches the distance of the
+    /// third surface to first order, a place that lies on that branch to first order and off the touch, where the two
+    /// normals have parted ([`MeetingPoint::at_distances`]). Where `touch` itself lies at the distance of the third
+    /// within `tol`, it is the point.
+    ///
+    /// # Parameters
+    /// - `touching`: the two surfaces that touch, each with its distance and (u, v) near the foot of `touch` on it.
+    /// - `third`: the third surface with its distance and (u, v) near the foot of `touch` on it.
+    /// - `touch`: the point at the distances of the two at which they are tangent, in mm: e.g. the image of the end
+    ///   of an edge at which its two faces are tangent, on the offsets of both.
+    /// - `along`: the direction of the branch at `touch`, either way along it and of any length.
+    /// - `tol`: how near to a distance counts as at it for `touch`, in mm.
+    ///
+    /// # Returns
+    /// The point with its feet on the two touching surfaces and on the third, in that order.
+    ///
+    /// # Preconditions
+    /// `touch` is finite and lies at the distances of the two `touching` surfaces within `tol`; `tol` is positive;
+    /// every distance is finite and every `near` lies where its surface is defined.
+    ///
+    /// # Errors
+    /// [`SolveError::Unheld`] where `touch` has no foot on one of the surfaces; [`SolveError::Singular`] where
+    /// `along` has no direction or runs across the normal of the third surface at the foot of `touch`, so that the
+    /// line reaches its distance nowhere; those of [`MeetingPoint::at_distances`] from the start on the line.
+    ///
+    /// # Cost
+    /// One foot on the third surface and that of [`MeetingPoint::at_distances`]; three feet where `touch` is the
+    /// point.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{AtDistance, MeetingPoint};
+    /// use pm_geometry::{Frame, Plane, Surface, Torus};
+    /// use pm_numerics::{Vec2, Vec3, sqrt};
+    ///
+    /// // A torus about z with the radii 10 and 3 and the plane x = 7 touch at (7, 0, 0), on the inner equator, and
+    /// // cross there in two branches that leave along (0, 1, ±√(3/7)). The plane y = 0.4 cuts both; the direction
+    /// // tells which of the two points is meant.
+    /// let frame = |origin, z, x| Frame::new(origin, z, x).expect("not parallel");
+    /// let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z, Vec3::X), 10.0, 3.0));
+    /// let touching = Surface::Plane(Plane::new(frame(Vec3::new(7.0, 0.0, 0.0), Vec3::X, Vec3::Y)));
+    /// let cut = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.4, 0.0), Vec3::Y, Vec3::Z)));
+    /// let at = |surface, near| AtDistance { surface, distance: 0.0, near };
+    /// let inner = Vec2::new(0.0, std::f64::consts::PI);
+    /// let touch = Vec3::new(7.0, 0.0, 0.0);
+    /// let slope = sqrt(3.0 / 7.0);
+    /// let off_axis = sqrt(49.0 + 0.16) - 10.0;
+    /// let height = sqrt(9.0 - off_axis * off_axis);
+    /// for sign in [1.0, -1.0] {
+    ///     let along = Vec3::new(0.0, 1.0, sign * slope);
+    ///     let sides = [at(&torus, inner), at(&touching, Vec2::ZERO)];
+    ///     let found = MeetingPoint::leaving_touch(sides, at(&cut, Vec2::ZERO), touch, along, 1e-5)
+    ///         .expect("the branch crosses the plane");
+    ///     assert!(found.position.coincides(Vec3::new(7.0, 0.4, sign * height), 1e-7));
+    /// }
+    /// ```
+    pub fn leaving_touch(
+        touching: [AtDistance<'_>; 2],
+        third: AtDistance<'_>,
+        touch: Vec3,
+        along: Vec3,
+        tol: f64,
+    ) -> Result<MeetingPoint, SolveError> {
+        assert!(
+            touch.is_finite() && tol.is_finite(),
+            "a point is sought from a finite touch with a finite tolerance, got {touch:?} and {tol}"
+        );
+        let (miss, foot, normal) = third
+            .miss(third.region(), touch, third.near)
+            .ok_or(SolveError::Unheld)?;
+        match classify(miss, tol) {
+            Comparison::Within => {
+                let mut feet = [touching[0].near, touching[1].near, foot];
+                for k in 0..2 {
+                    let (_, at, _) = touching[k]
+                        .miss(touching[k].region(), touch, touching[k].near)
+                        .ok_or(SolveError::Unheld)?;
+                    feet[k] = at;
+                }
+                return Ok(MeetingPoint { position: touch, feet });
+            }
+            Comparison::Less | Comparison::Greater => {}
+        }
+        let along = along.normalized().ok_or(SolveError::Singular)?;
+        // The distance from the third surface changes along the line by the part of its direction along the normal.
+        let rate = normal.dot(along);
+        match classify(rate, ANGULAR_RESOLUTION) {
+            Comparison::Within => return Err(SolveError::Singular),
+            Comparison::Less | Comparison::Greater => {}
+        }
+        let start = touch - along * (miss / rate);
+        let third = AtDistance { near: foot, ..third };
+        MeetingPoint::at_distances([touching[0], touching[1], third], start)
+    }
+}
+
+/// A curve on a surface lifted off it: the points S(c(t)) + lift · n(c(t)) for the curve c in the parameter plane of
+/// the surface S, n the unit normal S_u × S_v. The image of an edge of a face on the offset of that face, without the
+/// offset as a surface.
+///
+/// # Cost
+/// The carrier (a reference and a curve in the parameter plane, cheap to clone) and 8 bytes.
+#[derive(Clone, Debug)]
+pub struct LiftedCurve<'s> {
+    /// The surface and the curve in its parameter plane.
+    pub carrier: Carrier<'s>,
+    /// The signed distance along the normal of the surface, in mm; 0 for the curve on the surface itself.
+    pub lift: f64,
+}
+
+/// A place of a lifted curve at a distance from a surface.
+///
+/// Invariant: `position` is the point of the lifted curve at `t`, and its signed distance from the surface, along the
+/// normal at `foot`, is the distance asked within [`CORRECTOR_TARGET`]. Established by [`LiftedCurve::reaching`].
+///
+/// # Cost
+/// 48 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiftedPoint {
+    /// The parameter of the curve.
+    pub t: f64,
+    /// The point of the lifted curve there.
+    pub position: Vec3,
+    /// (u, v) of its foot on the surface it is measured from.
+    pub foot: Vec2,
+}
+
+impl LiftedCurve<'_> {
+    /// The point of the lifted curve at `t` and its derivative by t: S + lift · n and S′ + lift · n′ along the curve,
+    /// n′ by Weingarten's rule. None where the surface has no normal there.
+    ///
+    /// # Parameters
+    /// - `t`: the parameter of the curve in the parameter plane.
+    ///
+    /// # Returns
+    /// The point and its velocity, in mm and mm per unit of the parameter.
+    ///
+    /// # Preconditions
+    /// The curve in the parameter plane is defined at `t`, and the surface where it lies there.
+    ///
+    /// # Cost
+    /// One evaluation of the curve with its first derivative and of the surface with its second ones.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_geometric_algorithms::LiftedCurve;
+    /// use pm_geometry::{Carrier, Cylinder, Frame, Line2, PCurve, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // The circle at the height 3 around a cylinder of radius 5, lifted by 2: the circle of radius 7 at that height,
+    /// // run at the speed 7 per radian.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 5.0));
+    /// let around = PCurve::Line2(Line2::new(Vec2::new(0.0, 3.0), Vec2::new(1.0, 0.0)));
+    /// let lifted = LiftedCurve { carrier: Carrier { surface: &cylinder, pcurve: around }, lift: 2.0 };
+    /// let (point, velocity) = lifted.point(FRAC_PI_2).expect("a cylinder has a normal everywhere");
+    /// assert!(point.coincides(Vec3::new(0.0, 7.0, 3.0), 1e-12));
+    /// assert!(velocity.coincides(Vec3::new(-7.0, 0.0, 0.0), 1e-12));
+    /// ```
+    pub fn point(&self, t: f64) -> Option<(Vec3, Vec3)> {
+        let on = self.carrier.pcurve.derivatives(t, 1);
+        let (uv, rate) = (on.at(0), on.at(1));
+        let at = self.carrier.surface.derivatives(uv.x, uv.y, 2);
+        let normal = at.oriented_normal(at.normal()?)?;
+        let position = at.at(0, 0) + normal.n * self.lift;
+        let velocity = at.image(rate) + (normal.nu * rate.x + normal.nv * rate.y) * self.lift;
+        Some((position, velocity))
+    }
+
+    /// The place near `start` where the lifted curve lies at the distance of `side` from its surface.
+    ///
+    /// Newton on the parameter: the signed distance of the point from the surface changes along the curve by the part
+    /// of its velocity along the normal at the foot. A step to a parameter whose point has no foot is shortened like
+    /// one that does not improve; the parameter stays where the curve in the parameter plane is defined.
+    ///
+    /// # Parameters
+    /// - `side`: the surface, the distance from it, and (u, v) near the foot of the place sought.
+    /// - `start`: the parameter Newton starts from, near the place sought: e.g. the end of an edge whose image is
+    ///   sought where it meets the offset of the face beyond the next edge.
+    ///
+    /// # Returns
+    /// The parameter, the point of the lifted curve there and its foot on the surface of `side`.
+    ///
+    /// # Preconditions
+    /// `start` lies where the curve in the parameter plane is defined; the lift and the distance are finite; `near`
+    /// lies where the surface of `side` is defined.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] where the curve runs along the surface at the distance, with no part of its velocity
+    /// along the normal; [`SolveError::Unheld`] where the point at `start` has no foot; [`SolveError::NotConverged`]
+    /// where Newton does not reach [`CORRECTOR_TARGET`], also because the place would lie beyond an end of the curve.
+    ///
+    /// # Cost
+    /// Per step of Newton one point of the lifted curve and one foot, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{AtDistance, LiftedCurve};
+    /// use pm_geometry::{Carrier, Frame, Line2, PCurve, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // The x axis on the plane z = 0, lifted by 1 to the height 1, and the wall x = 4 with its normal along x: the
+    /// // lifted line lies 2 in front of the wall, against its normal, at x = 2.
+    /// let floor = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let wall = Surface::Plane(Plane::new(Frame::new(Vec3::new(4.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("a frame")));
+    /// let along_x = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    /// let lifted = LiftedCurve { carrier: Carrier { surface: &floor, pcurve: along_x }, lift: 1.0 };
+    /// let side = AtDistance { surface: &wall, distance: -2.0, near: Vec2::ZERO };
+    /// let place = lifted.reaching(side, 0.0).expect("the line runs across the wall");
+    /// assert!((place.t - 2.0).abs() < 1e-9);
+    /// assert!(place.position.coincides(Vec3::new(2.0, 0.0, 1.0), 1e-9));
+    /// ```
+    pub fn reaching(&self, side: AtDistance<'_>, start: f64) -> Result<LiftedPoint, SolveError> {
+        assert!(
+            start.is_finite() && self.lift.is_finite() && side.distance.is_finite(),
+            "a place of a lifted curve is sought from a finite start at finite distances, got {start}, {} and {}",
+            self.lift,
+            side.distance
+        );
+        let defined = self
+            .carrier
+            .pcurve
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .ok_or(SolveError::Unheld)?;
+        let region = side.region();
+        let mut foot = side.near;
+        let system = |t: &[f64; 1]| {
+            let found = self
+                .point(t[0])
+                .and_then(|(position, velocity)| Some((side.miss(region, position, foot)?, velocity)));
+            match found {
+                Some(((miss, at, normal), velocity)) => {
+                    foot = at;
+                    ([miss], [[normal.dot(velocity)]], true)
+                }
+                None => ([0.0], [[0.0]], false),
+            }
+        };
+        let t = Newton::solve_held(
+            system,
+            [start],
+            ([defined.lo()], [defined.hi()]),
+            CORRECTOR_TARGET,
+            (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
+        )?[0];
+        // The point and its foot at the parameter itself: the last evaluation may have been a step that was not taken.
+        let (position, _) = self.point(t).ok_or(SolveError::NotConverged)?;
+        let (_, foot, _) = side.miss(region, position, foot).ok_or(SolveError::NotConverged)?;
+        Ok(LiftedPoint { t, position, foot })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pm_geometry::{Cylinder, Line2, NurbsSurface, PCurve, Sphere, Torus};
+    use pm_numerics::sqrt;
+
+    use super::*;
+    use crate::surface_test_support::{frame, plane};
+
+    /// How near a point of the tests lies to where it is expected: far above the target of Newton, far below any
+    /// length of the fixtures.
+    const NEAR: f64 = 1e-7;
+
+    fn at<'s>(surface: &'s Surface, distance: f64, near: Vec2) -> AtDistance<'s> {
+        AtDistance {
+            surface,
+            distance,
+            near,
+        }
+    }
+
+    /// The signed distance of `p` from `surface` along the normal at its foot near `near`.
+    fn signed_distance(surface: &Surface, p: Vec3, near: Vec2) -> f64 {
+        let side = at(surface, 0.0, near);
+        side.miss(side.region(), p, near).expect("a foot").0
+    }
+
+    /// The graph z = f(x, y) over a square of half the width 4, at (u, v) = (x, y).
+    fn graph(f: impl Fn(f64, f64) -> f64) -> Surface {
+        let breaks = vec![-4.0, 0.5, 4.0];
+        let (s, off) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| Ok(Vec3::new(x, y, f(x, y))))
+            .expect("a smooth graph");
+        assert!(off < 1e-9, "{off}");
+        Surface::Nurbs(Arc::new(s))
+    }
+
+    #[test]
+    fn three_planes_moved_meet_in_the_point_of_their_distances() {
+        // Three planes through the origin, none at right angles to another: the point at the distances d from them
+        // solves n_i · x = d_i.
+        let normals = [
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 1.0),
+            Vec3::new(0.3, 1.0, -0.2),
+        ];
+        let planes = normals.map(|n| plane(Vec3::ZERO, n));
+        let distances = [1.5, -0.7, 2.0];
+        let sides = [0, 1, 2].map(|k| at(&planes[k], distances[k], Vec2::ZERO));
+        let found = MeetingPoint::at_distances(sides, Vec3::ZERO).expect("three planes across each other");
+        for k in 0..3 {
+            let normal = planes[k].normal(0.0, 0.0);
+            assert!((found.position.dot(normal) - distances[k]).abs() < NEAR, "plane {k}");
+            let foot = planes[k].eval(found.feet[k].x, found.feet[k].y);
+            assert!(
+                (found.position - foot - normal * distances[k]).length() < NEAR,
+                "foot {k}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_point_of_three_surfaces_is_the_point_at_three_distances_of_zero() {
+        // A sphere of radius 5 about the origin, the plane z = 3 and the plane y = 0: they meet at (±4, 0, 3), and the
+        // start decides which.
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
+        let lid = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let wall = plane(Vec3::ZERO, Vec3::Y);
+        for sign in [1.0, -1.0] {
+            let start = Vec3::new(3.0 * sign, 0.5, 2.0);
+            let sides = [
+                at(&sphere, 0.0, Vec2::new(0.1, 0.5)),
+                at(&lid, 0.0, Vec2::ZERO),
+                at(&wall, 0.0, Vec2::ZERO),
+            ];
+            let found = MeetingPoint::at_distances(sides, start).expect("three surfaces across each other");
+            assert!(
+                found.position.coincides(Vec3::new(4.0 * sign, 0.0, 3.0), NEAR),
+                "{found:?}"
+            );
+            assert!(
+                sphere
+                    .eval(found.feet[0].x, found.feet[0].y)
+                    .coincides(found.position, NEAR)
+            );
+        }
+    }
+
+    #[test]
+    fn a_corner_of_curved_faces_moves_to_the_distances_from_each() {
+        // A cylinder of radius 3 about z, a sphere beside it and a graph without a closed form, whose normals near
+        // (3, 1, 3) point three ways, each moved by its own distance: the point found lies at those distances from
+        // all three, measured from the surfaces themselves.
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 3.0));
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::new(0.0, 4.0, 3.0), Vec3::Z), 4.2));
+        let wave = graph(|x, y| 0.01 * x * x - 0.005 * x * y + 3.0);
+        let surfaces = [&cylinder, &sphere, &wave];
+        let nears = [Vec2::new(0.3, 3.0), Vec2::new(-0.8, 0.0), Vec2::new(3.0, 1.0)];
+        let distances = [0.4, -0.3, 0.25];
+        let sides = [0, 1, 2].map(|k| at(surfaces[k], distances[k], nears[k]));
+        let found = MeetingPoint::at_distances(sides, Vec3::new(3.0, 1.0, 3.0)).expect("a corner of three faces");
+        for k in 0..3 {
+            let off = signed_distance(surfaces[k], found.position, found.feet[k]);
+            assert!((off - distances[k]).abs() < NEAR, "surface {k}: {off}");
+        }
+    }
+
+    #[test]
+    fn surfaces_whose_normals_lie_in_one_plane_meet_in_no_point() {
+        // Two parallel planes and a third: the distances leave no point. Three planes that share a line: a line.
+        let (low, high) = (plane(Vec3::ZERO, Vec3::Z), plane(Vec3::new(0.0, 0.0, 2.0), Vec3::Z));
+        let wall = plane(Vec3::ZERO, Vec3::X);
+        let sides = [
+            at(&low, 0.0, Vec2::ZERO),
+            at(&high, 0.0, Vec2::ZERO),
+            at(&wall, 0.0, Vec2::ZERO),
+        ];
+        assert_eq!(MeetingPoint::at_distances(sides, Vec3::ZERO), Err(SolveError::Singular));
+        let fan = [Vec3::X, Vec3::Y, Vec3::new(1.0, 1.0, 0.0)].map(|n| plane(Vec3::ZERO, n));
+        let sides = [0, 1, 2].map(|k| at(&fan[k], 1.0, Vec2::ZERO));
+        assert_eq!(MeetingPoint::at_distances(sides, Vec3::ZERO), Err(SolveError::Singular));
+    }
+
+    /// A torus about z with the radii 10 and 3, the plane that touches it at its inner equator at (7, 0, 0) with the
+    /// normal of the torus there, and (u, v) of that point on the torus and its normal.
+    fn torus_and_touching_plane() -> (Surface, Surface, Vec2, Vec3) {
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 10.0, 3.0));
+        let side = at(&torus, 0.0, Vec2::new(0.0, std::f64::consts::PI));
+        let (_, inner, normal) = side
+            .miss(side.region(), Vec3::new(7.0, 0.0, 0.0), side.near)
+            .expect("a foot");
+        let touching = plane(Vec3::new(7.0, 0.0, 0.0), normal);
+        (torus, touching, inner, normal)
+    }
+
+    #[test]
+    fn the_direction_of_a_branch_tells_the_point_beside_a_touch() {
+        // The torus and the plane both moved by 0.5 along their common normal touch at the image of (7, 0, 0): the
+        // tube then has the radius 3 ± 0.5 and the plane lies at x = 7 ∓ 0.5, by the side the normal of the torus
+        // points to. They cross in two branches that leave the touch along (0, 1, ±√(tube / x)). The plane y = c cuts
+        // each of them once near the touch, at z = ±√(tube² − (√(x² + c²) − 10)²).
+        let (torus, touching, inner, normal) = torus_and_touching_plane();
+        let d = 0.5;
+        let touch = Vec3::new(7.0, 0.0, 0.0) + normal * d;
+        let x = touch.x;
+        let tube = 10.0 - x;
+        let slope = sqrt(tube / x);
+        for c in [0.4, -0.4] {
+            let cut = plane(Vec3::new(0.0, c, 0.0), Vec3::Y);
+            let off_axis = sqrt(x * x + c * c) - 10.0;
+            let height = sqrt(tube * tube - off_axis * off_axis);
+            for sign in [1.0, -1.0] {
+                let along = Vec3::new(0.0, 1.0, sign * slope);
+                let sides = [at(&torus, d, inner), at(&touching, d, Vec2::ZERO)];
+                let found = MeetingPoint::leaving_touch(sides, at(&cut, 0.0, Vec2::ZERO), touch, along, 1e-5)
+                    .expect("the branch crosses the plane");
+                // The branch along (0, 1, slope) rises with y: beyond the touch it is above, before it below.
+                let expected = Vec3::new(x, c, sign * c.signum() * height);
+                assert!(found.position.coincides(expected, NEAR), "c {c} sign {sign}: {found:?}");
+                // The special case against the general one: the point at the three distances from a start next to it.
+                let sides = [
+                    at(&torus, d, inner),
+                    at(&touching, d, Vec2::ZERO),
+                    at(&cut, 0.0, Vec2::ZERO),
+                ];
+                let general = MeetingPoint::at_distances(sides, expected + Vec3::new(0.01, 0.0, 0.01))
+                    .expect("three surfaces across each other beside the touch");
+                assert!(
+                    found.position.coincides(general.position, NEAR),
+                    "{found:?} {general:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_touch_at_the_third_distance_is_the_point() {
+        // The plane y = 0 runs through the touch: the branches reach it there, where Newton has no step.
+        let (torus, touching, inner, _) = torus_and_touching_plane();
+        let touch = Vec3::new(7.0, 0.0, 0.0);
+        let cut = plane(Vec3::ZERO, Vec3::Y);
+        let sides = [at(&torus, 0.0, inner), at(&touching, 0.0, Vec2::ZERO)];
+        let along = Vec3::new(0.0, 1.0, sqrt(3.0 / 7.0));
+        let found = MeetingPoint::leaving_touch(sides, at(&cut, 0.0, Vec2::ZERO), touch, along, 1e-5)
+            .expect("the touch lies in the plane");
+        assert_eq!(found.position, touch);
+        assert!(torus.eval(found.feet[0].x, found.feet[0].y).coincides(touch, NEAR));
+        assert!(touching.eval(found.feet[1].x, found.feet[1].y).coincides(touch, NEAR));
+        assert!(cut.eval(found.feet[2].x, found.feet[2].y).coincides(touch, NEAR));
+        // A plane that passes the touch within the tolerance counts as through it.
+        let beside = plane(Vec3::new(0.0, 4e-6, 0.0), Vec3::Y);
+        let found = MeetingPoint::leaving_touch(sides, at(&beside, 0.0, Vec2::ZERO), touch, along, 1e-5)
+            .expect("the touch lies at the plane within the tolerance");
+        assert_eq!(found.position, touch);
+    }
+
+    #[test]
+    fn a_branch_that_runs_along_the_third_surface_reaches_no_distance() {
+        // The plane y = 0.4 and a direction across its normal: the line stays at one distance from it. A direction
+        // without a length is none.
+        let (torus, touching, inner, _) = torus_and_touching_plane();
+        let touch = Vec3::new(7.0, 0.0, 0.0);
+        let cut = plane(Vec3::new(0.0, 0.4, 0.0), Vec3::Y);
+        for along in [Vec3::Z, Vec3::ZERO] {
+            let sides = [at(&torus, 0.0, inner), at(&touching, 0.0, Vec2::ZERO)];
+            assert_eq!(
+                MeetingPoint::leaving_touch(sides, at(&cut, 0.0, Vec2::ZERO), touch, along, 1e-5),
+                Err(SolveError::Singular)
+            );
+        }
+    }
+
+    #[test]
+    fn a_plane_across_an_edge_holds_the_point_of_two_faces_in_it() {
+        // The edge of a cylinder of radius 5 and its lid z = 0, both moved by 1 outwards, in the plane y = 0 across
+        // it: the point (6, 0, 1), where the two offsets meet in that plane.
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
+        let lid = plane(Vec3::ZERO, Vec3::Z);
+        let across = plane(Vec3::ZERO, Vec3::Y);
+        let sides = [
+            at(&cylinder, 1.0, Vec2::new(0.0, 0.0)),
+            at(&lid, 1.0, Vec2::ZERO),
+            at(&across, 0.0, Vec2::ZERO),
+        ];
+        let found = MeetingPoint::at_distances(sides, Vec3::new(5.0, 0.0, 0.0)).expect("a mitre");
+        assert!(found.position.coincides(Vec3::new(6.0, 0.0, 1.0), NEAR), "{found:?}");
+    }
+
+    #[test]
+    fn a_lifted_curve_is_the_curve_on_the_surface_moved_along_its_normal() {
+        // A slanted line on a sphere's parameter plane: the lifted point lies the lift from the point of the sphere,
+        // along its normal, and its velocity is the difference quotient of its points.
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 4.0));
+        let slanted = PCurve::Line2(Line2::new(Vec2::new(0.2, 0.1), Vec2::new(0.6, 0.8)));
+        for lift in [0.0, 1.5, -2.0] {
+            let lifted = LiftedCurve {
+                carrier: Carrier {
+                    surface: &sphere,
+                    pcurve: slanted.clone(),
+                },
+                lift,
+            };
+            let t = 0.3;
+            let (point, velocity) = lifted.point(t).expect("off the poles");
+            let uv = slanted.eval(t);
+            let expected = sphere.eval(uv.x, uv.y) + sphere.normal(uv.x, uv.y) * lift;
+            assert!(point.coincides(expected, 1e-12));
+            let step = 1e-6;
+            let (ahead, _) = lifted.point(t + step).expect("off the poles");
+            let (behind, _) = lifted.point(t - step).expect("off the poles");
+            assert!(
+                (velocity - (ahead - behind) * (0.5 / step)).length() < 1e-7,
+                "lift {lift}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lifted_circle_reaches_the_distance_from_a_plane_where_its_offset_does() {
+        // The circle at the height 0 around a cylinder of radius 5 about z, lifted by 2 to the radius 7, and the plane
+        // x = 3 with its normal along x: the lifted circle lies 0.5 beyond the plane at x = 3.5, at the angle
+        // acos(3.5 / 7) = 60°, on the side of the start.
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
+        let around = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+        let lifted = LiftedCurve {
+            carrier: Carrier {
+                surface: &cylinder,
+                pcurve: around,
+            },
+            lift: 2.0,
+        };
+        let wall = plane(Vec3::new(3.0, 0.0, 0.0), Vec3::X);
+        let side = at(&wall, 0.5, Vec2::ZERO);
+        for sign in [1.0, -1.0] {
+            let found = lifted.reaching(side, 0.8 * sign).expect("the circle crosses the plane");
+            let expected = Vec3::new(3.5, sign * 7.0 * sqrt(0.75), 0.0);
+            assert!(found.position.coincides(expected, NEAR), "{found:?}");
+            assert!((found.t - sign * std::f64::consts::FRAC_PI_3).abs() < NEAR);
+            assert!((signed_distance(&wall, found.position, found.foot) - 0.5).abs() < NEAR);
+        }
+    }
+
+    #[test]
+    fn a_lifted_curve_that_runs_along_the_surface_reaches_no_distance() {
+        // A line on the plane z = 0, lifted to z = 1, against the plane z = 5: it never comes nearer.
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let ceiling = plane(Vec3::new(0.0, 0.0, 5.0), Vec3::Z);
+        let lifted = LiftedCurve {
+            carrier: Carrier {
+                surface: &floor,
+                pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+            },
+            lift: 1.0,
+        };
+        let side = at(&ceiling, 0.0, Vec2::ZERO);
+        assert_eq!(lifted.reaching(side, 0.0), Err(SolveError::Singular));
+    }
+
+    #[test]
+    fn the_corner_of_a_lifted_edge_and_a_moved_face_is_the_corner_of_three_moved_faces() {
+        // The special case against the general one: an edge between two planes keeps its image on the first where both
+        // move by one distance; where that image reaches the distance from a third plane is the point at the three
+        // distances.
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let back = plane(Vec3::ZERO, Vec3::Y);
+        let tilted = plane(Vec3::new(4.0, 0.0, 0.0), Vec3::new(1.0, 0.2, -0.3));
+        let (d, e) = (0.75, -0.4);
+        // The edge of floor and back is the x axis; its image on the floor moved by d.
+        let frame_of_floor = match &floor {
+            Surface::Plane(p) => *p.frame(),
+            _ => unreachable!("a plane"),
+        };
+        let origin = frame_of_floor.local(Vec3::ZERO);
+        let along = frame_of_floor.local_vector(Vec3::X);
+        let on_floor = PCurve::Line2(Line2::new(Vec2::new(origin.x, origin.y), Vec2::new(along.x, along.y)));
+        let lifted = LiftedCurve {
+            carrier: Carrier {
+                surface: &floor,
+                pcurve: on_floor,
+            },
+            lift: d,
+        };
+        let special = lifted
+            .reaching(at(&tilted, e, Vec2::ZERO), 3.0)
+            .expect("the image crosses the tilted plane");
+        // The image of the edge on the floor lies at the distance 0 from the back plane, not d: the edge keeps its image
+        // on the floor only.
+        let sides = [
+            at(&floor, d, Vec2::ZERO),
+            at(&back, 0.0, Vec2::ZERO),
+            at(&tilted, e, Vec2::ZERO),
+        ];
+        let general = MeetingPoint::at_distances(sides, Vec3::new(4.0, 0.0, 0.0)).expect("three planes");
+        assert!(
+            special.position.coincides(general.position, NEAR),
+            "{special:?} {general:?}"
+        );
+    }
+}

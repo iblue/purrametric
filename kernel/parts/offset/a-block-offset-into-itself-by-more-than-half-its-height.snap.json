@@ -59,11 +59,11 @@
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 608,
-        "NewtonSolves": 12,
-        "NewtonSteps": 12,
-        "Projections": 132,
-        "SurfaceEvaluations": 60,
+        "CurveEvaluations": 168,
+        "NewtonSolves": 96,
+        "NewtonSteps": 84,
+        "Projections": 60,
+        "SurfaceEvaluations": 804,
         "SurfaceIntersections": 12
       }
     }
