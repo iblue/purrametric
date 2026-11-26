@@ -84,6 +84,20 @@ pub enum Span {
     BlendSew,
     /// Operations: phase D of the blend, the check.
     BlendCheck,
+    /// Operations: the plan of a skin (offset surface, hollow, thicken): all its new geometry, before the world
+    /// changes.
+    SkinPlan,
+    /// Operations: phase 1 of the plan of a skin: the points of its new edges and vertices.
+    SkinPoints,
+    /// Operations: phase 2 of the plan of a skin: the offsets of the surfaces of its faces.
+    SkinFaces,
+    /// Operations: phase 3 of the plan of a skin: the new curves of its edges.
+    SkinEdges,
+    /// Operations: phase 4 of the plan of a skin: its new vertices on those edges, the ranges of the edges between
+    /// them, the step faces and the check that its loops keep their sides.
+    SkinVertices,
+    /// Operations: the body of a skin built from its plan.
+    SkinBuild,
     /// Analysis: tessellation.
     Tessellation,
     /// Analysis: mass properties.
@@ -157,6 +171,12 @@ impl Span {
             Span::BlendWalkBeyond => "BlendWalkBeyond",
             Span::BlendSew => "BlendSew",
             Span::BlendCheck => "BlendCheck",
+            Span::SkinPlan => "SkinPlan",
+            Span::SkinPoints => "SkinPoints",
+            Span::SkinFaces => "SkinFaces",
+            Span::SkinEdges => "SkinEdges",
+            Span::SkinVertices => "SkinVertices",
+            Span::SkinBuild => "SkinBuild",
             Span::Tessellation => "Tessellation",
             Span::MassProperties => "MassProperties",
             Span::DeepCheck => "DeepCheck",
@@ -216,6 +236,12 @@ impl Span {
             | Span::BlendWalkBeyond
             | Span::BlendSew
             | Span::BlendCheck
+            | Span::SkinPlan
+            | Span::SkinPoints
+            | Span::SkinFaces
+            | Span::SkinEdges
+            | Span::SkinVertices
+            | Span::SkinBuild
             | Span::Tessellation
             | Span::MassProperties
             | Span::DeepCheck

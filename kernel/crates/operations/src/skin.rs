@@ -58,6 +58,7 @@ use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef, LaneSpec, LoopSpec,
     VertexId, VertexRef, World,
 };
+use pm_trace::{Module, Span, Trace};
 
 use crate::ruled::{SideMiss, line_between, normal_along, on_side, ruled_side};
 
@@ -1750,142 +1751,156 @@ fn step_plan(
 /// Per place of a sharp edge and per corner at a vertex one point problem, per face one offset of its surface, per
 /// sharp edge the tracing of one branch of two offsets, per end of an edge a projection onto its new curve.
 pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Result<Plan, SkinError> {
-    assert!(!faces.is_empty(), "a skin is the offset of at least one face");
-    assert!(
-        faces.iter().enumerate().all(|(k, face)| !faces[..k].contains(face)),
-        "the faces of a skin are named once each"
-    );
-    let zero = |d: &f64| compare_exact(*d, 0.0, "a distance as given, checked as the precondition") == Ordering::Equal;
-    assert!(
-        distances.len() == faces.len() && distances.iter().all(|d| d.is_finite()) && !distances.iter().all(zero),
-        "a skin has a finite distance per face, not all zero, got {distances:?} for {} faces",
-        faces.len()
-    );
-    let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
-    // The edges and the vertices in the order they first occur in the loops of the faces.
-    let mut edge_ids: Vec<EdgeId> = Vec::new();
-    let mut vertex_ids: Vec<VertexId> = Vec::new();
-    for &face in faces {
-        for lane in world.face(face).lanes() {
-            let edge = lane.edge();
-            if !edge_ids.contains(&edge.id()) {
-                edge_ids.push(edge.id());
-                for vertex in [edge.start(), edge.end()].into_iter().flatten() {
-                    if !vertex_ids.contains(&vertex.id()) {
-                        vertex_ids.push(vertex.id());
+    Trace::span(Span::SkinPlan, Module::Operations, || {
+        assert!(!faces.is_empty(), "a skin is the offset of at least one face");
+        assert!(
+            faces.iter().enumerate().all(|(k, face)| !faces[..k].contains(face)),
+            "the faces of a skin are named once each"
+        );
+        let zero =
+            |d: &f64| compare_exact(*d, 0.0, "a distance as given, checked as the precondition") == Ordering::Equal;
+        assert!(
+            distances.len() == faces.len() && distances.iter().all(|d| d.is_finite()) && !distances.iter().all(zero),
+            "a skin has a finite distance per face, not all zero, got {distances:?} for {} faces",
+            faces.len()
+        );
+        let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
+        // The edges and the vertices in the order they first occur in the loops of the faces.
+        let mut edge_ids: Vec<EdgeId> = Vec::new();
+        let mut vertex_ids: Vec<VertexId> = Vec::new();
+        for &face in faces {
+            for lane in world.face(face).lanes() {
+                let edge = lane.edge();
+                if !edge_ids.contains(&edge.id()) {
+                    edge_ids.push(edge.id());
+                    for vertex in [edge.start(), edge.end()].into_iter().flatten() {
+                        if !vertex_ids.contains(&vertex.id()) {
+                            vertex_ids.push(vertex.id());
+                        }
                     }
                 }
             }
         }
-    }
-    let moving: Vec<Moving> = faces
-        .iter()
-        .zip(distances)
-        .map(|(&face, &distance)| Moving::of(world.face(face), distance))
-        .collect();
-    let kinds: BTreeMap<EdgeId, EdgeKind> = edge_ids
-        .iter()
-        .map(|&id| (id, edge_kind(world.edge(id), &index, &moving)))
-        .collect();
-    let steps: BTreeSet<EdgeId> = kinds
-        .iter()
-        .filter(|&(_, &kind)| kind == EdgeKind::Step)
-        .map(|(&id, _)| id)
-        .collect();
-    // 1. The points: beside the places of the sharp edges, and where the corners at the vertices end.
-    let mut needed: Vec<Needed> = moving.iter().map(Needed::of).collect();
-    let mut places: BTreeMap<EdgeId, Vec<Option<Beside>>> = BTreeMap::new();
-    for &id in &edge_ids {
-        if kinds[&id] != EdgeKind::Sharp {
-            continue;
-        }
-        let edge = world.edge(id);
-        let lanes = lanes_in(edge, &index);
-        let (first, second) = (lanes[0], lanes[1]);
-        let (a, b) = (index[&first.face().id()], index[&second.face().id()]);
-        let found = beside(edge, [first, second], [&moving[a], &moving[b]]);
-        let range = (edge.t0(), edge.t1());
-        let room = lever(moving[a].distance, moving[b].distance);
-        needed[a].hold_beside(first.pcurve(), range, |k| found[k].map(|place| place.uv[0]), room);
-        needed[b].hold_beside(second.pcurve(), range, |k| found[k].map(|place| place.uv[1]), room);
-        places.insert(id, found);
-    }
-    let mut vertex_points_of = Vec::with_capacity(vertex_ids.len());
-    for &id in &vertex_ids {
-        let at = vertex_points(world.vertex(id), &index, &moving, &kinds, &places);
-        for &(face, uv) in at.points.iter().flatten().flat_map(|found| &found.feet) {
-            needed[index[&face]].hold(uv);
-        }
-        for &(face, uv) in at.triples.values().flat_map(|triple| &triple.feet) {
-            needed[index[&face]].hold(uv);
-        }
-        vertex_points_of.push((id, at));
-    }
-    // 2. The offsets of the faces, over what their new edges and vertices need.
-    let mut face_plans = Vec::with_capacity(faces.len());
-    for (k, &id) in faces.iter().enumerate() {
-        face_plans.push((id, face_plan(id, &moving[k], &needed[k])?));
-    }
-    // 3. The new edges, through their known points.
-    let mut edge_plans = Vec::with_capacity(edge_ids.len());
-    for &id in &edge_ids {
-        let beside = places.get(&id).map_or(&[][..], Vec::as_slice);
-        edge_plans.extend(edge_plan(world.edge(id), kinds[&id], &index, &face_plans, beside)?);
-    }
-    // 4. The new vertices on those edges, and the ranges of the edges between them.
-    let by_edge: BTreeMap<Image, &EdgePlan> = edge_plans.iter().map(|(image, plan)| (*image, plan)).collect();
-    let mut vertex_plans = Vec::with_capacity(vertex_ids.len());
-    for (id, at) in &vertex_points_of {
-        vertex_plans.push((
-            *id,
-            vertex_plan(world.vertex(*id), at, &index, &face_plans, &by_edge, &steps)?,
-        ));
-    }
-    let by_vertex: BTreeMap<VertexId, &VertexPlan> = vertex_plans.iter().map(|(id, v)| (*id, v)).collect();
-    let mut ranges = Vec::with_capacity(edge_plans.len());
-    for (image, edge) in &edge_plans {
-        ranges.push(new_range(world.edge(image.edge()), *image, edge, &by_vertex)?);
-    }
-    let mut step_plans = Vec::with_capacity(steps.len());
-    for &step in &steps {
-        let images: Vec<(Image, &EdgePlan, (f64, f64))> = edge_plans
+        let moving: Vec<Moving> = faces
             .iter()
-            .zip(&ranges)
-            .filter(|((image, _), _)| image.edge() == step)
-            .map(|((image, plan), range)| (*image, plan, *range))
+            .zip(distances)
+            .map(|(&face, &distance)| Moving::of(world.face(face), distance))
             .collect();
-        step_plans.push(step_plan(world.edge(step), &index, &face_plans, &images, &by_vertex)?);
-    }
-    // The images of a step and the corners of its face lie on it within its deviation.
-    for step in &step_plans {
-        for (image, plan) in &mut edge_plans {
-            if image.edge() == step.edge {
-                plan.tol = larger_tolerance(plan.tol, step.deviation);
+        let kinds: BTreeMap<EdgeId, EdgeKind> = edge_ids
+            .iter()
+            .map(|&id| (id, edge_kind(world.edge(id), &index, &moving)))
+            .collect();
+        let steps: BTreeSet<EdgeId> = kinds
+            .iter()
+            .filter(|&(_, &kind)| kind == EdgeKind::Step)
+            .map(|(&id, _)| id)
+            .collect();
+        // 1. The points: beside the places of the sharp edges, and where the corners at the vertices end.
+        let (needed, places, vertex_points_of) = Trace::span(Span::SkinPoints, Module::Operations, || {
+            let mut needed: Vec<Needed> = moving.iter().map(Needed::of).collect();
+            let mut places: BTreeMap<EdgeId, Vec<Option<Beside>>> = BTreeMap::new();
+            for &id in &edge_ids {
+                if kinds[&id] != EdgeKind::Sharp {
+                    continue;
+                }
+                let edge = world.edge(id);
+                let lanes = lanes_in(edge, &index);
+                let (first, second) = (lanes[0], lanes[1]);
+                let (a, b) = (index[&first.face().id()], index[&second.face().id()]);
+                let found = beside(edge, [first, second], [&moving[a], &moving[b]]);
+                let range = (edge.t0(), edge.t1());
+                let room = lever(moving[a].distance, moving[b].distance);
+                needed[a].hold_beside(first.pcurve(), range, |k| found[k].map(|place| place.uv[0]), room);
+                needed[b].hold_beside(second.pcurve(), range, |k| found[k].map(|place| place.uv[1]), room);
+                places.insert(id, found);
             }
-        }
-    }
-    for (_, vertex) in &mut vertex_plans {
-        for corner in &mut vertex.corners {
-            let deviation = step_plans
-                .iter()
-                .filter(|s| corner.steps.contains(&s.edge))
-                .fold(0.0, |most, s| larger_tolerance(most, s.deviation));
-            corner.tol = floored_tolerance(larger_tolerance(corner.tol, deviation));
-        }
-    }
-    let plan = Plan {
-        faces: face_plans,
-        edges: edge_plans,
-        vertices: vertex_plans,
-        ranges,
-        steps: step_plans,
-    };
-    for &face in faces {
-        if !loops_keep_sides(world.face(face), &plan, &index) {
-            return Err(SkinError::LoopsPass(face));
-        }
-    }
-    Ok(plan)
+            let mut vertex_points_of = Vec::with_capacity(vertex_ids.len());
+            for &id in &vertex_ids {
+                let at = vertex_points(world.vertex(id), &index, &moving, &kinds, &places);
+                for &(face, uv) in at.points.iter().flatten().flat_map(|found| &found.feet) {
+                    needed[index[&face]].hold(uv);
+                }
+                for &(face, uv) in at.triples.values().flat_map(|triple| &triple.feet) {
+                    needed[index[&face]].hold(uv);
+                }
+                vertex_points_of.push((id, at));
+            }
+            (needed, places, vertex_points_of)
+        });
+        // 2. The offsets of the faces, over what their new edges and vertices need.
+        let face_plans = Trace::span(Span::SkinFaces, Module::Operations, || {
+            let mut face_plans = Vec::with_capacity(faces.len());
+            for (k, &id) in faces.iter().enumerate() {
+                face_plans.push((id, face_plan(id, &moving[k], &needed[k])?));
+            }
+            Ok(face_plans)
+        })?;
+        // 3. The new edges, through their known points.
+        let mut edge_plans = Trace::span(Span::SkinEdges, Module::Operations, || {
+            let mut edge_plans = Vec::with_capacity(edge_ids.len());
+            for &id in &edge_ids {
+                let beside = places.get(&id).map_or(&[][..], Vec::as_slice);
+                edge_plans.extend(edge_plan(world.edge(id), kinds[&id], &index, &face_plans, beside)?);
+            }
+            Ok(edge_plans)
+        })?;
+        // 4. The new vertices on those edges, and the ranges of the edges between them.
+        Trace::span(Span::SkinVertices, Module::Operations, || {
+            let by_edge: BTreeMap<Image, &EdgePlan> = edge_plans.iter().map(|(image, plan)| (*image, plan)).collect();
+            let mut vertex_plans = Vec::with_capacity(vertex_ids.len());
+            for (id, at) in &vertex_points_of {
+                vertex_plans.push((
+                    *id,
+                    vertex_plan(world.vertex(*id), at, &index, &face_plans, &by_edge, &steps)?,
+                ));
+            }
+            let by_vertex: BTreeMap<VertexId, &VertexPlan> = vertex_plans.iter().map(|(id, v)| (*id, v)).collect();
+            let mut ranges = Vec::with_capacity(edge_plans.len());
+            for (image, edge) in &edge_plans {
+                ranges.push(new_range(world.edge(image.edge()), *image, edge, &by_vertex)?);
+            }
+            let mut step_plans = Vec::with_capacity(steps.len());
+            for &step in &steps {
+                let images: Vec<(Image, &EdgePlan, (f64, f64))> = edge_plans
+                    .iter()
+                    .zip(&ranges)
+                    .filter(|((image, _), _)| image.edge() == step)
+                    .map(|((image, plan), range)| (*image, plan, *range))
+                    .collect();
+                step_plans.push(step_plan(world.edge(step), &index, &face_plans, &images, &by_vertex)?);
+            }
+            // The images of a step and the corners of its face lie on it within its deviation.
+            for step in &step_plans {
+                for (image, plan) in &mut edge_plans {
+                    if image.edge() == step.edge {
+                        plan.tol = larger_tolerance(plan.tol, step.deviation);
+                    }
+                }
+            }
+            for (_, vertex) in &mut vertex_plans {
+                for corner in &mut vertex.corners {
+                    let deviation = step_plans
+                        .iter()
+                        .filter(|s| corner.steps.contains(&s.edge))
+                        .fold(0.0, |most, s| larger_tolerance(most, s.deviation));
+                    corner.tol = floored_tolerance(larger_tolerance(corner.tol, deviation));
+                }
+            }
+            let plan = Plan {
+                faces: face_plans,
+                edges: edge_plans,
+                vertices: vertex_plans,
+                ranges,
+                steps: step_plans,
+            };
+            for &face in faces {
+                if !loops_keep_sides(world.face(face), &plan, &index) {
+                    return Err(SkinError::LoopsPass(face));
+                }
+            }
+            Ok(plan)
+        })
+    })
 }
 
 /// The places along a lane at which a loop is tested against the other loops of its face: its start and its middle.
@@ -2216,191 +2231,193 @@ pub(crate) fn solid_skin(
 /// # Cost
 /// O(objects of the faces).
 pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl Fn(SkinCell<'_>) -> Name) -> Skin {
-    // Everything is known: the body is built.
-    let body = world.add_body(kind, name(SkinCell::Body));
-    let shell = world.add_shell(body);
-    let mut vertices = Vec::with_capacity(plan.vertices.len());
-    let mut vertex_of: BTreeMap<(VertexId, usize), VertexId> = BTreeMap::new();
-    for (id, vertex) in &plan.vertices {
-        for (k, &(point, tol)) in vertex.points.iter().enumerate() {
-            let new = world.add_vertex(point, Some(floored_tolerance(tol)), None);
-            vertex_of.insert((*id, k), new);
-            vertices.push((*id, new));
-        }
-    }
-    let vertex_plans: BTreeMap<VertexId, &VertexPlan> = plan.vertices.iter().map(|(id, v)| (*id, v)).collect();
-    // The new vertex at which the end `end` of the image `image` lies, at the old vertex `old`.
-    let at = |old: Option<VertexRef<'_>>, image: Image, end: usize| {
-        old.map(|v| vertex_of[&(v.id(), vertex_plans[&v.id()].on[&(image, end)].0)])
-    };
-    let mut edges = Vec::with_capacity(plan.edges.len());
-    let mut edge_of: BTreeMap<Image, EdgeId> = BTreeMap::new();
-    let mut lane_plans: BTreeMap<LaneId, (&PCurve, bool, Image)> = BTreeMap::new();
-    for ((image, edge), &(lo, hi)) in plan.edges.iter().zip(&plan.ranges) {
-        let old = world.edge(image.edge());
-        // An image of a step borders the step face, across a sharp edge.
-        let smooth = old.is_smooth() && matches!(image, Image::Of(_));
-        let (start, end) = (at(old.start(), *image, 0), at(old.end(), *image, 1));
-        let (start, end) = if edge.reversed { (end, start) } else { (start, end) };
-        let new = world.add_edge(edge.curve.clone(), lo, hi, start, end, Some(edge.tol), None);
-        world.edge_mut(new).set_smooth(smooth);
-        for (lane, pcurve) in &edge.lanes {
-            lane_plans.insert(*lane, (pcurve, edge.reversed, *image));
-        }
-        edge_of.insert(*image, new);
-        edges.push((image.edge(), new));
-    }
-    // The edges between the points of a vertex, and per lane into a vertex those after it in its face, in the order of the
-    // loop: the edge, its direction there and its curve on the offset of the face.
-    let mut corner_of: BTreeMap<(VertexId, usize), EdgeId> = BTreeMap::new();
-    let mut after: BTreeMap<LaneId, Vec<(EdgeId, Direction, &PCurve)>> = BTreeMap::new();
-    for (id, vertex) in &plan.vertices {
-        for (k, corner) in vertex.corners.iter().enumerate() {
-            let (from, to) = (vertex_of[&(*id, corner.ends[0])], vertex_of[&(*id, corner.ends[1])]);
-            let new = world.add_edge(
-                corner.curve.clone(),
-                corner.range.0,
-                corner.range.1,
-                Some(from),
-                Some(to),
-                Some(corner.tol),
-                None,
-            );
-            corner_of.insert((*id, k), new);
-        }
-        let into: BTreeSet<LaneId> = vertex
-            .corners
-            .iter()
-            .flat_map(|corner| corner.faces.iter().map(|(_, lane, _)| *lane))
-            .collect();
-        for lane in into {
-            // From the end of the lane, each edge from where the one before it ended.
-            let (_, _, image) = lane_plans[&lane];
-            let end = match world.lane(lane).direction() {
-                Direction::Along => 1,
-                Direction::Against => 0,
-            };
-            let mut at = vertex.on[&(image, end)].0;
-            let mut rest: Vec<(usize, &PCurve)> = vertex
-                .corners
-                .iter()
-                .enumerate()
-                .flat_map(|(k, corner)| corner.faces.iter().map(move |face| (k, face)))
-                .filter(|(_, (_, l, _))| *l == lane)
-                .map(|(k, (_, _, pcurve))| (k, pcurve))
-                .collect();
-            let path = after.entry(lane).or_default();
-            while let Some(next) = rest.iter().position(|(k, _)| vertex.corners[*k].ends.contains(&at)) {
-                let (k, pcurve) = rest.swap_remove(next);
-                let ends = vertex.corners[k].ends;
-                let (direction, to) = if at == ends[0] {
-                    (Direction::Along, ends[1])
-                } else {
-                    (Direction::Against, ends[0])
-                };
-                path.push((corner_of[&(*id, k)], direction, pcurve));
-                at = to;
+    Trace::span(Span::SkinBuild, Module::Operations, || {
+        // Everything is known: the body is built.
+        let body = world.add_body(kind, name(SkinCell::Body));
+        let shell = world.add_shell(body);
+        let mut vertices = Vec::with_capacity(plan.vertices.len());
+        let mut vertex_of: BTreeMap<(VertexId, usize), VertexId> = BTreeMap::new();
+        for (id, vertex) in &plan.vertices {
+            for (k, &(point, tol)) in vertex.points.iter().enumerate() {
+                let new = world.add_vertex(point, Some(floored_tolerance(tol)), None);
+                vertex_of.insert((*id, k), new);
+                vertices.push((*id, new));
             }
         }
-    }
-    let mut made = Vec::with_capacity(plan.faces.len());
-    for (id, face) in &plan.faces {
-        let old = world.face(*id);
-        let (facing, source) = (old.facing(), old.name().clone());
-        let loops: Vec<LoopSpec> = old
-            .loops()
-            .map(|lane_loop| {
-                let mut lanes = Vec::new();
-                for lane in lane_loop.lanes() {
-                    let (pcurve, reversed, image) = lane_plans[&lane.id()];
-                    let direction = match (lane.direction(), reversed) {
-                        (direction, false) => direction,
-                        (Direction::Along, true) => Direction::Against,
-                        (Direction::Against, true) => Direction::Along,
+        let vertex_plans: BTreeMap<VertexId, &VertexPlan> = plan.vertices.iter().map(|(id, v)| (*id, v)).collect();
+        // The new vertex at which the end `end` of the image `image` lies, at the old vertex `old`.
+        let at = |old: Option<VertexRef<'_>>, image: Image, end: usize| {
+            old.map(|v| vertex_of[&(v.id(), vertex_plans[&v.id()].on[&(image, end)].0)])
+        };
+        let mut edges = Vec::with_capacity(plan.edges.len());
+        let mut edge_of: BTreeMap<Image, EdgeId> = BTreeMap::new();
+        let mut lane_plans: BTreeMap<LaneId, (&PCurve, bool, Image)> = BTreeMap::new();
+        for ((image, edge), &(lo, hi)) in plan.edges.iter().zip(&plan.ranges) {
+            let old = world.edge(image.edge());
+            // An image of a step borders the step face, across a sharp edge.
+            let smooth = old.is_smooth() && matches!(image, Image::Of(_));
+            let (start, end) = (at(old.start(), *image, 0), at(old.end(), *image, 1));
+            let (start, end) = if edge.reversed { (end, start) } else { (start, end) };
+            let new = world.add_edge(edge.curve.clone(), lo, hi, start, end, Some(edge.tol), None);
+            world.edge_mut(new).set_smooth(smooth);
+            for (lane, pcurve) in &edge.lanes {
+                lane_plans.insert(*lane, (pcurve, edge.reversed, *image));
+            }
+            edge_of.insert(*image, new);
+            edges.push((image.edge(), new));
+        }
+        // The edges between the points of a vertex, and per lane into a vertex those after it in its face, in the order of the
+        // loop: the edge, its direction there and its curve on the offset of the face.
+        let mut corner_of: BTreeMap<(VertexId, usize), EdgeId> = BTreeMap::new();
+        let mut after: BTreeMap<LaneId, Vec<(EdgeId, Direction, &PCurve)>> = BTreeMap::new();
+        for (id, vertex) in &plan.vertices {
+            for (k, corner) in vertex.corners.iter().enumerate() {
+                let (from, to) = (vertex_of[&(*id, corner.ends[0])], vertex_of[&(*id, corner.ends[1])]);
+                let new = world.add_edge(
+                    corner.curve.clone(),
+                    corner.range.0,
+                    corner.range.1,
+                    Some(from),
+                    Some(to),
+                    Some(corner.tol),
+                    None,
+                );
+                corner_of.insert((*id, k), new);
+            }
+            let into: BTreeSet<LaneId> = vertex
+                .corners
+                .iter()
+                .flat_map(|corner| corner.faces.iter().map(|(_, lane, _)| *lane))
+                .collect();
+            for lane in into {
+                // From the end of the lane, each edge from where the one before it ended.
+                let (_, _, image) = lane_plans[&lane];
+                let end = match world.lane(lane).direction() {
+                    Direction::Along => 1,
+                    Direction::Against => 0,
+                };
+                let mut at = vertex.on[&(image, end)].0;
+                let mut rest: Vec<(usize, &PCurve)> = vertex
+                    .corners
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(k, corner)| corner.faces.iter().map(move |face| (k, face)))
+                    .filter(|(_, (_, l, _))| *l == lane)
+                    .map(|(k, (_, _, pcurve))| (k, pcurve))
+                    .collect();
+                let path = after.entry(lane).or_default();
+                while let Some(next) = rest.iter().position(|(k, _)| vertex.corners[*k].ends.contains(&at)) {
+                    let (k, pcurve) = rest.swap_remove(next);
+                    let ends = vertex.corners[k].ends;
+                    let (direction, to) = if at == ends[0] {
+                        (Direction::Along, ends[1])
+                    } else {
+                        (Direction::Against, ends[0])
                     };
-                    lanes.push(LaneSpec {
-                        edge: edge_of[&image],
-                        direction,
-                        pcurve: pcurve.clone(),
-                    });
-                    for &(corner, direction, pcurve) in after.get(&lane.id()).into_iter().flatten() {
+                    path.push((corner_of[&(*id, k)], direction, pcurve));
+                    at = to;
+                }
+            }
+        }
+        let mut made = Vec::with_capacity(plan.faces.len());
+        for (id, face) in &plan.faces {
+            let old = world.face(*id);
+            let (facing, source) = (old.facing(), old.name().clone());
+            let loops: Vec<LoopSpec> = old
+                .loops()
+                .map(|lane_loop| {
+                    let mut lanes = Vec::new();
+                    for lane in lane_loop.lanes() {
+                        let (pcurve, reversed, image) = lane_plans[&lane.id()];
+                        let direction = match (lane.direction(), reversed) {
+                            (direction, false) => direction,
+                            (Direction::Along, true) => Direction::Against,
+                            (Direction::Against, true) => Direction::Along,
+                        };
                         lanes.push(LaneSpec {
-                            edge: corner,
+                            edge: edge_of[&image],
                             direction,
                             pcurve: pcurve.clone(),
                         });
+                        for &(corner, direction, pcurve) in after.get(&lane.id()).into_iter().flatten() {
+                            lanes.push(LaneSpec {
+                                edge: corner,
+                                direction,
+                                pcurve: pcurve.clone(),
+                            });
+                        }
                     }
-                }
-                LoopSpec { lanes }
-            })
-            .collect();
-        let new = world.add_face(
-            shell,
-            face.surface.clone(),
-            facing,
-            name(SkinCell::Face(&source)),
-            None,
-            loops,
-        );
-        made.push((*id, new));
-    }
-    for step in &plan.steps {
-        let source = world.edge(step.edge).name().cloned();
-        let loops: Vec<LoopSpec> = step
-            .loops
-            .iter()
-            .map(|lanes| LoopSpec {
-                lanes: lanes
-                    .iter()
-                    .map(|(edge, direction, pcurve)| LaneSpec {
-                        edge: match edge {
-                            StepEdge::Image(image) => edge_of[image],
-                            StepEdge::Corner(vertex, k) => corner_of[&(*vertex, *k)],
-                        },
-                        direction: *direction,
-                        pcurve: pcurve.clone(),
-                    })
-                    .collect(),
-            })
-            .collect();
-        world.add_face(
-            shell,
-            step.surface.clone(),
-            step.facing,
-            name(SkinCell::Step(source.as_ref())),
-            None,
-            loops,
-        );
-    }
-    // A new vertex covers the ends of the curves of its edges and of their curves on the faces. Each of those lies
-    // within the tolerance of its edge of the curve, whose end lies within the planned tolerance of the point: the
-    // vertex takes the largest distance measured, which is at most their sum.
-    for &(_, new) in &vertices {
-        let vertex = world.vertex(new);
-        let deviation = vertex.deviation();
-        let bound = vertex.tolerance()
-            + vertex
-                .edges()
-                .fold(0.0, |most, edge| larger_tolerance(most, edge.tolerance()));
-        assert!(
-            compare_exact(
-                deviation,
-                bound,
-                "a measured deviation against the bound the tolerances of its objects give, as the full check compares"
-            ) != Ordering::Greater,
-            "the ends at a new vertex lie within the tolerances of its point and its edges: {deviation} against {bound}"
-        );
-        world.vertex_mut(new).raise_tol(deviation);
-    }
-    world.regroup_shells(body);
-    Skin {
-        body,
-        faces: made,
-        edges,
-        vertices,
-        points: vertex_of.into_iter().collect(),
-        corners: corner_of.into_iter().collect(),
-    }
+                    LoopSpec { lanes }
+                })
+                .collect();
+            let new = world.add_face(
+                shell,
+                face.surface.clone(),
+                facing,
+                name(SkinCell::Face(&source)),
+                None,
+                loops,
+            );
+            made.push((*id, new));
+        }
+        for step in &plan.steps {
+            let source = world.edge(step.edge).name().cloned();
+            let loops: Vec<LoopSpec> = step
+                .loops
+                .iter()
+                .map(|lanes| LoopSpec {
+                    lanes: lanes
+                        .iter()
+                        .map(|(edge, direction, pcurve)| LaneSpec {
+                            edge: match edge {
+                                StepEdge::Image(image) => edge_of[image],
+                                StepEdge::Corner(vertex, k) => corner_of[&(*vertex, *k)],
+                            },
+                            direction: *direction,
+                            pcurve: pcurve.clone(),
+                        })
+                        .collect(),
+                })
+                .collect();
+            world.add_face(
+                shell,
+                step.surface.clone(),
+                step.facing,
+                name(SkinCell::Step(source.as_ref())),
+                None,
+                loops,
+            );
+        }
+        // A new vertex covers the ends of the curves of its edges and of their curves on the faces. Each of those lies
+        // within the tolerance of its edge of the curve, whose end lies within the planned tolerance of the point: the
+        // vertex takes the largest distance measured, which is at most their sum.
+        for &(_, new) in &vertices {
+            let vertex = world.vertex(new);
+            let deviation = vertex.deviation();
+            let bound = vertex.tolerance()
+                + vertex
+                    .edges()
+                    .fold(0.0, |most, edge| larger_tolerance(most, edge.tolerance()));
+            assert!(
+                compare_exact(
+                    deviation,
+                    bound,
+                    "a measured deviation against the bound the tolerances of its objects give, as the full check compares"
+                ) != Ordering::Greater,
+                "the ends at a new vertex lie within the tolerances of its point and its edges: {deviation} against {bound}"
+            );
+            world.vertex_mut(new).raise_tol(deviation);
+        }
+        world.regroup_shells(body);
+        Skin {
+            body,
+            faces: made,
+            edges,
+            vertices,
+            points: vertex_of.into_iter().collect(),
+            corners: corner_of.into_iter().collect(),
+        }
+    })
 }
 
 #[cfg(test)]
