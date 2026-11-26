@@ -1338,18 +1338,23 @@ pub trait GeometricAlgorithmsSurface {
     /// | cylinder, sphere | the same about the same axis or centre, the radius changed by the distance | (u, v) |
     /// | torus | the same with the minor radius changed by the distance | (u, v) |
     /// | cone | the cone of the same axis and half angle through the moved points | (u, v) moved along v |
+    /// | an offset surface | the offset of its base by both distances | (u, v) |
+    /// | a surface that carries one ([`Surface::carries_offset`]) | the offset surface on it | (u, v) |
+    /// | a round: a blend surface whose cross section is a circle of one radius between two surfaces | the round of the radius changed by the distance between the offsets of its supports, along the same edge | (u, v) |
     /// | every other | a fit of S + distance · n over `region` | (u, v) |
     ///
-    /// The forms above the last are exact and special cases of the fit, which every surface has. Where the distance
-    /// reaches a centre of curvature of the surface on the side it moves to, the offset is no surface: its points run
-    /// together there and it is turned inside out beyond.
+    /// The forms above the last two are exact and special cases of the fit, which every surface has. The round is
+    /// built as a blend surface is, not fitted to the moved points: it touches the offsets of its supports exactly, and
+    /// lies off the moved points of its base by what the fits of both rounds deviate, measured and within the linear
+    /// resolution (else the fit takes over). Where the distance reaches a centre of curvature of the surface on the
+    /// side it moves to, the offset is no surface: its points run together there and it is turned inside out beyond.
     ///
     /// # Parameters
     /// - `distance`: the signed distance along the normal of the surface, in mm.
     /// - `region`: the region of the parameter plane of the surface the offset is needed over.
     ///
     /// # Returns
-    /// The offset surface, the move of a point in the parameter plane, and the deviation of a fit.
+    /// The offset surface, the move of a point in the parameter plane, and the deviation of a fit or of a round.
     ///
     /// # Preconditions
     /// `distance` is finite; `region` is bounded and has a width in both directions where the offset is a fit.
@@ -1360,8 +1365,9 @@ pub trait GeometricAlgorithmsSurface {
     /// [`SurfaceOffsetError::NotConverged`] where the fit does not reach its accuracy.
     ///
     /// # Cost
-    /// O(1) for a closed form; for a fit that of [`pm_geometry::NurbsSurface::fit`] with the second derivatives of
-    /// the surface per place.
+    /// O(1) for a closed form; for a round the offsets of its two supports and the build of a blend surface along its
+    /// edge; for a fit that of [`pm_geometry::NurbsSurface::fit`] with the second derivatives of the surface per
+    /// place.
     ///
     /// # Examples
     /// ```
