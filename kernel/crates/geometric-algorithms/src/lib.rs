@@ -649,6 +649,29 @@ pub trait GeometricAlgorithmsCurve {
         within: f64,
     ) -> Result<Option<(f64, f64, f64)>, IntersectionError>;
 
+    /// Where the curve over `range` and `other` over `other_range` meet within `within` next to where both are followed
+    /// from, the parameters `at` on this curve and on `other`: the meeting with the shortest way to it along chords, at
+    /// the place of it where they come closest. The parameters on both and their distance; empty where they do not meet.
+    /// Two curves that run close beside each other may cross more than once; which crossing is the one sought is told
+    /// by where they come from, not by which is the most exact.
+    ///
+    /// # Preconditions
+    /// Those of [`GeometricAlgorithmsCurve::closest_approach`]; both curves are defined at `at`.
+    ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsCurve::closest_approach`].
+    ///
+    /// # Cost
+    /// That of [`GeometricAlgorithmsCurve::closest_approach`] and a few evaluations per meeting.
+    fn meeting_near(
+        &self,
+        range: (f64, f64),
+        other: &Curve,
+        other_range: (f64, f64),
+        within: f64,
+        at: (f64, f64),
+    ) -> Result<Option<(f64, f64, f64)>, IntersectionError>;
+
     /// Intersects the curve over [t0, t1] with `surface` over the parameter range `uv`. `tol` decides between
     /// piercing, touching and lying on the surface. Closed forms for a line or a conic against a plane, a line against
     /// a cylinder, and a curve against a cylinder or an extrusion when it lies in a plane perpendicular to their
@@ -1709,6 +1732,48 @@ pub trait GeometricAlgorithmsPCurve {
     /// ```
     fn offsets_on<'a>(&'a self, surface: &'a Surface, t0: f64, t1: f64) -> Result<Offsets<'a>, OffsetError>;
 
+    /// [`GeometricAlgorithmsPCurve::offsets_on`] with the tangents, the speed and the curvature of `curve`, the same
+    /// curve in space: for the lane of an edge, whose curve in space is the more exact of the two.
+    ///
+    /// # Parameters
+    /// - `surface`: the surface in whose parameter plane the curve lies.
+    /// - `curve`: the curve in space.
+    /// - `t0`, `t1`: the range of the curve.
+    ///
+    /// # Returns
+    /// The offsets of the curve.
+    ///
+    /// # Preconditions
+    /// Those of [`GeometricAlgorithmsPCurve::offsets_on`]; `curve` lies at each parameter of the range where this curve
+    /// does on the surface, within the tolerance of the edge.
+    ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsPCurve::offsets_on`].
+    ///
+    /// # Cost
+    /// That of [`GeometricAlgorithmsPCurve::offsets_on`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Line2, PCurve, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let offsets = line.offsets_along(&plane, &edge, 0.0, 10.0).expect("regular");
+    /// let point = offsets.point(4.0, 3.0).expect("the plane goes on");
+    /// assert!((point.uv - Vec2::new(4.0, 3.0)).length() < 1e-12);
+    /// ```
+    fn offsets_along<'a>(
+        &'a self,
+        surface: &'a Surface,
+        curve: &'a Curve,
+        t0: f64,
+        t1: f64,
+    ) -> Result<Offsets<'a>, OffsetError>;
+
     /// As [`GeometricAlgorithmsCurve::sample`], with the deviation measured in the parameter plane, e.g. for the
     /// boundaries of the regions of a sketch.
     ///
@@ -1872,6 +1937,17 @@ impl GeometricAlgorithmsCurve for Curve {
         within: f64,
     ) -> Result<Option<(f64, f64, f64)>, IntersectionError> {
         curve_curve::closest_approach(self, range, other, other_range, within)
+    }
+
+    fn meeting_near(
+        &self,
+        range: (f64, f64),
+        other: &Curve,
+        other_range: (f64, f64),
+        within: f64,
+        at: (f64, f64),
+    ) -> Result<Option<(f64, f64, f64)>, IntersectionError> {
+        curve_curve::meeting_near(self, range, other, other_range, within, at)
     }
 
     fn intersect_surface(
@@ -2128,6 +2204,16 @@ impl GeometricAlgorithmsPCurve for PCurve {
 
     fn offsets_on<'a>(&'a self, surface: &'a Surface, t0: f64, t1: f64) -> Result<Offsets<'a>, OffsetError> {
         Offsets::new(self, surface, t0, t1)
+    }
+
+    fn offsets_along<'a>(
+        &'a self,
+        surface: &'a Surface,
+        curve: &'a Curve,
+        t0: f64,
+        t1: f64,
+    ) -> Result<Offsets<'a>, OffsetError> {
+        Offsets::along(self, surface, curve, (t0, t1))
     }
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {

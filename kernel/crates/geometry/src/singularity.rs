@@ -10,7 +10,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, Comparison, compare_exact, compare_parameters};
+use pm_numerics::{Box2, Comparison, compare_exact, compare_parameters, parameter_resolution_at};
 
 use crate::approximation::TAYLOR_DEGREE;
 use crate::domain::ParameterAxis;
@@ -98,6 +98,14 @@ impl Singularity {
         matches!(self.kind, SingularityKind::Joint(k) if k <= TAYLOR_DEGREE)
     }
 
+    /// The values of the parameter across the line below and above it, at which the derivatives of either of its sides
+    /// are those of the surface: beyond the parameter resolution within which a place lies on the line, and far below
+    /// every length over which a derivative changes.
+    pub fn sides(&self) -> [f64; 2] {
+        let step = SIDE_STEP * parameter_resolution_at(self.at);
+        [self.at - step, self.at + step]
+    }
+
     /// The order of the derivatives that may jump across the line; none for a pole or a seam.
     pub fn joint_order(&self) -> Option<usize> {
         match self.kind {
@@ -106,6 +114,10 @@ impl Singularity {
         }
     }
 }
+
+/// How far beside a line the derivatives of its sides are taken, in parameter resolutions: two, beyond the one within
+/// which a place lies on the line.
+const SIDE_STEP: f64 = 2.0;
 
 /// The lines of one direction with their values in [lo, hi] (closed, exact), appended to `out`: per value in
 /// `values` the line along `axis` at it with its kind. For the types that name their lines from a list of values.

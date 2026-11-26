@@ -323,3 +323,71 @@ fn sides_that_no_straight_edge_closes_fail_at_their_vertex() {
     let failed = world.thicken(folded, 3.0, 0.0, cell);
     assert_eq!(failed, Err(ThickenError::SidesDoNotClose(corner)));
 }
+
+/// A flat face on a plane with the frame `frame`, facing along its normal, with the corners `corners` in its
+/// parameter plane, as a sheet.
+fn flat(world: &mut World, frame: Frame, corners: &[(f64, f64)], n: u32) -> BodyId {
+    let corners: Vec<Vec2> = corners.iter().map(|&(u, v)| Vec2::new(u, v)).collect();
+    world
+        .surface_sheet(
+            Surface::Plane(Plane::new(frame)),
+            &[corners],
+            Facing::Outward,
+            name(Token::Face, n),
+            name(Token::Body, n),
+        )
+        .expect("corners apart")
+}
+
+#[test]
+fn a_vertex_of_the_rim_that_splits_closes_with_a_triangle_between_its_images() {
+    // Two flat faces along a fold at x = 20, z = 0, facing +z and +x: (0,0) (20,0) (20,20) (0,10) in z = 0 and (20,0,0)
+    // (20,0,−15) (20,24,−15) (20,20,0) in x = 20. Their rims meet the fold obliquely at (20, 20, 0), so the images of
+    // the two rims meet the image of the fold at two points, and the vertex splits in the skin. The side along each rim
+    // runs to the point where its image ends, and the triangle between the vertex and the two points closes the corner.
+    for (front, behind, expected, between) in [
+        (
+            2.0,
+            0.0,
+            1340.311111,
+            [Vec3::new(22.0, 19.466667, 2.0), Vec3::new(22.0, 21.0, 2.0)],
+        ),
+        (
+            0.0,
+            2.0,
+            1180.311111,
+            [Vec3::new(18.0, 19.0, -2.0), Vec3::new(18.0, 20.533333, -2.0)],
+        ),
+    ] {
+        let mut world = World::new();
+        let ground = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let wall = Frame::new(Vec3::new(20.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let first = flat(
+            &mut world,
+            ground,
+            &[(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 10.0)],
+            1,
+        );
+        let second = flat(
+            &mut world,
+            wall,
+            &[(0.0, 0.0), (0.0, -15.0), (24.0, -15.0), (20.0, 0.0)],
+            2,
+        );
+        let folded = world
+            .knit(&[first, second], false)
+            .expect("the faces share the fold")
+            .body;
+        let solid = thickened(&mut world, folded, front, behind);
+        let v = volume(&world, solid);
+        assert!((v - expected).abs() < 1e-5, "{v}");
+        assert_eq!(
+            (world.body(solid).faces().count(), world.body(solid).edges().count()),
+            (10, 21)
+        );
+        for point in between {
+            let found = world.body(solid).vertices().any(|v| v.point().coincides(point, 1e-5));
+            assert!(found, "a point of the split vertex at {point:?}");
+        }
+    }
+}

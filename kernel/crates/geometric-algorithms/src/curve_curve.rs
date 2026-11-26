@@ -56,7 +56,7 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
     compare_exact, compare_parameters, equal_exact, is_finite_range, larger_exact, nearest_approaches,
-    parameter_resolution_at, part_bound, same_parameter, smaller_exact, smallest_exact, sqrt,
+    parameter_resolution_at, part_bound, same_parameter, smaller_exact, smallest_exact, sqrt, total_order_key,
 };
 
 use crate::create;
@@ -242,16 +242,17 @@ fn near_hull(curve: &PCurve, (lo, hi): (f64, f64), reaches: impl Fn(Box2) -> boo
     Some((spans[first.saturating_sub(1)], spans[(last + 2).min(count)]))
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::closest_approach`]: the smallest of the candidates of the scan of the general
-/// way ([`scan`]) with `within` as its tolerance, in both directions; none if the scan finds none within `within`.
-/// The second scan runs only where the first left windows, as in the general way ([`Pair::general_near`]).
-pub(crate) fn closest_approach(
+/// The candidates of the scan of the general way ([`scan`]) with `within` as its tolerance, in both directions, as far
+/// as they lie within it: the parameters on both curves and their distance, ascending by the parameters, so that the
+/// order does not depend on that of the scans. The second scan runs only where the first left windows, as in the general
+/// way ([`Pair::general_near`]).
+fn approaches(
     a: &Curve,
     (t0, t1): (f64, f64),
     b: &Curve,
     (s0, s1): (f64, f64),
     within: f64,
-) -> Result<Option<(f64, f64, f64)>, IntersectionError> {
+) -> Result<Vec<(f64, f64, f64)>, IntersectionError> {
     assert!(
         is_finite_range(t0, t1) && is_finite_range(s0, s1),
         "a closest approach of curves needs finite ranges, got [{t0}, {t1}] and [{s0}, {s1}]"
@@ -278,30 +279,69 @@ pub(crate) fn closest_approach(
         |s, t| candidates.push((t, s)),
         |_, _| {},
     )?;
-    Ok(candidates
+    let mut found: Vec<(f64, f64, f64)> = candidates
         .into_iter()
         .map(|(t, s)| (t, s, a.eval(t).dist(b.eval(s))))
         // A distance, not negative, against the reach: a candidate at the reach lies within it.
         .filter(|&(_, _, d)| classify(d, within) == Comparison::Within)
+        .collect();
+    found.sort_by_key(|&(t, s, _)| (total_order_key(t), total_order_key(s)));
+    Ok(found)
+}
+
+/// The one of `found` with the smallest distance, the first of those with the same.
+fn closest(found: impl IntoIterator<Item = (f64, f64, f64)>) -> Option<(f64, f64, f64)> {
+    found.into_iter().min_by(|x, y| {
+        compare_exact(
+            x.2,
+            y.2,
+            "distances of the candidates, the smallest of which is the closest approach; a tie keeps the first",
+        )
+    })
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::closest_approach`]: the smallest of the [`approaches`].
+pub(crate) fn closest_approach(
+    a: &Curve,
+    range: (f64, f64),
+    b: &Curve,
+    other: (f64, f64),
+    within: f64,
+) -> Result<Option<(f64, f64, f64)>, IntersectionError> {
+    Ok(closest(approaches(a, range, b, other, within)?))
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::meeting_near`]: of the [`approaches`] the one nearest to the points at `at`,
+/// and the smallest of those of one meeting with it, between which the curves stay within `within`.
+pub(crate) fn meeting_near(
+    a: &Curve,
+    range: (f64, f64),
+    b: &Curve,
+    other: (f64, f64),
+    within: f64,
+    at: (f64, f64),
+) -> Result<Option<(f64, f64, f64)>, IntersectionError> {
+    let found = approaches(a, range, b, other, within)?;
+    let (from_a, from_b) = (a.eval(at.0), b.eval(at.1));
+    let nearest = found
+        .iter()
+        .map(|&(t, s, d)| (a.eval(t).dist(from_a) + b.eval(s).dist(from_b), (t, s, d)))
         .min_by(|x, y| {
             compare_exact(
-                x.2,
-                y.2,
-                "distances of the candidates, the smallest of which is the closest approach",
-            )
-            .then(compare_exact(
                 x.0,
                 y.0,
-                "parameters of candidates at the same distance, the first of which is taken so that the result does \
-                 not depend on the order of the scans",
-            ))
-            .then(compare_exact(
-                x.1,
-                y.1,
-                "parameters of candidates at the same distance, the first of which is taken so that the result does \
-                 not depend on the order of the scans",
-            ))
-        }))
+                "distances of the candidates from where the curves are followed from, the smallest of which is taken; \
+                 a tie keeps the first",
+            )
+        });
+    let Some((_, nearest)) = nearest else {
+        return Ok(None);
+    };
+    let one = |&(t, s, _): &(f64, f64, f64)| {
+        let (p, q) = (a.eval((t + nearest.0) / 2.0), b.eval((s + nearest.1) / 2.0));
+        classify(p.dist(q), within) == Comparison::Within
+    };
+    Ok(closest(found.into_iter().filter(one)))
 }
 
 /// The intersection of two curves, in a common plane with the unit normal `plane` if given. Every unordered pair once,
@@ -4380,6 +4420,33 @@ mod tests {
             .map(|k| t0 + (t1 - t0) * f64::from(k) / f64::from(DENSE_SAMPLES))
             .map(|t| project(b, a.eval(t), s0, s1).1)
             .fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn of_several_meetings_the_one_next_to_where_the_curves_come_from_is_taken() {
+        // A line through a circle of radius 2 along x: they meet at x = −2 and x = 2. From either side the one there,
+        // where the closest approach takes whichever is the more exact.
+        let ring = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            2.0,
+        ));
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        for (from, turn) in [(-2.4, 3.0), (2.4, 0.2), (1.0, 0.9)] {
+            let (t, s, d) = meeting_near(&line, (-3.0, 3.0), &ring, (-0.5, 5.5), 1e-6, (from, turn))
+                .expect("values")
+                .expect("they meet");
+            let expected = if from < 0.0 { -2.0 } else { 2.0 };
+            assert!(
+                (t - expected).abs() < 1e-6 && d < 1e-6,
+                "from {from}: {t} at the distance {d}"
+            );
+            assert!(line.eval(t).dist(ring.eval(s)) < 1e-6);
+        }
+        let beside = Curve::Line(Line::new(Vec3::new(0.0, 3.0, 0.0), Vec3::X));
+        assert_eq!(
+            meeting_near(&beside, (-3.0, 3.0), &ring, (0.0, TAU), 0.5, (0.0, 1.5)),
+            Ok(None)
+        );
     }
 
     #[test]

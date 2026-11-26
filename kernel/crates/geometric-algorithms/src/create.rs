@@ -1754,8 +1754,8 @@ fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
 /// the table of [`unrolled`] steps along it; without `near` (the start of the table) from the nearest point over the
 /// range of the knots, which may lie on the continuation of the surface ([`foot_on_continuation`]), or that nearest
 /// point itself at a pole; where Newton from `near` finds no foot in the domain (the point lies beside a side that
-/// the surface does not continue), the nearest point over the range of the knots. A loft, a blend, an extrusion and a
-/// sweep surface alike over the region their definitions give ([`SurfaceEval::defined_region`]); a sweep is searched
+/// the surface does not continue), the nearest point over the range of the knots. A loft, a blend, an extrusion, a
+/// sweep and an offset surface alike over the region their definitions give ([`SurfaceEval::defined_region`]); a sweep is searched
 /// there from its cross sections ([`surface_distance::project_sweep`]).
 ///
 /// Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole plane), not by
@@ -1778,7 +1778,8 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
             | Surface::GuidedLoft(_)
             | Surface::Blend(_)
             | Surface::Extrusion(_)
-            | Surface::Sweep(_),
+            | Surface::Sweep(_)
+            | Surface::Offset(_),
             None,
         ) => {
             let start = surface_distance::project(surface, p, region_to_invert(surface)).0;
@@ -1794,7 +1795,8 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
             | Surface::GuidedLoft(_)
             | Surface::Blend(_)
             | Surface::Extrusion(_)
-            | Surface::Sweep(_),
+            | Surface::Sweep(_)
+            | Surface::Offset(_),
             Some(near),
         ) => {
             match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
@@ -1815,9 +1817,11 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
                 }
             }
         }
-        (_, _) => surface
-            .uv_of(p, reference)
-            .expect("the curve in the parameter plane is fitted on a surface with an inverse"),
+        (Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_), _) => {
+            surface
+                .uv_of(p, reference)
+                .expect("the curve in the parameter plane is fitted on a surface with an inverse")
+        }
     };
     // The parameters of the table and of the fit reach the end of the range exactly (`part_bound`, the breaks of the
     // spans), so the end is recognized exactly.

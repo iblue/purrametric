@@ -976,6 +976,14 @@ fn the_fold_check_finds_a_face_that_folds_its_surface_and_no_fold_beside_it() {
     assert_eq!(world.fold_check(None), vec![]);
 }
 
+#[test]
+fn the_fold_check_of_some_faces_is_that_of_the_body_for_them() {
+    let round = tight_rim_round();
+    let (world, face) = rectangle_on(round, (-0.2, 0.2), (-3.0, 3.0));
+    assert_eq!(world.fold_check_faces(&[face]), world.fold_check(None));
+    assert_eq!(world.fold_check_faces(&[]), vec![]);
+}
+
 /// The ring of a cylinder of radius 1 in two half circles, the second one placed `shift` along u in the parameter
 /// plane; the face and the loop of it.
 fn ring_in_halves(world: &mut World, shift: f64) -> FaceId {

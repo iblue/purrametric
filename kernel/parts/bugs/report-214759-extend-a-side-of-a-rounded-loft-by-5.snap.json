@@ -1,0 +1,126 @@
+{
+  "test": "bugs/report-214759-extend-a-side-of-a-rounded-loft-by-5",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 3,
+      "edges": 10,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 25328.263142605287,
+      "centroid": [
+        1.1158185754169665,
+        -2.750198711060243,
+        53.00000000308886
+      ],
+      "min": [
+        -78.05810473488695,
+        -83.52544996149719,
+        0.0
+      ],
+      "max": [
+        80.28974188572089,
+        78.0250525393767,
+        106.00000000617771
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 699,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BlendSections": 82,
+        "Classifications": 19,
+        "CurveEvaluations": 17846,
+        "CurveSurfaceIntersections": 10,
+        "Fits": 3,
+        "IsolationParts": 90,
+        "LeafCopies": 11,
+        "MarchingSteps": 48,
+        "NewtonSolves": 622,
+        "NewtonSteps": 433,
+        "Projections": 714,
+        "QuadratureIntervals": 129,
+        "RootSteps": 149,
+        "SubdivisionPairs": 224,
+        "SurfaceEvaluations": 12534,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 4171,
+        "LeafCopies": 9,
+        "QuadratureIntervals": 129,
+        "SurfaceEvaluations": 5874
+      }
+    },
+    {
+      "feature": "DeleteFace 3",
+      "counters": {
+        "CurveEvaluations": 2735,
+        "LeafCopies": 11,
+        "QuadratureIntervals": 129,
+        "SurfaceEvaluations": 4933
+      }
+    },
+    {
+      "feature": "DeleteFace 4",
+      "counters": {
+        "CurveEvaluations": 1696,
+        "LeafCopies": 8,
+        "QuadratureIntervals": 57,
+        "SurfaceEvaluations": 2032
+      }
+    },
+    {
+      "feature": "ExtendSurface 3",
+      "counters": {
+        "CurveEvaluations": 24756,
+        "Fits": 1,
+        "LeafCopies": 7,
+        "NewtonSolves": 2,
+        "NewtonSteps": 4,
+        "QuadratureIntervals": 64,
+        "SurfaceEvaluations": 12217
+      }
+    }
+  ]
+}

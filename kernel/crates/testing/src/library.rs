@@ -634,6 +634,43 @@ fn read_reference(reference: &[u8]) -> Result<(World, Vec<BodyId>, Vec<Measured>
     Ok((world, bodies, solids))
 }
 
+/// The measurements of a STEP reference used for an external kernel comparison.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ReferenceMetrics {
+    /// Number of solid and sheet bodies in the file.
+    pub bodies: usize,
+    /// Number of solid bodies in the file.
+    pub solid_bodies: usize,
+    /// Number of sheet bodies in the file.
+    pub sheet_bodies: usize,
+    /// Number of faces over all bodies.
+    pub faces: u32,
+    /// Total volume of the solid bodies, in mm³.
+    pub volume_mm3: f64,
+    /// Total face area of all bodies, in mm².
+    pub area_mm2: f64,
+}
+
+/// Reads a STEP reference and measures its topology, volume and face area with the library's import and analysis.
+///
+/// # Errors
+/// A text for the developer if the file cannot be read, a body fails the full check or cannot be measured, or a solid
+/// is a sliver.
+///
+/// # Cost
+/// The import, full check and mass properties of every body of the file.
+pub fn measure_reference(reference: &[u8]) -> Result<ReferenceMetrics, String> {
+    let (_, _, measured) = read_reference(reference)?;
+    Ok(ReferenceMetrics {
+        bodies: measured.len(),
+        solid_bodies: measured.iter().filter(|body| body.figures.solid).count(),
+        sheet_bodies: measured.iter().filter(|body| !body.figures.solid).count(),
+        faces: measured.iter().map(|body| body.figures.faces).sum(),
+        volume_mm3: measured.iter().map(|body| body.figures.volume).sum(),
+        area_mm2: measured.iter().map(|body| body.figures.area).sum(),
+    })
+}
+
 /// A body as the comparison measures it: the figures of the part tests and its area sensitivity, which sets the
 /// tolerance of its area against a shape known only within a distance.
 ///
@@ -1043,6 +1080,19 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("the temporary directory can be created");
         dir
+    }
+
+    #[test]
+    fn a_reference_is_measured_with_counts_volume_and_area() {
+        let metrics = measure_reference(BOX).expect("the box reference is measured");
+        assert_eq!(metrics.bodies, 1);
+        assert_eq!(metrics.solid_bodies, 1);
+        assert_eq!(metrics.sheet_bodies, 0);
+        assert_eq!(metrics.faces, 6);
+        const MEASUREMENT_TOLERANCE: f64 = 1e-9;
+        assert!((metrics.volume_mm3 - 1000.0).abs() < MEASUREMENT_TOLERANCE);
+        assert!((metrics.area_mm2 - 700.0).abs() < MEASUREMENT_TOLERANCE);
+        assert!(measure_reference(b"no STEP").is_err());
     }
 
     #[test]

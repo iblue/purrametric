@@ -1,0 +1,11 @@
+description = "Bug report 2026-11-25-214759: the loft of height 106 from a circle of radius 49.6 to a rectangle, one side edge rounded by 12, both ends, a side and the round deleted, and an edge of the sheet left extended by 5 (ExtendSurface 1). Failed with a kernel error after the offsets of lofts had been changed to run on straight."
+# The numbers: the three faces of the sheet, the area as extended along their own surfaces, which are not offsets.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 3
+edges = 10
+vertices = 8
+genus = 0
+area = 25328.263142605287

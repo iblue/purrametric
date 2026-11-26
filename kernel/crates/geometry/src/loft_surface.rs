@@ -20,18 +20,20 @@
 //! Beyond u ∈ [0, 1] each map continues by the rule of the extension of a NURBS (a C2 transition, then a ray), beyond
 //! [v₀, vₙ] each weight likewise; the natural ends and the lines of degree 1 have no bend there, so the surface runs
 //! on along its tangents in v. The rule is linear in the data at the end, so the continuation of the sum is the sum of
-//! the continuations.
+//! the continuations. [`LoftSurface::straight_beyond`] gives the surface that runs straight on in u instead, from the
+//! ends of a range that lies on it.
 
 use std::cmp::Ordering;
 use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Box2, Box3, Matrix, Range, Roots, Transform, UpperBound, Vec2, Vec3, Vector, compare_exact, composed,
-    cross_of_ranges, is_sliver, larger_exact, parameter_resolution_at, same_parameter, smaller_exact,
+    Box2, Box3, Comparison, Matrix, Range, Roots, Transform, UpperBound, Vec2, Vec3, Vector, compare_exact,
+    compare_parameters, composed, cross_of_ranges, is_sliver, larger_exact, parameter_resolution_at, same_parameter,
+    smaller_exact,
 };
 
-use crate::analytic_box::box3;
+use crate::analytic_box::{box3, segment};
 use crate::approximation::{HigherDerivativeBounds, composed_bounds};
 use crate::bernstein::{cone_of, derivative_coefficient_ranges, magnitude_of};
 use crate::curve::Curve;
@@ -44,7 +46,7 @@ use crate::normal_cone::NormalCone;
 use crate::nurbs::{Extension, Nurbs, NurbsCurve};
 use crate::pcurve::PCurve;
 use crate::singularity::{
-    C1_JOINT_ORDER, Singularity, SingularityKind, across, canonical, joints_of_spans, lines_in, poles_in, seams_in,
+    C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind, across, canonical, lines_in, poles_in, seams_in,
 };
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
@@ -718,7 +720,8 @@ impl SectionMap {
 
 /// One section of a loft as the surface reads it: a piece of a curve, Pⱼ(u) = Cⱼ(φⱼ(u)) with the map φ from the
 /// parameter u of the surface to the parameter of the curve, or a point, Pⱼ(u) = A for every u, a section whose curve
-/// has shrunk to one point (the apex of a loft that ends in a point). The surface reads its sections only through the
+/// has shrunk to one point (the apex of a loft that ends in a point); beyond the ends of a range a piece may run straight
+/// on ([`LoftSurface::straight_beyond`]). The surface reads its sections only through the
 /// methods of this type.
 ///
 /// Invariant: the curve of a piece is a line, a circle, an ellipse or a NURBS curve that is not rational (the sections
@@ -737,6 +740,8 @@ pub struct LoftSection {
 enum SectionShape {
     /// A piece of a curve.
     Piece(CurvePiece),
+    /// A piece of a curve over a range, straight beyond its ends.
+    Straight(StraightPiece),
     /// A point.
     Point(Vec3),
 }
@@ -823,6 +828,7 @@ impl LoftSection {
     pub fn curve(&self) -> Option<&Curve> {
         match &self.shape {
             SectionShape::Piece(p) => Some(&p.curve),
+            SectionShape::Straight(p) => Some(&p.piece.curve),
             SectionShape::Point(_) => None,
         }
     }
@@ -831,6 +837,7 @@ impl LoftSection {
     pub fn map(&self) -> Option<&SectionMap> {
         match &self.shape {
             SectionShape::Piece(p) => Some(&p.map),
+            SectionShape::Straight(p) => Some(&p.piece.map),
             SectionShape::Point(_) => None,
         }
     }
@@ -838,7 +845,7 @@ impl LoftSection {
     /// The point of a section that is one; empty for a piece of a curve.
     pub fn as_point(&self) -> Option<Vec3> {
         match self.shape {
-            SectionShape::Piece(_) => None,
+            SectionShape::Piece(_) | SectionShape::Straight(_) => None,
             SectionShape::Point(a) => Some(a),
         }
     }
@@ -859,6 +866,7 @@ impl LoftSection {
     pub fn point(&self, u: f64) -> Vec3 {
         match &self.shape {
             SectionShape::Piece(p) => p.point(u),
+            SectionShape::Straight(p) => p.point(u),
             SectionShape::Point(a) => *a,
         }
     }
@@ -892,6 +900,7 @@ impl LoftSection {
     pub fn derivatives(&self, u: f64, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
         match &self.shape {
             SectionShape::Piece(p) => p.derivatives(u, order),
+            SectionShape::Straight(p) => p.derivatives(u, order),
             SectionShape::Point(a) => {
                 let mut d = [Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1];
                 d[0] = *a;
@@ -930,6 +939,7 @@ impl LoftSection {
     pub fn fourth_derivative(&self, u: f64) -> Vec3 {
         match &self.shape {
             SectionShape::Piece(p) => p.fourth_derivative(u),
+            SectionShape::Straight(p) => p.fourth_derivative(u),
             SectionShape::Point(_) => Vec3::ZERO,
         }
     }
@@ -963,6 +973,7 @@ impl LoftSection {
     pub fn bounding_box(&self, u0: f64, u1: f64) -> Box3 {
         match &self.shape {
             SectionShape::Piece(p) => p.bounding_box(u0, u1),
+            SectionShape::Straight(p) => p.bounding_box(u0, u1),
             SectionShape::Point(a) => Box3::from_point(*a),
         }
     }
@@ -997,6 +1008,7 @@ impl LoftSection {
     pub fn extent_along(&self, u0: f64, u1: f64, d: Vec3) -> Range {
         match &self.shape {
             SectionShape::Piece(p) => p.extent_along(u0, u1, d),
+            SectionShape::Straight(p) => p.extent_along(u0, u1, d),
             SectionShape::Point(a) => Range::point(a.dot(d)),
         }
     }
@@ -1030,6 +1042,7 @@ impl LoftSection {
     pub fn derivative_ranges(&self, u0: f64, u1: f64) -> [Range; 3] {
         match &self.shape {
             SectionShape::Piece(p) => p.derivative_ranges(u0, u1),
+            SectionShape::Straight(p) => p.derivative_ranges(u0, u1),
             SectionShape::Point(_) => [Range::point(0.0); 3],
         }
     }
@@ -1070,6 +1083,7 @@ impl LoftSection {
     pub fn derivative_bounds_to_fourth(&self, u0: f64, u1: f64) -> Option<[UpperBound; 4]> {
         match &self.shape {
             SectionShape::Piece(p) => p.derivative_bounds_to_fourth(u0, u1),
+            SectionShape::Straight(p) => p.derivative_bounds_to_fourth(u0, u1),
             SectionShape::Point(_) => Some([UpperBound::ZERO; 4]),
         }
     }
@@ -1096,6 +1110,7 @@ impl LoftSection {
     pub fn is_ring(&self) -> bool {
         match &self.shape {
             SectionShape::Piece(p) => p.is_ring(),
+            SectionShape::Straight(_) => false,
             SectionShape::Point(_) => true,
         }
     }
@@ -1129,6 +1144,7 @@ impl LoftSection {
     pub fn domain(&self, u0: f64, u1: f64) -> CurveDomain {
         match &self.shape {
             SectionShape::Piece(p) => p.domain(u0, u1),
+            SectionShape::Straight(p) => p.domain(u0, u1),
             SectionShape::Point(_) => CurveDomain {
                 range: Range::checked(u0, u1),
                 start: None,
@@ -1150,6 +1166,7 @@ impl LoftSection {
         Some(LoftSection {
             shape: match &self.shape {
                 SectionShape::Piece(p) => SectionShape::Piece(p.similar(t)?),
+                SectionShape::Straight(p) => SectionShape::Straight(StraightPiece::new(p.piece.similar(t)?, p.range)),
                 SectionShape::Point(a) => SectionShape::Point(t.apply_point(*a)),
             },
         })
@@ -1165,6 +1182,7 @@ impl LoftSection {
     pub fn held_range(&self) -> Option<Range> {
         match &self.shape {
             SectionShape::Piece(p) => p.held_range(),
+            SectionShape::Straight(_) => Some(Range::ALL),
             SectionShape::Point(_) => Some(Range::new(f64::NEG_INFINITY, f64::INFINITY)),
         }
     }
@@ -1174,6 +1192,17 @@ impl LoftSection {
     fn inner_bounds(&self, u0: f64, u1: f64, out: &mut Vec<f64>) {
         match &self.shape {
             SectionShape::Piece(p) => p.inner_bounds(u0, u1, out),
+            SectionShape::Straight(p) => p.inner_bounds(u0, u1, out),
+            SectionShape::Point(_) => {}
+        }
+    }
+
+    /// The places in u over [u0, u1] at which a derivative of the section may jump, each with the order of the lowest
+    /// such derivative, appended to `out` ([`CurvePiece::joints`], [`StraightPiece::joints`]); none for a point.
+    fn joints(&self, u0: f64, u1: f64, out: &mut Vec<(f64, usize)>) {
+        match &self.shape {
+            SectionShape::Piece(p) => p.joints(u0, u1, out),
+            SectionShape::Straight(p) => p.joints(u0, u1, out),
             SectionShape::Point(_) => {}
         }
     }
@@ -1182,9 +1211,255 @@ impl LoftSection {
     fn span_at(&self, u: f64) -> (f64, f64) {
         match &self.shape {
             SectionShape::Piece(p) => p.span_at(u),
+            SectionShape::Straight(p) => p.span_at(u),
             SectionShape::Point(_) => (f64::NEG_INFINITY, f64::INFINITY),
         }
     }
+}
+
+/// A piece of a curve over a range of u with, beyond each end of it, the ray along its tangent there.
+///
+/// Invariant: the piece is defined and regular over `range`, which is finite and has a width; `rays` holds per end of it
+/// (0 the start, 1 the end) the point and the tangent of the piece there. Established by [`StraightPiece::new`].
+#[derive(Clone, Debug, PartialEq)]
+struct StraightPiece {
+    piece: CurvePiece,
+    range: (f64, f64),
+    rays: [[Vec3; 2]; 2],
+}
+
+impl StraightPiece {
+    /// The piece `piece` over `range` with its rays.
+    fn new(piece: CurvePiece, range: (f64, f64)) -> StraightPiece {
+        let ray = |end: f64| {
+            let d = piece.derivatives(end, 1);
+            [d[0], d[1]]
+        };
+        StraightPiece {
+            rays: [ray(range.0), ray(range.1)],
+            piece,
+            range,
+        }
+    }
+
+    /// The end of the range.
+    fn end(&self, index: usize) -> f64 {
+        if index == 0 { self.range.0 } else { self.range.1 }
+    }
+
+    /// The end of the range on whose ray `u` lies; none within the range.
+    fn ray_at(&self, u: f64) -> Option<usize> {
+        let against = |end: f64| {
+            compare_exact(
+                u,
+                end,
+                "a parameter against an end of the range, at which the ray joins it",
+            )
+        };
+        if against(self.range.0) == Ordering::Less {
+            return Some(0);
+        }
+        (against(self.range.1) == Ordering::Greater).then_some(1)
+    }
+
+    /// The part of [u0, u1] on the piece and those on the rays beyond its ends. A range with a width has only parts with
+    /// a width; a single place has one part.
+    fn parts(&self, u0: f64, u1: f64) -> Parts {
+        let single = compare_exact(u0, u1, "the ends of a range, equal where it is a single place") == Ordering::Equal;
+        if single {
+            let mut parts = Parts {
+                inside: None,
+                rays: [None; 2],
+            };
+            match self.ray_at(u0) {
+                None => parts.inside = Some((u0, u1)),
+                Some(end) => parts.rays[end] = Some((u0, u1)),
+            }
+            return parts;
+        }
+        let part = |lo: f64, hi: f64| {
+            let apart = compare_exact(lo, hi, "the ends of a part of a range, apart where there is one");
+            (apart == Ordering::Less).then_some((lo, hi))
+        };
+        let (a, b) = self.range;
+        let later = |x: f64, y: f64| larger_exact(x, y, "the start of a part of a range; a tie changes nothing");
+        let earlier = |x: f64, y: f64| smaller_exact(x, y, "the end of a part of a range; a tie changes nothing");
+        Parts {
+            inside: part(later(u0, a), earlier(u1, b)),
+            rays: [part(u0, earlier(u1, a)), part(later(u0, b), u1)],
+        }
+    }
+
+    /// See [`LoftSection::point`].
+    fn point(&self, u: f64) -> Vec3 {
+        match self.ray_at(u) {
+            None => self.piece.point(u),
+            Some(end) => {
+                let [point, tangent] = self.rays[end];
+                point + tangent * (u - self.end(end))
+            }
+        }
+    }
+
+    /// See [`LoftSection::derivatives`].
+    fn derivatives(&self, u: f64, order: usize) -> [Vec3; MAX_DERIVATIVE_ORDER + 1] {
+        let Some(end) = self.ray_at(u) else {
+            return self.piece.derivatives(u, order);
+        };
+        let mut p = [Vec3::ZERO; MAX_DERIVATIVE_ORDER + 1];
+        p[0] = self.point(u);
+        if order > 0 {
+            p[1] = self.rays[end][1];
+        }
+        p
+    }
+
+    /// See [`LoftSection::fourth_derivative`].
+    fn fourth_derivative(&self, u: f64) -> Vec3 {
+        match self.ray_at(u) {
+            None => self.piece.fourth_derivative(u),
+            Some(_) => Vec3::ZERO,
+        }
+    }
+
+    /// The enclosure over [u0, u1] as the join of those over its parts: `piece` that of the piece over a part of its
+    /// range, `ray` that of the ray (its point and its tangent at the end) over a part of it, in lengths from the end.
+    fn joined<T>(
+        &self,
+        (u0, u1): (f64, f64),
+        piece: impl Fn(f64, f64) -> T,
+        ray: impl Fn([Vec3; 2], f64, f64) -> T,
+        join: impl Fn(T, T) -> T,
+    ) -> T {
+        let parts = self.parts(u0, u1);
+        let on_piece = parts.inside.map(|(lo, hi)| piece(lo, hi));
+        let on_rays =
+            parts.rays.into_iter().enumerate().filter_map(|(end, part)| {
+                part.map(|(lo, hi)| ray(self.rays[end], lo - self.end(end), hi - self.end(end)))
+            });
+        on_piece
+            .into_iter()
+            .chain(on_rays)
+            .reduce(join)
+            .expect("a range has a part")
+    }
+
+    /// See [`LoftSection::bounding_box`].
+    fn bounding_box(&self, u0: f64, u1: f64) -> Box3 {
+        self.joined(
+            (u0, u1),
+            |lo, hi| self.piece.bounding_box(lo, hi),
+            |[point, tangent], lo, hi| box3(segment(point, tangent, lo, hi)),
+            |a, b| a.union(&b),
+        )
+    }
+
+    /// See [`LoftSection::extent_along`].
+    fn extent_along(&self, u0: f64, u1: f64, d: Vec3) -> Range {
+        self.joined(
+            (u0, u1),
+            |lo, hi| self.piece.extent_along(lo, hi, d),
+            |[point, tangent], lo, hi| segment([point.dot(d)], [tangent.dot(d)], lo, hi)[0],
+            Range::union,
+        )
+    }
+
+    /// See [`LoftSection::derivative_ranges`].
+    fn derivative_ranges(&self, u0: f64, u1: f64) -> [Range; 3] {
+        self.joined(
+            (u0, u1),
+            |lo, hi| self.piece.derivative_ranges(lo, hi),
+            |[_, tangent], _, _| std::array::from_fn(|k| Range::point(tangent.component(k))),
+            |a, b| std::array::from_fn(|k| a[k].union(b[k])),
+        )
+    }
+
+    /// See [`LoftSection::derivative_bounds_to_fourth`]: ∞ in the third and the fourth where an end lies within the
+    /// range, at which the second derivative jumps to that of the ray. A part within the parameter resolution beside
+    /// another is none: a range that ends at an end up to the rounding of its ends lies on one side of it.
+    fn derivative_bounds_to_fourth(&self, u0: f64, u1: f64) -> Option<[UpperBound; 4]> {
+        let parts = self.parts(u0, u1);
+        let alone = usize::from(parts.inside.is_some()) + parts.rays.iter().flatten().count() == 1;
+        let counts = |&(lo, hi): &(f64, f64)| alone || compare_parameters(lo, hi) == Comparison::Less;
+        let inside = parts.inside.filter(counts);
+        let mut bounds = match inside {
+            Some((lo, hi)) => self.piece.derivative_bounds_to_fourth(lo, hi)?,
+            None => [UpperBound::ZERO; 4],
+        };
+        for (end, part) in parts.rays.into_iter().enumerate() {
+            if part.filter(counts).is_none() {
+                continue;
+            }
+            bounds[0] = bounds[0].larger(UpperBound::length(self.rays[end][1]));
+            if inside.is_some() {
+                (bounds[2], bounds[3]) = (UpperBound::INFINITY, UpperBound::INFINITY);
+            }
+        }
+        Some(bounds)
+    }
+
+    /// See [`LoftSection::domain`]: everything.
+    fn domain(&self, u0: f64, u1: f64) -> CurveDomain {
+        CurveDomain {
+            range: Range::checked(u0, u1),
+            start: None,
+            end: None,
+        }
+    }
+
+    /// The boundaries of the spans strictly inside (u0, u1): those of the piece within its range, and the ends of it.
+    fn inner_bounds(&self, u0: f64, u1: f64, out: &mut Vec<f64>) {
+        if let Some((lo, hi)) = self.parts(u0, u1).inside {
+            self.piece.inner_bounds(lo, hi, out);
+        }
+        out.extend([self.range.0, self.range.1].into_iter().filter(|&end| {
+            compare_exact(end, u0, "a boundary against the start of the range") == Ordering::Greater
+                && compare_exact(end, u1, "a boundary against the end of the range") == Ordering::Less
+        }));
+    }
+
+    /// The joints over [u0, u1]: those of the piece within its range, and its ends with [`C1_JOINT_ORDER`], where the
+    /// ray along its tangent goes on without its curvature.
+    fn joints(&self, u0: f64, u1: f64, out: &mut Vec<(f64, usize)>) {
+        if let Some((lo, hi)) = self.parts(u0, u1).inside {
+            self.piece.joints(lo, hi, out);
+        }
+        out.extend([self.range.0, self.range.1].map(|end| (end, C1_JOINT_ORDER)));
+    }
+
+    /// The span that holds `u`: that of the piece, cut at the ends of its range; beyond an end the ray.
+    fn span_at(&self, u: f64) -> (f64, f64) {
+        match self.ray_at(u) {
+            Some(0) => return (f64::NEG_INFINITY, self.range.0),
+            Some(_) => return (self.range.1, f64::INFINITY),
+            None => {}
+        }
+        let at_end = compare_exact(u, self.range.1, "a parameter against the end at which a ray begins");
+        if at_end == Ordering::Equal {
+            return (self.range.1, f64::INFINITY);
+        }
+        let (lo, hi) = self.piece.span_at(u);
+        (
+            larger_exact(
+                lo,
+                self.range.0,
+                "the starts of two spans, the later of which starts theirs",
+            ),
+            smaller_exact(
+                hi,
+                self.range.1,
+                "the ends of two spans, the earlier of which ends theirs",
+            ),
+        )
+    }
+}
+
+/// The parts of a range of u on a [`StraightPiece`].
+struct Parts {
+    /// On the piece.
+    inside: Option<(f64, f64)>,
+    /// On the rays, before the start and beyond the end.
+    rays: [Option<(f64, f64)>; 2],
 }
 
 impl CurvePiece {
@@ -1362,6 +1637,20 @@ impl CurvePiece {
                 out.push(b);
             }
         }
+    }
+
+    /// The joints over [u0, u1]: those of the curve over the image ([`Curve::joints`]) mapped back, and the places
+    /// where a cubic map changes its piece ([`SectionMap::breaks`]) with [`C2_JOINT_ORDER`], where its extension joins
+    /// it C2. A line, a circle and an ellipse under an affine map have none.
+    fn joints(&self, u0: f64, u1: f64, out: &mut Vec<(f64, usize)>) {
+        let image = self.map.image(u0, u1);
+        out.extend(
+            self.curve
+                .joints(image.lo(), image.hi())
+                .into_iter()
+                .map(|(t, order)| (self.map.inverse(t), order)),
+        );
+        out.extend(self.map.breaks().into_iter().flatten().map(|b| (b, C2_JOINT_ORDER)));
     }
 
     /// The span of the section that holds `u`: that of the curve at φ(u) mapped back, cut by the pieces of a cubic
@@ -1894,6 +2183,60 @@ impl LoftSurface {
             return NormalCone::all();
         }
         cone_of(normals.corners().into_iter())
+    }
+
+    /// The surface that is this one over the range `over` of u, and over its own, and runs straight on in u beyond: each
+    /// section along its tangent at the end. A surface whose definition goes on as it lies over a face and beside the
+    /// face as straight as it leaves it; C1 across the two ends. A surface that closes in u has no ends and stays as it
+    /// is, and so does one whose sections end straight already.
+    ///
+    /// # Parameters
+    /// - `over`: the range in u of what lies on the surface.
+    ///
+    /// # Returns
+    /// The surface with the same parameters, whose domain in u is everything.
+    ///
+    /// # Preconditions
+    /// `over` is finite and lies in the domain of the surface.
+    ///
+    /// # Cost
+    /// Two evaluations of each section.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, LoftBlend, LoftSection, LoftSurface, SectionMap, SurfaceEval};
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// // A quarter of a cylinder of radius 2: beyond the quarter, from (0, 2, 0) on, it runs on along −x.
+    /// let quarter = |z: f64| {
+    ///     let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    ///     let map = SectionMap::Affine { t_start: 0.0, t_end: std::f64::consts::FRAC_PI_2 };
+    ///     LoftSection::new(Curve::Circle(Circle::new(frame, 2.0)), map)
+    /// };
+    /// let loft = LoftSurface::new(vec![quarter(0.0), quarter(1.0)], LoftBlend::new(&[0.0, 1.0]));
+    /// let straight = loft.straight_beyond(Range::new(0.2, 0.8));
+    /// assert!((straight.eval(1.5, 0.3).y - 2.0).abs() < 1e-12);
+    /// assert!(loft.eval(1.5, 0.3).y < 1.5);
+    /// ```
+    pub fn straight_beyond(&self, over: Range) -> LoftSurface {
+        if self.periods().0.is_some() {
+            return self.clone();
+        }
+        let own = over.union(Range::new(0.0, 1.0));
+        let sections = self
+            .sections
+            .iter()
+            .map(|section| LoftSection {
+                shape: match &section.shape {
+                    SectionShape::Piece(piece) => SectionShape::Straight(StraightPiece::new(piece.clone(), own.ends())),
+                    SectionShape::Straight(_) | SectionShape::Point(_) => section.shape.clone(),
+                },
+            })
+            .collect();
+        LoftSurface {
+            sections,
+            blend: self.blend.clone(),
+        }
     }
 
     /// The sections, in the order of the nodes.
@@ -2553,15 +2896,26 @@ impl SurfaceEval for LoftSurface {
             .collect()
     }
 
-    /// Across u the boundaries of the spans of the sections ([`SurfaceEval::spans`]: those of their curves mapped
-    /// back and the breaks of their maps) as joints of [`C1_JOINT_ORDER`], conservative for the cubic maps, whose
-    /// pieces join C1; across v the joins of the weights ([`Nurbs::joints`]); the seams of a ring at the whole numbers
-    /// of u; the poles at the nodes of points ([`SurfaceEval::poles`]).
+    /// Across u the joints of the sections, each with its order ([`LoftSection`]: those of their curves mapped back,
+    /// the breaks of their maps, the ends of a straight run), the lowest where several sections have one at the same
+    /// u; across v the joins of the weights ([`Nurbs::joints`]); the seams of a ring at the whole numbers of u; the
+    /// poles at the nodes of points ([`SurfaceEval::poles`]).
     fn singularities(&self, region: Box2) -> Vec<Singularity> {
         let mut out = Vec::new();
         poles_in(&mut out, &self.poles(), region);
-        let (us, _) = self.spans(region);
-        joints_of_spans(&mut out, ParameterAxis::V, &us, C1_JOINT_ORDER);
+        let span_u = across(region, ParameterAxis::V);
+        let mut joints = Vec::new();
+        for section in &self.sections {
+            section.joints(span_u.0, span_u.1, &mut joints);
+        }
+        lines_in(
+            &mut out,
+            ParameterAxis::V,
+            span_u,
+            joints
+                .into_iter()
+                .map(|(at, order)| (at, SingularityKind::Joint(order))),
+        );
         if let Some(period) = self.periods().0 {
             seams_in(
                 &mut out,

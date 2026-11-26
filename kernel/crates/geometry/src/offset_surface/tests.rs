@@ -12,7 +12,7 @@ use crate::line::Line;
 use crate::nurbs::NurbsCurve;
 use crate::sweep_surface::{SweepSurface, Twist};
 use crate::test_support::*;
-use crate::{CurveEval, DomainLimit};
+use crate::{CurveEval, DomainLimit, PCurveEval};
 
 fn frame() -> Frame {
     Frame::new(Vec3::new(0.5, -1.0, 0.25), Vec3::Z, Vec3::X).expect("not parallel")
@@ -413,4 +413,78 @@ fn the_enum_forwards_to_the_offset_surface() {
     assert!(surface.has_taylor_patches(within_a_piece()));
     assert!(surface.fourth_derivatives(0.1, 0.3).is_none() && !surface.has_fourth_derivatives());
     assert!(surface.to_string().starts_with("offset by 0.15 of sweep of line"));
+}
+
+/// The offset by 0.3 of a wall of height 1 over a quarter of a circle of radius 2, run on straight beyond both ends of
+/// the quarter: kinks on the lines u = 0 and u = 1.
+fn kinked_wall() -> Surface {
+    use crate::loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
+    let quarter = |z: f64| {
+        let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+        let map = SectionMap::Affine {
+            t_start: 0.0,
+            t_end: FRAC_PI_2,
+        };
+        LoftSection::new(Curve::Circle(Circle::new(frame, 2.0)), map)
+    };
+    let loft = LoftSurface::new(vec![quarter(0.0), quarter(1.0)], LoftBlend::new(&[0.0, 1.0]));
+    let wall = Surface::Loft(Arc::new(loft.straight_beyond(pm_numerics::Range::new(0.0, 1.0))));
+    Surface::Offset(Arc::new(offset(wall, 0.3)))
+}
+
+#[test]
+fn the_joints_in_a_region_include_those_a_rounding_beyond_its_rim() {
+    let o = Surface::Offset(Arc::new(offset(twisted_wall(), 0.15)));
+    let short = Box2::new(Vec2::new(-0.4, 0.1), Vec2::new(0.4, 0.5 - 1e-13));
+    assert!(
+        o.singularities(short).is_empty(),
+        "the region as given ends before the knot"
+    );
+    let joints = o.joints_in(short, 1);
+    assert_eq!(joints.len(), 1, "{joints:?}");
+    assert_eq!(joints[0].at, 0.5);
+    // Only joints up to the order asked for: a cylinder has none.
+    let cylinder = Surface::Cylinder(Cylinder::new(frame(), 1.0));
+    assert!(cylinder.joints_in(short, 3).is_empty());
+    let far = Box2::new(Vec2::new(-0.4, 0.1), Vec2::new(0.4, 0.45));
+    assert!(o.joints_in(far, 1).is_empty());
+}
+
+#[test]
+fn the_sides_of_a_kink_lie_a_few_resolutions_beside_it_and_have_their_own_derivatives() {
+    let wall = kinked_wall();
+    let lines = wall.joints_in(Box2::new(Vec2::new(0.5, 0.2), Vec2::new(1.5, 0.8)), 1);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let [below, above] = lines[0].sides();
+    assert!(below < 1.0 && 1.0 < above && above - below < 1e-11, "{below} {above}");
+    let speed = |u: f64| wall.derivatives(u, 0.5, 1).at(1, 0).length();
+    // Within the quarter the offset runs 2.3/2 as fast as the circle, beyond it as fast as the line.
+    let (inside, beyond) = (speed(below), speed(above));
+    assert!((inside - 2.3 * FRAC_PI_2).abs() < 1e-9, "{inside}");
+    assert!((beyond - 2.0 * FRAC_PI_2).abs() < 1e-9, "{beyond}");
+}
+
+#[test]
+fn a_fit_on_an_offset_breaks_where_it_crosses_a_kink() {
+    let wall = kinked_wall();
+    let across = |t: f64| Ok(Vec2::new(t, 0.5));
+    let breaks = wall.breaks_at_kinks(vec![0.5, 1.5], &across).expect("exact places");
+    assert_eq!(breaks.len(), 5, "{breaks:?}");
+    assert_eq!((breaks[0], breaks[4]), (0.5, 1.5));
+    assert!((breaks[2] - 1.0).abs() < 1e-12, "{breaks:?}");
+    assert!(
+        breaks[1] < breaks[2] && breaks[2] < breaks[3] && breaks[3] - breaks[1] < 1e-5,
+        "{breaks:?}"
+    );
+    // Along the kink, or on a surface without kinks, nothing breaks.
+    let along = |t: f64| Ok(Vec2::new(1.0, t));
+    assert_eq!(wall.breaks_at_kinks(vec![0.2, 0.8], &along), Ok(vec![0.2, 0.8]));
+    let Surface::Offset(o) = &wall else {
+        unreachable!("an offset")
+    };
+    assert_eq!(o.base().breaks_at_kinks(vec![0.5, 1.5], &across), Ok(vec![0.5, 1.5]));
+    // A fit through such places has the breaks and stays within its accuracy on both sides.
+    let (pcurve, deviation) = wall.fit_pcurve(vec![0.5, 1.5], None, across).expect("a fit");
+    assert!(deviation < pm_numerics::FIT_ACCURACY, "{deviation}");
+    assert!((pcurve.eval(1.25) - Vec2::new(1.25, 0.5)).length() < 1e-9);
 }

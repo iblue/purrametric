@@ -49,7 +49,7 @@ pub use featurescript::{Call, Expr, ProgramError, read_program};
 pub use intersection::{INTERSECT, INTERSECTION_EXTENSION, IntersectionTest, PIECE_SAMPLES};
 pub use library::{
     BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult,
-    MANIFEST_FILE, build, chunk, panic_text, report, repository_library,
+    MANIFEST_FILE, ReferenceMetrics, build, chunk, measure_reference, panic_text, report, repository_library,
 };
 pub use parallel::{in_parallel, processors};
 pub use runner::{

@@ -493,6 +493,91 @@ fn the_domain_ends_where_the_extension_of_a_nurbs_section_folds() {
     assert_eq!(d.limit(SurfaceSide::UMin), None);
 }
 
+/// The ranges the straight lofts of the tests lie on the loft over.
+const STRAIGHT_OVER: [(f64, f64); 3] = [(0.0, 1.0), (0.2, 0.8), (-0.1, 1.05)];
+
+#[test]
+fn a_loft_straight_beyond_a_range_is_the_loft_within_it_and_the_rays_along_its_tangents_beyond() {
+    for s in [two(), three(), four()] {
+        for (a, b) in STRAIGHT_OVER {
+            let straight = s.straight_beyond(Range::new(a, b));
+            let (lo, hi) = (a.min(0.0), b.max(1.0));
+            for v in [0.0, 0.3, top(&s), top(&s) + 0.4] {
+                for k in 0..=10 {
+                    let u = lo + (hi - lo) * f64::from(k) / 10.0;
+                    assert_eq!(straight.eval(u, v), s.eval(u, v), "{s} at ({u}, {v})");
+                }
+                for (end, out) in [(lo, -1.0), (hi, 1.0)] {
+                    let d = s.derivatives(end, v, 1);
+                    for step in [1e-9, 0.3, 2.0] {
+                        let u = end + out * step;
+                        let expected = d.at(0, 0) + d.at(1, 0) * (u - end);
+                        assert!(straight.eval(u, v).dist(expected) < 1e-11, "{s} at ({u}, {v})");
+                    }
+                }
+            }
+            let within = Box2::new(Vec2::new(-30.0, -1.0), Vec2::new(30.0, 1.0));
+            assert_eq!(straight.domain(within), Domain::unlimited(within));
+            // Straight again, nothing moves.
+            assert_eq!(straight.straight_beyond(Range::new(0.0, 1.0)), straight);
+        }
+    }
+    // A surface that closes has no end.
+    assert_eq!(ring().straight_beyond(Range::new(0.0, 1.0)), ring());
+}
+
+#[test]
+fn a_straight_loft_has_the_derivatives_and_the_bounds_of_its_points() {
+    for s in [two(), three(), four()] {
+        for (a, b) in STRAIGHT_OVER {
+            let straight = s.straight_beyond(Range::new(a, b));
+            for (u, v) in [(0.3, 0.4), (-0.5, 0.3), (1.6, 0.7 * top(&s)), (2.5, -0.2)] {
+                check_surface_derivatives(&straight, u, v);
+                check_fourth_derivatives(&straight, u, v);
+            }
+            for (u0, u1) in [(0.0, 1.0), (-0.6, 1.4), (-0.6, -0.2), (1.1, 1.9), (0.4, 1.3)] {
+                check_surface_bounds(&straight, Box2::new(Vec2::new(u0, -0.1), Vec2::new(u1, top(&s))));
+            }
+            check_surface_transform(&straight, &motion(), 1.4, 0.3);
+            check_surface_transform(&straight, &reflection(), -0.4, 0.8);
+        }
+    }
+}
+
+#[test]
+fn a_range_that_ends_where_a_section_runs_straight_on_has_the_bounds_of_its_side() {
+    // Against the general case, a range clear of the end; also where its end rounds beyond that of the section. Only a
+    // range across the end holds the jump of the second derivative.
+    let straight = two().straight_beyond(Range::new(0.0, 1.0));
+    let section = &straight.sections()[1];
+    let bounds = |lo: f64, hi: f64| section.derivative_bounds_to_fourth(lo, hi).expect("bounds");
+    for (lo, hi) in [(-0.4, 0.0), (-0.4, f64::EPSILON)] {
+        assert_eq!(bounds(lo, hi), bounds(-0.4, -0.1));
+    }
+    for (lo, hi) in [(0.0, 0.2), (-f64::EPSILON, 0.2), (0.7, 1.0 + f64::EPSILON)] {
+        assert!(bounds(lo, hi)[2].is_finite(), "[{lo}, {hi}]");
+    }
+    let across = bounds(-0.4, 0.2);
+    assert!(across[1].is_finite() && across[2] == UpperBound::INFINITY && across[3] == UpperBound::INFINITY);
+}
+
+#[test]
+fn the_spans_of_a_straight_loft_end_where_its_rays_begin() {
+    let straight = three().straight_beyond(Range::new(-0.1, 1.0));
+    let (us, _) = straight.spans(Box2::new(Vec2::new(-0.5, 0.0), Vec2::new(1.5, 1.0)));
+    for end in [-0.1, 1.0] {
+        assert!(us.iter().any(|&u| same_parameter(u, end)), "{end} in {us:?}");
+    }
+    for section in straight.sections() {
+        for k in -20..=40 {
+            let u = f64::from(k) * 0.05;
+            let (lo, hi) = section.span_at(u);
+            assert!(lo <= u && u < hi, "{u}: [{lo}, {hi}]");
+        }
+        assert_eq!(section.span_at(1.0), (1.0, f64::INFINITY));
+    }
+}
+
 #[test]
 fn a_loft_between_whole_turns_is_periodic_in_u() {
     let s = ring();

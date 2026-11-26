@@ -5,7 +5,10 @@
 //! **The curve it is measured from** is the curve in the parameter plane over its range, continued beyond each end by
 //! the path of the surface that leaves in its direction with its geodesic curvature there ([`Surface::path`]): a
 //! line goes on straight and a circle of a plane as that circle, whatever data the curve has beyond its range. Its
-//! parameter runs on beyond an end at the speed of that end.
+//! parameter runs on beyond an end at the speed of that end. Its tangent and its curvature are those of the curve in
+//! space where that is known ([`crate::GeometricAlgorithmsPCurve::offsets_along`]): the curve in the parameter plane may
+//! turn within a short stretch where the surface has a line across which its first derivatives jump, and its image is as
+//! near to the curve there, but not its direction.
 //!
 //! **A point at a distance** from a place of that curve is the end of the geodesic that leaves it there to the side
 //! of the distance ([`Offsets::point`]). The geodesics of neighbouring places run together where the curve bends
@@ -31,8 +34,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Circle2, Curve, CurveEval, DomainLimit, FIT_SAMPLES_PER_SPAN, Line2, NurbsCurve2, PCurve, PCurveEval, Surface,
-    SurfaceCurve, SurfaceEval,
+    Circle2, Curve, CurveEval, DomainLimit, FIT_SAMPLES_PER_SPAN, Line2, PCurve, PCurveEval, Surface, SurfaceCurve,
+    SurfaceEval,
 };
 use pm_numerics::{
     Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, classify, compare_exact, compare_parameters,
@@ -73,7 +76,6 @@ fn fitted(
     winding: Option<Vec2>,
     point_at: impl Fn(f64) -> Result<Vec2, OffsetError>,
 ) -> Result<(PCurve, f64), OffsetError> {
-    let in_space = |uv: Vec2| surface.eval(uv.x, uv.y);
     let failure = Cell::new(None);
     let exact = |t: f64| {
         point_at(t).map_err(|error| {
@@ -81,15 +83,9 @@ fn fitted(
             SolveError::NotConverged
         })
     };
-    let deviation = |_: f64, fitted: Vec2, exact: Vec2| in_space(fitted).dist(in_space(exact));
-    let fit = match winding {
-        Some(winding) => NurbsCurve2::fit_closed(breaks, winding, exact, deviation),
-        None => NurbsCurve2::fit(breaks, exact, deviation),
-    };
-    match fit {
-        Ok((curve, deviation)) => Ok((PCurve::Nurbs2(Arc::new(curve)), deviation)),
-        Err(_) => Err(failure.get().unwrap_or(OffsetError::NotConverged)),
-    }
+    surface
+        .fit_pcurve(breaks, winding, exact)
+        .map_err(|_| failure.get().unwrap_or(OffsetError::NotConverged))
 }
 
 /// A place of a curve on a surface, as the points at a distance from it need it.
@@ -147,6 +143,8 @@ pub struct OffsetPoint {
 pub struct Offsets<'a> {
     pcurve: &'a PCurve,
     surface: &'a Surface,
+    /// The curve in space, where it is known apart from the one in the parameter plane.
+    curve: Option<&'a Curve>,
     t0: f64,
     t1: f64,
     ends: [Base; 2],
@@ -155,6 +153,25 @@ pub struct Offsets<'a> {
 impl<'a> Offsets<'a> {
     /// See [`crate::GeometricAlgorithmsPCurve::offsets_on`].
     pub(crate) fn new(pcurve: &'a PCurve, surface: &'a Surface, t0: f64, t1: f64) -> Result<Offsets<'a>, OffsetError> {
+        Offsets::of(pcurve, surface, None, (t0, t1))
+    }
+
+    /// See [`crate::GeometricAlgorithmsPCurve::offsets_along`].
+    pub(crate) fn along(
+        pcurve: &'a PCurve,
+        surface: &'a Surface,
+        curve: &'a Curve,
+        range: (f64, f64),
+    ) -> Result<Offsets<'a>, OffsetError> {
+        Offsets::of(pcurve, surface, Some(curve), range)
+    }
+
+    fn of(
+        pcurve: &'a PCurve,
+        surface: &'a Surface,
+        curve: Option<&'a Curve>,
+        (t0, t1): (f64, f64),
+    ) -> Result<Offsets<'a>, OffsetError> {
         assert!(
             compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") == Ordering::Less
                 && t0.is_finite()
@@ -164,9 +181,10 @@ impl<'a> Offsets<'a> {
         Ok(Offsets {
             pcurve,
             surface,
+            curve,
             t0,
             t1,
-            ends: [within(pcurve, surface, t0)?, within(pcurve, surface, t1)?],
+            ends: [within(pcurve, surface, curve, t0)?, within(pcurve, surface, curve, t1)?],
         })
     }
 
@@ -180,7 +198,7 @@ impl<'a> Offsets<'a> {
         // Before the start the path runs against the curve: its direction and its curvature are those of the curve
         // seen from the other side.
         let (end, back, parameter) = match (before, beyond) {
-            (false, false) => return within(self.pcurve, self.surface, t),
+            (false, false) => return within(self.pcurve, self.surface, self.curve, t),
             (true, _) => (self.ends[0], -1.0, self.t0 - t),
             (_, true) => (self.ends[1], 1.0, t - self.t1),
         };
@@ -269,8 +287,15 @@ impl<'a> Offsets<'a> {
         let (lo, hi) = (held(a), held(b));
         let inside = match compare_parameters(lo, hi) {
             Comparison::Less => {
-                let lifted = Curve::Surface(Arc::new(SurfaceCurve::new(self.surface.clone(), self.pcurve.clone())));
-                lifted.length(lo, hi).map_err(|_| OffsetError::NotConverged)?
+                let lifted;
+                let curve = match self.curve {
+                    Some(curve) => curve,
+                    None => {
+                        lifted = Curve::Surface(Arc::new(SurfaceCurve::new(self.surface.clone(), self.pcurve.clone())));
+                        &lifted
+                    }
+                };
+                curve.length(lo, hi).map_err(|_| OffsetError::NotConverged)?
             }
             Comparison::Within | Comparison::Greater => 0.0,
         };
@@ -425,21 +450,37 @@ impl<'a> Offsets<'a> {
             }
         }
         let winding = closed.then(|| self.pcurve.eval(self.t1) - self.pcurve.eval(self.t0));
+        // Where the curve itself crosses a kink of the surface its geodesic curvature jumps, and with it the speed of the
+        // points at a distance from it.
+        let own = |t: f64| Ok(self.pcurve.eval(held(t)));
+        let breaks = self
+            .surface
+            .breaks_at_kinks(breaks, &own)
+            .expect("the places of a curve have no failure");
         fitted(self.surface, breaks, winding, point_at)
     }
 }
 
-/// The place of the curve `pcurve` on `surface` at a parameter within its range.
-fn within(pcurve: &PCurve, surface: &Surface, t: f64) -> Result<Base, OffsetError> {
+/// The place of the curve `pcurve` on `surface` at a parameter within its range, with the derivatives of `curve`, the
+/// same curve in space at the same parameters, where it is given.
+fn within(pcurve: &PCurve, surface: &Surface, curve: Option<&Curve>, t: f64) -> Result<Base, OffsetError> {
     let uv = pcurve.eval(t);
-    let c = pcurve.derivatives(t, 2);
     let d = surface.derivatives(uv.x, uv.y, 2);
     let normal = d.normal().ok_or(OffsetError::SurfaceEnds(DomainLimit::Pole))?;
-    let first = d.image(c.at(1));
+    let (first, second) = match curve {
+        Some(curve) => {
+            let c = curve.derivatives(t, 2);
+            (c.at(1), c.at(2))
+        }
+        None => {
+            let c = pcurve.derivatives(t, 2);
+            let (du, dv) = (c.at(1).x, c.at(1).y);
+            let bend = d.at(2, 0) * (du * du) + d.at(1, 1) * (2.0 * du * dv) + d.at(0, 2) * (dv * dv);
+            (d.image(c.at(1)), bend + d.image(c.at(2)))
+        }
+    };
     let tangent = first.normalized().ok_or(OffsetError::NotRegular)?;
     let speed = first.length();
-    let (du, dv) = (c.at(1).x, c.at(1).y);
-    let second = d.at(2, 0) * (du * du) + d.at(1, 1) * (2.0 * du * dv) + d.at(0, 2) * (dv * dv) + d.image(c.at(2));
     Ok(Base {
         uv,
         tangent,
@@ -492,7 +533,7 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;
-    use pm_geometry::{Cone, Cylinder, Ellipse2, Frame, Frame2, Plane, Sphere};
+    use pm_geometry::{Cone, Cylinder, Ellipse2, Frame, Frame2, NurbsCurve2, Plane, Sphere};
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
@@ -733,6 +774,25 @@ mod tests {
         )
         .expect("a smooth curve");
         (cylinder, PCurve::Nurbs2(Arc::new(curve)), (0.0, 2.0 * PI))
+    }
+
+    #[test]
+    fn the_offsets_along_a_curve_in_space_are_those_of_its_curve_in_the_parameter_plane() {
+        // A circle of radius 2 on a plane, given also in space: the same points at a distance, within and beyond.
+        let plane = Surface::Plane(Plane::new(frame()));
+        let circle = PCurve::Circle2(Circle2::new(axes(Vec2::ZERO), 2.0));
+        let in_space = Curve::Circle(pm_geometry::Circle::new(frame(), 2.0));
+        let plain = Offsets::new(&circle, &plane, 0.0, 1.0).expect("regular");
+        let along = Offsets::along(&circle, &plane, &in_space, (0.0, 1.0)).expect("regular");
+        for t in [-0.5, 0.0, 0.4, 1.0, 1.7] {
+            for distance in [-0.5, 0.3] {
+                let (a, b) = (
+                    plain.point(t, distance).expect("on"),
+                    along.point(t, distance).expect("on"),
+                );
+                assert!((a.uv - b.uv).length() < 1e-12, "at {t}, {distance}: {a:?} {b:?}");
+            }
+        }
     }
 
     #[test]

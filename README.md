@@ -266,6 +266,8 @@ cargo run --release -p pm-testing -- library run --data <daten> --manifest libra
 
 Dieser Lauf schreibt neben sein Manifest nach `kernel/library/original/`, unabhängig vom bisherigen Vergleich aufbereiteter Programme. Beide verwenden dieselbe feste Dataset-Revision und dieselbe ID-Auswahl. Der ursprüngliche Vergleich benötigt vier Dateien (etwa 13,4 GB, teilweise gemeinsam mit dem aufbereiteten Vergleich). Seine Kennzahlen sind wegen der anderen Eingangsdaten und Referenzen nicht direkt mit denen des aufbereiteten Vergleichs vergleichbar. `--out <verzeichnis>` überschreibt für beide das Ausgabeziel. Ein einzelnes Programm mit ursprünglichen Sketch-Daten lässt sich mit `cargo run --release -p pm-testing -- translate --sketches sketch-info.json < programm.fs > teil.purr` exportieren.
 
+Für externe Kernelvergleiche misst `target/release/reference_metrics <teil.step>` eine Referenzdatei unabhängig und gibt Anzahl der Bodies und Faces sowie Volumen in mm³ und Oberfläche in mm² als JSON aus.
+
 `cargo test -p pm-protocol` schreibt dabei die TypeScript-Typen des Protokolls nach `app/packages/protocol/src/generated`; `npm run generate` in `app/` erzeugt sie samt Index neu.
 
 UI, im Verzeichnis `app/`:

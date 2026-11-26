@@ -153,6 +153,8 @@ pub(crate) fn branch_near(
     };
     let hints = Hints {
         through: through.to_vec(),
+        // The surfaces are tangent at these points: a crossing whose zone holds one lies at it.
+        touching: (0..through.len()).collect(),
         ..Hints::default()
     };
     let intersection = intersect_as(a, b, region, &hints, tol, Scope::From(point))?;

@@ -403,11 +403,21 @@ pub trait AnalysisWorld {
     /// point) is not found: the place of the fold is no point inside the face there.
     ///
     /// # Cost
-    /// Per face on a blend surface (the only type that can fold) the cells of its (u, v) range down to where the normal cone
+    /// Per face on a surface that can fold ([`pm_geometry::Surface::can_fold`]) the cells of its (u, v) range down to where the normal cone
     /// of each is narrower than a quarter turn (a handful on a regular face), a normal cone and five normals per cell;
     /// along a fold about four cells per halving down to the minimum size, up to the first fold. One layout of the face
     /// for its range.
     fn fold_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
+
+    /// The part of [`AnalysisWorld::fold_check`] for `faces` alone: those of them whose surface folds over itself inside
+    /// them. The check of an operation that puts faces onto more of their surfaces than their creator proved regular.
+    ///
+    /// # Preconditions
+    /// The faces live in this world, and their loops are valid ([`AnalysisWorld::check_faces`]).
+    ///
+    /// # Cost
+    /// That of [`AnalysisWorld::fold_check`] for the faces.
+    fn fold_check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError>;
 
     /// The minimum distance between the elements `a` and `b` (a face trimmed by its loops, an edge over its range or a
     /// vertex, in any pairing) and the two nearest points, by branch and bound over pieces of both with lower bounds
@@ -657,6 +667,10 @@ impl AnalysisWorld for World {
 
     fn fold_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError> {
         check::fold_check(self, body)
+    }
+
+    fn fold_check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError> {
+        check::fold_check_faces(self, faces)
     }
 
     fn distance(&self, a: Element, b: Element) -> Distance {

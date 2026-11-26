@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-25-201929: the loft of height 106 from a circle of radius 49.6 to a rectangle, one side edge rounded by 15, hollowed by 2 inwards and open at both ends (Hollow 2). At the rectangle the offsets of the round and of a side cross at the image of a vertex 1.4e-5 beside the point traced, and the edge through the crossing ended there. Failed with VertexSplits."
+# The numbers: four sides and the round outside and inside, and the rim at each end, 12 faces; a tube.
+# Volume and area are the kernel's.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 12
+edges = 29
+vertices = 19
+genus = 1
+volume = 66420.94532598583
+area = 67689.15697936247
+centroid = [-0.23505600379286198, 0.22634398710459946, 53.65966196248581]
+
+[budget.time_ms]
+"Hollow 2" = 400

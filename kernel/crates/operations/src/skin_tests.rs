@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Curve, Cylinder, Frame, Plane, Surface, SurfaceEval};
+use pm_geometry::{Curve, Cylinder, Frame, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, acos, sqrt};
 use pm_oriented_geometry::prelude::*;
@@ -351,8 +351,16 @@ fn a_wall_cut_away_from_both_sides_collapses() {
 /// A pyramid of four sides with its apex at (0, 0, 10) over the points `base` of the ground plane, without its
 /// bottom, as one sheet that faces outwards.
 fn pyramid(world: &mut World, base: [(f64, f64); 4]) -> BodyId {
-    let apex = Vec3::new(0.0, 0.0, 10.0);
-    let base = base.map(|(x, y)| Vec3::new(x, y, 0.0));
+    triangles_around(
+        world,
+        Vec3::new(0.0, 0.0, 10.0),
+        base.map(|(x, y)| Vec3::new(x, y, 0.0)),
+    )
+}
+
+/// The four triangles from `apex` to the sides of the quadrilateral `base`, as one sheet whose faces face the side from
+/// which `base` runs counterclockwise.
+fn triangles_around(world: &mut World, apex: Vec3, base: [Vec3; 4]) -> BodyId {
     let mut sheets = Vec::new();
     for k in 0..4 {
         let (a, b) = (base[k], base[(k + 1) % 4]);
@@ -431,13 +439,152 @@ fn faces_that_share_no_edge_have_a_skin_each() {
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
 }
 
+/// The points of the faces' offsets around `apex` that lie below all of them: what the corner of the solid below
+/// the planes of `faces`, moved by `distance`, is, computed from the planes alone.
+fn corner_points(world: &World, faces: &[FaceId], apex: Vec3, distance: f64) -> Vec<Vec3> {
+    let planes: Vec<(Vec3, f64)> = faces
+        .iter()
+        .map(|&f| {
+            let face = world.face(f);
+            let uv = face.lanes().next().expect("a lane").start_uv();
+            let flip = if face.facing() == Facing::Outward { 1.0 } else { -1.0 };
+            let normal = face.surface().normal(uv.x, uv.y) * flip;
+            (normal, normal.dot(apex) + distance)
+        })
+        .collect();
+    let mut points = Vec::new();
+    for a in 0..planes.len() {
+        for b in a + 1..planes.len() {
+            for c in b + 1..planes.len() {
+                let ((na, da), (nb, db), (nc, dc)) = (planes[a], planes[b], planes[c]);
+                let det = na.dot(nb.cross(nc));
+                let point = (nb.cross(nc) * da + nc.cross(na) * db + na.cross(nb) * dc) * (1.0 / det);
+                if planes.iter().all(|(n, d)| n.dot(point) <= d + 1e-9) {
+                    points.push(point);
+                }
+            }
+        }
+    }
+    points
+}
+
 #[test]
 fn faces_whose_offsets_meet_in_no_point_split_a_vertex() {
-    // A pyramid over a base that is no square: the offsets of its sides are four planes that share no point, and
-    // where two sides end at the base their boundaries meet the edge between them at two places. An edge would have
-    // to appear at such a vertex.
+    // A pyramid whose four sides are as many triangles: the offsets of its sides are four planes that share no point. Outwards and inwards two of
+    // them become neighbours: the new corner is that of the solid below the four planes, two points and a ridge.
+    for distance in [1.0, -1.0] {
+        let mut world = World::new();
+        let body = pyramid(&mut world, [(10.0, 0.0), (0.0, 10.0), (-6.0, 0.0), (0.0, -4.0)]);
+        name_all(&mut world);
+        let faces = faces_of(&world, body);
+        let apex = Vec3::new(0.0, 0.0, 10.0);
+        let expected = corner_points(&world, &faces, apex, distance);
+        assert_eq!(expected.len(), 2, "{expected:?}");
+        let skins = world
+            .offset_faces(&faces, distance, |_| name(Token::Body, 9))
+            .expect("the vertex splits");
+        let skin = &skins[0];
+        for point in expected {
+            assert!(has_vertex(&world, skin.body, point), "{point:?}");
+        }
+        // A ridge and the two points of the apex; at each of the four corners of the boundary a free edge between two
+        // points.
+        assert_eq!(counts(&world, skin.body), (4, 8 + 1 + 4, 2 + 2 * 4));
+        // The boundary of every face moves with its plane; the free edges lie along the edges between two faces.
+        for &(old, new) in &skin.edges {
+            let (old, new) = (world.edge(old), world.edge(new));
+            if old.lanes().count() == 2 {
+                continue;
+            }
+            let lane = old.lanes().next().expect("a boundary edge has a lane");
+            let uv = lane.pcurve().eval(old.t0());
+            let flip = if lane.face().facing() == Facing::Outward {
+                1.0
+            } else {
+                -1.0
+            };
+            let moved = lane.face().surface().normal(uv.x, uv.y) * (flip * distance);
+            let start = old.start().expect("an open edge").point() + moved;
+            let along = (old.end().expect("an open edge").point() + moved - start)
+                .normalized()
+                .expect("an edge of a length");
+            for end in [new.start(), new.end()] {
+                let off = end.expect("an open edge").point() - start;
+                assert!(off.cross(along).length() < 1e-9, "{off:?} along {along:?}");
+            }
+        }
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(skin.body)), vec![], "the full check");
+    }
+}
+
+#[test]
+fn a_solid_whose_offset_splits_a_vertex_is_the_solid_between_its_planes() {
+    // The same pyramid closed by its base, with every face moved inwards by 1: the solid below the four planes and above
+    // the base. Its volume against the count of the cells of a grid inside all of them.
     let mut world = World::new();
-    let body = pyramid(&mut world, [(10.0, 0.0), (0.0, 10.0), (-10.0, 0.0), (0.0, -4.0)]);
+    let base = [(10.0, 0.0), (0.0, 10.0), (-6.0, 0.0), (0.0, -4.0)];
+    let sides = pyramid(&mut world, base);
+    let corners: Vec<Vec3> = base.iter().rev().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+    let segments = (0..4)
+        .map(|k| segment(corners[k], corners[(k + 1) % 4], 50 + k as u32))
+        .collect();
+    let ground = Plane::new(Frame::new(Vec3::ZERO, -Vec3::Z, Vec3::X).expect("not parallel"));
+    let bottom = world
+        .planar_sheet(
+            ground,
+            &[ProfileLoop { segments, corners }],
+            name(Token::Face, 9),
+            name(Token::Body, 8),
+        )
+        .expect("a quadrilateral");
+    let body = world.knit(&[sides, bottom], true).expect("a closed surface").body;
+    name_all(&mut world);
+    let offset = world
+        .offset_solid(body, |_| -1.0, |_| name(Token::Body, 9))
+        .expect("the solid has an offset");
+    let [offset] = offset.as_slice() else {
+        panic!("one solid, got {offset:?}");
+    };
+    assert_eq!(counts(&world, *offset), (5, 8 + 1, 5 + 1), "a ridge and a vertex more");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(*offset)), vec![], "the full check");
+    // The sides x / a + y / b + z / 10 ≤ 1, moved by 1.
+    let inside = |p: Vec3| {
+        let side = |a: f64, b: f64| {
+            let length = sqrt(1.0 / (a * a) + 1.0 / (b * b) + 0.01);
+            p.x / a + p.y / b + p.z / 10.0 <= 1.0 - length
+        };
+        p.z >= 1.0 && side(10.0, 10.0) && side(-6.0, 10.0) && side(-6.0, -4.0) && side(10.0, -4.0)
+    };
+    let cell = 0.1;
+    let mut cells = 0usize;
+    for i in 0..160 {
+        for j in 0..140 {
+            for k in 0..80 {
+                let at = |m: i32, from: f64| from + (f64::from(m) + 0.5) * cell;
+                cells += usize::from(inside(Vec3::new(at(i, -6.0), at(j, -4.0), at(k, 1.0))));
+            }
+        }
+    }
+    let expected = cells as f64 * cell * cell * cell;
+    let found = volume(&world, *offset);
+    assert!((found - expected).abs() < 0.01 * expected, "{found} against {expected}");
+}
+
+#[test]
+fn faces_that_form_a_saddle_split_no_vertex() {
+    // Around an apex the corners alternately above and below it: each of the two splits turns no face over, so neither
+    // is the one.
+    let mut world = World::new();
+    let corners = [
+        (10.0, 0.0, 6.0),
+        (0.0, 10.0, -5.0),
+        (-9.0, 0.0, 7.0),
+        (0.0, -11.0, -8.0),
+    ];
+    let body = triangles_around(&mut world, Vec3::ZERO, corners.map(|(x, y, z)| Vec3::new(x, y, z)));
     let faces = faces_of(&world, body);
     let before = sizes(&world);
     let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9));

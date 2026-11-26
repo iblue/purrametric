@@ -50,12 +50,12 @@
     {
       "feature": "ExtendSurface 1",
       "counters": {
-        "CurveEvaluations": 75,
+        "CurveEvaluations": 137,
         "LeafCopies": 4,
         "NewtonSolves": 2,
         "NewtonSteps": 2,
         "Projections": 4,
-        "SurfaceEvaluations": 319
+        "SurfaceEvaluations": 363
       }
     }
   ]

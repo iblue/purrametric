@@ -85,7 +85,8 @@ pub enum ExtendError {
     /// The new boundary of this face would cover a place of its surface twice: the moved edge would run back on
     /// itself (the distance reaches a centre of its curvature on the side it moves to) or over itself (what joins it
     /// reaches the distance only after more than a turn around its closed curve), the face would reach once around a
-    /// periodic surface, or the face that grew is no valid face ([`AnalysisWorld::check_faces`]).
+    /// periodic surface, the face that grew is no valid face ([`AnalysisWorld::check_faces`]), or its surface folds over
+    /// itself inside it ([`AnalysisWorld::fold_check_faces`]).
     CrossesItself(FaceId),
     /// The curve of the moved edge of this face could not be fitted to its accuracy.
     NotConverged(FaceId),
@@ -175,7 +176,7 @@ impl<'w> Chosen<'w> {
         let (lo, hi) = ordered(run.entry, run.exit);
         let face = run.lane.face().id();
         let offsets = pcurve
-            .offsets_on(run.surface(), lo, hi)
+            .offsets_along(run.surface(), run.lane.edge().curve(), lo, hi)
             .map_err(|error| failed(face, error))?;
         Ok(Chosen { run, signed, offsets })
     }
@@ -730,7 +731,9 @@ pub(crate) fn extend_edges(world: &mut World, edges: &[EdgeId], distance: f64) -
 ///
 /// The surfaces first: a face whose surface has data over a window only gets more of them from its definition, as
 /// often as the plan ends where those data end. Then the plan is applied, and every face that grew is checked to be
-/// a valid face ([`AnalysisWorld::check_faces`]): a boundary that is none covers a place of the surface twice.
+/// a valid face ([`AnalysisWorld::check_faces`]): a boundary that is none covers a place of the surface twice; and whose
+/// surface does not fold over itself inside it ([`AnalysisWorld::fold_check_faces`]): its definition goes on regularly
+/// only so far.
 fn grown_and_checked(world: &mut World, edges: &[EdgeId], distance: f64) -> Result<Extended, ExtendError> {
     let plan = loop {
         match planned(world, edges, distance) {
@@ -747,7 +750,8 @@ fn grown_and_checked(world: &mut World, edges: &[EdgeId], distance: f64) -> Resu
     grown.sort_unstable();
     grown.dedup();
     let extended = applied(world, plan, edges);
-    match grown.iter().find(|&&face| !world.check_faces(&[face]).is_empty()) {
+    let invalid = |face: FaceId| !world.check_faces(&[face]).is_empty() || !world.fold_check_faces(&[face]).is_empty();
+    match grown.iter().find(|&&face| invalid(face)) {
         Some(&face) => Err(ExtendError::CrossesItself(face)),
         None => Ok(extended),
     }

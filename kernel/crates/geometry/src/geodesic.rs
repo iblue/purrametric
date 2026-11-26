@@ -20,14 +20,21 @@
 //! embedded step of the fourth, whose difference estimates the error of a step. A step is taken where that estimate
 //! is within its share of [`CORRECTOR_TARGET`] by its length, and the next step is sized by the estimate. The rate is
 //! brought back to unit speed after every step. One step runs a path whose rate is constant.
+//!
+//! **Kinks.** Across a line on which the first derivatives of the surface jump (a joint of the base of an offset surface)
+//! the path is smooth in space and turns in the parameter plane. No step runs across such a line: one ends at it, all its
+//! slopes taken on its side of it, and the next starts beyond it with the rate the same direction has there.
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, CORRECTOR_TARGET, Vec2, Vec3, compare_exact, larger_exact, pow, smaller_exact};
+use pm_numerics::{
+    Box2, CORRECTOR_TARGET, Vec2, Vec3, compare_exact, larger_exact, pow, same_parameter, smaller_exact,
+};
 
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{DomainLimit, SurfaceSide};
 use crate::eval::SurfaceEval;
+use crate::singularity::Singularity;
 use crate::surface::Surface;
 
 /// The slopes of a step of the method of Dormand and Prince.
@@ -100,6 +107,9 @@ const STEP_GROWTH: f64 = 5.0;
 /// where the surface is not regular.
 const MAX_STEPS: usize = 1 << 16;
 
+/// The highest order of the derivatives that jump across a line which turns a path in the parameter plane: the first.
+const KINK_ORDER: usize = 1;
+
 /// Where a path across a surface ends ([`Surface::path`]).
 ///
 /// Invariant: `direction` is a unit vector in the tangent plane at `uv`. Established by [`Surface::path`].
@@ -127,7 +137,60 @@ struct Station {
     spread: Vec2,
 }
 
+/// A line across which the first derivatives of a surface jump, as a path crosses it.
+#[derive(Clone, Copy, Debug)]
+struct Kink {
+    /// The line.
+    line: Singularity,
+    /// How far the step that crosses it runs across it, whose sign is the direction.
+    ahead: f64,
+}
+
+impl Kink {
+    /// The share of the way from `from` to `to` up to the line.
+    fn share(self, from: Vec2, to: Vec2) -> f64 {
+        let (a, b) = (from.component(self.line.across()), to.component(self.line.across()));
+        (self.line.at - a) / (b - a)
+    }
+
+    /// Whether the path crosses the line towards larger parameters.
+    fn runs_up(self) -> bool {
+        compare_exact(
+            self.ahead,
+            0.0,
+            "the way across a line, not zero: its sign is the direction",
+        ) == Ordering::Greater
+    }
+
+    /// The values of the parameter before and behind the line at which the derivatives of either side are taken.
+    fn sides(self) -> [f64; 2] {
+        let [below, above] = self.line.sides();
+        if self.runs_up() { [below, above] } else { [above, below] }
+    }
+
+    /// The part of `cell` before the line.
+    fn side(self, cell: &Box2) -> Box2 {
+        let [before, _] = self.sides();
+        if self.runs_up() {
+            Box2 {
+                max: cell.max.with_component(self.line.across(), before),
+                ..*cell
+            }
+        } else {
+            Box2 {
+                min: cell.min.with_component(self.line.across(), before),
+                ..*cell
+            }
+        }
+    }
+}
+
 impl Station {
+    /// Whether every number of the station is finite.
+    fn is_finite(self) -> bool {
+        self.uv.is_finite() && self.rate.is_finite() && self.spread.is_finite()
+    }
+
     /// The station moved by `h` times the sum of `slopes`, each times its weight, where the weights sum to `node`:
     /// by the first slope over that share of the step, and by what the others differ from it, each times its weight.
     /// So a path whose slope does not change is moved exactly, without the rounding of the weights.
@@ -210,7 +273,7 @@ impl Surface {
     /// The reason why the surface ends on the way ([`SurfaceEval::domain`]); [`DomainLimit::Pole`] where the path
     /// reaches a point without a normal; [`DomainLimit::Singular`] where a direction has no change of the parameters
     /// (S_u and S_v parallel) or the path has not arrived after [`MAX_STEPS`] steps. A step that would leave the
-    /// surface is shortened first; the path ends where a step shorter than [`CORRECTOR_TARGET`] still leaves it.
+    /// surface, or run beyond every number, is shortened first; the path ends where a step shorter than [`CORRECTOR_TARGET`] still leaves it.
     ///
     /// # Cost
     /// Seven second derivatives of the surface per step; one step where the rate is constant (a geodesic of a plane
@@ -250,18 +313,21 @@ impl Surface {
             "a path has a finite curvature and fan, got {curvature} and {fan}"
         );
         self.within_domain(from)?;
-        let rate = self
-            .derivatives(from.x, from.y, 1)
-            .parameters_of(direction)
-            .ok_or(DomainLimit::Singular)?;
+        let (uv, rate) = self.set_out(from, direction)?;
         let mut at = Station {
-            uv: from,
+            uv,
             rate,
             spread: Vec2::new(1.0, fan),
         };
         let mut left = length;
         let mut h = length;
-        let mut slope = self.path_slope(at, curvature)?;
+        // The length of the step before it was shortened to end at a kink, zero where it was not: that of the first one
+        // beyond it.
+        let mut full = 0.0;
+        let longer = |a: f64, b: f64| larger_exact(a, b, "lengths of a step, of which the longer is tried");
+        // The side of the kinks a step knows of, on which it is integrated.
+        let mut cell = Box2::unbounded();
+        let mut slope = self.path_slope(at, curvature, &cell)?;
         let mut steps = 0;
         // What is left is a length as computed: exactly zero once the last step took all of it.
         while compare_exact(left, 0.0, "what is left of a length, zero once a step took all of it") == Ordering::Greater
@@ -277,7 +343,7 @@ impl Surface {
             }
             // A step that leaves the surface is too long as long as a shorter one can be tried: the path ends for the
             // reason of the surface only where a step below the accuracy of its end still leaves it.
-            let (end, error) = match self.path_step(at, slope, h, curvature) {
+            let (end, miss) = match self.path_step(at, slope, h, curvature, &cell) {
                 Ok(step) => step,
                 Err(limit) => {
                     let shortest = compare_exact(
@@ -292,38 +358,58 @@ impl Surface {
                     continue;
                 }
             };
-            // The error of the step in space: that of its point and that of its direction over the step; the error of
-            // the spread counts as that of a point one unit of length beside the path, its rate over the step.
-            let d = self.derivatives(at.uv.x, at.uv.y, 1);
-            let miss = [
-                d.image(error.uv).length(),
-                d.image(error.rate).length() * h,
-                error.spread.x.abs(),
-                error.spread.y.abs() * h,
-            ]
-            .into_iter()
-            .fold(0.0, |worst, one| {
-                larger_exact(
-                    worst,
-                    one,
-                    "estimates of the error of one step, the largest of which is judged",
-                )
-            });
             let allowed = CORRECTOR_TARGET * (h / length);
             let taken = compare_exact(
                 miss,
                 allowed,
                 "the estimate of the error of a step against its share of the target, which is the decision",
             ) != Ordering::Greater;
+            // A step ends at a line across which the first derivatives of the surface jump: beyond it the path goes on
+            // in the same direction in space, with another rate of the parameters. Asked of an accurate step only, whose
+            // end is a place the path may reach; one that crosses a kink unknown to its cell is less accurate and
+            // shorter until it is.
+            let kink = if taken { self.kink_between(at.uv, end.uv) } else { None };
+            if let Some(kink) = kink {
+                if self.lies_at(kink, at.uv) {
+                    at = self.refracted(at, kink)?;
+                    cell = Box2::unbounded();
+                    h = longer(full, h);
+                    slope = self.path_slope(at, curvature, &cell)?;
+                    continue;
+                }
+                // A kink the cell does not end at yet: the step is taken again on its side.
+                if kink.line.is_inside(cell) {
+                    cell = kink.side(&cell);
+                    continue;
+                }
+            }
+            // An accurate step that runs beyond the line is shortened to end at it.
+            if taken
+                && let Some(kink) = kink
+                && !self.lies_at(kink, end.uv)
+            {
+                full = longer(full, h);
+                h *= kink.share(at.uv, end.uv);
+                continue;
+            }
             if taken {
                 // Back to unit speed: the step keeps it only to its own order.
-                let speed = self.derivatives(end.uv.x, end.uv.y, 1).image(end.rate).length();
+                let place = cell.held(end.uv);
+                let speed = self.derivatives(place.x, place.y, 1).image(end.rate).length();
                 at = Station {
                     rate: end.rate * (1.0 / speed),
                     ..end
                 };
                 left = if last { 0.0 } else { left - h };
-                slope = self.path_slope(at, curvature)?;
+                if let Some(kink) = kink {
+                    at = self.refracted(at, kink)?;
+                    cell = Box2::unbounded();
+                    h = longer(full, h);
+                    slope = self.path_slope(at, curvature, &cell)?;
+                    continue;
+                }
+                full = 0.0;
+                slope = self.path_slope(at, curvature, &cell)?;
             }
             let exact =
                 compare_exact(miss, 0.0, "an estimate of an error, zero where the step is exact") == Ordering::Equal;
@@ -350,21 +436,28 @@ impl Surface {
         })
     }
 
-    /// The end of a step of the length `h` from `at`, whose slope there is `first`, and the estimate of its error:
-    /// the difference between the end and that of the embedded step, as a station.
+    /// The end of a step of the length `h` from `at`, whose slope there is `first`, and the estimate of its error in
+    /// space, from the difference between the end and that of the embedded step: that of its point and that of its
+    /// direction over the step; the error of the spread counts as that of a point one unit of length beside the path,
+    /// its rate over the step. Its slopes are those of the surface on `cell` ([`Surface::path_slope`]).
+    ///
+    /// # Errors
+    /// The reason why the surface ends on the way; [`DomainLimit::Singular`] where the step runs beyond every number: a
+    /// step much longer than the surface keeps its curvature for.
     fn path_step(
         &self,
         at: Station,
         first: Station,
         h: f64,
         curvature: f64,
-    ) -> Result<(Station, Station), DomainLimit> {
+        cell: &Box2,
+    ) -> Result<(Station, f64), DomainLimit> {
         let mut slopes = [first; STAGES];
         let mut end = at;
         for stage in 1..STAGES {
             let node = STAGE_NODES[stage - 1];
             end = at.moved(&slopes[..stage], &STAGE_WEIGHTS[stage - 1][..stage], node, h);
-            slopes[stage] = self.path_slope(end, curvature)?;
+            slopes[stage] = self.path_slope(end, curvature, cell)?;
         }
         // The weights of the error sum to nothing: both steps move by the whole slope.
         let nothing = Station {
@@ -372,15 +465,40 @@ impl Surface {
             rate: Vec2::ZERO,
             spread: Vec2::ZERO,
         };
-        Ok((end, nothing.moved(&slopes, &ERROR_WEIGHTS, 0.0, h)))
+        let error = nothing.moved(&slopes, &ERROR_WEIGHTS, 0.0, h);
+        let d = self.derivatives(at.uv.x, at.uv.y, 1);
+        let parts = [
+            d.image(error.uv).length(),
+            d.image(error.rate).length() * h,
+            error.spread.x.abs(),
+            error.spread.y.abs() * h,
+        ];
+        if !end.is_finite() || !parts.iter().all(|part| part.is_finite()) {
+            return Err(DomainLimit::Singular);
+        }
+        let miss = parts.into_iter().fold(0.0, |worst, one| {
+            larger_exact(
+                worst,
+                one,
+                "estimates of the error of one step, the largest of which is judged",
+            )
+        });
+        Ok((end, miss))
     }
 
     /// The slope of a path of the geodesic curvature `curvature` at a station: the rate of its parameters, the rate of
     /// that rate, which turns the path so that its acceleration is the curvature times n × T and a part normal to the
-    /// surface, and the rate of its spread.
-    fn path_slope(&self, at: Station, curvature: f64) -> Result<Station, DomainLimit> {
-        self.within_domain(at.uv)?;
-        let d: SurfaceDerivatives = self.derivatives(at.uv.x, at.uv.y, 2);
+    /// surface, and the rate of its spread; with the derivatives of the surface at the place of `cell` nearest to it.
+    ///
+    /// # Errors
+    /// As for [`Surface::path_step`].
+    fn path_slope(&self, at: Station, curvature: f64, cell: &Box2) -> Result<Station, DomainLimit> {
+        if !at.is_finite() {
+            return Err(DomainLimit::Singular);
+        }
+        let place = cell.held(at.uv);
+        self.within_domain(place)?;
+        let d: SurfaceDerivatives = self.derivatives(place.x, place.y, 2);
         let normal = d.normal().ok_or(DomainLimit::Pole)?;
         let forms = d.fundamental_forms().ok_or(DomainLimit::Pole)?;
         let (du, dv) = (at.rate.x, at.rate.y);
@@ -395,6 +513,98 @@ impl Surface {
             rate: turn,
             spread: Vec2::new(at.spread.y, -stiffness * at.spread.x),
         })
+    }
+
+    /// Where a path from `from` along `direction` sets out, and its rate there: from a place on a kink, beside it on the
+    /// side the path runs to.
+    ///
+    /// # Errors
+    /// [`DomainLimit::Singular`] where the surface has no rate for the direction.
+    fn set_out(&self, from: Vec2, direction: Vec3) -> Result<(Vec2, Vec2), DomainLimit> {
+        let rate_at = |uv: Vec2| {
+            self.derivatives(uv.x, uv.y, 1)
+                .parameters_of(direction)
+                .ok_or(DomainLimit::Singular)
+        };
+        let (mut uv, mut rate) = (from, rate_at(from)?);
+        for line in self.joints_in(Box2::from_point(from), KINK_ORDER) {
+            if !same_parameter(line.at, from.component(line.across())) {
+                continue;
+            }
+            let kink = Kink {
+                line,
+                ahead: rate.component(line.across()),
+            };
+            if compare_exact(
+                kink.ahead,
+                0.0,
+                "a rate across a line: none where the path runs along it",
+            ) != Ordering::Equal
+            {
+                let [_, behind] = kink.sides();
+                uv = uv.with_component(line.across(), behind);
+                rate = rate_at(uv)?;
+            }
+        }
+        Ok((uv, rate))
+    }
+
+    /// The line nearest to `from` of the kinks from `from` on and before `to`.
+    fn kink_between(&self, from: Vec2, to: Vec2) -> Option<Kink> {
+        let mut nearest: Option<Kink> = None;
+        for line in self.joints_in(Box2::from_point(from).union(&Box2::from_point(to)), KINK_ORDER) {
+            let kink = Kink {
+                line,
+                ahead: to.component(line.across()) - from.component(line.across()),
+            };
+            let order = |p: Vec2| {
+                compare_exact(
+                    (p.component(line.across()) - line.at) * kink.ahead,
+                    0.0,
+                    "a place against a line, whose sign along the way tells whether the way crosses it",
+                )
+            };
+            let crosses = order(from) != Ordering::Greater && order(to) == Ordering::Greater;
+            let nearer = nearest.is_none_or(|other| {
+                compare_exact(
+                    kink.share(from, to),
+                    other.share(from, to),
+                    "shares of a way up to lines, the nearest of which is taken; a tie keeps the first",
+                ) == Ordering::Less
+            });
+            if crosses && nearer {
+                nearest = Some(kink);
+            }
+        }
+        nearest
+    }
+
+    /// Whether `uv` lies at the line `kink` within the accuracy of the end of a path.
+    fn lies_at(&self, kink: Kink, uv: Vec2) -> bool {
+        let across = kink.line.across();
+        let speed = self.derivatives(uv.x, uv.y, 1).at(1 - across, across).length();
+        compare_exact(
+            (uv.component(across) - kink.line.at).abs() * speed,
+            CORRECTOR_TARGET,
+            "the distance from a line against the accuracy of the end of a path",
+        ) != Ordering::Greater
+    }
+
+    /// The station `at` at the line `kink`, carried beyond it: with the same direction in space, whose rate of the
+    /// parameters is that of the surface beyond the line.
+    ///
+    /// # Errors
+    /// [`DomainLimit::Singular`] where the surface has no rate for the direction.
+    fn refracted(&self, at: Station, kink: Kink) -> Result<Station, DomainLimit> {
+        let [before, behind] = kink
+            .sides()
+            .map(|value| at.uv.with_component(kink.line.across(), value));
+        let direction = self.derivatives(before.x, before.y, 1).image(at.rate);
+        let rate = self
+            .derivatives(behind.x, behind.y, 1)
+            .parameters_of(direction)
+            .ok_or(DomainLimit::Singular)?;
+        Ok(Station { uv: behind, rate, ..at })
     }
 
     /// Whether the surface is defined and regular at `uv`, else why it ends before.
@@ -413,12 +623,16 @@ impl Surface {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::FRAC_PI_2;
+    use std::f64::consts::{FRAC_PI_2, PI};
+    use std::sync::Arc;
 
-    use pm_numerics::{Vec3, cos, sin, sqrt};
+    use pm_numerics::{Range, Vec3, cos, sin, sqrt};
 
     use super::*;
-    use crate::{Cone, Cylinder, Frame, Plane, Sphere};
+    use crate::{
+        Circle, Cone, Curve, Cylinder, Frame, LoftBlend, LoftSection, LoftSurface, OffsetSurface, Plane, SectionMap,
+        Sphere,
+    };
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
@@ -431,6 +645,92 @@ mod tests {
             .image(rate)
             .normalized()
             .expect("regular")
+    }
+
+    /// The offset by 0.3 of a wall of height 1 along z over a quarter of a circle of radius 2, run on straight beyond
+    /// both ends of the quarter: across the lines u = 0 and u = 1 the curvature of the wall jumps, and with it the
+    /// first derivatives of the offset. A cylinder over a planar curve, which unrolls into a plane.
+    fn kinked_wall() -> Surface {
+        let quarter = |z: f64| {
+            let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+            let map = SectionMap::Affine {
+                t_start: 0.0,
+                t_end: FRAC_PI_2,
+            };
+            LoftSection::new(Curve::Circle(Circle::new(frame, 2.0)), map)
+        };
+        let loft = LoftSurface::new(vec![quarter(0.0), quarter(1.0)], LoftBlend::new(&[0.0, 1.0]));
+        let wall = Surface::Loft(Arc::new(loft.straight_beyond(Range::new(0.0, 1.0))));
+        Surface::Offset(Arc::new(OffsetSurface::on(wall, 0.3).expect("an offset of a loft")))
+    }
+
+    /// The length of the line v = const of `surface` from u0 to u1, by Gauss over many pieces on each side of the
+    /// kinks at u = 0 and u = 1.
+    fn length_along_u(surface: &Surface, u0: f64, u1: f64, v: f64) -> f64 {
+        const PIECES: usize = 200;
+        const NODES: [f64; 2] = [-0.577_350_269_189_625_8, 0.577_350_269_189_625_8];
+        let (lo, hi) = (u0.min(u1), u0.max(u1));
+        let mut bounds = vec![lo];
+        bounds.extend([0.0, 1.0].into_iter().filter(|&k| lo < k && k < hi));
+        bounds.push(hi);
+        let mut length = 0.0;
+        for part in bounds.windows(2) {
+            for k in 0..PIECES {
+                let step = (part[1] - part[0]) / PIECES as f64;
+                let (a, b) = (part[0] + step * k as f64, part[0] + step * (k + 1) as f64);
+                for x in NODES {
+                    let u = (a + b) / 2.0 + (b - a) / 2.0 * x;
+                    length += surface.derivatives(u, v, 1).at(1, 0).length() * (b - a) / 2.0;
+                }
+            }
+        }
+        length
+    }
+
+    #[test]
+    fn across_a_kink_a_geodesic_runs_on_in_the_same_direction_in_space() {
+        // The wall unrolls into a plane, on which a geodesic is a line. Leaving at 30° to the curve it rises by
+        // l · sin 30° and runs l · cos 30° along the curve, on both sides of the kink at u = 1.
+        let wall = kinked_wall();
+        let from = Vec2::new(0.6, 0.0);
+        let along = wall
+            .derivatives(from.x, from.y, 1)
+            .at(1, 0)
+            .normalized()
+            .expect("regular");
+        let direction = along * cos(PI / 6.0) + Vec3::Z * sin(PI / 6.0);
+        let height = |uv: Vec2| wall.eval(uv.x, uv.y).z;
+        for length in [0.5, 1.5, 3.0] {
+            let end = wall.geodesic(from, direction, length).expect("the wall goes on");
+            let rise = height(end) - height(from);
+            assert!((rise - length * sin(PI / 6.0)).abs() < 1e-9, "after {length}: {end:?}");
+            let run = length_along_u(&wall, from.x, end.x, end.y);
+            assert!((run - length * cos(PI / 6.0)).abs() < 1e-8, "after {length}: {run}");
+        }
+        // A path that ends beyond the kink ends where a path to before it and one on from there end.
+        let to = wall.path(from, direction, 0.0, 0.5, 0.0).expect("the wall goes on");
+        assert!(to.uv.x < 1.0, "{to:?}");
+        let on = wall.path(to.uv, to.direction, 0.0, 2.5, 0.0).expect("the wall goes on");
+        let whole = wall.geodesic(from, direction, 3.0).expect("the wall goes on");
+        assert!(on.uv.x > 1.0, "{on:?}");
+        assert!(wall.eval(on.uv.x, on.uv.y).dist(wall.eval(whole.x, whole.y)) < 1e-8);
+    }
+
+    #[test]
+    fn a_path_from_a_kink_sets_out_on_the_side_it_runs_to() {
+        // From a place on the line u = 1 at 45° to it, into the quarter and into the straight part: each runs the
+        // length over √2 along the curve and as much up.
+        let wall = kinked_wall();
+        let at = Vec2::new(1.0, 0.0);
+        let along = wall.derivatives(at.x, at.y, 1).at(1, 0).normalized().expect("regular");
+        for (sign, side) in [(1.0, Ordering::Greater), (-1.0, Ordering::Less)] {
+            let direction = (along * sign + Vec3::Z).normalized().expect("not parallel");
+            let end = wall.geodesic(at, direction, 2.0).expect("the wall goes on");
+            let run = length_along_u(&wall, at.x, end.x, end.y).abs();
+            assert!((wall.eval(end.x, end.y).z - sqrt(2.0)).abs() < 1e-9, "{end:?}");
+            assert!((run - sqrt(2.0)).abs() < 1e-8, "{run}");
+            assert_eq!(compare_exact(end.x, 1.0, "the side the path ran to"), side);
+        }
     }
 
     #[test]

@@ -1,0 +1,147 @@
+{
+  "test": "bugs/report-213724-thicken-of-a-rounded-loft-at-a-split-corner",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 9,
+    "name": "Thicken 1",
+    "error": "Operation.Thicken.SideFails"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 3,
+      "edges": 10,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 32496.843334582445,
+      "centroid": [
+        1.1158185754169665,
+        -6.7147052160322005,
+        53.00000000020775
+      ],
+      "min": [
+        -78.05810473488695,
+        -112.82080358861302,
+        -2.1893242774240207e-10
+      ],
+      "max": [
+        80.28974188572089,
+        99.39139315654862,
+        106.00000000063443
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 699,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BlendSections": 82,
+        "Classifications": 19,
+        "CurveEvaluations": 17846,
+        "CurveSurfaceIntersections": 10,
+        "Fits": 3,
+        "IsolationParts": 90,
+        "LeafCopies": 11,
+        "MarchingSteps": 48,
+        "NewtonSolves": 622,
+        "NewtonSteps": 433,
+        "Projections": 714,
+        "QuadratureIntervals": 129,
+        "RootSteps": 149,
+        "SubdivisionPairs": 224,
+        "SurfaceEvaluations": 12534,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 4171,
+        "LeafCopies": 9,
+        "QuadratureIntervals": 129,
+        "SurfaceEvaluations": 5874
+      }
+    },
+    {
+      "feature": "DeleteFace 3",
+      "counters": {
+        "CurveEvaluations": 2735,
+        "LeafCopies": 11,
+        "QuadratureIntervals": 129,
+        "SurfaceEvaluations": 4933
+      }
+    },
+    {
+      "feature": "DeleteFace 4",
+      "counters": {
+        "CurveEvaluations": 1696,
+        "LeafCopies": 8,
+        "QuadratureIntervals": 57,
+        "SurfaceEvaluations": 2032
+      }
+    },
+    {
+      "feature": "ExtendSurface 2",
+      "counters": {
+        "CurveEvaluations": 714365,
+        "Fits": 2,
+        "LeafCopies": 10,
+        "NewtonSolves": 4,
+        "NewtonSteps": 12,
+        "QuadratureIntervals": 298,
+        "SurfaceEvaluations": 356046
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "BandParts": 22,
+        "CurveEvaluations": 278978,
+        "Fits": 21,
+        "IsolationParts": 1272,
+        "MarchingSteps": 117,
+        "NewtonSolves": 9312,
+        "NewtonSteps": 11127,
+        "NotConverged": 21,
+        "Projections": 537,
+        "QuadratureIntervals": 254,
+        "RootSteps": 239,
+        "SurfaceEvaluations": 233347,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

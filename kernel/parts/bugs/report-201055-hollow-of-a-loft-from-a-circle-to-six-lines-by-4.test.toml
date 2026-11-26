@@ -1,0 +1,19 @@
+description = "Bug report 2026-11-25-201055: the loft of height 106 from a circle of radius 49.6 to a rectangle, hollowed by 4 inwards and open at the side towards -y (Hollow 1). The walls beside the open side meet its surface below the plane of the circle and beyond the ends of their sections, where the offsets of the loft run on straight. Failed with VertexSplits."
+# The numbers: three walls, the floor and the top outside and inside, and the rim at the open side, 11 faces.
+# The volume is the loft less
+# the cavity, both integrated apart from the kernel over the sections of the exact offsets of the ruled sides, continued
+# straight beyond their ends: 800941.39095 - 647914.50425 = 153026.88670.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 16
+genus = 0
+volume = 153026.8865742343
+area = 78444.40367085866
+centroid = [0.11058544760899544, 7.552660083633422, 52.54110193063213]
+
+[budget.time_ms]
+"Hollow 1" = 200

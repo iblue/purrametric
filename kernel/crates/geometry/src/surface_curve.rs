@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    Box2, Box3, Comparison, Placement, Range, SolveError, Transform, UpperBound, Vec3, compare_exact,
-    compare_parameters, is_finite_range, is_sliver, larger_exact, part_at, part_bound, same_parameter, smaller_exact,
-    total_order_key,
+    Box2, Box3, Comparison, MODEL_EXTENT, Placement, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact,
+    compare_exact, compare_parameters, is_finite_range, is_sliver, larger_exact, part_at, part_bound, same_parameter,
+    smaller_exact, total_order_key,
 };
 
 use crate::approximation::{composed_surface_bounds, half_widths, second_derivative_bounds};
@@ -406,6 +406,25 @@ impl SurfaceCurve {
         out
     }
 
+    /// The range of a curve in the parameter plane that is unbounded, and no line, that shows all of it: a period of a
+    /// closed curve, the repeat of one that repeats, the range of the knots of a NURBS.
+    ///
+    /// # Preconditions
+    /// The curve in the parameter plane is no line.
+    fn core(&self) -> Range {
+        match (self.pcurve.period(), &self.pcurve) {
+            (Some(period), _) => Range::new(0.0, period),
+            (None, PCurve::Nurbs2(n)) => {
+                let (a, b) = n.knots().range();
+                Range::new(a, b)
+            }
+            (None, _) => match self.pcurve.repeat() {
+                Some(step) => Range::new(0.0, step),
+                None => unreachable!("an unbounded curve in a parameter plane repeats or is a line or a NURBS"),
+            },
+        }
+    }
+
     /// The range of t in which the curve in the parameter plane lies in `bounds`, the part of the surface that is
     /// evaluated, within the range in which the curve in the parameter plane is: for a line its exact clip; for every
     /// other curve the widest range about a place of the curve in `bounds` over which its box lies in `bounds`, its
@@ -430,23 +449,11 @@ impl SurfaceCurve {
         let inside = |t0: f64, t1: f64| within(self.pcurve.bounding_box(t0, t1), bounds);
         let (mut lo, mut hi) = held.ends();
         if !lo.is_finite() || !hi.is_finite() {
-            let core = match (self.pcurve.period(), &self.pcurve) {
-                (Some(period), _) => {
-                    if inside(0.0, period) {
-                        // A closed curve that lies in `bounds` over one period lies there everywhere.
-                        return Some(held);
-                    }
-                    Range::new(0.0, period)
-                }
-                (None, PCurve::Nurbs2(n)) => {
-                    let (a, b) = n.knots().range();
-                    Range::new(a, b)
-                }
-                (None, _) => match self.pcurve.repeat() {
-                    Some(step) => Range::new(0.0, step),
-                    None => unreachable!("an unbounded curve in a parameter plane repeats or is a line or a NURBS"),
-                },
-            };
+            let core = self.core();
+            if self.pcurve.period().is_some() && inside(core.lo(), core.hi()) {
+                // A closed curve that lies in `bounds` over one period lies there everywhere.
+                return Some(held);
+            }
             let core = held.meet_exact(core).unwrap_or(core);
             (lo, hi) = core.ends();
         }
@@ -594,13 +601,14 @@ impl CurveEval for SurfaceCurve {
     /// the request is where the curve in the parameter plane leaves the domain of the surface, found by bisection to
     /// the parameter resolution, and its reason is the limit of the surface at the side it leaves across. A request
     /// wholly beyond that interval has an empty range, with that limit at both ends. The surface is asked only over
-    /// the box of the curve in the parameter plane over the request, never over an unbounded region.
+    /// the box of the curve in the parameter plane over the request, never over an unbounded region: of an unbounded
+    /// request a closed curve shows all of itself over one period ([`CurveEval::period`]), and every other curve is
+    /// asked within [`MODEL_EXTENT`] to both sides of the origin of its parameter, which holds the whole curve the model
+    /// can reach ([`crate::Curve::defined_range`]); an end beyond it is none.
     ///
     /// # Preconditions
-    /// The request is finite where the curve in the parameter plane is unbounded, unless the curve closes on its
-    /// surface ([`CurveEval::period`]): a closed curve shows all of itself over one period, and an unbounded request
-    /// asks the surface over the period [0, P]. The curve in the parameter plane lies in the domain of the surface
-    /// over one interval of the request (see [`SurfaceCurve`]).
+    /// The curve in the parameter plane lies in the domain of the surface over one interval of the request (see
+    /// [`SurfaceCurve`]).
     ///
     /// # Cost
     /// The box of the curve in the parameter plane and the domain of the surface over it; where the surface ends
@@ -617,10 +625,17 @@ impl CurveEval for SurfaceCurve {
             Some(period) if !is_finite_range(from, to) => (0.0, period),
             _ => (from, to),
         };
-        assert!(
-            is_finite_range(from, to),
-            "the domain of a curve on a surface is asked over a finite range, got [{from}, {to}]",
-        );
+        // Beyond the model no end of the curve counts: the surface is asked within it.
+        let within = |t: f64| {
+            clamp_exact(
+                t,
+                -MODEL_EXTENT,
+                MODEL_EXTENT,
+                "an end of a request held to the model; a tie changes nothing",
+            )
+        };
+        let asked = is_finite_range(from, to);
+        let (from, to) = if asked { (from, to) } else { (within(from), within(to)) };
         let on = self.surface.domain(self.pcurve.bounding_box(from, to));
         if on.limits.iter().all(Option::is_none) {
             return d;
@@ -650,8 +665,20 @@ impl CurveEval for SurfaceCurve {
             })
         };
         let middle = (from + to) / 2.0;
+        // Of an unbounded request the place is where the curve is: on the part of a line over the domain, at the bounds
+        // of the spans of any other curve.
+        let core = match &self.pcurve {
+            _ if asked => None,
+            PCurve::Line2(line) => on.range.clip_line(line.origin(), line.direction()),
+            _ => Some(self.core()),
+        }
+        .and_then(|core| core.meet_exact(Range::new(from, to)));
         let anchor = std::iter::once(middle)
-            .chain(self.pcurve.spans(from, to))
+            .chain(core.map(Range::middle))
+            .chain(core.map_or_else(
+                || self.pcurve.spans(from, to),
+                |core| self.pcurve.spans(core.lo(), core.hi()),
+            ))
             .find(|&t| beyond(t).is_none());
         let Some(anchor) = anchor else {
             let side =
@@ -678,12 +705,12 @@ impl CurveEval for SurfaceCurve {
         let (t0, start) = if beyond(from).is_some() {
             edge(from, anchor)
         } else {
-            (from, d.start)
+            (range.lo(), d.start)
         };
         let (t1, end) = if beyond(to).is_some() {
             edge(to, anchor)
         } else {
-            (to, d.end)
+            (range.hi(), d.end)
         };
         CurveDomain {
             range: Some(Range::new(t0, t1)),
@@ -1132,6 +1159,34 @@ mod tests {
     }
 
     #[test]
+    fn an_unbounded_request_shows_the_whole_curve_as_a_wide_finite_one_does() {
+        // A ruling of a cone of the half angle 45° ends at its apex, a line across a cylinder nowhere, a NURBS whose
+        // knots lie far from the middle of the model ends at the apex as well; each against the general case, a finite
+        // request that holds the whole of it.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cone = Surface::Cone(crate::Cone::new(frame, 2.0, std::f64::consts::FRAC_PI_4));
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        let ruling = |from: f64| PCurve::Line2(Line2::new(Vec2::new(0.4, from), Vec2::new(0.0, 1.0)));
+        let curves = [
+            SurfaceCurve::new(cone.clone(), ruling(0.0)),
+            SurfaceCurve::new(cone, ruling(-700.0)),
+            SurfaceCurve::new(cylinder, PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(0.6, 0.8)))),
+        ];
+        for curve in curves {
+            let whole = curve.domain(f64::NEG_INFINITY, f64::INFINITY);
+            let wide = curve.domain(-1e4, 1e4);
+            let (range, held) = (whole.range.expect("defined"), wide.range.expect("defined"));
+            assert_eq!((whole.start, whole.end), (wide.start, wide.end));
+            for (open, end, limit) in [(range.lo(), held.lo(), whole.start), (range.hi(), held.hi(), whole.end)] {
+                match limit {
+                    Some(_) => assert!(same_parameter(open, end), "{open} against {end}"),
+                    None => assert!(!open.is_finite(), "{open}"),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_curve_wound_by_whole_periods_of_its_surface_is_closed_on_it() {
         // An oblique plane section of a cylinder, u = rate·t: once around (rate 1) and twice (rate 2) it closes on the
         // cylinder after 2π; half around (rate 0.5) it winds by π, no period of the cylinder, and does not close.
@@ -1349,11 +1404,6 @@ mod tests {
         assert_eq!((d.range, d.end), (None, Some(crate::DomainLimit::Folds)));
     }
 
-    #[test]
-    #[should_panic(expected = "finite range")]
-    fn the_domain_of_a_curve_on_a_surface_is_asked_over_a_finite_range() {
-        down_a_cone(1.0).domain(0.0, f64::INFINITY);
-    }
     #[test]
     fn the_held_range_of_each_type_of_curve_is_where_it_is_evaluated() {
         // The closed forms in space and in the parameter plane are evaluated everywhere.

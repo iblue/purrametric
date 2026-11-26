@@ -1550,7 +1550,7 @@ pub trait OperationsWorld {
     /// [`SkinError::SurfaceEnds`] where the surface of a face has no offset at the distance over the face;
     /// [`SkinError::EdgeLost`] where the offsets of the faces of a sharp edge do not meet near it, or a curve ends
     /// before the new vertex of its edge; [`SkinError::VertexSplits`] where the new edges of a vertex do not meet in
-    /// one point; [`SkinError::Collapses`] where an edge keeps no length or turns around. The world is unchanged
+    /// one point and no rule splits it into several; [`SkinError::Collapses`] where an edge keeps no length or turns around. The world is unchanged
     /// then.
     ///
     /// # Cost
@@ -1758,9 +1758,11 @@ pub trait OperationsWorld {
     /// `sheet` is a sheet; `front` and `behind` are finite and not negative, and not both zero.
     ///
     /// # Errors
-    /// [`ThickenError::Skin`] where a skin fails; [`ThickenError::SidesDoNotClose`] where the line between the images
-    /// of a vertex of the boundary does not lie on a side face beside it; [`ThickenError::SideFails`] where a side
-    /// face cannot be built. The world is unchanged then.
+    /// [`ThickenError::Skin`] where a skin fails, also with [`SkinError::VertexSplits`] where a vertex of the
+    /// boundary splits in both skins (where it splits in one, a face on a cone closes each of its new edges at the
+    /// boundary); [`ThickenError::SidesDoNotClose`] where the line between the images of a vertex of the boundary does
+    /// not lie on a side face beside it; [`ThickenError::SideFails`] where a side face cannot be built. The world is
+    /// unchanged then.
     ///
     /// # Cost
     /// That of the skins; per boundary edge the curves of its boundary on a side surface, and a fit of a surface

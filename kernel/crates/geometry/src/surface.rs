@@ -6,9 +6,10 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Bounded, Box2, Box3, Comparison, Lipschitz, LowerBound, Mat3, Newton, Range, SolveError, Transform, UpperBound,
-    Vec2, Vec3, bernstein_product_of, bernstein_product_over, classify, compare_exact, compare_parameters,
-    larger_exact, parameter_step, same_parameter, sin_cos, smaller_exact,
+    Bounded, Box2, Box3, Comparison, FIT_ACCURACY, Lipschitz, LowerBound, Mat3, Newton, Range, SolveError, Transform,
+    UpperBound, Vec2, Vec3, bernstein_product_of, bernstein_product_over, classify, compare_exact, compare_parameters,
+    larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter, sin_cos, smaller_exact,
+    total_order_key,
 };
 use pm_trace::{Counter, Trace};
 
@@ -22,6 +23,7 @@ use crate::derivatives::{FOURTH_DERIVATIVES, SurfaceDerivatives};
 use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, DerivativeEnclosures, FirstOrderEnclosures, SurfaceEval, each_enclosure};
 use crate::extrusion::ExtrusionSurface;
+use crate::fit::FIT_SAMPLES_PER_SPAN;
 use crate::frame::Frame;
 use crate::guided_loft_surface::GuidedLoftSurface;
 use crate::loft_surface::LoftSurface;
@@ -37,6 +39,10 @@ use crate::singularity::Singularity;
 use crate::sphere::Sphere;
 use crate::sweep_surface::SweepSurface;
 use crate::torus::Torus;
+
+/// How far beyond a region its joints are asked for, in parameter resolutions ([`Surface::joints_in`]): eight, so that a
+/// line at the rim, within a few resolutions of it by the places the region was made of, lies inside what is asked.
+const RIM_WINDOW: f64 = 8.0;
 
 /// A surface: one of the analytic types, copied, or a procedural type, shared behind an [`Arc`]. Only the variants of
 /// the types that exist are present; a new type is a new variant, and every `match` without a wildcard reports where
@@ -398,7 +404,8 @@ impl Surface {
     /// hull; the deviation is measured on the held curve ([`Nurbs::fit_held`]). Where `exact` runs along such an end,
     /// the cubic between exact points could otherwise reach beyond it by its error: the curve of a cliff edge on a
     /// blend whose data end at the end of its edge reached 3.8·10⁻¹⁰ beyond them, and the check of the sheet evaluated
-    /// the blend there. Nothing moves on a surface without such ends.
+    /// the blend there. Nothing moves on a surface without such ends. Where the curve crosses a line across which the first
+    /// derivatives of the surface jump it has breaks, between which it turns.
     ///
     /// # Preconditions
     /// As for [`Nurbs::fit`]; `exact` gives places in the domain of the surface; with `winding`, exact(t + period) is
@@ -419,11 +426,123 @@ impl Surface {
         let deviation = |_, f: Vec2, e: Vec2| self.eval(f.x, f.y).dist(self.eval(e.x, e.y));
         let domain = self.held_at_ends(Box2::unbounded());
         let hold = |p: Vec2| domain.held(p);
+        let breaks = self.breaks_at_kinks(breaks, &exact)?;
         let (curve, error) = match winding {
             Some(w) => Nurbs::fit_closed_held(breaks, w, hold, exact, deviation)?,
             None => Nurbs::fit_held(breaks, hold, exact, deviation)?,
         };
         Ok((PCurve::Nurbs2(Arc::new(curve)), error))
+    }
+
+    /// The joints of the surface in `region` or at its rim across which derivatives of the order `order` or below may jump
+    /// ([`SurfaceEval::singularities`], which leaves out a line within the parameter resolution of the rim).
+    ///
+    /// # Parameters
+    /// - `region`: where the joints are asked for.
+    /// - `order`: the highest order, at least 1.
+    ///
+    /// # Cost
+    /// That of [`SurfaceEval::singularities`].
+    pub fn joints_in(&self, region: Box2, order: usize) -> Vec<Singularity> {
+        let wider = |p: Vec2| Vec2::new(parameter_resolution_at(p.x), parameter_resolution_at(p.y)) * RIM_WINDOW;
+        let region = Box2::new(region.min - wider(region.min), region.max + wider(region.max));
+        let mut lines = self.singularities(region);
+        lines.retain(|line| line.joint_order().is_some_and(|of| of <= order));
+        lines
+    }
+
+    /// The breaks of a fit of the places `exact` gives on the surface ([`Surface::fit_pcurve`]), `breaks` with those at its
+    /// kinks: where the places cross a line across which the first derivatives of the surface jump, a curve that is
+    /// smooth in space turns or changes its speed in the parameter plane. At the crossing and [`FIT_ACCURACY`] before and
+    /// behind it, so that the fit turns between the three. Only an offset surface has such lines inside a face
+    /// ([`OffsetSurface`]: a joint of its base one order lower).
+    ///
+    /// # Parameters
+    /// - `breaks`: the breaks, ascending.
+    /// - `exact`: the place at a parameter between the first and the last of them.
+    ///
+    /// # Returns
+    /// The breaks, ascending, with the same first and last.
+    ///
+    /// # Preconditions
+    /// At least two breaks; `exact` gives places in the domain of the surface.
+    ///
+    /// # Errors
+    /// Those of `exact`.
+    ///
+    /// # Cost
+    /// Nothing on any other surface; on an offset [`FIT_SAMPLES_PER_SPAN`] places per span, the singular lines over
+    /// them, and a bisection per crossing.
+    pub fn breaks_at_kinks(
+        &self,
+        breaks: Vec<f64>,
+        exact: &impl Fn(f64) -> Result<Vec2, SolveError>,
+    ) -> Result<Vec<f64>, SolveError> {
+        if !matches!(self, Surface::Offset(_)) {
+            return Ok(breaks);
+        }
+        let mut places = Vec::with_capacity(breaks.len() * FIT_SAMPLES_PER_SPAN);
+        for span in breaks.windows(2) {
+            for t in part_bounds(span[0], span[1], FIT_SAMPLES_PER_SPAN).skip(usize::from(!places.is_empty())) {
+                places.push((t, exact(t)?));
+            }
+        }
+        let region = places
+            .iter()
+            .fold(Box2::empty(), |all, &(_, p)| all.union(&Box2::from_point(p)));
+        if region.is_empty() {
+            return Ok(breaks);
+        }
+        let kinks = self.joints_in(region, 1);
+        let mut crossings: Vec<f64> = Vec::new();
+        for line in &kinks {
+            let side = |p: Vec2| {
+                compare_exact(
+                    p.component(line.across()),
+                    line.at,
+                    "a place against a line, which the bisection approaches",
+                )
+            };
+            // The last place off the line, against which a place on the other side of it shows a crossing.
+            let mut last: Option<(f64, Ordering)> = None;
+            for &(t, p) in &places {
+                let here = side(p);
+                if here == Ordering::Equal {
+                    continue;
+                }
+                if let Some((from, there)) = last
+                    && there != here
+                {
+                    let (mut before, mut behind) = (from, t);
+                    while !same_parameter(before, behind) {
+                        let middle = (before + behind) / 2.0;
+                        if side(exact(middle)?) == there {
+                            before = middle;
+                        } else {
+                            behind = middle;
+                        }
+                    }
+                    let speed = self.eval(p.x, p.y).dist({
+                        let q = exact(from)?;
+                        self.eval(q.x, q.y)
+                    }) / (t - from);
+                    if let Some(step) = parameter_step(FIT_ACCURACY, speed) {
+                        crossings.extend([behind - step, behind, behind + step]);
+                    }
+                }
+                last = Some((t, here));
+            }
+        }
+        // A break within the parameter resolution of one that is there already is that one.
+        let (first, end) = (breaks[0], breaks[breaks.len() - 1]);
+        let inside = |t: &f64| {
+            compare_parameters(first, *t) == Comparison::Less && compare_parameters(*t, end) == Comparison::Less
+        };
+        let mut all = breaks;
+        all.extend(crossings.into_iter().filter(inside));
+        all.sort_by_key(|&t| total_order_key(t));
+        all.dedup_by(|later, earlier| compare_parameters(*earlier, *later) != Comparison::Less);
+        Ok(all)
     }
 
     /// The approximation of the surface over `region` by one polynomial patch in Bernstein form with the same
@@ -714,6 +833,53 @@ impl Surface {
             Surface::Loft(_) => "Loft",
             Surface::GuidedLoft(_) => "GuidedLoft",
             Surface::Offset(_) => "Offset",
+        }
+    }
+
+    /// The surface that is this one over `region`, what lies on it, and runs on beside it as an operation that grows a
+    /// face over it needs it: a loft straight on in u from the ends of its definition and of the region
+    /// ([`crate::LoftSurface::straight_beyond`]), an offset surface as its base does, and every other surface as it is
+    /// defined: the analytic types and what is made of one curve go on as they are, and a NURBS runs out into rays
+    /// itself.
+    ///
+    /// # Parameters
+    /// - `region`: the region of the parameter plane something lies on the surface over.
+    ///
+    /// # Returns
+    /// The surface, with the same parameters.
+    ///
+    /// # Preconditions
+    /// `region` is bounded, not empty and lies in the domain.
+    ///
+    /// # Cost
+    /// Two evaluations of each section of a loft.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    /// assert_eq!(plane.straight_beyond(region), plane);
+    /// ```
+    pub fn straight_beyond(&self, region: Box2) -> Surface {
+        match self {
+            Surface::Loft(loft) => Surface::Loft(Arc::new(
+                loft.straight_beyond(pm_numerics::Range::new(region.min.x, region.max.x)),
+            )),
+            Surface::Offset(offset) => OffsetSurface::on(offset.base().straight_beyond(region), offset.distance())
+                .map_or_else(|| self.clone(), |straight| Surface::Offset(Arc::new(straight))),
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::GuidedLoft(_) => self.clone(),
         }
     }
 

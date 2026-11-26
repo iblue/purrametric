@@ -151,7 +151,7 @@ Unser Stand (Release, nativ, ein Thread): vorher `VertexSplits` nach rund 2,6 s;
 
 ## Vertices, die sich teilen
 
-Abgenommen am 25.11.2026, noch nicht gebaut.
+Abgenommen am 25.11.2026, gebaut am 26.11.2026 für Hollow und Offset Surface (Modul `skin/split` im Kernel).
 
 Anlass sind die Bug-Reports 2026-11-25-201929 (Hollow), -202059 und -202134 (Offset Surface) sowie die 11 Teile der Library, die an `VertexSplits` scheitern. Er ersetzt den offenen Punkt 3.
 
@@ -176,11 +176,15 @@ Ob die Faces der Skin den Vertex ganz umlaufen, entscheidet, wem die Strecke geh
 | 202059, 202134: zwei Faces eines Sheets mit zwei Randkanten, deren Bilder die neue Edge an verschiedenen Stellen treffen | A, B, Rand | freie Edge der weiter reichenden Face |
 
 
-**Was dafür gebaut werden müsste:** der Plan eines Vertex mit mehreren Punkten (den es für Stufen gibt) für die zwei neuen Zeilen, die neue Edge als Schnitt zweier Offsets mit bekanntem Anfangspunkt, die Namen der neuen Edges und Vertices, und Thicken: Es verbindet die Ränder von Skin und Original mit Seitenflächen; an der freien Edge einer geteilten Ecke hat das Original einen Vertex, die Seitenfläche dort wäre ein Dreieck. Bis das gebaut ist, bleibt Thicken dort bei `VertexSplits`.
+**Gebaut:** der Plan eines Vertex mit mehreren Punkten für die zwei neuen Zeilen, die neue Edge als Schnitt zweier Offsets mit bekanntem Anfangspunkt, die Namen der neuen Edges und Vertices.
+
+**Thicken an einer geteilten Ecke** (Bug-Report 2026-11-25-213724, gebaut am 26.11. für ebene Seiten). An einer Randecke, an der zwei Faces in einem Winkel aneinanderstoßen, wird der Vertex V im Skin zu zwei Punkten P1 und P2 mit der freien Edge P1–P2 zwischen ihnen (der Rand der Face, die weiter reicht); in der anderen Lage bleibt er einer.
+
+**Offen: gekrümmte Seiten an einer geteilten Ecke.** Im Report selbst ist die Randkante eine Gerade auf der gekrümmten Seite des Lofts; ihre Normale dreht sich entlang der Kante, die Seitenfläche C(t) + s·n(t) ist keine Ebene, und das Bild der Kante reicht über ihr Ende hinaus (bis P1). Die Regelfläche über dem Bereich der Kante trägt diese Verlängerung nicht, Thicken scheitert sauber mit `SideFails`. Zwei Regeln kommen in Frage: die Regelfläche entlang der Normalen über das Ende der Kante hinaus verlängert, auf der die Linie V–P1 dann im Allgemeinen nicht liegt (die Seitenfläche bräuchte eine gekrümmte Edge von V nach P1), oder die Fläche der Linien zwischen Kante und Bild nach gleichem Anteil ihrer Bereiche, die mit der Linie V–P1 endet und im ebenen Fall dieselbe Ebene ist. Die zweite Regel änderte auch den Test `sides_that_no_straight_edge_closes_fail_at_their_vertex`, der dann baut.
 
 ## Verlängerung des Lofts
 
-Abgenommen am 25.11.2026, noch nicht gebaut.
+Abgenommen am 25.11.2026, gebaut am 26.11.2026 mit der Abweichung unten.
 
 Anlass ist der Bug-Report 2026-11-25-201055: derselbe Loft, Hollow 4 mm nach innen, offen ist eine der vier Seiten. Am Kreis ist die geöffnete Seite A (Abstand 0) tangential zu ihren Nachbarn B (Abstand −4). Das ist die Zeile „tangential, verschiedene Abstände“ der Tabelle oben: Die Offsets liegen am Kreis parallel auseinander, und ob sie sich weiter hinten treffen, entscheidet allein, wie B über sein Ende hinaus verlängert wird.
 
@@ -199,6 +203,8 @@ Anlass ist der Bug-Report 2026-11-25-201055: derselbe Loft, Hollow 4 mm nach inn
 Dazu gehört die Regel, dass die Bereiche der Faces wachsen, auch wenn ein **Vertex** jenseits liegt (heute nur für Edges): Endet der Zweig einer Edge am Bereich ihrer Faces auf dem Weg zu seinem Vertex, werden beide Faces doppelt so weit versetzt. Das ist als Versuch gebaut und wieder herausgenommen: Ohne die Verlängerung geradeaus wächst der Bereich, und der Vertex kommt trotzdem nicht.
 
 **Kosten:** die Auswertung, die Einschlüsse und die Schranken eines Schnitts jenseits von [0, 1] (`CurvePiece`, der Guided Loft entsprechend), die Enden der Spans dort. **Risiko:** Extend, Boolean und Verrundung, die einen Loft über sein u-Ende hinaus verwenden, ändern dort ihre Form.
+
+**Abweichung beim Bau.** Das Risiko ist eingetreten: Ein Loft, der überall geradeaus weiterläuft, brach Extend, Boolean und Verrundung (Report 214759 ist die Regression des ersten Versuchs). Extend braucht die natürliche Fortsetzung, weil seine Randkurven ihrer Kurve folgen. Gebaut ist deshalb: Der Loft bleibt, wie er ist; der Skin (Offset Surface, Hollow, Thicken) nimmt für jede Face den Loft, der über den Bereich der Face hinaus geradeaus weiterläuft (`LoftSurface::straight_beyond`, `Surface::straight_beyond`; der Schnitt jenseits ist der Strahl entlang der Tangente am Ende, ohne den C2-Übergang), und versetzt diesen. Innerhalb des Bereichs der Face sind beide derselbe Loft. Der Guided Loft bleibt natürlich, gemessen ist er nicht.
 
 ## Verschachtelte Differenz
 
@@ -255,8 +261,9 @@ Gemessen mit `library run --out` über die 445 Teile, auf main mit diesem Branch
 
 1. **Umgestülpte Faces** (`SurfaceEnds`, `Collapses`): Rundungen und Bögen mit r ≤ t, schmale Fasen, Kegel, deren Offset über die Spitze läuft. Ihr Stück von R hat w = −1 und fällt weg; die Nachbarn treffen sich direkt. Für Rundungen eines Blends ist das der Offset von B ohne die Rundung (`unblend` des Moduls `reblend`, die scharfe Kante kommt zurück), was für t ≥ r exakt dasselbe ergibt; `unblend` kennt noch keine Eckfaces (Kugelecken), und für Zylinder aus Bögen eines Sketches fehlt die Erkennung als Rundung. Allgemein braucht es den Bau von R mit umgestülpten Faces (die Fläche jenseits des Krümmungszentrums, mit umgekehrter Normale) und seine Regularisierung durch eine Selbstvereinigung, für die das Arrangement des Booleans Paare von Faces desselben Körpers und eine Auswahl nach der Windungszahl braucht.
 2. **Dünne Bereiche ohne inneren Loop** (Rippe dünner als 2t, Band einer Fase): Die Zerlegung an inneren Loops greift nicht. Es braucht einen Schnitt durch B, dessen Faces bleiben (Abstand 0) und sich in R(B₁) + R(B₂) aufheben, oder die Selbstvereinigung.
-3. **Vertices mit mehr als drei Faces**, deren Offsets sich nicht in einem Punkt treffen: R bekommt eine neue Edge zwischen den zwei Faces, die die beiden Punkte tragen, an denen sich je drei benachbarte Faces treffen; bei vier Faces eine der zwei Diagonalen, die, deren Offsets sich schneiden.
+3. **Thicken an einer geteilten Ecke mit gekrümmten Seiten** (siehe [Vertices, die sich teilen](#vertices-die-sich-teilen)): welche Fläche die Seite jenseits des Endes ihrer Kante hat; ebene Seiten sind gebaut. Report 213724 scheitert daran mit `SideFails`.
 4. **Splines mit engen Bögen**: Ein Teil einer Face ist umgestülpt (Schwalbenschwanz in der Face); nur die Selbstvereinigung erklärt ihn.
+5. **Extend über eine Faltung des Lofts** (Report 213439): Die natürliche Fortsetzung des Lofts faltet etwa eine Viertel- bis halbe Drehung jenseits des Kreisbogens (S_u → 0, wo Kreis und Linie gegeneinander laufen). Extend findet das richtig (`CrossesItself`), aber erst nach 3,4 s: Die Geodäten der Länge 64 nähern sich der Faltung mit winzigen Schritten (du/ds ≈ 1/|S_u|), und der Fit der Randkurve braucht rund 4000 von ihnen. Keine Geodäte kreuzt die Faltung, eine Prüfung im Pfad greift also nicht; eine Faltprüfung vor dem Fit kennt den Bereich der Face noch nicht. Sauber wäre, dass der Bereich eines Lofts dort endet, wo seine Fläche faltet (S_u × S_v = 0 in der Fortsetzung), wie `DomainLimit::Folds` für die Abbildung eines Schnitts. Dann endete die Geodäte an der Faltung, und Extend scheiterte schnell mit `SurfaceEnds(face, Folds)` statt `CrossesItself`. Das kostet eine Suche nach Nullstellen von S_u × S_v in `LoftSurface::domain` und trifft Extend, Boolean und Blend auf jedem Loft jenseits seiner Schnitte; zu entscheiden ist, ob die Fehlerart wechseln darf und was `domain` kosten darf.
 
 ## Fehler des Features
 
@@ -280,3 +287,4 @@ Gemessen mit `library run --out` über die 445 Teile, auf main mit diesem Branch
 - 22.11.: Ohne Feature 0 der 317 Teile korrekt. Erster Lauf mit Offset und Boolean: 124 korrekt. Mit `OFFSET_FACE`/`OFFSET_EDGE` im Translator: 157 korrekt; die übrigen scheitern am Offset (Tabelle der offenen Punkte) oder an anderen Gründen. Lauf über alle 10.000 Teile: 6400 korrekt (vorher 6242), 0 Regressionen. Auf dem Stand von main mit den Queries der echten Abhängigkeit (TDD) und dem Transform: 180 der 317 Teile korrekt; erste Gründe der übrigen: Hollow scheitert am Offset 72 (LoopsPass 16, SurfaceEnds 16, EdgeLost 12, VertexSplits 12, Collapses 9, Steps 7), andere Features 8, Unsupported 35 (z. B. skText 6), TranslationFailed 12, Built 6, Bug 1 (Boolean, Teil 00474069), Timeout 1 (Loft, Teil 00955558).
 - 22.11. (Branch des Regularisierens): Bilder, die übereinstimmen (Abstand 0), Wachstum vom eigenen Bild, die Suche weiterer Edges eines Vertex, Zerlegung an Shells und inneren Loops, Stufen: 226 der 445 Teile mit `shell(` korrekt (vorher 198); auf dem neueren main 237 (main 209).
 - Zeit: Bei Lofts bestimmen die Fits der Offsets der NURBS-Flächen und der Boolean die Kosten (Teil 00495736: Plan 17 s, Boolean 17 s, Prüfung auf Durchdringung 0,2 s); Teil 00955558 läuft in die Zeitgrenze.
+- 26.11.: Vertices, die sich teilen, und die gerade Verlängerung des Lofts für den Skin gebaut, dazu die Knicke der Offset-Fläche (siehe [offset-flaeche.md](offset-flaeche.md#knicke)). Die Reports 181832, 182236, 201055, 201929, 202059, 202134 und 214759 bauen; 213439 scheitert sauber an `CrossesItself` (nach 3,4 s, offener Punkt 5). Thicken an einer geteilten Randecke ist für ebene Seiten gebaut; 213724 scheitert an der gekrümmten Seite sauber mit `SideFails` (offener Punkt 3).

@@ -6,15 +6,15 @@
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_6, TAU};
 use std::sync::Arc;
 
-use pm_numerics::{Box2, Vec2, Vec3, sin_cos};
+use pm_numerics::{Box2, Range, Vec2, Vec3, sin_cos};
 
 use crate::approximation_tests::{
     circle, clamped, cubic_profile, loft, rational_quarter, rim_round, tilted_segment, twisted_ring, wave,
 };
 use crate::test_support::check_singularities;
 use crate::{
-    Cone, Curve, Cylinder, ExtrusionSurface, Frame, KnotVector, NurbsSurface, ParameterAxis, Plane, Singularity,
-    SingularityKind, Sphere, Surface, SurfaceEval, Torus,
+    Cone, Curve, Cylinder, ExtrusionSurface, Frame, KnotVector, LoftBlend, LoftSection, LoftSurface, NurbsCurve,
+    NurbsSurface, ParameterAxis, Plane, SectionMap, Singularity, SingularityKind, Sphere, Surface, SurfaceEval, Torus,
 };
 
 fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
@@ -207,22 +207,56 @@ fn a_sweep_has_those_of_its_profile_and_of_its_spine() {
 }
 
 #[test]
-fn a_loft_has_the_spans_of_its_sections_and_the_knots_of_its_weights() {
+fn a_loft_has_the_joints_of_its_sections_and_the_knots_of_its_weights() {
     let loft = loft();
     let lines = check_singularities(&loft, region(0.0, 1.0, 0.0, 2.0));
-    // The quarter angles of the sections, C1 at worst under the cubic map; no seam, the loft not being a ring.
+    // No seam, the loft not being a ring.
     assert_eq!(loft.periods(), (None, None));
-    assert!(!values(&lines, ParameterAxis::V, SingularityKind::Joint(2)).is_empty());
     // The weights through three sections join at the middle node, and their extension at the first and the last.
     assert_eq!(
         values(&lines, ParameterAxis::U, SingularityKind::Joint(3)),
         vec![0.0, 1.0, 2.0]
     );
-    let (us, _) = loft.spans(region(0.0, 1.0, 0.0, 2.0));
+    // The circles and the ellipse are smooth, also at the quarters where their spans end; the cubic map of the last
+    // section ends at 0 and 1, where its extension joins it C2.
+    assert_eq!(
+        values(&lines, ParameterAxis::V, SingularityKind::Joint(3)),
+        vec![0.0, 1.0]
+    );
+    assert!(values(&lines, ParameterAxis::V, SingularityKind::Joint(2)).is_empty());
+}
+
+#[test]
+fn a_loft_has_the_knots_of_a_curve_of_a_section_with_their_order() {
+    // The cubic with a simple knot at 0.5, lofted to its translate: C2 there.
+    let profile = Curve::Nurbs(Arc::new(cubic_profile()));
+    let map = SectionMap::Affine {
+        t_start: 0.0,
+        t_end: 1.0,
+    };
+    let base = cubic_profile();
+    let points = base.points().iter().map(|&p| p + Vec3::Z * 3.0).collect();
+    let lifted = NurbsCurve::new(base.knots().clone(), points, Vec::new()).expect("a regular cubic");
+    let lifted = Curve::Nurbs(Arc::new(lifted));
+    let loft = LoftSurface::new(
+        vec![LoftSection::new(profile, map), LoftSection::new(lifted, map)],
+        LoftBlend::new(&[0.0, 1.0]),
+    );
+    let lines = check_singularities(&loft, region(0.2, 0.8, 0.0, 1.0));
+    assert_eq!(values(&lines, ParameterAxis::V, SingularityKind::Joint(3)), vec![0.5]);
+}
+
+#[test]
+fn a_loft_that_runs_straight_on_has_a_joint_of_the_first_order_at_the_ends_of_its_range() {
+    // Beyond its own range [0, 1], which holds the one given, the sections run on along their tangents, without their
+    // curvature: the joint of the first order there is the lowest, below that of the cubic map at the same places.
+    let straight = loft().straight_beyond(Range::new(0.25, 0.75));
+    let lines = check_singularities(&straight, region(-0.5, 1.5, 0.0, 2.0));
     assert_eq!(
         values(&lines, ParameterAxis::V, SingularityKind::Joint(2)),
-        us[1..us.len() - 1].to_vec()
+        vec![0.0, 1.0]
     );
+    assert!(values(&lines, ParameterAxis::V, SingularityKind::Joint(3)).is_empty());
 }
 
 #[test]

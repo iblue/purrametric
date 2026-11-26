@@ -1,0 +1,20 @@
+description = "Bug report 2026-11-25-202059: the loft of height 106 from a circle of radius 49.6 to a rectangle, one side edge rounded by 12, both ends deleted, and a side with the round beside it offset by 5 to the other side (OffsetSurface 1). Failed with VertexSplits."
+# The numbers: the sheet of four sides and the round, and the offset of two of its faces, which share their edge.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 5
+edges = 14
+vertices = 9
+genus = 0
+area = 33954.280277749
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 2
+edges = 8
+vertices = 7
+genus = 0
+area = 15115.16207580507

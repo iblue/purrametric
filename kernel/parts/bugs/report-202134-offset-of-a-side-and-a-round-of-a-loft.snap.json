@@ -1,0 +1,145 @@
+{
+  "test": "bugs/report-202134-offset-of-a-side-and-a-round-of-a-loft",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 5,
+      "edges": 14,
+      "vertices": 9,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 33954.280277749,
+      "centroid": [
+        -3.0331293032759277e-9,
+        -5.0668802487052744e-9,
+        53.13980829508197
+      ],
+      "min": [
+        -80.28974189178714,
+        -77.56768431952642,
+        -0.18041453595569765
+      ],
+      "max": [
+        80.28974188572089,
+        77.56768430939266,
+        106.46003112611963
+      ],
+      "faceNames": [
+        "Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)"
+      ]
+    },
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 8,
+      "vertices": 7,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 17695.92154286724,
+      "centroid": [
+        2.669655412309325,
+        0.5380660737837175,
+        52.97119788758083
+      ],
+      "min": [
+        -84.61031829799627,
+        -84.19150881123709,
+        -4.144971944761857
+      ],
+      "max": [
+        89.94962912261492,
+        85.26764095880452,
+        110.08736771992352
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "OffsetSurface 1 · Face(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 699,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BlendSections": 82,
+        "Classifications": 19,
+        "CurveEvaluations": 17846,
+        "CurveSurfaceIntersections": 10,
+        "Fits": 3,
+        "IsolationParts": 90,
+        "LeafCopies": 11,
+        "MarchingSteps": 48,
+        "NewtonSolves": 622,
+        "NewtonSteps": 433,
+        "Projections": 714,
+        "QuadratureIntervals": 129,
+        "RootSteps": 149,
+        "SubdivisionPairs": 224,
+        "SurfaceEvaluations": 12534,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 4171,
+        "LeafCopies": 9,
+        "QuadratureIntervals": 129,
+        "SurfaceEvaluations": 5874
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {
+        "BandParts": 13,
+        "CurveEvaluations": 30590,
+        "IsolationParts": 640,
+        "MarchingSteps": 58,
+        "NewtonSolves": 1029,
+        "NewtonSteps": 1796,
+        "NotConverged": 5,
+        "Projections": 246,
+        "QuadratureIntervals": 171,
+        "RootSteps": 136,
+        "SurfaceEvaluations": 47691,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

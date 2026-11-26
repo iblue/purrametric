@@ -91,6 +91,24 @@ Aus dem Zweiten und dem Dritten folgt, dass beide Faktoren überall im Bereich p
 
 Eine Fläche, die auf einer Kurve ruht, hat vierte Ableitungen nur, wo die Kurve eine vierte Ableitung hat. Eine Kurve auf einer Fläche (`Curve::Surface`) hat sie, wo ihre Fläche vierte Ableitungen und ihre Kurve in der Parameterebene eine vierte Ableitung hat; auf einer Offset-Fläche also nie. Deshalb bleibt für den Turm „Offset einer Fläche, die auf einer Kurve auf einer Offset-Fläche ruht“ der Fit: der allgemeine Fall der Tabelle oben. Der Turm entsteht nur, wenn eine Kante einer Wand (einer Offset-Face) als Profil, Spine, Schnitt oder Guide einer neuen Fläche dient und diese wieder versetzt wird.
 
+### Knicke
+
+Wo die Basis nur C1 ist (an der Linie, an der ein Loft in seinen geraden Strahl übergeht, an der Fuge zweier Abschnitte eines Lofts), springt ihre Krümmung und mit ihr die ersten Ableitungen des Offsets: O ist dort nur G1, ein Knick in den Parametern, keiner im Raum (`singularities` meldet die Linie als Gelenk der Ordnung 1). Fläche und Normale sind stetig, die Geschwindigkeit S_u und mit ihr jede Größe aus ersten Ableitungen springt.
+
+Ob eine Linie ein Knick ist, folgt aus der Ordnung, die die Basis für sie meldet. Der Loft meldet je Schnitt die Gelenke mit ihrer genauen Ordnung: die der Kurve (`Curve::joints`, Linie, Kreis und Ellipse keine), die Enden einer kubischen Abbildung mit C2 (ihre Verlängerung schließt dort C2 an) und die Enden eines geraden Strahls mit C1. Am Ende eines natürlich verlängerten Lofts liegt also kein Knick seines Offsets. Vorher meldete er jede Grenze der Spannen pauschal als C1-Gelenk; an Stellen ohne Sprung rechneten Schnitte (Richtungen einer Kreuzung je Seite) dann mit Rauschen statt mit einer Größe (Library 00475432, Boolean NotConverged).
+
+**Prinzip.** *Was im Raum glatt über einen Knick läuft, läuft in den Parametern geknickt: Jeder Algorithmus, der dort erste Ableitungen voraussetzt, teilt an der Linie und rechnet auf jeder Seite mit deren eigenen Ableitungen. Die Linien eines Bereichs liefert eine Stelle (`Surface::joints_in`, auch die am Rand des Bereichs), die Seiten einer Linie eine zweite (`Singularity::sides`).*
+
+| Wo | was an einem Knick geschieht |
+|---|---|
+| Geodäte und Pfad (`Surface::path`) | kein Schritt läuft über die Linie: einer endet an ihr, alle seine Stufen auf seiner Seite ausgewertet; der nächste beginnt dahinter mit der Rate derselben Richtung im Raum. Ein Pfad, der auf der Linie beginnt, beginnt auf der Seite, in die er läuft |
+| Fit einer Kurve im Parameterraum (`Surface::fit_pcurve`) | ein Bruch dort, wo die Kurve die Linie kreuzt, und je einer `FIT_ACCURACY` davor und dahinter |
+| Offset einer Kurve auf der Fläche (`Offsets`) | Tangente, Geschwindigkeit und Krümmung aus der Kurve im Raum, wo sie bekannt ist (`offsets_along`, die Lane einer Edge) |
+| Fläche und Masse (Seiten der Triangulierung) | eine Spalte zwischen Sehne und Kurve wird in Zellen zwischen den Linien integriert, die Summe der Zellen auf einmal; die Sehne bricht, wo sie eine Linie kreuzt |
+| Kreuzung zweier Zweige auf einer Linie (Schnitt) | die Richtungen je Paar von Seiten, und zwei Knoten der Kurve davor und dahinter (siehe [hollow.md](hollow.md#edges-mit-einem-tangentialen-ende)) |
+
+Anlass: Bug-Report 2026-11-25-181832. Die Geodäten, die die Wände zum Extend verschieben, liefen ohne die Regel über den Knick mit der Rate der anderen Seite weiter, und ihre Enden rauschten um 10⁻⁴; der Fit der verschobenen Kante erreichte seine Genauigkeit nicht (`NotConverged`), danach die Messung der Fläche.
+
 ## Kosten
 
 Für eine realistische World: ein Körper mit 20 Faces auf prozeduralen Flächen, jede 100 mm lang.
@@ -115,7 +133,7 @@ Für eine realistische World: ein Körper mit 20 Faces auf prozeduralen Flächen
 
 1. **Die Offset-Fläche gegen ihre Basis.** Lokal schneidet eine Fläche ihren Offset nie. Der Schnitt weiß das nicht und beweist es durch Unterteilung, bis die Kästen sich trennen. Die Beziehung gehört an die Fläche (`Surface::constructed_contacts` des SSI-Plans, Abschnitt 8.7), sobald sie dort gebaut ist.
 2. **Vierte Schranke und Einschlüsse der Offset-Fläche.** Sie bräuchten die der Basis bis zur fünften Ordnung. Ohne sie nimmt der Schnitt Taylor-Patches vom Grad 2 (der Rest fällt mit der dritten statt der vierten Potenz des Bereichs), und der Beweis eines Kurvenstücks auf einer Offset-Fläche hat nur die Schranken der Längen. Zu messen an den Zählern der Unterteilung, bevor es gebaut wird.
-3. **Basis ohne Schranken der vierten Ordnung** (NURBS über mehrere Stücke, Blend): Sie trägt keine Offset-Fläche, ihr Offset bleibt der Fit (Stufe 3).
+3. **Basis ohne Schranken der vierten Ordnung** (NURBS über mehrere Stücke, Blend): Sie trägt keine Offset-Fläche, ihr Offset bleibt der Fit (Stufe 3). Versucht am 26.11.: Die Blend-Fläche hat die vierten Ableitungen aus den quintischen Stücken ihres Fits; mit ihnen trägt sie eine Offset-Fläche, der Fit entfällt (Hollow 2 von Report 201929 283 → 237 ms, Thicken von 173931 4,0 → 1,4 s, Offset Surface von 204152 86 → 13 ms, Geometrie gleich). Der Boolean B − O des Hollows von Library 00463446 konvergiert damit aber nicht mehr (`IntersectionFailed.NotConverged`, vorher korrekt); über die Knoten des Fits hinweg hat die vierte Ableitung keine Schranke, die Unterteilung teilt dort. Nicht übernommen, bis der Schnitt mit dem Offset über diese Knoten trägt.
 4. **Offset einer Blend-Fläche.** Der Offset einer Rolling-Ball-Verrundung vom Radius r ist die Verrundung vom Radius r ± d zwischen den Offsets ihrer Stützflächen. Als geschlossene Form eine weitere Zeile der Tabelle, sobald die Blend-Fläche aus ihrer Definition (Stützflächen, Radius, Spine) neu gebaut werden kann.
 
 ## Anlass

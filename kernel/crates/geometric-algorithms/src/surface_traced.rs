@@ -234,16 +234,16 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Approach, ApproachBuffers, Approximation, BlendSurface, Curve, CurveEval, DomainLimit, Line2, NurbsError, PCurve,
-    PCurveEval, ParameterAxis, Ribbon, Segment, SingularityKind, SupportSide, Surface, SurfaceCurve, SurfaceEval,
-    SurfaceSide, TUBE_PROOF_HALVINGS, WaveZeros, covers_period, representative_from, unroll,
+    Approach, ApproachBuffers, Approximation, BlendSurface, C1_JOINT_ORDER, Curve, CurveEval, DomainLimit, Line2,
+    NurbsError, PCurve, PCurveEval, ParameterAxis, Ribbon, Segment, Singularity, SingularityKind, SupportSide, Surface,
+    SurfaceCurve, SurfaceEval, SurfaceSide, TUBE_PROOF_HALVINGS, WaveZeros, covers_period, representative_from, unroll,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
-    Placement, Range, Roots, SolveError, SymmetricEigen2, Vec2, Vec3, acos, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_regular_within, is_sliver,
-    larger_exact, largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact,
-    solve_small, sqrt, touch_zone,
+    Placement, Range, Roots, SolveError, SymmetricEigen2, Vec2, Vec3, acos, atan2, clamp_exact, classify,
+    compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_regular_within,
+    is_sliver, larger_exact, largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact,
+    solve_small, sqrt, total_order_key, touch_zone,
 };
 
 pub(crate) mod implicit;
@@ -7982,17 +7982,26 @@ fn zones_at_ends(curve: &TracedBranch, zones: [Option<TouchZone>; 2], (t0, t1): 
 /// form is not defined.
 #[allow(clippy::type_complexity)]
 fn second_order([a, b]: [&Surface; 2], p: &GuidePoint) -> Option<([Vec3; 2], [f64; 3])> {
-    let da = a.derivatives(p.uv_a.x, p.uv_a.y, 2);
-    let db = b.derivatives(p.uv_b.x, p.uv_b.y, 2);
+    second_order_at([a, b], [p.uv_a, p.uv_b], None)
+}
+
+/// [`second_order`] from the second derivatives of the surfaces at `uvs`, in the basis `basis` of the tangent plane of
+/// a, or one chosen there.
+#[allow(clippy::type_complexity)]
+fn second_order_at([a, b]: [&Surface; 2], uvs: [Vec2; 2], basis: Option<[Vec3; 2]>) -> Option<([Vec3; 2], [f64; 3])> {
+    let da = a.derivatives(uvs[0].x, uvs[0].y, 2);
+    let db = b.derivatives(uvs[1].x, uvs[1].y, 2);
     let (na, nb, fa, fb) = (
         da.normal()?,
         db.normal()?,
         da.fundamental_forms()?,
         db.fundamental_forms()?,
     );
+    let [e1, e2] = basis.unwrap_or_else(|| {
+        let e1 = na.any_perpendicular();
+        [e1, na.cross(e1)]
+    });
     let sigma = facing_sign(na, nb);
-    let e1 = na.any_perpendicular();
-    let e2 = na.cross(e1);
     let q = |x: Vec3, y: Vec3| {
         let (Some(xa), Some(ya), Some(xb), Some(yb)) = (
             da.parameters_of(x),
@@ -8007,15 +8016,112 @@ fn second_order([a, b]: [&Surface; 2], p: &GuidePoint) -> Option<([Vec3; 2], [f6
     Some(([e1, e2], [q(e1, e1), q(e1, e2), q(e2, e2)]))
 }
 
-/// The four half directions of a crossing at `p`: the lines x in the common tangent plane with Q(x, x) = 0 for
-/// the indefinite Q of [`second_order`], both ways; each with the length s₀ = √(tol / |Q · x|) at which
-/// the band where the surfaces lie within the tolerance is as wide as the way from the crossing. With Q = m + r ·
-/// cos(2φ − 2α) in the angle φ from e₁ (m the mean of the eigenvalues, r half their difference, α the angle of the
-/// first eigenvector), the lines lie at φ = α ± acos(−m / r) / 2. Empty where Q is not indefinite.
+/// The sides of the lines of a surface through `uv` across which its second derivatives may jump (joints of the order
+/// [`C1_JOINT_ORDER`] or below, [`SurfaceEval::singularities`]): per side the place beside `uv` whose second derivatives
+/// are those of the side, and per direction (u, v) the sign of the way to it, where a line lies across that direction.
+/// `uv` alone where none runs through it.
+///
+/// # Cost
+/// The singular lines of the surface at `uv`.
+pub(crate) fn smooth_sides(surface: &Surface, uv: Vec2) -> Vec<(Vec2, [Option<f64>; 2])> {
+    let mut lines: [Option<Singularity>; 2] = [None, None];
+    for line in surface.joints_in(Box2::from_point(uv), C1_JOINT_ORDER) {
+        if same_parameter(line.at, uv.component(line.across())) {
+            lines[line.across()] = Some(line);
+        }
+    }
+    let mut sides = vec![(uv, [None, None])];
+    for (k, line) in lines.into_iter().enumerate() {
+        let Some([below, above]) = line.map(|line| line.sides()) else {
+            continue;
+        };
+        sides = sides
+            .into_iter()
+            .flat_map(|(place, signs)| {
+                [(-1.0, below), (1.0, above)].map(|(sign, beside)| {
+                    let mut signs = signs;
+                    signs[k] = Some(sign);
+                    (place.with_component(k, beside), signs)
+                })
+            })
+            .collect();
+    }
+    sides
+}
+
+/// The half directions of a crossing at `p`: the directions x in the common tangent plane along which the difference of
+/// the surfaces vanishes to second order, Q(x, x) = 0 for the indefinite Q of [`second_order`], in the order of their
+/// angles about the normal of a; each with the length s₀ = √(tol / |Q · x|) at which the band where the surfaces lie
+/// within the tolerance is as wide as the way from the crossing. With Q = m + r · cos(2φ − 2α) in the angle φ from e₁ (m
+/// the mean of the eigenvalues, r half their difference, α the angle of the first eigenvector), the lines lie at
+/// φ = α ± acos(−m / r) / 2.
+///
+/// Where lines run through `p` across which the second derivatives of a surface jump ([`smooth_sides`]), the difference
+/// has a Q per pair of sides, and a direction counts by the Q of the sides it leads to. Four of them where the surfaces
+/// are smooth, two lines each both ways. The difference changes its sign from one direction to the next, so a branch
+/// that runs on through the crossing leaves along the direction half way round ([`crate::branch_through`]). Empty
+/// where Q is not indefinite.
 pub(crate) fn crossing_directions(surfaces: [&Surface; 2], p: &GuidePoint, tol: f64) -> Vec<(Vec3, f64)> {
-    let Some(([e1, e2], [q11, q12, q22])) = second_order(surfaces, p) else {
+    let sides = [smooth_sides(surfaces[0], p.uv_a), smooth_sides(surfaces[1], p.uv_b)];
+    if sides.iter().all(|sides| sides.len() == 1) {
+        // Smooth surfaces: one Q, and every direction counts.
+        let Some(([e1, e2], q)) = second_order(surfaces, p) else {
+            return Vec::new();
+        };
+        let halves: Vec<(f64, Vec3, f64)> = null_directions(q, tol)
+            .into_iter()
+            .map(|(angle, length)| {
+                let (s, c) = sin_cos(angle);
+                (atan2(s, c), e1 * c + e2 * s, length)
+            })
+            .collect();
+        return in_order(halves);
+    }
+    let Some((basis, _)) = second_order(surfaces, p) else {
         return Vec::new();
     };
+    let [e1, e2] = basis;
+    let rates = [(surfaces[0], p.uv_a), (surfaces[1], p.uv_b)].map(|(s, uv)| s.derivatives(uv.x, uv.y, 1));
+    // Whether the direction leads to the side of its surface with the signs.
+    let leads = |k: usize, x: Vec3, signs: &[Option<f64>; 2]| {
+        rates[k].parameters_of(x).is_some_and(|rate| {
+            signs.iter().enumerate().all(|(axis, sign)| {
+                sign.is_none_or(|sign| {
+                    // Along the line itself the direction leads to both sides, whose Q agree along it.
+                    let speed = rates[k].at(1 - axis, axis).length();
+                    classify(rate.component(axis) * sign * speed, ANGULAR_RESOLUTION) != Comparison::Less
+                })
+            })
+        })
+    };
+    let mut out: Vec<(f64, Vec3, f64)> = Vec::with_capacity(4);
+    for (at_a, signs_a) in &sides[0] {
+        for (at_b, signs_b) in &sides[1] {
+            let Some((_, q)) = second_order_at(surfaces, [*at_a, *at_b], Some(basis)) else {
+                continue;
+            };
+            for (angle, length) in null_directions(q, tol) {
+                let (s, c) = sin_cos(angle);
+                let x = e1 * c + e2 * s;
+                let known = |y: &Vec3| x.is_same_direction_within(*y, length, tol);
+                if leads(0, x, signs_a) && leads(1, x, signs_b) && !out.iter().any(|(_, y, _)| known(y)) {
+                    out.push((atan2(s, c), x, length));
+                }
+            }
+        }
+    }
+    in_order(out)
+}
+
+/// The half directions `halves`, each with its angle and its length, in the order of their angles.
+fn in_order(mut halves: Vec<(f64, Vec3, f64)>) -> Vec<(Vec3, f64)> {
+    halves.sort_by_key(|&(angle, ..)| total_order_key(angle));
+    halves.into_iter().map(|(_, x, length)| (x, length)).collect()
+}
+
+/// The angles of the four directions along which the indefinite form with the entries `q` vanishes, each with the
+/// length s₀ ([`crossing_directions`]); none where it is not indefinite.
+fn null_directions([q11, q12, q22]: [f64; 3], tol: f64) -> Vec<(f64, f64)> {
     let eigen = SymmetricEigen2::new(q11, q12, q22);
     let (mean, radius) = (eigen.mean(), eigen.radius());
     if compare_exact(
@@ -8029,16 +8135,14 @@ pub(crate) fn crossing_directions(surfaces: [&Surface; 2], p: &GuidePoint, tol: 
     }
     let axis = eigen.angle();
     let tilt = acos(-mean / radius) / 2.0;
-    let mut out = Vec::with_capacity(4);
-    for angle in [axis + tilt, axis - tilt] {
-        let (s, c) = sin_cos(angle);
-        let x = e1 * c + e2 * s;
-        let qx = Vec2::new(q11 * c + q12 * s, q12 * c + q22 * s).length();
-        let length = sqrt(tol / qx);
-        out.push((x, length));
-        out.push((x * -1.0, length));
-    }
-    out
+    [axis + tilt, axis - tilt]
+        .into_iter()
+        .flat_map(|angle| {
+            let (s, c) = sin_cos(angle);
+            let length = sqrt(tol / Vec2::new(q11 * c + q12 * s, q12 * c + q22 * s).length());
+            [(angle, length), (angle + std::f64::consts::PI, length)]
+        })
+        .collect()
 }
 
 /// The parameter of the foot of `p` on the branch `r` if `p` lies on it within the tolerance `tol` and the deviation

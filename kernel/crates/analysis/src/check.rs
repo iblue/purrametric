@@ -12,7 +12,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact, larger_exact,
-    largest_exact, same_parameter, total_order_key,
+    largest_exact, same_parameter, smaller_exact, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -209,11 +209,18 @@ fn lies_on(a: EdgeRef<'_>, b: EdgeRef<'_>) -> bool {
 
 /// See [`crate::AnalysisWorld::fold_check`].
 pub(crate) fn fold_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckError> {
-    let mut faces: Vec<FaceId> = match body {
+    let faces: Vec<FaceId> = match body {
         Some(b) => world.body(b).faces().map(|f| f.id()).collect(),
         None => world.faces().iter().map(|(f, _)| f).collect(),
     };
+    fold_check_faces(world, &faces)
+}
+
+/// See [`crate::AnalysisWorld::fold_check_faces`].
+pub(crate) fn fold_check_faces(world: &World, faces: &[FaceId]) -> Vec<DeepCheckError> {
+    let mut faces = faces.to_vec();
     faces.sort_unstable();
+    faces.dedup();
     let folds = map_slots(Module::Analysis, &faces, |&f| fold_of(world.face(f)));
     faces
         .iter()
@@ -228,7 +235,7 @@ pub(crate) fn fold_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
 /// The (u, v) range of the face is subdivided into cells, depth first, in a fixed order. A cell whose normal cone
 /// ([`SurfaceEval::normal_cone`], a bound of every S_u × S_v over the cell) is narrower than a quarter turn has every
 /// normal on one side of a plane: S_u × S_v vanishes nowhere in it, and it holds no fold. A wider cell is halved in the
-/// direction in which it is longer in space, until it is no larger in space than the minimum size of the face; there a
+/// direction in which it is longer in space (by the largest speeds over it), until it is no larger in space than the minimum size of the face; there a
 /// fold shows as two of its corners and its centre whose normals point apart (a negative product): across a fold
 /// S_u × S_v turns over, so that the normals of its two sides point apart by nearly a half turn at any distance, while
 /// on a regular surface a cell of that size turns its normal by far less. The cell is a fold of the face if no curve of
@@ -296,19 +303,35 @@ fn fold_of(face: FaceRef<'_>) -> Option<Vec3> {
         if side == Some(Containment::Outside) {
             continue;
         }
+        // How long the cell is along u and along v, by the largest speeds over it: at a fold the speed at one place may
+        // vanish, however long the cell is in that direction. Its size is at most their sum, and at most its box, which
+        // sums what a surface far beyond its definition cancels.
+        let mid = cell.center();
+        let bounds = surface.derivative_bounds(cell).filter(|b| b.is_finite());
+        let speeds = bounds.unwrap_or_else(|| {
+            let at_mid = surface.derivatives(mid.x, mid.y, 1);
+            Vec2::new(at_mid.at(1, 0).length(), at_mid.at(0, 1).length())
+        });
+        let (across_u, across_v) = (
+            speeds.x * (cell.max.x - cell.min.x),
+            speeds.y * (cell.max.y - cell.min.y),
+        );
+        let diagonal = surface.bounding_box(cell).diagonal();
+        let size = match bounds {
+            Some(_) => smaller_exact(
+                across_u + across_v,
+                diagonal,
+                "two bounds of the size of a cell, the smaller of which holds",
+            ),
+            None => diagonal,
+        };
         let halve = compare_exact(
-            surface.bounding_box(cell).diagonal(),
+            size,
             minimum,
             "the size of a cell against the minimum size at which the halving stops: the minimum is the decision, a \
              cell of the minimum size is examined",
         ) == Ordering::Greater;
         if halve {
-            let mid = cell.center();
-            let at_mid = surface.derivatives(mid.x, mid.y, 1);
-            let (across_u, across_v) = (
-                at_mid.at(1, 0).length() * (cell.max.x - cell.min.x),
-                at_mid.at(0, 1).length() * (cell.max.y - cell.min.y),
-            );
             let along_u = compare_exact(
                 across_u,
                 across_v,

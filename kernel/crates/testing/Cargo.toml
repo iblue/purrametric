@@ -65,3 +65,7 @@ path = "src/bin/eval_bench.rs"
 [[bin]]
 name = "tess_bench"
 path = "src/bin/tess_bench.rs"
+
+[[bin]]
+name = "reference_metrics"
+path = "src/bin/reference_metrics.rs"

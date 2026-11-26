@@ -4,7 +4,9 @@
 //! branches cross, and the intersection ends all four halves there, at a point `Junction`. The direction of a branch,
 //! n_a × n_b, vanishes at that point and turns round beyond it, so neither it nor its derivatives are determined there
 //! by the surfaces as elsewhere; but each branch runs straight on, a smooth curve: the two halves along opposite half
-//! directions of the crossing are one branch.
+//! directions of the crossing are one branch. Where a line runs through the point across which the second derivatives
+//! of a surface jump, the halves leave along the directions of the sides they run on, and the half way round is the
+//! opposite one ([`crossing_directions`]).
 //!
 //! **The joined curve.** Within the zone s₀ of the crossing ([`crossing_directions`]) the surfaces lie within the
 //! tolerance of each other across the branch further than the crossing is away, and the points of a half are not exact
@@ -22,14 +24,14 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, larger_tolerance,
-    same_parameter,
+    same_parameter, smaller_exact,
 };
 
 use crate::check::deviation_on_surface;
 use crate::curve_distance::project;
 use crate::march::GuidePoint;
 use crate::result::{BranchEnds, IntersectionBranch, IntersectionError, IntersectionPoint, SurfaceIntersection};
-use crate::surface_traced::crossing_directions;
+use crate::surface_traced::{crossing_directions, smooth_sides};
 
 /// `branch` of `intersection` run straight on through the first `through` points of the intersection, those of the
 /// hints ([`crate::Hints::through`]): where it ends at one of them it is continued by the half opposite to it, until it
@@ -107,8 +109,11 @@ fn leaving(branch: &IntersectionBranch, end: usize, p: Vec3, length: f64) -> Opt
     (branch.curve.eval(inner) - p).normalized()
 }
 
+/// The branch that continues another through a crossing, its end there and the half directions of both with their zones.
+type Continued<'i> = (&'i IntersectionBranch, usize, [(Vec3, f64); 2]);
+
 /// The branch that continues `branch` through the crossing at the point `junction` of `intersection`, with the end it
-/// has there and the half direction of `branch` with its zone: the one that leaves along the half direction opposite to the one
+/// has there and the half directions of `branch` and of it, each with its zone: the one that leaves along the half direction opposite to the one
 /// `branch` leaves along. Empty where the surfaces do not cross there or no branch leaves that way.
 fn opposite<'i>(
     surfaces: [&Surface; 2],
@@ -116,7 +121,7 @@ fn opposite<'i>(
     branch: &IntersectionBranch,
     junction: usize,
     tol: f64,
-) -> Option<(&'i IntersectionBranch, usize, (Vec3, f64))> {
+) -> Option<Continued<'i>> {
     let point = &intersection.points[junction];
     let p = GuidePoint {
         position: point.position,
@@ -141,13 +146,19 @@ fn opposite<'i>(
     let from = leaves(branch, end_at(branch, junction)?)?;
     intersection.branches.iter().find_map(|other| {
         let end = end_at(other, junction)?;
-        // The half directions come in pairs, a line both ways.
-        (leaves(other, end)? == (from ^ 1)).then_some((other, end, halves[from]))
+        // The difference of the surfaces changes its sign from one half direction to the next: their number is even,
+        // and the one half way round is the straight way on, between the same signs on either side.
+        let across = (from + halves.len() / 2) % halves.len();
+        (halves.len().is_multiple_of(2) && leaves(other, end)? == across).then_some((
+            other,
+            end,
+            [halves[from], halves[across]],
+        ))
     })
 }
 
 /// `branch` continued beyond its end at the point `point` (`junction` its index) by `next`, see the module; `arriving` is
-/// the half direction `branch` leaves the crossing along. Empty where the halves are neither data of a traced branch nor
+/// the half direction `branch` leaves the crossing along, with its zone, and the one `next` does. Empty where the halves are neither data of a traced branch nor
 /// on one curve, or the joined curve leaves the surfaces by more than the tolerance.
 ///
 /// # Errors
@@ -155,7 +166,7 @@ fn opposite<'i>(
 fn joined(
     surfaces: [&Surface; 2],
     branch: &IntersectionBranch,
-    (next, next_end, (arriving, zone)): (&IntersectionBranch, usize, (Vec3, f64)),
+    (next, next_end, [(arriving, zone), (_, next_zone)]): Continued<'_>,
     junction: usize,
     point: &IntersectionPoint,
     tol: f64,
@@ -217,7 +228,7 @@ fn joined(
     let second = if next_end == 0 { second } else { second.reversed() };
     let (Some(until), Some(from)) = (
         first.break_outside(1, point.position, zone),
-        second.break_outside(0, point.position, zone),
+        second.break_outside(0, point.position, next_zone),
     ) else {
         return Ok(None);
     };
@@ -233,12 +244,11 @@ fn joined(
         .map_err(failed)?;
     let bend = direct.derivatives_at(until + widths[0], 2)[2];
     let near = first.uv_at(until);
-    let Some(node) = node_at(surfaces, point, near, arriving * -1.0, bend) else {
+    let Some(between) = nodes_at(surfaces, point, near, arriving, widths, bend) else {
         return Ok(None);
     };
-    let whole = first
-        .bridged(until, (widths[0], node), widths[1], &second, from)
-        .map_err(failed)?;
+    let behind = widths[0] + widths[1] - between.iter().map(|(length, _)| length).sum::<f64>();
+    let whole = first.bridged(until, &between, behind, &second, from).map_err(failed)?;
     let whole = if end == 1 { whole } else { whole.reversed() };
     let (t0, t1) = whole.curve.knots().range();
     let across = until + widths[0] + widths[1];
@@ -258,26 +268,69 @@ fn joined(
     }))
 }
 
-/// The node of a branch in the crossing `point`: the point with the unit direction `along` and the second derivative
-/// `bend` of the curve, and the same of the curves in the parameter planes, the parts in the tangent plane of each
-/// surface, their parameters next to `near`. Empty where a surface is singular.
+/// A node of a joined curve: how far it lies behind the one before it, the node of the curve and those of its curves in
+/// the parameter planes.
+type Node = (f64, (Join<Vec3>, [Join<Vec2>; 2]));
+
+/// The nodes of a branch in the crossing `point`, which it arrives at against the half direction `arriving`, `widths`
+/// behind the node before and before the node behind, with the second derivative `bend`: the point with the unit
+/// direction, and the same of the curves in the parameter planes, the parts in the tangent plane of each surface, their
+/// parameters next to `near`. Where a line of a surface runs through the point across which its derivatives jump
+/// ([`smooth_sides`]), two nodes, the linear resolution before the point and as far behind it, each with the rate of the
+/// parameters on its side: between them the curve in the parameter plane turns. Empty where a surface is singular.
 ///
 /// # Cost
-/// The second derivatives of both surfaces.
-fn node_at(
+/// The second derivatives of both surfaces per node.
+fn nodes_at(
     surfaces: [&Surface; 2],
     point: &IntersectionPoint,
     near: [Vec2; 2],
-    along: Vec3,
+    arriving: Vec3,
+    widths: [f64; 2],
     bend: Vec3,
-) -> Option<(Join<Vec3>, [Join<Vec2>; 2])> {
-    let on = |k: usize, uv: Vec2| {
-        let uv = surfaces[k].unrolled(uv, near[k]);
-        let d = surfaces[k].derivatives(uv.x, uv.y, 2);
-        let rate = d.parameters_of(along)?;
-        Some([uv, rate, d.acceleration_of(rate, bend)?])
+) -> Option<Vec<Node>> {
+    let along = arriving * -1.0;
+    let uvs = [point.uv_a, point.uv_b];
+    // The node `by` along the branch from the point, with the second derivatives of the side it lies on.
+    let node = |by: f64| {
+        let on = |k: usize| {
+            let at = surfaces[k]
+                .derivatives(uvs[k].x, uvs[k].y, 1)
+                .parameters_of(along * by)?;
+            let side = smooth_sides(surfaces[k], uvs[k])
+                .into_iter()
+                .find(|(_, signs)| {
+                    signs.iter().enumerate().all(|(axis, sign)| {
+                        sign.is_none_or(|sign| {
+                            compare_exact(
+                                at.component(axis) * sign,
+                                0.0,
+                                "the way to a node across a line, whose sign tells the side it lies on; along the line \
+                                 both sides agree",
+                            ) != Ordering::Less
+                        })
+                    })
+                })?
+                .0;
+            let d = surfaces[k].derivatives(side.x, side.y, 2);
+            let rate = d.parameters_of(along)?;
+            let uv = surfaces[k].unrolled(uvs[k], near[k]);
+            Some([uv + rate * by, rate, d.acceleration_of(rate, bend)?])
+        };
+        Some(([point.position + along * by, along, bend], [on(0)?, on(1)?]))
     };
-    Some(([point.position, along, bend], [on(0, point.uv_a)?, on(1, point.uv_b)?]))
+    let turns = (0..2).any(|k| smooth_sides(surfaces[k], uvs[k]).len() > 1);
+    let room = smaller_exact(
+        widths[0],
+        widths[1],
+        "lengths of two pieces, the shorter of which must hold a node",
+    );
+    let apart = compare_with_tolerance(room, LINEAR_RESOLUTION, LINEAR_RESOLUTION) == Comparison::Greater;
+    if !(turns && apart) {
+        return Some(vec![(widths[0], node(0.0)?)]);
+    }
+    let step = LINEAR_RESOLUTION;
+    Some(vec![(widths[0] - step, node(-step)?), (2.0 * step, node(step)?)])
 }
 
 /// The data of a traced branch: its curve and its curves in the parameter planes, open C2 quintics on the same breaks.
@@ -351,23 +404,18 @@ impl Data {
         }
     }
 
-    /// Both joined through a node of the curve and of its curves in the parameter planes, `length` after `until`, see
+    /// Both joined through the nodes `between` of the curve and of its curves in the parameter planes after `until`, see
     /// [`pm_geometry::Nurbs::bridged`].
     ///
     /// # Errors
     /// As for [`pm_geometry::Nurbs::bridged`].
-    fn bridged(
-        &self,
-        until: f64,
-        (length, (node, on)): (f64, (Join<Vec3>, [Join<Vec2>; 2])),
-        width: f64,
-        next: &Data,
-        from: f64,
-    ) -> Result<Data, NurbsError> {
-        let curve = self.curve.bridged(until, &[(length, node)], width, &next.curve, from)?;
+    fn bridged(&self, until: f64, between: &[Node], width: f64, next: &Data, from: f64) -> Result<Data, NurbsError> {
+        let nodes: Vec<(f64, Join<Vec3>)> = between.iter().map(|&(length, (node, _))| (length, node)).collect();
+        let curve = self.curve.bridged(until, &nodes, width, &next.curve, from)?;
         let lane = |k: usize| {
+            let nodes: Vec<(f64, Join<Vec2>)> = between.iter().map(|&(length, (_, on))| (length, on[k])).collect();
             self.pcurves[k]
-                .bridged(until, &[(length, on[k])], width, &next.pcurves[k], from)
+                .bridged(until, &nodes, width, &next.pcurves[k], from)
                 .map(|c| c.on_knots(curve.knots()))
         };
         Ok(Data {

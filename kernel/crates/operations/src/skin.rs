@@ -20,9 +20,11 @@
 //! | all its faces move by one distance and their images of it agree: one normal there, or the distance 0 | its image P + d · n |
 //! | otherwise | the common point of its new edges: the two that meet most steeply give it, every other one runs through it |
 //! | at a step | per corner of a face at a step a point: an edge ends where it meets the image of the step on its face, and where the two edges of a corner end apart, the line between them is an edge of the face and of the step face ([`step_vertex_plan`]) |
+//! | its corners end at different points | as many points as its corners have, with new edges between them ([`split`]) |
 //!
 //! An edge that has to run on beyond its old end to its new vertex runs on along its curve. What does not work out
-//! fails ([`SkinError`]); the topology changes only at steps: no face vanishes, and none appears but the step faces.
+//! fails ([`SkinError`]); the topology changes only at steps and at vertices that split: no face vanishes, and none
+//! appears but the step faces.
 //! Where it would have to, the plan finds it: an edge that turns around, two loops of a face that pass each other
 //! ([`loops_keep_sides`]), and for the offset of a solid two faces apart whose offsets cut each other.
 //!
@@ -33,6 +35,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{BranchEnds, BranchGuess, SearchRegion};
@@ -51,6 +54,10 @@ use pm_topology::{
 
 use crate::ruled::{SideMiss, line_between, normal_along, on_side, ruled_side};
 
+mod split;
+
+use split::split_vertex_plan;
+
 /// Why faces have no skin at a distance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkinError {
@@ -66,7 +73,9 @@ pub enum SkinError {
     /// The offsets of the two faces, which share no edge and no vertex, cut each other: the offset of a solid would
     /// run through itself, e.g. where a hole near a wall grows into the offset of the wall.
     Crosses(FaceId, FaceId),
-    /// The new edges of the vertex do not meet in one point: an edge or a face would have to appear there.
+    /// The new edges of the vertex do not meet in one point, and no rule splits it: a closed fan of three faces, or
+    /// one with no triangulation or several in which no face is turned over ([`split`]); for a thickened sheet a
+    /// vertex of its boundary that splits in both skins, whose new edges would have to be joined by faces between them.
     VertexSplits(VertexId),
     /// Two loops of the face pass each other: a point of one lies on the other side of the other than before, so the
     /// face would turn inside out (the two circles of a short cylinder whose ends move past each other, the plate of
@@ -102,8 +111,12 @@ pub struct Skin {
     pub faces: Vec<(FaceId, FaceId)>,
     /// Per edge of the faces given its image.
     pub edges: Vec<(EdgeId, EdgeId)>,
-    /// Per vertex of the faces given its image.
+    /// Per vertex of the faces given its images: one, or one per point where it splits.
     pub vertices: Vec<(VertexId, VertexId)>,
+    /// Per point of a vertex of the faces given (the vertex and the index of the point in its plan) its image.
+    pub points: Vec<((VertexId, usize), VertexId)>,
+    /// Per new edge between two points of a vertex (the vertex and the index of the edge in its plan) the edge.
+    pub corners: Vec<((VertexId, usize), EdgeId)>,
 }
 
 /// The places along an edge, with its ends, at which its faces are compared: their normals, and a candidate of its
@@ -149,6 +162,9 @@ struct EdgePlan {
     lanes: Vec<(LaneId, PCurve)>,
     /// Whether the new curve runs against the old one.
     reversed: bool,
+    /// The faces over whose regions the new curve is a branch of the intersection of their offsets: it ends at their
+    /// regions and runs on where these grow. Empty for an image of the old curve.
+    over: Vec<FaceId>,
     /// The tolerance of the new edge.
     tol: f64,
 }
@@ -181,9 +197,9 @@ impl Image {
     }
 }
 
-/// The new points of a vertex: one, or several where it lies at a step ([`step_vertex_plan`]), with the point and the
-/// parameter of every new edge that ends at it, per end of the edge (0 its start, 1 its end), and the edges between
-/// its points.
+/// The new points of a vertex: one, or several where it lies at a step ([`step_vertex_plan`]) or its edges do not meet
+/// in one point ([`split`]), with the point and the parameter of every new edge that ends at it, per end of the edge (0
+/// its start, 1 its end), and the edges between its points.
 struct VertexPlan {
     /// The points with their tolerances.
     points: Vec<(Vec3, f64)>,
@@ -191,17 +207,18 @@ struct VertexPlan {
     corners: Vec<CornerPlan>,
 }
 
-/// A new edge between two points of a vertex at a step: the end of a step face there, shared with a face whose corner
-/// it splits or with another step face.
+/// A new edge between two points of a vertex: the end of a step face, shared with a face whose corner it splits or with
+/// another step face; the edge between two faces that become neighbours; or a free edge of a face at the boundary.
 ///
-/// Invariant: `ends` are two different points of the vertex; the line runs from the first to the second over
-/// [0, `length`]; it has exactly two faces in `faces` and `steps` together. Established by [`step_vertex_plan`].
+/// Invariant: `ends` are two different points of the vertex; the curve runs from the first to the second over `range`.
+/// It has two faces in `faces` and `steps` together, or one face as a free edge. Established by [`step_vertex_plan`] and
+/// [`split_vertex_plan`].
 struct CornerPlan {
     ends: [usize; 2],
     curve: Curve,
-    length: f64,
-    /// The faces of the skin whose corner it splits: the face, the lane after which it runs, and its curve on the
-    /// offset of the face.
+    range: (f64, f64),
+    /// The faces of the skin whose corner it splits: the face, the lane into the vertex after which it runs, alone or
+    /// with further edges of that corner, and its curve on the offset of the face.
     faces: Vec<(FaceId, LaneId, PCurve)>,
     /// The step edges whose step faces it closes.
     steps: Vec<EdgeId>,
@@ -255,19 +272,61 @@ impl Plan {
         (&self.edges[at].1.curve, self.ranges[at], self.edges[at].1.reversed)
     }
 
-    /// The new place of the vertex `vertex` of the faces of the plan.
+    /// The point of the vertex `vertex` at which the image of the edge `edge` ends at its end `end` (0 its start, 1 its
+    /// end): its index among the points of the vertex and the point.
     ///
     /// # Preconditions
-    /// The vertex is one of the faces the plan was made for, at no step: it has one new point.
-    pub(crate) fn vertex(&self, vertex: VertexId) -> Vec3 {
-        let plan = &self
+    /// The vertex is one of the faces the plan was made for, and the edge, no step, ends there at `end`.
+    pub(crate) fn end_point(&self, vertex: VertexId, edge: EdgeId, end: usize) -> (usize, Vec3) {
+        let plan = self.vertex_plan(vertex);
+        let (k, _) = plan.on[&(Image::Of(edge), end)];
+        (k, plan.points[k].0)
+    }
+
+    /// The new edges between two points of the vertex `vertex` that bound one face only (free edges at the boundary of
+    /// the faces): per edge its index in the plan of the vertex and its two points, by their indices, in the direction
+    /// of its curve.
+    ///
+    /// # Preconditions
+    /// The vertex is one of the faces the plan was made for.
+    pub(crate) fn free_corners(&self, vertex: VertexId) -> Vec<(usize, [usize; 2])> {
+        let plan = self.vertex_plan(vertex);
+        plan.corners
+            .iter()
+            .enumerate()
+            .filter(|(_, corner)| corner.faces.len() == 1 && corner.steps.is_empty())
+            .map(|(k, corner)| (k, corner.ends))
+            .collect()
+    }
+
+    /// The new edge `corner` between two points of the vertex `vertex`: its curve, its range and its tolerance.
+    ///
+    /// # Preconditions
+    /// The vertex is one of the faces the plan was made for, and the edge one of its new edges.
+    pub(crate) fn corner(&self, vertex: VertexId, corner: usize) -> (&Curve, (f64, f64), f64) {
+        let corner = &self.vertex_plan(vertex).corners[corner];
+        (&corner.curve, corner.range, corner.tol)
+    }
+
+    /// The point `point` of the vertex `vertex`.
+    ///
+    /// # Preconditions
+    /// The vertex is one of the faces the plan was made for, and the point one of its points.
+    pub(crate) fn point(&self, vertex: VertexId, point: usize) -> Vec3 {
+        self.vertex_plan(vertex).points[point].0
+    }
+
+    /// The plan of the vertex `vertex`.
+    ///
+    /// # Preconditions
+    /// The vertex is one of the faces the plan was made for.
+    fn vertex_plan(&self, vertex: VertexId) -> &VertexPlan {
+        &self
             .vertices
             .iter()
             .find(|(id, _)| *id == vertex)
             .expect("a vertex of the faces of the plan")
-            .1;
-        assert!(plan.points.len() == 1, "a vertex at no step has one new point");
-        plan.points[0].0
+            .1
     }
 }
 
@@ -305,8 +364,8 @@ fn same_distance(a: f64, b: f64) -> bool {
 /// `b`, the one nearest to `p`: where the offsets of two faces that meet at `p` meet, to first order. It lies in the
 /// plane of the normals, p + α · a + β · b with α + β · c = da and α · c + β = db for c = a · b; with the mean m and
 /// the half difference h of the distances that is p + m · (a + b) / (1 + c) + h · (a − b) / (1 − c), the mitre of one
-/// distance plus what the difference adds. None where the distances differ and the normals agree: the planes are
-/// parallel and apart.
+/// distance plus what the difference adds. None where the distances differ and the normals are the same within the
+/// angular resolution: the planes are parallel and apart.
 fn mitre(p: Vec3, a: Vec3, b: Vec3, da: f64, db: f64) -> Option<Vec3> {
     let c = a.dot(b);
     let (m, h) = ((da + db) / 2.0, (da - db) / 2.0);
@@ -314,8 +373,10 @@ fn mitre(p: Vec3, a: Vec3, b: Vec3, da: f64, db: f64) -> Option<Vec3> {
     if same_distance(da, db) {
         return Some(common);
     }
-    let apart = (a - b) * (h / (1.0 - c));
-    apart.is_finite().then(|| common + apart)
+    match classify((a - b).length(), ANGULAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => None,
+        Comparison::Greater => Some(common + (a - b) * (h / (1.0 - c))),
+    }
 }
 
 /// The lanes of `edge` in the faces of the plan, in the order of the lanes of the edge.
@@ -444,7 +505,8 @@ fn stretch(surface: &Surface, uv: Vec2, signed: f64, along: Vec3) -> Option<f64>
 /// the image of the edge to the mitre there ([`mitre`]), d · tan(θ / 2) for one distance d and the angle θ between the
 /// normals. That length lies on the offset; on the surface of the face it is longer where the offset moves towards a
 /// centre of curvature ([`stretch`]). The mitre is a first-order estimate of where the offsets meet; where they meet
-/// beyond it, the plan widens the face ([`planned`]).
+/// beyond it, the plan widens the face ([`planned`]). Beside the face its surface runs on straight
+/// ([`Surface::straight_beyond`]).
 ///
 /// # Errors
 /// [`SkinError::SurfaceEnds`] where its surface has no offset over that region.
@@ -498,6 +560,9 @@ fn face_plan(
         }
     }
     let own = face.uv_box();
+    // Beside the face its surface goes on as straight as it leaves the face, so that offsets of faces that are tangent
+    // where they meet part beyond and meet what they grow towards.
+    let surface = &surface.straight_beyond(own);
     let corners = [
         own.min,
         own.max,
@@ -580,6 +645,7 @@ fn edge_plan(
                             at: [range.0, range.1],
                             lanes: vec![(lane.id(), on_offset)],
                             reversed: false,
+                            over: Vec::new(),
                             tol: floored_tolerance(larger_tolerance(edge.tolerance(), deviation)),
                         };
                         (Image::Step(edge.id(), lane.face().id()), image)
@@ -612,6 +678,7 @@ fn edge_plan(
                 at: [range.0, range.1],
                 lanes: on,
                 reversed: false,
+                over: Vec::new(),
                 tol: floored_tolerance(larger_tolerance(edge.tolerance(), deviation)),
             },
         )]);
@@ -631,19 +698,7 @@ fn edge_plan(
         )
         .ok_or(lost)
     };
-    // Where both offsets have points: they meet nowhere else.
-    let space = a
-        .surface
-        .bounding_box(a.region)
-        .intersection(&b.surface.bounding_box(b.region));
-    if space.is_empty() {
-        return Err(lost);
-    }
-    let region = SearchRegion {
-        uv_a: a.region,
-        uv_b: b.region,
-        space: space.expanded(LINEAR_RESOLUTION),
-    };
+    let region = search_region(a, b).ok_or(lost)?;
     let tol = floored_tolerance(larger_tolerance(
         edge.tolerance(),
         larger_tolerance(a.deviation, b.deviation),
@@ -693,21 +748,21 @@ fn edge_plan(
          the sign of their product tells whether in one direction",
     ) == Ordering::Less;
     // The branch of an edge that closes goes once around, from its start to its end in the direction of the edge.
+    let ends = if reversed {
+        [branch.t1, branch.t0]
+    } else {
+        [branch.t0, branch.t1]
+    };
     let at = if closes {
         if !matches!(branch.ends, BranchEnds::Closed) {
             return Err(lost);
         }
-        if reversed {
-            [branch.t1, branch.t0]
-        } else {
-            [branch.t0, branch.t1]
-        }
+        ends
     } else {
-        let mut at = [range.0, range.1];
-        for t in &mut at {
-            *t = branch.curve.project(mitre_at(*t)?, branch.t0, branch.t1).0;
-        }
-        at
+        // Near its mitre; where the offsets have none at an end of the edge, the branch runs on beyond the end of their
+        // regions.
+        [(range.0, ends[0]), (range.1, ends[1])]
+            .map(|(t, end)| mitre_at(t).map_or(end, |near| branch.curve.project(near, branch.t0, branch.t1).0))
     };
     // The curves of the intersection, laid where the moved curves of the lanes lie on periodic surfaces.
     let laid = |plan: &FacePlan, pcurve: &PCurve, lane: &LaneRef<'_>| {
@@ -724,9 +779,23 @@ fn edge_plan(
                 (second.id(), laid(b, &branch.pcurve_b, &second)),
             ],
             reversed,
+            over: vec![first.face().id(), second.face().id()],
             tol: floored_tolerance(larger_tolerance(tol, branch.tolerance())),
         },
     )])
+}
+
+/// Where the offsets `a` and `b` can meet: their regions, in the space where both have points; none where that is empty.
+fn search_region(a: &FacePlan, b: &FacePlan) -> Option<SearchRegion> {
+    let space = a
+        .surface
+        .bounding_box(a.region)
+        .intersection(&b.surface.bounding_box(b.region));
+    (!space.is_empty()).then(|| SearchRegion {
+        uv_a: a.region,
+        uv_b: b.region,
+        space: space.expanded(LINEAR_RESOLUTION),
+    })
 }
 
 /// The range of `curve` within `reach` of length of its parameter `at`, as far as the curve is defined; empty where
@@ -767,37 +836,107 @@ fn nearest_around(curve: &Curve, at: f64, point: Vec3, reach: f64) -> Option<(f6
     nearest
 }
 
-/// Where the new curves `first` and `second` come closest within their tolerances, searched along both from the
-/// parameters `at_first` and `at_second` over a reach that grows from `reach` ([`MEET_REACH_GROWTH`],
-/// [`MEET_REACH_ATTEMPTS`]): the parameters on both, their distance and the reach the search ended at; none where they
-/// do not meet.
+/// A new curve as it is searched for another: from the parameter `at`, with the tolerance `tol`, and the faces over
+/// whose regions it is a branch ([`EdgePlan::over`]).
+#[derive(Clone, Copy)]
+struct Searched<'e> {
+    curve: &'e Curve,
+    at: f64,
+    tol: f64,
+    over: &'e [FaceId],
+}
+
+impl Searched<'_> {
+    /// Whether the curve, searched over `reach`, ends within that because the offsets of its faces do, on its way to the
+    /// point `towards` gives for an end: beyond the end its tangent comes nearer to that point.
+    ///
+    /// # Cost
+    /// Up to two evaluations of the curve and of `towards`.
+    fn is_cut_short(&self, reach: f64, towards: impl Fn(Vec3) -> Vec3) -> bool {
+        let by = self.curve.parameter_reach(self.at, reach);
+        let (Some((lo, hi)), false) = (around(self.curve, self.at, reach), self.over.is_empty()) else {
+            return false;
+        };
+        [(lo, self.at - by, -1.0), (hi, self.at + by, 1.0)]
+            .into_iter()
+            .any(|(end, asked, out)| {
+                let on = self.curve.derivatives(end, 1);
+                let way = towards(on.at(0)) - on.at(0);
+                compare_parameters(end, asked) != Comparison::Within
+                    && on.at(1).normalized().is_some_and(|tangent| {
+                        classify(way.dot(tangent * out), LINEAR_RESOLUTION) == Comparison::Greater
+                    })
+            })
+    }
+
+    /// The point of the curve nearest to `point` within `reach` of where it is searched from; `point` where it is not
+    /// defined there.
+    fn nearest(&self, point: Vec3, reach: f64) -> Vec3 {
+        around(self.curve, self.at, reach)
+            .map_or(point, |(lo, hi)| self.curve.eval(self.curve.project(point, lo, hi).0))
+    }
+}
+
+/// Why a part of a plan does not work out: the failure, where nothing more can be planned, and the faces the plan may
+/// work out over wider regions of, where their offsets may end before what was searched (empty if there are none).
+struct Miss {
+    error: SkinError,
+    beyond: Vec<FaceId>,
+}
+
+impl From<SkinError> for Miss {
+    fn from(error: SkinError) -> Miss {
+        Miss {
+            error,
+            beyond: Vec::new(),
+        }
+    }
+}
+
+/// The new curve of `edges` that ends at `key` as it is searched from that end.
+fn searched<'e>(key: (Image, usize), edges: &BTreeMap<Image, &'e EdgePlan>) -> Searched<'e> {
+    let plan = edges[&key.0];
+    Searched {
+        curve: &plan.curve,
+        at: plan.at[key.1],
+        tol: plan.tol,
+        over: &plan.over,
+    }
+}
+
+/// Where the new curves `first` and `second` meet within their tolerances next to where they are searched from, over a
+/// reach that grows from `reach` ([`MEET_REACH_GROWTH`], [`MEET_REACH_ATTEMPTS`]): the parameters on
+/// both and their distance.
+///
+/// # Errors
+/// Where they do not meet, the faces of those of them that are cut short on their way to the other
+/// ([`Searched::is_cut_short`]).
 ///
 /// # Cost
 /// Up to [`MEET_REACH_ATTEMPTS`] closest approaches of two curves.
-fn meet(
-    first: &EdgePlan,
-    at_first: f64,
-    second: &EdgePlan,
-    at_second: f64,
-    reach: f64,
-) -> Option<(f64, f64, f64, f64)> {
+fn meet(first: Searched<'_>, second: Searched<'_>, reach: f64) -> Result<(f64, f64, f64), Vec<FaceId>> {
     let within = first.tol + second.tol;
-    let mut reach = reach;
+    let (mut reach, mut last) = (reach, reach);
     for _ in 0..MEET_REACH_ATTEMPTS {
-        let (over_first, over_second) = (
-            around(&first.curve, at_first, reach)?,
-            around(&second.curve, at_second, reach)?,
-        );
+        let over_first = around(first.curve, first.at, reach).ok_or_else(Vec::new)?;
+        let over_second = around(second.curve, second.at, reach).ok_or_else(Vec::new)?;
         let met = first
             .curve
-            .closest_approach(over_first, &second.curve, over_second, within)
-            .ok()?;
-        if let Some((t, s, gap)) = met {
-            return Some((t, s, gap, reach));
+            .meeting_near(over_first, second.curve, over_second, within, (first.at, second.at))
+            .map_err(|_| Vec::new())?;
+        if let Some(met) = met {
+            return Ok(met);
         }
+        last = reach;
         reach *= MEET_REACH_GROWTH;
     }
-    None
+    let mut beyond = Vec::new();
+    for (curve, other) in [(&first, &second), (&second, &first)] {
+        if curve.is_cut_short(last, |end| other.nearest(end, last)) {
+            beyond.extend_from_slice(curve.over);
+        }
+    }
+    Err(beyond)
 }
 
 /// A corner of a face of the skin at a vertex: two lanes of one of its loops, one ending at the vertex and the next
@@ -807,6 +946,43 @@ struct Corner<'w> {
     face: FaceId,
     into: LaneRef<'w>,
     out: LaneRef<'w>,
+}
+
+/// The corners of the faces of the skin (`index` by their IDs) at `vertex`, in the order of its faces and their loops.
+fn corners_at<'w>(vertex: VertexRef<'w>, index: &BTreeMap<FaceId, usize>) -> Vec<Corner<'w>> {
+    let here = |v: Option<VertexRef<'_>>| v.is_some_and(|v| v.id() == vertex.id());
+    let mut corners: Vec<Corner<'w>> = Vec::new();
+    for face in vertex.faces().filter(|f| index.contains_key(&f.id())) {
+        for l in face.loops() {
+            let lanes: Vec<LaneRef<'w>> = l.lanes().collect();
+            for k in 0..lanes.len() {
+                let (into, out) = (lanes[k], lanes[(k + 1) % lanes.len()]);
+                if here(into.end_vertex()) && !corners.iter().any(|c| c.into.id() == into.id()) {
+                    corners.push(Corner {
+                        face: face.id(),
+                        into,
+                        out,
+                    });
+                }
+            }
+        }
+    }
+    corners
+}
+
+/// The place of `point` among `points` (each with its tolerance): that of one it coincides with within both
+/// tolerances, which takes the larger of them, or a new one.
+fn place(points: &mut Vec<(Vec3, f64)>, point: Vec3, tol: f64) -> usize {
+    match points.iter().position(|&(p, own)| p.coincides(point, own + tol)) {
+        Some(k) => {
+            points[k].1 = larger_tolerance(points[k].1, tol);
+            k
+        }
+        None => {
+            points.push((point, tol));
+            points.len() - 1
+        }
+    }
 }
 
 /// The end at `vertex` of the image of the edge of `lane` on the face of the lane: the image and the end of the edge
@@ -840,26 +1016,9 @@ fn step_vertex_plan(
     edges: &BTreeMap<Image, &EdgePlan>,
     steps: &BTreeSet<EdgeId>,
     reach: f64,
-) -> Result<VertexPlan, SkinError> {
+) -> Result<VertexPlan, Miss> {
     let splits = SkinError::VertexSplits(vertex.id());
-    let here = |v: Option<VertexRef<'_>>| v.is_some_and(|v| v.id() == vertex.id());
-    let mut corners: Vec<Corner<'_>> = Vec::new();
-    for face in vertex.faces().filter(|f| index.contains_key(&f.id())) {
-        for l in face.loops() {
-            let lanes: Vec<LaneRef<'_>> = l.lanes().collect();
-            for k in 0..lanes.len() {
-                let (into, out) = (lanes[k], lanes[(k + 1) % lanes.len()]);
-                if here(into.end_vertex()) && !corners.iter().any(|c| c.into.id() == into.id()) {
-                    corners.push(Corner {
-                        face: face.id(),
-                        into,
-                        out,
-                    });
-                }
-            }
-        }
-    }
-    let guess = |(image, end): (Image, usize)| edges[&image].at[end];
+    let corners = corners_at(vertex, index);
     // Per end of a new edge at the vertex: where it ends, its parameter there and the tolerance of that point.
     let mut ends: BTreeMap<(Image, usize), (Vec3, f64, f64)> = BTreeMap::new();
     let mut record = |key: (Image, usize), point: Vec3, at: f64, tol: f64| -> Result<(), SkinError> {
@@ -878,7 +1037,8 @@ fn step_vertex_plan(
             continue;
         }
         let (first, second) = (edges[&a.0], edges[&b.0]);
-        let (t, s, gap, _) = meet(first, guess(a), second, guess(b), reach).ok_or(splits)?;
+        let (t, s, gap) =
+            meet(searched(a, edges), searched(b, edges), reach).map_err(|beyond| Miss { error: splits, beyond })?;
         let point = (first.curve.eval(t) + second.curve.eval(s)) * 0.5;
         let tol = larger_tolerance(vertex.tolerance(), gap);
         record(a, point, t, tol)?;
@@ -889,7 +1049,7 @@ fn step_vertex_plan(
     for corner in &corners {
         for key in [lane_end(corner.into, true, steps), lane_end(corner.out, false, steps)] {
             if !ends.contains_key(&key) {
-                return Err(splits);
+                return Err(splits.into());
             }
         }
     }
@@ -897,17 +1057,7 @@ fn step_vertex_plan(
     let mut points: Vec<(Vec3, f64)> = Vec::new();
     let mut on = BTreeMap::new();
     for (&key, &(point, at, tol)) in &ends {
-        let found = points.iter().position(|&(p, ptol)| p.coincides(point, ptol + tol));
-        let k = match found {
-            Some(k) => {
-                points[k].1 = larger_tolerance(points[k].1, tol);
-                k
-            }
-            None => {
-                points.push((point, tol));
-                points.len() - 1
-            }
-        };
+        let k = place(&mut points, point, tol);
         on.insert(key, (k, at));
     }
     let point_of = |key: (Image, usize)| on[&key].0;
@@ -958,11 +1108,11 @@ fn step_vertex_plan(
     for (step, ends) in images {
         let failed = SkinError::Steps(step);
         let [first, second] = ends[..] else {
-            return Err(failed);
+            return Err(failed.into());
         };
         let (p, q) = (point_of(first), point_of(second));
         if p == q {
-            return Err(failed);
+            return Err(failed.into());
         }
         add([p, q], None, Some(step));
     }
@@ -976,7 +1126,7 @@ fn step_vertex_plan(
         // A corner of a face split where no step face closes it would leave a hole.
         let failed = on_steps.first().map_or(splits, |&step| SkinError::Steps(step));
         if on_faces.len() + on_steps.len() != 2 || on_steps.is_empty() {
-            return Err(failed);
+            return Err(failed.into());
         }
         let (from, to) = (points[ends[0]].0, points[ends[1]].0);
         let (curve, length) = line_between(from, to).ok_or(failed)?;
@@ -987,14 +1137,14 @@ fn step_vertex_plan(
             let (pcurve, off) = on_side(&plan.surface, &curve, (0.0, length), false).ok_or(failed)?;
             match classify(off, tol) {
                 Comparison::Less | Comparison::Within => {}
-                Comparison::Greater => return Err(failed),
+                Comparison::Greater => return Err(failed.into()),
             }
             on_offsets.push((face, lane, pcurve));
         }
         planned.push(CornerPlan {
             ends,
             curve,
-            length,
+            range: (0.0, length),
             faces: on_offsets,
             steps: on_steps,
             tol,
@@ -1023,7 +1173,7 @@ fn vertex_plan(
     faces: &[(FaceId, FacePlan)],
     edges: &BTreeMap<Image, &EdgePlan>,
     steps: &BTreeSet<EdgeId>,
-) -> Result<VertexPlan, SkinError> {
+) -> Result<VertexPlan, Miss> {
     let splits = SkinError::VertexSplits(vertex.id());
     let p = vertex.point();
     // The ends of the edges of the skin at the vertex, with the parameter of the old edge there.
@@ -1069,6 +1219,34 @@ fn vertex_plan(
             corners: Vec::new(),
         });
     }
+    let reach = MEET_REACH_FIRST * reach_of;
+    // Where the curves may meet beyond the regions of their faces, that is searched before the vertex is split.
+    common_point(vertex, &uses, edges, reach)
+        .or_else(|beyond| {
+            if beyond.is_empty() {
+                split_vertex_plan(vertex, index, faces, edges, reach)
+            } else {
+                Err(beyond)
+            }
+        })
+        .map_err(|beyond| Miss { error: splits, beyond })
+}
+
+/// The new place of `vertex` where the new curves of all its edges meet in one point ([`vertex_plan`]): `uses` are the
+/// ends of its edges with the parameters of the old edges there, `edges` the new edges, and `reach` is how far an edge is
+/// first searched.
+///
+/// # Errors
+/// Where they do not, the faces of those curves that are cut short on their way to the others.
+///
+/// # Cost
+/// A closest approach of two curves, and a projection onto every other one.
+fn common_point(
+    vertex: VertexRef<'_>,
+    uses: &[(EdgeRef<'_>, usize, f64)],
+    edges: &BTreeMap<Image, &EdgePlan>,
+    reach: f64,
+) -> Result<VertexPlan, Vec<FaceId>> {
     // The two edges that meet most steeply: the largest sine between their tangents at the vertex.
     let tangent = |edge: EdgeRef<'_>, t: f64| edge.curve().derivatives(t, 1).at(1).normalized();
     let mut steepest: Option<(usize, usize, f64)> = None;
@@ -1090,12 +1268,12 @@ fn vertex_plan(
             }
         }
     }
-    let (i, j, _) = steepest.ok_or(splits)?;
+    let (i, j, _) = steepest.ok_or_else(Vec::new)?;
     let plan = |k: usize| edges[&Image::Of(uses[k].0.id())];
     let (first, second) = (plan(i), plan(j));
-    let (at_first, at_second) = (guess(uses[i].0, uses[i].1), guess(uses[j].0, uses[j].1));
     let within = first.tol + second.tol;
-    let (t, s, gap, _) = meet(first, at_first, second, at_second, MEET_REACH_FIRST * reach_of).ok_or(splits)?;
+    let key = |k: usize| (Image::Of(uses[k].0.id()), uses[k].1);
+    let (t, s, gap) = meet(searched(key(i), edges), searched(key(j), edges), reach)?;
     let point = (first.curve.eval(t) + second.curve.eval(s)) * 0.5;
     let mut on = BTreeMap::new();
     on.insert((Image::Of(uses[i].0.id()), uses[i].1), (0, t));
@@ -1106,11 +1284,14 @@ fn vertex_plan(
             continue;
         }
         let other = plan(k);
-        let (at, off) =
-            nearest_around(&other.curve, guess(*edge, *end), point, MEET_REACH_FIRST * reach_of).ok_or(splits)?;
+        let curve = searched((Image::Of(edge.id()), *end), edges);
+        let (at, off) = nearest_around(curve.curve, curve.at, point, reach).ok_or_else(Vec::new)?;
         match compare_with_tolerance(off, 0.0, other.tol + within) {
             Comparison::Less | Comparison::Within => {}
-            Comparison::Greater => return Err(splits),
+            Comparison::Greater => {
+                let short = curve.is_cut_short(curve.curve.eval(curve.at).dist(point), |_| point);
+                return Err(if short { curve.over.to_vec() } else { Vec::new() });
+            }
         }
         tol = larger_tolerance(tol, off);
         on.insert((Image::Of(edge.id()), *end), (0, at));
@@ -1201,7 +1382,7 @@ fn step_plan(
         .iter()
         .map(|&(vertex, k, _)| {
             let corner = &vertices[&vertex].corners[k];
-            (&corner.curve, (0.0, corner.length))
+            (&corner.curve, corner.range)
         })
         .collect();
     let (lo, hi) =
@@ -1289,6 +1470,19 @@ fn step_plan(
     })
 }
 
+/// Adds `found` to the misses of a plan: their faces with the error of the first. Ends the plan with `found` where it
+/// names no faces.
+fn collect(missed: &mut Option<Miss>, found: Miss) -> Result<(), Miss> {
+    if found.beyond.is_empty() {
+        return Err(found);
+    }
+    match missed {
+        Some(miss) => miss.beyond.extend(found.beyond),
+        None => *missed = Some(found),
+    }
+    Ok(())
+}
+
 /// The parts of a plan over the offsets of its faces ([`planned_edges`]), as in [`Plan`].
 struct PlannedEdges {
     edges: Vec<(Image, EdgePlan)>,
@@ -1310,11 +1504,37 @@ fn planned_edges(
     faces: &[(FaceId, FacePlan)],
     edge_ids: &[EdgeId],
     vertex_ids: &[VertexId],
-) -> Result<PlannedEdges, SkinError> {
+) -> Result<PlannedEdges, Miss> {
+    // The faces a part of the plan may work out over wider regions of, with the first failure that names some: the rest is
+    // planned on, to widen all of them at once.
+    let mut missed: Option<Miss> = None;
+    // The offsets of the faces of an edge that is lost may meet beyond the regions they were planned over.
+    let of_edge = |error: SkinError| {
+        let beyond = match error {
+            SkinError::EdgeLost(edge) => lanes_in(world.edge(edge), index)
+                .iter()
+                .map(|lane| lane.face().id())
+                .collect(),
+            SkinError::SurfaceEnds(_)
+            | SkinError::Collapses(_)
+            | SkinError::Steps(_)
+            | SkinError::Crosses(..)
+            | SkinError::VertexSplits(_)
+            | SkinError::LoopsPass(_) => Vec::new(),
+        };
+        Miss { error, beyond }
+    };
     let mut edge_plans = Vec::with_capacity(edge_ids.len());
     for &id in edge_ids {
-        edge_plans.extend(edge_plan(world.edge(id), index, faces)?);
+        match edge_plan(world.edge(id), index, faces) {
+            Ok(plans) => edge_plans.extend(plans),
+            Err(error) => collect(&mut missed, of_edge(error))?,
+        }
     }
+    if let Some(miss) = missed {
+        return Err(miss);
+    }
+    let mut missed: Option<Miss> = None;
     let steps: BTreeSet<EdgeId> = edge_plans
         .iter()
         .filter_map(|(image, _)| match image {
@@ -1325,12 +1545,18 @@ fn planned_edges(
     let by_edge: BTreeMap<Image, &EdgePlan> = edge_plans.iter().map(|(image, plan)| (*image, plan)).collect();
     let mut vertex_plans = Vec::with_capacity(vertex_ids.len());
     for &id in vertex_ids {
-        vertex_plans.push((id, vertex_plan(world.vertex(id), index, faces, &by_edge, &steps)?));
+        match vertex_plan(world.vertex(id), index, faces, &by_edge, &steps) {
+            Ok(plan) => vertex_plans.push((id, plan)),
+            Err(found) => collect(&mut missed, found)?,
+        }
+    }
+    if let Some(miss) = missed {
+        return Err(miss);
     }
     let by_vertex: BTreeMap<VertexId, &VertexPlan> = vertex_plans.iter().map(|(id, v)| (*id, v)).collect();
     let mut ranges = Vec::with_capacity(edge_plans.len());
     for (image, edge) in &edge_plans {
-        ranges.push(new_range(world.edge(image.edge()), *image, edge, &by_vertex)?);
+        ranges.push(new_range(world.edge(image.edge()), *image, edge, &by_vertex).map_err(of_edge)?);
     }
     Ok(PlannedEdges {
         edges: edge_plans,
@@ -1342,9 +1568,10 @@ fn planned_edges(
 
 /// The plan of the skin of `faces`, each at its distance in `distances` (same index), read from the world without
 /// changing it ([`crate::OperationsWorld::offset_faces`] names the rule and the failures). Every face is offset over
-/// its box grown to the mitres of its edges ([`face_plan`]); where the offsets of an edge do not meet within the
-/// regions of its faces ([`SkinError::EdgeLost`]), the growth of both doubles ([`MEET_REACH_GROWTH`]) and the edges
-/// are planned again, up to [`MEET_REACH_ATTEMPTS`] times in all, as the search for a vertex grows.
+/// its box grown to the mitres of its edges ([`face_plan`]); where what is searched lies beyond the regions of its
+/// faces ([`Miss`]: the offsets of an edge do not meet within them, or a new curve ends there on its way to its
+/// vertex), the growth of these faces doubles ([`MEET_REACH_GROWTH`]) and the edges are planned again, up to
+/// [`MEET_REACH_ATTEMPTS`] times per face, as the search for a vertex grows.
 ///
 /// # Preconditions
 /// At least one face, each named once; as many distances as faces, all finite and not all zero.
@@ -1383,29 +1610,34 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
         }
     }
     let mut widen = vec![1.0; faces.len()];
+    let mut widenings = vec![0; faces.len()];
     let mut face_plans = Vec::with_capacity(faces.len());
     for &id in faces {
         face_plans.push((id, face_plan(world, id, &index, distances, 1.0)?));
     }
-    let mut attempt = 0;
     let PlannedEdges {
         edges: mut edge_plans,
         steps,
         vertices: mut vertex_plans,
         ranges,
     } = loop {
-        match planned_edges(world, &index, &face_plans, &edge_ids, &vertex_ids) {
+        let Miss { error, beyond } = match planned_edges(world, &index, &face_plans, &edge_ids, &vertex_ids) {
             Ok(planned) => break planned,
-            // The offsets of the faces of the edge meet beyond the regions they were planned over: both widen.
-            Err(SkinError::EdgeLost(edge)) if attempt + 1 < MEET_REACH_ATTEMPTS => {
-                attempt += 1;
-                for lane in lanes_in(world.edge(edge), &index) {
-                    let k = index[&lane.face().id()];
-                    widen[k] *= MEET_REACH_GROWTH;
-                    face_plans[k].1 = face_plan(world, faces[k], &index, distances, widen[k])?;
-                }
-            }
-            Err(error) => return Err(error),
+            Err(miss) => miss,
+        };
+        // What was searched lies beyond the regions of these faces: they widen.
+        let wider: BTreeSet<usize> = beyond
+            .iter()
+            .map(|face| index[face])
+            .filter(|&k| widenings[k] + 1 < MEET_REACH_ATTEMPTS)
+            .collect();
+        if wider.is_empty() {
+            return Err(error);
+        }
+        for k in wider {
+            widenings[k] += 1;
+            widen[k] *= MEET_REACH_GROWTH;
+            face_plans[k].1 = face_plan(world, faces[k], &index, distances, widen[k])?;
         }
     };
     let by_vertex: BTreeMap<VertexId, &VertexPlan> = vertex_plans.iter().map(|(id, v)| (*id, v)).collect();
@@ -1813,37 +2045,56 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         edge_of.insert(*image, new);
         edges.push((image.edge(), new));
     }
-    // The corners at the steps, and per lane of a face after which one runs: the corner, its direction there and its
-    // curve on the offset of the face.
+    // The edges between the points of a vertex, and per lane into a vertex those after it in its face, in the order of the
+    // loop: the edge, its direction there and its curve on the offset of the face.
     let mut corner_of: BTreeMap<(VertexId, usize), EdgeId> = BTreeMap::new();
-    let mut after: BTreeMap<LaneId, (EdgeId, Direction, &PCurve)> = BTreeMap::new();
+    let mut after: BTreeMap<LaneId, Vec<(EdgeId, Direction, &PCurve)>> = BTreeMap::new();
     for (id, vertex) in &plan.vertices {
         for (k, corner) in vertex.corners.iter().enumerate() {
             let (from, to) = (vertex_of[&(*id, corner.ends[0])], vertex_of[&(*id, corner.ends[1])]);
             let new = world.add_edge(
                 corner.curve.clone(),
-                0.0,
-                corner.length,
+                corner.range.0,
+                corner.range.1,
                 Some(from),
                 Some(to),
                 Some(corner.tol),
                 None,
             );
             corner_of.insert((*id, k), new);
-            for (_, lane, pcurve) in &corner.faces {
-                // In its face the corner runs from the end of the lane before it.
-                let into = world.lane(*lane);
-                let (_, _, image) = lane_plans[lane];
-                let end = match into.direction() {
-                    Direction::Along => 1,
-                    Direction::Against => 0,
-                };
-                let direction = if vertex.on[&(image, end)].0 == corner.ends[0] {
-                    Direction::Along
+        }
+        let into: BTreeSet<LaneId> = vertex
+            .corners
+            .iter()
+            .flat_map(|corner| corner.faces.iter().map(|(_, lane, _)| *lane))
+            .collect();
+        for lane in into {
+            // From the end of the lane, each edge from where the one before it ended.
+            let (_, _, image) = lane_plans[&lane];
+            let end = match world.lane(lane).direction() {
+                Direction::Along => 1,
+                Direction::Against => 0,
+            };
+            let mut at = vertex.on[&(image, end)].0;
+            let mut rest: Vec<(usize, &PCurve)> = vertex
+                .corners
+                .iter()
+                .enumerate()
+                .flat_map(|(k, corner)| corner.faces.iter().map(move |face| (k, face)))
+                .filter(|(_, (_, l, _))| *l == lane)
+                .map(|(k, (_, _, pcurve))| (k, pcurve))
+                .collect();
+            let path = after.entry(lane).or_default();
+            while let Some(next) = rest.iter().position(|(k, _)| vertex.corners[*k].ends.contains(&at)) {
+                let (k, pcurve) = rest.swap_remove(next);
+                let ends = vertex.corners[k].ends;
+                let (direction, to) = if at == ends[0] {
+                    (Direction::Along, ends[1])
                 } else {
-                    Direction::Against
+                    (Direction::Against, ends[0])
                 };
-                after.insert(*lane, (new, direction, pcurve));
+                path.push((corner_of[&(*id, k)], direction, pcurve));
+                at = to;
             }
         }
     }
@@ -1867,7 +2118,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                         direction,
                         pcurve: pcurve.clone(),
                     });
-                    if let Some(&(corner, direction, pcurve)) = after.get(&lane.id()) {
+                    for &(corner, direction, pcurve) in after.get(&lane.id()).into_iter().flatten() {
                         lanes.push(LaneSpec {
                             edge: corner,
                             direction,
@@ -1916,11 +2167,33 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             loops,
         );
     }
+    // A new vertex covers the ends of the curves of its edges and of their curves on the faces. Each of those lies
+    // within the tolerance of its edge of the curve, whose end lies within the planned tolerance of the point: the
+    // vertex takes the largest distance measured, which is at most their sum.
+    for &(_, new) in &vertices {
+        let vertex = world.vertex(new);
+        let deviation = vertex.deviation();
+        let bound = vertex.tolerance()
+            + vertex
+                .edges()
+                .fold(0.0, |most, edge| larger_tolerance(most, edge.tolerance()));
+        assert!(
+            compare_exact(
+                deviation,
+                bound,
+                "a measured deviation against the bound the tolerances of its objects give, as the full check compares"
+            ) != Ordering::Greater,
+            "the ends at a new vertex lie within the tolerances of its point and its edges: {deviation} against {bound}"
+        );
+        world.vertex_mut(new).raise_tol(deviation);
+    }
     world.regroup_shells(body);
     Skin {
         body,
         faces: made,
         edges,
         vertices,
+        points: vertex_of.into_iter().collect(),
+        corners: corner_of.into_iter().collect(),
     }
 }

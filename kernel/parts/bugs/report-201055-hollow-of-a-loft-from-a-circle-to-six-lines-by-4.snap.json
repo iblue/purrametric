@@ -1,0 +1,97 @@
+{
+  "test": "bugs/report-201055-hollow-of-a-loft-from-a-circle-to-six-lines-by-4",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 11,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 153026.8865742343,
+      "area": 78444.40367085866,
+      "centroid": [
+        0.11058544760899544,
+        7.552660083633422,
+        52.54110193063213
+      ],
+      "min": [
+        -80.28974188572091,
+        -99.05479176654758,
+        -0.10916835037564754
+      ],
+      "max": [
+        80.47005660599476,
+        86.80465512138598,
+        106.0
+      ],
+      "faceNames": [
+        "Hollow 1 · Offset(Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))",
+        "Hollow 1 · Offset(Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))",
+        "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 699,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "CandidatePairs": 102,
+        "Classifications": 307,
+        "CurveEvaluations": 322775,
+        "CurveSurfaceIntersections": 48,
+        "FaceIntersections": 22,
+        "Fits": 4,
+        "IsolationParts": 10772,
+        "LeafCopies": 4,
+        "MarchingSteps": 630,
+        "NewtonSolves": 16714,
+        "NewtonSteps": 18515,
+        "NotConverged": 57,
+        "Projections": 11089,
+        "QuadratureIntervals": 398,
+        "RootSteps": 4543,
+        "SubdivisionPairs": 976,
+        "SurfaceEvaluations": 281704,
+        "SurfaceIntersections": 46
+      }
+    }
+  ]
+}
