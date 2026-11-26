@@ -81,7 +81,7 @@ use pm_trace::{Module, Span, Trace};
 use super::definition::{Chain, RunOut};
 use super::sheet::{
     AcrossTheData, CornerOn, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse, align_uses,
-    band_region, centre_side, inside, mitre_limit, reversed, tight_band_region,
+    band_region, centre_side, inside, mitre_limit, reversed, tight_band_region, widened_band_region,
 };
 use super::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, beyond_on_a_support,
@@ -712,6 +712,24 @@ impl TracedPiece {
     pub fn tight_band(&self) -> Box2 {
         let [left, right] = self.rims_on_blend();
         tight_band_region(&self.blended, [&left, &right], self.range)
+    }
+
+    /// The range in the parameters of its surface in which a cut of the piece is traced from an event: its tight band
+    /// ([`TracedPiece::tight_band`]) widened across the blend by the share of its width that twice the largest local
+    /// tolerance takes of the width of its strip ([`widened_band_region`]). An event on a contact curve lies on the
+    /// rim of the tight band, within its tolerance on either side of it; with that room it lies inside the range, and
+    /// the cut is traced from it into the piece and no farther beyond the rim than the room.
+    ///
+    /// # Cost
+    /// That of [`TracedPiece::band`].
+    pub fn traced_band(&self) -> Box2 {
+        let [left, right] = self.rims_on_blend();
+        widened_band_region(
+            &self.blended,
+            [&left, &right],
+            self.range,
+            2.0 * MAX_LOCAL_TOL / self.width,
+        )
     }
 
     /// The tight band of the piece in [`BAND_PARTS`] parts along its edge, each the smallest range in the parameters of

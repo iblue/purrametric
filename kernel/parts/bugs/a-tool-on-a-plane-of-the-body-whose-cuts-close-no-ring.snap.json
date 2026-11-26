@@ -80,25 +80,26 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 26,
-        "CurveEvaluations": 941,
-        "CurveSurfaceIntersections": 29,
-        "IsolationParts": 344,
+        "CurveEvaluations": 1046,
+        "CurveSurfaceIntersections": 33,
+        "IsolationParts": 364,
         "LeafCopies": 18,
-        "Projections": 68,
-        "RootSteps": 8,
-        "SurfaceEvaluations": 701,
-        "SurfaceIntersections": 4
+        "Projections": 142,
+        "RootSteps": 38,
+        "SurfaceEvaluations": 855,
+        "SurfaceIntersections": 2
       }
     },
     {
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 38,
-        "CurveEvaluations": 1481,
-        "CurveSurfaceIntersections": 24,
+        "CurveEvaluations": 1631,
+        "CurveSurfaceIntersections": 32,
         "LeafCopies": 30,
-        "Projections": 150,
-        "SurfaceEvaluations": 1014,
+        "Projections": 250,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 1194,
         "SurfaceIntersections": 4
       }
     },

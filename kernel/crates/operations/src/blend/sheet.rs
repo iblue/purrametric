@@ -447,6 +447,17 @@ pub(super) fn tight_band_region(blended: &Blended, on_blend: [&PCurve; 2], range
     region_across(blended, on_blend, range, 0.0)
 }
 
+/// The range in the parameters of the surface of `blended` that holds its band between the contact curves `on_blend`
+/// over [u0, u1], widened across the blend by `share` of its width in the place v on both sides and not along the
+/// edge: [`tight_band_region`] with room for a point on a contact curve, whose place across the blend is known within
+/// a tolerance. Along the edge the band ends where its piece does, at a cross section, which is a parameter line.
+///
+/// # Preconditions
+/// `share` ≥ 0.
+pub(super) fn widened_band_region(blended: &Blended, on_blend: [&PCurve; 2], range: (f64, f64), share: f64) -> Box2 {
+    region_across(blended, on_blend, range, share)
+}
+
 /// The range of [`band_region`] with the margin `margin` times the width of the band in the place v on both sides, no
 /// farther than the range of the cross section ([`Blended::section_range`]).
 ///

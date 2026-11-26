@@ -10,12 +10,16 @@
 //!   between twins of its vertices, and a face per piece on them: a valid sheet before anything is asked of it.
 //! - **C2 Cuts:** first the events, every question once: the edges of the body and the curves of the sheet against
 //!   the pieces. Then every piece against every face of the body near it that does not lie on the surface of one of
-//!   its supports (with the corners on the edges of that face, the events on its edges and on the curves of the sheet
-//!   on its surface, and the places where the free rims of the piece meet its surface as hints; beyond the face only
-//!   where it may grow up to the sheet, which a trial imprint of the supports tells before the cuts), and against every
-//!   other piece near it (with the events of the rims of each on the other); of each branch the parts inside the piece
-//!   (and inside the other piece) stay. At every event of a curve on a piece, the side of the curve in the wedge of
-//!   that piece is no rim. The supports and their edges are left out, and the faces on their surfaces with them
+//!   its supports, and against every other piece near it: a cut runs through an event of the two (a corner of the
+//!   sheet on the face, an edge of the face that pierces the piece, a rim of the piece that meets the surface of the
+//!   face, a curve of the sheet on that surface that meets the piece; for two pieces the rims of each on the other)
+//!   and is traced from there inside the piece ([`super::trace::TracedPiece::traced_band`]), beyond the face only
+//!   where it may grow up to the sheet, which a trial imprint of the supports tells before the cuts. A pair without
+//!   an event has no cut, but for two with a known cause: a face that stands in the strip is cut where a line on it
+//!   from its foot meets the piece ([`strip_starts`]), and two pieces whose strips lie over each other where a cross
+//!   section of one meets the other ([`overlap_starts`]). Nothing is searched. Of each branch the parts inside the
+//!   piece (and inside the other piece) stay. At every event of a curve on a piece, the side of the curve in the wedge
+//!   of that piece is no rim. The supports and their edges are left out, and the faces on their surfaces with them
 //!   ([`super::is_on_a_support`]).
 //! - **C3 Groups:** all points of the table and the vertices of the body near them grouped once; the twins of the
 //!   vertices of a group merged as the vertices are.
@@ -55,16 +59,19 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveSurfaceIntersection, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError,
-    Origin, PointKind, SearchRegion, SurfaceIntersection,
+    BranchEnds, BranchGuess, Contact, CurveSurfaceIntersection, CurveSurfacePoint, Hints, IntersectionBranch,
+    IntersectionError, Origin, PointKind, SearchRegion, SurfaceIntersection,
 };
-use pm_geometry::{Carrier, Curve, CurveContinuation, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{
+    Carrier, Curve, CurveContinuation, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval, unroll,
+};
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING,
@@ -570,6 +577,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         // beyond its contact curves the tube of the ball is no part of the sheet, and its cuts there go anyway, after
         // costing the subdivision pairs that a cut inside the band may need.
         let region = piece.band();
+        let traced_in = piece.traced_band();
         let reach = piece.reach;
         let own = piece.blended.surface.bounding_box(region);
         let space = own.expanded(reach);
@@ -764,8 +772,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                         }
                     }
                 }
+                // A cut is traced inside the piece only ([`TracedPiece::traced_band`]).
                 let search = SearchRegion {
-                    uv_a: region,
+                    uv_a: traced_in,
                     uv_b: face_region,
                     space: space.union(&face.space_box().expanded(reach)),
                 };
@@ -785,11 +794,48 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     touching: (through.len()..through.len() + touches.len()).collect(),
                     ..Hints::default()
                 };
-                let x = piece
-                    .blended
-                    .surface
-                    .intersect(face.surface(), &search, &hints, tol)
-                    .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
+                // A cut runs through an event of the piece and the face, and is traced from there: a pair without an
+                // event has no cut.
+                let mut x = if hints.through.is_empty() {
+                    SurfaceIntersection::default()
+                } else {
+                    piece
+                        .blended
+                        .surface
+                        .intersect_through(face.surface(), &search, &hints, tol)
+                        .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?
+                };
+                // A face that stands in the strip is cut above its foot, in a branch no event announces where the
+                // foot lies inside the strip: traced from where a line on the face from its foot meets the piece.
+                if beside {
+                    let starts = strip_starts(world, sheet, piece, face, (traced_in, face_region), tol)
+                        .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
+                    for start in starts {
+                        let on_a_branch = x.branches.iter().any(|b| {
+                            let (_, distance) = b.curve.project(start.point, b.t0, b.t1);
+                            classify(distance, b.tolerance() + tol) == Comparison::Within
+                        });
+                        if on_a_branch {
+                            continue;
+                        }
+                        let found = piece
+                            .blended
+                            .surface
+                            .branch_near(face.surface(), &search, &start, &[], tol)
+                            .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
+                        if let Some(near) = found {
+                            let first = x.points.len();
+                            x.points.extend(near.points);
+                            x.branches.push(IntersectionBranch {
+                                ends: match near.branch.ends {
+                                    BranchEnds::Open(a, b) => BranchEnds::Open(first + a, first + b),
+                                    BranchEnds::Closed => BranchEnds::Closed,
+                                },
+                                ..near.branch
+                            });
+                        }
+                    }
+                }
                 if within_reach
                     || !beside
                     || !leaves_its_range(face, &x).map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?
@@ -2019,6 +2065,97 @@ fn known_contacts(
     known
 }
 
+/// Where the cuts of `piece` with `face`, a face that stands in its strip, start: per edge of the face on a support of
+/// the piece whose middle lies inside the strip ([`in_strip`]), the points at which the line across that edge through
+/// its middle, in the parameter plane of the face, meets the surface of the piece inside the piece. The foot of such
+/// a face goes with the strip, and the piece cuts the surface of the face on one side of the foot: on the face, between
+/// its foot and what stays of it (the wall of a boss whose foot lies inside the strip), or on its continuation beyond
+/// the foot, up to which the face grows (the wall of a bore under a round that adds material). Such a cut is a ring
+/// that no corner of the sheet and no edge that pierces the piece announces. Each start with the direction of the cut
+/// there and its parameters on both surfaces ([`GeometricAlgorithmsSurface::branch_near`]). None for a face whose
+/// every such line misses the piece: it lies in the wedge of the piece as a whole.
+///
+/// # Parameters
+/// - `ranges`: the range of the piece on its surface and that of the surface of the face the cuts are sought in.
+/// - `tol`: the tolerance of the cuts with the face.
+///
+/// # Errors
+/// Those of the intersection of a curve with the surface of the piece.
+///
+/// # Cost
+/// Per edge of the face on a support of the piece a cross section of the piece; per edge inside the strip one
+/// intersection of a curve with the surface of the piece.
+fn strip_starts(
+    world: &World,
+    sheet: &Sheet,
+    piece: &TracedPiece,
+    face: FaceRef<'_>,
+    (band, range): (Box2, Box2),
+    tol: f64,
+) -> Result<Vec<BranchGuess>, IntersectionError> {
+    let surface = face.surface();
+    let mut starts = Vec::new();
+    for lane in face.lanes() {
+        let edge = lane.edge();
+        if sheet.blended.contains(&edge.id()) {
+            continue;
+        }
+        let Some(support) = edge
+            .lanes()
+            .map(|l| l.face().id())
+            .find(|g| *g != face.id() && piece.supports.contains(g))
+        else {
+            continue;
+        };
+        let middle = (edge.t0() + edge.t1()) / 2.0;
+        if !in_strip(world, piece, support, edge.curve().eval(middle)) {
+            continue;
+        }
+        // The line across the edge through its middle, over the range of the face, in the turn of that range.
+        let at = lane.pcurve().eval(middle);
+        let centre = range.center();
+        let (period_u, period_v) = surface.periods();
+        let origin = Vec2::new(
+            period_u.map_or(at.x, |p| unroll(at.x, centre.x, p)),
+            period_v.map_or(at.y, |p| unroll(at.y, centre.y, p)),
+        );
+        let along = lane.pcurve().derivative(middle);
+        let Some(across) = Vec2::new(-along.y, along.x).normalized() else {
+            continue;
+        };
+        let Some(over) = range
+            .clip_line(origin, across)
+            .filter(|r| r.lo().is_finite() && r.hi().is_finite())
+        else {
+            continue;
+        };
+        let (t0, t1) = (over.lo(), over.hi());
+        let line = Curve::Surface(Arc::new(SurfaceCurve::new(
+            surface.clone(),
+            PCurve::Line2(Line2::new(origin, across)),
+        )));
+        let hits = line.intersect_surface(&piece.blended.surface, t0, t1, band, tol)?;
+        for hit in hits.points {
+            let on_face = origin + across * hit.t;
+            if piece.locate(hit.uv, hit.position, tol) != PiecePlace::Inside {
+                continue;
+            }
+            let of_piece = piece.blended.surface.normal(hit.uv.x, hit.uv.y);
+            let of_face = surface.normal(on_face.x, on_face.y);
+            let Some(direction) = of_piece.cross(of_face).normalized() else {
+                continue;
+            };
+            starts.push(BranchGuess {
+                point: hit.position,
+                along: direction,
+                uv_a: hit.uv,
+                uv_b: on_face,
+            });
+        }
+    }
+    Ok(starts)
+}
+
 /// The points where the blend of `piece` touches the face `f` beyond a smooth edge of one of its supports without its
 /// contact curve crossing that edge: per such edge the point of the edge where the contact curve on that support comes
 /// closest to it, within the reach of a touch (see below), if it lies on the blend within `tol`. Such a point lies on
@@ -2434,12 +2571,12 @@ fn wedged(
     out
 }
 
-/// C2, stage 3: every pair of pieces of different edges whose boxes meet and that share no cross curve, intersected
-/// with the places where the rims of each meet the other (`events`, see [`rim_events`]) as hints, the corners and the
-/// crossings of their contact curves beyond the faces ([`contact_crossings`]) at which both touch one face as points
-/// that touch, and the circles in which both end ([`common_cross_sections`]) as known branches; the parts inside both
-/// stay. Returns the places of stage 2, where a cut of one piece with a face meets the other piece, at which
-/// [`split_cuts`] splits the cuts once C3 has grouped the points.
+/// C2, stage 3: every pair of pieces of different edges whose boxes meet and that share no cross curve, cut along
+/// the branches through the places where the rims of each meet the other (`events`, see [`rim_events`]), the corners
+/// and the crossings of their contact curves beyond the faces ([`contact_crossings`]) at which both touch one face as
+/// points that touch, and the circles in which both end ([`common_cross_sections`]) as known branches; the parts
+/// inside both stay. Returns the places of stage 2, where a cut of one piece with a face meets the other piece, at
+/// which [`split_cuts`] splits the cuts once C3 has grouped the points.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`].
@@ -2511,7 +2648,7 @@ fn cut_pieces(
                     }
                 }
             }
-            let Some(x) = cut_of_two_pieces(traced, (i, j), (&ci, &cj), &through, points)? else {
+            let Some(x) = cut_of_two_pieces(world, traced, (i, j), (&ci, &cj), &through, points)? else {
                 continue;
             };
             for branch in x.branches {
@@ -2690,14 +2827,95 @@ fn shared_points(
     through
 }
 
-/// The cut of the pieces `i` and `j` of different edges: the intersection of their surfaces over their tight bands
-/// as it comes, with every branch, whether inside the pieces or not ([`lies_inside_both`]). The points both are known
-/// to share (`through`, each with its index in the table `points`) are its first hints, at which the branches are
-/// split; after them come the crossings of their contact curves beyond the faces ([`contact_crossings`]), which have
-/// no point of the table. The corners and those crossings at which both touch one face are points that touch, the
-/// circles in which both end known branches ([`common_cross_sections`]), and their bands in parts along their edges
-/// what is asked about. Empty where the boxes of the tight bands miss each other by more than twice the largest local
-/// tolerance.
+/// Where the cut of the pieces `i` and `j` starts whose strips on a common support lie over each other: where the
+/// contact curve of one on that support lies, at the middle of its range, inside the strip of the other
+/// ([`in_strip`]), the bands cross above it, and the cross section of the other through that point meets the surface
+/// of the first there. The points of that cross section on the surface of the first inside both pieces, each with
+/// the direction of the cut there and its parameters on the surfaces of `i` and `j`
+/// ([`GeometricAlgorithmsSurface::branch_near`]). Two rounds whose contact curves cross on the support share that
+/// crossing as a corner, and their cut runs through it; two whose contact curves run side by side in the wrong order
+/// (both rims of a disc rounded beyond its half height) share no point any curve of the sheet names.
+///
+/// # Errors
+/// Those of the intersection of a curve with a surface.
+///
+/// # Cost
+/// Per common support and piece a cross section through a point; per overlap one intersection of a curve with a
+/// surface.
+fn overlap_starts(
+    world: &World,
+    traced: &Traced,
+    (i, j): (usize, usize),
+) -> Result<Vec<BranchGuess>, IntersectionError> {
+    let mut starts = Vec::new();
+    for (over, under, swapped) in [(i, j, false), (j, i, true)] {
+        let (p, q) = (&traced.pieces[over], &traced.pieces[under]);
+        let [Some(left), Some(right)] = &p.contacts else {
+            continue;
+        };
+        for (side, support) in q.supports.iter().enumerate() {
+            if !p.supports.contains(support) {
+                continue;
+            }
+            let Some(contact) = &q.contacts[side] else {
+                continue;
+            };
+            let at = contact.curve.eval((q.range.0 + q.range.1) / 2.0);
+            if !in_strip(world, p, *support, at) {
+                continue;
+            }
+            let Ok(u) = p.blended.section_through(at, (p.range.0 + p.range.1) / 2.0) else {
+                continue;
+            };
+            // The cross section of the piece over the other at u, between its contact curves on its surface.
+            let (from, to) = (left.on_blend.eval(u), right.on_blend.eval(u));
+            let Some(across) = (to - from).normalized() else {
+                continue;
+            };
+            let section = Curve::Surface(Arc::new(SurfaceCurve::new(
+                p.blended.surface.clone(),
+                PCurve::Line2(Line2::new(from, across)),
+            )));
+            let length = (to - from).length();
+            let hits = section.intersect_surface(&q.blended.surface, 0.0, length, q.tight_band(), LINEAR_RESOLUTION)?;
+            for hit in hits.points {
+                let on_over = from + across * hit.t;
+                if p.locate(on_over, hit.position, LINEAR_RESOLUTION) != PiecePlace::Inside
+                    || q.locate(hit.uv, hit.position, LINEAR_RESOLUTION) != PiecePlace::Inside
+                {
+                    continue;
+                }
+                let normals = [
+                    p.blended.surface.normal(on_over.x, on_over.y),
+                    q.blended.surface.normal(hit.uv.x, hit.uv.y),
+                ];
+                let Some(along) = normals[0].cross(normals[1]).normalized() else {
+                    continue;
+                };
+                let (uv_a, uv_b) = if swapped { (hit.uv, on_over) } else { (on_over, hit.uv) };
+                starts.push(BranchGuess {
+                    point: hit.position,
+                    along,
+                    uv_a,
+                    uv_b,
+                });
+            }
+        }
+    }
+    Ok(starts)
+}
+
+/// The cut of the pieces `i` and `j` of different edges: the branches of the intersection of their surfaces over
+/// their tight bands that run through a point both are known to share, traced from there, as they come, whether
+/// inside the pieces or not ([`lies_inside_both`]). The points both are known to share (`through`, each with its
+/// index in the table `points`) are its first hints, at which the branches are split; after them come the crossings
+/// of their contact curves beyond the faces ([`contact_crossings`]), which have no point of the table. The corners
+/// and those crossings at which both touch one face are points that touch, the circles in which both end known
+/// branches ([`common_cross_sections`]), and their bands in parts along their edges what is asked about. Two pieces
+/// whose strips lie over each other on a common support are cut from where a cross section of one meets the other
+/// as well ([`overlap_starts`]). Empty where the boxes of the tight bands miss each other by more than twice the
+/// largest local tolerance, and for two pieces that share no such point and whose strips do not lie over each other:
+/// nothing is searched.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] where the intersection fails or leaves a region undecided.
@@ -2705,6 +2923,7 @@ fn shared_points(
 /// # Cost
 /// One intersection of two blend surfaces, and the crossings of their contact curves.
 fn cut_of_two_pieces(
+    world: &World,
     traced: &Traced,
     (i, j): (usize, usize),
     (ci, cj): (&BTreeSet<usize>, &BTreeSet<usize>),
@@ -2769,11 +2988,45 @@ fn cut_of_two_pieces(
     };
     // With the linear resolution: a face counts with it, and two fitted blends lie within a fifth of it of their exact
     // surfaces.
-    let x = a
-        .blended
-        .surface
-        .intersect(&b.blended.surface, &search, &hints, LINEAR_RESOLUTION)
-        .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
+    let fail = |why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why);
+    // A cut runs through a point both pieces are known to share, and is traced from there: two pieces without one
+    // have no cut, unless their strips lie over each other.
+    let mut x = if hints.through.is_empty() && hints.known.is_empty() {
+        SurfaceIntersection::default()
+    } else {
+        a.blended
+            .surface
+            .intersect_through(&b.blended.surface, &search, &hints, LINEAR_RESOLUTION)
+            .map_err(fail)?
+    };
+    for start in overlap_starts(world, traced, (i, j)).map_err(fail)? {
+        let on_a_branch = x.branches.iter().any(|branch| {
+            let (_, distance) = branch.curve.project(start.point, branch.t0, branch.t1);
+            classify(distance, branch.tolerance() + LINEAR_RESOLUTION) == Comparison::Within
+        });
+        if on_a_branch {
+            continue;
+        }
+        let found = a
+            .blended
+            .surface
+            .branch_near(&b.blended.surface, &search, &start, &[], LINEAR_RESOLUTION)
+            .map_err(fail)?;
+        if let Some(near) = found {
+            let first = x.points.len();
+            x.points.extend(near.points);
+            x.branches.push(IntersectionBranch {
+                ends: match near.branch.ends {
+                    BranchEnds::Open(s, e) => BranchEnds::Open(first + s, first + e),
+                    BranchEnds::Closed => BranchEnds::Closed,
+                },
+                ..near.branch
+            });
+        }
+    }
+    if x.branches.is_empty() && x.points.is_empty() && x.uncertain.is_empty() {
+        return Ok(None);
+    }
     // Two pieces of blends, no face: every undecided region fails the cut.
     settle_uncertain(&x, [None, None], LINEAR_RESOLUTION, |_| true)
         .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
@@ -2857,7 +3110,7 @@ fn joined_pieces_share_no_cut(
     let through = shared_points(&traced.sheet, events, points, (i, j), (ci, cj));
     // Per cut how many of its branches lie inside both pieces, and how many it has; all of it unrecorded.
     let cut = pm_trace::Trace::unrecorded(|| {
-        cut_of_two_pieces(traced, (i, j), (ci, cj), &through, points).map(|cut| {
+        cut_of_two_pieces(world, traced, (i, j), (ci, cj), &through, points).map(|cut| {
             cut.map(|x| {
                 let inside = x
                     .branches
@@ -6367,7 +6620,7 @@ mod tests {
                 joined += 1;
                 let (ci, cj) = (curves_of(&traced, i), curves_of(&traced, j));
                 let through = super::shared_points(&traced.sheet, &events, &points, (i, j), (&ci, &cj));
-                let cut = super::cut_of_two_pieces(&traced, (i, j), (&ci, &cj), &through, &points)
+                let cut = super::cut_of_two_pieces(&world, &traced, (i, j), (&ci, &cj), &through, &points)
                     .expect("the cut of two pieces that continue each other")
                     .expect("their tight bands meet at the joint");
                 let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
@@ -6410,7 +6663,7 @@ mod tests {
             through.iter().any(|&(at, _)| at.dist(p(2.0, 2.0)) < 1e-6),
             "{through:?}"
         );
-        let cut = super::cut_of_two_pieces(&traced, (0, 1), (&ci, &cj), &through, &points)
+        let cut = super::cut_of_two_pieces(&world, &traced, (0, 1), (&ci, &cj), &through, &points)
             .expect("the cut of the two rounds")
             .expect("their tight bands meet");
         let (a, b) = (&traced.pieces[0], &traced.pieces[1]);

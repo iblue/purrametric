@@ -29,8 +29,9 @@ use pm_numerics::{
 
 use crate::check::deviation_on_surface;
 use crate::curve_distance::project;
-use crate::march::GuidePoint;
+use crate::march::{GuidePoint, MARCH_MIN_STEP, SurfacePair};
 use crate::result::{BranchEnds, IntersectionBranch, IntersectionError, IntersectionPoint, SurfaceIntersection};
+use crate::surface_surface::Raw;
 use crate::surface_traced::{crossing_directions, smooth_sides};
 
 /// `branch` of `intersection` run straight on through the first `through` points of the intersection, those of the
@@ -266,6 +267,135 @@ fn joined(
         contact: branch.contact,
         deviation: larger_tolerance(deviation, off),
     }))
+}
+
+/// The traced branch `raw` of the surfaces `a` and `b` with a node of the branch at each parameter of `stops`: there
+/// the data take the point of both surfaces in the plane across them ([`SurfacePair::correct`]) with the direction, the
+/// curvature and the rates on both surfaces that the surfaces give ([`SurfacePair::node`]), on two quintic pieces from
+/// the break before that parameter to the break after it ([`pm_geometry::Nurbs::bridged`]); the parameter of the data
+/// keeps its speed and its acceleration along the branch there. Everywhere else the data stay as they are.
+///
+/// The data of a traced branch reach its points, tangents and curvatures at their nodes; between two nodes they lie
+/// within the accuracy of the pieces, and their direction is that of a quintic, off by that accuracy over the length
+/// of a piece. A point at which the branch is split is an end of two edges, whose directions there others read (an
+/// edge that continues another, a cross section of a round across it), so it is made a node.
+///
+/// Empty where the branch is closed or is not the data of a traced branch (a closed form, exact as it is), and where
+/// no stop is given. A stop without a break of the data on both sides of it at least the shortest step of the march
+/// away ([`MARCH_MIN_STEP`], the shortest piece of such data), or at which the corrector finds no point or the
+/// surfaces do not cut across, gets no node; a break nearer to a stop than that gives way to its node.
+///
+/// # Preconditions
+/// Every stop lies in the range of the data of `raw`, whose curves in the parameter planes lie on `a` and `b`.
+///
+/// # Cost
+/// Per stop one corrector, the second order of both surfaces and the three curves of the data anew.
+pub(crate) fn with_nodes_at(a: &Surface, b: &Surface, raw: &Raw, stops: &[f64]) -> Option<Raw> {
+    if raw.closed || stops.is_empty() {
+        return None;
+    }
+    let (Curve::Nurbs(c), PCurve::Nurbs2(on_a), PCurve::Nurbs2(on_b)) = (&raw.curve, &raw.pcurve_a, &raw.pcurve_b)
+    else {
+        return None;
+    };
+    let quintics = !c.knots().is_periodic()
+        && c.c2_quintic_layout().is_ok()
+        && on_a.c2_quintic_layout().is_ok()
+        && on_b.c2_quintic_layout().is_ok();
+    if !quintics {
+        return None;
+    }
+    let pair = SurfacePair::new(a.clone(), b.clone(), None);
+    let mut data = Data {
+        curve: c.as_ref().clone(),
+        pcurves: [on_a.as_ref().clone(), on_b.as_ref().clone()],
+    };
+    for &t in stops {
+        let breaks = |data: &Data| -> Option<(f64, f64)> {
+            let knots = data.curve.knots();
+            // The breaks at least the shortest step of the march away, the shortest piece its data have: a nearer
+            // one gives way to the node.
+            let apart = |at: f64, other: f64| {
+                compare_exact(
+                    other - at,
+                    MARCH_MIN_STEP,
+                    "the distance of two parameters of the data against the shortest step, a bound of the march",
+                ) != Ordering::Less
+            };
+            let until = knots
+                .intervals()
+                .map(|(_, lo, _)| lo)
+                .take_while(|&lo| apart(lo, t))
+                .last()?;
+            let from = knots.intervals().map(|(_, _, hi)| hi).find(|&hi| apart(t, hi))?;
+            Some((until, from))
+        };
+        let Some((until, from)) = breaks(&data) else {
+            continue;
+        };
+        let [at, velocity, acceleration, ..] = data.curve.derivatives_at(t, 2);
+        let (Some(along), [uv_a, uv_b]) = (velocity.normalized(), data.uv_at(t)) else {
+            continue;
+        };
+        // The point of both surfaces, in the turns of the periodic parameters in which the data lie there.
+        let in_turn = |surface: &Surface, uv: Vec2, near: Vec2| {
+            let (period_u, period_v) = surface.periods();
+            Vec2::new(
+                period_u.map_or(uv.x, |p| unroll(uv.x, near.x, p)),
+                period_v.map_or(uv.y, |p| unroll(uv.y, near.y, p)),
+            )
+        };
+        let Some(node) = pair.correct(at, along, uv_a, uv_b).ok().and_then(|exact| {
+            let exact = GuidePoint {
+                uv_a: in_turn(a, exact.uv_a, uv_a),
+                uv_b: in_turn(b, exact.uv_b, uv_b),
+                ..exact
+            };
+            pair.node(exact, t)
+        }) else {
+            continue;
+        };
+        // The node runs with n_a × n_b; the data run with it or against it.
+        let with_data = compare_exact(
+            node.tangent.dot(along),
+            0.0,
+            "the cosine between the direction of the branch from the surfaces and that of its data, near 1 or -1",
+        ) == Ordering::Greater;
+        let sign = if with_data { 1.0 } else { -1.0 };
+        // The parameter of the data runs along the branch at this speed, with this acceleration.
+        let (speed, bend) = (velocity.length(), acceleration.dot(along));
+        let (first, second) = (sign * speed, speed * speed);
+        let node = (
+            [
+                node.position,
+                node.tangent * first,
+                node.curvature * second + node.tangent * (sign * bend),
+            ],
+            [
+                [
+                    node.uv_a,
+                    node.rate_a * first,
+                    node.accel_a * second + node.rate_a * (sign * bend),
+                ],
+                [
+                    node.uv_b,
+                    node.rate_b * first,
+                    node.accel_b * second + node.rate_b * (sign * bend),
+                ],
+            ],
+        );
+        let Ok(bridged) = data.bridged(until, &[(t - until, node)], from - t, &data, from) else {
+            continue;
+        };
+        data = bridged;
+    }
+    let [on_a, on_b] = data.pcurves;
+    Some(Raw {
+        curve: Curve::Nurbs(Arc::new(data.curve)),
+        pcurve_a: PCurve::Nurbs2(Arc::new(on_a)),
+        pcurve_b: PCurve::Nurbs2(Arc::new(on_b)),
+        ..raw.clone()
+    })
 }
 
 /// A node of a joined curve: how far it lies behind the one before it, the node of the curve and those of its curves in
@@ -615,5 +745,91 @@ mod tests {
         assert!(xs[0] * xs[1] < 0.0, "on both sides of the crossing: {xs:?}");
         let (_, off) = project(&branch.curve, top, branch.t0, branch.t1);
         assert!(off < TOL);
+    }
+
+    /// The branch of the graph `a` and the plane z = 0 through the origin, as the branch of a search before the hints.
+    fn raw_branch(a: &Surface) -> Raw {
+        let found = near(a, &region(-REACH, REACH), Vec3::ZERO, Vec3::X, &[]).expect("a branch through the origin");
+        Raw {
+            curve: found.branch.curve.clone(),
+            pcurve_a: found.branch.pcurve_a.clone(),
+            pcurve_b: found.branch.pcurve_b.clone(),
+            t0: found.branch.t0,
+            t1: found.branch.t1,
+            closed: false,
+            contact: found.branch.contact,
+            limits: [None, None],
+            ends: [None, None],
+            uncertain: [None, None],
+            deviation: found.branch.deviation,
+            traced: None,
+        }
+    }
+
+    #[test]
+    fn a_stop_of_a_traced_branch_becomes_a_node_of_the_branch() {
+        // The graph z = y − 0.3 x² − 0.05 x³ cuts z = 0 in a curve whose curvature changes along it.
+        let a = graph(|x, y| y - 0.3 * x * x - 0.05 * x * x * x);
+        let b = plane(Vec3::ZERO, Vec3::Z);
+        let raw = raw_branch(&a);
+        let Curve::Nurbs(data) = &raw.curve else {
+            panic!("a traced branch is data");
+        };
+        // A stop inside a piece of the data, away from its breaks.
+        let (_, lo, hi) = data
+            .knots()
+            .intervals()
+            .max_by(|x, y| (x.2 - x.1).total_cmp(&(y.2 - y.1)))
+            .expect("the data have pieces");
+        let stop = lo + 0.37 * (hi - lo);
+        let exact = with_nodes_at(&a, &b, &raw, &[stop]).expect("a traced branch takes a node");
+        // The node lies on both surfaces and runs along the line in which they cross.
+        let p = exact.curve.eval(stop);
+        let uv = exact.pcurve_a.eval(stop);
+        assert!(p.z.abs() < 1e-12 && a.eval(uv.x, uv.y).dist(p) < 1e-12, "{p:?}");
+        let crossing = a
+            .normal(uv.x, uv.y)
+            .cross(Vec3::Z)
+            .normalized()
+            .expect("the surfaces cross");
+        let along = exact.curve.derivative(stop).normalized().expect("a regular curve");
+        assert!(crossing.cross(along).length() < 1e-10, "{crossing:?} against {along:?}");
+        // The parameter of the data keeps its speed there.
+        let (before, after) = (
+            raw.curve.derivative(stop).length(),
+            exact.curve.derivative(stop).length(),
+        );
+        assert!((before - after).abs() < 1e-12, "{before} against {after}");
+        // The data stay within their accuracy everywhere, and beyond the breaks around the stop they are the same
+        // pieces, within the rounding of building the curve anew.
+        for i in 0..=200 {
+            let t = raw.t0 + (raw.t1 - raw.t0) * f64::from(i) / 200.0;
+            let moved = exact.curve.eval(t).dist(raw.curve.eval(t));
+            assert!(moved < TOL, "{moved} at {t}");
+            if t < lo - TOL || t > hi + TOL {
+                assert!(moved < 1e-12, "{moved} at {t}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_branch_without_data_or_stops_takes_no_node() {
+        let a = graph(|x, y| y - 0.3 * x * x);
+        let b = plane(Vec3::ZERO, Vec3::Z);
+        let raw = raw_branch(&a);
+        assert!(with_nodes_at(&a, &b, &raw, &[]).is_none(), "no stop");
+        // A stop nearer to an end of the data than the shortest step has no break beyond it.
+        let at_end = with_nodes_at(&a, &b, &raw, &[raw.t0]).expect("the data stay");
+        assert_eq!(at_end.curve, raw.curve);
+        // A closed form is exact as it is.
+        let line = Raw::exact(
+            Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X)),
+            PCurve::Line2(pm_geometry::Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+            PCurve::Line2(pm_geometry::Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+            (0.0, 1.0),
+            false,
+            crate::Contact::Transversal,
+        );
+        assert!(with_nodes_at(&b, &b, &line, &[0.5]).is_none());
     }
 }

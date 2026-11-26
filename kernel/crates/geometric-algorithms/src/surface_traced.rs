@@ -7557,10 +7557,16 @@ impl<'s> Search<'s> {
                 consecutive_stops(&stops, r.closed.then_some(r.t1 - r.t0))
                     .into_iter()
                     .map(|[(t0, a), (t1, b)]| {
+                        let deviation = if r.closed {
+                            r.deviation
+                        } else {
+                            r.deviation_of_part(t0, t1)
+                        };
                         let part = Raw {
                             t0,
                             t1,
                             closed: false,
+                            deviation,
                             ..r.clone()
                         };
                         (part, [a, b])
@@ -8318,6 +8324,7 @@ fn split_at(
         limits: [r.limits[0], None],
         ends: [r.ends[0], Some(junction)],
         uncertain: [r.uncertain[0], None],
+        deviation: r.deviation_of_part(r.t0, t),
         ..r.clone()
     };
     branches.push(Raw {
@@ -8325,6 +8332,7 @@ fn split_at(
         limits: [None, r.limits[1]],
         ends: [Some(junction), r.ends[1]],
         uncertain: [None, r.uncertain[1]],
+        deviation: r.deviation_of_part(t, r.t1),
         ..r
     });
     let beyond = branches.len() - 1;

@@ -43,27 +43,27 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 304,
+        "CurveEvaluations": 312,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 19,
-        "CurveEvaluations": 870,
-        "CurveSurfaceIntersections": 26,
-        "IsolationParts": 644,
+        "Classifications": 23,
+        "CurveEvaluations": 974,
+        "CurveSurfaceIntersections": 30,
+        "IsolationParts": 348,
         "LeafCopies": 14,
-        "Projections": 113,
-        "RootSteps": 8,
-        "SurfaceEvaluations": 485,
+        "Projections": 187,
+        "RootSteps": 40,
+        "SurfaceEvaluations": 639,
         "SurfaceIntersections": 4
       }
     }

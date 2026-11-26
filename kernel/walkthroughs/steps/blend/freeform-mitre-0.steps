@@ -24,240 +24,107 @@ blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on F
 blend.B6 | 4 pieces, 40 curves, 36 corners, supports [FaceId(0), FaceId(1), FaceId(2), FaceId(3), FaceId(4)]
 blend.C1 | 36 corners became vertices, 16 edges of the body split at them, 40 curves became edges
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05067923641422685, y: -1.520099049188751 }, max: Vec2 { x: 3.0578143909334488, y: 1.523292379787641 } }
-ssi.subdivide | level 0: 297 away, 0 split, 3 leaf, 0 suspicious
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0029] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [2.999738]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0029] at v = 1.5233, f = d ∘ C by closed form, zeros at t = [2.999921]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0000] at v = -1.5201, f = d ∘ C by closed form, zeros at t = [2.998085]
-ssi.rim | circle r=1.0000000217626388 along v over [-1.5201, 1.5233] at u = 2.9375, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1 along v over [-1.5201, 1.5233] at u = 3.0000, f = d ∘ C by closed form, zeros at t = [0.335702, 1.407513]
-ssi.rim | circle r=1.000000000118412 along v over [0.0000, 1.5233] at u = 3.0029, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 12 rims of leaves, 5 zeros of the distance along them
-ssi.clean | 7 start points, 7 after merging those within the tolerance
-num.newton | 2 unknowns, target 9.99e-9
-0: |r| = 0.000e0
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9995
-ssi.guide | ahead: 31 nodes, step width 0.100 .. 0.100, ended by Boundary { t: 3.044878721619812, bound: 3.044878721619812, limit: None }
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 96 points over [0.0000, 3.0449], closed: false, seed 0 from its start
-ssi.skip | start at [60.0, -1.370975555303744e-11, 20.84000400467749] lies on a branch already traced
-ssi.skip | start at [59.99999999999999, 0.23463219969401716, 21.48420816561884] lies on a branch already traced
-ssi.skip | start at [59.99999999999999, 1.6065258235313258, 21.635823295724023] lies on a branch already traced
-ssi.skip | start at [60.0, 0.489380294901432, 21.700628018389597] lies on a branch already traced
-ssi.skip | start at [60.0, 1.5106197050985681, 21.700628018389594] lies on a branch already traced
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05067923641422685, y: -0.7625509841920094 }, max: Vec2 { x: 3.0578143909334488, y: 0.7657443147908995 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 1.413e-10
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.418e-10, sin θ = 1.0000
+ssi.guide | ahead: 15 nodes, step width 0.100 .. 0.100, ended by Boundary { t: 1.465683164936498, bound: 1.465683164936498, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.06344482602371743, bound: -0.06344482602371743, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 51 points over [-0.0634, 1.4657], closed: false, seed 0.0000000001417703604135801 from its start
 ssi.skip | start at [59.999999999999645, 0.8291997898318278, 21.82624702579469] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05067923641422685, y: -1.520099049188751 }, max: Vec2 { x: 3.0578143909334488, y: 1.523292379787641 } }
-ssi.subdivide | level 0: 295 away, 0 split, 5 leaf, 0 suspicious
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0088, 0.0312] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.001058]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0312] at v = 1.5233, f = d ∘ C by closed form, zeros at t = [-0.000696]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0088, 0.0000] at v = -1.5201, f = d ∘ C by closed form, zeros at t = [-0.006609]
-ssi.rim | circle r=1 along v over [-1.5201, 1.5233] at u = 0.0000, f = d ∘ C by closed form, zeros at t = [0.482940, 1.171298]
-ssi.rim | circle r=1.0000000007706769 along v over [0.0000, 1.5233] at u = 0.0312, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.0000000000907678 along v over [-1.5201, 1.5233] at u = -0.0029, f = d ∘ C by closed form, zeros at t = [-0.531155]
-ssi.rim | circle r=0.9999999999999999 along v over [-1.5201, 0.0000] at u = -0.0059, f = d ∘ C by closed form, zeros at t = [-1.285186]
-ssi.rim | circle r=1.0000000000456661 along v over [-1.5201, 0.0000] at u = -0.0088, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 20 rims of leaves, 7 zeros of the distance along them
-ssi.clean | 10 start points, 10 after merging those within the tolerance
-num.newton | 2 unknowns, target 9.95e-9
-0: |r| = 1.388e-17
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9948
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.guide | behind: 31 nodes, step width 0.099 .. 0.102, ended by Boundary { t: -3.0600405633888497, bound: -3.0600405633888497, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 96 points over [-3.0600, 0.0000], closed: false, seed 0 from its start
-ssi.skip | start at [0.0, 0.14327122313593377, 23.717373477635583] lies on a branch already traced
-ssi.skip | start at [0.0, -5.66396929357893e-12, 24.238653023108668] lies on a branch already traced
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05067923641422685, y: -0.7625509841920094 }, max: Vec2 { x: 3.0578143909334488, y: 0.7657443147908995 } }
+ssi.clean | 3 start points, 3 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 7.325e-11
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.406e-11, sin θ = 1.0000
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.01933594980704664, bound: 0.01933594980704664, limit: None }
+ssi.guide | behind: 16 nodes, step width 0.099 .. 0.102, ended by Boundary { t: -1.5177723031855364, bound: -1.5177723031855364, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 54 points over [-1.5178, 0.0193], closed: false, seed 0.00000000007406417332138923 from its start
 ssi.skip | start at [2.936983989343389e-12, 0.0018773511451087507, 24.3005522104679] lies on a branch already traced
-ssi.skip | start at [-1.0408340855860843e-17, 0.02245670707419878, 24.45163018840366] lies on a branch already traced
-ssi.skip | start at [0.0, 0.2639680739311917, 24.92278322066481] lies on a branch already traced
-ssi.skip | start at [1.3877787807814457e-17, 1.6412504537963182, 25.014122724532342] lies on a branch already traced
-ssi.skip | start at [0.0, 0.6625758000187147, 25.189978925803405] lies on a branch already traced
-ssi.skip | start at [0.0, 1.3374241999812855, 25.189978925803405] lies on a branch already traced
 ssi.skip | start at [7.350661745952891e-12, 0.9191140412617436, 25.245932689172037] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05700487330160758, y: -1.612004324017004 }, max: Vec2 { x: 3.0567987428644896, y: 1.6086174399963422 } }
-ssi.subdivide | level 0: 440 away, 0 split, 8 leaf, 0 suspicious
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0117, 0.0625] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.001514]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0059, 0.0625] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [-0.001653]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0059, 0.0625] at v = 1.6086, f = d ∘ C by closed form, zeros at t = [-0.001787]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0117, 0.0000] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [-0.008320]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0117, -0.0059] at v = -1.6120, f = d ∘ C by closed form, zeros at t = [-0.008460]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [0.0000, 0.0625] at v = -1.6120, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=0.9999999999999999 along v over [-1.5708, 1.5708] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.0000000037789323 along v over [0.0000, 1.5708] at u = 0.0625, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.0000000000758047 along v over [-1.5708, 1.5708] at u = -0.0059, f = d ∘ C by closed form, zeros at t = [-0.987883]
-ssi.rim | circle r=0.9999999999999998 along v over [-1.5708, 0.0000] at u = -0.0117, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 20 rims of leaves, 6 zeros of the distance along them
-ssi.clean | 9 start points, 9 after merging those within the tolerance
-num.newton | 2 unknowns, target 9.92e-9
-0: |r| = 2.776e-17
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9921
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.guide | behind: 33 nodes, step width 0.099 .. 0.103, ended by Boundary { t: -3.2454470454121784, bound: -3.2454470454121784, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 102 points over [-3.2454, 0.0000], closed: false, seed 0 from its start
-ssi.skip | start at [59.72150287017252, -2.7755575615628914e-17, 19.920810163293645] lies on a branch already traced
-ssi.skip | start at [59.983491355130866, 6.938893903907228e-18, 20.440183871307816] lies on a branch already traced
-ssi.skip | start at [59.999999999998806, -1.6153745008296028e-14, 20.62393681958585] lies on a branch already traced
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05700487330160758, y: -0.8099405850688192 }, max: Vec2 { x: 3.0567987428644896, y: 0.806553701048157 } }
+ssi.clean | 3 start points, 3 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 7.142e-11
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.287e-11, sin θ = 1.0000
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.004092902712093264, bound: 0.004092902712093264, limit: None }
+ssi.guide | behind: 17 nodes, step width 0.099 .. 0.103, ended by Boundary { t: -1.624520495301663, bound: -1.624520495301663, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 57 points over [-1.6245, 0.0041], closed: false, seed 0.00000000007286980950043294 from its start
 ssi.skip | start at [59.977311067709635, -3.4794778169811025e-11, 20.83901850976831] lies on a branch already traced
-ssi.skip | start at [58.25291077678443, 1.3877787807814457e-17, 21.298922987818663] lies on a branch already traced
-ssi.skip | start at [58.27858133744547, -1.3877787807814457e-17, 21.327126686185313] lies on a branch already traced
-ssi.skip | start at [59.692501015365984, -2.7755575615628914e-17, 21.35649026721131] lies on a branch already traced
 ssi.skip | start at [58.96238066946786, -4.965750033392169e-13, 21.638647529166054] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05700487330160758, y: -1.612004324017004 }, max: Vec2 { x: 3.0567987428644896, y: 1.6086174399963422 } }
-ssi.subdivide | level 0: 443 away, 0 split, 5 leaf, 0 suspicious
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0059] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [2.999801]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0059] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [2.999813]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0000] at v = 1.6086, f = d ∘ C by closed form, zeros at t = [2.999797]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0000] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [2.998945]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0000] at v = -1.6120, f = d ∘ C by closed form, zeros at t = [2.998928]
-ssi.rim | circle r=1.000000002155645 along v over [-1.5708, 1.5708] at u = 2.9375, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1 along v over [-1.5708, 1.5708] at u = 3.0000, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.000000000045128 along v over [0.0000, 1.5708] at u = 3.0059, f = d ∘ C by closed form, zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.2571473212611333e-2: 1 places, 0 points
-ssi.roots | 14 rims of leaves, 5 zeros of the distance along them
-ssi.clean | 7 start points, 7 after merging those within the tolerance
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05700487330160758, y: -0.8099405850688192 }, max: Vec2 { x: 3.0567987428644896, y: 0.806553701048157 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
-0: |r| = 7.105e-15
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9999
-ssi.guide | ahead: 33 nodes, step width 0.100 .. 0.100, ended by Boundary { t: 3.2210235863489136, bound: 3.2210235863489136, limit: None }
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 102 points over [0.0000, 3.2210], closed: false, seed 0 from its start
-ssi.skip | start at [59.697393301237305, 60.0, 23.406002168974933] lies on a branch already traced
-ssi.skip | start at [60.0000000000014, 59.99999999999999, 24.122861229546434] lies on a branch already traced
-ssi.skip | start at [58.27599326439097, 59.99999999999999, 24.81281842627244] lies on a branch already traced
-ssi.skip | start at [59.71667575117121, 60.00000000000001, 24.82043386941856] lies on a branch already traced
-ssi.skip | start at [58.30259328961156, 60.0, 24.839707508240565] lies on a branch already traced
+0: |r| = 1.803e-11
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.803e-11, sin θ = 1.0000
+ssi.guide | ahead: 16 nodes, step width 0.100 .. 0.100, ended by Boundary { t: 1.578517111181416, bound: 1.578517111181416, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.038186933966384166, bound: -0.038186933966384166, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 54 points over [-0.0382, 1.5785], closed: false, seed 0.000000000018031343200970972 from its start
 ssi.skip | start at [59.025235552398684, 59.99999999999996, 25.12278094852905] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.06226962370813718, y: -1.7171495999247184 }, max: Vec2 { x: 3.056789532161603, y: 1.7217106027917928 } }
-ssi.subdivide | level 0: 583 away, 0 split, 5 leaf, 0 suspicious
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0029] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [3.000224]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [3.0000, 3.0029] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [3.001431]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [3.0000, 3.0029] at v = 1.7217, f = d ∘ C by closed form, zeros at t = [3.001516]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9375, 3.0029] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [3.000238]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [3.0000, 3.0029] at v = -1.7171, f = d ∘ C by closed form, zeros at t = [3.000333]
-ssi.rim | circle r=1.00000001599377 along v over [-1.5708, 0.0000] at u = 2.9375, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1 along v over [-1.5708, 1.5708] at u = 3.0000, f = d ∘ C by closed form, zeros at t = [-0.975868, -0.572536]
-ssi.rim | circle r=1.0000000000758489 along v over [-1.5708, 1.5708] at u = 3.0029, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 14 rims of leaves, 7 zeros of the distance along them
-ssi.clean | 10 start points, 10 after merging those within the tolerance
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.06226962370813718, y: -0.86048817312883 }, max: Vec2 { x: 3.056789532161603, y: 0.8650491759959045 } }
+ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.00e-8
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9995
-ssi.guide | ahead: 26 nodes, step width 0.100 .. 0.100, ended by Boundary { t: 2.518356379948234, bound: 2.518356379948234, limit: None }
-ssi.guide | behind: 10 nodes, step width 0.100 .. 0.100, ended by Boundary { t: -0.9212837924839553, bound: -0.9212837924839553, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 111 points over [-0.9213, 2.5184], closed: false, seed 0 from its start
-ssi.skip | start at [60.0, 58.79969795203849, 25.053281562933744] lies on a branch already traced
-ssi.skip | start at [60.0, 59.200302048201415, 25.053281562933744] lies on a branch already traced
-ssi.skip | start at [60.00000000000001, 59.69914202796687, 24.78840689271755] lies on a branch already traced
-ssi.skip | start at [59.99999999999999, 58.28501697449797, 24.772558504623326] lies on a branch already traced
-ssi.skip | start at [60.00000000000001, 58.1907024674578, 24.660763498019268] lies on a branch already traced
+ssi.guide | ahead: 17 nodes, step width 0.100 .. 0.100, ended by Boundary { t: 1.6614104859536944, bound: 1.6614104859536944, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.06450570646087882, bound: -0.06450570646087882, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 57 points over [-0.0645, 1.6614], closed: false, seed 0 from its start
 ssi.skip | start at [60.00000000000156, 59.99876313803213, 24.12283424366802] lies on a branch already traced
 ssi.skip | start at [59.99999999999998, 60.00000000012478, 24.073089764633096] lies on a branch already traced
-ssi.skip | start at [60.00000000000001, 59.715001833740864, 23.37363836720363] lies on a branch already traced
-ssi.skip | start at [59.99999999999999, 59.60176915116389, 23.274043893521096] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.06226962370813718, y: -1.7171495999247184 }, max: Vec2 { x: 3.056789532161603, y: 1.7217106027917928 } }
-ssi.subdivide | level 0: 582 away, 0 split, 6 leaf, 0 suspicious
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0625] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [0.000923]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [0.0000, 0.0625] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [0.004883]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [0.0000, 0.0625] at v = 1.7217, f = d ∘ C by closed form, zeros at t = [0.005176]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0625] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [0.001159]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0625] at v = -1.7171, f = d ∘ C by closed form, zeros at t = [0.001486]
-ssi.rim | circle r=1 along v over [-1.5708, 1.5708] at u = 0.0000, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.000000030320357 along v over [-1.5708, 1.5708] at u = 0.0625, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.0000000001079594 along v over [-1.5708, 0.0000] at u = -0.0029, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 15 rims of leaves, 5 zeros of the distance along them
-ssi.clean | 8 start points, 8 after merging those within the tolerance
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.06226962370813718, y: -0.86048817312883 }, max: Vec2 { x: 3.056789532161603, y: 0.8650491759959045 } }
+ssi.clean | 3 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.95e-9
 0: |r| = 4.500e-12
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 4.901e-13, sin θ = 0.9949
-ssi.guide | ahead: 9 nodes, step width 0.100 .. 0.100, ended by Boundary { t: 0.8774249531069207, bound: 0.8774249531069207, limit: None }
-ssi.guide | behind: 26 nodes, step width 0.100 .. 0.101, ended by Boundary { t: -2.5701203133175383, bound: -2.5701203133175383, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 108 points over [-2.5701, 0.8774], closed: false, seed 0.0000000000004900648964494849 from its start
-ssi.skip | start at [0.0, 59.6639351272565, 22.43693594041549] lies on a branch already traced
-ssi.skip | start at [0.0, 58.25219822751742, 22.352633432836765] lies on a branch already traced
-ssi.skip | start at [-1.3877787807814457e-17, 58.1633587311287, 22.23586137881063] lies on a branch already traced
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.01929309366627108, bound: 0.01929309366627108, limit: None }
+ssi.guide | behind: 18 nodes, step width 0.100 .. 0.101, ended by Boundary { t: -1.710203113302532, bound: -1.710203113302532, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 60 points over [-1.7102, 0.0193], closed: false, seed 0.0000000000004900648964494849 from its start
 ssi.skip | start at [-4.49181747352867e-9, 59.999708149640014, 21.70956610884606] lies on a branch already traced
 ssi.skip | start at [5.551115123125783e-17, 60.000000000322004, 21.685283502481386] lies on a branch already traced
-ssi.skip | start at [-4.163336342344337e-17, 59.74798368030237, 21.01815893012683] lies on a branch already traced
-ssi.skip | start at [-6.938893903907228e-17, 59.63971400323082, 20.912726257102356] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 4 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.051046049891234666, y: -1.6918370956957625 }, max: Vec2 { x: 3.06209521205566, y: 1.6949897211950935 } }
-ssi.subdivide | level 0: 606 away, 0 split, 6 leaf, 0 suspicious
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0059, 0.0625] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.000564]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0059, 0.0000] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [-0.003862]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0059, -0.0029] at v = 1.6950, f = d ∘ C by closed form, zeros at t = [-0.004039]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0625] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [-0.000326]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [-0.0029, 0.0000] at v = -1.6918, f = d ∘ C by closed form, zeros at t = [-0.000522]
-ssi.rim | circle r=1 along v over [-1.5708, 1.5708] at u = 0.0000, f = d ∘ C by closed form, zeros at t = [-1.315907, -0.399625]
-ssi.rim | circle r=1.0000000107732885 along v over [-1.5708, 0.0000] at u = 0.0625, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.000000000089762 along v over [-1.5708, 1.5708] at u = -0.0029, f = d ∘ C by closed form, zeros at t = [1.080600]
-ssi.rim | circle r=1 along v over [0.0000, 1.5708] at u = -0.0059, f = d ∘ C by closed form, zeros at t = []
-ssi.roots | 18 rims of leaves, 8 zeros of the distance along them
-ssi.clean | 10 start points, 10 after merging those within the tolerance
-num.newton | 2 unknowns, target 9.98e-9
-0: |r| = 2.070e-15
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9975
-ssi.guide | ahead: 34 nodes, step width 0.100 .. 0.101, ended by Boundary { t: 3.3929835171167944, bound: 3.3929835171167944, limit: None }
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 105 points over [0.0000, 3.3930], closed: false, seed 0 from its start
-ssi.skip | start at [0.3460580176612085, 0.0, 23.541158121348126] lies on a branch already traced
-ssi.skip | start at [0.06686394601572987, -3.469446951953614e-18, 23.93959440390097] lies on a branch already traced
-ssi.skip | start at [2.9792279754303763e-12, -4.85722573273506e-17, 24.300394050187535] lies on a branch already traced
-ssi.skip | start at [0.24359315471991028, -1.3877787807814457e-17, 24.956804785221706] lies on a branch already traced
-ssi.skip | start at [1.7406501471883016, -2.7755575615628914e-17, 24.974656815464467] lies on a branch already traced
-ssi.skip | start at [1.6541129311083265, 0.0, 25.05945994455486] lies on a branch already traced
-ssi.skip | start at [1.4422815299255094, 0.0, 25.20043262310562] lies on a branch already traced
-ssi.skip | start at [0.5577184700744904, 1.3877787807814457e-17, 25.20043262310562] lies on a branch already traced
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.051046049891234666, y: -0.8482127222894303 }, max: Vec2 { x: 3.06209521205566, y: 0.8513653477887614 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 6.782e-11
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 6.811e-11, sin θ = 1.0000
+ssi.guide | ahead: 16 nodes, step width 0.100 .. 0.101, ended by Boundary { t: 1.564029303853322, bound: 1.564029303853322, limit: None }
+ssi.guide | behind: 2 nodes, step width 0.101 .. 0.101, ended by Boundary { t: -0.13897727214001196, bound: -0.13897727214001196, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 57 points over [-0.1390, 1.5640], closed: false, seed 0.00000000006811383190944076 from its start
 ssi.skip | start at [0.85846971451531, 3.645306279054239e-12, 25.293816648378805] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.051046049891234666, y: -1.6918370956957625 }, max: Vec2 { x: 3.06209521205566, y: 1.6949897211950935 } }
-ssi.subdivide | level 0: 606 away, 0 split, 6 leaf, 0 suspicious
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0029] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [2.998874]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0000] at v = 1.5708, f = d ∘ C by closed form, zeros at t = [2.993944]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0000] at v = 1.6950, f = d ∘ C by closed form, zeros at t = [2.993644]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0029] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [2.998640]
-ssi.rim | line2 on blend along nurbs degree 3 with 6 points, rational along u over [2.9688, 3.0029] at v = -1.6918, f = d ∘ C by closed form, zeros at t = [2.998310]
-ssi.rim | circle r=1.0000000010101684 along v over [-1.5708, 1.5708] at u = 2.9688, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=0.9999999999999998 along v over [-1.5708, 1.5708] at u = 3.0000, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=1.0000000000994564 along v over [-1.5708, 0.0000] at u = 3.0029, f = d ∘ C by closed form, zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 2.276013160466011e-2: 1 places, 0 points
-ssi.roots | 15 rims of leaves, 5 zeros of the distance along them
-ssi.clean | 7 start points, 7 after merging those within the tolerance
-num.newton | 2 unknowns, target 9.95e-9
-0: |r| = 8.401e-17
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9955
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.guide | behind: 34 nodes, step width 0.099 .. 0.102, ended by Boundary { t: -3.400194818115733, bound: -3.400194818115733, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 105 points over [-3.4002, 0.0000], closed: false, seed 0 from its start
-ssi.skip | start at [0.2601291107148632, 59.99999999999999, 21.031479604262536] lies on a branch already traced
-ssi.skip | start at [-4.49158843451869e-9, 60.0, 21.709603150761748] lies on a branch already traced
-ssi.skip | start at [1.815501197699823, 60.00000000000001, 22.293018196241007] lies on a branch already traced
-ssi.skip | start at [1.7396358715264248, 60.0, 22.388032077689857] lies on a branch already traced
-ssi.skip | start at [0.32697978339769707, 59.99999999999999, 22.455188023523604] lies on a branch already traced
+ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.051046049891234666, y: -0.8482127222894303 }, max: Vec2 { x: 3.06209521205566, y: 0.8513653477887614 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 7.820e-12
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.880e-12, sin θ = 1.0000
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.018805240445441716, bound: 0.018805240445441716, limit: None }
+ssi.guide | behind: 17 nodes, step width 0.099 .. 0.102, ended by Boundary { t: -1.687001273105686, bound: -1.687001273105686, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 57 points over [-1.6870, 0.0188], closed: false, seed 0.000000000007879881298805783 from its start
 ssi.skip | start at [1.0916295573583734, 59.999999999992596, 22.71343435792881] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x blend along nurbs degree 3 with 6 points, rational: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: along the cross sections of the blend surface b, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05700487330160758, y: -0.8068488830136676 }, max: Vec2 { x: 3.0567987428644896, y: 0.8034619989930055 } }
-ssi.subdivide | level 0: 224 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 4 unknowns, target 2.13e-13
 0: |r| = 2.527e-8
@@ -306,8 +173,6 @@ ssi.singular | 3 candidates, classified as [Junction]
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x blend along nurbs degree 3 with 6 points, rational: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05067923641422685, y: -0.7592511919446528 }, max: Vec2 { x: 3.0578143909334488, y: 0.762444522543543 } }
-ssi.subdivide | level 0: 300 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 4 unknowns, target 1.00e-8
 0: |r| = 1.673e-10
@@ -412,8 +277,6 @@ ssi.singular | 3 candidates, classified as [Junction]
 ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x blend along nurbs degree 3 with 6 points, rational: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.05700487330160758, y: -0.8068488830136676 }, max: Vec2 { x: 3.0567987428644896, y: 0.8034619989930055 } }
-ssi.subdivide | level 0: 224 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 4 unknowns, target 2.13e-13
 0: |r| = 1.782e-8
@@ -466,8 +329,6 @@ ssi.singular | 3 candidates, classified as [Junction]
 ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x blend along nurbs degree 3 with 6 points, rational: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = blend along nurbs degree 3 with 6 points, rational, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.06226962370813718, y: -0.8574345492455905 }, max: Vec2 { x: 3.056789532161603, y: 0.861995552112665 } }
-ssi.subdivide | level 0: 294 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 4 unknowns, target 1.00e-8
 0: |r| = 9.343e-9

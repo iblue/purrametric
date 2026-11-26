@@ -12,12 +12,12 @@
       "edges": 32,
       "vertices": 10,
       "genus": 0,
-      "volume": 231473.22021947536,
-      "area": 30929.909252621677,
+      "volume": 231473.22021948834,
+      "area": 30929.909252621546,
       "centroid": [
-        -50.84929603183299,
-        -22.0265440295664,
-        1.558962553450505e-10
+        -50.849296031832374,
+        -22.026544029568992,
+        1.559031579104578e-10
       ],
       "min": [
         -79.8364153096858,
@@ -142,22 +142,21 @@
       "feature": "Fillet 2",
       "counters": {
         "BlendSections": 1634,
-        "Classifications": 195,
-        "CurveEvaluations": 131905,
-        "CurveSurfaceIntersections": 21,
+        "Classifications": 191,
+        "CurveEvaluations": 122985,
+        "CurveSurfaceIntersections": 23,
         "Fits": 4,
-        "IsolationParts": 5216,
+        "IsolationParts": 1054,
         "LeafCopies": 26,
-        "MarchingSteps": 1964,
-        "NewtonSolves": 15762,
-        "NewtonSteps": 15577,
-        "NotConverged": 23,
-        "Projections": 11069,
-        "QuadratureIntervals": 3186,
-        "RootSteps": 17531,
-        "SubdivisionPairs": 9181,
-        "SurfaceEvaluations": 260559,
-        "SurfaceIntersections": 13
+        "MarchingSteps": 1398,
+        "NewtonSolves": 13873,
+        "NewtonSteps": 13594,
+        "NotConverged": 27,
+        "Projections": 8384,
+        "QuadratureIntervals": 3189,
+        "RootSteps": 5508,
+        "SurfaceEvaluations": 230239,
+        "SurfaceIntersections": 8
       }
     },
     {
@@ -178,15 +177,15 @@
       "counters": {
         "BlendSections": 159,
         "Classifications": 18,
-        "CurveEvaluations": 38700,
+        "CurveEvaluations": 38748,
         "Fits": 5,
         "LeafCopies": 29,
         "NewtonSolves": 547,
         "NewtonSteps": 545,
         "Projections": 418,
-        "QuadratureIntervals": 1953,
+        "QuadratureIntervals": 1956,
         "RootSteps": 88,
-        "SurfaceEvaluations": 97363
+        "SurfaceEvaluations": 97411
       }
     }
   ]

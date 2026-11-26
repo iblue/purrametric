@@ -9,10 +9,6 @@ blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on F
 blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(2), FaceId(3)]
 blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 8 curves became edges
 ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]

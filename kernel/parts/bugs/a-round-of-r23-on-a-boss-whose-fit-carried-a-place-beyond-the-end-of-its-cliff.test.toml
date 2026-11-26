@@ -1,18 +1,14 @@
-description = "Bug report 2026-11-09-211754: a guided loft with a round boss of r = 24 extruded onto it (Extrude 1), its rim rounded with r = 23 (Fillet 4). The fit of the cross sections, before it was refined, carried a place on the cliff edge the ball rolls on far beyond where the continuation of that edge ends, and measuring the contact point there aborted. The round now fails as too big for the edge: its sheet does not reach over the whole rim (found while sewing). Whether a ball of r = 23 fits there is not checked by hand."
+description = "Bug report 2026-11-09-211754: a guided loft with a round boss of r = 24 extruded onto it (Extrude 1), its rim rounded with r = 23 (Fillet 4). The fit of the cross sections, before it was refined, carried a place on the cliff edge the ball rolls on far beyond where the continuation of that edge ends, and measuring the contact point there aborted. The round builds: its ball rolls on the rim of the boss and, where the wall of the boss is lower than the radius, along the edge at its foot."
 
-# The body is that of Fillet 2, unchanged by the round that fails; only the kernel computed its values.
-
-[fails]
-feature = "Fillet 4"
-error = "Operation.Blend.TooBig"
+# Only the kernel computed the values of the body.
 
 [[bodies]]
 name = "Loft 1 · Body()"
 shells = 1
-faces = 18
-edges = 36
-vertices = 20
+faces = 19
+edges = 39
+vertices = 22
 genus = 0
-volume = 461726.6231130137
-area = 34568.23529429939
-centroid = [-18.385837241205774, 0.2525394385623115, 56.991042677426634]
+volume = 450150.2187451764
+area = 33170.92531892995
+centroid = [-19.690133483464848, 0.13166525816743999, 56.91309096650009]

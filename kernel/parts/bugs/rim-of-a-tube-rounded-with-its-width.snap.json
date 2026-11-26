@@ -59,7 +59,7 @@
       "counters": {
         "CandidatePairs": 15,
         "Classifications": 136,
-        "CurveEvaluations": 2595,
+        "CurveEvaluations": 2741,
         "CurveSurfaceIntersections": 7,
         "FaceIntersections": 5,
         "IsolationParts": 1322,
@@ -73,14 +73,11 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 3,
-        "CurveEvaluations": 559,
+        "CurveEvaluations": 442,
         "CurveSurfaceIntersections": 1,
-        "IsolationParts": 750,
         "LeafCopies": 8,
-        "Projections": 80,
-        "RootSteps": 13,
-        "SurfaceEvaluations": 343,
-        "SurfaceIntersections": 3
+        "Projections": 72,
+        "SurfaceEvaluations": 283
       }
     }
   ]

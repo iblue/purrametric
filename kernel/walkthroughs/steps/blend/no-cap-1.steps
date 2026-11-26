@@ -25,7 +25,7 @@ ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 re
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-blend.C2 | 7 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(7)), piece 0 x Face(FaceId(7)), piece 0 x Face(FaceId(7)), piece 0 x Face(FaceId(8)), piece 0 x Face(FaceId(47)); 18 points
-blend.C3 | 18 points in 14 groups
+blend.C2 | 9 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(7)), piece 0 x Face(FaceId(7)), piece 0 x Face(FaceId(7)), piece 0 x Face(FaceId(8)), piece 0 x Face(FaceId(8)), piece 0 x Face(FaceId(47)); 20 points
+blend.C3 | 20 points in 16 groups
 blend.C4 | 2 strips: [FaceId(2), FaceId(50)]
 blend.failed | NoCap(VertexId(21))

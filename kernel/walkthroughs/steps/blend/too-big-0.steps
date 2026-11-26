@@ -12,14 +12,6 @@ ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 reg
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 blend.C2 | 2 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(2)); 12 points
 blend.C3 | 12 points in 8 groups
 blend.C4 | 2 strips: [FaceId(6), FaceId(9)]

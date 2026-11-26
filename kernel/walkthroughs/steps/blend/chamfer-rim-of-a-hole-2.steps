@@ -12,15 +12,15 @@ ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 a
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 2 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=6 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.clean | 4 start points, 3 after merging those within the tolerance
+ssi.rim-general | circle r=2.998 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=5.002 intersected with plane as a curve against a surface: 2 points, 0 sections
+ssi.clean | 6 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.07e-9
-0: |r| = 3.898e-11
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 5.515e-11, sin θ = 0.7074
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.28290735067031, bound: 0.28290735067031, limit: None }
+0: |r| = 7.797e-11
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.800e-11, sin θ = 0.7074
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.2829073511972555, bound: 0.2829073511972555, limit: None }
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0.0000000000551545470790619 from its start
+ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0.00000000007800167601413507 from its start
 ssi.skip | start at [4.999999999999999, 0.0, 10.0] lies on a branch already traced
 ssi.skip | start at [5.1414355004245, 0.0, 10.002] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
@@ -30,17 +30,17 @@ ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 a
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=6 intersected with plane as a curve against a surface: 2 points, 0 sections
+ssi.rim-general | circle r=2.998 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=5.002 intersected with plane as a curve against a surface: 2 points, 0 sections
 ssi.clean | 4 start points, 3 after merging those within the tolerance
-num.newton | 2 unknowns, target 8.08e-9
-0: |r| = 8.882e-16
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8079
-ssi.guide | ahead: 13 nodes, step width 0.364 .. 0.874, ended by Boundary { t: 7.004405758412121, bound: 7.004405758412121, limit: None }
+num.newton | 2 unknowns, target 7.07e-9
+0: |r| = 0.000e0
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7074
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.2829073473836826, bound: 0.2829073473836826, limit: None }
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 42 points over [0.0000, 7.0044], closed: false, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0 from its start
 ssi.skip | start at [4.999999999999999, 0.0, 10.0] lies on a branch already traced
-ssi.skip | start at [8.3166247903554, 0.0, 11.0] lies on a branch already traced
+ssi.skip | start at [5.141435497665896, 0.0, 10.002] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.closed-form | cone r=4 half angle=0.7853981633974483 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
@@ -48,15 +48,15 @@ ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 a
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 2 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=6 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.clean | 4 start points, 3 after merging those within the tolerance
+ssi.rim-general | circle r=2.998 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=5.002 intersected with plane as a curve against a surface: 2 points, 0 sections
+ssi.clean | 6 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.07e-9
-0: |r| = 3.898e-11
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 5.515e-11, sin θ = 0.7074
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.2829073506702476, bound: 0.2829073506702476, limit: None }
+0: |r| = 7.797e-11
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.800e-11, sin θ = 0.7074
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.2829073511972525, bound: 0.2829073511972525, limit: None }
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0.00000000005515390154991744 from its start
+ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0.00000000007800256383778374 from its start
 ssi.skip | start at [10.0, 5.0, 10.0] lies on a branch already traced
 ssi.skip | start at [10.0, 5.1414355004245, 10.002] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
@@ -66,17 +66,17 @@ ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 a
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=6 intersected with plane as a curve against a surface: 2 points, 0 sections
+ssi.rim-general | circle r=2.998 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=5.002 intersected with plane as a curve against a surface: 2 points, 0 sections
 ssi.clean | 4 start points, 3 after merging those within the tolerance
-num.newton | 2 unknowns, target 8.08e-9
+num.newton | 2 unknowns, target 7.07e-9
 0: |r| = 0.000e0
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8079
-ssi.guide | ahead: 13 nodes, step width 0.364 .. 0.874, ended by Boundary { t: 7.004405758412119, bound: 7.004405758412119, limit: None }
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7074
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.2829073473837048, bound: 0.2829073473837048, limit: None }
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 42 points over [0.0000, 7.0044], closed: false, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0 from its start
 ssi.skip | start at [10.0, 5.0, 10.0] lies on a branch already traced
-ssi.skip | start at [10.0, 8.3166247903554, 11.0] lies on a branch already traced
+ssi.skip | start at [10.0, 5.141435497665899, 10.002] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.closed-form | cone r=4 half angle=0.7853981633974483 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
@@ -84,15 +84,15 @@ ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 a
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 2 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=6 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.clean | 4 start points, 3 after merging those within the tolerance
+ssi.rim-general | circle r=2.998 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=5.002 intersected with plane as a curve against a surface: 2 points, 0 sections
+ssi.clean | 6 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.07e-9
-0: |r| = 3.899e-11
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 5.516e-11, sin θ = 0.7074
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.28290735067037326, bound: 0.28290735067037326, limit: None }
+0: |r| = 7.797e-11
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.800e-11, sin θ = 0.7074
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.2829073511972793, bound: 0.2829073511972793, limit: None }
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0.000000000055155192629256316 from its start
+ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0.00000000007800261406026108 from its start
 ssi.skip | start at [5.0, 10.0, 10.0] lies on a branch already traced
 ssi.skip | start at [4.8585644995755, 10.0, 10.002] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
@@ -102,17 +102,17 @@ ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 a
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=6 intersected with plane as a curve against a surface: 2 points, 0 sections
+ssi.rim-general | circle r=2.998 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=5.002 intersected with plane as a curve against a surface: 2 points, 0 sections
 ssi.clean | 4 start points, 3 after merging those within the tolerance
-num.newton | 2 unknowns, target 8.08e-9
+num.newton | 2 unknowns, target 7.07e-9
 0: |r| = 0.000e0
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8079
-ssi.guide | ahead: 13 nodes, step width 0.364 .. 0.874, ended by Boundary { t: 7.004405758412118, bound: 7.004405758412118, limit: None }
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7074
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.2829073473837225, bound: 0.2829073473837225, limit: None }
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 42 points over [0.0000, 7.0044], closed: false, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0 from its start
 ssi.skip | start at [5.0, 10.0, 10.0] lies on a branch already traced
-ssi.skip | start at [1.6833752096445997, 10.0, 11.0] lies on a branch already traced
+ssi.skip | start at [4.858564502334101, 10.0, 10.002] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.closed-form | cone r=4 half angle=0.7853981633974483 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]
@@ -120,15 +120,15 @@ ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 a
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 2 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=6 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.clean | 4 start points, 3 after merging those within the tolerance
+ssi.rim-general | circle r=2.998 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=5.002 intersected with plane as a curve against a surface: 2 points, 0 sections
+ssi.clean | 6 start points, 3 after merging those within the tolerance
 num.newton | 2 unknowns, target 7.07e-9
-0: |r| = 3.899e-11
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 5.516e-11, sin θ = 0.7074
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.28290735067031, bound: 0.28290735067031, limit: None }
+0: |r| = 7.797e-11
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.800e-11, sin θ = 0.7074
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.2829073511972844, bound: 0.2829073511972844, limit: None }
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0.000000000055155192629256316 from its start
+ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0.00000000007800170112060691 from its start
 ssi.skip | start at [0.0, 5.000000000000001, 10.0] lies on a branch already traced
 ssi.skip | start at [0.0, 4.8585644995755, 10.002] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
@@ -138,17 +138,17 @@ ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 a
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
 ssi.rim-general | line intersected with cone r=4 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=6 intersected with plane as a curve against a surface: 2 points, 0 sections
+ssi.rim-general | circle r=2.998 intersected with plane as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | circle r=5.002 intersected with plane as a curve against a surface: 2 points, 0 sections
 ssi.clean | 4 start points, 3 after merging those within the tolerance
-num.newton | 2 unknowns, target 8.08e-9
+num.newton | 2 unknowns, target 7.07e-9
 0: |r| = 0.000e0
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.8079
-ssi.guide | ahead: 13 nodes, step width 0.364 .. 0.874, ended by Boundary { t: 7.004405758412118, bound: 7.004405758412118, limit: None }
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.7074
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.28290734738368917, bound: 0.28290734738368917, limit: None }
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 42 points over [0.0000, 7.0044], closed: false, seed 0 from its start
+ssi.branch | branch 0: nurbs degree 5 with 6 points over [0.0000, 0.2829], closed: false, seed 0 from its start
 ssi.skip | start at [0.0, 5.000000000000001, 10.0] lies on a branch already traced
-ssi.skip | start at [0.0, 1.6833752096446002, 11.0] lies on a branch already traced
+ssi.skip | start at [0.0, 4.858564502334102, 10.002] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.closed-form | cone r=4 half angle=0.7853981633974483 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Boundary(None), Boundary(None)]

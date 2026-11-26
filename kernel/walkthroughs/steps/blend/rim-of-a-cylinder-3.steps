@@ -8,8 +8,6 @@ blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]
 blend.B2 | piece 0 side 0 on FaceId(3): []; piece 0 side 1 on FaceId(2): []
 blend.B6 | 1 pieces, 2 curves, 0 corners, supports [FaceId(2), FaceId(3)]
 blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 2 curves became edges
-ssi.closed-form | torus R=4 r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points []
 blend.C2 | 0 cuts: ; 0 points
 blend.C3 | 0 points in 0 groups
 blend.C4 | 2 strips: [FaceId(2), FaceId(10)]

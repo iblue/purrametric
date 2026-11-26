@@ -35,11 +35,11 @@ use pm_geometry::{
     representative_from,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, Range, Vec2, Vec3, classify, compare_exact, compare_parameters, first_order_reach,
-    is_sliver, larger_exact,
+    Box2, Box3, Comparison, Range, Vec2, Vec3, classify, compare_exact, compare_parameters, equal_exact,
+    first_order_reach, floored_tolerance, is_sliver, larger_exact,
 };
 
-use crate::branch_through::continued_through;
+use crate::branch_through::{continued_through, with_nodes_at};
 use crate::curve_distance::{is_longer_than, project};
 use crate::march::{Condition, GuidePoint, SurfacePair, TracedBranch, implicit_side};
 use crate::surface_axial::{axial, common_axis, is_of_revolution, lying_about};
@@ -412,6 +412,33 @@ pub(crate) struct Raw {
 }
 
 impl Raw {
+    /// The deviation of the part [t0, t1] of the branch: where the branch was traced and carries the deviation of its
+    /// pieces, that of the pieces of the part ([`TracedBranch::deviation_over`], at least the linear resolution, as
+    /// for the branch); otherwise that of the branch, which bounds every part of it. A branch split at a point so
+    /// keeps on each side what that side deviates by, not the largest deviation of the whole.
+    ///
+    /// # Preconditions
+    /// [t0, t1] lies in the range of an open branch.
+    ///
+    /// # Cost
+    /// The pieces of the range and of the part, one pass each.
+    pub(crate) fn deviation_of_part(&self, t0: f64, t1: f64) -> f64 {
+        let Some(curve) = self.traced.as_ref().filter(|_| !self.closed) else {
+            return self.deviation;
+        };
+        let whole = floored_tolerance(curve.deviation_over(self.t0, self.t1));
+        let of_its_pieces = equal_exact(
+            &whole,
+            &self.deviation,
+            "the stored deviation against that of the pieces it was taken from: equal where nothing else raised it",
+        );
+        if of_its_pieces {
+            floored_tolerance(curve.deviation_over(t0, t1))
+        } else {
+            self.deviation
+        }
+    }
+
     /// A branch of a closed form: exact, so its deviation is 0, as measured, and its ends lie where the region ends.
     pub(crate) fn exact(
         curve: Curve,
@@ -712,7 +739,7 @@ fn assemble(
                 uncertain: regions,
                 ..raw.clone()
             };
-            split(&piece, &hints.through, &mut points, &mut branches, tol);
+            split((a, b), &piece, &hints.through, &mut points, &mut branches, tol);
         }
     }
     SurfaceIntersection {
@@ -899,8 +926,11 @@ fn shared_range(raw: &Raw, k: &IntersectionBranch, limit: f64) -> Option<(f64, f
 /// Splits a piece of a branch at the hint points on it and adds its branches: a hint point within the tolerance of
 /// an end becomes that end, one inside splits it; an open end without a hint point ends at the point it shares with
 /// other branches of a closed form, or else at a new point `Boundary`. A closed piece without hint points stays one
-/// closed branch. Pieces not longer than the tolerance fall away, and leave no point behind.
+/// closed branch. Pieces not longer than the tolerance fall away, and leave no point behind. The data of a traced
+/// branch of the surfaces `surfaces` (a, b) get a node of the branch at every hint point it is split at
+/// ([`with_nodes_at`]).
 fn split(
+    surfaces: (&Surface, &Surface),
     piece: &Raw,
     through: &[Vec3],
     points: &mut Vec<IntersectionPoint>,
@@ -935,6 +965,16 @@ fn split(
             "parameters of hint points, sorted exactly so that the pieces follow the curve; a tie keeps their order",
         )
     });
+    // A traced branch gets a node at every point of the hints it is split at: an end of two of its pieces.
+    let at_hints: Vec<f64> = start_hint
+        .map(|_| piece.t0)
+        .into_iter()
+        .chain(inner.iter().map(|&(t, _)| t))
+        .chain(end_hint.map(|_| piece.t1))
+        .collect();
+    let exact = with_nodes_at(surfaces.0, surfaces.1, piece, &at_hints);
+    let piece = exact.as_ref().unwrap_or(piece);
+    let curve = &piece.curve;
     // The stops with their points; an open end without a point gets one only if a piece ends there.
     let mut stops: Vec<(f64, Option<usize>)> = Vec::new();
     let hinted = |&(t, i): &(f64, usize)| (t, Some(i));
@@ -1003,7 +1043,8 @@ fn boundary(piece: &Raw, t: f64, points: &mut Vec<IntersectionPoint>) -> usize {
     points.len() - 1
 }
 
-/// The branch of the piece over [t0, t1] with `ends`, with the deviation of the piece.
+/// The branch of the piece over [t0, t1] with `ends`, with the deviation of that part of the piece
+/// ([`Raw::deviation_of_part`]).
 fn branch(piece: &Raw, t0: f64, t1: f64, ends: BranchEnds) -> IntersectionBranch {
     IntersectionBranch {
         curve: piece.curve.clone(),
@@ -1013,7 +1054,7 @@ fn branch(piece: &Raw, t0: f64, t1: f64, ends: BranchEnds) -> IntersectionBranch
         t1,
         ends,
         contact: piece.contact,
-        deviation: piece.deviation,
+        deviation: piece.deviation_of_part(t0, t1),
     }
 }
 
@@ -1265,7 +1306,7 @@ mod tests {
             Contact::Transversal,
         );
         let (mut points, mut branches) = (Vec::new(), Vec::new());
-        split(&short, &[], &mut points, &mut branches, TOL);
+        split((&a, &b), &short, &[], &mut points, &mut branches, TOL);
         assert!(branches.is_empty() && points.is_empty(), "{branches:?}, {points:?}");
     }
 

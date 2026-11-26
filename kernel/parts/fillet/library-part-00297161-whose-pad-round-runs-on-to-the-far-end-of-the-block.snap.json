@@ -12,12 +12,12 @@
       "edges": 517,
       "vertices": 312,
       "genus": 0,
-      "volume": 305786.62121101137,
-      "area": 30528.32173008543,
+      "volume": 305786.62121098,
+      "area": 30528.321730081596,
       "centroid": [
-        0.00012062172743886678,
-        -25.784753408864123,
-        0.272859105269471
+        0.00012062172589743574,
+        -25.78475340886108,
+        0.272859105269753
       ],
       "min": [
         -34.5,
@@ -313,21 +313,19 @@
       "counters": {
         "BandParts": 2,
         "BlendSections": 369,
-        "Classifications": 290,
-        "CurveEvaluations": 22996,
-        "CurveSurfaceIntersections": 130,
+        "Classifications": 291,
+        "CurveEvaluations": 23691,
+        "CurveSurfaceIntersections": 143,
         "Fits": 44,
-        "IsolationParts": 5868,
+        "IsolationParts": 4050,
         "LeafCopies": 35,
-        "MarchingSteps": 126,
-        "NewtonSolves": 2386,
-        "NewtonSteps": 1621,
-        "NotConverged": 2,
-        "Projections": 6367,
-        "QuadratureIntervals": 32,
-        "RootSteps": 969,
-        "SubdivisionPairs": 32,
-        "SurfaceEvaluations": 20856,
+        "MarchingSteps": 88,
+        "NewtonSolves": 2317,
+        "NewtonSteps": 1440,
+        "Projections": 6873,
+        "QuadratureIntervals": 30,
+        "RootSteps": 1353,
+        "SurfaceEvaluations": 19910,
         "SurfaceIntersections": 19
       }
     },
@@ -350,7 +348,7 @@
         "IsolationParts": 576,
         "LeafCopies": 3,
         "Projections": 11418,
-        "QuadratureIntervals": 30,
+        "QuadratureIntervals": 28,
         "SurfaceEvaluations": 11514,
         "SurfaceIntersections": 32
       }
@@ -366,7 +364,7 @@
         "IsolationParts": 15040,
         "LeafCopies": 24,
         "Projections": 11992,
-        "QuadratureIntervals": 30,
+        "QuadratureIntervals": 28,
         "RootSteps": 252,
         "SurfaceEvaluations": 20954,
         "SurfaceIntersections": 256
@@ -390,7 +388,7 @@
         "FaceIntersections": 11,
         "LeafCopies": 13,
         "Projections": 1074,
-        "QuadratureIntervals": 90,
+        "QuadratureIntervals": 84,
         "SurfaceEvaluations": 1112,
         "SurfaceIntersections": 11
       }

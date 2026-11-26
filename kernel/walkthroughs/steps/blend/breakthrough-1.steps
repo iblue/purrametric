@@ -30,24 +30,12 @@ blend.B6 | 5 pieces, 20 curves, 16 corners, supports [FaceId(5), FaceId(6), Face
 blend.C1 | 16 corners became vertices, 8 edges of the body split at them, 20 curves became edges
 ssi.closed-form | cylinder r=5 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=5 x plane: a closed form applies, 3 branches, 0 regions
-ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=5 x plane: a closed form applies, 2 branches, 0 regions
-ssi.assemble | 4 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=5 x plane: a closed form applies, 2 branches, 0 regions
-ssi.assemble | 4 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-ssi.no-closed-form | torus R=15.520815280171313 r=5 x plane: no closed form applies to this position
-ssi.region | a = torus R=15.520815280171313 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
-ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | torus R=15.520815280171309 r=5 x plane: no closed form applies to this position
-ssi.region | a = torus R=15.520815280171309 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.497787143782138, y: -2.356194490192345 }, max: Vec2 { x: 7.0685834705770345, y: 0.7853981633974483 } }
-ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=5 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=5 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=5 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=5 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.C2 | 13 cuts: piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(34)), piece 0 x Face(FaceId(34)), piece 0 x Face(FaceId(34)), piece 0 x Face(FaceId(36)), piece 0 x Face(FaceId(36)), piece 0 x Face(FaceId(36)), piece 0 x Face(FaceId(37)), piece 0 x Face(FaceId(37)), piece 0 x Face(FaceId(37)), piece 4 x Face(FaceId(2)); 30 points

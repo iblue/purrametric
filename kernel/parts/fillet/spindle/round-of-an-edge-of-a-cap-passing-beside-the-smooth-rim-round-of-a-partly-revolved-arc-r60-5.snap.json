@@ -12,16 +12,16 @@
       "edges": 21,
       "vertices": 14,
       "genus": 0,
-      "volume": 5884474.454736158,
-      "area": 211483.89377331975,
+      "volume": 5884474.45471104,
+      "area": 211483.89377270715,
       "centroid": [
-        -19.507447296276247,
-        -23.197039955680054,
-        53.15073966299384
+        -19.507447296255023,
+        -23.197039953936343,
+        53.150739662596266
       ],
       "min": [
         -101.77747703524295,
-        -212.87651053294985,
+        -212.87649606593658,
         -71.80119538446195
       ],
       "max": [
@@ -46,14 +46,14 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 93,
+        "CurveEvaluations": 103,
         "Projections": 6
       }
     },
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 110,
+        "CurveEvaluations": 120,
         "Projections": 6
       }
     },
@@ -62,7 +62,7 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 2,
-        "CurveEvaluations": 8974,
+        "CurveEvaluations": 8984,
         "FaceIntersections": 1,
         "Fits": 2,
         "IsolationParts": 728,
@@ -76,7 +76,7 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 38,
+        "CurveEvaluations": 46,
         "Projections": 6
       }
     },
@@ -85,43 +85,41 @@
       "counters": {
         "CandidatePairs": 15,
         "Classifications": 37,
-        "CurveEvaluations": 14843,
+        "CurveEvaluations": 14884,
         "CurveSurfaceIntersections": 13,
         "FaceIntersections": 6,
         "Fits": 2,
         "IsolationParts": 3108,
         "LeafCopies": 7,
         "MarchingSteps": 80,
-        "NewtonSolves": 386,
-        "NewtonSteps": 269,
-        "Projections": 832,
+        "NewtonSolves": 382,
+        "NewtonSteps": 267,
+        "Projections": 828,
         "QuadratureIntervals": 3464,
-        "RootSteps": 113,
+        "RootSteps": 116,
         "SubdivisionPairs": 66,
-        "SurfaceEvaluations": 27702,
+        "SurfaceEvaluations": 27712,
         "SurfaceIntersections": 6
       }
     },
     {
       "feature": "Fillet 9",
       "counters": {
-        "BandParts": 29,
+        "BandParts": 27,
         "Classifications": 66,
-        "CurveEvaluations": 32931,
-        "CurveSurfaceIntersections": 77,
+        "CurveEvaluations": 23436,
+        "CurveSurfaceIntersections": 59,
         "Fits": 6,
-        "IsolationParts": 9228,
+        "IsolationParts": 348,
         "LeafCopies": 26,
-        "MarchingSteps": 312,
-        "NewtonSolves": 1065,
-        "NewtonSteps": 813,
-        "NotConverged": 5,
-        "Projections": 2206,
+        "MarchingSteps": 184,
+        "NewtonSolves": 802,
+        "NewtonSteps": 526,
+        "Projections": 1869,
         "QuadratureIntervals": 1305,
-        "RootSteps": 1450,
-        "SubdivisionPairs": 352,
-        "SurfaceEvaluations": 107019,
-        "SurfaceIntersections": 11
+        "RootSteps": 1010,
+        "SurfaceEvaluations": 105200,
+        "SurfaceIntersections": 5
       }
     },
     {
@@ -129,20 +127,19 @@
       "counters": {
         "BandParts": 25,
         "Classifications": 26,
-        "CurveEvaluations": 44359,
-        "CurveSurfaceIntersections": 64,
-        "IsolationParts": 31661,
+        "CurveEvaluations": 6982,
+        "CurveSurfaceIntersections": 45,
+        "IsolationParts": 233,
         "LeafCopies": 15,
-        "MarchingSteps": 104,
-        "NewtonSolves": 461,
-        "NewtonSteps": 430,
-        "NotConverged": 2,
-        "Projections": 824,
-        "QuadratureIntervals": 1144,
-        "RootSteps": 959,
-        "SubdivisionPairs": 304,
-        "SurfaceEvaluations": 15267,
-        "SurfaceIntersections": 6
+        "MarchingSteps": 48,
+        "NewtonSolves": 306,
+        "NewtonSteps": 250,
+        "NotConverged": 1,
+        "Projections": 608,
+        "QuadratureIntervals": 1113,
+        "RootSteps": 688,
+        "SurfaceEvaluations": 8032,
+        "SurfaceIntersections": 3
       }
     }
   ]

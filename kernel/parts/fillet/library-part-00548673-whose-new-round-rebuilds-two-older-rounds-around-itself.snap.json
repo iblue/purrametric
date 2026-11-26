@@ -66,14 +66,14 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 290,
+        "CurveEvaluations": 306,
         "Projections": 54
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 1459,
+        "CurveEvaluations": 1475,
         "Projections": 78,
         "SurfaceEvaluations": 1048
       }
@@ -81,61 +81,59 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BandParts": 156,
+        "BandParts": 128,
         "Classifications": 178,
-        "CurveEvaluations": 28237,
-        "CurveSurfaceIntersections": 332,
-        "IsolationParts": 4907,
+        "CurveEvaluations": 18592,
+        "CurveSurfaceIntersections": 258,
+        "IsolationParts": 3837,
         "LeafCopies": 35,
-        "MarchingSteps": 716,
-        "NewtonSolves": 2914,
-        "NewtonSteps": 2161,
-        "Projections": 3145,
+        "MarchingSteps": 508,
+        "NewtonSolves": 1889,
+        "NewtonSteps": 1185,
+        "Projections": 2605,
         "QuadratureIntervals": 354,
-        "RootSteps": 2704,
-        "SubdivisionPairs": 380,
-        "SurfaceEvaluations": 20053,
-        "SurfaceIntersections": 36
+        "RootSteps": 2251,
+        "SurfaceEvaluations": 17333,
+        "SurfaceIntersections": 26
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "BandParts": 156,
+        "BandParts": 128,
         "Classifications": 196,
-        "CurveEvaluations": 31821,
-        "CurveSurfaceIntersections": 332,
-        "IsolationParts": 4546,
+        "CurveEvaluations": 22478,
+        "CurveSurfaceIntersections": 258,
+        "IsolationParts": 3540,
         "LeafCopies": 47,
-        "MarchingSteps": 716,
-        "NewtonSolves": 3123,
-        "NewtonSteps": 2302,
-        "Projections": 3466,
+        "MarchingSteps": 508,
+        "NewtonSolves": 2094,
+        "NewtonSteps": 1320,
+        "Projections": 2887,
         "QuadratureIntervals": 1060,
-        "RootSteps": 2567,
-        "SubdivisionPairs": 388,
-        "SurfaceEvaluations": 21794,
-        "SurfaceIntersections": 36
+        "RootSteps": 2263,
+        "SurfaceEvaluations": 18992,
+        "SurfaceIntersections": 26
       }
     },
     {
       "feature": "Fillet 3",
       "counters": {
-        "BandParts": 312,
-        "Classifications": 664,
-        "CurveEvaluations": 142573,
-        "CurveSurfaceIntersections": 832,
-        "IsolationParts": 11476,
+        "BandParts": 256,
+        "Classifications": 672,
+        "CurveEvaluations": 123221,
+        "CurveSurfaceIntersections": 704,
+        "IsolationParts": 7960,
         "LeafCopies": 248,
-        "MarchingSteps": 5236,
-        "NewtonSolves": 25992,
-        "NewtonSteps": 19915,
-        "Projections": 15487,
+        "MarchingSteps": 4148,
+        "NewtonSolves": 22201,
+        "NewtonSteps": 15505,
+        "NotConverged": 3,
+        "Projections": 14751,
         "QuadratureIntervals": 1816,
-        "RootSteps": 8612,
-        "SubdivisionPairs": 784,
-        "SurfaceEvaluations": 181872,
-        "SurfaceIntersections": 112
+        "RootSteps": 7833,
+        "SurfaceEvaluations": 165521,
+        "SurfaceIntersections": 92
       }
     }
   ]

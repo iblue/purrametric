@@ -19,23 +19,11 @@ blend.B2 | piece 0 side 0 on FaceId(3): [Leaving]; piece 0 side 1 on FaceId(2): 
 blend.B6 | 4 pieces, 18 curves, 15 corners, supports [FaceId(2), FaceId(3), FaceId(6)]
 blend.C1 | 15 corners became vertices, 6 edges of the body split at them, 18 curves became edges
 ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=6 x cylinder r=6: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points [Touching, Junction]
 ssi.closed-form | cylinder r=6 x cylinder r=6: a closed form applies, 0 branches, 0 regions
