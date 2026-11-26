@@ -197,8 +197,8 @@ const ROUND_PLACES: usize = 4;
 /// support surfaces is the envelope of balls of that radius; moved by `distance` along its normal, it is the envelope
 /// of the balls of the radius r ± `distance` about the same centres, and those are the balls that roll between the
 /// supports moved by as much away from the centres or towards them: the round of that radius between the offsets of
-/// its supports along the same edge, with the same parameters, started at the cross section at the start of the edge
-/// from the contact points of the base. No points of the offset are fitted; the round is built as any blend surface
+/// its supports along the same edge (continued beyond the data of its curve as the base continues it), with the same
+/// parameters, started at the cross section at the start of the edge from the contact points of the base. No points of the offset are fitted; the round is built as any blend surface
 /// is, and it touches the offsets of the supports as the base touches the supports.
 ///
 /// The base is itself a fit of its exact round within [`pm_numerics::FIT_ACCURACY`], and so is the new round; the points of the
@@ -293,14 +293,14 @@ fn offset_round(
         first.contacts[0].uv + new_left.shift,
         first.contacts[1].uv + new_right.shift,
     ];
-    let Ok(round) = BlendSurface::new(
+    let Ok(round) = BlendSurface::new_continued(
         BlendSupport::Surface(new_left.surface, *left_side),
         BlendSupport::Surface(new_right.surface, *right_side),
         Arc::new(BlendSection::Circular(Law::Constant(lifted))),
         blend.edge().clone(),
-        t0,
-        t1,
+        (t0, t1),
         BlendStart::Section(t0, seeds),
+        blend.continuation(),
     ) else {
         return Ok(None);
     };
@@ -477,6 +477,8 @@ pub(crate) fn fitted_offset(
 mod tests {
     use pm_geometry::Frame;
     use pm_numerics::{FIT_ACCURACY, Vec3, part_bound};
+
+    use pm_geometry::test_support::blend_fixtures::{box_edge_as_data, circular, seeds};
 
     use super::*;
     use crate::surface_test_support::{box_blend, growing_blend, rim_blend};
@@ -695,6 +697,32 @@ mod tests {
         // One way the radius grew by the distance, the other way it shrank.
         radii.sort_by(f64::total_cmp);
         assert!((radii[0] - 1.5).abs() < 2.0 * FIT_ACCURACY && (radii[1] - 2.5).abs() < 2.0 * FIT_ACCURACY);
+    }
+
+    #[test]
+    fn a_round_along_a_continued_edge_is_offset_beyond_the_data_of_the_edge() {
+        // The edge of the box as data over [0, 10], continued straight on; the round along it holds data over [−2, 12].
+        // Its offset over [−1, 11] is the round along the same continued edge: without the continuation its cross
+        // sections would end with the data of the edge, and the offset would be the fit.
+        let (front, top, edge, continuation) = box_edge_as_data((-30.0, 40.0));
+        let base = BlendSurface::new_continued(
+            BlendSupport::Surface(front.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(2.0)),
+            edge.clone(),
+            (0.0, 10.0),
+            BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
+            Some(continuation),
+        )
+        .expect("a cross section everywhere")
+        .extended(-2.0, 12.0);
+        let round = Surface::Blend(Arc::new(base));
+        let region = Box2::new(Vec2::new(-1.0, -0.7), Vec2::new(11.0, 0.7));
+        for distance in [0.5, -0.5] {
+            let found = offset(&round, distance, region).expect("short of the centres of the balls");
+            assert!(matches!(found.surface, Surface::Blend(_)), "{}", found.surface);
+            check(&round, &found, distance, region, 2.0 * FIT_ACCURACY);
+        }
     }
 
     #[test]

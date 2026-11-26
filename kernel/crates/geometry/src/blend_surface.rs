@@ -1192,6 +1192,16 @@ impl BlendSurface {
         (self.definition.t0, self.definition.t1)
     }
 
+    /// What continues the edge beyond the ends of the data of its curve, as the creator of the surface gave it
+    /// (`BlendSurface::new_continued`); nothing where it gave none and the edge ends with its data. For another
+    /// surface along the same edge, e.g. the round of another radius between the offsets of the supports.
+    ///
+    /// # Cost
+    /// O(1), a shared pointer.
+    pub fn continuation(&self) -> Option<Arc<dyn crate::curve::Continuation>> {
+        self.data.beyond.as_ref().map(|beyond| beyond.continuation().clone())
+    }
+
     /// The rigid motion from the space of the definition into the world.
     pub fn placement(&self) -> &Transform {
         &self.placement

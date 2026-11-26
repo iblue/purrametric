@@ -95,6 +95,11 @@ impl<E: PieceEnds> ContinuedPieces<E> {
         &self.ends
     }
 
+    /// What gives the pieces: the continuation they were made with.
+    pub(crate) fn continuation(&self) -> &Arc<dyn Continuation> {
+        &self.continuation
+    }
+
     /// Piece j at `end` beyond `data`, the range of the data of the curve, built with every piece before it if they
     /// are not yet.
     ///

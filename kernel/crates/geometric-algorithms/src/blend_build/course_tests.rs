@@ -46,6 +46,28 @@ fn a_course_asked_within_the_resolution_before_its_data_continues_nothing_and_ha
 }
 
 #[test]
+fn a_surface_hands_on_the_continuation_of_its_edge() {
+    // The continuation its creator gave is the one another surface along the same edge is built with; a surface built
+    // without one has none.
+    let (front, top, edge, continuation) = box_edge_as_data((-30.0, 40.0));
+    let held = round_over(0.0, 10.0, &continuation)
+        .continuation()
+        .expect("the surface was built with a continuation");
+    assert!(std::ptr::addr_eq(Arc::as_ptr(&held), Arc::as_ptr(&continuation)));
+    let without = BlendSurface::new(
+        BlendSupport::Surface(front.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(2.0)),
+        edge.clone(),
+        0.0,
+        10.0,
+        BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
+    )
+    .expect("a cross section everywhere");
+    assert!(without.continuation().is_none());
+}
+
+#[test]
 fn a_course_beyond_the_data_runs_along_the_pieces_and_ends_where_they_end() {
     // The general case: over [−5, 15] the course is the line, along the data and the pieces of the continuation,
     // which end at the chunk ends of the range [0, 10]; beyond the reach of the continuation it ends with its
