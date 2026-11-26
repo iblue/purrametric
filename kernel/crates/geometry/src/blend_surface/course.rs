@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Comparison, SolveError, Vec3, compare_exact, compare_parameters};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, SolveError, Vec3, compare_exact, compare_parameters};
 
 use super::{BlendData, BlendDefinition, chunk_end_of};
 use crate::continued::{ContinuedPieces, Holder, PieceEnds};
@@ -138,18 +138,54 @@ impl<'s> BlendCourse<'s> {
     }
 
     /// The ends of the spans of the course over [t0, t1], with t0 and t1: those of the edge and of each piece over
-    /// its part, the joints between them once.
+    /// its part, the joints between them once, as far as they lie apart in space.
+    ///
+    /// An end whose point lies within the linear resolution of the end before it, or of the point at t1, is none:
+    /// closer than that two points are one, and the span between them is no span of its own. The ends of a range are
+    /// parameters of points known within that resolution (the start of an edge at its vertex), so a boundary of the
+    /// curve (a quarter of a circle, a knot) may lie beside one by far more than the parameter resolution and far
+    /// less than anything the model resolves. What is built through the ends of the spans, the march of the cross
+    /// sections and their fit, would take such a span for one of the curve: an interpolation with continuous second
+    /// derivatives divides the rounding of its values by the square of the width of a span, and beside a span of the
+    /// width 10⁻¹⁰ its second derivative is rounding alone.
     ///
     /// # Preconditions
     /// [t0, t1] lies in the domain of the course.
+    ///
+    /// # Cost
+    /// The spans of the edge and of the pieces over [t0, t1], and one point per end.
     pub fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
-        let Some(pieces) = self.continued(t0, t1) else {
-            return self.edge().spans(t0, t1);
+        let ends = match self.continued(t0, t1) {
+            None => self.edge().spans(t0, t1),
+            Some(pieces) => {
+                let mut ends: Vec<f64> = Vec::new();
+                for (lo, hi, curve) in pieces.parts(self.edge(), t0, t1) {
+                    let skip = usize::from(!ends.is_empty());
+                    ends.extend(curve.spans(lo, hi).into_iter().skip(skip));
+                }
+                ends
+            }
         };
-        let mut out: Vec<f64> = Vec::new();
-        for (lo, hi, curve) in pieces.parts(self.edge(), t0, t1) {
-            let skip = usize::from(!out.is_empty());
-            out.extend(curve.spans(lo, hi).into_iter().skip(skip));
+        let (Some(&first), Some(&last)) = (ends.first(), ends.last()) else {
+            return ends;
+        };
+        // Each end against the one kept before it, then the ends kept against the last: neighbours along the course,
+        // whose distance in space is that along it.
+        let mut apart: Vec<(f64, Vec3)> = vec![(first, self.eval(first))];
+        for &t in &ends[1..ends.len() - 1] {
+            let p = self.eval(t);
+            let (_, before) = apart[apart.len() - 1];
+            if !p.coincides(before, LINEAR_RESOLUTION) {
+                apart.push((t, p));
+            }
+        }
+        let end = self.eval(last);
+        while apart.len() > 1 && apart[apart.len() - 1].1.coincides(end, LINEAR_RESOLUTION) {
+            apart.pop();
+        }
+        let mut out: Vec<f64> = apart.into_iter().map(|(t, _)| t).collect();
+        if ends.len() > 1 {
+            out.push(last);
         }
         out
     }

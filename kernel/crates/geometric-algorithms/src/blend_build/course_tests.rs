@@ -1,17 +1,79 @@
 //! The tests of the course of the edge of a blend surface the build makes along an edge given as data and continued
 //! beyond them: where the course asks the continuation for pieces, and where it ends.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 use std::sync::Arc;
 
 use pm_geometry::test_support::StraightContinuation;
-use pm_geometry::test_support::blend_fixtures::{box_edge_as_data, circular, seeds};
-use pm_geometry::{BlendCourse, BlendStart, BlendSupport, BlendSurface, CurveEval, DomainLimit, Law, NormalSide};
-use pm_numerics::{Vec3, is_sliver, parameter_resolution_at};
+use pm_geometry::test_support::blend_fixtures::{box_edge_as_data, circular, rim_parts, seeds};
+use pm_geometry::{
+    BlendCourse, BlendStart, BlendSupport, BlendSurface, CurveEval, DomainLimit, Law, NormalSide, SurfaceEval,
+};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, is_sliver, parameter_resolution_at};
 
 use crate::prelude::*;
 
 use super::tests::closed_rim;
+
+/// The round of radius 1 of the rim of radius 5 of a cylinder over [t0, t1] of the rim, whose circle has the end of
+/// a span at every quarter turn.
+fn rim_round_over(t0: f64, t1: f64) -> BlendSurface {
+    let (mantle, top, rim) = rim_parts();
+    BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(1.0)),
+        rim.clone(),
+        t0,
+        t1,
+        BlendStart::Edge(seeds(&mantle, &top, &rim, t0)),
+    )
+    .expect("a cross section everywhere")
+}
+
+#[test]
+fn an_end_of_a_span_of_the_edge_beside_an_end_of_the_range_is_none() {
+    // The rim starts 10⁻⁹ after a quarter turn of its circle, 5 · 10⁻⁹ mm along it: many parameter resolutions, and
+    // nothing in space. A stretch that ends or starts at that start has no span between the quarter and it.
+    let t0 = FRAC_PI_2 + 1e-9;
+    assert!(!is_sliver(FRAC_PI_2, t0));
+    let b = rim_round_over(t0, t0 + 1.0);
+    let course = BlendCourse::of(b.definition(), b.data());
+    assert_eq!(course.spans(t0 - 0.3, t0), vec![t0 - 0.3, t0]);
+    let before = FRAC_PI_2 - 1e-9;
+    assert_eq!(course.spans(before, before + 0.3), vec![before, before + 0.3]);
+    // The general case: the quarter inside a stretch, and beside its end by more than the linear resolution, is the
+    // end of a span.
+    assert_eq!(course.spans(t0 - 0.3, t0 + 0.3), vec![t0 - 0.3, FRAC_PI_2, t0 + 0.3]);
+    let apart = FRAC_PI_2 + 2.0 * LINEAR_RESOLUTION / 5.0;
+    assert_eq!(course.spans(t0 - 0.3, apart), vec![t0 - 0.3, FRAC_PI_2, apart]);
+    // A stretch shorter than the resolution keeps its two ends.
+    assert_eq!(course.spans(before, t0), vec![before, t0]);
+}
+
+#[test]
+fn the_fit_before_an_edge_that_starts_beside_a_quarter_of_its_circle_is_that_of_one_that_starts_on_it() {
+    // The chunk before the start of the round ends at the start, 10⁻⁹ after the quarter turn. A knot at the quarter
+    // would leave a span of that width at the join, across which a C2 interpolation has no second derivative, and
+    // the fit would pile up its knots there. The round that starts on the quarter is the general case: no end of a
+    // span lies before its start.
+    let on = rim_round_over(FRAC_PI_2, FRAC_PI_2 + 1.0).extended(FRAC_PI_2 - 0.2, FRAC_PI_2 + 1.0);
+    let t0 = FRAC_PI_2 + 1e-9;
+    let beside = rim_round_over(t0, t0 + 1.0).extended(t0 - 0.2, t0 + 1.0);
+    let (general, special) = (
+        on.knots(FRAC_PI_2 - 0.2, FRAC_PI_2).len(),
+        beside.knots(t0 - 0.2, t0).len(),
+    );
+    assert_eq!(special, general, "the knots before the start");
+    for k in 0..=8 {
+        let u = t0 - 0.2 * f64::from(k) / 8.0;
+        let exact = beside.exact(u, 0.3).expect("a cross section before the start");
+        assert!(
+            beside.eval(u, 0.3).dist(exact) < 2.0 * pm_numerics::FIT_ACCURACY,
+            "at {u}"
+        );
+    }
+}
 
 /// The round of radius 2 of that edge over [t0, t1], with the continuation.
 fn round_over(t0: f64, t1: f64, continuation: &Arc<StraightContinuation>) -> BlendSurface {
