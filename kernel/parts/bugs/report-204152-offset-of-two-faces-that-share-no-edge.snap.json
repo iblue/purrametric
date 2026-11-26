@@ -154,14 +154,10 @@
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "BlendSections": 98,
-        "CurveEvaluations": 22984,
+        "CurveEvaluations": 4090,
         "Fits": 1,
-        "NewtonSolves": 196,
-        "NewtonSteps": 410,
-        "NotConverged": 24,
         "QuadratureIntervals": 468,
-        "SurfaceEvaluations": 72049
+        "SurfaceEvaluations": 63835
       }
     }
   ]

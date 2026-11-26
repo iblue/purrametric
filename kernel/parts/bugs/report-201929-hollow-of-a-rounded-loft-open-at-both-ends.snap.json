@@ -95,22 +95,21 @@
       "feature": "Hollow 2",
       "counters": {
         "BandParts": 2,
-        "BlendSections": 101,
         "Classifications": 28,
-        "CurveEvaluations": 276789,
+        "CurveEvaluations": 259779,
         "FaceIntersections": 11,
         "Fits": 1,
         "IsolationParts": 45018,
         "LeafCopies": 8,
         "MarchingSteps": 537,
-        "NewtonSolves": 6876,
-        "NewtonSteps": 9372,
-        "NotConverged": 339,
+        "NewtonSolves": 6674,
+        "NewtonSteps": 8987,
+        "NotConverged": 317,
         "Projections": 1186,
         "QuadratureIntervals": 1721,
         "RootSteps": 1021,
         "SubdivisionPairs": 523,
-        "SurfaceEvaluations": 377092,
+        "SurfaceEvaluations": 369744,
         "SurfaceIntersections": 24
       }
     }

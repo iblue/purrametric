@@ -18,6 +18,11 @@
 //! fit, which every surface has. The fit has the periods of the surface: in a direction in which the region holds a
 //! whole period it is closed with that period.
 //!
+//! A blend surface carries no offset surface. Its offset is the fit, except for a round, a circle of one radius
+//! between two surfaces: its offset is the round of the changed radius between the offsets of its supports
+//! ([`offset_round`]), built as a blend surface is and not fitted. Where that round cannot be built or does not lie on
+//! the moved points of its base, the offset fails; no fit stands in for it.
+//!
 //! **Where the offset is no surface.** Along a principal direction the offset is the surface scaled by 1 − d · k, k
 //! the principal curvature (positive where the surface bends towards its normal): at d = 1 / k, a centre of curvature,
 //! its points run together, and beyond it the offset is turned inside out. An offset is given only where every radius
@@ -49,15 +54,17 @@ pub enum SurfaceOffsetError {
     Focal,
     /// The surface, or its offset, ends within the region, for this reason.
     SurfaceEnds(DomainLimit),
-    /// The fit of the offset does not reach its accuracy.
+    /// The offset built does not reach its accuracy: a fit that does not converge, or a round between the offsets of
+    /// the supports of its base that lies off the moved points of the base by more than the linear resolution.
     NotConverged,
 }
 
 /// The offset of a surface by a distance ([`crate::GeometricAlgorithmsSurface::offset`]).
 ///
 /// Invariant: `surface` at (u, v) + `shift` is the point of the base at (u, v) moved by the distance along the normal
-/// of the base there, within `deviation`; the normal of `surface` there is that of the base. Established by
-/// [`crate::GeometricAlgorithmsSurface::offset`].
+/// of the base there, within `deviation`; the normal of `surface` there is that of the base. The normal of a round
+/// (a blend surface offset as a round) is that of the envelope its data are the fit of, the radius of its exact cross
+/// section. Established by [`crate::GeometricAlgorithmsSurface::offset`].
 ///
 /// # Cost
 /// The surface, cheap to clone, and 24 bytes.
@@ -67,7 +74,8 @@ pub struct SurfaceOffset {
     pub surface: Surface,
     /// What a point of the base at (u, v) is moved by in the parameter plane to lie at its place on the offset.
     pub shift: Vec2,
-    /// How far the offset may lie from the exact one, in mm: 0 for a closed form, the deviation measured for a fit.
+    /// How far the offset may lie from the exact one, in mm: 0 for a closed form, the deviation measured for a fit or
+    /// a round.
     pub deviation: f64,
 }
 
@@ -189,8 +197,8 @@ pub(crate) fn offset(surface: &Surface, distance: f64, region: Box2) -> Result<S
 
 /// The parts across the region, from one of its sides in v to the other, at whose ends the round of the changed radius
 /// is measured against the moved points of its base ([`offset_round`]): 4, five places per place along the edge. Across
-/// its edge a round is a circle, whose centre and radius two places tell; five also show a normal turned about the
-/// edge. Depends on nothing else.
+/// its edge a round is a circle, whose centre and radius three places tell; five also show a cross section turned
+/// about the edge. Depends on nothing else.
 const ROUND_PLACES: usize = 4;
 
 /// The offset of a round as a round. A blend surface whose cross section is a circle of one radius r between two
@@ -198,30 +206,40 @@ const ROUND_PLACES: usize = 4;
 /// of the balls of the radius r ± `distance` about the same centres, and those are the balls that roll between the
 /// supports moved by as much away from the centres or towards them: the round of that radius between the offsets of
 /// its supports along the same edge (continued beyond the data of its curve as the base continues it), with the same
-/// parameters, started at the cross section at the start of the edge from the contact points of the base. No points of the offset are fitted; the round is built as any blend surface
-/// is, and it touches the offsets of the supports as the base touches the supports.
+/// parameters, started at the cross section at the start of the edge from the contact points of the base. No points
+/// of the offset are fitted; the round is built as any blend surface is, and it touches the offsets of the supports as
+/// the base touches the supports.
 ///
-/// The base is itself a fit of its exact round within [`pm_numerics::FIT_ACCURACY`], and so is the new round; the points of the
-/// base moved along its normals lie off the new round by those two deviations and by the distance times what the
-/// normals of the fit of the base are off, a few times the accuracy of a fit. The round is measured against the moved
-/// points at the middle of every span of both along the edge, at [`ROUND_PLACES`] parts across the region, and is
-/// the offset where it lies within the linear resolution of them: closer than that two points are one.
+/// **The normal of a round.** The normal of the envelope at a point is the radius of its cross section there, the
+/// direction from the centre of its ball. The data of the base are a fit of the envelope within
+/// [`pm_numerics::FIT_ACCURACY`], which bounds its points and not its derivatives: the normal of the fit turns from
+/// the radius by the slope of the fit error, and over a distance of many radii that moves a point by more than two
+/// fits differ. A point of the base is therefore moved along the radius of the exact cross section of the base
+/// ([`GeometricAlgorithmsBlendSurface::section_at`]), the normal of the surface the base is the fit of.
+///
+/// **Measured.** The new round is a fit of its envelope within the same accuracy, so it lies off the moved points of
+/// the base by the deviations of both fits. It is measured against them at the middle of every span of both along the
+/// edge, at [`ROUND_PLACES`] parts across the region, and is the offset where it lies within the linear resolution of
+/// them: closer than that two points are one. Further off it is another surface (the cross sections of the round
+/// between the offsets followed another solution than those of the base), and the offset fails.
 ///
 /// # Returns
-/// The round with the deviation measured; nothing where the surface is no such round (a chord, a radius that changes
-/// along the edge, a support that is a curve), where a support has no offset or the round between the offsets has no
-/// cross sections over the whole region, and where it lies off the moved points by more than
-/// [`LINEAR_RESOLUTION`] or its normal turns from that of the base by more than that over the distance (another
-/// round between those supports): the offset is then the fit, as for every surface.
+/// The round with the deviation measured; nothing where the surface is no such round, whose offset is the fit of every
+/// surface: a chord, a radius that changes along the edge, a support that is a curve, or a round that runs out at an
+/// end of its range ([`BlendStart::RunOuts`]), which has no cross section at an end to start the new round from.
 ///
 /// # Errors
-/// [`SurfaceOffsetError::SurfaceEnds`] where the surface is not defined over the whole region;
-/// [`SurfaceOffsetError::Focal`] where the distance reaches the centres of the balls.
+/// [`SurfaceOffsetError::SurfaceEnds`] where the surface is not defined over the whole region, or the round between
+/// the offsets of its supports has no cross sections or no data over all of it, with the reason;
+/// [`SurfaceOffsetError::Focal`] where the distance reaches the centres of the balls; the error of the offset of a
+/// support over where the cross sections touch it; [`SurfaceOffsetError::NotConverged`] where the round between the
+/// offsets lies off the moved points of the base by more than [`LINEAR_RESOLUTION`].
 ///
 /// # Cost
 /// A cross section of the base per knot of its fit over the region, for the contact points that bound the offsets of
 /// the supports; the offsets of the two supports; the build of a blend surface over the edge and its extension to the
-/// region; two evaluations per place measured.
+/// region; per span of either round over the region a cross section of the base and two evaluations per place
+/// measured.
 fn offset_round(
     surface: &Surface,
     blend: &BlendSurface,
@@ -236,20 +254,22 @@ fn offset_round(
     else {
         return Ok(None);
     };
+    if matches!(blend.definition().start(), BlendStart::RunOuts(_)) {
+        return Ok(None);
+    }
     whole_over(surface, region)?;
+    let no_section = |_| SurfaceOffsetError::SurfaceEnds(DomainLimit::NoSection);
     let (t0, t1) = blend.range();
-    let Ok(first) = blend.section_at(t0) else {
-        return Ok(None);
-    };
+    let first = blend.section_at(t0).map_err(no_section)?;
     // Whether the normal of the surface points away from the centres of its balls, read at the shoulder point of the
-    // first cross section: the radius grows by the distance, or shrinks by it.
-    let Some(away) = blend.placement().apply_vector(first.x).normalized() else {
-        return Ok(None);
-    };
+    // first cross section: the radius grows by the distance, or shrinks by it. The radius vector there has the length
+    // of the radius, and the normal lies along it; neither where the surface is not regular there.
+    let singular = SurfaceOffsetError::SurfaceEnds(DomainLimit::Singular);
+    let away = blend.placement().apply_vector(first.x).normalized().ok_or(singular)?;
     let grow = match surface.normal(t0, 0.0).side_within(away, radius, LINEAR_RESOLUTION) {
         Comparison::Greater => distance,
         Comparison::Less => -distance,
-        Comparison::Within => return Ok(None),
+        Comparison::Within => return Err(singular),
     };
     let lifted = offset_radius(radius, grow)?;
     // Where the cross sections of the base touch each support, over the edge and the region: what the offset of the
@@ -271,29 +291,22 @@ fn offset_round(
         Box2::from_point(first.contacts[1].uv),
     ];
     for u in blend.knots(lo, hi) {
-        let Ok(section) = blend.section_at(u) else {
-            return Ok(None);
-        };
+        let section = blend.section_at(u).map_err(no_section)?;
         for (held, contact) in touched.iter_mut().zip(&section.contacts) {
             *held = held.union(&Box2::from_point(contact.uv));
         }
     }
     // Each support moved so that the ball of the new radius touches it: by the change of the radius, against the side
     // of its normal the centres lie on.
-    let moved = |support: &Surface, side: NormalSide, touched: Box2| {
-        offset(support, -side.sign() * (lifted - radius), touched).ok()
-    };
-    let (Some(new_left), Some(new_right)) = (
-        moved(left, *left_side, touched[0]),
-        moved(right, *right_side, touched[1]),
-    ) else {
-        return Ok(None);
-    };
+    let moved =
+        |support: &Surface, side: NormalSide, touched: Box2| offset(support, -side.sign() * (lifted - radius), touched);
+    let new_left = moved(left, *left_side, touched[0])?;
+    let new_right = moved(right, *right_side, touched[1])?;
     let seeds = [
         first.contacts[0].uv + new_left.shift,
         first.contacts[1].uv + new_right.shift,
     ];
-    let Ok(round) = BlendSurface::new_continued(
+    let round = BlendSurface::new_continued(
         BlendSupport::Surface(new_left.surface, *left_side),
         BlendSupport::Surface(new_right.surface, *right_side),
         Arc::new(BlendSection::Circular(Law::Constant(lifted))),
@@ -301,47 +314,42 @@ fn offset_round(
         (t0, t1),
         BlendStart::Section(t0, seeds),
         blend.continuation(),
-    ) else {
-        return Ok(None);
-    };
-    let round = round.extended(region.min.x, region.max.x);
-    let Some(round) = Surface::Blend(Arc::new(round)).similar(blend.placement()) else {
-        return Ok(None);
-    };
-    if whole_over(&round, region).is_err() {
-        return Ok(None);
-    }
-    // Measured against the moved points of the base, at the middle of every span of either along the edge.
+    )
+    .map_err(no_section)?
+    .extended(region.min.x, region.max.x);
+    let round = Surface::Blend(Arc::new(round))
+        .similar(blend.placement())
+        .expect("the placement of a blend surface is a rigid motion, under which every blend surface has an image");
+    whole_over(&round, region)?;
+    // Measured against the points of the base moved along the radius of its exact cross section, at the middle of
+    // every span of either along the edge.
     let mut deviation = 0.0;
     for spans in [surface.spans(region).0, round.spans(region).0] {
         for span in spans.windows(2) {
             let u = (span[0] + span[1]) / 2.0;
+            let section = blend.section_at(u).map_err(no_section)?;
             for k in 0..=ROUND_PLACES {
                 let v = part_bound(region.min.y, region.max.y, ROUND_PLACES, k);
-                let normal = surface.normal(u, v);
-                if !round
-                    .normal(u, v)
-                    .is_same_direction_within(normal, distance.abs(), LINEAR_RESOLUTION)
-                {
-                    return Ok(None);
-                }
+                let (sin_v, cos_v) = sin_cos(v);
+                // The radius vector of the cross section at v, of the length of the radius.
+                let radius_vector = blend.placement().apply_vector(section.x * cos_v + section.y * sin_v);
+                let moved = surface.eval(u, v) + radius_vector * (grow / radius);
                 deviation = larger_exact(
                     deviation,
-                    round.eval(u, v).dist(surface.eval(u, v) + normal * distance),
+                    round.eval(u, v).dist(moved),
                     "distances measured at places, the largest of which is the deviation; a tie changes nothing",
                 );
             }
         }
     }
-    let within = match classify(deviation, LINEAR_RESOLUTION) {
-        Comparison::Less | Comparison::Within => true,
-        Comparison::Greater => false,
-    };
-    Ok(within.then_some(SurfaceOffset {
-        surface: round,
-        shift: Vec2::ZERO,
-        deviation,
-    }))
+    match classify(deviation, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => Ok(Some(SurfaceOffset {
+            surface: round,
+            shift: Vec2::ZERO,
+            deviation,
+        })),
+        Comparison::Greater => Err(SurfaceOffsetError::NotConverged),
+    }
 }
 
 /// See [`crate::GeometricAlgorithmsSurface::offset_with_room`].
@@ -475,12 +483,13 @@ pub(crate) fn fitted_offset(
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::Frame;
+    use pm_geometry::{Circle, Curve, Frame};
     use pm_numerics::{FIT_ACCURACY, Vec3, part_bound};
 
     use pm_geometry::test_support::blend_fixtures::{box_edge_as_data, circular, seeds};
 
     use super::*;
+    use crate::blend_build::tests::tubes_in_a_t;
     use crate::surface_test_support::{box_blend, growing_blend, rim_blend};
 
     /// The places per direction at which an offset is compared with the moved points of its surface.
@@ -743,6 +752,114 @@ mod tests {
             assert!(found.deviation <= FIT_ACCURACY, "{}", found.deviation);
             check(&round, &found, distance, region, 2.0 * FIT_ACCURACY);
         }
+    }
+
+    #[test]
+    fn a_round_is_offset_as_a_round_by_many_times_its_radius() {
+        // The round of radius 1 along the rim of a cylinder of radius 5 under its top plane at height 3: its balls have
+        // their centres on the circle of radius 4 about z at height 2. Moved by 30 away from them it is the round of
+        // radius 31 about the same circle, whatever the normals of the fit of the base are off by over that distance:
+        // its points lie on the radii of the exact cross sections of the base.
+        let round = rim_blend();
+        let Surface::Blend(base) = &round else {
+            unreachable!("the rim blend is procedural")
+        };
+        let region = Box2::new(Vec2::new(0.6, -0.6), Vec2::new(1.9, 0.6));
+        let from_centres = |p: Vec3| {
+            let rho = Vec3::new(p.x, p.y, 0.0).length();
+            Vec3::new(rho - 4.0, 0.0, p.z - 2.0).length()
+        };
+        let grown: Vec<SurfaceOffset> = [30.0, -30.0]
+            .into_iter()
+            .filter_map(|distance| offset(&round, distance, region).ok())
+            .collect();
+        // One way the radius grows; the other way the distance passes the centres of the balls.
+        let [found] = grown.as_slice() else {
+            panic!(
+                "a round has an offset by many radii to one side only, got {}",
+                grown.len()
+            )
+        };
+        assert!(matches!(found.surface, Surface::Blend(_)), "{}", found.surface);
+        assert!(found.deviation <= 2.0 * FIT_ACCURACY, "{}", found.deviation);
+        for i in 0..=PLACES {
+            for j in 0..=PLACES {
+                let u = part_bound(region.min.x, region.max.x, PLACES, i);
+                let v = part_bound(region.min.y, region.max.y, PLACES, j);
+                let p = found.surface.eval(u, v);
+                assert!(
+                    (from_centres(p) - 31.0).abs() < 2.0 * FIT_ACCURACY,
+                    "{p:?} at ({u}, {v})"
+                );
+                // On the radius of the exact cross section of the base through its point there.
+                let section = base.section_at(u).expect("a cross section along the rim");
+                let (sin_v, cos_v) = sin_cos(v);
+                let on_radius = section.centre + (section.x * cos_v + section.y * sin_v) * 31.0;
+                assert!(
+                    p.dist(on_radius) < 2.0 * FIT_ACCURACY,
+                    "{:e} at ({u}, {v})",
+                    p.dist(on_radius)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_round_that_runs_out_is_offset_by_a_fit() {
+        // The round between two tubes that touch at both ends of its edge: the supports are tangent there, and no
+        // cross section at an end starts the round between their offsets. Its offset is the fit of every surface.
+        let round = Surface::Blend(Arc::new(tubes_in_a_t(7.25, 10.0)));
+        let region = Box2::new(Vec2::new(-1.0, -0.3), Vec2::new(1.0, 0.3));
+        for distance in [0.5, -0.5] {
+            let found = offset(&round, distance, region).expect("far from the centres of curvature");
+            assert!(matches!(found.surface, Surface::Nurbs(_)), "{}", found.surface);
+            check(&round, &found, distance, region, 2.0 * FIT_ACCURACY);
+        }
+    }
+
+    #[test]
+    fn a_round_whose_support_has_no_offset_has_none() {
+        // The round of radius 1 at the foot of a post of radius 3 on the plane z = 0, its balls outside the post. Moved
+        // by 4 away from the centres of its balls, its radius were 5 and the post, moved as far towards its axis, no
+        // surface: the offset fails with the reason of the support, and no fit of the moved points stands in.
+        let floor = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let post = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            3.0,
+        ));
+        let foot = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            3.0,
+        ));
+        let base = BlendSurface::new(
+            BlendSupport::Surface(post.clone(), NormalSide::Positive),
+            BlendSupport::Surface(floor.clone(), NormalSide::Positive),
+            circular(Law::Constant(1.0)),
+            foot.clone(),
+            0.5,
+            2.0,
+            BlendStart::Edge(seeds(&post, &floor, &foot, 0.5)),
+        )
+        .expect("a cross section everywhere");
+        let round = Surface::Blend(Arc::new(base));
+        let region = Box2::new(Vec2::new(0.6, -0.6), Vec2::new(1.9, 0.6));
+        let results = [4.0, -4.0].map(|distance| offset(&round, distance, region).map(|found| found.deviation));
+        // One way the radius grows and the post has no offset; the other way the distance passes the centres.
+        assert_eq!(results, [Err(SurfaceOffsetError::Focal); 2]);
+        // By less than the radius of the post the round between the offsets is the offset.
+        let grown: Vec<SurfaceOffset> = [2.0, -2.0]
+            .into_iter()
+            .filter_map(|distance| offset(&round, distance, region).ok())
+            .collect();
+        let [found] = grown.as_slice() else {
+            panic!(
+                "the round has an offset to the side its radius grows to only, got {}",
+                grown.len()
+            )
+        };
+        assert!(matches!(found.surface, Surface::Blend(_)), "{}", found.surface);
     }
 
     #[test]

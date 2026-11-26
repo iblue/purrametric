@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-26-193930: two extrusions of a sketch united, the edge between them rounded by 226 (a torus), three edges on that round rounded by 28, the body hollowed by 22 inwards with two faces open (Hollow 1) and three more rounds. The offset of a round of radius 28 between a plane and the torus was measured against points moved along the normals of its fit, which are off by 6.6e-7 over 22 mm, and replaced by a fit of 334 spans: the hollow took 7 s."
+# The numbers are the kernel's: a tube open at two faces, written as STEP and read back to the same solid. Volume and
+# area agree to 11 digits with the body the fit of that offset gave.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 41
+edges = 87
+vertices = 48
+genus = 1
+volume = 2454183.8995881146
+area = 242425.51108641282
+centroid = [-41.74513037354547, 0.5619163669801044, -0.5233687451805378]
+
+[budget.time_ms]
+"Hollow 1" = 150

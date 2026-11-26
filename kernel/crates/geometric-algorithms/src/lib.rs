@@ -1345,8 +1345,9 @@ pub trait GeometricAlgorithmsSurface {
     ///
     /// The forms above the last two are exact and special cases of the fit, which every surface has. The round is
     /// built as a blend surface is, not fitted to the moved points: it touches the offsets of its supports exactly, and
-    /// lies off the moved points of its base by what the fits of both rounds deviate, measured and within the linear
-    /// resolution (else the fit takes over). Where the distance reaches a centre of curvature of the surface on the
+    /// lies off the points of its base moved along the radii of its exact cross sections by what the fits of both
+    /// rounds deviate, measured and within the linear resolution; no fit stands in for a round that cannot be built
+    /// or lies further off, the offset fails. Where the distance reaches a centre of curvature of the surface on the
     /// side it moves to, the offset is no surface: its points run together there and it is turned inside out beyond.
     ///
     /// # Parameters
@@ -1362,7 +1363,9 @@ pub trait GeometricAlgorithmsSurface {
     /// # Errors
     /// [`SurfaceOffsetError::Focal`] where the distance reaches a centre of curvature within the linear resolution;
     /// [`SurfaceOffsetError::SurfaceEnds`] where the surface or its offset is not defined over the whole region;
-    /// [`SurfaceOffsetError::NotConverged`] where the fit does not reach its accuracy.
+    /// [`SurfaceOffsetError::NotConverged`] where the fit does not reach its accuracy or the round between the
+    /// offsets of the supports does not lie on the moved points of its base. For a round also the error of the
+    /// offset of a support over where its cross sections touch it.
     ///
     /// # Cost
     /// O(1) for a closed form; for a round the offsets of its two supports and the build of a blend surface along its
