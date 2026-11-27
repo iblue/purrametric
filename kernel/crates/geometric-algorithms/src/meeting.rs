@@ -11,9 +11,11 @@
 //! it, and the direction of the branch that is meant tells which ([`MeetingPoint::leaving_touch`]).
 
 use pm_geometry::{Carrier, PCurveEval, Surface, SurfaceEval};
+use std::cmp::Ordering;
+
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, NEWTON_MAX_STEPS, Newton, SolveError, Vec2,
-    Vec3, classify,
+    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, NEWTON_MAX_STEPS, Newton, Roots,
+    SolveError, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_step, smaller_exact,
 };
 
 use crate::PROJECTION_TARGET;
@@ -416,6 +418,195 @@ impl LiftedCurve<'_> {
         let (_, foot, _) = side.miss(region, position, foot).ok_or(SolveError::NotConverged)?;
         Ok(LiftedPoint { t, position, foot })
     }
+
+    /// The first place of the lifted curve from `from` towards `to` where it lies at the distance of `side` from its
+    /// surface within `tol`; empty where it stays farther from it or nearer over the whole range. The place where the
+    /// ball that rolls on one surface along a curve first touches another: the ball touching the surface of the curve
+    /// at its point there, its centre lifted by the radius, and the distance of that centre from the other surface the
+    /// radius.
+    ///
+    /// The curve is walked from `from`: from a place whose distance misses the one asked by m, the next is |m| ahead in
+    /// space, the change of the parameter that covers |m| at the speed of the lifted curve there, shortened to |m| at
+    /// the speed at its end where that is faster. The distance from a surface changes at most as fast as the point
+    /// moves, so no place with the distance asked lies inside such a step, as far as the speed between its ends
+    /// stays below the faster of the two: a walk, not a proof, but deterministic. Where the miss changes its sign
+    /// between two places, the root search between them ([`Roots::find_in`]) gives the place; where it is within
+    /// `tol` at a place, that place is it: a curve that comes to the distance and turns back without crossing it
+    /// reaches it there. The first place is `from` itself where it lies at the distance already.
+    ///
+    /// # Parameters
+    /// - `side`: the surface, the distance from it, and (u, v) near the foot of the point at `from`.
+    /// - `from`, `to`: the range of the parameter, walked from `from`, in either order.
+    /// - `tol`: the miss of the distance that counts as reaching it, in mm.
+    ///
+    /// # Returns
+    /// The parameter, the point of the lifted curve there and its foot on the surface of `side`.
+    ///
+    /// # Preconditions
+    /// The range lies where the curve in the parameter plane is defined; `from`, `to`, the lift and the distance are
+    /// finite; `tol` > 0; `near` lies where the surface of `side` is defined.
+    ///
+    /// # Errors
+    /// [`SolveError::Unheld`] where a point of the walk has no foot on the surface of `side` or the surface no normal
+    /// there; [`SolveError::Singular`] where the lifted curve stands still at a place of the walk off the distance;
+    /// [`SolveError::NotConverged`] from the root search.
+    ///
+    /// # Cost
+    /// Per step a point of the lifted curve and one foot, about |m| of the way per step: few where the curve runs
+    /// across the distance, more where it approaches it at a grazing angle; then the root search. No allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{AtDistance, LiftedCurve};
+    /// use pm_geometry::{Carrier, Circle2, Frame, Frame2, PCurve, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // A circle of radius 3 about the origin of the plane z = 0, lifted by 1, and the wall x = 2: the lifted circle
+    /// // crosses the wall at the angles ±0.841. Walked from the angle 0, which lies beyond the wall, it reaches it
+    /// // first at 0.841; walked back from π, at the angle 2π − 0.841 ahead of π on its way down.
+    /// let floor = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let wall = Surface::Plane(Plane::new(Frame::new(Vec3::new(2.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("a frame")));
+    /// let axes = Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+    /// let circle = PCurve::Circle2(Circle2::new(axes, 3.0));
+    /// let lifted = LiftedCurve { carrier: Carrier { surface: &floor, pcurve: circle }, lift: 1.0 };
+    /// let side = AtDistance { surface: &wall, distance: 0.0, near: Vec2::ZERO };
+    /// let first = lifted.first_reaching(side, (0.0, 3.0), 1e-9).expect("a foot everywhere").expect("it crosses");
+    /// assert!((first.t - (2.0f64 / 3.0).acos()).abs() < 1e-9);
+    /// let back = lifted.first_reaching(side, (6.0, 3.0), 1e-9).expect("a foot everywhere").expect("it crosses");
+    /// assert!((back.t - (std::f64::consts::TAU - (2.0f64 / 3.0).acos())).abs() < 1e-9);
+    /// ```
+    pub fn first_reaching(
+        &self,
+        side: AtDistance<'_>,
+        (from, to): (f64, f64),
+        tol: f64,
+    ) -> Result<Option<LiftedPoint>, SolveError> {
+        assert!(
+            from.is_finite()
+                && to.is_finite()
+                && self.lift.is_finite()
+                && side.distance.is_finite()
+                && compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
+            "the first place of a lifted curve is sought over a finite range at finite distances within a positive \
+             tolerance, got [{from}, {to}], {}, {} and {tol}",
+            self.lift,
+            side.distance
+        );
+        let region = side.region();
+        let ahead = compare_exact(
+            to,
+            from,
+            "the ends of the range as given, whose order is the direction of the walk",
+        );
+        let mut foot = side.near;
+        let at = |t: f64, foot: &mut Vec2| -> Result<Walked, SolveError> {
+            let (position, velocity) = self.point(t).ok_or(SolveError::Unheld)?;
+            let (miss, on, normal) = side.miss(region, position, *foot).ok_or(SolveError::Unheld)?;
+            *foot = on;
+            Ok(Walked {
+                t,
+                miss,
+                rate: normal.dot(velocity),
+                speed: velocity.length(),
+                position,
+                foot: on,
+            })
+        };
+        let mut here = at(from, &mut foot)?;
+        loop {
+            match classify(here.miss, tol) {
+                Comparison::Within => return Ok(Some(here.place())),
+                Comparison::Less | Comparison::Greater => {}
+            }
+            if compare_exact(
+                here.t,
+                to,
+                "a place of the walk against its end, which it reaches exactly",
+            ) == Ordering::Equal
+            {
+                return Ok(None);
+            }
+            let step = |speed: f64| parameter_step(here.miss.abs(), speed).ok_or(SolveError::Singular);
+            let mut change = step(here.speed)?;
+            let there = loop {
+                let next = match ahead {
+                    Ordering::Greater => smaller_exact(here.t + change, to, "a step against the end of the walk"),
+                    Ordering::Less | Ordering::Equal => larger_exact(here.t - change, to, "a step against the end"),
+                };
+                let mut beyond = foot;
+                let there = at(next, &mut beyond)?;
+                let shorter = match parameter_step(here.miss.abs(), there.speed) {
+                    Some(c) => {
+                        compare_exact(c, change, "the step at the faster speed against the one taken") == Ordering::Less
+                    }
+                    None => false,
+                };
+                if shorter {
+                    change = step(there.speed)?;
+                    continue;
+                }
+                foot = beyond;
+                break there;
+            };
+            if Roots::brackets(here.miss, there.miss) {
+                let (lo, hi) = match ahead {
+                    Ordering::Greater => (here, there),
+                    Ordering::Less | Ordering::Equal => (there, here),
+                };
+                let mut inside = foot;
+                let mut found = None;
+                let f = |t: f64| match at(t, &mut inside) {
+                    Ok(w) => {
+                        found = Some(w);
+                        (w.miss, w.rate)
+                    }
+                    Err(_) => (f64::NAN, f64::NAN),
+                };
+                let t = Roots::find_in_from(f, (lo.t, (lo.miss, lo.rate)), (hi.t, (hi.miss, hi.rate)), tol)?;
+                let place = match found {
+                    Some(w)
+                        if compare_exact(w.t, t, "the last evaluation of the search against its root")
+                            == Ordering::Equal =>
+                    {
+                        w
+                    }
+                    _ => {
+                        let mut near = foot;
+                        at(t, &mut near)?
+                    }
+                };
+                return Ok(Some(place.place()));
+            }
+            here = there;
+        }
+    }
+}
+
+/// A place of the walk of [`LiftedCurve::first_reaching`]: the parameter, the miss of the distance there, its rate of
+/// change along the curve (the part of the velocity along the normal at the foot), the speed of the lifted curve, its
+/// point and the foot.
+///
+/// # Cost
+/// 72 bytes, `Copy`.
+#[derive(Clone, Copy, Debug)]
+struct Walked {
+    t: f64,
+    miss: f64,
+    rate: f64,
+    speed: f64,
+    position: Vec3,
+    foot: Vec2,
+}
+
+impl Walked {
+    /// The place as the caller gets it.
+    fn place(self) -> LiftedPoint {
+        LiftedPoint {
+            t: self.t,
+            position: self.position,
+            foot: self.foot,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -755,5 +946,92 @@ mod tests {
             special.position.coincides(general.position, NEAR),
             "{special:?} {general:?}"
         );
+    }
+
+    /// The x axis on the plane z = 0, lifted by 1 to the height 1.
+    fn lifted_x_axis(floor: &Surface) -> LiftedCurve<'_> {
+        LiftedCurve {
+            carrier: Carrier {
+                surface: floor,
+                pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+            },
+            lift: 1.0,
+        }
+    }
+
+    #[test]
+    fn the_first_place_of_a_walk_across_a_wall_is_the_place_newton_finds_from_near_it() {
+        // The special case against the general one: the lifted x axis crosses the wall x = 4 at x = 2 at the distance
+        // −2; the walk from either end finds the place Newton finds from a start next to it.
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let wall = plane(Vec3::new(4.0, 0.0, 0.0), Vec3::X);
+        let lifted = lifted_x_axis(&floor);
+        let side = at(&wall, -2.0, Vec2::ZERO);
+        let newton = lifted.reaching(side, 1.5).expect("the line runs across the wall");
+        for range in [(-10.0, 10.0), (10.0, -10.0)] {
+            let walked = lifted
+                .first_reaching(side, range, 1e-9)
+                .expect("feet everywhere")
+                .expect("it crosses");
+            assert!((walked.t - newton.t).abs() < NEAR, "{range:?}: {walked:?} {newton:?}");
+            assert!(walked.position.coincides(newton.position, NEAR));
+        }
+    }
+
+    #[test]
+    fn a_walk_finds_the_first_of_two_places_in_its_direction() {
+        // The lifted x axis passes through a sphere of radius 2 about (5, 0, 1): at x = 3 and x = 7.
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let ball = Surface::Sphere(Sphere::new(frame(Vec3::new(5.0, 0.0, 1.0), Vec3::Z), 2.0));
+        let lifted = lifted_x_axis(&floor);
+        let side = at(&ball, 0.0, Vec2::ZERO);
+        for (range, expected) in [((0.0, 10.0), 3.0), ((10.0, 0.0), 7.0), ((5.0, 10.0), 7.0)] {
+            let walked = lifted
+                .first_reaching(side, range, 1e-9)
+                .expect("feet everywhere")
+                .expect("it crosses");
+            assert!((walked.t - expected).abs() < NEAR, "{range:?}: {walked:?}");
+        }
+    }
+
+    #[test]
+    fn a_walk_that_stays_off_the_distance_reaches_nothing_and_one_that_starts_there_is_done() {
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let ceiling = plane(Vec3::new(0.0, 0.0, 5.0), Vec3::Z);
+        let lifted = lifted_x_axis(&floor);
+        assert_eq!(
+            lifted.first_reaching(at(&ceiling, 0.0, Vec2::ZERO), (0.0, 10.0), 1e-9),
+            Ok(None)
+        );
+        // At the distance −4 below the ceiling the whole line lies at the distance: the walk ends at its start.
+        let start = lifted
+            .first_reaching(at(&ceiling, -4.0, Vec2::ZERO), (2.0, 10.0), 1e-9)
+            .expect("feet everywhere")
+            .expect("at the distance from the start");
+        assert_eq!(start.t, 2.0);
+    }
+
+    #[test]
+    fn a_walk_that_grazes_the_distance_reaches_it_where_it_comes_within_the_tolerance() {
+        // A circle of radius 3 on the floor, lifted by 1, against the wall x = 3: the circle touches the wall at the
+        // angle 0 and stays behind it, the miss 3 cos t − 3 of the second order. Walked from 1 towards −1 it reaches
+        // the wall within the tolerance at most the reach of a touch of second order before the angle 0.
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let wall = plane(Vec3::new(3.0, 0.0, 0.0), Vec3::X);
+        let axes = pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+        let lifted = LiftedCurve {
+            carrier: Carrier {
+                surface: &floor,
+                pcurve: PCurve::Circle2(pm_geometry::Circle2::new(axes, 3.0)),
+            },
+            lift: 1.0,
+        };
+        let tol = 1e-6;
+        let walked = lifted
+            .first_reaching(at(&wall, 0.0, Vec2::ZERO), (1.0, -1.0), tol)
+            .expect("feet everywhere")
+            .expect("it touches");
+        let reach = pm_numerics::second_order_reach(1.0 / 3.0, tol) / 3.0;
+        assert!(walked.t > 0.0 && walked.t <= reach, "{walked:?} within {reach}");
     }
 }
