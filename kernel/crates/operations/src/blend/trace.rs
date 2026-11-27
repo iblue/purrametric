@@ -675,13 +675,12 @@ impl TracedPiece {
         // A capped piece lies behind the faces of its caps; a point on the surface of one of them off the cap edge lies
         // on another cut of that surface with the blend, beyond the cap.
         let behind_caps = || {
-            self.caps
-                .iter()
-                .flatten()
-                .all(|cap| match cap.side_of(x, place.x, cap.tol + tol) {
+            self.caps.iter().flatten().all(
+                |cap| match cap.side_of(&self.blended.surface, x, place.x, cap.tol + tol) {
                     Comparison::Less => true,
                     Comparison::Within | Comparison::Greater => false,
-                })
+                },
+            )
         };
         if (self.is_ring() || between(a, place.x, b))
             && between(v_at(0, place.x), place.y, v_at(1, place.x))
@@ -3386,7 +3385,7 @@ fn trace_reaching(
             if let Some(cap) = alone
                 .then(|| cap_points(world, edge, k, &blends[i], &section, chains[c].convex))
                 .flatten()
-                .filter(|cap| !all_supports.contains(&cap.face))
+                .filter(|cap| cap.faces.iter().all(|f| !all_supports.contains(f)))
             {
                 cap_ends.insert((edge, v), (k, cap));
             }
@@ -6224,16 +6223,7 @@ impl<'w> Builder<'w> {
                 let at_apex = piece.apex.map(|a| a.side.index()).or(fold.map(|f| f.side));
                 if let (PieceEnd::Cap, Some(cap)) = (ends[i][k], &piece.caps[k]) {
                     corners[k] = [0, 1].map(|side| self.cap_corner(piece, cap, side, k));
-                    let curve = self.cap_curve(cap, corners[k]);
-                    closings[k] = vec![SheetUse {
-                        curve,
-                        direction: if cap.forward {
-                            Direction::Along
-                        } else {
-                            Direction::Against
-                        },
-                        pcurve: cap.on_blend.clone(),
-                    }];
+                    closings[k] = self.cap_uses(cap, corners[k]);
                     continue;
                 }
                 let shared = match ends[i][k] {
@@ -6756,7 +6746,7 @@ impl<'w> Builder<'w> {
                 let found = PieceCap::traced(
                     world,
                     (piece.edge, &blended.surface, piece.band(), piece.width),
-                    |uv| blended.place_of(uv, end).x,
+                    (|uv| blended.place_of(uv, end).x, &piece.contact(0).curve),
                     cap,
                     k,
                 )?;
@@ -6771,7 +6761,7 @@ impl<'w> Builder<'w> {
                             .coincides(point.position, point.tol + piece.contact_tolerance(side) + cap.tol)
                     }) && cap
                         .samples()
-                        .all(|t| piece.locate(cap.on_blend.eval(t), cap.curve.eval(t), cap.tol) != PiecePlace::Outside)
+                        .all(|(uv, x)| piece.locate(uv, x, cap.tol) != PiecePlace::Outside)
                 }) else {
                     return Ok(());
                 };
@@ -6841,8 +6831,12 @@ impl<'w> Builder<'w> {
         let point = cap.points[side];
         let (lo, hi) = piece.side_range(side);
         let contact_end = piece.contact_point(side, if k == 0 { lo } else { hi });
-        let at_start = side == 0 && cap.forward || side == 1 && !cap.forward;
-        let cap_end = cap.curve.eval(if at_start { cap.t0 } else { cap.t1 });
+        let segment = if side == 0 {
+            &cap.segments[0]
+        } else {
+            &cap.segments[cap.segments.len() - 1]
+        };
+        let cap_end = segment.curve.eval(segment.ends()[side]);
         let gap = larger_exact(
             point.position.dist(contact_end),
             point.position.dist(cap_end),
@@ -6854,21 +6848,49 @@ impl<'w> Builder<'w> {
             .add(point.position, tol, CornerOn::Edge(point.edge, point.t))
     }
 
-    /// The cap edge `cap` as a curve of the sheet between `corners`, the corners of its cap points left and right
-    /// ([`SheetCurveKind::Cap`]).
-    fn cap_curve(&mut self, cap: &PieceCap, corners: [usize; 2]) -> usize {
-        let [start, end] = if cap.forward { corners } else { [corners[1], corners[0]] };
-        self.curves.push(SheetCurve {
-            curve: cap.curve.clone(),
-            t0: cap.t0,
-            t1: cap.t1,
-            start: Some(start),
-            end: Some(end),
-            tol: cap.tol,
-            kind: SheetCurveKind::Cap(cap.face, cap.on_face.clone()),
-            beyond_data: None,
-        });
-        self.curves.len() - 1
+    /// The cap edges of `cap` as curves of the sheet ([`SheetCurveKind::Cap`]) from the corner of the left cap point
+    /// over corners at the joints to that of the right one (`corners`, left and right), and their uses from left to
+    /// right. The corner of a joint lies on its edge and encloses the ends of both cap edges there.
+    fn cap_uses(&mut self, cap: &PieceCap, corners: [usize; 2]) -> Vec<SheetUse> {
+        let mut stops = vec![corners[0]];
+        for (j, joint) in cap.joints.iter().enumerate() {
+            let [before, after] = [&cap.segments[j], &cap.segments[j + 1]];
+            let gap = larger_exact(
+                joint.position.dist(before.curve.eval(before.ends()[1])),
+                joint.position.dist(after.curve.eval(after.ends()[0])),
+                "distances of the cap edges that end at a joint from it, the larger of which it encloses; a tie \
+                 changes nothing",
+            );
+            let tol = larger_tolerance(joint.tol, larger_tolerance(before.tol, after.tol)) + gap;
+            let on = CornerOn::on_edge(self.world.edge(joint.edge), joint.t);
+            stops.push(self.corners.add(joint.position, tol, on));
+        }
+        stops.push(corners[1]);
+        let mut uses = Vec::with_capacity(cap.segments.len());
+        for (j, segment) in cap.segments.iter().enumerate() {
+            let (left, right) = (stops[j], stops[j + 1]);
+            let [start, end] = if segment.forward { [left, right] } else { [right, left] };
+            self.curves.push(SheetCurve {
+                curve: segment.curve.clone(),
+                t0: segment.t0,
+                t1: segment.t1,
+                start: Some(start),
+                end: Some(end),
+                tol: segment.tol,
+                kind: SheetCurveKind::Cap(segment.face, segment.on_face.clone()),
+                beyond_data: None,
+            });
+            uses.push(SheetUse {
+                curve: self.curves.len() - 1,
+                direction: if segment.forward {
+                    Direction::Along
+                } else {
+                    Direction::Against
+                },
+                pcurve: segment.on_blend.clone(),
+            });
+        }
+        uses
     }
 
     /// The cross curve of a piece at u where it runs out with one contact curve on its edge

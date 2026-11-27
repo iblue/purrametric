@@ -210,6 +210,26 @@ fn a_convex_edge_of_a_cube_loses_the_corner_of_its_quarter_cylinder() {
 }
 
 #[test]
+fn a_round_whose_cap_runs_over_two_faces_removes_the_corner_up_to_both() {
+    // A prism 60 high about z over the polygon (0, 0), (10, 0), (10, 1), (9, 10), (0, 10), area 95.5, its top front
+    // edge along x rounded with r = 2. At x = 10 the top turns along the side x = 10 only 1 wide, then along the side
+    // x = 10 − (y − 1) / 9: the cap runs over both. The round removes the corner outside the cylinder about
+    // (y, z) = (2, 28) over the length of the prism at its height y: with a = 2 − y, 10 · (4 − π) less
+    // (1 / 9) · ∫₀¹ (1 − a) · (2 − √(4 − a²)) da = (11 / 3 − 3√3 / 2 − π / 3) / 9 where the slanted side shortens it.
+    let mut world = World::new();
+    let body = boolean_tests::prism(
+        &mut world,
+        1,
+        &[(0.0, 0.0), (10.0, 0.0), (10.0, 1.0), (9.0, 10.0), (0.0, 10.0)],
+    );
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 30.0), Vec3::new(10.0, 0.0, 30.0));
+    fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    let shortened = (11.0 / 3.0 - 1.5 * 3.0f64.sqrt() - PI / 3.0) / 9.0;
+    assert_valid_with_volume(&mut world, body, 95.5 * 60.0 - 10.0 * (4.0 - PI) + shortened);
+}
+
+#[test]
 fn a_round_that_loses_every_face_of_the_body_fails() {
     // A top edge of the cube of edge 10 rounded with a radius five and twenty times its size: the strips would cover
     // both supports, and every other face of the cube lie in the material the round removes. Its contact curves

@@ -419,6 +419,47 @@ impl LiftedCurve<'_> {
         Ok(LiftedPoint { t, position, foot })
     }
 
+    /// How far the lifted curve at `t` misses the distance of `side` from its surface: the signed distance of its point
+    /// along the normal at its foot (sought from `side.near`), less the distance asked. Positive where the point lies
+    /// farther along the normal than asked.
+    ///
+    /// # Preconditions
+    /// The curve in the parameter plane is defined at `t`, which is finite; `near` lies where the surface of `side` is
+    /// defined.
+    ///
+    /// # Errors
+    /// [`SolveError::Unheld`] where the point has no foot on the surface of `side`, or either surface no normal there.
+    ///
+    /// # Cost
+    /// One point of the lifted curve and one foot.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{AtDistance, LiftedCurve};
+    /// use pm_geometry::{Carrier, Frame, Line2, PCurve, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // The x axis on the plane z = 0, lifted by 1, against the wall x = 4 at the distance −2 (in front of it): at
+    /// // x = 0 the point lies 4 in front of the wall, 2 more than asked.
+    /// let floor = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    /// let wall = Surface::Plane(Plane::new(Frame::new(Vec3::new(4.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("a frame")));
+    /// let along_x = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    /// let lifted = LiftedCurve { carrier: Carrier { surface: &floor, pcurve: along_x }, lift: 1.0 };
+    /// let side = AtDistance { surface: &wall, distance: -2.0, near: Vec2::ZERO };
+    /// assert!((lifted.miss(side, 0.0).expect("a foot") + 2.0).abs() < 1e-12);
+    /// ```
+    pub fn miss(&self, side: AtDistance<'_>, t: f64) -> Result<f64, SolveError> {
+        assert!(
+            t.is_finite(),
+            "a lifted curve is measured at a finite parameter, got {t}"
+        );
+        let (position, _) = self.point(t).ok_or(SolveError::Unheld)?;
+        let (miss, _, _) = side
+            .miss(side.region(), position, side.near)
+            .ok_or(SolveError::Unheld)?;
+        Ok(miss)
+    }
+
     /// The first place of the lifted curve from `from` towards `to` where it lies at the distance of `side` from its
     /// surface within `tol`; empty where it stays farther from it or nearer over the whole range. The place where the
     /// ball that rolls on one surface along a curve first touches another: the ball touching the surface of the curve
@@ -647,6 +688,27 @@ mod tests {
     /// How near a point of the tests lies to where it is expected: far above the target of Newton, far below any
     /// length of the fixtures.
     const NEAR: f64 = 1e-7;
+
+    #[test]
+    fn the_miss_of_a_lifted_curve_is_its_distance_from_the_surface_less_the_one_asked_and_zero_where_it_reaches_it() {
+        // The x axis on the floor lifted by 1, against the wall x = 4 at the distance −2: the miss rises from −2 at
+        // x = 0 to 0 at x = 2, where `reaching` finds the place, and is 1 at x = 3.
+        let floor = plane(Vec3::ZERO, Vec3::Z);
+        let wall = plane(Vec3::new(4.0, 0.0, 0.0), Vec3::X);
+        let lifted = LiftedCurve {
+            carrier: Carrier {
+                surface: &floor,
+                pcurve: PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+            },
+            lift: 1.0,
+        };
+        let side = at(&wall, -2.0, Vec2::ZERO);
+        let miss = |t: f64| lifted.miss(side, t).expect("a foot everywhere");
+        assert!((miss(0.0) + 2.0).abs() < NEAR, "{}", miss(0.0));
+        let place = lifted.reaching(side, 0.0).expect("it reaches the distance");
+        assert!(miss(place.t).abs() < NEAR);
+        assert!((miss(3.0) - 1.0).abs() < NEAR, "{}", miss(3.0));
+    }
 
     fn at<'s>(surface: &'s Surface, distance: f64, near: Vec2) -> AtDistance<'s> {
         AtDistance {
