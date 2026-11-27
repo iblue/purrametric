@@ -91,6 +91,7 @@
 //!   pieces or on vertices that stand for them; an edge or face the first round created is named as it is, and the
 //!   feature finds no name for it.
 
+mod cap;
 mod chamfer_corner;
 mod definition;
 mod reblend;

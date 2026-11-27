@@ -15,19 +15,19 @@
       "volume": 0.0,
       "area": 33954.280277749,
       "centroid": [
-        -3.0331293032759277e-9,
+        -3.3680365163490933e-9,
         -5.0668802487052744e-9,
-        53.13980829508197
+        53.13980829491901
       ],
       "min": [
-        -80.28974189178714,
+        -80.28974189245696,
         -77.56768431952642,
-        -0.18041453595569765
+        -0.18041453595531318
       ],
       "max": [
         80.28974188572089,
         77.56768430939266,
-        106.46003112611963
+        106.46003112579332
       ],
       "faceNames": [
         "Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))",
@@ -46,7 +46,7 @@
       "vertices": 7,
       "genus": 0,
       "volume": 0.0,
-      "area": 15115.162075802902,
+      "area": 15115.162075802898,
       "centroid": [
         1.064485660394105,
         -1.063306011284709,
@@ -97,20 +97,21 @@
     {
       "feature": "Fillet 3",
       "counters": {
+        "BandParts": 1,
         "BlendSections": 82,
-        "Classifications": 19,
-        "CurveEvaluations": 17703,
-        "CurveSurfaceIntersections": 8,
+        "Classifications": 14,
+        "CurveEvaluations": 16583,
+        "CurveSurfaceIntersections": 3,
         "Fits": 3,
-        "IsolationParts": 88,
+        "IsolationParts": 90,
         "LeafCopies": 11,
-        "MarchingSteps": 40,
-        "NewtonSolves": 623,
-        "NewtonSteps": 434,
-        "Projections": 699,
-        "QuadratureIntervals": 129,
-        "RootSteps": 224,
-        "SurfaceEvaluations": 12077,
+        "MarchingSteps": 96,
+        "NewtonSolves": 956,
+        "NewtonSteps": 817,
+        "Projections": 875,
+        "QuadratureIntervals": 60,
+        "RootSteps": 350,
+        "SurfaceEvaluations": 7633,
         "SurfaceIntersections": 2
       }
     },
@@ -118,7 +119,7 @@
       "feature": "DeleteFace 2",
       "counters": {
         "CurveEvaluations": 399,
-        "LeafCopies": 9,
+        "LeafCopies": 8,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 275
       }
@@ -126,7 +127,7 @@
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 24682,
+        "CurveEvaluations": 24690,
         "IsolationParts": 536,
         "MarchingSteps": 47,
         "NewtonSolves": 822,

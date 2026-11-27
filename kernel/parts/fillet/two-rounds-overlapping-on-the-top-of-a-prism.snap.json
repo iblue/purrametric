@@ -16,7 +16,7 @@
       "area": 90329.5865651545,
       "centroid": [
         83.5,
-        9.76707884586661,
+        9.767078845866607,
         14.693124702412966
       ],
       "min": [
@@ -59,14 +59,15 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 60,
-        "CurveEvaluations": 1981,
-        "CurveSurfaceIntersections": 52,
-        "IsolationParts": 696,
-        "LeafCopies": 18,
-        "Projections": 468,
-        "RootSteps": 106,
-        "SurfaceEvaluations": 1444,
+        "Classifications": 40,
+        "CurveEvaluations": 1360,
+        "CurveSurfaceIntersections": 14,
+        "IsolationParts": 708,
+        "LeafCopies": 17,
+        "NewtonSolves": 1,
+        "Projections": 198,
+        "RootSteps": 38,
+        "SurfaceEvaluations": 1068,
         "SurfaceIntersections": 5
       }
     }

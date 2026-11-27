@@ -21,7 +21,7 @@
       ],
       "min": [
         0.0,
-        -4.440892098500626e-16,
+        -8.881784197001252e-16,
         0.0
       ],
       "max": [
@@ -57,13 +57,12 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 45,
-        "CurveEvaluations": 1414,
-        "CurveSurfaceIntersections": 40,
-        "LeafCopies": 17,
-        "Projections": 236,
-        "RootSteps": 16,
-        "SurfaceEvaluations": 811,
+        "Classifications": 29,
+        "CurveEvaluations": 1191,
+        "CurveSurfaceIntersections": 8,
+        "LeafCopies": 16,
+        "Projections": 138,
+        "SurfaceEvaluations": 669,
         "SurfaceIntersections": 5
       }
     }

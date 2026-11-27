@@ -1,0 +1,130 @@
+{
+  "test": "bugs/report-231107-hollow-of-a-rounded-sphere-with-a-collar-opened-at-the-sphere",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 8,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 164729.3503100384,
+      "area": 165639.7529888892,
+      "centroid": [
+        -108.16249427214689,
+        -5.01859547842598e-11,
+        87.56113720103814
+      ],
+      "min": [
+        -213.18253831103996,
+        -37.719987302926924,
+        -51.50432002695835
+      ],
+      "max": [
+        37.61889416023025,
+        37.719987302926924,
+        195.60326360668188
+      ],
+      "faceNames": [
+        "Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))))",
+        "Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))",
+        "Hollow 4 · Offset(Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))))))",
+        "Hollow 4 · Offset(Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))",
+        "Hollow 4 · Offset(Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))))",
+        "Hollow 4 · Side(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))))))",
+        "Hollow 4 · Side(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))))",
+        "Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 62,
+        "Projections": 7
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 163,
+        "Projections": 9,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 4,
+        "CurveEvaluations": 2995,
+        "CurveSurfaceIntersections": 13,
+        "FaceIntersections": 2,
+        "IsolationParts": 1304,
+        "LeafCopies": 6,
+        "MarchingSteps": 124,
+        "NewtonSolves": 224,
+        "NewtonSteps": 279,
+        "Projections": 463,
+        "QuadratureIntervals": 63,
+        "RootSteps": 31,
+        "SubdivisionPairs": 79,
+        "SurfaceEvaluations": 2814,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BlendSections": 624,
+        "Classifications": 16,
+        "CurveEvaluations": 12566,
+        "Fits": 2,
+        "LeafCopies": 13,
+        "NewtonSolves": 1372,
+        "NewtonSteps": 1003,
+        "Projections": 202,
+        "QuadratureIntervals": 412,
+        "RootSteps": 70,
+        "SurfaceEvaluations": 29821
+      }
+    },
+    {
+      "feature": "Hollow 4",
+      "counters": {
+        "BandParts": 510,
+        "BlendSections": 1025,
+        "CandidatePairs": 57,
+        "Classifications": 25187,
+        "CurveEvaluations": 8077808,
+        "CurveSurfaceIntersections": 33,
+        "FaceIntersections": 21,
+        "Fits": 20,
+        "IsolationParts": 859,
+        "LeafCopies": 6,
+        "MarchingSteps": 1008,
+        "NewtonSolves": 791189,
+        "NewtonSteps": 265615,
+        "NotConverged": 376,
+        "Projections": 1159367,
+        "QuadratureIntervals": 1252,
+        "RootSteps": 274740,
+        "SubdivisionPairs": 6537,
+        "SurfaceEvaluations": 2378382,
+        "SurfaceIntersections": 21
+      }
+    }
+  ]
+}

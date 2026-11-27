@@ -15,19 +15,19 @@
       "volume": 0.0,
       "area": 33954.280277749,
       "centroid": [
-        -3.0331293032759277e-9,
+        -3.3680365163490933e-9,
         -5.0668802487052744e-9,
-        53.13980829508197
+        53.13980829491901
       ],
       "min": [
-        -80.28974189178714,
+        -80.28974189245696,
         -77.56768431952642,
-        -0.18041453595569765
+        -0.18041453595531318
       ],
       "max": [
         80.28974188572089,
         77.56768430939266,
-        106.46003112611963
+        106.46003112579332
       ],
       "faceNames": [
         "Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))",
@@ -75,21 +75,21 @@
       "vertices": 3,
       "genus": 0,
       "volume": 0.0,
-      "area": 1603.9038147971953,
+      "area": 1603.9038147971958,
       "centroid": [
-        37.17452296614899,
-        -37.21733325176012,
-        52.951248362170396
+        37.1745229660811,
+        -37.217333251773425,
+        52.951248362007284
       ],
       "min": [
-        25.231558037590286,
-        -46.51207791608352,
-        -0.6129521436392299
+        25.231558037463934,
+        -46.512077916084564,
+        -0.6129521436392497
       ],
       "max": [
-        49.1174878947077,
-        -27.922588587436714,
-        106.51544886798003
+        49.117487894698264,
+        -27.922588587462283,
+        106.51544886765382
       ],
       "faceNames": [
         "OffsetSurface 1 · Face(Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))))"
@@ -125,20 +125,21 @@
     {
       "feature": "Fillet 3",
       "counters": {
+        "BandParts": 1,
         "BlendSections": 82,
-        "Classifications": 19,
-        "CurveEvaluations": 17703,
-        "CurveSurfaceIntersections": 8,
+        "Classifications": 14,
+        "CurveEvaluations": 16583,
+        "CurveSurfaceIntersections": 3,
         "Fits": 3,
-        "IsolationParts": 88,
+        "IsolationParts": 90,
         "LeafCopies": 11,
-        "MarchingSteps": 40,
-        "NewtonSolves": 623,
-        "NewtonSteps": 434,
-        "Projections": 699,
-        "QuadratureIntervals": 129,
-        "RootSteps": 224,
-        "SurfaceEvaluations": 12077,
+        "MarchingSteps": 96,
+        "NewtonSolves": 956,
+        "NewtonSteps": 817,
+        "Projections": 875,
+        "QuadratureIntervals": 60,
+        "RootSteps": 350,
+        "SurfaceEvaluations": 7633,
         "SurfaceIntersections": 2
       }
     },
@@ -146,7 +147,7 @@
       "feature": "DeleteFace 2",
       "counters": {
         "CurveEvaluations": 399,
-        "LeafCopies": 9,
+        "LeafCopies": 8,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 275
       }
@@ -154,10 +155,12 @@
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 4090,
+        "BlendSections": 1,
+        "CurveEvaluations": 3427,
         "Fits": 1,
-        "QuadratureIntervals": 468,
-        "SurfaceEvaluations": 63835
+        "NewtonSolves": 2,
+        "QuadratureIntervals": 440,
+        "SurfaceEvaluations": 60939
       }
     }
   ]

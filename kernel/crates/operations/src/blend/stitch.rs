@@ -20,7 +20,9 @@
 //!   section of one meets the other ([`overlap_starts`]). Nothing is searched. Of each branch the parts inside the
 //!   piece (and inside the other piece) stay. At every event of a curve on a piece, the side of the curve in the wedge
 //!   of that piece is no rim. The supports and their edges are left out, and the faces on their surfaces with them
-//!   ([`super::is_on_a_support`]).
+//!   ([`super::is_on_a_support`]). A cap edge of phase B is the cut of its piece with the face that caps it, known:
+//!   a corner at its end is no event of that pair, and the cap edge itself is a rim of the piece, asked against the
+//!   other faces as any rim.
 //! - **C3 Groups:** all points of the table and the vertices of the body near them grouped once; the twins of the
 //!   vertices of a group merged as the vertices are.
 //! - **C4 Imprint:** edges split at the groups on them, on both sides alike, every support imprinted with its contact
@@ -28,12 +30,12 @@
 //! - **C5 Reroute:** every crossing face (a face with a lane on an edge whose other lane lies in a strip) gets the
 //!   path along its cuts with the sheet (and along the continuations of its edges and the contact curves beyond it)
 //!   between the anchors of each gap in its rim; the lost faces are the strips, the consumed faces and what hangs
-//!   only on them.
+//!   only on them. The cap edges are links of the paths of the faces that cap the blends, oriented as their cuts.
 //! - **C6 Choice:** the face of every piece replaced by the faces of its regions, split by its cuts (before C5, which
 //!   changes only faces of the body); a region at a free rim (or at a contact curve beyond its support that no face
 //!   grew over) goes, a region in the wedge of another blend goes, at a cut with another piece outside a mitre inside
 //!   a common support the region on the side of the edge of that piece goes, and from there every place of an edge
-//!   asks for exactly two lanes, counted over the edge and its counterpart.
+//!   asks for exactly two lanes that run against each other, counted over the edge and its counterpart.
 //! - **C7 Assembly:** the regions that go and the lost faces removed, the rest of the sheet joined to the body along
 //!   the pairs and moved into it, the edges nobody uses removed, the tangential edges marked smooth.
 //!
@@ -264,6 +266,9 @@ struct Link {
     edge: EdgeId,
     /// Its curve on that face, defined beyond the face.
     pcurve: PCurve,
+    /// The piece whose cap edge it is, the cut of that piece with the face known from phase B; empty for the other
+    /// links.
+    piece: Option<usize>,
 }
 
 /// A planned lane of a piece.
@@ -589,7 +594,11 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .filter(|&c| {
                 matches!(
                     sheet.curves[c].kind,
-                    SheetCurveKind::Free | SheetCurveKind::Off(..) | SheetCurveKind::Cross | SheetCurveKind::Section
+                    SheetCurveKind::Free
+                        | SheetCurveKind::Off(..)
+                        | SheetCurveKind::Cross
+                        | SheetCurveKind::Section
+                        | SheetCurveKind::Cap(..)
                 )
             })
             .collect();
@@ -602,6 +611,18 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .flat_map(|u| [sheet.curves[u.curve].start, sheet.curves[u.curve].end])
             .flatten()
             .chain(traced.inner.iter().filter(|&&(p, _)| p == i).map(|&(_, k)| k))
+            .collect();
+        // The corners at the ends of the cap edges of the piece, per face that caps it: the cut of the piece with that
+        // face through such a corner is the cap edge, a curve of its rim, and no hint of a cut.
+        let cap_corners: BTreeSet<(FaceId, usize)> = sheet.pieces[i]
+            .loops
+            .iter()
+            .flatten()
+            .filter_map(|u| match &sheet.curves[u.curve].kind {
+                SheetCurveKind::Cap(face, _) => Some((*face, &sheet.curves[u.curve])),
+                _ => None,
+            })
+            .flat_map(|(face, c)| [c.start, c.end].into_iter().flatten().map(move |k| (face, k)))
             .collect();
         // The faces that touch the piece tangentially where it joins its neighbours in the chain: their supports,
         // which continue its own across the smooth edge at the joint. Not cut, like its own supports.
@@ -711,7 +732,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                         CornerOn::Vertex(v) => face_vertices[&f].contains(&v),
                         CornerOn::Nothing => beyond.get(&f).is_some_and(|b| b.contains(&k)),
                     };
-                    if on_face && own_corners.contains(&k) {
+                    if on_face && own_corners.contains(&k) && !cap_corners.contains(&(f, k)) {
                         through.push((c.position, k));
                     }
                 }
@@ -736,9 +757,11 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 }
                 for &rim in &rims {
                     let c = &sheet.curves[rim];
-                    // A contact curve beyond its support on the surface of the face lies on it: a known branch, no
-                    // hint.
-                    if matches!(&c.kind, SheetCurveKind::Off(g, _) if world.face(*g).surface() == face.surface()) {
+                    // A contact curve beyond its support and a cap edge on the surface of the face lie on it: a known
+                    // branch, no hint.
+                    if matches!(&c.kind, SheetCurveKind::Off(g, _) | SheetCurveKind::Cap(g, _)
+                        if world.face(*g).surface() == face.surface())
+                    {
                         continue;
                     }
                     let fail = |why| failed(piece.edge, SewPartner::Face(f), why);
@@ -1210,6 +1233,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             face: origin.get(&link.face).copied().unwrap_or(link.face),
             edge: link.edge,
             pcurve: link.pcurve,
+            piece: None,
         });
     }
     let tables = RerouteTables {
@@ -1292,8 +1316,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         )
     });
     // C6, step 2: the regions chosen, with the topology read anew after C5. The rims that border nothing: the free
-    // curves, the pieces of contact curves beyond their supports that no face grew over in C5, and every edge of a
-    // region that C5 removed.
+    // curves, the pieces of contact curves beyond their supports and the cap edges that no face grew over in C5, and
+    // every edge of a region that C5 removed.
     let mut free_edges: BTreeSet<EdgeId> = all_regions
         .iter()
         .flat_map(|r| r.loops.iter().flatten().map(|l| sheet_body.key(l.edge)))
@@ -1301,7 +1325,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .collect();
     for (i, c) in sheet.curves.iter().enumerate() {
         let free = matches!(c.kind, SheetCurveKind::Free);
-        if free || matches!(c.kind, SheetCurveKind::Off(..)) {
+        if free || matches!(c.kind, SheetCurveKind::Off(..) | SheetCurveKind::Cap(..)) {
             free_edges.extend(pieces_of(&split_pieces, curve_edges[i]).into_iter().filter(|&e| {
                 free || world.edges().try_get(e).is_none()
                     || !world.edge(e).lanes().any(|l| !lost.contains(&l.face().id()))
@@ -1453,6 +1477,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             | SheetCurveKind::Off(..)
             | SheetCurveKind::Cross
             | SheetCurveKind::RunOut(..) => Some(true),
+            SheetCurveKind::Cap(..) => Some(false),
             SheetCurveKind::OnEdge(edge) if traced.pieces.iter().any(|piece| piece.rolls_on.contains(&Some(edge))) => {
                 // A cliff edge constrains the contact point, not the tangent plane. Keeping a formerly smooth
                 // edge may create a crease; its earlier smooth flag no longer describes the new pair of faces.
@@ -1610,6 +1635,7 @@ fn imprint_supports(
                         face: l.face().id(),
                         edge: piece,
                         pcurve: pcurve.clone(),
+                        piece: None,
                     });
                 }
             }
@@ -1663,6 +1689,7 @@ fn imprint_supports(
                 face: beyond,
                 edge: piece,
                 pcurve: on_beyond.clone(),
+                piece: None,
             });
         }
     }
@@ -1686,17 +1713,21 @@ fn imprint_supports(
                 face: *grows,
                 edge: piece,
                 pcurve: on_grows.clone(),
+                piece: None,
             });
         }
     }
-    // The pieces of the contact curves beyond their supports: links of the paths of their supports in C5.
+    // The pieces of the contact curves beyond their supports and the cap edges: links of the paths of their supports
+    // and of the faces that cap the blends in C5.
     for (i, c) in sheet.curves.iter().enumerate() {
-        if let SheetCurveKind::Off(face, pcurve) = &c.kind {
+        if let SheetCurveKind::Off(face, pcurve) | SheetCurveKind::Cap(face, pcurve) = &c.kind {
+            let piece = matches!(c.kind, SheetCurveKind::Cap(..)).then(|| owner[&i]);
             for edge in pieces_of(split_pieces, curve_edges[i]) {
                 links.push(Link {
                     face: *face,
                     edge,
                     pcurve: pcurve.clone(),
+                    piece,
                 });
             }
         }
@@ -4020,7 +4051,10 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
                 let (s, _) = c.curve.project(at, c.t0, c.t1);
                 classify(at.dist(c.curve.eval(s)), c.tol + contact.tolerance()) != Comparison::Greater
             }),
-            SheetCurveKind::EndOn(..) | SheetCurveKind::Section | SheetCurveKind::RunOut(..) => true,
+            SheetCurveKind::EndOn(..)
+            | SheetCurveKind::Section
+            | SheetCurveKind::RunOut(..)
+            | SheetCurveKind::Cap(..) => true,
             SheetCurveKind::Cross
             | SheetCurveKind::Extension(_)
             | SheetCurveKind::ExtensionAcross(..)
@@ -4463,6 +4497,26 @@ fn reroute(
             None => cuts[k].ends.map(|e| points[e[side]].vertex.expect("grouped")),
             Some(j) => ext[j].1[side],
         };
+        // The cuts of c with a piece, and the cap edges among its links: the piece, the curve, its curve on c and the
+        // middle of its range, by which a path is oriented.
+        let curves: Vec<(Curve, f64)> = ext
+            .iter()
+            .map(|(x, _)| {
+                let e = world.edge(x.edge);
+                (e.curve().clone(), (e.t0() + e.t1()) / 2.0)
+            })
+            .collect();
+        let owned = |k: usize| -> Option<(usize, &Curve, &PCurve, f64)> {
+            match k.checked_sub(n) {
+                None => Some((
+                    cuts[k].piece,
+                    &cuts[k].curve,
+                    &cuts[k].on_other,
+                    (cuts[k].t0 + cuts[k].t1) / 2.0,
+                )),
+                Some(j) => ext[j].0.piece.map(|p| (p, &curves[j].0, &ext[j].0.pcurve, curves[j].1)),
+            }
+        };
         let rings = || {
             mine.iter().copied().filter(|&k| match k.checked_sub(n) {
                 None => cuts[k].ends.is_none(),
@@ -4478,7 +4532,8 @@ fn reroute(
             if rim.lanes().count() < 2 {
                 return Err(BlendError::Unclosed(c));
             }
-            let grows = |k: usize| of_opposite_convexity(traced.pieces[cuts[k].piece].convex, rim);
+            let grows_of = |piece: usize| of_opposite_convexity(traced.pieces[piece].convex, rim);
+            let grows = |k: usize| grows_of(cuts[k].piece);
             let beyond_face = |k: usize| {
                 k < n
                     && !grows(k)
@@ -4526,9 +4581,11 @@ fn reroute(
                     let oriented: Vec<&Vec<(usize, bool)>> = cycles
                         .iter()
                         .filter(|path| {
-                            path.iter().find(|&&(k, _)| k < n).is_some_and(|&(k, forward)| {
-                                keeps_left(world, traced, c, &cuts[k]) == Some(forward != grows(k))
-                            })
+                            path.iter()
+                                .find_map(|&(k, forward)| owned(k).map(|o| (o, forward)))
+                                .is_some_and(|(o, forward)| {
+                                    keeps_left_of(world, traced, c, o) == Some(forward != grows_of(o.0))
+                                })
                         })
                         .filter(|path| {
                             !path.iter().any(|&(k, _)| {
@@ -4646,7 +4703,7 @@ fn reroute(
                 // local wedge decision as for closed paths after excluding paths without contact ownership.
                 paths.retain(|path| {
                     path.iter().all(|&(k, forward)| {
-                        k >= n || keeps_left(world, traced, c, &cuts[k]).is_none_or(|left| left == forward)
+                        owned(k).is_none_or(|o| keeps_left_of(world, traced, c, o).is_none_or(|left| left == forward))
                     })
                 });
             }
@@ -5099,13 +5156,25 @@ fn runs_around_the_back(world: &World, c: FaceId, path: &[(usize, bool)], cuts: 
 /// of a convex blend) or fills (the air of a concave one), and a face can grow or shrink to the cut alike. None where
 /// the face runs along the rim of the wedge there.
 fn keeps_left(world: &World, traced: &Traced, c: FaceId, cut: &SewCut) -> Option<bool> {
-    let t = (cut.t0 + cut.t1) / 2.0;
-    let p = cut.curve.eval(t);
-    let left = world
-        .face(c)
-        .normal(cut.on_other.eval(t))
-        .cross(cut.curve.derivative(t));
-    match toward_wedge(&traced.pieces[cut.piece], left, side_of_edge(traced, cut.piece, p)) {
+    keeps_left_of(
+        world,
+        traced,
+        c,
+        (cut.piece, &cut.curve, &cut.on_other, (cut.t0 + cut.t1) / 2.0),
+    )
+}
+
+/// [`keeps_left`] for a curve of the piece `piece` with the face `c` at `t`, given by its curve and its curve on the
+/// face: a cut, or a cap edge known from phase B.
+fn keeps_left_of(
+    world: &World,
+    traced: &Traced,
+    c: FaceId,
+    (piece, curve, on_face, t): (usize, &Curve, &PCurve, f64),
+) -> Option<bool> {
+    let p = curve.eval(t);
+    let left = world.face(c).normal(on_face.eval(t)).cross(curve.derivative(t));
+    match toward_wedge(&traced.pieces[piece], left, side_of_edge(traced, piece, p)) {
         Comparison::Less => Some(true),
         Comparison::Greater => Some(false),
         Comparison::Within => None,
@@ -5978,9 +6047,9 @@ pub(super) fn align(
         .collect()
 }
 
-/// C6, the choice: which regions stay so that every edge has exactly two lanes. A region at a free curve of the sheet
-/// goes; a region in the wedge of another blend of the round goes ([`in_another_wedge`]), the first decision for
-/// every region; at a cut between two pieces that meet in no mitre inside a common support, of the regions still
+/// C6, the choice: which regions stay so that every edge has exactly two lanes, which run against each other. A region
+/// at a free curve of the sheet goes; a region in the wedge of another blend of the round goes
+/// ([`in_another_wedge`]), the first decision for every region; at a cut between two pieces that meet in no mitre inside a common support, of the regions still
 /// open the one of each on the side of the edge of the other goes; then an edge with one lane of the body asks for
 /// exactly one region running against it, and a region that stays asks the same at each of its edges; a region at an
 /// edge where no partner is possible goes. Repeated until nothing changes; the rule that every edge has two lanes
@@ -6138,7 +6207,7 @@ fn choose(
         }
     }
     let mut wrong = Vec::new();
-    let mut at_edge: BTreeMap<EdgeId, usize> = BTreeMap::new();
+    let mut at_edge: BTreeMap<EdgeId, Vec<Direction>> = BTreeMap::new();
     for (k, r) in regions.iter().enumerate() {
         if state[k] != Some(true) {
             if state[k].is_none() {
@@ -6148,11 +6217,15 @@ fn choose(
             continue;
         }
         for l in r.loops.iter().flatten() {
-            *at_edge.entry(key(l.edge)).or_default() += 1;
+            at_edge.entry(key(l.edge)).or_default().push(l.direction);
         }
     }
-    for (&e, &n) in &at_edge {
-        if n + lanes_of(e).len() != 2 {
+    // Every place of an edge has two lanes that run against each other: the faces on both sides of it lie on one
+    // side of the shell each.
+    for (&e, directions) in &at_edge {
+        let mut all = directions.clone();
+        all.extend(lanes_of(e));
+        if !matches!(all[..], [a, b] if a != b) {
             let x = world.edge(e);
             wrong.push(x.middle());
         }

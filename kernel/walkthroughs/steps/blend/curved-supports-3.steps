@@ -5,6 +5,18 @@ procedural.march | 39 cross sections through the spans of the edge, stopped None
 procedural.fit | 144 spans, deviation 9.453e-7, of the contact points 8.957e-7
 blend.B1 | blend along nurbs degree 5 with 117 points: normal_reversed false, radius 10, width 27.8433
 blend.B4 | edge over [0.000, 106.900], piece over [-4.958, 162.586]
+ssi.no-closed-form | blend along nurbs degree 5 with 117 points x plane: no closed form applies to this position
+ssi.region | a = blend along nurbs degree 5 with 117 points, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -5.692213680253821, y: -0.7473049056659807 }, max: Vec2 { x: 5.604002569908356, y: 0.7456031759861877 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 2.432e-9
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.069e-7, sin θ = 0.9999
+ssi.guide | ahead: 5 nodes, step width 1.062 .. 1.089, ended by Boundary { t: 5.196290542430618, bound: 5.196290542430618, limit: None }
+ssi.guide | behind: 10 nodes, step width 0.993 .. 1.090, ended by Boundary { t: -10.274557365293894, bound: -10.274557365293894, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 48 points over [-10.2746, 5.1963], closed: false, seed 0.0000002069419249461905 from its start
+ssi.skip | start at [-375.33259486503215, -79.09918279468297, 1.094925843174165e-12] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.B2 | piece 0 side 0 on FaceId(20): [Entering, Leaving]; piece 0 side 1 on FaceId(4): [Entering, Leaving]
 blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(4), FaceId(20)]
 blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 8 curves became edges
@@ -20,10 +32,10 @@ ssi.branch | branch 0: nurbs degree 5 with 84 points over [-15.4224, 10.7569], c
 ssi.skip | start at [-375.33259495847796, -79.09918260503503, -3.703659601228537e-8] lies on a branch already traced
 num.newton | 2 unknowns, target 9.85e-9
 0: |r| = 7.418e-9
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.875e-9, sin θ = 0.9849
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.2069438400918914, bound: 0.2069438400918914, limit: None }
-ssi.guide | behind: 54 nodes, step width 0.353 .. 0.811, ended by Boundary { t: -26.616159782793, bound: -26.616159782793, limit: None }
-ssi.branch | branch 1: nurbs degree 5 with 168 points over [-26.6162, 0.2069], closed: false, seed 0.000000007874513846143476 from its start
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.874e-9, sin θ = 0.9849
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.20694384009306496, bound: 0.20694384009306496, limit: None }
+ssi.guide | behind: 54 nodes, step width 0.353 .. 0.811, ended by Boundary { t: -26.61615978279057, bound: -26.61615978279057, limit: None }
+ssi.branch | branch 1: nurbs degree 5 with 168 points over [-26.6162, 0.2069], closed: false, seed 0.00000000787449612732736 from its start
 ssi.skip | start at [-498.0102183869805, -84.29432254902312, 5.923672663499246e-11] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 6 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]

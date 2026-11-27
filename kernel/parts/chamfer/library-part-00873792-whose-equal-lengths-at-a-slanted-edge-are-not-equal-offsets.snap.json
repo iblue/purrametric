@@ -12,16 +12,16 @@
       "edges": 38,
       "vertices": 24,
       "genus": 1,
-      "volume": 117316.01217153507,
-      "area": 22691.943942898386,
+      "volume": 117316.01217153505,
+      "area": 22691.94394289839,
       "centroid": [
-        9.59502534396762e-15,
-        -5.094042669628306e-15,
+        8.553247470662944e-15,
+        -2.0484701681391693e-15,
         12.7
       ],
       "min": [
-        -48.30691283193261,
-        -53.04493679197659,
+        -48.3069128319326,
+        -53.04493679197658,
         0.0
       ],
       "max": [
@@ -67,13 +67,13 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 156,
-        "CurveEvaluations": 4012,
-        "CurveSurfaceIntersections": 96,
-        "LeafCopies": 36,
-        "Projections": 708,
+        "Classifications": 108,
+        "CurveEvaluations": 3546,
+        "CurveSurfaceIntersections": 12,
+        "LeafCopies": 33,
+        "Projections": 424,
         "RootSteps": 48,
-        "SurfaceEvaluations": 2238,
+        "SurfaceEvaluations": 2262,
         "SurfaceIntersections": 12
       }
     }

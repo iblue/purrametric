@@ -12,12 +12,12 @@
       "edges": 28,
       "vertices": 18,
       "genus": 0,
-      "volume": 5882924.04400032,
-      "area": 211449.73803540584,
+      "volume": 5882924.0440003155,
+      "area": 211449.7380354059,
       "centroid": [
         -19.512342647757826,
-        -23.195818727416665,
-        53.13652756651846
+        -23.195818727416682,
+        53.136527566518396
       ],
       "min": [
         -101.77747703524295,
@@ -26,8 +26,8 @@
       ],
       "max": [
         78.12709814413807,
-        169.59259818576697,
-        296.36537663259725
+        169.592598185767,
+        296.36537663648016
       ],
       "faceNames": [
         "Fillet 10 · Blend(Edge(Revolve 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›), Revolve 3 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›))) ‹Fillet 10: Twin, Around(Merged(Fillet 9 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Circle 2), Revolve 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›)) ‹Revolve 3: Twin, Around(Revolve 1 · Side(Sketch 1 / Circle 1))›), Fillet 9 · Blend(Edge(Revolve 2 · Side(Sketch 1 / Circle 2), Revolve 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›)) ‹Revolve 3: Twin, Around(Revolve 3 · Side(Sketch 2 / Arc 1))›)))›",
@@ -110,7 +110,7 @@
       "counters": {
         "BandParts": 27,
         "Classifications": 66,
-        "CurveEvaluations": 23436,
+        "CurveEvaluations": 23448,
         "CurveSurfaceIntersections": 59,
         "Fits": 6,
         "IsolationParts": 348,
@@ -118,32 +118,32 @@
         "MarchingSteps": 184,
         "NewtonSolves": 802,
         "NewtonSteps": 526,
-        "Projections": 1869,
+        "Projections": 1873,
         "QuadratureIntervals": 1305,
-        "RootSteps": 1010,
-        "SurfaceEvaluations": 105200,
+        "RootSteps": 1011,
+        "SurfaceEvaluations": 105254,
         "SurfaceIntersections": 5
       }
     },
     {
       "feature": "Fillet 10",
       "counters": {
-        "BandParts": 1,
+        "BandParts": 5,
         "BlendSections": 808,
-        "Classifications": 52,
-        "CurveEvaluations": 28581,
-        "CurveSurfaceIntersections": 43,
+        "Classifications": 44,
+        "CurveEvaluations": 28811,
+        "CurveSurfaceIntersections": 26,
         "Fits": 7,
-        "IsolationParts": 225,
-        "LeafCopies": 29,
-        "MarchingSteps": 48,
-        "NewtonSolves": 2229,
-        "NewtonSteps": 2258,
-        "NotConverged": 22,
-        "Projections": 2485,
-        "QuadratureIntervals": 1975,
-        "RootSteps": 430,
-        "SurfaceEvaluations": 46319,
+        "IsolationParts": 387,
+        "LeafCopies": 28,
+        "MarchingSteps": 80,
+        "NewtonSolves": 2681,
+        "NewtonSteps": 2692,
+        "NotConverged": 23,
+        "Projections": 2499,
+        "QuadratureIntervals": 1946,
+        "RootSteps": 576,
+        "SurfaceEvaluations": 39260,
         "SurfaceIntersections": 2
       }
     }

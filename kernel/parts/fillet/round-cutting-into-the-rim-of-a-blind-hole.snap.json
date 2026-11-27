@@ -73,25 +73,25 @@
         "IsolationParts": 18,
         "LeafCopies": 3,
         "Projections": 331,
-        "SurfaceEvaluations": 454,
+        "SurfaceEvaluations": 474,
         "SurfaceIntersections": 1
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 34,
-        "CurveEvaluations": 3045,
-        "CurveSurfaceIntersections": 43,
-        "IsolationParts": 434,
-        "LeafCopies": 20,
+        "Classifications": 26,
+        "CurveEvaluations": 2880,
+        "CurveSurfaceIntersections": 17,
+        "IsolationParts": 450,
+        "LeafCopies": 21,
         "MarchingSteps": 64,
         "NewtonSolves": 142,
         "NewtonSteps": 153,
-        "Projections": 278,
+        "Projections": 210,
         "QuadratureIntervals": 37,
-        "RootSteps": 150,
-        "SurfaceEvaluations": 3354,
+        "RootSteps": 116,
+        "SurfaceEvaluations": 3182,
         "SurfaceIntersections": 3
       }
     }

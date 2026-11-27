@@ -171,6 +171,10 @@ pub(super) enum SheetCurveKind {
     /// The cross section of a blend at the end of its chain where no face of the body caps it: the edge between the
     /// blend and the planar end face that closes it there, sharp.
     Section,
+    /// The cap edge of a blend at the end of its chain (`super::cap`): the cut of the blend with the face of the body
+    /// that caps it there, from one cap point to the other, on that face with its curve there, sharp. The face ends
+    /// at it and borders the blend along it.
+    Cap(FaceId, PCurve),
     /// The rim of an end face on a support of its blend, from the vertex where the chain ends to the contact curve:
     /// on that face with its curve there, it ends the strip on it; sharp.
     EndOn(FaceId, PCurve),
@@ -230,14 +234,15 @@ impl SheetCurve {
 
 impl SheetCurveKind {
     /// The face of the body on whose surface the curve lies, where it is known: the support of a contact curve, inside
-    /// it or beyond it, the support on which the rim of an end face lies, and the support on which the cross section
-    /// of a blend that runs out lies.
+    /// it or beyond it, the support on which the rim of an end face lies, the support on which the cross section
+    /// of a blend that runs out lies, and the face of a cap edge.
     pub(super) fn surface_of(&self) -> Option<FaceId> {
         match self {
             SheetCurveKind::Contact(f, _)
             | SheetCurveKind::Off(f, _)
             | SheetCurveKind::EndOn(f, _)
-            | SheetCurveKind::RunOut(f, _) => Some(*f),
+            | SheetCurveKind::RunOut(f, _)
+            | SheetCurveKind::Cap(f, _) => Some(*f),
             SheetCurveKind::Cross
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Extension(_)
@@ -255,6 +260,7 @@ impl SheetCurveKind {
         match self {
             SheetCurveKind::Contact(f, _) | SheetCurveKind::Off(f, _) | SheetCurveKind::RunOut(f, _) => Some(*f),
             SheetCurveKind::EndOn(..)
+            | SheetCurveKind::Cap(..)
             | SheetCurveKind::Cross
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Extension(_)

@@ -1,0 +1,101 @@
+{
+  "test": "bugs/report-231228-hollow-of-a-sphere-with-a-collar-opened-at-the-end-of-the-collar",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 4,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 256041.9632266015,
+      "area": 256395.6003605031,
+      "centroid": [
+        -38.706923558940204,
+        -1.521492592488135e-13,
+        52.94346271914442
+      ],
+      "min": [
+        -213.18253831103996,
+        -79.99999999999918,
+        -79.99999999999918
+      ],
+      "max": [
+        79.99999999999798,
+        79.99999999999918,
+        195.60326360668188
+      ],
+      "faceNames": [
+        "Hollow 5 · Offset(Revolve 1 · Side(Sketch 1 / Circle 1))",
+        "Hollow 5 · Offset(Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))))",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)",
+        "Revolve 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))) Left)›)",
+        "Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 62,
+        "Projections": 7
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 163,
+        "Projections": 9,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 9,
+        "Classifications": 258,
+        "CurveEvaluations": 3289,
+        "CurveSurfaceIntersections": 9,
+        "FaceIntersections": 3,
+        "IsolationParts": 1021,
+        "LeafCopies": 6,
+        "Projections": 1399,
+        "SubdivisionPairs": 25,
+        "SurfaceEvaluations": 767,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Hollow 5",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 1560,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 5,
+        "IsolationParts": 295,
+        "LeafCopies": 4,
+        "MarchingSteps": 124,
+        "NewtonSolves": 204,
+        "NewtonSteps": 268,
+        "Projections": 94,
+        "QuadratureIntervals": 126,
+        "RootSteps": 4,
+        "SubdivisionPairs": 26,
+        "SurfaceEvaluations": 2711,
+        "SurfaceIntersections": 7
+      }
+    }
+  ]
+}

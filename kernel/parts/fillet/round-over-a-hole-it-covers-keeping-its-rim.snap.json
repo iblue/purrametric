@@ -47,14 +47,14 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 50,
+        "CurveEvaluations": 58,
         "Projections": 2
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 459,
+        "CurveEvaluations": 467,
         "Projections": 2,
         "SurfaceEvaluations": 396
       }
@@ -63,10 +63,10 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 8,
-        "CurveEvaluations": 135,
+        "CurveEvaluations": 155,
         "Projections": 9,
         "QuadratureIntervals": 4,
-        "SurfaceEvaluations": 8
+        "SurfaceEvaluations": 40
       }
     }
   ]

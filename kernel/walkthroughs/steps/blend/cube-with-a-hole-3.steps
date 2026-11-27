@@ -5,13 +5,13 @@ fold.surface | cylinder r=20
 fold.facing | normal Vec3 { x: 0.0, y: -0.7071067811865475, z: 0.7071067811865476 }, away from the centre Vec3 { x: 0.0, y: -0.7071067811865476, z: 0.7071067811865477 }: reversed false
 blend.B1 | cylinder r=20: normal_reversed false, radius 20, width 20.0000
 blend.B4 | edge over [0.000, 112.098], piece over [-40.000, 152.098]
+ssi.closed-form | cylinder r=20 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=20 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.B2 | piece 0 side 0 on FaceId(2): [Entering, Leaving, Entering, Leaving]; piece 0 side 1 on FaceId(3): [Entering, Leaving]
-blend.B6 | 1 pieces, 10 curves, 10 corners, supports [FaceId(2), FaceId(3)]
-blend.C1 | 10 corners became vertices, 6 edges of the body split at them, 10 curves became edges
-ssi.closed-form | cylinder r=20 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=20 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+blend.B6 | 1 pieces, 6 curves, 6 corners, supports [FaceId(2), FaceId(3)]
+blend.C1 | 6 corners became vertices, 6 edges of the body split at them, 6 curves became edges
 ssi.no-closed-form | cylinder r=20 x cylinder r=10.395323306109827: no closed form applies to this position
 ssi.region | a = cylinder r=20, b = cylinder r=10.395323306109827, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -6.283185307179586, y: -40.0 }, max: Vec2 { x: 0.0, y: 140.0 } }
 ssi.clean | 2 start points, 2 after merging those within the tolerance
@@ -24,10 +24,10 @@ ssi.branch | branch 0: nurbs degree 5 with 138 points over [-0.0035, 44.8104], c
 ssi.skip | start at [16.04837970565056, -19.16996748989852, 100.0] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-blend.C2 | 3 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(7)); 16 points
-blend.C3 | 16 points in 10 groups
+blend.C2 | 1 cuts: piece 0 x Face(FaceId(7)); 8 points
+blend.C3 | 8 points in 6 groups
 blend.C4 | 2 strips: [FaceId(3), FaceId(9)]
 blend.C5 | rerouted {FaceId(4), FaceId(6), FaceId(7)}, lost {FaceId(3), FaceId(9)}
-blend.C6 | 4 regions, 1 kept
+blend.C6 | 2 regions, 1 kept
 blend.C7 | 1 new faces
 blend.D | check_topology: 0 errors

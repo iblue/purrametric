@@ -366,8 +366,8 @@ after = 5
 
 [[step]]
 key = "blend.B4"
-title = "B4 · Extension"
-text = "The sheet reaches beyond every end of a chain as far as the geometry at its vertex asks (cap_reach), so that the face that caps it cuts it inside the sheet, off its rim. The code decides this before the crossings of B2, because those run over the extended range."
+title = "B4 · Caps and extension"
+text = "At an open end of a chain the face beyond both supports at the vertex caps the blend: per side the cap point is the first place along the edge of the support at the vertex where the ball that touches it there also touches the other support (first_reaching). The sheet reaches beyond the end as far as the geometry at its vertex asks (cap_reach) and the cap points need; the code decides this before the crossings of B2, because those run over the extended range. Where every open end of the sheet has its cap, each piece ends at its cap edge, the cut of the blend with that face from one cap point to the other; otherwise the face that caps an end cuts the sheet inside it, off its rim."
 file = "operations/src/blend/trace.rs"
 anchor = "let at_end = cap_reach(world, edge, k, &blends[i], widest)?;"
 before = 1
