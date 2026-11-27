@@ -1865,12 +1865,17 @@ fn follows_feet(surface: &Surface) -> bool {
     )
 }
 
-/// The curve unrolled into the parameter plane of `surface` at ascending parameters, refined until no step changes a
-/// coordinate by more than [`UNROLL_MAX_STEP`] and every sample can be the nearest point of the surface
-/// ([`step_to`]): the reference for unrolling every point the fit asks for.
-fn unrolled(curve: &Curve, surface: &Surface, t0: f64, t1: f64) -> Result<Vec<(f64, Vec2)>, IntersectionError> {
+/// The curve unrolled into the parameter plane of `surface` at ascending parameters from `start`, the place of the
+/// point at t0, refined until no step changes a coordinate by more than [`UNROLL_MAX_STEP`] and every sample can be
+/// the nearest point of the surface ([`step_to`]): the reference for unrolling every point the fit asks for.
+fn unrolled(
+    curve: &Curve,
+    surface: &Surface,
+    t0: f64,
+    t1: f64,
+    start: Vec2,
+) -> Result<Vec<(f64, Vec2)>, IntersectionError> {
     let spans = curve.spans(t0, t1);
-    let start = inverse_at(curve, surface, t0, t0, t1, None);
     let mut table = vec![(t0, start)];
     for w in spans.windows(2) {
         for k in 1..=UNROLL_SAMPLES_PER_SPAN {
@@ -2023,7 +2028,7 @@ pub(crate) fn uv_box_on(
         compare_exact(reach, 0.0, "a reach, whose sign is a precondition checked as given") != Ordering::Less,
         "a reach is not negative, got {reach}"
     );
-    let table = unrolled(curve, surface, t0, t1)?;
+    let table = unrolled(curve, surface, t0, t1, inverse_at(curve, surface, t0, t0, t1, None))?;
     let grow = surface.parameter_reach(table.iter().map(|&(_, uv)| uv), reach);
     let uv = Box2::from_points(table.iter().map(|&(_, uv)| uv).chain(tops_between_samples(&table)));
     let grown = Box2::new(uv.min - grow, uv.max + grow);
@@ -2071,6 +2076,31 @@ pub(crate) fn pcurve_on(
     t1: f64,
     closed: bool,
 ) -> Result<(PCurve, f64), IntersectionError> {
+    let start = inverse_at(curve, surface, t0, t0, t1, None);
+    pcurve_on_from(curve, surface, (t0, t1), closed, start)
+}
+
+/// [`pcurve_on`] with the curve in the parameter plane starting at `start`, the place of the point at t0 that the
+/// caller chose where the surface reaches that point from several places that are no period apart (a blend along a
+/// half circle, whose continuation reaches the end of its own range through the other half): every later point is
+/// unrolled from it, as from the inverse there in [`pcurve_on`].
+///
+/// # Preconditions
+/// Those of [`pcurve_on`]; `start` is a place of the point of the curve at t0 on the surface, within the linear
+/// resolution.
+///
+/// # Errors
+/// As for [`pcurve_on`].
+///
+/// # Cost
+/// As for [`pcurve_on`], without the inverse at t0.
+pub(crate) fn pcurve_on_from(
+    curve: &Curve,
+    surface: &Surface,
+    (t0, t1): (f64, f64),
+    closed: bool,
+    start: Vec2,
+) -> Result<(PCurve, f64), IntersectionError> {
     Trace::span(Span::PCurveOnSurface, Module::GeometricAlgorithms, || {
         assert!(
             compare_exact(
@@ -2091,7 +2121,7 @@ pub(crate) fn pcurve_on(
                 curve.period()
             );
         }
-        let table = unrolled(curve, surface, t0, t1)?;
+        let table = unrolled(curve, surface, t0, t1, start)?;
         let exact = |t: f64| -> Result<Vec2, SolveError> {
             Ok(inverse_at(curve, surface, t, t0, t1, Some(reference(&table, t))))
         };
@@ -4341,7 +4371,8 @@ mod tests {
         let arc = Curve::Circle(pm_geometry::Circle::new(frame, radius));
         let (t0, t1) = (0.0, 1.0);
         let fitted = pcurve_on(&arc, &triangle, t0, t1, false).expect("a smooth curve");
-        let table = unrolled(&arc, &triangle, t0, t1).expect("the inverse along the curve");
+        let start = inverse_at(&arc, &triangle, t0, t0, t1, None);
+        let table = unrolled(&arc, &triangle, t0, t1, start).expect("the inverse along the curve");
         let exact = |t: f64| Ok(inverse_at(&arc, &triangle, t, t0, t1, Some(reference(&table, t))));
         let general = triangle
             .fit_pcurve(fit_breaks(&arc, t0, t1), None, exact)

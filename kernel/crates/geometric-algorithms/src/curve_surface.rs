@@ -67,7 +67,7 @@ use pm_numerics::{
     same_parameter, second_order_reach, smaller_exact, sqrt,
 };
 
-use crate::create::{distance_along, in_plane, inverse_at, on_cylinder};
+use crate::create::{distance_along, in_plane, inverse_at, on_cylinder, pcurve_on_from};
 use crate::curve_curve::{Beyond, PROBE_GROWTH, data_range, nothing_beyond};
 use crate::curve_distance::{foot_accuracy, foot_motion, is_longer_than, project, samples, with_moving_foot};
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, RIM_PLACE_SHARE, Tree};
@@ -1429,7 +1429,7 @@ impl<'g> Job<'g> {
     /// The fit, and one evaluation of curve, curve in the parameter plane and surface per start value.
     fn fitted(&self, t0: f64, t1: f64, deviation: f64) -> Result<CurveSurfaceSection, IntersectionError> {
         let closed = self.curve.period().is_some_and(|p| same_parameter(t1 - t0, p));
-        let (pcurve, _) = self.curve.pcurve_on(self.surface, t0, t1, closed)?;
+        let (pcurve, _) = pcurve_on_from(self.curve, self.surface, (t0, t1), closed, self.fit_start(t0, t1))?;
         let off_fit = self.distance_from(&pcurve, t0, t1);
         let deviation = larger_exact(
             off_fit,
@@ -1437,6 +1437,30 @@ impl<'g> Job<'g> {
             "distances from the fit and of the curve, the larger of which is the deviation",
         );
         Ok(section(t0, t1, pcurve, deviation))
+    }
+
+    /// The place on the surface where the fit of a section over [t0, t1] starts: the inverse of the surface there
+    /// ([`inverse_at`], as for [`crate::GeometricAlgorithmsCurve::pcurve_on`]), unless the surface reaches the point
+    /// also from a place in `uv` that is not the same ([`SurfaceEval::is_same_place`]): a blend along a half circle
+    /// mirrored at the plane of its ends, whose continuation reaches the end of its own range through the other half.
+    /// The points of the job are those whose foot lies in `uv` ([`Job::located`]), and so is the start of its
+    /// sections. The place in `uv` is the foot over it ([`Job::projected`]) where the point lies within the tolerance
+    /// of it; the two places of one point then lie within twice the tolerance of each other.
+    ///
+    /// # Cost
+    /// An inverse, a projection over `uv` and two evaluations of the surface.
+    fn fit_start(&self, t0: f64, t1: f64) -> Vec2 {
+        let inverse = inverse_at(self.curve, self.surface, t0, t0, t1, None);
+        let (foot, distance) = self.projected(self.curve.eval(t0));
+        let in_uv = match classify(distance, self.tol) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        if in_uv && !self.surface.is_same_place(inverse, foot, 2.0 * self.tol) {
+            foot
+        } else {
+            inverse
+        }
     }
 
     /// The largest distance of the curve from the image of `pcurve` on the surface at the same parameter, at the
@@ -3355,6 +3379,60 @@ mod tests {
             let t = 2.0 * f64::from(k) / 8.0;
             let (a, b) = (x.sections[0].pcurve.eval(t), y.sections[0].pcurve.eval(t));
             assert!(surface.eval(a.x, a.y).dist(surface.eval(b.x, b.y)) <= TOL, "at {t}");
+        }
+    }
+
+    #[test]
+    fn a_section_starting_where_a_closed_surface_meets_itself_starts_at_the_place_in_the_region() {
+        // The extrusion of a closed cubic B-spline with clamped knots, symmetric about the plane y = 0: not periodic,
+        // closed, the same line at u = 0 and u = 4. The same profile mirrored at the plane y = 0 is the same
+        // point set run the other way, whose extrusion carries in no way the job can use oblique lines from that line:
+        // one into u = 0..1 of the surface, one into u = 4..3. Over the region on its side each section starts at the
+        // place of the line there, whichever the inverse of the surface at the start would give, and lies on both over
+        // its range: from the other place the curve in the parameter plane would have to jump across the surface.
+        use pm_geometry::{KnotVector, NurbsCurve};
+        let profile = |y: f64| {
+            let corners = [
+                (3.0, 0.0),
+                (3.0, 3.0),
+                (-3.0, 3.0),
+                (-3.0, 0.0),
+                (-3.0, -3.0),
+                (3.0, -3.0),
+                (3.0, 0.0),
+            ];
+            let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 4.0, 4.0];
+            let points = corners.iter().map(|&(a, b)| Vec3::new(a, y * b, 0.0)).collect();
+            let knots = Arc::new(KnotVector::new(3, knots, false).expect("clamped"));
+            let nurbs = NurbsCurve::new(knots, points, Vec::new()).expect("a rounded square");
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(Curve::Nurbs(Arc::new(nurbs)), Vec3::Z)))
+        };
+        let (surface, mirrored) = (profile(1.0), profile(-1.0));
+        assert_eq!(surface.periods(), (None, None), "closed, not periodic");
+        for (start, side) in [
+            (
+                Vec2::new(4.0, 0.0),
+                Box2::new(Vec2::new(0.0, -6.0), Vec2::new(1.5, 6.0)),
+            ),
+            (
+                Vec2::new(0.0, 0.0),
+                Box2::new(Vec2::new(2.5, -6.0), Vec2::new(4.0, 6.0)),
+            ),
+        ] {
+            let along = if start.x > 2.0 { -1.0 } else { 1.0 };
+            let oblique = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(
+                mirrored.clone(),
+                PCurve::Line2(Line2::new(start, Vec2::new(along, 0.5))),
+            )));
+            let x = intersect_surface(&oblique, &surface, 0.0, 1.0, side, TOL).expect("a fitted section");
+            assert!(x.sections.len() == 1, "{x:?}");
+            let s = &x.sections[0];
+            assert_eq!((s.t0, s.t1), (0.0, 1.0));
+            for t in [0.0, 0.5, 1.0] {
+                let uv = s.pcurve.eval(t);
+                assert!(side.expanded(TOL).contains(uv), "at {t}: {uv:?} beyond {side:?}");
+            }
+            fitted_on_both(&oblique, &surface, s);
         }
     }
 
