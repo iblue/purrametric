@@ -17,7 +17,7 @@
       "centroid": [
         29.154307791404747,
         -1.6023815680757922,
-        5.9170853495808776e-9
+        5.917087147685021e-9
       ],
       "min": [
         -0.7000000001878988,
@@ -213,15 +213,15 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 55,
-        "CurveEvaluations": 2172,
-        "CurveSurfaceIntersections": 32,
-        "IsolationParts": 878,
-        "LeafCopies": 40,
-        "Projections": 355,
-        "RootSteps": 92,
-        "SurfaceEvaluations": 1699,
-        "SurfaceIntersections": 5
+        "Classifications": 36,
+        "CurveEvaluations": 1698,
+        "CurveSurfaceIntersections": 4,
+        "IsolationParts": 728,
+        "LeafCopies": 39,
+        "Projections": 150,
+        "RootSteps": 20,
+        "SurfaceEvaluations": 1234,
+        "SurfaceIntersections": 4
       }
     },
     {
@@ -298,15 +298,15 @@
     {
       "feature": "Fillet 4",
       "counters": {
-        "Classifications": 114,
-        "CurveEvaluations": 3370,
-        "CurveSurfaceIntersections": 64,
-        "IsolationParts": 1582,
-        "LeafCopies": 30,
-        "Projections": 603,
-        "RootSteps": 182,
-        "SurfaceEvaluations": 2256,
-        "SurfaceIntersections": 9
+        "Classifications": 80,
+        "CurveEvaluations": 2504,
+        "CurveSurfaceIntersections": 8,
+        "IsolationParts": 1456,
+        "LeafCopies": 28,
+        "Projections": 244,
+        "RootSteps": 38,
+        "SurfaceEvaluations": 1424,
+        "SurfaceIntersections": 8
       }
     },
     {
@@ -340,7 +340,7 @@
         "Classifications": 190,
         "CurveEvaluations": 7808,
         "CurveSurfaceIntersections": 8,
-        "LeafCopies": 105,
+        "LeafCopies": 96,
         "Projections": 1020,
         "QuadratureIntervals": 144,
         "RootSteps": 151,
@@ -351,9 +351,9 @@
       "feature": "Fillet 8",
       "counters": {
         "Classifications": 274,
-        "CurveEvaluations": 9973,
-        "LeafCopies": 112,
-        "Projections": 1295,
+        "CurveEvaluations": 9979,
+        "LeafCopies": 98,
+        "Projections": 1301,
         "QuadratureIntervals": 1824,
         "SurfaceEvaluations": 6202
       }

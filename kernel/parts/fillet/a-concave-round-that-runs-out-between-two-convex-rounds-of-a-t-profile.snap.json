@@ -152,15 +152,15 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 28,
-        "CurveEvaluations": 1325,
-        "CurveSurfaceIntersections": 24,
-        "IsolationParts": 530,
-        "LeafCopies": 15,
-        "Projections": 171,
-        "RootSteps": 46,
-        "SurfaceEvaluations": 1111,
-        "SurfaceIntersections": 3
+        "Classifications": 18,
+        "CurveEvaluations": 1094,
+        "CurveSurfaceIntersections": 6,
+        "IsolationParts": 364,
+        "LeafCopies": 14,
+        "Projections": 78,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 875,
+        "SurfaceIntersections": 2
       }
     },
     {
@@ -171,7 +171,7 @@
         "CurveSurfaceIntersections": 188,
         "Fits": 24,
         "IsolationParts": 25914,
-        "LeafCopies": 74,
+        "LeafCopies": 70,
         "NewtonSolves": 12,
         "NewtonSteps": 20,
         "Projections": 1474,

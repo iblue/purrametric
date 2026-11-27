@@ -5,9 +5,13 @@
 //! edge is the cut of the blend surface with that face, traced from one point to the other. The contact curves end
 //! at the cap points, and the piece ends at the cap edge: it lies behind the face that caps it.
 //!
+//! The face shrinks to the cap where the blend is convex, and the cap runs inside it; it grows up to the cap where the
+//! blend is concave, and the cap runs beside it on its surface.
+//!
 //! The cap is built where the edges of both supports at the vertex are sharp, one face lies beyond both of them, each
-//! cap point lies inside its edge, and the cut runs inside that face from one point to the other ([`cap_points`],
-//! [`PieceCap::traced`]); elsewhere both say none, and the end is decided by the extension of the sheet beyond it.
+//! cap point lies inside its edge, and the cut runs from one point to the other on the side of the boundary of that
+//! face the convexity gives ([`cap_points`], [`PieceCap::traced`]); elsewhere both say none, and the end is decided by
+//! the extension of the sheet beyond it.
 
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
@@ -61,6 +65,9 @@ pub(super) struct CapPoint {
 pub(super) struct CapEnd {
     /// The face beyond both supports at the vertex.
     pub face: FaceId,
+    /// The blend is convex: it takes material, the face shrinks to the cap, and the cap edge runs inside it. Where it
+    /// is concave it adds material, and the face grows up to the cap, which runs beside it on its surface.
+    pub convex: bool,
     /// The cap points, left and right.
     pub points: [CapPoint; 2],
 }
@@ -170,6 +177,7 @@ pub(super) fn cap_points(
     };
     Some(CapEnd {
         face,
+        convex,
         points: [point(0, x0)?, point(1, x1)?],
     })
 }
@@ -227,7 +235,9 @@ impl PieceCap {
     /// ([`GeometricAlgorithmsSurface::intersect_through`]), with the place along the edge of both points and the
     /// farthest place of the cap outwards, the end `k` of the piece (0 at its start, 1 at its end). None where no
     /// branch runs between both points or the branch crosses the boundary of the cap face between them: the way of
-    /// the cap goes on over another face there.
+    /// the cap goes on over another face there. None either where the branch lies on the wrong side of that boundary:
+    /// inside the face for a concave blend, which lets the face grow up to the cap, beside it for a convex one, which
+    /// lets it shrink.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] where the intersection or the crossings with the boundary of the face fail.
@@ -286,7 +296,12 @@ impl PieceCap {
         };
         let inner = crossings.iter().any(|c| !at_a_point(c.t0) || !at_a_point(c.t1));
         let middle = branch.pcurve_b.eval((branch.t0 + branch.t1) / 2.0);
-        if inner || face.classify(middle) != Containment::Inside {
+        let expected = if end.convex {
+            Containment::Inside
+        } else {
+            Containment::Outside
+        };
+        if inner || face.classify(middle) != expected {
             return Ok(None);
         }
         let ends = if forward {
@@ -499,6 +514,48 @@ mod tests {
                 assert!(
                     (x.x - e.curve().eval(end).x).abs() < NEAR,
                     "the cap lies in the end face: {x:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_concave_round_ends_at_caps_beside_its_end_faces_which_grow_up_to_them() {
+        // An L prism, its inner edge along z at (5, 5) between the sides x = 5 and y = 5: the ball of radius r touches
+        // them at (5 + r, 5) and (5, 5 + r) about the centre (5 + r, 5 + r), and the caps in the end faces z = ±30 run
+        // through the notch, beside those faces.
+        let mut world = World::new();
+        let body = prism(
+            &mut world,
+            1,
+            &[
+                (0.0, 0.0),
+                (20.0, 0.0),
+                (20.0, 5.0),
+                (5.0, 5.0),
+                (5.0, 20.0),
+                (0.0, 20.0),
+            ],
+        );
+        let edge = edge_between(&world, body, Vec3::new(5.0, 5.0, -30.0), Vec3::new(5.0, 5.0, 30.0));
+        let traced = traced(&world, body, edge);
+        let piece = &traced.pieces[0];
+        assert!(matches!(traced.ends[0], [PieceEnd::Cap, PieceEnd::Cap]));
+        for cap in piece.caps.iter().map(|c| c.as_ref().expect("both ends are capped")) {
+            let z = cap.points[0].position.z;
+            let points: Vec<Vec3> = cap.points.iter().map(|p| p.position).collect();
+            assert!(holds(&points, Vec3::new(5.0 + RADIUS, 5.0, z)), "{points:?}");
+            assert!(holds(&points, Vec3::new(5.0, 5.0 + RADIUS, z)), "{points:?}");
+            let centre = Vec3::new(5.0 + RADIUS, 5.0 + RADIUS, z);
+            for t in cap.samples() {
+                let x = cap.curve.eval(t);
+                assert!(
+                    (x.dist(centre) - RADIUS).abs() < NEAR,
+                    "the cap is the cross section: {x:?}"
+                );
+                assert!(
+                    x.x > 5.0 - NEAR && x.y > 5.0 - NEAR,
+                    "the cap runs through the notch: {x:?}"
                 );
             }
         }
