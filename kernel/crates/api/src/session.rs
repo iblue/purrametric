@@ -25,8 +25,8 @@ use crate::evaluate::{
 };
 use crate::export::step_file;
 use crate::features::{
-    Input, apply_edit, base_plane_views, connector_views, consumed_in_edit, feature_at, marker_views, names_in_edit,
-    parameter_views, part_view, seed_parameter_views, sketch_feature,
+    Input, apply_edit, base_plane_views, connector_views, feature_at, marker_views, names_in_edit, parameter_views,
+    part_view, seed_parameter_views, shown_in_edit, sketch_feature,
 };
 use crate::file::{read_part, write_part};
 use crate::measure::mass_properties_view;
@@ -325,10 +325,10 @@ fn new_part(config: &SessionConfig) -> Part {
     Part::new(config.sink.clone())
 }
 
-/// The features of `part` whose sketches or planes the views of an edit leave out: the hidden ones except those in
-/// `shown`, the sketches and planes the edited feature consumes ([`consumed_in_edit`]). While the user
-/// edits a feature, its sketches are shown, also where the model hides them as consumed, so that the user sees and
-/// picks what the feature is made of; the part keeps whether they are hidden.
+/// The features of `part` whose sketches, planes or points the views of an edit leave out: the hidden ones except
+/// those in `shown`, the edited feature and the sketches and planes it consumes ([`shown_in_edit`]). While the user
+/// edits a feature, what it makes and what it is made of are shown, also where the model hides them as consumed, so
+/// that the user sees what changes and picks what the feature is made of; the part keeps whether they are hidden.
 ///
 /// # Cost
 /// O(features · shown).
@@ -808,8 +808,8 @@ impl SessionState {
 
     /// The preview of an edit: the part with the edit applied, on a clone, and its state in the preview view; for a
     /// change of an existing feature also the state before it in the base view; and the hidden reference geometry of
-    /// the input for hover. All views at `quality`; the preview and the base view show the sketches and planes the
-    /// edited feature consumes, hidden or not ([`hidden_except`]).
+    /// the input for hover. All views at `quality`; the preview and the base view show the sketch, plane or point of
+    /// the edited feature and the sketches and planes it consumes, hidden or not ([`hidden_except`]).
     ///
     /// # Cost
     /// The regeneration of the edit and the updates of the views ([`ViewCache::update`]). The base view does not
@@ -823,7 +823,7 @@ impl SessionState {
         writer: &mut EnvelopeWriter,
     ) -> Result<ReplyBody, Refusal> {
         let step = self.edited(edit, RegenerationScope::EditedFeature)?;
-        let shown = consumed_in_edit(&self.history.current().part, &step.part, edit, &self.names);
+        let shown = shown_in_edit(&self.history.current().part, &step.part, edit, &self.names);
         let hidden = hidden_except(&step.part, &shown);
         // A replaced feature's input lies before it; the input of an inserted one is what the main view shows already.
         let replaced = match edit {

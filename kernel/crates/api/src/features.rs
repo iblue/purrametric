@@ -2148,21 +2148,28 @@ fn follow_consumption(part: &mut Part, before: &[Name]) {
     }
 }
 
-/// The sketches and construction planes the feature of an edit consumes ([`Feature::consumes`]): for an inserted
-/// feature what it consumes in `edited`, the part with the edit applied; for a replaced one also what it consumed in
-/// `part`, the part before the edit, so that a sketch stays in the set while the user takes its regions out of the
-/// feature. Empty for the other edits.
+/// The features whose own sketch, construction plane or construction point the views of an edit show whether the
+/// part hides it or not: the feature the edit inserts or replaces, which is what the user is editing, and the
+/// sketches and construction planes it consumes ([`Feature::consumes`]). For an inserted feature what it consumes in
+/// `edited`, the part with the edit applied; for a replaced one also what it consumed in `part`, the part before the
+/// edit, so that a sketch stays in the set while the user takes its regions out of the feature. Empty for the other
+/// edits.
 ///
 /// # Cost
 /// The consumed names of one or two features.
-pub(crate) fn consumed_in_edit(part: &Part, edited: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<Name> {
-    let mut consumed = edited_at(edited, edit, names).map_or_else(Vec::new, |at| edited.features()[at].consumes());
+pub(crate) fn shown_in_edit(part: &Part, edited: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<Name> {
+    let mut shown = edited_at(edited, edit, names).map_or_else(Vec::new, |at| {
+        let feature = &edited.features()[at];
+        let mut shown = vec![feature.name().clone()];
+        shown.extend(feature.consumes());
+        shown
+    });
     if let FeatureEdit::Replace { feature, .. } = edit
         && let Ok(at) = feature_at(part, *feature, names)
     {
-        consumed.extend(part.features()[at].consumes());
+        shown.extend(part.features()[at].consumes());
     }
-    consumed
+    shown
 }
 
 /// The change of [`apply_edit`] itself, before the consumed sketches and planes follow it.

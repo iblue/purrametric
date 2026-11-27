@@ -5587,6 +5587,68 @@ fn offset_plane(base: PlaneChoice, distance: f64, flip: bool) -> FeatureSpec {
 }
 
 #[test]
+fn the_preview_of_a_hidden_plane_shows_the_plane_while_it_is_edited() {
+    // A plane 10 before the front plane with a sketch on it: the sketch consumes the plane, and the model hides it.
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let front = PlaneChoice::Base {
+        plane: BasePlane::Front,
+    };
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: offset_plane(front, 10.0, false),
+        },
+        quality: None,
+    }));
+    let plane = inserted.features[0].name;
+    let (with_sketch, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::On { reference: plane },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    assert!(with_sketch.features[0].hidden);
+    assert!(views[0].planes.is_empty(), "the model hides the consumed plane");
+
+    // Edited, the plane is what the user changes: its preview shows it where the edit puts it, and the part keeps
+    // it hidden.
+    let (edited, views, parameters) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: plane,
+            spec: offset_plane(front, 12.0, false),
+        },
+        quality: None,
+    }));
+    assert!(edited.features[0].hidden, "the part keeps the plane hidden");
+    assert_eq!(views[0].kind, ViewKind::Preview);
+    assert_eq!(views[0].planes.len(), 1);
+    assert_eq!(views[0].planes[0].name, plane);
+    assert_eq!(views[0].planes[0].frame.origin, [0.0, -12.0, 0.0]);
+    assert_eq!(parameters[0].parameter, FeatureParameter::Distance);
+
+    // Another feature edited, which does not lie on the plane: the plane stays hidden in its views, and the new one
+    // is shown.
+    let (other, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: offset_plane(front, 3.0, false),
+        },
+        quality: None,
+    }));
+    let new = other.features[2].name;
+    assert_eq!(views[0].planes.iter().map(|p| p.name).collect::<Vec<_>>(), [new]);
+
+    let (ended, views) = part(ui.send(RequestBody::EndPreview));
+    assert!(ended.features[0].hidden);
+    assert!(views.is_empty(), "ending the preview leaves the main view as it was");
+}
+
+#[test]
 fn a_plane_offset_from_front_carries_a_sketch_that_extrudes_hides_and_is_saved() {
     let mut ui = Ui::new();
     ui.send(RequestBody::Hello {
