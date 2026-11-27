@@ -7012,7 +7012,8 @@ impl<'w> Builder<'w> {
             }),
             CapPointOn::Edge(edge, t) => self.corners.add(point.position, tol, CornerOn::Edge(*edge, *t)),
             CapPointOn::Vertex(w) => self.corners.add(point.position, tol, CornerOn::Vertex(*w)),
-            CapPointOn::Mitre => self.corners.add(point.position, tol, CornerOn::Nothing),
+            // Outside the support and outside the body, where the cap meets the contact curve beyond its exit.
+            CapPointOn::Over(..) | CapPointOn::Mitre => self.corners.add(point.position, tol, CornerOn::Nothing),
         }
     }
 
@@ -7045,6 +7046,7 @@ impl<'w> Builder<'w> {
             let (kind, shared) = match segment.against {
                 CapAgainst::Face(face) => (SheetCurveKind::Cap(face, segment.on_face.clone()), None),
                 CapAgainst::Piece(other) => (SheetCurveKind::Mitre, Some([index.min(other), index.max(other)])),
+                CapAgainst::Beyond(_) => (SheetCurveKind::Free, None),
             };
             // The mitre is one curve of both pieces, made by the first of them, between the same corners.
             let known = shared.and_then(|pair| self.mitres.get(&pair).copied());
