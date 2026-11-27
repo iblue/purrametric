@@ -12,8 +12,8 @@ use std::sync::Arc;
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
     Box2, Box3, Comparison, MODEL_EXTENT, Placement, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact,
-    compare_exact, compare_parameters, is_finite_range, is_sliver, larger_exact, part_at, part_bound, same_parameter,
-    smaller_exact, total_order_key,
+    compare_exact, compare_parameters, compare_with_tolerance, is_finite_range, is_sliver, larger_exact, largest_exact,
+    parameter_resolution_at, part_at, part_bound, same_parameter, smaller_exact, total_order_key,
 };
 
 use crate::approximation::{composed_surface_bounds, half_widths, second_derivative_bounds};
@@ -126,6 +126,28 @@ impl PartialEq for SurfaceCurve {
     }
 }
 
+/// How many spans between `knots` a curve crosses whose box they were asked over: `knots` ascend, from one bound of
+/// the box to the other, and the box is grown beyond the curve by up to `grown`. A knot counts where it lies deeper
+/// inside the box than that growth by more than `grown`; a knot at an end of the curve lies about `grown` inside the
+/// box, and the curve does not reach the span beyond it.
+///
+/// # Returns
+/// One more than the knots that count; 1 for fewer than three knots.
+///
+/// # Cost
+/// O(knots).
+fn crossed(knots: &[f64], grown: f64) -> usize {
+    let (Some(&lo), Some(&hi)) = (knots.first(), knots.last()) else {
+        return 1;
+    };
+    let deep = |depth: f64| match compare_with_tolerance(depth, grown, grown) {
+        Comparison::Greater => true,
+        Comparison::Within | Comparison::Less => false,
+    };
+    let inner = knots.get(1..knots.len() - 1).unwrap_or(&[]);
+    1 + inner.iter().filter(|&&knot| deep(knot - lo) && deep(hi - knot)).count()
+}
+
 impl SurfaceCurve {
     /// The curve `pcurve` describes on `surface`.
     ///
@@ -202,15 +224,26 @@ impl SurfaceCurve {
         self.surface.region_about_line(self.pcurve.bounding_box(t0, t1))
     }
 
-    /// How many spans of the surface the box of the curve in the parameter plane over [s0, s1] meets, the larger
-    /// number of u and v: into so many equal parts a span of the curve is divided. A plane has a single span, so its
-    /// curves need no box (the curves of the parameter planes carried onto a plane to be intersected there).
+    /// How many spans of the surface the curve in the parameter plane crosses over [s0, s1], the larger number of u
+    /// and v: into so many equal parts a span of the curve is divided. They are the spans of the surface that the box
+    /// of the curve there meets, but for those it meets only by what a box is grown beyond its curve ([`crossed`]): a
+    /// span of the curve that lies on one span of the surface, its ends on the knots, is one part. A plane has a
+    /// single span, so its curves need no box (the curves of the parameter planes carried onto a plane to be
+    /// intersected there).
     fn parts(&self, s0: f64, s1: f64) -> usize {
         if let Surface::Plane(_) = self.surface {
             return 1;
         }
-        let (us, vs) = self.surface.spans(self.pcurve.bounding_box(s0, s1));
-        us.len().max(vs.len()).saturating_sub(1).max(1)
+        let held = self.pcurve.bounding_box(s0, s1);
+        let (us, vs) = self.surface.spans(held);
+        // What a box in the parameter plane is grown by for the rounding of its computation: the parameter resolution
+        // at its largest coordinate.
+        let grown = parameter_resolution_at(largest_exact(
+            [held.min.y.abs(), held.max.x.abs(), held.max.y.abs()],
+            held.min.x.abs(),
+            "coordinates of one box, the largest of which scales it; a tie changes nothing",
+        ));
+        crossed(&us, grown).max(crossed(&vs, grown))
     }
 
     /// The division of the span [s0, s1] of the curve in the parameter plane, kept.
@@ -878,6 +911,73 @@ mod tests {
             PCurve::Line2(Line2::new(Vec2::new(0.3, 0.4), Vec2::new(1.0, 0.0))),
             PCurve::Line2(Line2::new(Vec2::new(0.3, -0.6), Vec2::new(0.0, 1.0))),
         ]
+    }
+
+    /// The places of the control points of a cubic with the clamped knots `knots` at which it is its own parameter:
+    /// the mean of every three knots in a row, the first and the last left out.
+    fn own_parameter(knots: &[f64]) -> Vec<f64> {
+        knots[1..knots.len() - 1]
+            .windows(3)
+            .map(|w| (w[0] + w[1] + w[2]) / 3.0)
+            .collect()
+    }
+
+    /// A flat surface over [0, 3] × [0, 1], cubic along u with knots at u = 1 and 2: the point (u, v, 0).
+    fn three_spans() -> Surface {
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0];
+        let points = own_parameter(&knots)
+            .into_iter()
+            .flat_map(|u| [Vec3::new(u, 0.0, 0.0), Vec3::new(u, 1.0, 0.0)])
+            .collect();
+        let along = std::sync::Arc::new(KnotVector::new(3, knots, false).expect("knots"));
+        let across = std::sync::Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+        Surface::Nurbs(std::sync::Arc::new(
+            crate::NurbsSurface::new(along, across, points, Vec::new()).expect("a surface"),
+        ))
+    }
+
+    /// The line v = 0.5 from u = 0 to 3 with the parameter u, as a cubic with the clamped knots `knots`.
+    fn along_u(knots: Vec<f64>) -> PCurve {
+        let points = own_parameter(&knots).into_iter().map(|u| Vec2::new(u, 0.5)).collect();
+        let knots = std::sync::Arc::new(KnotVector::new(3, knots, false).expect("knots"));
+        PCurve::Nurbs2(std::sync::Arc::new(
+            NurbsCurve2::new(knots, points, Vec::new()).expect("a line"),
+        ))
+    }
+
+    #[test]
+    fn a_span_of_a_curve_is_divided_by_the_knots_of_the_surface_it_crosses() {
+        // One span over the three spans of the surface: three parts.
+        let one = SurfaceCurve::new(three_spans(), along_u(vec![0.0, 0.0, 0.0, 0.0, 3.0, 3.0, 3.0, 3.0]));
+        assert_eq!(one.spans(0.0, 3.0), vec![0.0, 1.0, 2.0, 3.0]);
+        // The same line with its own knots on those of the surface: each of its spans lies on one span of the
+        // surface, ends at its knots and is one part, although its box, grown for rounding, reaches past them.
+        let own = SurfaceCurve::new(
+            three_spans(),
+            along_u(vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0]),
+        );
+        assert_eq!(own.spans(0.0, 3.0), vec![0.0, 1.0, 2.0, 3.0]);
+        // Knots of its own between those of the surface: a span that crosses one knot of the surface is two parts.
+        let between = SurfaceCurve::new(
+            three_spans(),
+            along_u(vec![0.0, 0.0, 0.0, 0.0, 1.5, 3.0, 3.0, 3.0, 3.0]),
+        );
+        assert_eq!(between.spans(0.0, 3.0), vec![0.0, 0.75, 1.5, 2.25, 3.0]);
+    }
+
+    #[test]
+    fn a_knot_counts_where_it_lies_deeper_in_the_box_than_the_box_is_grown() {
+        let grown = 1e-12;
+        // The bounds alone, or none: one span.
+        assert_eq!(crossed(&[0.0, 1.0], grown), 1);
+        assert_eq!(crossed(&[], grown), 1);
+        // A knot at an end of the curve lies as far inside the box as the box is grown: no span beyond it.
+        assert_eq!(crossed(&[-grown, 0.0, 1.0, 1.0 + grown], grown), 1);
+        // Knots inside: a span more per knot.
+        assert_eq!(crossed(&[-grown, 0.0, 0.25, 0.5, 1.0, 1.0 + grown], grown), 3);
+        // A knot the curve passes by more than the resolution counts; one it reaches within it does not.
+        assert_eq!(crossed(&[0.0, 4.0 * grown, 1.0], grown), 2);
+        assert_eq!(crossed(&[0.0, 1.5 * grown, 1.0], grown), 1);
     }
 
     #[test]

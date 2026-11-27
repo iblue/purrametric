@@ -1,0 +1,145 @@
+{
+  "test": "bugs/report-225434-thicken-of-a-ball-with-a-round-of-17",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 4,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 35146.887764745974,
+      "area": 35328.58667269265,
+      "centroid": [
+        1.0112646846787776e-8,
+        0.9009737262789557,
+        12.965695512461826
+      ],
+      "min": [
+        -38.85770561876122,
+        -38.857705628602666,
+        -25.88308893442095
+      ],
+      "max": [
+        38.85770563844411,
+        38.857705628602666,
+        51.83232232278438
+      ],
+      "faceNames": [
+        "Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Arc 1), Chamfer 2 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Arc 1)))))",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)",
+        "Thicken 2 · Front(Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Arc 1), Chamfer 2 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Arc 1))))))",
+        "Thicken 2 · Front(Revolve 1 · Side(Sketch 1 / Arc 1))",
+        "Thicken 2 · Side(Edge(Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Arc 1), Chamfer 2 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Arc 1))))), Chamfer 2 · Blend(Edge(Extrude 1 · Side(Sketch 2 / Circle 1), Revolve 1 · Side(Sketch 1 / Arc 1)))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 43,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 60,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 2,
+        "CurveEvaluations": 2715,
+        "CurveSurfaceIntersections": 1,
+        "FaceIntersections": 2,
+        "IsolationParts": 889,
+        "LeafCopies": 3,
+        "MarchingSteps": 124,
+        "NewtonSolves": 205,
+        "NewtonSteps": 189,
+        "Projections": 89,
+        "QuadratureIntervals": 189,
+        "RootSteps": 260,
+        "SubdivisionPairs": 65,
+        "SurfaceEvaluations": 2505,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Chamfer 2",
+      "counters": {
+        "BlendSections": 259,
+        "Classifications": 4,
+        "CurveEvaluations": 6315,
+        "Fits": 1,
+        "LeafCopies": 9,
+        "NewtonSolves": 554,
+        "NewtonSteps": 341,
+        "NotConverged": 1,
+        "Projections": 57,
+        "QuadratureIntervals": 252,
+        "RootSteps": 25,
+        "SurfaceEvaluations": 16367
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BlendSections": 511,
+        "Classifications": 6,
+        "CurveEvaluations": 14630,
+        "Fits": 1,
+        "LeafCopies": 10,
+        "NewtonSolves": 1069,
+        "NewtonSteps": 644,
+        "Projections": 84,
+        "QuadratureIntervals": 630,
+        "RootSteps": 36,
+        "SurfaceEvaluations": 43335
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 2017,
+        "LeafCopies": 13,
+        "QuadratureIntervals": 252,
+        "SurfaceEvaluations": 8318
+      }
+    },
+    {
+      "feature": "Thicken 2",
+      "counters": {
+        "BlendSections": 2645,
+        "CurveEvaluations": 260955,
+        "Fits": 7,
+        "LeafCopies": 7,
+        "NewtonSolves": 37183,
+        "NewtonSteps": 31052,
+        "NotConverged": 2,
+        "Projections": 46,
+        "QuadratureIntervals": 3656,
+        "SurfaceEvaluations": 551264
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-26-225434: the ball of report 225706 up to its first thickening (Thicken 2). Every span of the contact curves of the round counted as three, because the box of a span is grown by the parameter resolution and so met the spans of the surface beside it: the curves had 981 control points, the side of the thickening 1562 rows, and the thickening took 1.4 s."
+# The numbers are the kernel's.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 35146.887764745974
+area = 35328.58667269265
+centroid = [0.000000010112646846787776, 0.9009737262789557, 12.965695512461826]
+
+[budget.time_ms]
+"Thicken 2" = 900

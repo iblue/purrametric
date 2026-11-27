@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-26-225706: a ball with a boss beside its axis, chamfered by 12 and rounded by 17 along the chamfer; all but the ball and the round deleted, the sheet thickened by 2, again all but two faces deleted and thickened by 2, and an edge between a face of the last skin and a side of the thickening rounded by 1 (Fillet 3). The boundary edge of the sheet kept the flag of the tangential join it had with a deleted face, its image in the skin copied it, and the fillet refused the edge as smooth although the side stands at a right angle."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 6
+edges = 5
+vertices = 0
+genus = 0
+volume = 38697.765450566134
+area = 38880.07529770998
+centroid = [0.000000010148095434846168, 1.21758978612025, 12.963178607231477]
+
+[budget.time_ms]
+"Thicken 2" = 1200
+"Thicken 3" = 1500
+"Fillet 3" = 450
