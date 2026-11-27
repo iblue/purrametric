@@ -429,10 +429,11 @@ impl LiftedCurve<'_> {
     /// space, the change of the parameter that covers |m| at the speed of the lifted curve there, shortened to |m| at
     /// the speed at its end where that is faster. The distance from a surface changes at most as fast as the point
     /// moves, so no place with the distance asked lies inside such a step, as far as the speed between its ends
-    /// stays below the faster of the two: a walk, not a proof, but deterministic. Where the miss changes its sign
-    /// between two places, the root search between them ([`Roots::find_in`]) gives the place; where it is within
-    /// `tol` at a place, that place is it: a curve that comes to the distance and turns back without crossing it
-    /// reaches it there. The first place is `from` itself where it lies at the distance already.
+    /// stays below the faster of the two: a walk, not a proof, but deterministic. Within `tol` of the distance the
+    /// steps are `tol` long in space instead. Where the miss changes its sign between two places, the root search
+    /// between them ([`Roots::find_in`], to [`CORRECTOR_TARGET`]) gives the place; where the walk leaves the zone
+    /// within `tol` again without a change of sign, the curve came to the distance and turned back, a touch, and the
+    /// place of the zone nearest the distance is it. A miss of exactly zero is the place itself, also at `from`.
     ///
     /// # Parameters
     /// - `side`: the surface, the distance from it, and (u, v) near the foot of the point at `from`.
@@ -452,8 +453,9 @@ impl LiftedCurve<'_> {
     /// [`SolveError::NotConverged`] from the root search.
     ///
     /// # Cost
-    /// Per step a point of the lifted curve and one foot, about |m| of the way per step: few where the curve runs
-    /// across the distance, more where it approaches it at a grazing angle; then the root search. No allocation.
+    /// Per step a point of the lifted curve and one foot, about |m| of the way per step and `tol` within the zone of
+    /// the tolerance: few where the curve runs across the distance, more where it approaches it at a grazing angle,
+    /// about the width of the zone over `tol` at a touch; then the root search. No allocation.
     ///
     /// # Examples
     /// ```
@@ -513,10 +515,27 @@ impl LiftedCurve<'_> {
             })
         };
         let mut here = at(from, &mut foot)?;
+        // The place nearest the distance in the zone within the tolerance the walk is in.
+        let mut nearest: Option<Walked> = None;
         loop {
-            match classify(here.miss, tol) {
-                Comparison::Within => return Ok(Some(here.place())),
-                Comparison::Less | Comparison::Greater => {}
+            if compare_exact(here.miss, 0.0, "a miss of exactly zero is the place itself") == Ordering::Equal {
+                return Ok(Some(here.place()));
+            }
+            let within = match classify(here.miss, tol) {
+                Comparison::Within => true,
+                Comparison::Less | Comparison::Greater => false,
+            };
+            match (within, nearest) {
+                (true, Some(n)) => {
+                    let nearer = compare_exact(here.miss.abs(), n.miss.abs(), "misses in the zone, the least wins")
+                        == Ordering::Less;
+                    if nearer {
+                        nearest = Some(here);
+                    }
+                }
+                (true, None) => nearest = Some(here),
+                (false, Some(n)) => return Ok(Some(n.place())),
+                (false, None) => {}
             }
             if compare_exact(
                 here.t,
@@ -524,9 +543,10 @@ impl LiftedCurve<'_> {
                 "a place of the walk against its end, which it reaches exactly",
             ) == Ordering::Equal
             {
-                return Ok(None);
+                return Ok(nearest.map(Walked::place));
             }
-            let step = |speed: f64| parameter_step(here.miss.abs(), speed).ok_or(SolveError::Singular);
+            let reach = if within { tol } else { here.miss.abs() };
+            let step = |speed: f64| parameter_step(reach, speed).ok_or(SolveError::Singular);
             let mut change = step(here.speed)?;
             let there = loop {
                 let next = match ahead {
@@ -535,7 +555,7 @@ impl LiftedCurve<'_> {
                 };
                 let mut beyond = foot;
                 let there = at(next, &mut beyond)?;
-                let shorter = match parameter_step(here.miss.abs(), there.speed) {
+                let shorter = match parameter_step(reach, there.speed) {
                     Some(c) => {
                         compare_exact(c, change, "the step at the faster speed against the one taken") == Ordering::Less
                     }
@@ -562,7 +582,12 @@ impl LiftedCurve<'_> {
                     }
                     Err(_) => (f64::NAN, f64::NAN),
                 };
-                let t = Roots::find_in_from(f, (lo.t, (lo.miss, lo.rate)), (hi.t, (hi.miss, hi.rate)), tol)?;
+                let t = Roots::find_in_from(
+                    f,
+                    (lo.t, (lo.miss, lo.rate)),
+                    (hi.t, (hi.miss, hi.rate)),
+                    CORRECTOR_TARGET,
+                )?;
                 let place = match found {
                     Some(w)
                         if compare_exact(w.t, t, "the last evaluation of the search against its root")
@@ -1014,8 +1039,10 @@ mod tests {
     #[test]
     fn a_walk_that_grazes_the_distance_reaches_it_where_it_comes_within_the_tolerance() {
         // A circle of radius 3 on the floor, lifted by 1, against the wall x = 3: the circle touches the wall at the
-        // angle 0 and stays behind it, the miss 3 cos t − 3 of the second order. Walked from 1 towards −1 it reaches
-        // the wall within the tolerance at most the reach of a touch of second order before the angle 0.
+        // angle 0 and stays behind it, the miss 3 cos t − 3 of the second order. Walked from 1 towards −1 it enters the
+        // zone within the tolerance the reach of a touch of second order before the angle 0 and leaves it as far
+        // beyond without crossing: the touch is the place of the zone nearest the wall, within a step of the walk
+        // there (the tolerance in space, a third of it in the angle) of the angle 0.
         let floor = plane(Vec3::ZERO, Vec3::Z);
         let wall = plane(Vec3::new(3.0, 0.0, 0.0), Vec3::X);
         let axes = pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
@@ -1031,7 +1058,6 @@ mod tests {
             .first_reaching(at(&wall, 0.0, Vec2::ZERO), (1.0, -1.0), tol)
             .expect("feet everywhere")
             .expect("it touches");
-        let reach = pm_numerics::second_order_reach(1.0 / 3.0, tol) / 3.0;
-        assert!(walked.t > 0.0 && walked.t <= reach, "{walked:?} within {reach}");
+        assert!(walked.t.abs() <= tol / 3.0, "{walked:?}");
     }
 }
