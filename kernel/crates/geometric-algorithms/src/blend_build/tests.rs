@@ -443,6 +443,30 @@ fn tubes_in_a_t_along(tube: f64, edge: Curve, r: f64) -> BlendSurface {
 }
 
 #[test]
+fn a_fit_through_an_edge_with_many_knots_merges_the_spans_it_does_not_need() {
+    // The same quarter of an ellipse with 63 more knots, which leave its geometry as it is: the fit starts at every
+    // span of the edge and halves them where it must, ending with 97 knots over [0, 0.75] where the fit of the plain
+    // edge, which starts from one span, has 37. Coarsened, it keeps not a quarter more than the plain one and still
+    // meets the accuracy against the exact cross sections.
+    let (tube, r) = (7.25, 10.0);
+    let extra: Vec<f64> = (1..64).map(|k| k as f64 / 64.0).collect();
+    let plain = tubes_in_a_t_along(tube, quarter_ellipse_with_knots(tube, &[]), r);
+    let knotted = tubes_in_a_t_along(tube, quarter_ellipse_with_knots(tube, &extra), r);
+    let inner = |b: &BlendSurface| b.knots(0.0, 0.75).len();
+    assert!(
+        4 * inner(&knotted) <= 5 * inner(&plain),
+        "{} against {}",
+        inner(&knotted),
+        inner(&plain)
+    );
+    for k in 0..=24 {
+        let u = 0.75 * k as f64 / 24.0;
+        let (a, b) = (plain.circle(u), knotted.circle(u));
+        assert!(a.centre.dist(b.centre) < 2.0 * FIT_TRUE_ACCURACY, "the centres at {u}");
+    }
+}
+
+#[test]
 fn a_fit_that_runs_out_keeps_its_circles_where_the_breaks_of_the_edge_crowd_at_the_end() {
     // Breaks of the edge down to 4⁻¹² before the run-out at 1, as a trace refines towards the tangent point of its
     // supports. With the rate at the end from cross sections beside it within the last of them, where the system

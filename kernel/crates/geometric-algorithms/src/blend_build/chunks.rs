@@ -19,6 +19,12 @@ use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 use super::Build;
 use super::system::BLEND_MARCH_HALVINGS;
 
+/// How much the deviation of a span of the fit grows when it is merged with its neighbour of the same length into one
+/// twice as long: 2⁶, since the error of the quintic interpolation of a span of length h is O(h⁶). Only the choice of
+/// the nodes a round of the coarsening tries to take out rests on it ([`Build::coarsened`]); whether one goes, the
+/// deviations at the exact cross sections decide.
+const MERGED_GROWTH: f64 = 64.0;
+
 /// A fit of the cross sections of a blend surface over a range of u, the parts of a [`SectionFit`] that the fit
 /// gives: the spline with its winding, its largest deviation and that of the contact points it carries, per side.
 struct Fitted {
@@ -151,10 +157,12 @@ impl Build<'_> {
     /// checked at its middle against the exact cross section there: by the deviation of the circle
     /// ([`Self::deviation`]) and by that of the contact points the fit carries ([`Self::contact_deviation`]), both at
     /// most [`pm_numerics::FIT_ACCURACY`]; a span above it is split at its middle, which becomes a node, and the spline
-    /// is solved again. The places are dyadic fractions of the spans of the edge ([`Place`]), so that an exact cross
-    /// section of one round serves every later one. Every exact cross section is marched from the nearest one known, in
-    /// the deterministic order of the fit; the solutions `marched` through the breaks ([`Self::march_breaks`]) are
-    /// known from the start, so that no march goes further than to the nearest break.
+    /// is solved again. Once every span meets the accuracy, neighbouring spans are merged as long as the spline still
+    /// meets it at every exact cross section known ([`Self::coarsened`]). The places are dyadic fractions of the spans
+    /// of the edge ([`Place`]), so that an exact cross section of one round serves every later one. Every exact cross
+    /// section is marched from the nearest one known, in the deterministic order of the fit; the solutions `marched`
+    /// through the breaks ([`Self::march_breaks`]) are known from the start, so that no march goes further than to the
+    /// nearest break.
     ///
     /// The error of the quintic interpolation of a span between two nodes is f⁽⁶⁾ / 720 · ((u − a)(u − b))³ inside,
     /// largest at the middle, so one check per span bounds it; the underestimation of a maximum measured at a place is
@@ -282,6 +290,7 @@ impl Build<'_> {
             }
             let (spline, _) = Pieces::interpolating(&ts, &values, &rates, ends)?;
             let (mut error, mut bad) = (0.0_f64, Vec::with_capacity(n));
+            let mut worst_of: Vec<f64> = Vec::with_capacity(n);
             for w in places.windows(2) {
                 let u = w[0].middle(w[1]).t(&breaks);
                 let s = exact(u)?;
@@ -312,8 +321,27 @@ impl Build<'_> {
                     return Err(SolveError::NotConverged);
                 }
                 bad.push(failed);
+                worst_of.push(worst);
             }
             if bad.iter().all(|&b| !b) {
+                let solve = |ts: &[f64]| -> Result<Pieces<SectionPoint>, SolveError> {
+                    let last = ts.len() - 1;
+                    let count = if closed { last } else { last + 1 };
+                    let (mut values, mut rates) = (Vec::with_capacity(count), Vec::with_capacity(count));
+                    for (i, &u) in ts.iter().enumerate().take(count) {
+                        let [value, rate] = match (i, start_join, end_join) {
+                            (0, Some([value, rate, _]), _) => [value, rate],
+                            (i, _, Some([value, rate, _])) if i == last => [value, rate],
+                            _ => *nodes
+                                .get(&total_order_key(u))
+                                .expect("every node kept by the coarsening was a node of the refined fit"),
+                        };
+                        values.push(value);
+                        rates.push(rate);
+                    }
+                    Ok(Pieces::interpolating(ts, &values, &rates, ends)?.0)
+                };
+                let (spline, error) = self.coarsened(&ts, &worst_of, (spline, error), &solve, &known.borrow())?;
                 let contact_error = self.contact_error(&spline, &known.borrow());
                 return Ok(Fitted {
                     spline,
@@ -324,6 +352,134 @@ impl Build<'_> {
             }
             places = Place::halved(&places, |i| bad[i]);
             progress.halved(&bad);
+        }
+    }
+
+    /// The fit `spline` (with its error) through the nodes `ts` with neighbouring spans merged while it still meets the
+    /// accuracy at every exact cross section known (`known`): the refinement halves a span until it meets the
+    /// accuracy, and its halves may meet it with a wide margin, as may the spans of the edge it starts from. A round
+    /// takes out, from left to right, every inner node both of whose spans deviate by at most
+    /// [`pm_numerics::FIT_ACCURACY`] / [`MERGED_GROWTH`] (`worst` per span) and whose left span the round has not
+    /// merged already, solves the spline through the rest again (`solve`) and measures it at every exact cross section
+    /// known, by the deviation of the circle and of the contact points as the refinement measures a span; a merged
+    /// span that misses the accuracy at one of them gets its node back, and the spline is solved again, until none
+    /// misses. A span the round did not merge that misses (the spline moves beside a merge) gives back the nodes taken
+    /// out of its neighbours, and where they kept theirs, every node of the round. The rounds end when no node can be
+    /// taken out. Every span of the result meets the accuracy at every exact cross section known within it: a merged
+    /// span at least at three, its old node and the middles of its halves, where the refinement measured one.
+    ///
+    /// # Errors
+    /// Those of `solve` and of the deviation of an exact cross section.
+    ///
+    /// # Cost
+    /// Per round a solve of the spline and per exact cross section known an evaluation of it with the deviations,
+    /// again after each return of nodes; about log₂ of the ratio between the accuracy and the error of the spans, by
+    /// [`MERGED_GROWTH`] per round, rounds. No new exact cross section.
+    fn coarsened(
+        &self,
+        ts: &[f64],
+        worst: &[f64],
+        (spline, error): (Pieces<SectionPoint>, f64),
+        solve: &impl Fn(&[f64]) -> Result<Pieces<SectionPoint>, SolveError>,
+        known: &BTreeMap<i64, SectionSolution>,
+    ) -> Result<(Pieces<SectionPoint>, f64), SolveError> {
+        let within = |e: f64| {
+            compare_exact(
+                e,
+                pm_numerics::FIT_ACCURACY,
+                "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
+            ) != Ordering::Greater
+        };
+        let (mut ts, mut worst, mut spline, mut error) = (ts.to_vec(), worst.to_vec(), spline, error);
+        loop {
+            // The nodes to take out: both spans with room for the growth of a merge, the left one not merged already.
+            let mut out: Vec<bool> = vec![false; ts.len()];
+            let mut i = 1;
+            while i + 1 < ts.len() {
+                if within(worst[i - 1] * MERGED_GROWTH) && within(worst[i] * MERGED_GROWTH) {
+                    out[i] = true;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if !out.iter().any(|&o| o) {
+                return Ok((spline, error));
+            }
+            loop {
+                let kept: Vec<f64> = ts.iter().zip(&out).filter(|(_, o)| !**o).map(|(&t, _)| t).collect();
+                let trial = solve(&kept)?;
+                // The largest deviation per span of the trial at the exact cross sections known within it.
+                let mut per_span = vec![0.0_f64; kept.len() - 1];
+                let mut circle = 0.0_f64;
+                for s in known.values() {
+                    let at = kept.partition_point(|&t| {
+                        compare_exact(
+                            t,
+                            s.u,
+                            "a node against the place of an exact cross section, both as computed",
+                        ) != Ordering::Greater
+                    });
+                    let span = at.saturating_sub(1).min(kept.len() - 2);
+                    let fitted = trial.eval(s.u);
+                    let [left, right] = self.contact_deviation(&fitted, s);
+                    let of_circle = self.section_deviation(fitted, s)?;
+                    circle = larger_exact(
+                        circle,
+                        of_circle,
+                        "deviations of one fit, the largest of which is its error; a tie changes nothing",
+                    );
+                    let deviation = largest_exact(
+                        [left, right],
+                        of_circle,
+                        "deviations at one exact cross section, the largest of which counts; a tie changes nothing",
+                    );
+                    per_span[span] = larger_exact(
+                        per_span[span],
+                        deviation,
+                        "deviations of one span, the largest of which is its error; a tie changes nothing",
+                    );
+                }
+                // A span that misses gets back the node taken out of it and those taken out of its neighbours, whose
+                // merges moved it; one that misses with neither gets them all back, the spline before the round.
+                let mut inside: Vec<Option<usize>> = vec![None; kept.len() - 1];
+                let mut span = 0;
+                for (j, &o) in out.iter().enumerate().skip(1) {
+                    if o {
+                        inside[span] = Some(j);
+                    } else {
+                        span += 1;
+                    }
+                }
+                let mut returned = false;
+                for (k, &e) in per_span.iter().enumerate() {
+                    if within(e) {
+                        continue;
+                    }
+                    let near = [k.checked_sub(1), Some(k), (k + 1 < inside.len()).then_some(k + 1)];
+                    let back: Vec<usize> = near.iter().flatten().filter_map(|&m| inside[m]).collect();
+                    if back.is_empty() {
+                        out.iter_mut().for_each(|o| *o = false);
+                    }
+                    for j in back {
+                        out[j] = false;
+                    }
+                    returned = true;
+                }
+                if returned {
+                    continue;
+                }
+                if out.iter().any(|&o| o) {
+                    error = circle;
+                    spline = trial;
+                    ts = kept;
+                    worst = per_span;
+                }
+                break;
+            }
+            if ts.len() == out.len() {
+                return Ok((spline, error));
+            }
         }
     }
 
