@@ -599,7 +599,14 @@ struct Plan {
 /// those of the loft.
 ///
 /// # Parameters
-/// As [`match_sections`].
+/// - `world`: the world of the sections.
+/// - `sources`: the sections in the order of the loft.
+/// - `ends`: the points the loft begins or ends in, beyond `sources` ([`LoftEnds`]).
+/// - `start`: a vertex on the outer loop of one section, where matching begins; empty for the start of the loop of the
+///   first section with vertices. Without effect where there are connections or guides, and on open sections, which
+///   begin at their ends.
+/// - `connections`: points of the outer loops matched to each other ([`SheetConnection`]); empty for none.
+/// - `guides`: curves that meet every outer loop once ([`SheetGuide`]); empty for none.
 ///
 /// # Preconditions
 /// As [`match_sections`].
@@ -774,7 +781,14 @@ fn guide_runs(world: &World, sections: &[Section], guides: &[SheetGuide]) -> Res
 /// shows as the connectors of a loft, to let the user move them.
 ///
 /// # Parameters
-/// As [`match_sections`].
+/// - `world`: the world of the sections.
+/// - `sections`: the sections in the order of the loft.
+/// - `ends`: the points the loft begins or ends in, beyond `sections` ([`LoftEnds`]).
+/// - `start`: a vertex on the outer loop of one section, where matching begins; empty for the start of the loop of the
+///   first section with vertices. Without effect where there are connections or guides, and on open sections, which
+///   begin at their ends.
+/// - `connections`: points of the outer loops matched to each other ([`SheetConnection`]); empty for none.
+/// - `guides`: curves that meet every outer loop once ([`SheetGuide`]); empty for none.
 ///
 /// # Preconditions
 /// As [`match_sections`].
@@ -1920,7 +1934,8 @@ fn least_shift(world: &World, ours: (&[Piece], Vec3), read: (&[Piece], Vec3), d:
 /// # Parameters
 /// - `world`: the world of the sheets.
 /// - `target`: the point to come nearest to, relative to the centroid of its own loop, across `d`.
-/// - `read`: the pieces of the loop as read, and the centroid of the loop.
+/// - `read`: the pieces of the loop as read.
+/// - `centroid`: the centroid of the loop.
 /// - `d`: the course of the loft, across which the distances are measured.
 /// - `tol`: the sum of the tolerances of both sections.
 ///

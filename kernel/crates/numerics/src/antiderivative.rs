@@ -54,7 +54,8 @@ impl Antiderivative {
     ///
     /// # Parameters
     /// - `f`: the function; smooth but at finitely many places.
-    /// - `lo`, `hi`: the interval.
+    /// - `lo`: the lower end of the interval.
+    /// - `hi`: the upper end of the interval.
     /// - `target`: the error allowed of the integral at any place, in its units.
     ///
     /// # Returns

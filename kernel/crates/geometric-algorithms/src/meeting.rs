@@ -478,7 +478,8 @@ impl LiftedCurve<'_> {
     ///
     /// # Parameters
     /// - `side`: the surface, the distance from it, and (u, v) near the foot of the point at `from`.
-    /// - `from`, `to`: the range of the parameter, walked from `from`, in either order.
+    /// - `from`: the end of the range of the parameter the walk starts from.
+    /// - `to`: the other end, before or after `from`.
     /// - `tol`: the miss of the distance that counts as reaching it, in mm.
     ///
     /// # Returns

@@ -288,7 +288,8 @@ pub trait GeometricAlgorithmsCurve {
     /// ([`PlanarLoop::signed_area`]).
     ///
     /// # Parameters
-    /// - `t0`, `t1`: the range of the curve.
+    /// - `t0`: the start of the range of the curve.
+    /// - `t1`: the end of that range.
     /// - `target`: the accuracy of each component in mm², for a curve without a closed form.
     ///
     /// # Returns
@@ -447,7 +448,8 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// # Parameters
     /// - `point`: the point to project.
-    /// - `t0`, `t1`: the range of the curve the foot lies in; a foot beyond it is the nearer end.
+    /// - `t0`: the start of the range of the curve the foot lies in; a foot beyond the range is the nearer end.
+    /// - `t1`: the end of that range.
     ///
     /// # Returns
     /// The parameter of the foot in [t0, t1] and the distance of `point` from the curve there.
@@ -1029,7 +1031,12 @@ pub trait GeometricAlgorithmsSurface {
     /// the surfaces touch at a point, the touch through it is followed as the line of their least gap.
     ///
     /// # Parameters
-    /// As for [`GeometricAlgorithmsSurface::intersect`].
+    /// - `other`: the second surface, b; the receiver is a.
+    /// - `region`: where to search: a range of parameters on each surface and a box in space. It is required because
+    ///   the intersection of two unbounded surfaces can be unbounded.
+    /// - `hints`: what the caller knows, as for [`GeometricAlgorithmsSurface::intersect`]; `hints.through` are the
+    ///   points the branches asked for run through.
+    /// - `tol`: the distance within which the surfaces count as meeting, in model units.
     ///
     /// # Returns
     /// The branches through the points, split at them, with the points and what tracing met on them; the regions in
@@ -1748,7 +1755,8 @@ pub trait GeometricAlgorithmsPCurve {
     ///
     /// # Parameters
     /// - `surface`: the surface in whose parameter plane the curve lies.
-    /// - `t0`, `t1`: the range of the curve.
+    /// - `t0`: the start of the range of the curve.
+    /// - `t1`: the end of that range.
     /// - `distance`: the distance in mm, signed by the side.
     ///
     /// # Returns
@@ -1792,7 +1800,8 @@ pub trait GeometricAlgorithmsPCurve {
     ///
     /// # Parameters
     /// - `surface`: the surface in whose parameter plane the curve lies.
-    /// - `t0`, `t1`: the range of the curve.
+    /// - `t0`: the start of the range of the curve.
+    /// - `t1`: the end of that range.
     ///
     /// # Returns
     /// The offsets of the curve ([`Offsets`]); nothing is computed beyond the two ends of the range.
@@ -1836,7 +1845,8 @@ pub trait GeometricAlgorithmsPCurve {
     /// # Parameters
     /// - `surface`: the surface in whose parameter plane the curve lies.
     /// - `curve`: the curve in space.
-    /// - `t0`, `t1`: the range of the curve.
+    /// - `t0`: the start of the range of the curve.
+    /// - `t1`: the end of that range.
     ///
     /// # Returns
     /// The offsets of the curve.

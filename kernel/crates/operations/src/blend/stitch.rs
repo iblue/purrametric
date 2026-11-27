@@ -2124,7 +2124,12 @@ fn known_contacts(
 /// every such line misses the piece: it lies in the wedge of the piece as a whole.
 ///
 /// # Parameters
-/// - `ranges`: the range of the piece on its surface and that of the surface of the face the cuts are sought in.
+/// - `world`: the world of the body and the sheet.
+/// - `sheet`: the sheet the piece belongs to.
+/// - `piece`: the piece whose cuts with the face are sought.
+/// - `face`: the face that stands in the strip of the piece.
+/// - `band`: the range of the piece on its surface.
+/// - `range`: that of the surface of the face the cuts are sought in.
 /// - `tol`: the tolerance of the cuts with the face.
 ///
 /// # Errors

@@ -326,6 +326,7 @@ pub(crate) const UNDERFLOW: f64 = f64::MIN_POSITIVE * f64::EPSILON * 1024.0 / 2.
 /// - `middle`: the derivatives of the surface at the middle of `region`, up to the second order at least.
 /// - `third`: bounds of the third derivatives over `region` ([`HigherDerivativeBounds::third`]).
 /// - `second`: bounds of |S_uu|, |S_uv|, |S_vv| over `region` ([`second_derivative_bounds`]).
+/// - `region`: the range of parameters the cone holds the normals of, one side of it on the pole.
 /// - `line`: a singular line of the surface; none unless it is a pole on a side of `region`.
 ///
 /// # Cost

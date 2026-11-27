@@ -1803,6 +1803,9 @@ impl<'s> Crest<'s> {
     /// followed a step.
     ///
     /// # Parameters
+    /// - `gap`: the gap g = σ · d ∘ S_P of the surface P from the other surface, whose crest is followed.
+    /// - `across`: the parameter of P across the crest, u or v, along whose lines the gap has its least value.
+    /// - `start`: the place of P the crest is sought through: its point on the line across `start`.
     /// - `range`: the range of P within which the crest is followed. In a periodic direction that the search does not
     ///   bound, unbounded: the crest runs on across the seam.
     /// - `periods`: per parameter of P its period where `range` is unbounded in it, else nothing. A crest that comes
@@ -1813,6 +1816,7 @@ impl<'s> Crest<'s> {
     /// - `near`: the range of the parameter across within which the point of the crest on the line across `start`
     ///   must lie: that of what asked for it and its neighbourhood. The gap has a line of extremal distance across
     ///   almost anywhere, also far from where the surfaces come near; only one through the asker is its crest.
+    /// - `tol`: the tolerance τ of the gap in mm, which sets the zone of a touch √(2τ / ∂ₜₜ g) and the band of the gap.
     ///
     /// Across, the crest is that of `range`: where the gap has its least value on a line across beyond a rim of the
     /// range, the crest runs along that rim ([`Held`]), for as long as the gap falls by at most [`HELD_ZONES`] zones

@@ -88,8 +88,34 @@ def sig_params(f):
             res.append(('self', ''))
             continue
         name, _, ty = p.partition(':')
-        res.append((re.sub(r'^mut\s+', '', name.strip()), ty.strip()))
+        res.extend(bound_names(name.strip(), ty.strip()))
     return res
+
+
+def split_top(text):
+    """`text` split at its commas outside brackets; the arrow of a function type opens nothing."""
+    parts, depth, cur = [], 0, ''
+    for i, c in enumerate(text):
+        depth += c in '([{<'
+        depth -= c in ')]}' or (c == '>' and text[i - 1 : i] != '-')
+        if c == ',' and depth == 0:
+            parts.append(cur.strip())
+            cur = ''
+        else:
+            cur += c
+    if cur.strip():
+        parts.append(cur.strip())
+    return parts
+
+
+def bound_names(pattern, ty):
+    """The names a parameter binds with their types: one for a name, each name of a tuple pattern with the type of its
+    element, e.g. `(from, to): (f64, f64)` binds `from` and `to`, both `f64`."""
+    if pattern.startswith('(') and pattern.endswith(')') and ty.startswith('(') and ty.endswith(')'):
+        names, types = split_top(pattern[1:-1]), split_top(ty[1:-1])
+        if len(names) == len(types):
+            return [b for n, t in zip(names, types) for b in bound_names(n, t)]
+    return [(re.sub(r'^mut\s+', '', pattern), ty)]
 
 
 def sections(doc):
@@ -596,27 +622,12 @@ def fn_page(f):
     return document(t, ''.join(p))
 
 
+# The crates top to bottom, in the order of kernel/layers.toml, the one place of that order; a crate is named by its
+# words, the two whose name is an abbreviation by their spelling.
+LABELS = {'api': 'API', 'wasm': 'WebAssembly'}
 LAYERS = [
-    ('server', 'Server'),
-    ('wasm', 'WebAssembly'),
-    ('api', 'API'),
-    ('protocol', 'Protocol'),
-    ('features', 'Features'),
-    ('exchange', 'Exchange'),
-    ('operations', 'Operations'),
-    ('analysis', 'Analysis'),
-    ('face-algorithms', 'Face algorithms'),
-    ('oriented-geometry', 'Oriented geometry'),
-    ('topology', 'Topology'),
-    ('sketch', 'Sketch'),
-    ('geometric-algorithms', 'Geometric algorithms'),
-    ('geometry', 'Geometry'),
-    ('numerics', 'Numerics'),
-    ('trace', 'Trace'),
-    ('errors', 'Errors'),
-    ('naming', 'Naming'),
-    ('cache', 'Cache'),
-    ('arena', 'Arena'),
+    (crate, LABELS.get(crate, crate.replace('-', ' ').capitalize()))
+    for crate in tomllib.loads((ROOT / 'layers.toml').read_text())['crates']
 ]
 
 

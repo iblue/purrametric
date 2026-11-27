@@ -957,8 +957,9 @@ impl Copies {
 /// - `matching`: the matched sections.
 /// - `rails`: which side edges are smooth and which run along a guide.
 /// - `sides`: the parts of the matched pieces with their surfaces, chain by chain, piece by piece, part by part.
-/// - `up`, `end_up`: the side faces leave the first and the last sheet to the side of its normal; `end_up` empty
-///   where a point follows the last sheet.
+/// - `up`: the side faces leave the first sheet to the side of its normal.
+/// - `end_up`: the side faces leave the last sheet to the side of its normal; empty where a point follows the last
+///   sheet.
 /// - `target`: the body to build: a solid, with caps, or a sheet, without, and its name.
 /// - `name`: the callback of the feature.
 ///

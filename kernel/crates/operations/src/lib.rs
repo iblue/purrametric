@@ -562,10 +562,7 @@ pub trait OperationsWorld {
     /// The edges of the profile live and have no lanes: nothing but sweeps used them.
     ///
     /// # Cost
-    /// O(edges of the profile).
-    ///
-    /// # Examples
-    /// See [`OperationsWorld::curve_profile`].
+    /// O(edges of the profile). The example of [`OperationsWorld::curve_profile`] removes its profile so.
     fn remove_curve_profile(&mut self, profile: CurveProfile);
 
     /// New sheets in the same world, each named `body`: the curves of `profile` swept along `vector`. The product of
@@ -988,8 +985,19 @@ pub trait OperationsWorld {
     /// caps: each is a sheet of its own.
     ///
     /// # Parameters
-    /// As [`OperationsWorld::loft`]; `body` is the name of every new sheet, and `name` is never asked for a cap
-    /// ([`LoftCell::Cap`]).
+    /// - `sections`: the planar sheets of the sections in the order of the loft, each of one face on a plane.
+    /// - `ends`: the points the loft begins or ends in, before the first sheet and after the last; [`LoftEnds::NONE`]
+    ///   for none.
+    /// - `start`: a vertex on the outer loop of one of the sheets, where the matching begins, e.g. the start of the first
+    ///   entity of a sketch; empty for the start of the outer loop of the first section with vertices. Without effect
+    ///   where there are connections.
+    /// - `connections`: points of the outer loops, one per section, through which the loft runs a side edge each
+    ///   ([`SheetConnection`]); empty for none.
+    /// - `guides`: curves that meet the outer loop of every section once, along which the loft runs a side edge each,
+    ///   the side faces beside it following the curve ([`SheetGuide`]); empty for none.
+    /// - `body`: the name of every new sheet.
+    /// - `name`: called with the world and what an object arises from ([`LoftCell`]); returns its name, which it must
+    ///   give for the side faces. It is never asked for a cap ([`LoftCell::Cap`]).
     ///
     /// # Returns
     /// The sheets, the one of the outer contours first, then one per chain of holes in the order of their first
@@ -1188,7 +1196,9 @@ pub trait OperationsWorld {
     /// ends of the contours come first and last and are fixed ([`LoftRail::fixed`]): no connection moves them.
     ///
     /// # Parameters
-    /// As [`OperationsWorld::loft_curves`], without the names.
+    /// - `sections`: the profiles of the sections in the order of the loft, at least two, each of one open contour.
+    /// - `connections`: points of the contours matched to each other, a point per section; empty for none.
+    /// - `guides`: curves that meet every contour once, which the side of the loft follows; empty for none.
     ///
     /// # Returns
     /// Per side edge, from the start of the contours to their end, its point on every section, on the curves as they
@@ -1217,7 +1227,16 @@ pub trait OperationsWorld {
     /// user to move them ([`SheetConnection`]).
     ///
     /// # Parameters
-    /// As [`OperationsWorld::loft`].
+    /// - `sections`: the planar sheets of the sections in the order of the loft, each of one face on a plane.
+    /// - `ends`: the points the loft begins or ends in, before the first sheet and after the last; [`LoftEnds::NONE`]
+    ///   for none.
+    /// - `start`: a vertex on the outer loop of one of the sheets, where the matching begins, e.g. the start of the first
+    ///   entity of a sketch; empty for the start of the outer loop of the first section with vertices. Without effect
+    ///   where there are connections.
+    /// - `connections`: points of the outer loops, one per section, through which the loft runs a side edge each
+    ///   ([`SheetConnection`]); empty for none.
+    /// - `guides`: curves that meet the outer loop of every section once, along which the loft runs a side edge each,
+    ///   the side faces beside it following the curve ([`SheetGuide`]); empty for none.
     ///
     /// # Preconditions
     /// As [`OperationsWorld::loft`], without the callback.

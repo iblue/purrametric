@@ -119,11 +119,8 @@ impl TextOutline {
 
 impl Font {
     /// The height of a line in units of the em: ascender − descender + line gap of the font, rounded to whole steps
-    /// of [`LINE_HEIGHT_STEPS`] per em (half a step up).
-    ///
-    /// # Examples
-    /// A font of 2048 units per em with ascender 2189, descender −600 and no gap has lines 2789 / 2048 = 1.3618 em
-    /// apart, rounded to 1.36.
+    /// of [`LINE_HEIGHT_STEPS`] per em (half a step up). So a font of 2048 units per em with ascender 2189, descender
+    /// −600 and no gap has lines 2789 / 2048 = 1.3618 em apart, rounded to 1.36.
     pub fn line_height(&self) -> f64 {
         let units = i64::from(self.line_units());
         let per_em = i64::from(self.units_per_em());

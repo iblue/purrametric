@@ -104,7 +104,8 @@ impl Extruded {
     /// # Parameters
     /// - `curve`: the curve the extrusion was built from.
     /// - `plane`: the plane that cuts it.
-    /// - `scale`, `shift`: the map t′ = scale · t + shift of [`Curve::projected_along`] for `curve`.
+    /// - `scale`: the factor of the map t′ = scale · t + shift of [`Curve::projected_along`] for `curve`.
+    /// - `shift`: the offset of that map.
     ///
     /// # Returns
     /// The curve in the parameter plane; None for a rational or periodic NURBS curve and a curve on a surface, for

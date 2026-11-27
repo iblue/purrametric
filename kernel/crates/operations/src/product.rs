@@ -325,7 +325,8 @@ pub(crate) fn tolerance(world: &World, p: &Profile) -> f64 {
 /// # Parameters
 /// - `world`: the world of the profile.
 /// - `vertex`: the vertex.
-/// - `incoming`, `outgoing`: the step that ends at the vertex and the step that starts there ([`Join::through`]).
+/// - `incoming`: the step that ends at the vertex ([`Join::through`]).
+/// - `outgoing`: the step that starts there.
 ///
 /// # Cost
 /// O(1) for lines and arcs; the lengths of both edges otherwise.

@@ -323,7 +323,11 @@ impl Newton {
     /// minimum lies inside, and an end held there is a failure to converge.
     ///
     /// # Parameters
-    /// As for [`Newton::solve`], with `f` the gradient and the Hessian.
+    /// - `f`: the gradient and the Hessian of the function at an iterate, with `hessian[i][j]` = ∂²f/∂xᵢ∂xⱼ.
+    /// - `start`: the first iterate. Newton converges only from near a minimum, so the caller picks it.
+    /// - `lower`: the lower bounds of the box, per unknown, e.g. a parameter range. May be −∞.
+    /// - `upper`: the upper bounds of the box, per unknown. May be +∞.
+    /// - `target`: the size of the largest component of the gradient that counts as zero, in its unit.
     ///
     /// # Returns
     /// As for [`Newton::solve`]: a stationary point inside the box, every component of the gradient below `target`.
@@ -374,7 +378,12 @@ impl Newton {
     /// [`Newton::solve_from`] is to [`Newton::solve`]: the same iterates, one call of `f` fewer.
     ///
     /// # Parameters
-    /// As for [`Newton::solve_from`], with `f` and `first` the gradient and the Hessian.
+    /// - `f`: the gradient and the Hessian, as for [`Newton::minimize`]. It is not called at `start`.
+    /// - `first`: what `f` returns at `start`.
+    /// - `start`: the first iterate, as for [`Newton::minimize`].
+    /// - `lower`: the lower bounds of the box, per unknown. May be −∞.
+    /// - `upper`: the upper bounds of the box, per unknown. May be +∞.
+    /// - `target`: the size of the largest component of the gradient that counts as zero, in its unit.
     ///
     /// # Returns
     /// As for [`Newton::minimize`].

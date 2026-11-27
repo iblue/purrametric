@@ -781,7 +781,8 @@ impl Curve {
     /// parameter is proportional to the arc length, the same in closed form, t0 + share · (t1 − t0).
     ///
     /// # Parameters
-    /// - `t0`, `t1`: the range the share is taken of, from its start.
+    /// - `t0`: the start of the range the share is taken of, where the share is 0.
+    /// - `t1`: the end of that range, where the share is 1.
     /// - `share`: the share of the length from `t0`, from 0 (at `t0`) to 1 (at `t1`).
     ///
     /// # Returns

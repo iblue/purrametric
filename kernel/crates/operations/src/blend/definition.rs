@@ -220,6 +220,10 @@ struct Chosen {
 ///
 /// # Parameters
 /// - `world`: the world of the body; the edges of the blend are split in it.
+/// - `body`: the body whose edges are blended.
+/// - `specs`: the chains as the caller gives them: their edges, cross sections and whether unblendable edges are
+///   passed over.
+/// - `propagate`: whether a chain continues along the given tangential edge.
 /// - `splits`: receives the splits of edges in the order they happened, also where phase A fails afterwards; the
 ///   errors and the chains name the pieces.
 ///

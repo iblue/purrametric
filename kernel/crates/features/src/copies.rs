@@ -12,20 +12,19 @@ use crate::state::State;
 use crate::thread::ThreadEntry;
 
 /// The image of `body` under `motion` as a new body of the state of `ctx`, named after its original: the body and
-/// every face `Copy(original)` of the running feature (as it names what it creates, [`Creator::created`]), with `instance` as a second source where the feature makes
-/// several copies of one original (the instance of a pattern, e.g. Linear Pattern 1 / Instance 2 / Instance 1); an
-/// edge or a vertex `Copy` of its original likewise if a feature prescribed that name ([`Name::is_implicit`] false),
-/// unnamed otherwise, for the naming at the end of the feature, which forms its name from the faces around.
+/// every face `Copy(original)` of the running feature (as it names what it creates, [`Creator::created`]), with
+/// `instance` as a second source where the feature makes several copies of one original (the instance of a pattern,
+/// e.g. Linear Pattern 1 / Instance 2 / Instance 1); an edge or a vertex `Copy` of its original likewise if a feature
+/// prescribed that name ([`Name::is_implicit`] false), unnamed otherwise, for the naming at the end of the feature,
+/// which forms its name from the faces around. So an image of a mirror has the face `Mirror 1 · Copy(f)` for the face
+/// `f` of its original, and the instance (2, 1) of a pattern has
+/// `Linear Pattern 1 · Copy(f, Linear Pattern 1 / Instance 2 / Instance 1)`.
 ///
 /// The copy takes over the names of its original ([`pm_topology::World::copy_body`]), so the name of the original of
 /// every object is read at its copy; nothing has to match the objects of the two bodies.
 ///
 /// # Preconditions
 /// `body` is a body of the state of `ctx`; `motion` is a rigid motion or a reflection.
-///
-/// # Examples
-/// An image of a mirror has the face `Mirror 1 · Copy(f)` for the face `f` of its original; the instance (2, 1) of a
-/// pattern has `Linear Pattern 1 · Copy(f, Linear Pattern 1 / Instance 2 / Instance 1)`.
 ///
 /// # Cost
 /// A copy of the body and an image of its geometry, O(objects of the body) plus O(faces of the world) to find them.

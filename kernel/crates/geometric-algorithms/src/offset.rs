@@ -313,7 +313,8 @@ impl<'a> Offsets<'a> {
     /// parameter of the curve it is measured from. A closed curve gets a closed one.
     ///
     /// # Parameters
-    /// - `from`, `to`: the feet, `from` before `to` on the curve; also beyond its range.
+    /// - `from`: the foot where the curve starts, before `to` on the curve; also beyond its range.
+    /// - `to`: the foot where it ends; also beyond the range.
     /// - `closed`: the range of the curve is one period of a closed curve and the feet are its ends, with one
     ///   distance.
     ///

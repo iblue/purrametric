@@ -322,7 +322,8 @@ impl Ribbon {
     /// widened by the bound of the deviation of this derivative ([`Ribbon::deviation`]).
     ///
     /// # Parameters
-    /// - `i`, `j`: how often the derivative is taken along s and along t.
+    /// - `i`: how often the derivative is taken along s.
+    /// - `j`: how often the derivative is taken along t.
     /// - `across`: the range of t, within [−1, 1]; a point for a line of the ribbon.
     ///
     /// # Preconditions

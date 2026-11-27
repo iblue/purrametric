@@ -142,10 +142,6 @@ impl BlendSurface {
     ///
     /// # Cost
     /// O(1) for analytic supports, O(data) for fitted ones of the same kind.
-    ///
-    /// # Examples
-    /// A blend surface is built in the crate of the geometric algorithms, which this crate cannot call: the example of
-    /// two rounds that roll one ball is that of `BlendSurface::new` there.
     pub fn rolls_same_ball(&self, other: &BlendSurface) -> bool {
         let (Some(r), Some(s)) = (self.tube_radius(), other.tube_radius()) else {
             return false;

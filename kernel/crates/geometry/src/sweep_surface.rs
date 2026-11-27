@@ -1112,7 +1112,8 @@ impl SweepMotion {
     /// # Parameters
     /// - `local`: the box of the points, in the frame at `at`.
     /// - `normal`: the unit normal of the plane, in the frame at `at`.
-    /// - `v0`, `v1`: the range of the spine.
+    /// - `v0`: the start of the range of the spine.
+    /// - `v1`: the end of that range.
     ///
     /// # Returns
     /// The range of the speed; none where the spine has no range of its curvature ([`Curve::signed_curvature_range`]).

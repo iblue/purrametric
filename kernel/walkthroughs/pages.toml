@@ -54,7 +54,7 @@ tier = "Function"
 sample = true
 
 [[page]]
-function = "Surface::blend"
+function = "GeometricAlgorithmsSurface::blend"
 tier = "Function"
 kind = "blend"
 only = [
