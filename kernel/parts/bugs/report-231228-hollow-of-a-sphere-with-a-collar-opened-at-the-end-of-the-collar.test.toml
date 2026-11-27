@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A sphere zone with a revolved collar, without the round, hollowed by 2 with the end of the collar opened. It failed; it builds a shell of 2 mm walls."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 256041.9632266015
+area = 256395.6003605031
+centroid = [-38.706923558940204, -0.0000000000001521492592488135, 52.94346271914442]
