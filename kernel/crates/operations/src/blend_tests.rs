@@ -225,8 +225,32 @@ fn a_round_whose_cap_runs_over_two_faces_removes_the_corner_up_to_both() {
     name_all(&mut world);
     let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 30.0), Vec3::new(10.0, 0.0, 30.0));
     fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
-    let shortened = (11.0 / 3.0 - 1.5 * 3.0f64.sqrt() - PI / 3.0) / 9.0;
+    let shortened = (11.0 / 3.0 - 1.5 * pm_numerics::sqrt(3.0) - PI / 3.0) / 9.0;
     assert_valid_with_volume(&mut world, body, 95.5 * 60.0 - 10.0 * (4.0 - PI) + shortened);
+}
+
+#[test]
+fn a_round_ending_at_the_inner_corner_of_an_l_lets_the_wall_grow_up_to_its_cap() {
+    // An L prism 60 high about z, area 250, its top front edge along y = 0 from x = 0 to the wall x = 10 of the wider
+    // part rounded with r = 2: the round removes (4 − π) · r² / 4 · 10 of the corner, and the wall grows up to the
+    // quarter circle that closes it.
+    let mut world = World::new();
+    let body = boolean_tests::prism(
+        &mut world,
+        1,
+        &[
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, -5.0),
+            (20.0, -5.0),
+            (20.0, 10.0),
+            (0.0, 10.0),
+        ],
+    );
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 30.0), Vec3::new(10.0, 0.0, 30.0));
+    fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    assert_valid_with_volume(&mut world, body, 250.0 * 60.0 - (4.0 - PI) * 10.0);
 }
 
 #[test]

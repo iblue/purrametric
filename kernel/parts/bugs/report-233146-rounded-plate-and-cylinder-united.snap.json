@@ -17,7 +17,7 @@
       "centroid": [
         0.005875678574311563,
         16.39159203599715,
-        11.430137738469487
+        11.430137738469485
       ],
       "min": [
         -25.0,
@@ -75,7 +75,7 @@
         "FaceIntersections": 8,
         "LeafCopies": 11,
         "Projections": 471,
-        "SurfaceEvaluations": 694,
+        "SurfaceEvaluations": 704,
         "SurfaceIntersections": 8
       }
     },
@@ -101,17 +101,17 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 18,
-        "CurveEvaluations": 1422,
-        "CurveSurfaceIntersections": 14,
-        "IsolationParts": 366,
-        "LeafCopies": 22,
-        "NewtonSolves": 22,
-        "NewtonSteps": 9,
-        "Projections": 154,
+        "Classifications": 21,
+        "CurveEvaluations": 3011,
+        "CurveSurfaceIntersections": 4,
+        "IsolationParts": 384,
+        "LeafCopies": 21,
+        "NewtonSolves": 155,
+        "NewtonSteps": 164,
+        "Projections": 296,
         "QuadratureIntervals": 6,
-        "RootSteps": 30,
-        "SurfaceEvaluations": 1017,
+        "RootSteps": 79,
+        "SurfaceEvaluations": 784,
         "SurfaceIntersections": 2
       }
     },

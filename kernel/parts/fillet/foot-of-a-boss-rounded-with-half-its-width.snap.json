@@ -113,21 +113,21 @@
         "FaceIntersections": 8,
         "LeafCopies": 4,
         "Projections": 579,
-        "SurfaceEvaluations": 1134,
+        "SurfaceEvaluations": 1154,
         "SurfaceIntersections": 8
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 186,
-        "CurveEvaluations": 9012,
-        "CurveSurfaceIntersections": 264,
-        "IsolationParts": 2848,
+        "Classifications": 120,
+        "CurveEvaluations": 6682,
+        "CurveSurfaceIntersections": 104,
+        "IsolationParts": 2912,
         "LeafCopies": 36,
-        "Projections": 1822,
-        "RootSteps": 304,
-        "SurfaceEvaluations": 5386,
+        "Projections": 1086,
+        "RootSteps": 68,
+        "SurfaceEvaluations": 3212,
         "SurfaceIntersections": 24
       }
     }

@@ -80,25 +80,25 @@
         "LeafCopies": 4,
         "Projections": 294,
         "RootSteps": 2,
-        "SurfaceEvaluations": 651,
+        "SurfaceEvaluations": 661,
         "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 19,
-        "CurveEvaluations": 813,
+        "Classifications": 21,
+        "CurveEvaluations": 1122,
         "CurveSurfaceIntersections": 4,
         "IsolationParts": 242,
         "LeafCopies": 15,
         "MarchingSteps": 16,
         "NewtonSolves": 28,
         "NewtonSteps": 16,
-        "Projections": 111,
+        "Projections": 230,
         "QuadratureIntervals": 12,
         "RootSteps": 8,
-        "SurfaceEvaluations": 794,
+        "SurfaceEvaluations": 882,
         "SurfaceIntersections": 2
       }
     }

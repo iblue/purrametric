@@ -12,12 +12,12 @@
       "edges": 110,
       "vertices": 54,
       "genus": 4,
-      "volume": 172079.62921242128,
+      "volume": 172079.62921242134,
       "area": 79901.16756120764,
       "centroid": [
-        -0.36491112086964245,
-        26.9938390288488,
-        -1.1229613455147813
+        -0.36491112086964234,
+        26.99383902884878,
+        -1.1229613455147742
       ],
       "min": [
         -85.50000000000001,
@@ -129,7 +129,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 221,
-        "CurveEvaluations": 26030,
+        "CurveEvaluations": 26034,
         "CurveSurfaceIntersections": 339,
         "Fits": 12,
         "IsolationParts": 13797,
@@ -139,7 +139,7 @@
         "Projections": 2628,
         "QuadratureIntervals": 454,
         "RootSteps": 1748,
-        "SurfaceEvaluations": 10595,
+        "SurfaceEvaluations": 10603,
         "SurfaceIntersections": 38
       }
     },
@@ -201,18 +201,18 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 63,
-        "CurveEvaluations": 5079,
-        "CurveSurfaceIntersections": 71,
-        "IsolationParts": 1800,
-        "LeafCopies": 20,
-        "NewtonSolves": 177,
-        "NewtonSteps": 148,
-        "Projections": 718,
+        "Classifications": 33,
+        "CurveEvaluations": 4707,
+        "CurveSurfaceIntersections": 25,
+        "IsolationParts": 444,
+        "LeafCopies": 19,
+        "NewtonSolves": 263,
+        "NewtonSteps": 266,
+        "Projections": 610,
         "QuadratureIntervals": 452,
-        "RootSteps": 150,
-        "SurfaceEvaluations": 2727,
-        "SurfaceIntersections": 11
+        "RootSteps": 101,
+        "SurfaceEvaluations": 1527,
+        "SurfaceIntersections": 5
       }
     },
     {
@@ -234,7 +234,7 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 62,
-        "CurveEvaluations": 10128,
+        "CurveEvaluations": 10130,
         "CurveSurfaceIntersections": 62,
         "IsolationParts": 344,
         "LeafCopies": 41,

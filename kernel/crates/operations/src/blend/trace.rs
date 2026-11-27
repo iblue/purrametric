@@ -3383,7 +3383,7 @@ fn trace_reaching(
                 .all(|x| x.id() == edge || !blended_edges.contains(&x.id()));
             let section = chains[c].section_along(edge);
             if let Some(cap) = alone
-                .then(|| cap_points(world, edge, k, &blends[i], &section, chains[c].convex))
+                .then(|| cap_points(world, edge, k, (&blends[i], &section, chains[c].convex), along))
                 .flatten()
                 .filter(|cap| cap.faces.iter().all(|f| !all_supports.contains(f)))
             {
@@ -6755,7 +6755,7 @@ impl<'w> Builder<'w> {
                 // its contact curves: a cut of the face with the blend beside the band closes no wedge of the piece.
                 let Some(found) = found.filter(|cap| {
                     (0..2).all(|side| {
-                        let point = cap.points[side];
+                        let point = &cap.points[side];
                         piece
                             .contact_point(side, cap.places[side])
                             .coincides(point.position, point.tol + piece.contact_tolerance(side) + cap.tol)
@@ -6769,7 +6769,7 @@ impl<'w> Builder<'w> {
                 // there and nowhere before.
                 let mut leaves_before = false;
                 for side in 0..2 {
-                    let point = found.points[side];
+                    let point = &found.points[side];
                     let contact = piece.contact(side);
                     let (lo, hi) = (
                         smaller_exact(
@@ -6826,9 +6826,10 @@ impl<'w> Builder<'w> {
 
     /// The corner of the cap point of `side` of the cap `cap` of a piece at its end `k` (0 at the start of its range,
     /// 1 at its end): on the edge of the cap point, enclosing the end of the contact curve of that side and the end of
-    /// the cap edge there.
+    /// the cap edge there. A cap point on the continuation of its edge behind the vertex is the far end of that
+    /// continuation as a curve of the sheet ([`Builder::add_extension`]).
     fn cap_corner(&mut self, piece: &TracedPiece, cap: &PieceCap, side: usize, k: usize) -> usize {
-        let point = cap.points[side];
+        let point = &cap.points[side];
         let (lo, hi) = piece.side_range(side);
         let contact_end = piece.contact_point(side, if k == 0 { lo } else { hi });
         let segment = if side == 0 {
@@ -6844,8 +6845,22 @@ impl<'w> Builder<'w> {
              nothing",
         );
         let tol = larger_tolerance(point.tol, larger_tolerance(cap.tol, piece.contact_tolerance(side))) + gap;
-        self.corners
-            .add(point.position, tol, CornerOn::Edge(point.edge, point.t))
+        match &point.continued {
+            // Behind the vertex the face beyond the edge grows along its continuation up to the cap point.
+            Some(c) => self.add_extension(Pierced {
+                edge: point.edge,
+                s_v: c.s_v,
+                s: point.t,
+                curve: c.curve.clone(),
+                beyond_data: c.beyond_data.clone(),
+                position: point.position,
+                tol,
+                on: CornerOn::Nothing,
+            }),
+            None => self
+                .corners
+                .add(point.position, tol, CornerOn::Edge(point.edge, point.t)),
+        }
     }
 
     /// The cap edges of `cap` as curves of the sheet ([`SheetCurveKind::Cap`]) from the corner of the left cap point
@@ -7149,7 +7164,7 @@ impl<'w> Builder<'w> {
         // At a cap the contact curve ends at its cap point, on the edge it leaves its support over there: that crossing
         // is the end, and what lies beyond is no part of the piece.
         for cap in piece.caps.iter().flatten() {
-            let point = cap.points[side];
+            let point = &cap.points[side];
             let reach = point.tol + contact.tolerance();
             crossings.retain(|c| {
                 !contact.curve.eval(c.t0).coincides(point.position, reach)
