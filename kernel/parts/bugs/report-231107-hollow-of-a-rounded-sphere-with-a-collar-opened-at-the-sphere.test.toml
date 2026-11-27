@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The same part as report 231045, hollowed by 2 with the sphere opened. It panicked; it builds a shell of one solid."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 8
+edges = 8
+vertices = 0
+genus = 1
+volume = 164729.3503100384
+area = 165639.7529888892
+centroid = [-108.16249427214689, -0.0000000000501859547842598, 87.56113720103814]
