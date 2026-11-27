@@ -155,14 +155,14 @@ impl HollowFeature {
     ///    ([`OperationsWorld::subtract_nested`] where the one lies in the other, otherwise
     ///    [`OperationsWorld::boolean`]), with the faces that lie side by side on one surface merged. The open faces
     ///    lie on their offsets, so they leave the solid but where the walls end on them. The result has the name of
-    ///    the solid. An offset with nothing left (a ring thinner than twice the thickness) leaves the whole solid as
-    ///    wall; an offset of several solids loses the solid from each of them.
+    ///    the solid. An offset of several solids loses the solid from each of them.
     /// 5. **Naming** at the end of the feature, as for every feature: the new edges and vertices.
     ///
     /// # Errors
     /// [`ParameterError::LengthNotPositive`] for a thickness not above 0; [`FeatureError::Reference`] for a face or a
     /// body that does not resolve; [`ParameterError::NotSolid`] for a sheet; [`ParameterError::EveryFaceOpen`] for a
-    /// solid every face of which is chosen to be open; [`FeatureError::Operation`] with the
+    /// solid every face of which is chosen to be open; [`ParameterError::NoRoomForWalls`] for a solid whose offset
+    /// inside has nothing left, so that the walls would fill it; [`FeatureError::Operation`] with the
     /// error of the offset ([`OperationKind::OffsetSolid`]) and the face, the edge or the vertex it names (a boolean
     /// between pieces of the offset names none), or that of the boolean.
     ///
@@ -247,8 +247,11 @@ impl HollowFeature {
                     })
                 })?;
             match self.side {
-                // Without an offset the whole solid is wall.
-                HollowSide::Inside if offset.is_empty() => {}
+                HollowSide::Inside if offset.is_empty() => {
+                    return Err(FeatureError::Parameter(ParameterError::NoRoomForWalls {
+                        body: body_name,
+                    }));
+                }
                 HollowSide::Inside => walls_between(ctx, solid, &offset)?,
                 HollowSide::Outside => {
                     // Every solid of the offset loses the solid; all but the last take a copy of it.

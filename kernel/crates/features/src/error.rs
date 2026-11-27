@@ -250,6 +250,12 @@ pub enum ParameterError {
         /// The solid.
         body: Name,
     },
+    /// Hollow: the walls of the thickness fill the solid, whose offset has nothing left (a ring or a plate no thicker
+    /// than twice the thickness): nothing is hollowed.
+    NoRoomForWalls {
+        /// The solid.
+        body: Name,
+    },
     /// Trim surface, knit: a resolved body to trim or to knit is a solid, and only sheets are trimmed and knit.
     NotSheet {
         /// The body.

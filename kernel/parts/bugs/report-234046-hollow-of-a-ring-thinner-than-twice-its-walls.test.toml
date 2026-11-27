@@ -1,0 +1,28 @@
+# The numbers are the kernel's, of the two rings before Hollow 9.
+description = "Bug report 2026-11-26-234046: a revolved ring cut through, hollowed by 10 and then by 3 inside, open at its ends, so that two concentric rings 3 mm thick are left; hollowed again by 2 inside, open at their ends (Hollow 9). Walls of 2 from both sides do not fit into 3: the offset has nothing left, and the feature fails with NoRoomForWalls instead of leaving the bodies as they were (Shell 9 does nothing; should error)."
+
+[fails]
+feature = "Hollow 9"
+error = "Parameter.NoRoomForWalls"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 153002.35903342758
+area = 103022.8789486057
+centroid = [-95.39603237881143, -0.0000000000000062239358942123775, 133.87294982639753]
+
+[[bodies]]
+name = "Revolve 1 · Body() ‹Hollow 7: Twin, Around(Hollow 6 · Offset(Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))), Hollow 7 · Offset(Hollow 6 · Offset(Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))))), Extrude 1 · Side(Sketch 3 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))) ‹Hollow 7: Piece, Around(Hollow 6 · Offset(Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))), Hollow 7 · Offset(Hollow 6 · Offset(Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))))))›, Revolve 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))) Left)›) ‹Hollow 7: Piece, Around(Hollow 6 · Offset(Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))), Hollow 7 · Offset(Hollow 6 · Offset(Revolve 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))))))›)›"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 113468.31042014858
+area = 76402.9527568511
+centroid = [-95.33842121584813, -0.000000000000006676042489930283, 132.7736633511609]

@@ -288,6 +288,9 @@ impl Coded for ParameterError {
             ParameterError::EveryFaceOpen { body } => {
                 data.segment("EveryFaceOpen").objects([body]);
             }
+            ParameterError::NoRoomForWalls { body } => {
+                data.segment("NoRoomForWalls").objects([body]);
+            }
             ParameterError::NotSheet { body } => {
                 data.segment("NotSheet").objects([body]);
             }
