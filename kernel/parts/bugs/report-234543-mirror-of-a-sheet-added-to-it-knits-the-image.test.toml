@@ -1,0 +1,11 @@
+# The numbers are the kernel's: the area is twice that of the sheet before the mirror, 36750.57.
+description = "Bug report 2026-11-26-234543: a piece of a sphere of radius 80 left as a sheet by deleting faces of a hollowed, filleted revolved body, mirrored at the Front plane with Add (Mirror 2). Add knits sheets as it unites solids: the image shares the boundary edge on the plane, and both pieces of the sphere merge into one face of twice the area. Failed with NotSolid (Extend function to sheet bodies please)."
+
+[[bodies]]
+name = "Revolve 1 · Body() ‹DeleteFace 4: Piece, Around(Revolve 1 · Side(Sketch 1 / Circle 1))›"
+shells = 1
+faces = 1
+edges = 2
+vertices = 2
+genus = 0
+area = 73501.13496839764

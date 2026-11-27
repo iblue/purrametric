@@ -126,8 +126,9 @@ impl Seed {
     /// # Errors
     /// [`FeatureError::Reference`] for a body or a plane that does not resolve; [`ParameterError::TooFewBodies`],
     /// [`ParameterError::TooFewPlanes`] or [`ParameterError::TooFewFeatures`] if nothing is left; for bodies with an
-    /// operation other than `NewBody` [`ParameterError::NotSolid`] for a sheet among them or in the scope, and those of
-    /// [`ToolOperation::resolve_scope`]; [`ParameterError::SeedNotBefore`] for a feature that is
+    /// operation other than `NewBody` [`ParameterError::NotSolid`] for a sheet among them or in the scope, unless the
+    /// operation is `Add` and all of them are sheets, which it knits, and those of
+    /// [`ToolOperation::resolve_scope_bodies`]; [`ParameterError::SeedNotBefore`] for a feature that is
     /// not before the one of `ctx`; [`ParameterError::NotPatternable`] for a feature that changes no body or has
     /// nothing that moves with a copy (no sketch and no object of an earlier seed feature).
     ///
@@ -140,13 +141,18 @@ impl Seed {
                 if resolved.is_empty() {
                     return Err(FeatureError::Parameter(ParameterError::TooFewBodies { count: 0 }));
                 }
+                let scope = operation.resolve_scope_bodies(ctx, first + bodies.len())?;
                 if *operation != ToolOperation::NewBody {
+                    // Add knits sheets as it unites solids; every other operation, and a mixture, takes solids.
                     let world = ctx.input().world();
-                    if let Some((name, _)) = resolved.iter().find(|(_, b)| world.body(*b).kind() != BodyKind::Solid) {
+                    let all = || resolved.iter().chain(&scope);
+                    let sheets = matches!(operation, ToolOperation::Add(_))
+                        && all().all(|(_, b)| world.body(*b).kind() == BodyKind::Sheet);
+                    if !sheets && let Some((name, _)) = all().find(|(_, b)| world.body(*b).kind() != BodyKind::Solid) {
                         return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
                     }
                 }
-                let scope = operation.resolve_scope(ctx, first + bodies.len())?;
+                let scope = scope.into_iter().map(|(_, b)| b).collect();
                 Ok(Seeds::Bodies {
                     bodies: resolved,
                     operation: operation.clone(),

@@ -14,7 +14,6 @@ use pm_operations::prelude::*;
 use pm_operations::{ProfileLoop, ProfileSegment};
 use pm_topology::{BodyKind, Direction, Facing};
 
-use crate::Seed;
 use crate::prelude::*;
 use crate::regeneration::Regeneration;
 use crate::tests::{
@@ -25,6 +24,7 @@ use crate::{
     Located, MirrorFeature, Need, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ReferenceError,
     State, ToolOperation,
 };
+use crate::{OperationKind, Seed};
 
 /// Inserts a mirror of `bodies` in `plane` at the marker and regenerates it; returns its index.
 fn mirror(part: &mut Part, plane: PlaneChoice, bodies: Vec<Reference>, merge: bool) -> Result<usize, FeatureError> {
@@ -782,16 +782,16 @@ fn state_with_a_sheet() -> State {
 }
 
 #[test]
-fn a_sheet_is_mirrored_with_the_names_of_its_boundary_but_not_united() {
+fn a_sheet_is_mirrored_with_the_names_of_its_boundary_and_knit_to_its_image_where_added() {
     let input = state_with_a_sheet();
     let sheet = input.world().body(input.bodies()[0]);
     assert_eq!(sheet.kind(), BodyKind::Sheet);
     let body = Reference::new(&input, sheet.name().clone()).expect("the sheet exists");
     let name = Name::numbered(None, Token::Mirror, 1);
-    let run = |merge: bool| {
+    let run_at = |plane: BasePlane, merge: bool| {
         let feature = Feature::Mirror(MirrorFeature::new(
             name.clone(),
-            PlaneChoice::Base(BasePlane::Right),
+            PlaneChoice::Base(plane),
             if merge {
                 Seed::merged(vec![body.clone()])
             } else {
@@ -805,10 +805,18 @@ fn a_sheet_is_mirrored_with_the_names_of_its_boundary_but_not_united() {
         ctx.finish()?;
         Ok::<State, FeatureError>(ctx.into_parts().0)
     };
-    // A union takes solids only.
-    match run(true) {
-        Err(FeatureError::Parameter(ParameterError::NotSolid { body })) => assert_eq!(&body, sheet.name()),
-        other => panic!("a sheet is not united, got {other:?}"),
+    let run = |merge: bool| run_at(BasePlane::Right, merge);
+    // Added, the sheet is knit to its image along their common edge on the plane x = 0, and both squares, which lie
+    // in one plane, merge into one face of 20 by 10.
+    let added = run(true).expect("the sheet and its image share an edge");
+    assert_eq!(added.bodies().len(), 1);
+    let joined = added.world().body(added.bodies()[0]);
+    assert_eq!((joined.kind(), joined.faces().count()), (BodyKind::Sheet, 1));
+    assert!((joined.area(1e-9).expect("converges") - 200.0).abs() < 1e-9);
+    // Mirrored at the plane of the sheet itself, the image lies on it: that is no knitting.
+    match run_at(BasePlane::Top, true) {
+        Err(FeatureError::Operation(failure)) => assert_eq!(failure.operation, OperationKind::Knit),
+        other => panic!("an image on the sheet is not knit, got {other:?}"),
     }
     let state = run(false).expect("a sheet is mirrored");
     let world = state.world();

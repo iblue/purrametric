@@ -73,6 +73,17 @@ Ein Pattern hat eine Art von Seed. Wo eine Instanz liegt, hängt nur von M ab (A
 
 **Operation der Kopien von Bodies.** Die Kopien eines Seeds aus Bodies sind Tools wie die eines Extrude: Ein Seed aus Bodies hat eine `ToolOperation`, und nachdem alle Instanzen kopiert sind, wendet `ToolOperation::apply` sie einmal auf alle Kopien an, nach denselben Regeln und mit denselben Fehlern wie beim Extrude (`NoContact`, `NothingRemoved`, `NoOverlap`). Add, Remove und Intersect mit einem Scope gehen darüber hinaus (Onshape: Result body operation des Part Pattern und Mirror). Merge solids des Mirror ist Add mit den Bodies des Seeds als Scope; der eigene Fehler `ImageApart` entfällt, ein Bild, das keinen Body des Scope berührt, ist `NoContact`. Ein Tool bleibt getrennt, wenn der Body, in dem es nach der Vereinigung liegt, keine Fläche eines Body des Scope hat (erkannt an den Namen, die diese Flächen vor der Vereinigung trugen); welches Tool es ist, sagt sein Marker. Der Name des Body entscheidet nicht: Nimmt ein Tool einen Body des Scope auf, kann das Ergebnis den Namen des Tools tragen. Die Operation gehört zum Seed aus Bodies: Features wirken durch ihre eigenen Operationen, Ebenen haben keine. Abschnitt 4 (Instanzen ohne Wirkung) gilt für Seed-Features in einer Instanz, nicht für die Operation der Kopien von Bodies, die als Ganzes scheitert wie die Tools eines Extrude.
 
+**Add mit Sheets** (Bug-Report 2026-11-26-234543, „Extend function to sheet bodies please“, gebaut am 27.11.2026). Für Sheets ist das Gegenstück der Vereinigung das Vernähen: Sind alle Bodies des Seeds und des Scope Sheets, vernäht Add die Sheets des Scope und die Kopien entlang der Randkanten, die sie teilen ([`knit`](../kernel/crates/operations/src/knit.rs), dieselbe Operation wie das Feature Knit), statt sie zu vereinigen. Remove und Intersect bleiben bei Solids.
+
+| Bodies des Seeds und des Scope | Kopien | Ergebnis |
+|---|---|---|
+| alle Solids | | die Vereinigung wie bisher |
+| alle Sheets | hängen über gemeinsame Randkanten mit dem Scope zusammen | ein Sheet im Body des ersten Scope-Body, der seinen Namen behält |
+| alle Sheets | eine Kopie teilt keine Randkante mit den anderen | `NoContact`, wie ein Tool, das keinen Body des Scope berührt |
+| alle Sheets | zwei Faces kreuzen sich, berühren sich oder liegen aufeinander, Edges mit mehr als zwei Faces, nicht orientierbar | der Fehler des Vernähens, wie beim Feature Knit |
+| gemischt | | `NotSolid` wie bisher |
+
+
 ### 6. Namen
 
 Die Instanz (i, j) des Features P heißt `P / Instance i / Instance j` (zwei geschachtelte nummerierte Namen mit dem neuen Token `Instance`). Die Kopie eines Bodies oder einer Face mit dem Namen x heißt in Instanz I `P · Copy(x, I)`: dieselbe Regel wie bei Mirror (`P · Copy(x)`), um die Instanz als zweite Quelle erweitert. Edges und Vertices wie bei Mirror: ein vorgeschriebener Name wird als `Copy` übernommen, ein impliziter am Ende des Features aus den neuen Namen der Faces gebildet.

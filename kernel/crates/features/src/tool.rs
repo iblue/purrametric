@@ -17,7 +17,9 @@ use pm_geometry::{CurveEval, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Box3, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3};
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
+use pm_operations::{
+    BoolOp, KnitError, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
+};
 use pm_sketch::{EntityId, SketchContour, SketchLoop, SketchProfile, SketchSegment};
 use pm_topology::{BodyId, BodyKind, Direction, FaceRef, World};
 
@@ -70,12 +72,33 @@ impl ToolOperation {
         resolve_scope(ctx, self.scope(), first)
     }
 
+    /// The bodies of the scope as [`ToolOperation::resolve_scope`] finds them, with their names, solids and sheets
+    /// alike: for an operation whose tools may be sheets ([`ToolOperation::Add`] of sheets), which checks the kinds
+    /// itself.
+    ///
+    /// # Errors
+    /// [`ParameterError::EmptyScope`] for an operation with a scope without references; [`FeatureError::Reference`]
+    /// for a reference that does not resolve or names no body.
+    pub(crate) fn resolve_scope_bodies(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        first: usize,
+    ) -> Result<Vec<(Name, BodyId)>, FeatureError> {
+        if *self == ToolOperation::NewBody {
+            return Ok(Vec::new());
+        }
+        resolve_scope_bodies(ctx, self.scope(), first)
+    }
+
     /// Applies the result kind to the tools (see the variants).
     ///
     /// - `NewBody`: every tool is a body of its own.
     /// - `Add`: one union with the first body of the scope as target and the other bodies and the tools as tools. A
     ///   tool that touches no body of the scope (or only in an edge or a point) stays a body of its own named `Body()`:
-    ///   the feature fails, since the user wanted to add material. Which tool stayed is told by its marker face.
+    ///   the feature fails, since the user wanted to add material. Which tool stayed is told by its marker face. Where
+    ///   the scope and the tools are sheets, they are knit along the boundary edges they share instead
+    ///   ([`OperationsWorld::knit`]), into the body of the first body of the scope; a tool that shares no boundary edge
+    ///   with the others fails as one that touches no body.
     /// - `Remove`: per body of the scope a subtraction of all tools (copies for every body but the last, because a
     ///   boolean consumes its tools). It fails if no tool shares volume with any body.
     /// - `Intersect`: per body t of the scope, t ∩ (the union of the tools): t is intersected with every tool on its
@@ -84,10 +107,10 @@ impl ToolOperation {
     ///
     /// # Errors
     /// [`ParameterError::NoContact`], [`ParameterError::NothingRemoved`] and [`ParameterError::NoOverlap`] for an
-    /// operation without effect; the errors of the booleans.
+    /// operation without effect; the errors of the booleans, and those of knitting for sheets.
     ///
     /// # Cost
-    /// The booleans; for `Remove` with k bodies k − 1 copies of every tool, for `Intersect` with m tools m − 1 copies
+    /// The booleans, or the knitting of the sheets; for `Remove` with k bodies k − 1 copies of every tool, for `Intersect` with m tools m − 1 copies
     /// of every body of the scope.
     pub(crate) fn apply(
         &self,
@@ -183,16 +206,29 @@ pub(crate) fn resolve_scope(
     scope: &[Reference],
     first: usize,
 ) -> Result<Vec<BodyId>, FeatureError> {
-    if scope.is_empty() {
-        return Err(FeatureError::Parameter(ParameterError::EmptyScope));
-    }
-    let bodies = ctx.resolve_bodies(first..first + scope.len())?;
+    let bodies = resolve_scope_bodies(ctx, scope, first)?;
     for (name, body) in &bodies {
         if ctx.input().world().body(*body).kind() != BodyKind::Solid {
             return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
         }
     }
     Ok(bodies.into_iter().map(|(_, b)| b).collect())
+}
+
+/// The bodies of a scope by the rules of [`resolve_scope`], with their names, of any kind.
+///
+/// # Errors
+/// [`ParameterError::EmptyScope`] without references; [`FeatureError::Reference`] for a reference that does not resolve
+/// or names no body.
+fn resolve_scope_bodies(
+    ctx: &mut Regeneration<'_>,
+    scope: &[Reference],
+    first: usize,
+) -> Result<Vec<(Name, BodyId)>, FeatureError> {
+    if scope.is_empty() {
+        return Err(FeatureError::Parameter(ParameterError::EmptyScope));
+    }
+    ctx.resolve_bodies(first..first + scope.len())
 }
 
 /// What an end through all adds beyond the bodies it goes through, in mm: the minimum size of an edge at the largest
@@ -741,6 +777,9 @@ fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, pat
 /// The boolean, the sorted roots of the names of the faces of the scope, and a binary search per root of a face of the
 /// bodies of the result.
 fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
+    if ctx.state().world().body(targets[0]).kind() == BodyKind::Sheet {
+        return add_sheets(ctx, targets, tools);
+    }
     let others: Vec<BodyId> = targets[1..]
         .iter()
         .copied()
@@ -774,6 +813,44 @@ fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result
         regions.sort();
         regions.dedup();
         Err(FeatureError::Parameter(ParameterError::NoContact(regions)))
+    }
+}
+
+/// `Add` of sheets: the sheets of the scope and the tools knit along the boundary edges they share
+/// ([`OperationsWorld::knit`]), into the body of the first sheet of the scope, and the faces that lie side by side on
+/// one surface across a joined edge merged ([`OperationsWorld::merge_faces_along`]), as a union merges them.
+///
+/// # Errors
+/// [`ParameterError::NoContact`] with the regions of a tool that shares no boundary edge with the others; the other
+/// errors of knitting ([`crate::knit::knit_failure`]).
+fn add_sheets(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
+    let world = ctx.state().world();
+    let sheets: Vec<(Name, BodyId)> = targets
+        .iter()
+        .copied()
+        .chain(tools.iter().map(|t| t.body))
+        .map(|b| (world.body(b).name().clone(), b))
+        .collect();
+    let bodies: Vec<BodyId> = sheets.iter().map(|&(_, b)| b).collect();
+    // As a union merges the faces of its operands that lie side by side on one surface, so does the knitting.
+    let knitted = ctx.operation(OperationKind::Knit, |world| {
+        world
+            .knit(&bodies, false)
+            .inspect(|knitted| world.merge_faces_along(&knitted.joined))
+    });
+    match knitted {
+        Ok(_) => Ok(()),
+        Err(KnitError::Apart(body)) if tools.iter().any(|t| t.body == body) => {
+            let mut regions: Vec<Name> = tools
+                .iter()
+                .filter(|t| t.body == body)
+                .flat_map(|t| t.regions.iter().cloned())
+                .collect();
+            regions.sort();
+            regions.dedup();
+            Err(FeatureError::Parameter(ParameterError::NoContact(regions)))
+        }
+        Err(error) => Err(crate::knit::knit_failure(ctx.state().world(), &sheets, error)),
     }
 }
 

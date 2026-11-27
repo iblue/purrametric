@@ -6,7 +6,7 @@ use pm_naming::{Name, Reference};
 use pm_numerics::Vec3;
 use pm_operations::KnitError;
 use pm_operations::prelude::*;
-use pm_topology::{BodyId, BodyKind};
+use pm_topology::{BodyId, BodyKind, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
@@ -142,32 +142,38 @@ impl KnitFeature {
         let bodies: Vec<BodyId> = sheets.iter().map(|&(_, body)| body).collect();
         let solid = self.result == KnitResult::Solid;
         let knitted = ctx.operation(OperationKind::Knit, |world| world.knit(&bodies, solid));
-        knitted.map(|_| ()).map_err(|error| {
-            let world = ctx.state().world();
-            let edges = |edges: &[pm_topology::EdgeId]| edges.iter().map(|&e| world.edge_name(e)).collect();
-            let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
-                // The sheet is named as it was chosen: the body may be gone from the world of the failure.
-                KnitError::Apart(body) => (
-                    sheets
-                        .iter()
-                        .filter(|(_, b)| b == body)
-                        .map(|(name, _)| Some(name.clone()))
-                        .collect(),
-                    None,
-                ),
-                KnitError::Crosses(a, b) => (vec![world.face_name(*a), world.face_name(*b)], None),
-                KnitError::NonManifold(joined) | KnitError::NotClosed(joined) => (edges(joined), None),
-                KnitError::NotOrientable(edge) | KnitError::SeamedRing(edge) => (vec![world.edge_name(*edge)], None),
-                KnitError::IntersectionFailed(pair, why) => (pair_names(world, *pair), Some(why.near())),
-                KnitError::ToleranceExceeded(at, _) => (Vec::new(), Some(*at)),
-                KnitError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
-            };
-            FeatureError::Operation(OperationFailure {
-                operation: OperationKind::Knit,
-                error: OperationError::Knit(Box::new(error)),
-                objects: objects.into_iter().flatten().collect(),
-                position,
-            })
-        })
+        knitted
+            .map(|_| ())
+            .map_err(|error| knit_failure(ctx.state().world(), &sheets, error))
     }
+}
+
+/// The failure of a feature for the failure `error` of knitting the sheets `sheets` (each with the name it was chosen
+/// by), with what the error names: a sheet that lies apart by the name it was chosen by (its body may be gone from the
+/// world of the failure), the faces, edges and vertices by their names, a failed intersection or a tolerance by its
+/// place.
+pub(crate) fn knit_failure(world: &World, sheets: &[(Name, BodyId)], error: KnitError) -> FeatureError {
+    let edges = |edges: &[pm_topology::EdgeId]| edges.iter().map(|&e| world.edge_name(e)).collect();
+    let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
+        KnitError::Apart(body) => (
+            sheets
+                .iter()
+                .filter(|(_, b)| b == body)
+                .map(|(name, _)| Some(name.clone()))
+                .collect(),
+            None,
+        ),
+        KnitError::Crosses(a, b) => (vec![world.face_name(*a), world.face_name(*b)], None),
+        KnitError::NonManifold(joined) | KnitError::NotClosed(joined) => (edges(joined), None),
+        KnitError::NotOrientable(edge) | KnitError::SeamedRing(edge) => (vec![world.edge_name(*edge)], None),
+        KnitError::IntersectionFailed(pair, why) => (pair_names(world, *pair), Some(why.near())),
+        KnitError::ToleranceExceeded(at, _) => (Vec::new(), Some(*at)),
+        KnitError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
+    };
+    FeatureError::Operation(OperationFailure {
+        operation: OperationKind::Knit,
+        error: OperationError::Knit(Box::new(error)),
+        objects: objects.into_iter().flatten().collect(),
+        position,
+    })
 }

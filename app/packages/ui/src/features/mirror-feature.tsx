@@ -42,8 +42,8 @@ export function complete(spec: MirrorSpec): boolean {
  * selected features, else of the bodies of the selected faces, or of the one body of the part if nothing of a body is
  * selected (`startingSeed`). So a selected planar face mirrors its body in that face. Where new features build solids
  * (`kind`), the images of bodies are added to their originals (merge solids), as a body mirrored in one of its own
- * faces is meant in most cases; where they build sheets, the images stay bodies of their own: the kernel adds no
- * sheet.
+ * faces is meant in most cases; where they build sheets, the images stay bodies of their own, since a sheet often
+ * lies apart from the plane, and Add, which knits sheets along the edges they share, is chosen by the user.
  *
  * # Preconditions
  * None.
