@@ -23,11 +23,12 @@
 //! edge at the vertex ([`PieceCap::mitred`]). Where Y lies on the rim of both bands it is that cap point of both.
 //!
 //! The cap is built where the edges walked are sharp, two consecutive faces of the way share one edge at the vertex
-//! where the way turns, each cap point lies inside its edge or on the continuation of the edge at the vertex inside
-//! the support, each joint on its edge, and each cut runs from one point to the next without crossing the boundary of
-//! its face in between ([`cap_points`], [`PieceCap::traced`]); the mitre where the vertex joins the two blended edges
-//! and a third that no round blends, and the contact curves of both meet once on the common support. Elsewhere they
-//! say none, and the end is decided by the extension of the sheet beyond it.
+//! where the way turns, each cap point lies inside its edge, at its far vertex (a support as wide as the ball, whose
+//! contact curve runs along the edge there: the vertex is the point) or on the continuation of the edge at the vertex
+//! inside the support, each joint on its edge, and each cut runs from one point to the next without crossing the
+//! boundary of its face in between ([`cap_points`], [`PieceCap::traced`]); the mitre where the vertex joins the two
+//! blended edges and a third that no round blends, and the contact curves of both meet once on the common support.
+//! Elsewhere they say none, and the end is decided by the extension of the sheet beyond it.
 
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
@@ -73,14 +74,14 @@ pub(super) struct CapPoint {
 }
 
 impl CapPoint {
-    /// The edge of the support the point lies on or on whose continuation it lies; none at a mitre.
+    /// The edge of the support the point lies on or on whose continuation it lies; none at a vertex and at a mitre.
     ///
     /// # Cost
     /// O(1).
     pub fn edge(&self) -> Option<EdgeId> {
         match &self.on {
             CapPointOn::Edge(edge, _) | CapPointOn::Continued(edge, _, _) => Some(*edge),
-            CapPointOn::Mitre => None,
+            CapPointOn::Vertex(_) | CapPointOn::Mitre => None,
         }
     }
 }
@@ -90,6 +91,9 @@ impl CapPoint {
 pub(super) enum CapPointOn {
     /// Inside an edge of the support, at its parameter there.
     Edge(EdgeId, f64),
+    /// At a vertex of the support, within its tolerance: the vertex is the point. The width of the blend is a measure
+    /// of the part there (a support as wide as the ball, whose contact curve runs along its far edge).
+    Vertex(VertexId),
     /// On the continuation of an edge of the support behind the vertex where the chain ends, inside the support, at
     /// the parameter of the curve of the continuation: the face beyond the edge grows along it up to the point.
     Continued(EdgeId, f64, Box<CapContinued>),
@@ -179,9 +183,10 @@ pub(super) struct SideWay {
 /// centre of the ball there, and the point of x the cap point. Where x has none and the lifted curve comes nearer to
 /// the offset of the other support at its far end than where it was entered, by more than the tolerance of x, the
 /// walk goes on to the next edge of the loop; otherwise there is no cap point on this way. A place within the
-/// tolerances of a vertex of x is a cap point at that vertex, which this does not build. Around the vertex the way
-/// goes from the face beyond the edge of the left support there over the faces around the vertex to that beyond the
-/// edge of the right one.
+/// tolerances of a vertex of x is a cap point at that vertex, the vertex itself, and the way ends at the face beyond
+/// the edge walked up to that vertex; none where that vertex is the one where the chain ends (the contact curve meets
+/// the edge there: the blend runs out). Around the vertex the way goes from the face beyond the edge of the left
+/// support there over the faces around the vertex to that beyond the edge of the right one.
 ///
 /// # Preconditions
 /// The end of the edge is an open end of its chain at a vertex; `blend` is the blend of the edge with `section`, of
@@ -299,15 +304,31 @@ pub(super) fn side_way<'a>(
         };
         if let Some(found) = lifted.first_reaching(side_at, (from, to), tol).ok()? {
             let position = x_edge.curve().eval(found.t);
-            // A cap point at a vertex of its edge: the way of the cap goes on around that vertex.
+            // A cap point at a vertex of its edge is that vertex. At the vertex the walk entered the edge by, it is
+            // the end of the edge walked before, and the face beyond this one is not on the way.
             let at_vertex = x_edge
                 .vertices()
-                .any(|w| compare_with_tolerance(position.dist(w.point()), w.tolerance(), tol) != Comparison::Greater);
-            return (!at_vertex).then_some(SideWay {
+                .find(|w| compare_with_tolerance(position.dist(w.point()), w.tolerance(), tol) != Comparison::Greater);
+            let (position, tol, on) = match at_vertex {
+                Some(w) if w.id() == v => return None,
+                Some(w) => {
+                    if w.id() == at && joints.last().is_some_and(|j| j.vertex == at) {
+                        joints.pop();
+                        faces.pop();
+                    }
+                    (
+                        w.point(),
+                        larger_tolerance(tol, w.tolerance()),
+                        CapPointOn::Vertex(w.id()),
+                    )
+                }
+                None => (position, tol, CapPointOn::Edge(x_edge.id(), found.t)),
+            };
+            return Some(SideWay {
                 point: CapPoint {
                     position,
                     tol,
-                    on: CapPointOn::Edge(x_edge.id(), found.t),
+                    on,
                     beyond: (found.position - origin).dot(outwards),
                 },
                 faces,
@@ -1384,6 +1405,57 @@ mod tests {
         assert_eq!(cap.faces.len(), 1);
         assert!(cap.joints.is_empty());
         assert!(!blend.faces.contains(&cap.faces[0]));
+    }
+
+    #[test]
+    fn a_round_as_wide_as_both_faces_of_its_edge_has_its_cap_points_at_their_far_vertices() {
+        // The top front edge of a 10 block rounded with r = 10: the contact curves run along the far edges of the top
+        // and the front, and at the end face x = 10 the cap points are their vertices there, (10, 10, 10) and
+        // (10, 0, 0), with the end face alone as the way.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+        let radius = 10.0;
+        let found = chains(
+            &world,
+            body,
+            &[BlendChainSpec {
+                edges: vec![edge],
+                section: Arc::new(BlendSection::Circular(Law::Constant(radius))),
+                skip_unblendable: false,
+            }],
+            |_| false,
+        )
+        .expect("the edge can be rounded");
+        let blend = blend_of_edge(&world, edge, &found[0], &Continuations::new()).expect("a ball fits");
+        let e = world.edge(edge);
+        let k = usize::from(
+            e.end()
+                .is_some_and(|v| v.point().dist(Vec3::new(10.0, 0.0, 10.0)) < NEAR),
+        );
+        let section = found[0].section_along(edge);
+        let cap = cap_points(
+            &world,
+            edge,
+            k,
+            (&blend, &section, found[0].convex),
+            &Continuations::new(),
+        )
+        .expect("the end face caps the round");
+        for corner in [Vec3::new(10.0, 10.0, 10.0), Vec3::new(10.0, 0.0, 0.0)] {
+            let point = cap
+                .points
+                .iter()
+                .find(|p| p.position.dist(corner) < NEAR)
+                .unwrap_or_else(|| panic!("a cap point at {corner:?}: {:?}", cap.points));
+            let super::CapPointOn::Vertex(w) = point.on else {
+                panic!("the cap point at {corner:?} is the vertex there: {:?}", point.on);
+            };
+            assert!(world.vertex(w).point().dist(corner) < NEAR);
+            assert!(point.edge().is_none());
+        }
+        assert_eq!(cap.faces.len(), 1);
+        assert!(cap.joints.is_empty());
     }
 
     #[test]

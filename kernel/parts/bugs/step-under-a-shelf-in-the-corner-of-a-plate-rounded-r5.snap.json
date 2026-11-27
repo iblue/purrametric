@@ -12,11 +12,11 @@
       "edges": 50,
       "vertices": 31,
       "genus": 0,
-      "volume": 47980.24368005278,
+      "volume": 47980.24368005279,
       "area": 13538.866890135967,
       "centroid": [
         0.9197605008685947,
-        -0.9197605009062322,
+        -0.9197605009062331,
         13.031037378741564
       ],
       "min": [
@@ -58,14 +58,14 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 175,
+        "CurveEvaluations": 213,
         "Projections": 16
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 924,
+        "CurveEvaluations": 962,
         "Projections": 16,
         "SurfaceEvaluations": 722
       }
@@ -74,31 +74,31 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 91,
-        "Classifications": 456,
-        "CurveEvaluations": 4598,
+        "Classifications": 453,
+        "CurveEvaluations": 4301,
         "CurveSurfaceIntersections": 36,
         "FaceIntersections": 12,
         "LeafCopies": 16,
-        "Projections": 1738,
-        "SurfaceEvaluations": 1709,
+        "Projections": 1729,
+        "SurfaceEvaluations": 1402,
         "SurfaceIntersections": 12
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 103,
-        "CurveEvaluations": 7923,
-        "CurveSurfaceIntersections": 44,
+        "Classifications": 93,
+        "CurveEvaluations": 4442,
+        "CurveSurfaceIntersections": 32,
         "Fits": 3,
-        "IsolationParts": 5351,
-        "LeafCopies": 44,
-        "NewtonSolves": 245,
-        "NewtonSteps": 151,
-        "Projections": 1089,
+        "IsolationParts": 4279,
+        "LeafCopies": 43,
+        "NewtonSolves": 2,
+        "NewtonSteps": 1,
+        "Projections": 453,
         "QuadratureIntervals": 266,
-        "RootSteps": 223,
-        "SurfaceEvaluations": 3856,
+        "RootSteps": 278,
+        "SurfaceEvaluations": 3915,
         "SurfaceIntersections": 12
       }
     }

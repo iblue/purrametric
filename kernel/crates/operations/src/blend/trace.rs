@@ -6755,7 +6755,8 @@ impl<'w> Builder<'w> {
     /// the contact curves, which stay on their supports from the end of the chain up to those beyond it; the supports
     /// of the piece there are those of the edge, the cap edges run across its band, and beyond the end no contact
     /// curve of the piece meets that of another but the other piece of its mitre (`meets`, B6), nor begins a mitre off
-    /// its support (`free_mitres`): another blend that meets the piece beyond its end makes the end a mitre. A capped
+    /// its support (`free_mitres`): another blend that meets the piece beyond its end makes the end a mitre. From a
+    /// cap point in a vertex the contact curve runs along an edge that no other blend of the round rounds. A capped
     /// end becomes [`PieceEnd::Cap`], and the range of the piece ends at the farthest place of the cap. The contact
     /// curves stay as they were traced over the longer range, and so do their crossings with the boundaries of their
     /// supports; the segments take what lies within the range.
@@ -6822,7 +6823,21 @@ impl<'w> Builder<'w> {
                                 .edge()
                                 .is_none_or(|x| world.edge(x).faces().any(|f| f.id() == piece.supports[side]))
                         });
-                    if !own {
+                    // At a cap point in a vertex the contact curve runs along an edge of its support from there; where
+                    // another blend of the round rounds that edge, the rim of the band is the cut of both blends, which
+                    // ends on the face of the way where their cap edges meet: not built.
+                    let along_another = (0..2).any(|side| {
+                        let CapPointOn::Vertex(w) = cap.points[side].on else {
+                            return false;
+                        };
+                        let support = world.face(piece.supports[side]);
+                        world.vertex(w).edges().any(|x| {
+                            x.id() != piece.edge
+                                && support.lanes().any(|l| l.edge().id() == x.id())
+                                && traced.iter().any(|p| p.edge == x.id())
+                        })
+                    });
+                    if !own || along_another {
                         return Ok(());
                     }
                     let blended = &piece.blended;
@@ -6996,6 +7011,7 @@ impl<'w> Builder<'w> {
                 on: CornerOn::Nothing,
             }),
             CapPointOn::Edge(edge, t) => self.corners.add(point.position, tol, CornerOn::Edge(*edge, *t)),
+            CapPointOn::Vertex(w) => self.corners.add(point.position, tol, CornerOn::Vertex(*w)),
             CapPointOn::Mitre => self.corners.add(point.position, tol, CornerOn::Nothing),
         }
     }
@@ -7324,13 +7340,17 @@ impl<'w> Builder<'w> {
         }
         let face = self.world.face(support);
         let mut crossings = self.contact_crossings((index, piece), side)?;
-        // At a cap the contact curve ends at its cap point, on the edge it leaves its support over there: that crossing
-        // is the end, and what lies beyond is no part of the piece.
+        // At a cap the contact curve ends at its cap point, on the edge it leaves its support over there: a crossing
+        // whose part within the range of the side lies at the cap point is the end, and what lies beyond is no part of
+        // the piece. A run along an edge of the support from a cap point in a vertex into the range (a support as wide
+        // as the ball) lies within the piece and stays.
         for cap in piece.caps.iter().flatten() {
             let point = &cap.points[side];
             let reach = point.tol + contact.tolerance();
+            let at_point = |t: f64| contact.curve.eval(t).coincides(point.position, reach);
+            let within = |t: f64| clamp_exact(t, a, b, "a parameter of a crossing held to the range of the side");
             crossings.retain(|c| {
-                !contact.curve.eval(c.t0).coincides(point.position, reach)
+                !(at_point(within(c.t0)) && at_point(within(c.t1)))
                     && compare_parameters(c.t0, b) == Comparison::Less
                     && compare_parameters(c.t1, a) == Comparison::Greater
             });
@@ -7774,13 +7794,14 @@ impl<'w> Builder<'w> {
             .map(|m| (m.t, m.t, m.corner, m.corner, None))
             .collect();
         for crossing in &crossings {
-            // A run along an edge up to a joint of the chain is a place of this piece: the blend beyond the joint goes
-            // on along the boundary, and the corner of the joint is its far end. Only for a joint: at an end of the
-            // range beyond the end of the chain no ball stands ([`left_along_edge`]).
+            // A run along an edge up to a joint of the chain or to a cap point is a place of this piece: a ball stands
+            // at that end of the range, the blend beyond the joint goes on along the boundary, and the corner of the
+            // joint or the cap point is its far end. At an open end of the range beyond the end of the chain no ball
+            // stands ([`left_along_edge`]).
             let to_joint = !in_a_point(crossing)
-                && [(crossing.t0, a, 0), (crossing.t1, b, 1)]
-                    .iter()
-                    .any(|&(t, end, k)| same_parameter(t, end) && matches!(piece_ends[k], PieceEnd::Joint(..)));
+                && [(crossing.t0, a, 0), (crossing.t1, b, 1)].iter().any(|&(t, end, k)| {
+                    same_parameter(t, end) && matches!(piece_ends[k], PieceEnd::Joint(..) | PieceEnd::Cap)
+                });
             // The stretch along an edge that a cap ends: it may run on to the end of the range beyond the cap.
             let held = |k: usize| {
                 capped[k]
@@ -8209,7 +8230,8 @@ impl<'w> Builder<'w> {
     /// the boundary covers it: the place between two ends of the crossings that no other crossing reaches, as a joint
     /// or the continuation of an edge has it. The corners at its ends become places of that edge, which C1 splits
     /// there. A segment on no single edge, or on one whose parameter is no affine function of its own, stays as it is.
-    /// A contact curve on an edge of its support is that edge: the face whose width is the radius vanishes there.
+    /// A contact curve on an edge of its support is that edge: the face whose width is the radius vanishes there. On
+    /// an edge that a blend of the round rounds itself, it lies off its support ([`Builder::along_edge`]).
     fn lay_on_edge(
         &mut self,
         face: pm_topology::FaceRef<'_>,
@@ -8234,12 +8256,13 @@ impl<'w> Builder<'w> {
         let Ok(on_edge) = self.along_edge(face, piece, contact, run, from, to) else {
             return;
         };
-        let (edge, alpha, beta) = on_edge.on_edge.expect("a segment along an edge has its map");
-        for (t, corner) in [from, to] {
-            let s = (t - beta) / alpha;
-            let c = &mut self.corners.corners[corner];
-            if matches!(c.on, CornerOn::Nothing) {
-                c.on = CornerOn::on_edge(self.world.edge(edge), s);
+        if let Some((edge, alpha, beta)) = on_edge.on_edge {
+            for (t, corner) in [from, to] {
+                let s = (t - beta) / alpha;
+                let c = &mut self.corners.corners[corner];
+                if matches!(c.on, CornerOn::Nothing) {
+                    c.on = CornerOn::on_edge(self.world.edge(edge), s);
+                }
             }
         }
         *segment = on_edge;
