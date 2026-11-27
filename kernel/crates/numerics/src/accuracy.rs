@@ -93,6 +93,13 @@ pub const ANGULAR_RESOLUTION: f64 = 1e-11;
 /// choice of the rounding. Relative, because a curvature has the unit 1/mm and the threshold scales with it.
 pub const UMBILIC_RESOLUTION: f64 = 1e-8;
 
+/// How far a unit normal of a surface, computed from its first derivatives, may lie from the exact one by rounding, in
+/// rad: four units of the spacing of `f64` numbers at 1. Each component of S_u × S_v is a difference of two products,
+/// each rounding by half a unit of its size, and the normalization rounds by about one more; four units hold that with
+/// a margin. A direction derived from two normals turns by this over the sine of their angle, e.g. the tangent n_a × n_b
+/// of an intersection, whose rounding grows without bound where the surfaces touch.
+pub const NORMAL_ROUNDING: f64 = 4.0 * f64::EPSILON;
+
 /// Two parameters a and b are equal if |a − b| ≤ `PARAMETER_RESOLUTION` · (1 + max(|a|, |b|)). Relative, because
 /// parameters have no unit.
 pub const PARAMETER_RESOLUTION: f64 = 1e-12;

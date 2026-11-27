@@ -1123,6 +1123,53 @@ fn narrow_then_wide_plane() -> Surface {
     ))
 }
 
+/// The saddle z = ±x·y over [−1, 1]² as a bilinear NURBS patch, x = 2u − 1 and y = 2v − 1 (`sign` the sign of z):
+/// the patch through the four corners reproduces x·y exactly. Two of them, of opposite signs, cross along both axes and
+/// touch at the origin, where the branches cross; along the x axis both normal curvatures vanish, but not their change
+/// with the direction.
+fn saddle(sign: f64) -> Surface {
+    let bilinear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+    let points = vec![
+        Vec3::new(-1.0, -1.0, sign),
+        Vec3::new(-1.0, 1.0, -sign),
+        Vec3::new(1.0, -1.0, -sign),
+        Vec3::new(1.0, 1.0, sign),
+    ];
+    Surface::Nurbs(Arc::new(
+        NurbsSurface::new(Arc::clone(&bilinear), bilinear, points, Vec::new()).expect("a saddle"),
+    ))
+}
+
+#[test]
+fn a_node_beside_a_crossing_has_its_jet_only_where_the_rounding_of_the_normals_leaves_it_determined() {
+    // On the x axis at x = d the normals of the two saddles are (0, ∓d, 1) up to length: sin θ ≈ 2d. At d = 0.1 the
+    // node is regular and the branch straight. At d = 10⁻⁹ the normals are not parallel within the angular resolution
+    // (sin θ ≈ 2 · 10⁻⁹), but their rounding turns the tangent by about 4 · 10⁻⁷, the normal curvatures change by twice
+    // that, and the curvature of the branch, divided by sin²θ, by some 10³: no node there.
+    let pair = SurfacePair::new(saddle(1.0), saddle(-1.0), None);
+    let at = |d: f64| {
+        let uv = Vec2::new((d + 1.0) / 2.0, 0.5);
+        GuidePoint {
+            position: Vec3::new(d, 0.0, 0.0),
+            uv_a: uv,
+            uv_b: uv,
+        }
+    };
+    let regular = pair.node(at(0.1), 0.0).expect("a regular node");
+    assert!(regular.tangent.cross(Vec3::X).length() < 1e-12, "{:?}", regular.tangent);
+    assert!(regular.curvature.length() < 1e-12, "{:?}", regular.curvature);
+    let beside = at(1e-9);
+    let da = pair.surface(Side::A).derivatives(beside.uv_a.x, beside.uv_a.y, 1);
+    let db = pair.surface(Side::B).derivatives(beside.uv_b.x, beside.uv_b.y, 1);
+    let sine = da
+        .normal()
+        .expect("regular")
+        .cross(db.normal().expect("regular"))
+        .length();
+    assert!(sine > 100.0 * ANGULAR_RESOLUTION, "{sine}");
+    assert_eq!(pair.node(beside, 0.0), None);
+}
+
 #[test]
 fn a_step_width_that_grows_beyond_the_way_back_to_the_seed_is_no_return() {
     // The line y = 50 on the plane of narrow and wide spans, cut by the plane y = 50, from a seed at x = 0.5 in a

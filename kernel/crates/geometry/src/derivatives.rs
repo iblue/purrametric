@@ -250,6 +250,56 @@ impl SurfaceDerivatives {
         Some((curvature, dn.dot(a) + n.dot(third + b * 2.0)))
     }
 
+    /// How much the normal curvature in the unit tangent direction `direction` changes at most when that direction is
+    /// turned within the tangent plane by the angle `turn`: |dκ_n/dφ| · turn + (κ₁ − κ₂) · turn². In the basis of
+    /// `direction` and the unit vector perpendicular to it in the tangent plane, with δ and δ⊥ their parameters, the
+    /// second fundamental form is [[κ, m], [m, κ⊥]] (κ = II(δ, δ), m = II(δ, δ⊥), κ⊥ = II(δ⊥, δ⊥)): the first derivative
+    /// by the angle is 2 · m, and the second is bounded by twice the difference of the principal curvatures, κ₁ − κ₂ =
+    /// √((κ − κ⊥)² + 4 · m²). The normal curvature along a principal direction (m = 0) changes only to second order,
+    /// along any other one to first. E.g. how far the rounding of a direction, by `turn`, carries the normal curvature
+    /// taken along it.
+    ///
+    /// The parameters are those the surface takes for the directions ([`SurfaceDerivatives::parameters_of`]), resolved
+    /// or not: where they are not (S_u and S_v nearly parallel across the direction), the bound is the sensitivity of
+    /// the normal curvature as the surface computes it.
+    ///
+    /// # Returns
+    /// The bound in 1/mm, not negative; none where the surface has no normal.
+    ///
+    /// # Preconditions
+    /// `order` ≥ 2; `direction` is a unit vector in the tangent plane; `turn` ≥ 0.
+    ///
+    /// # Cost
+    /// The fundamental forms and two solutions of the first one; no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cylinder, Frame, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A cylinder of radius 2: along its axis and around it the normal curvature is stationary (principal), so it
+    /// // changes only to second order, by (1/2) · turn²; at 45° it changes at the rate 1/2.
+    /// let cylinder = Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    /// let d = cylinder.derivatives(0.0, 0.0, 2);
+    /// let along = d.normal_curvature_change(Vec3::Z, 1e-3).expect("regular");
+    /// assert!((along - 0.5e-6).abs() < 1e-12);
+    /// let diagonal = (Vec3::Y + Vec3::Z).normalized().expect("not zero");
+    /// let across = d.normal_curvature_change(diagonal, 1e-3).expect("regular");
+    /// assert!((across - (0.5e-3 + 0.5e-6)).abs() < 1e-12);
+    /// ```
+    pub fn normal_curvature_change(&self, direction: Vec3, turn: f64) -> Option<f64> {
+        let (normal, forms) = (self.normal()?, self.fundamental_forms()?);
+        let delta = self.parameters_of(direction)?;
+        let across = self.parameters_of(normal.cross(direction))?;
+        let (along, twist, beside) = (
+            forms.second(delta, delta),
+            forms.second(delta, across),
+            forms.second(across, across),
+        );
+        let spread = sqrt((along - beside) * (along - beside) + 4.0 * twist * twist);
+        Some(2.0 * twist.abs() * turn + spread * turn * turn)
+    }
+
     /// How much more a curve through the point bends towards the normal of the surface than the surface does along the
     /// tangent of the curve: κ_C · n − κ_n(t), the curvature vector of the curve ([`CurveDerivatives::curvature`])
     /// along the normal [`SurfaceDerivatives::normal`] less the normal curvature of the surface in the direction of the
@@ -1541,6 +1591,36 @@ mod tests {
             assert!((difference - rate).abs() < 1e-7, "{difference} against {rate}");
             assert!(rate.abs() > 1e-3, "a rate worth testing, {rate}");
         }
+    }
+
+    #[test]
+    fn the_change_of_the_normal_curvature_bounds_that_of_a_turned_direction() {
+        // On a torus, at a point off its equators, in several directions: the normal curvature of the direction turned
+        // by the angle in the tangent plane, measured directly, differs from that of the direction by at most the
+        // bound, and by nearly as much where the direction is not principal (first order).
+        let frame = crate::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = crate::Surface::Torus(crate::Torus::new(frame, 5.0, 2.0));
+        let d = crate::SurfaceEval::derivatives(&torus, 0.4, 1.1, 2);
+        let (normal, forms) = (d.normal().expect("regular"), d.fundamental_forms().expect("regular"));
+        let curvature = |w: Vec3| forms.normal_curvature(d.resolved_parameters_of(w).expect("regular"));
+        let su = d.at(1, 0).normalized().expect("regular");
+        let sv = normal.cross(su);
+        let turn = 1e-4;
+        for angle in [0.0, 0.3, 0.9, 1.4] {
+            let w = su * pm_numerics::cos(angle) + sv * pm_numerics::sin(angle);
+            let turned = su * pm_numerics::cos(angle + turn) + sv * pm_numerics::sin(angle + turn);
+            let change = (curvature(turned) - curvature(w)).abs();
+            let bound = d.normal_curvature_change(w, turn).expect("regular");
+            assert!(change <= bound * (1.0 + 1e-6), "{angle}: {change} above {bound}");
+        }
+        // Along a principal direction only the second order remains.
+        let principal = forms.principal();
+        let along = d.image(principal.d1).normalized().expect("regular");
+        let bound = d.normal_curvature_change(along, turn).expect("regular");
+        assert!(
+            (bound - (principal.k1 - principal.k2) * turn * turn).abs() < 1e-12,
+            "{bound}"
+        );
     }
 
     #[test]

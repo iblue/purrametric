@@ -90,10 +90,10 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, BernsteinBound, Box2, CORRECTOR_TARGET, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS,
-    LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, Newton, PARAMETER_RESOLUTION, Placement,
-    Range, Roots, SolveError, Vec2, Vec3, VectorSpace, asin, bernstein_within, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, is_sliver, larger_exact, largest_exact, parameter_resolution_at,
-    same_parameter, sin, smaller_exact, total_order_key,
+    LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, NEWTON_MAX_STEPS, NORMAL_ROUNDING, Newton,
+    PARAMETER_RESOLUTION, Placement, Range, Roots, SolveError, Vec2, Vec3, VectorSpace, asin, bernstein_within,
+    clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, is_sliver, larger_exact,
+    largest_exact, parameter_resolution_at, same_parameter, sin, smaller_exact, sqrt, total_order_key,
 };
 
 use crate::create::continued_pcurve;
@@ -1326,7 +1326,17 @@ impl SurfacePair {
     /// The node at the point `p` of both surfaces with the parameter t: tangent, curvature vector and the rates of
     /// (u, v), see the module. Empty where the surfaces do not cut across: their normals are parallel within the
     /// angular resolution, or a surface has no normal there or does not resolve the rate of the tangent
-    /// ([`SurfaceDerivatives::resolved_parameters_of`]).
+    /// ([`SurfaceDerivatives::resolved_parameters_of`]). Empty also where the 2-jet is not determined, at a point
+    /// where the surfaces touch (a crossing of two branches) although their normals are not parallel within the
+    /// angular resolution: the rounding of the normals ([`NORMAL_ROUNDING`]) turns the tangent by that over sin θ, the
+    /// normal curvatures change with it ([`SurfaceDerivatives::normal_curvature_change`]), and the curvature of the
+    /// branch, which divides them by sin²θ, by up to √((1 + |c|) / sin²θ) times as much (c = n_a · n_b). Where that
+    /// error turns a step from the node ([`SurfacePair::step_width`]) by more than [`MARCH_MAX_ANGLE`] allows beyond
+    /// [`MARCH_TARGET_ANGLE`], the jet is the choice of the rounding and the point is a singular one of the branch,
+    /// where tracing ends as at every singular point.
+    ///
+    /// # Cost
+    /// Both surfaces with their second derivatives, the principal curvatures of both and the bounds of their spans.
     pub fn node(&self, p: GuidePoint, t: f64) -> Option<GuideNode> {
         let da = self.a.derivatives(p.uv_a.x, p.uv_a.y, 2);
         let db = self.b.derivatives(p.uv_b.x, p.uv_b.y, 2);
@@ -1348,7 +1358,7 @@ impl SurfacePair {
         let det = cross.dot(cross);
         let (alpha, beta) = ((ka - c * kb) / det, (kb - c * ka) / det);
         let curvature = na * alpha + nb * beta;
-        Some(GuideNode {
+        let node = GuideNode {
             t,
             position: p.position,
             tangent,
@@ -1359,7 +1369,22 @@ impl SurfacePair {
             rate_b,
             accel_a: da.acceleration_of(rate_a, curvature)?,
             accel_b: db.acceleration_of(rate_b, curvature)?,
-        })
+        };
+        // The turn of the tangent by the rounding of the normals, and what it does to the curvature of the branch:
+        // 1 − |c| = sin²θ / (1 + |c|), taken so for the same reason as sin²θ above.
+        let tilt = NORMAL_ROUNDING / sqrt(det);
+        let (change_a, change_b) = (
+            da.normal_curvature_change(tangent, tilt)?,
+            db.normal_curvature_change(tangent, tilt)?,
+        );
+        let error = sqrt(change_a * change_a + change_b * change_b) * sqrt((1.0 + c.abs()) / det);
+        // An estimate of the rounding against the margin of the march: a bound, as every turn of a step is.
+        let determined = compare_exact(
+            error * self.step_width(&node),
+            MARCH_MAX_ANGLE - MARCH_TARGET_ANGLE,
+            "the turn of a step by the rounding of its jet against the margin of the march, a bound",
+        ) != Ordering::Greater;
+        determined.then_some(node)
     }
 
     /// The width of the next step from `node`: [`MARCH_TARGET_ANGLE`] / |κ|, at most so large that (u, v) of each
@@ -2822,11 +2847,12 @@ impl TracedBranch {
                 // A node whose tangent turns against those of the piece lies beyond a point where n_a × n_b reverses:
                 // the step between the nodes ran across a point where the surfaces touch (where two branches cross, the
                 // guide steps over the crossing onto the other branch), or the corrector converged on the other sheet
-                // of a fold of a blend surface (u 0.035 beyond the node before it, the tangent turned by π). The pieces
-                // end at the last node before that point that runs with the piece, found within the shortest step by
-                // halving, and nothing beyond it is refined.
+                // of a fold of a blend surface (u 0.035 beyond the node before it, the tangent turned by π). A node
+                // beyond `to` was pulled onto another arm: the piece runs into a crossing, and beside it the
+                // corrector finds the arm that leaves it. The pieces end at the last node before that place that
+                // fits into the piece, found within the shortest step by halving, and nothing beyond it is refined.
                 if !fits_between(&from, &node, &to, direction.sign()) {
-                    let last = self.last_running_with(&piece, &from, middle, direction.sign());
+                    let last = self.last_fitting(&piece, &from, &to, middle, direction.sign());
                     pending.clear();
                     if let Some(last) = last {
                         pending.push(last);
@@ -3062,15 +3088,24 @@ impl TracedBranch {
         })
     }
 
-    /// The last node between `from` and the parameter `beyond` of `piece` whose tangent runs with those of the piece
-    /// ([`runs_with`]), at an exact point of the piece (see [`TracedBranch::exact_on`]): `beyond` holds a node that
-    /// turns against them, and the halving narrows the place where n_a × n_b reverses down to twice
-    /// [`MARCH_MIN_STEP`], the bound of the refinement. Empty where no node beyond `from` runs with the piece within
-    /// that bound.
+    /// The last node between `from` and the parameter `beyond` of `piece` that fits into the piece as a refined node
+    /// does ([`fits_between`]), at an exact point of the piece (see [`TracedBranch::exact_on`]): its tangent runs with
+    /// those of both nodes of the piece, it advances from the node before it, and `to`, the node of the piece ahead in
+    /// the direction of travel, advances from it. `beyond` holds a node that does not fit: one that turns against the
+    /// piece, beyond a place where n_a × n_b reverses, or one the corrector pulled onto another arm of the
+    /// intersection, beyond `to`. The halving narrows the place up to which the exact points fit down to twice
+    /// [`MARCH_MIN_STEP`], the bound of the refinement. Empty where no node beyond `from` fits within that bound.
     ///
     /// # Cost
     /// One exact point and one node per halving: about log₂ of the piece over the shortest step.
-    fn last_running_with(&self, piece: &[GuideNode; 2], from: &GuideNode, beyond: f64, sign: f64) -> Option<GuideNode> {
+    fn last_fitting(
+        &self,
+        piece: &[GuideNode; 2],
+        from: &GuideNode,
+        to: &GuideNode,
+        beyond: f64,
+        sign: f64,
+    ) -> Option<GuideNode> {
         let (mut last, mut far) = (None::<GuideNode>, beyond);
         let near = |last: &Option<GuideNode>| last.map_or(from.t, |n| n.t);
         while compare_exact(
@@ -3083,7 +3118,9 @@ impl TracedBranch {
             let node = self.exact_on_sheets(piece, t).ok().and_then(|q| self.pair.node(q, t));
             match node {
                 Some(n)
-                    if piece.iter().all(|p| runs_with(&n, p)) && advances(last.as_ref().unwrap_or(from), &n, sign) =>
+                    if piece.iter().all(|p| runs_with(&n, p))
+                        && advances(last.as_ref().unwrap_or(from), &n, sign)
+                        && advances(&n, to, sign) =>
                 {
                     last = Some(n)
                 }

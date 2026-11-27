@@ -9101,6 +9101,69 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_traced_into_a_crossing_beside_the_hints_ends_at_it_on_both_surfaces() {
+        // The round of a convex edge, a torus (R = 37, r = 2) about the axis through (40, −72) parallel to z over the
+        // inner upper quarter of its tube, and the plane x = 5, which touches the inner equator at (5, −72, 3): their
+        // intersection crosses itself there. With the points of the hints on it at both sides of the crossing, the
+        // guide from (5, −73.23, 3.29) ran into the crossing, and the exact point between two of its nodes was pulled
+        // onto the arm that leaves it; before, the pieces ended at a node beyond the crossing on the other arm, and
+        // the branch ended 0.013 off the plane. Every branch lies on both surfaces, on the exact section of the plane
+        // (ρ − 37)² + (z − 3)² = 4 with ρ the distance from the axis, and the branches chain the hints with the
+        // crossing, the same with and without the crossing given as touching.
+        let axis = Vec3::new(40.0, -72.0, 3.0);
+        let (major, minor) = (37.0, 2.0);
+        let torus = Surface::Torus(Torus::new(frame(axis, Vec3::Z), major, minor));
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(5.0, 0.0, 0.0), Vec3::X)));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(PI - 0.2, FRAC_PI_2), Vec2::new(PI + 0.4, PI)),
+            uv_b: Box2::new(Vec2::new(-130.0, -130.0), Vec2::new(130.0, 130.0)),
+            space: Box3::new(Vec3::new(4.0, -112.0, 0.0), Vec3::new(6.0, -60.0, 6.0)),
+        };
+        let crossing = Vec3::new(5.0, -72.0, 3.0);
+        // The points of the section at y = −73.23 and y = −67.98, each side of the crossing.
+        let section = |y: f64| {
+            let off = sqrt(35.0 * 35.0 + (y + 72.0) * (y + 72.0)) - major;
+            Vec3::new(5.0, y, 3.0 + sqrt(minor * minor - off * off))
+        };
+        let through = vec![section(-73.229986), crossing, section(-67.980287)];
+        for touching in [vec![1], Vec::new()] {
+            let hints = Hints {
+                through: through.clone(),
+                known: Vec::new(),
+                touching: touching.clone(),
+                ..Hints::default()
+            };
+            let x = torus.intersect(&plane, &region, &hints, TOL).expect("traced");
+            on_both(&torus, &plane, &x);
+            for b in &x.branches {
+                assert!(b.deviation <= TOL, "{touching:?}: {b:?}");
+                for k in 0..=16 {
+                    let p = b.curve.eval(b.t0 + (b.t1 - b.t0) * k as f64 / 16.0);
+                    let rho = (p.xy() - axis.xy()).length();
+                    let off = Vec2::new(rho - major, p.z - axis.z).length() - minor;
+                    assert!(
+                        (p.x - 5.0).abs() <= TOL && off.abs() <= TOL,
+                        "{touching:?}: {p:?} off the section"
+                    );
+                }
+            }
+            // From the rim at y = −84 over the hints to the rim at y = −64.9, divided at each hint.
+            assert_eq!(x.branches.len(), 4, "{touching:?}: {:?}", x.branches);
+            for (i, hint) in through.iter().enumerate() {
+                let ends: usize = x
+                    .branches
+                    .iter()
+                    .map(|b| {
+                        usize::from(b.curve.eval(b.t0).dist(*hint) <= TOL)
+                            + usize::from(b.curve.eval(b.t1).dist(*hint) <= TOL)
+                    })
+                    .sum();
+                assert_eq!(ends, 2, "{touching:?}: two branches end at hint {i}: {:?}", x.branches);
+            }
+        }
+    }
+
+    #[test]
     fn the_half_branches_of_a_crossing_on_the_rim_of_a_range_end_at_it() {
         // The figure eight with the range of the cylinder ending at the height of its crossing, from above and from
         // below: two of the four half branches lie in the region, each from the rim of the ranges into the crossing.
