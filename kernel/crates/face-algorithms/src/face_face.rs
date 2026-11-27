@@ -16,7 +16,7 @@ use pm_geometric_algorithms::{
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Vec2, classify as classify_value, compare_exact, compare_parameters,
-    larger_tolerance, same_parameter,
+    larger_exact, larger_tolerance,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, Facing};
@@ -312,7 +312,7 @@ pub(crate) fn coincidence(
             region_box(a, indices[0], ring_box(on_a), tol),
             region_box(b, indices[1], ring_box(on_b), tol),
         );
-        if encloses_nothing(ring_a) || encloses_nothing(ring_b) {
+        if encloses_nothing(a.surface(), ring_a, tol) || encloses_nothing(b.surface(), ring_b, tol) {
             return None;
         }
         let size = |f: FaceRef<'_>, index: Option<&LaneIndex>| f.surface().bounding_box(uv_box(f, index)).diagonal();
@@ -445,14 +445,40 @@ fn beside_ring(face: FaceRef<'_>, ring: &[IntersectionBranch], curve: RingCurve,
     points
 }
 
-/// True if the box of a ring on a face is a line of constant parameter, within the parameter resolution: the ring
-/// then encloses nothing on that face, nor on the other, where the region inside it would have to lie. A special case
-/// of [`coincidence`] (the faces meet only along the ring, e.g. the end of a mantle on a plane): every sample over
-/// such a box lies on the ring, on the boundary of one face or the other, so that none is a common point from that
-/// face, and none from the other either, where the region has no inside. Without it the samples over the box of the
-/// ring on the other face were classified in vain, and the samples over the line once per sample across it.
-pub(crate) fn encloses_nothing(ring: Box2) -> bool {
-    same_parameter(ring.min.x, ring.max.x) || same_parameter(ring.min.y, ring.max.y)
+/// True if the box of a ring on a face whose surface is `surface` is a line of constant parameter within `tol`: its
+/// width across that line, at the fastest speed of the surface across it at the corners and the middle of the box, is
+/// at most `tol` in space. The ring then encloses nothing wider than the tolerance on that face, nor on the other,
+/// where the region inside it would have to lie. A special case of [`coincidence`] (the faces meet only along the
+/// ring, e.g. the end of a mantle on a plane, or the rim of a fitted surface along a parameter line, which its curve
+/// in the parameter plane follows within the accuracy of the fit): every sample over such a box lies on the ring
+/// within the tolerance, on the boundary of one face or the other, so that none is a common point from that face, and
+/// none from the other either, where the region has no inside. Without it the samples over the box of the ring on
+/// the other face were classified in vain, and the samples over the line once per sample across it.
+///
+/// # Cost
+/// Five evaluations of the first derivatives of the surface.
+pub(crate) fn encloses_nothing(surface: &Surface, ring: Box2, tol: f64) -> bool {
+    let c = ring.center();
+    let points = [
+        ring.min,
+        ring.max,
+        Vec2::new(ring.min.x, ring.max.y),
+        Vec2::new(ring.max.x, ring.min.y),
+        c,
+    ];
+    let fastest = points.iter().fold(Vec2::ZERO, |fastest, p| {
+        let d = surface.derivatives(p.x, p.y, 1);
+        let faster = |a: f64, b: f64| larger_exact(a, b, "speeds of a surface, the fastest of which is taken");
+        Vec2::new(
+            faster(fastest.x, d.at(1, 0).length()),
+            faster(fastest.y, d.at(0, 1).length()),
+        )
+    });
+    let thin = |width: f64, speed: f64| match classify_value(width * speed, tol) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    };
+    thin(ring.max.x - ring.min.x, fastest.x) || thin(ring.max.y - ring.min.y, fastest.y)
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::shares_surface`]. The search region spans both faces: the box of both in

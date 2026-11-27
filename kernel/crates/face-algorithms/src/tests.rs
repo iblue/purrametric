@@ -1517,10 +1517,15 @@ fn a_ring_enclosing_nothing_on_one_face_bounds_no_common_region_as_the_samples_f
         around[0].pcurve_a.bounding_box(around[0].t0, around[0].t1),
         around[0].pcurve_b.bounding_box(around[0].t0, around[0].t1),
     );
-    assert!(encloses_nothing(line) && !encloses_nothing(circle));
     let (a, b) = (world.face(top), world.face(mantle));
-    assert_eq!(a.coincidence(b, &around, [None, None]), None);
     let tol = tolerance(a, b);
+    assert!(encloses_nothing(b.surface(), line, tol) && !encloses_nothing(a.surface(), circle, tol));
+    // The rim of the mantle a little off its line, as the rim of a fitted surface follows a parameter line within the
+    // accuracy of the fit: within the tolerance it still encloses nothing, by twice the tolerance a band.
+    let across = |width: f64| Box2::new(line.min, line.max + Vec2::new(0.0, width));
+    assert!(encloses_nothing(b.surface(), across(tol / 2.0), tol));
+    assert!(!encloses_nothing(b.surface(), across(2.0 * tol), tol));
+    assert_eq!(a.coincidence(b, &around, [None, None]), None);
     for (from, samples, onto) in [(a, circle, b), (b, line, a)] {
         assert!(matches!(
             lying_on((from, None, samples), (onto, None), tol),
@@ -1578,8 +1583,9 @@ fn hemispheres_of_one_sphere_lie_on_each_other_in_the_cap_their_ring_on_the_equa
         let around = ring(&world, a, b);
         assert_eq!(around.len(), 2, "the equator of each");
         let line = around[0].pcurve_a.bounding_box(around[0].t0, around[0].t1);
+        let (fa, fb) = (world.face(a), world.face(b));
         assert!(
-            encloses_nothing(line),
+            encloses_nothing(fa.surface(), line, tolerance(fa, fb)),
             "the box of the ring alone is the line of the equator"
         );
         assert_eq!(
