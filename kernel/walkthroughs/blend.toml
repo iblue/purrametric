@@ -31,7 +31,7 @@ stops = [[3.0, "Built"], [5.5, "Built"], [10.0, "Built"], [20.0, "Built"]]
 id = "mitre"
 title = "Several rounds meeting in mitres"
 group = "ladder"
-why = "The lid of a block chosen as a face: four blends cut each other at the corners, and the free ends of the sheets go."
+why = "The lid of a block chosen as a face: four blends meet at the corners in mitres, the cut of both blends there, at which both end."
 part = "fillet/lid-of-a-block"
 stops = [[1.0, "Built"], [2.0, "Built"], [4.0, "Built"]]
 

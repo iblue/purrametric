@@ -14,11 +14,20 @@
 //! vertex on the continuation of the edge of the support, and the face beyond the edge grows along that continuation
 //! up to it). Which of the two is the place of the cut, not a case.
 //!
+//! Where two blends of the round end at one vertex, the boundary of the common support of both is, for each, the rim
+//! of the band of the other: the contact curves of both meet there (X, B6), and beyond it lies the band of the other
+//! blend, the first face of the way. The mitre, the cut of both blend surfaces, runs from X to where it reaches the rim
+//! of one band (Y): the place where the contact curve of the other side of the smaller blend, on its support, meets
+//! the band of the larger. The cap of the smaller blend is the mitre alone; that of the larger goes on from Y, the
+//! joint on the contact curve of the smaller, over the other support of the smaller to its cap point on the third
+//! edge at the vertex ([`PieceCap::mitred`]). Where Y lies on the rim of both bands it is that cap point of both.
+//!
 //! The cap is built where the edges walked are sharp, two consecutive faces of the way share one edge at the vertex
 //! where the way turns, each cap point lies inside its edge or on the continuation of the edge at the vertex inside
 //! the support, each joint on its edge, and each cut runs from one point to the next without crossing the boundary of
-//! its face in between ([`cap_points`], [`PieceCap::traced`]); elsewhere both say none, and the end is decided by the
-//! extension of the sheet beyond it.
+//! its face in between ([`cap_points`], [`PieceCap::traced`]); the mitre where the vertex joins the two blended edges
+//! and a third that no round blends, and the contact curves of both meet once on the common support. Elsewhere they
+//! say none, and the end is decided by the extension of the sheet beyond it.
 
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
@@ -35,7 +44,7 @@ use pm_topology::{EdgeId, FaceId, FaceRef, LaneRef, VertexId, World};
 use super::beyond_on_a_support;
 use super::sheet::AcrossTheData;
 use super::sheet::centre_side;
-use super::trace::{Continuations, EdgeBlended, beyond_vertex};
+use super::trace::{Continuations, EdgeBlended, PiecePlace, PieceRim, TracedPiece, beyond_vertex};
 use super::{BlendCell, BlendError, SewPartner};
 
 /// At how many places, both ends included, the place along the edge of a cap edge is measured on its blend
@@ -44,29 +53,49 @@ use super::{BlendCell, BlendError, SewPartner};
 /// than the step between samples, which bounds the range of the piece behind the cap ([`PieceCap::reach`]).
 const CAP_SAMPLES: usize = 17;
 
-/// A cap point: where the contact curve of one side of a blend leaves its support over an edge of that support, the
-/// first such place along its loop from the vertex where the chain ends.
+/// A cap point: where the contact curve of one side of a blend leaves its support, the first such place along the
+/// boundary of the support from the vertex where the chain ends; the boundary there is an edge of the support, or the
+/// rim of the band of another blend of the round that ends at the same vertex (a mitre).
 ///
-/// Invariant: `position` is the point of `edge` at `t`, inside the edge, or of its continuation behind the vertex
-/// (`continued`) inside the support; the ball of the blend centred `beyond` past
-/// the vertex along the chain touches the support of its side there and the other support. Established by
-/// [`cap_points`].
+/// Invariant: `position` lies as `on` says; the ball of the blend centred `beyond` past the vertex along the chain
+/// touches the support of its side there and the other support. Established by [`cap_points`] and
+/// [`PieceCap::mitred`].
 #[derive(Clone, Debug)]
 pub(super) struct CapPoint {
     /// The point.
     pub position: Vec3,
-    /// Its tolerance: that of the edge, at least the linear resolution.
+    /// Its tolerance: that of the edge or of the curves it was found on, at least the linear resolution.
     pub tol: f64,
-    /// The edge of the support it lies on.
-    pub edge: EdgeId,
-    /// Its parameter on that edge.
-    pub t: f64,
+    /// Where it lies.
+    pub on: CapPointOn,
     /// How far the centre of the ball there lies beyond the vertex along the chain, a length: negative before it.
     pub beyond: f64,
-    /// Where the point lies on the continuation of the edge behind the vertex where the chain ends, inside the
-    /// support: that continuation, along which the face beyond the edge grows up to the point. Then `t` is the
-    /// parameter on its curve.
-    pub continued: Option<CapContinued>,
+}
+
+impl CapPoint {
+    /// The edge of the support the point lies on or on whose continuation it lies; none at a mitre.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn edge(&self) -> Option<EdgeId> {
+        match &self.on {
+            CapPointOn::Edge(edge, _) | CapPointOn::Continued(edge, _, _) => Some(*edge),
+            CapPointOn::Mitre => None,
+        }
+    }
+}
+
+/// Where a cap point lies.
+#[derive(Clone, Debug)]
+pub(super) enum CapPointOn {
+    /// Inside an edge of the support, at its parameter there.
+    Edge(EdgeId, f64),
+    /// On the continuation of an edge of the support behind the vertex where the chain ends, inside the support, at
+    /// the parameter of the curve of the continuation: the face beyond the edge grows along it up to the point.
+    Continued(EdgeId, f64, Box<CapContinued>),
+    /// Inside the support, where the contact curve meets the blend of another piece whose chain ends at the same
+    /// vertex: the contact curve of that blend on the common support, or the cut of that blend with the support.
+    Mitre,
 }
 
 /// The continuation of an edge of a support behind the vertex where the chain ends, up to a cap point on it.
@@ -127,10 +156,18 @@ impl CapEnd {
 
 /// The way of one side of a cap from the vertex where the chain ends: the cap point, the faces beyond the edges walked
 /// from the vertex outwards, and the joints between them.
-struct SideWay {
-    point: CapPoint,
-    faces: Vec<FaceId>,
-    joints: Vec<CapJoint>,
+///
+/// Invariant: `faces` holds at least one face and no face twice, the first beyond the edge of the support at the
+/// vertex; `joints` holds one joint fewer, the one between `faces[j]` and `faces[j + 1]` an edge of both. Established
+/// by [`side_way`].
+#[derive(Clone, Debug)]
+pub(super) struct SideWay {
+    /// The cap point.
+    pub point: CapPoint,
+    /// The faces beyond the edges walked, from the vertex outwards.
+    pub faces: Vec<FaceId>,
+    /// The joints between consecutive faces.
+    pub joints: Vec<CapJoint>,
 }
 
 /// The cap of the end `k` (0 at t0, 1 at t1) of the blended `edge` at its vertex, where its chain ends: the cap points
@@ -153,116 +190,20 @@ struct SideWay {
 /// # Cost
 /// Per side a walk along the edges of the loop up to the cap point ([`LiftedCurve::first_reaching`] and two misses per
 /// edge), and the walk around the vertex, O(edges at the vertex · their loops).
-pub(super) fn cap_points<'a>(
-    world: &'a World,
+pub(super) fn cap_points(
+    world: &World,
     edge: EdgeId,
     k: usize,
     (blend, section, convex): (&EdgeBlended, &BlendSection, bool),
     along: &Continuations,
 ) -> Option<CapEnd> {
-    let offsets = section.constant_offsets()?;
     let e = world.edge(edge);
     let v = if k == 0 { e.start() } else { e.end() }?.id();
-    let (_, into) = e.leaving(v);
-    let outwards = (-into).normalized()?;
-    let origin = world.vertex(v).point();
-    let side_way =
-        |side: usize| -> Option<SideWay> {
-            let support = world.face(blend.faces[side]);
-            let other = world.face(blend.faces[1 - side]);
-            let lift = centre_side(support.facing(), convex).sign() * offsets[side];
-            let distance = centre_side(other.facing(), convex).sign() * offsets[1 - side];
-            let near = world.lane(blend.lanes[1 - side]).pcurve().eval(e.leaving(v).0);
-            let lane = world.lane(blend.lanes[side]);
-            let forwards = lane.end_vertex().is_some_and(|w| w.id() == v);
-            let step = |l: LaneRef<'a>| if forwards { l.next() } else { l.previous() };
-            let mut x = step(lane);
-            let mut at = v;
-            let mut faces: Vec<FaceId> = Vec::new();
-            let mut joints: Vec<CapJoint> = Vec::new();
-            for _ in 0..lane.r#loop().lanes().count() {
-                let x_edge = x.edge();
-                if x_edge.id() == edge || x_edge.is_smooth() || beyond_on_a_support(world, &blend.faces, x) {
-                    return None;
-                }
-                let beyond = x.partner()?.face().id();
-                if let Some(&last) = faces.last()
-                    && last != beyond
-                {
-                    joints.push(CapJoint {
-                        edge: joint_between(world, at, last, beyond)?,
-                        vertex: at,
-                    });
-                }
-                if faces.last() != Some(&beyond) {
-                    if faces.contains(&beyond) {
-                        return None;
-                    }
-                    faces.push(beyond);
-                }
-                let (from, _) = x_edge.leaving(at);
-                let to = if same_end(from, x_edge.t0()) {
-                    x_edge.t1()
-                } else {
-                    x_edge.t0()
-                };
-                let tol = floored_tolerance(x_edge.tolerance());
-                let lifted = LiftedCurve {
-                    carrier: Carrier {
-                        surface: support.surface(),
-                        pcurve: x.pcurve().clone(),
-                    },
-                    lift,
-                };
-                let side_at = AtDistance {
-                    surface: other.surface(),
-                    distance,
-                    near,
-                };
-                if let Some(found) = lifted.first_reaching(side_at, (from, to), tol).ok()? {
-                    let position = x_edge.curve().eval(found.t);
-                    // A cap point at a vertex of its edge: the way of the cap goes on around that vertex.
-                    let at_vertex = x_edge.vertices().any(|w| {
-                        compare_with_tolerance(position.dist(w.point()), w.tolerance(), tol) != Comparison::Greater
-                    });
-                    return (!at_vertex).then_some(SideWay {
-                        point: CapPoint {
-                            position,
-                            tol,
-                            edge: x_edge.id(),
-                            t: found.t,
-                            beyond: (found.position - origin).dot(outwards),
-                            continued: None,
-                        },
-                        faces,
-                        joints,
-                    });
-                }
-                // The ball comes nearer to the other support along the edge without reaching it: the cap point lies
-                // farther along the loop.
-                let (entered, left) = (lifted.miss(side_at, from).ok()?, lifted.miss(side_at, to).ok()?);
-                let same_side = match (classify(entered, tol), classify(left, tol)) {
-                    (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => true,
-                    (Comparison::Less | Comparison::Within | Comparison::Greater, _) => false,
-                };
-                let nearer = compare_with_tolerance(left.abs(), entered.abs(), tol);
-                match (same_side, nearer) {
-                    (true, Comparison::Less) => {}
-                    // From the vertex the ball moves away from the other support along the edge: the cap point lies
-                    // behind the vertex, on the continuation of the edge inside the support.
-                    (true, Comparison::Greater) if at == v => {
-                        let ball = (lifted.lift, side_at);
-                        return behind_the_vertex((x, support), ball, along, (v, origin, outwards))
-                            .map(|point| SideWay { point, faces, joints });
-                    }
-                    (true, Comparison::Within | Comparison::Greater) | (false, _) => return None,
-                }
-                at = if forwards { x.end_vertex() } else { x.start_vertex() }?.id();
-                x = step(x);
-            }
-            None
-        };
-    let [left, right] = [side_way(0)?, side_way(1)?];
+    let ball = (blend, section.constant_offsets()?, convex);
+    let [left, right] = [
+        side_way(world, edge, k, ball, along, 0)?,
+        side_way(world, edge, k, ball, along, 1)?,
+    ];
     let (around_faces, around_joints) = around(world, v, blend)?;
     // From the left cap point back to the vertex, around it, and out to the right cap point.
     let mut faces: Vec<FaceId> = left.faces.iter().rev().copied().collect();
@@ -280,6 +221,125 @@ pub(super) fn cap_points<'a>(
         joints,
         points: [left.point, right.point],
     })
+}
+
+/// The way of the side `side` of the cap of the end `k` (0 at t0, 1 at t1) of the blended `edge` (blended by `blend`
+/// with the constant `offsets`, of the convexity `convex`): the walk along the loop of the support of that side from
+/// the vertex, away from the edge, up to its cap point, with the faces beyond the edges walked and the joints between
+/// them ([`cap_points`]). None where that side has no cap point there.
+///
+/// # Preconditions
+/// The end of the edge is an open end of its chain at a vertex.
+///
+/// # Cost
+/// A walk along the edges of the loop up to the cap point ([`LiftedCurve::first_reaching`] and two misses per edge).
+pub(super) fn side_way<'a>(
+    world: &'a World,
+    edge: EdgeId,
+    k: usize,
+    (blend, offsets, convex): (&EdgeBlended, [f64; 2], bool),
+    along: &Continuations,
+    side: usize,
+) -> Option<SideWay> {
+    let e = world.edge(edge);
+    let v = if k == 0 { e.start() } else { e.end() }?.id();
+    let (_, into) = e.leaving(v);
+    let outwards = (-into).normalized()?;
+    let origin = world.vertex(v).point();
+    let support = world.face(blend.faces[side]);
+    let other = world.face(blend.faces[1 - side]);
+    let lift = centre_side(support.facing(), convex).sign() * offsets[side];
+    let distance = centre_side(other.facing(), convex).sign() * offsets[1 - side];
+    let near = world.lane(blend.lanes[1 - side]).pcurve().eval(e.leaving(v).0);
+    let lane = world.lane(blend.lanes[side]);
+    let forwards = lane.end_vertex().is_some_and(|w| w.id() == v);
+    let step = |l: LaneRef<'a>| if forwards { l.next() } else { l.previous() };
+    let mut x = step(lane);
+    let mut at = v;
+    let mut faces: Vec<FaceId> = Vec::new();
+    let mut joints: Vec<CapJoint> = Vec::new();
+    for _ in 0..lane.r#loop().lanes().count() {
+        let x_edge = x.edge();
+        if x_edge.id() == edge || x_edge.is_smooth() || beyond_on_a_support(world, &blend.faces, x) {
+            return None;
+        }
+        let beyond = x.partner()?.face().id();
+        if let Some(&last) = faces.last()
+            && last != beyond
+        {
+            joints.push(CapJoint {
+                edge: joint_between(world, at, last, beyond)?,
+                vertex: at,
+            });
+        }
+        if faces.last() != Some(&beyond) {
+            if faces.contains(&beyond) {
+                return None;
+            }
+            faces.push(beyond);
+        }
+        let (from, _) = x_edge.leaving(at);
+        let to = if same_end(from, x_edge.t0()) {
+            x_edge.t1()
+        } else {
+            x_edge.t0()
+        };
+        let tol = floored_tolerance(x_edge.tolerance());
+        let lifted = LiftedCurve {
+            carrier: Carrier {
+                surface: support.surface(),
+                pcurve: x.pcurve().clone(),
+            },
+            lift,
+        };
+        let side_at = AtDistance {
+            surface: other.surface(),
+            distance,
+            near,
+        };
+        if let Some(found) = lifted.first_reaching(side_at, (from, to), tol).ok()? {
+            let position = x_edge.curve().eval(found.t);
+            // A cap point at a vertex of its edge: the way of the cap goes on around that vertex.
+            let at_vertex = x_edge
+                .vertices()
+                .any(|w| compare_with_tolerance(position.dist(w.point()), w.tolerance(), tol) != Comparison::Greater);
+            return (!at_vertex).then_some(SideWay {
+                point: CapPoint {
+                    position,
+                    tol,
+                    on: CapPointOn::Edge(x_edge.id(), found.t),
+                    beyond: (found.position - origin).dot(outwards),
+                },
+                faces,
+                joints,
+            });
+        }
+        // The ball comes nearer to the other support along the edge without reaching it: the cap point lies
+        // farther along the loop.
+        let (entered, left) = (lifted.miss(side_at, from).ok()?, lifted.miss(side_at, to).ok()?);
+        let same_side = match (classify(entered, tol), classify(left, tol)) {
+            (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => true,
+            (Comparison::Less | Comparison::Within | Comparison::Greater, _) => false,
+        };
+        let nearer = compare_with_tolerance(left.abs(), entered.abs(), tol);
+        match (same_side, nearer) {
+            (true, Comparison::Less) => {}
+            // From the vertex the ball moves away from the other support along the edge: the cap point lies
+            // behind the vertex, on the continuation of the edge inside the support.
+            (true, Comparison::Greater) if at == v => {
+                let ball = (lifted.lift, side_at);
+                return behind_the_vertex((x, support), ball, along, (v, origin, outwards)).map(|point| SideWay {
+                    point,
+                    faces,
+                    joints,
+                });
+            }
+            (true, Comparison::Within | Comparison::Greater) | (false, _) => return None,
+        }
+        at = if forwards { x.end_vertex() } else { x.start_vertex() }?.id();
+        x = step(x);
+    }
+    None
 }
 
 /// The cap point of the edge of `lane` (of `support`, entered at the vertex where the chain ends) on its continuation
@@ -361,14 +421,16 @@ fn behind_the_vertex(
     Some(CapPoint {
         position: beyond.curve.eval(found.t),
         tol,
-        edge: edge.id(),
-        t: found.t,
+        on: CapPointOn::Continued(
+            edge.id(),
+            found.t,
+            Box::new(CapContinued {
+                s_v: from,
+                curve: beyond.curve,
+                beyond_data: beyond.across,
+            }),
+        ),
         beyond: (found.position - origin).dot(outwards),
-        continued: Some(CapContinued {
-            s_v: from,
-            curve: beyond.curve,
-            beyond_data: beyond.across,
-        }),
     })
 }
 
@@ -435,15 +497,155 @@ fn same_end(t: f64, end: f64) -> bool {
     pm_numerics::equal_exact(&t, &end, "the parameter of an edge at its vertex, read from the edge")
 }
 
-/// One edge of a cap: the cut of the blend with one face of its way, from one point of the way to the next.
+/// The joints of a cap on the blend surface `surface` of the blended `edge`, sought in `region` of its parameters: per
+/// joint the place where its edge pierces the blend, the first from the vertex of the joint. None where a joint has
+/// no such place inside its edge, or the edge pierces the blend there only touching it or lies on it somewhere.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where an intersection fails.
+///
+/// # Cost
+/// Per joint one intersection of a curve with the blend surface.
+fn joint_points(
+    world: &World,
+    (edge, surface, region): (EdgeId, &Surface, Box2),
+    joints: &[CapJoint],
+) -> Result<Option<Vec<CapJointPoint>>, BlendError> {
+    let mut out: Vec<CapJointPoint> = Vec::with_capacity(joints.len());
+    for joint in joints {
+        let g = world.edge(joint.edge);
+        let tol = floored_tolerance(g.tolerance());
+        let x = g
+            .curve()
+            .intersect_surface(surface, g.t0(), g.t1(), region, tol)
+            .map_err(|why| BlendError::IntersectionFailed(BlendCell::Blend(edge), SewPartner::Edge(g.id()), why))?;
+        let from_start = g.start().is_some_and(|w| w.id() == joint.vertex);
+        let first = if from_start { x.points.first() } else { x.points.last() };
+        let Some(point) = first.filter(|p| p.contact == Contact::Transversal) else {
+            return Ok(None);
+        };
+        let inside = g
+            .vertices()
+            .all(|w| compare_with_tolerance(point.position.dist(w.point()), w.tolerance(), tol) == Comparison::Greater);
+        if !inside || !x.sections.is_empty() {
+            return Ok(None);
+        }
+        out.push(CapJointPoint {
+            position: point.position,
+            tol,
+            on_edge: Some((g.id(), point.t)),
+        });
+    }
+    Ok(Some(out))
+}
+
+/// The cap edge on the face `face_id` of the blend surface `surface` of the blended `edge` (a band `band` in its
+/// parameters, of the width `width`) between the two points `a` and `b` of the way (each with its tolerance): the
+/// branch of the blend surface and the surface of the face between them
+/// ([`GeometricAlgorithmsSurface::intersect_through`], in the range about the chord), running from a to b where it is
+/// `forward`. None where no branch runs between them, or the branch crosses the boundary of the face anywhere but at
+/// them or runs along it. A branch inside the face shrinks it, one beside it lets it grow.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the intersection or the crossings with the boundary of the face fail.
+///
+/// # Cost
+/// The tracing of one branch between two points and its crossings with the boundary of the face.
+fn face_segment(
+    world: &World,
+    (edge, surface, band, width): (EdgeId, &Surface, Box2, f64),
+    face_id: FaceId,
+    [(a, a_tol), (b, b_tol)]: [(Vec3, f64); 2],
+) -> Result<Option<CapSegment>, BlendError> {
+    let failed = |why| BlendError::IntersectionFailed(BlendCell::Blend(edge), SewPartner::Face(face_id), why);
+    let face = world.face(face_id);
+    let tol = larger_tolerance(a_tol, b_tol);
+    // The cut bulges from its chord by less than the chord: neither surface is curved like the blend across it.
+    let chord = a.dist(b);
+    let search = SearchRegion {
+        uv_a: about_chord(surface, band, [a, b]),
+        uv_b: about_chord(face.surface(), face.surface().grown_range(face.uv_box(), width), [a, b]),
+        space: Box3::from_points([a, b]).expanded(chord),
+    };
+    let hints = pm_geometric_algorithms::Hints {
+        through: vec![a, b],
+        ..pm_geometric_algorithms::Hints::default()
+    };
+    let x = surface
+        .intersect_through(face.surface(), &search, &hints, tol)
+        .map_err(failed)?;
+    let Some((index, forward)) = super::trace::branch_between(&x) else {
+        return Ok(None);
+    };
+    let branch = &x.branches[index];
+    let crossings = face
+        .crossings(
+            &branch.curve,
+            &branch.pcurve_b,
+            branch.t0,
+            branch.t1,
+            branch.tolerance(),
+        )
+        .map_err(failed)?;
+    // The cut meets the boundary of the face at its two points; anywhere else it leaves the face.
+    let at_a_stop = |t: f64| {
+        let p = branch.curve.eval(t);
+        [(a, a_tol), (b, b_tol)]
+            .iter()
+            .any(|&(q, q_tol)| p.coincides(q, q_tol + branch.tolerance()))
+    };
+    let inner = crossings.iter().any(|c| !at_a_stop(c.t0) || !at_a_stop(c.t1));
+    let middle = branch.pcurve_b.eval((branch.t0 + branch.t1) / 2.0);
+    let on_boundary = match face.classify(middle) {
+        Containment::Inside | Containment::Outside => false,
+        Containment::Boundary(..) => true,
+    };
+    if inner || on_boundary {
+        return Ok(None);
+    }
+    Ok(Some(CapSegment {
+        against: CapAgainst::Face(face_id),
+        curve: branch.curve.clone(),
+        t0: branch.t0,
+        t1: branch.t1,
+        forward,
+        on_blend: branch.pcurve_a.clone(),
+        on_face: branch.pcurve_b.clone(),
+        tol: larger_tolerance(tol, branch.tolerance()),
+    }))
+}
+
+/// The range of the parameters of `surface` about the chord of the points `ends`: the box of their feet in `region`,
+/// grown by the length of the chord, within which a cut of two surfaces between them that bulges from its chord by
+/// less than the chord lies.
+///
+/// # Cost
+/// Two projections onto the surface.
+fn about_chord(surface: &Surface, region: Box2, ends: [Vec3; 2]) -> Box2 {
+    let feet = ends.map(|p| surface.project(p, region).0);
+    surface.grown_range(Box2::from_points(feet), ends[0].dist(ends[1]))
+}
+
+/// What a cap edge is the cut of the blend with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CapAgainst {
+    /// A face of the body.
+    Face(FaceId),
+    /// The blend of another piece of the round whose chain ends at the same vertex, by its index among the traced
+    /// pieces: the cap edge is the mitre of both blends, a cap edge of both pieces.
+    Piece(usize),
+}
+
+/// One edge of a cap: the cut of the blend with one face of its way or with the blend of another piece, from one point
+/// of the way to the next.
 ///
 /// Invariant: `curve` over [`t0`, `t1`] runs on the blend surface of its piece (`on_blend`) and on the surface of
-/// `face` (`on_face`) within `tol`, from the left end to the right one of its stretch of the way where `forward`, the
-/// other way otherwise. Established by [`PieceCap::traced`].
+/// what it is cut with (`on_face`) within `tol`, from the left end to the right one of its stretch of the way where
+/// `forward`, the other way otherwise. Established by [`PieceCap::traced`] and [`PieceCap::mitred`].
 #[derive(Clone, Debug)]
 pub(super) struct CapSegment {
-    /// The face it runs on.
-    pub face: FaceId,
+    /// What it is the cut with.
+    pub against: CapAgainst,
     /// The curve in space.
     pub curve: Curve,
     /// Start of its range.
@@ -454,7 +656,7 @@ pub(super) struct CapSegment {
     pub forward: bool,
     /// The curve on the blend surface, in the parameter of `curve`.
     pub on_blend: PCurve,
-    /// The curve on the surface of the face.
+    /// The curve on the surface of the face, or on the blend surface of the other piece.
     pub on_face: PCurve,
     /// The largest deviation of the curve from both surfaces, at least the linear resolution.
     pub tol: f64,
@@ -478,19 +680,33 @@ impl CapSegment {
     }
 }
 
-/// A joint of a traced cap: where the way crosses the edge between two of its faces.
+/// A joint of a traced cap: where the way crosses the edge between two of its faces, or, at a mitre, the contact curve
+/// of the other blend between its band and its other support.
 ///
-/// Invariant: `position` is the point of `edge` at `t`, inside the edge, on the blend surface within `tol`.
+/// Invariant: `position` is the point of the edge at its parameter in `on_edge`, inside the edge, on the blend
+/// surface within `tol`; at a mitre a point of that contact curve on the blend surface within `tol`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct CapJointPoint {
     /// The point.
     pub position: Vec3,
-    /// Its tolerance: that of the edge and of the intersection, at least the linear resolution.
+    /// Its tolerance: that of the edge or the contact curve and of the intersection, at least the linear resolution.
     pub tol: f64,
-    /// The edge.
-    pub edge: EdgeId,
-    /// Its parameter on the edge.
-    pub t: f64,
+    /// The edge and the parameter of the point on it; none at a mitre.
+    pub on_edge: Option<(EdgeId, f64)>,
+}
+
+/// One of the two pieces of a mitre at a vertex where both chains end ([`PieceCap::mitred`]).
+pub(super) struct MitreEnd<'p> {
+    /// Its index among the traced pieces.
+    pub index: usize,
+    /// The piece.
+    pub piece: &'p TracedPiece,
+    /// Its end at the vertex: 0 at the start of its range, 1 at its end.
+    pub k: usize,
+    /// The side of its support common with the other piece.
+    pub common: usize,
+    /// The way of its other side from the vertex up to its cap point there ([`side_way`]).
+    pub outer: &'p SideWay,
 }
 
 /// The cap of an end of a piece: the cap edges from the cap point on the left over the joints to that on the right,
@@ -548,103 +764,50 @@ impl PieceCap {
         k: usize,
     ) -> Result<Option<PieceCap>, BlendError> {
         let [left, right] = &end.points;
-        let failed = |face: FaceId| {
-            move |why| BlendError::IntersectionFailed(BlendCell::Blend(edge), SewPartner::Face(face), why)
+        let Some(joints) = joint_points(world, (edge, surface, surface.grown_range(band, width)), &end.joints)? else {
+            return Ok(None);
         };
-        let region = surface.grown_range(band, width);
-        let mut joints: Vec<CapJointPoint> = Vec::with_capacity(end.joints.len());
-        for joint in &end.joints {
-            let g = world.edge(joint.edge);
-            let tol = floored_tolerance(g.tolerance());
-            let x = g
-                .curve()
-                .intersect_surface(surface, g.t0(), g.t1(), region, tol)
-                .map_err(|why| BlendError::IntersectionFailed(BlendCell::Blend(edge), SewPartner::Edge(g.id()), why))?;
-            let from_start = g.start().is_some_and(|w| w.id() == joint.vertex);
-            let first = if from_start { x.points.first() } else { x.points.last() };
-            let Some(point) = first.filter(|p| p.contact == Contact::Transversal) else {
-                return Ok(None);
-            };
-            let inside = g.vertices().all(|w| {
-                compare_with_tolerance(point.position.dist(w.point()), w.tolerance(), tol) == Comparison::Greater
-            });
-            if !inside || !x.sections.is_empty() {
-                return Ok(None);
-            }
-            joints.push(CapJointPoint {
-                position: point.position,
-                tol,
-                edge: g.id(),
-                t: point.t,
-            });
-        }
         let stops: Vec<(Vec3, f64)> = std::iter::once((left.position, left.tol))
             .chain(joints.iter().map(|j| (j.position, j.tol)))
             .chain(std::iter::once((right.position, right.tol)))
             .collect();
         let mut segments: Vec<CapSegment> = Vec::with_capacity(end.faces.len());
-        for (j, &face_id) in end.faces.iter().enumerate() {
-            let face = world.face(face_id);
-            let [(a, a_tol), (b, b_tol)] = [stops[j], stops[j + 1]];
-            let tol = larger_tolerance(a_tol, b_tol);
-            // The cut bulges from its chord by less than the chord: neither surface is curved like the blend across it.
-            let chord = a.dist(b);
-            let around = |s: &Surface, region: Box2| {
-                let [pa, pb] = [a, b].map(|p| s.project(p, region).0);
-                s.grown_range(Box2::from_points([pa, pb]), chord)
-            };
-            let search = SearchRegion {
-                uv_a: around(surface, band),
-                uv_b: around(face.surface(), face.surface().grown_range(face.uv_box(), width)),
-                space: Box3::from_points([a, b]).expanded(chord),
-            };
-            let hints = pm_geometric_algorithms::Hints {
-                through: vec![a, b],
-                ..pm_geometric_algorithms::Hints::default()
-            };
-            let x = surface
-                .intersect_through(face.surface(), &search, &hints, tol)
-                .map_err(failed(face_id))?;
-            let Some((index, forward)) = super::trace::branch_between(&x) else {
+        for (j, &face) in end.faces.iter().enumerate() {
+            let Some(segment) = face_segment(world, (edge, surface, band, width), face, [stops[j], stops[j + 1]])?
+            else {
                 return Ok(None);
             };
-            let branch = &x.branches[index];
-            let crossings = face
-                .crossings(
-                    &branch.curve,
-                    &branch.pcurve_b,
-                    branch.t0,
-                    branch.t1,
-                    branch.tolerance(),
-                )
-                .map_err(failed(face_id))?;
-            // The cut meets the boundary of the face at its two points; anywhere else it leaves the face.
-            let at_a_stop = |t: f64| {
-                let p = branch.curve.eval(t);
-                [(a, a_tol), (b, b_tol)]
-                    .iter()
-                    .any(|&(q, q_tol)| p.coincides(q, q_tol + branch.tolerance()))
-            };
-            let inner = crossings.iter().any(|c| !at_a_stop(c.t0) || !at_a_stop(c.t1));
-            let middle = branch.pcurve_b.eval((branch.t0 + branch.t1) / 2.0);
-            let on_boundary = match face.classify(middle) {
-                Containment::Inside | Containment::Outside => false,
-                Containment::Boundary(..) => true,
-            };
-            if inner || on_boundary {
-                return Ok(None);
-            }
-            segments.push(CapSegment {
-                face: face_id,
-                curve: branch.curve.clone(),
-                t0: branch.t0,
-                t1: branch.t1,
-                forward,
-                on_blend: branch.pcurve_a.clone(),
-                on_face: branch.pcurve_b.clone(),
-                tol: larger_tolerance(tol, branch.tolerance()),
-            });
+            segments.push(segment);
         }
+        let ball = (surface, width);
+        Ok(PieceCap::assembled(
+            (segments, joints),
+            end.points.clone(),
+            ball,
+            (place, left_contact),
+            k,
+        ))
+    }
+
+    /// The cap of the end `k` (0 at the start of its range, 1 at its end) of a piece from its cap edges from left to
+    /// right with the joints between them, and its cap points: the places along the edge of both cap points (by
+    /// `place`), the farthest place of the cap outwards and the innermost, and the side of the cap edges away from the
+    /// piece, which the left contact curve `left_contact` tells at the left cap point, where it runs along the edge
+    /// into the piece. None where the cap runs along that contact curve there, on the blend surface `surface` of the
+    /// piece of the width `width`.
+    ///
+    /// # Preconditions
+    /// `segments` holds one cap edge more than `joints`, in the order of the way, each on `surface`.
+    ///
+    /// # Cost
+    /// [`CAP_SAMPLES`] places on the blend per cap edge.
+    fn assembled(
+        (segments, joints): (Vec<CapSegment>, Vec<CapJointPoint>),
+        points: [CapPoint; 2],
+        (surface, width): (&Surface, f64),
+        (place, left_contact): (impl Fn(Vec2) -> f64, &Curve),
+        k: usize,
+    ) -> Option<PieceCap> {
         let first = &segments[0];
         let last = &segments[segments.len() - 1];
         let places = [
@@ -678,32 +841,233 @@ impl PieceCap {
         // from it is outside. A cap along the contact curve there crosses no band.
         let t = first.ends()[0];
         let uv = first.on_blend.eval(t);
-        let tol = segments.iter().fold(left.tol, |t, s| larger_tolerance(t, s.tol));
-        let (Some(along), Some(normal), Some(inwards)) = (
-            first.along(t),
-            surface.normal(uv.x, uv.y).normalized(),
-            left_contact.derivative(places[0]).normalized().map(|d| d * -outwards),
-        ) else {
-            return Ok(None);
-        };
-        let Some(side) = normal.cross(along).normalized() else {
-            return Ok(None);
-        };
+        let tol = segments.iter().fold(points[0].tol, |t, s| larger_tolerance(t, s.tol));
+        let along = first.along(t)?;
+        let normal = surface.normal(uv.x, uv.y).normalized()?;
+        let inwards = left_contact.derivative(places[0]).normalized()? * -outwards;
+        let side = normal.cross(along).normalized()?;
         let outside = match side.side_within(inwards, width, tol) {
             Comparison::Greater => -1.0,
             Comparison::Less => 1.0,
-            Comparison::Within => return Ok(None),
+            Comparison::Within => return None,
         };
-        Ok(Some(PieceCap {
+        Some(PieceCap {
             segments,
             joints,
             tol,
-            points: end.points.clone(),
+            points,
             places,
             reach: outwards * (far + step),
             inner: outwards * (near - step),
             outside,
-        }))
+        })
+    }
+
+    /// The caps of the two pieces `ends` whose chains end at the vertex `v` with the meeting of their contact curves
+    /// on their common support at `meeting` (X, with its tolerance, B6): the mitre of both blends runs from X as the
+    /// cut of their surfaces up to where it reaches the rim of one band, Y, the place where the contact curve of the
+    /// other side of that blend, on its support, meets the band of the other; the band it leaves is that of the
+    /// smaller blend p. The cap
+    /// of p is the mitre alone, its contact curves end at X and Y. The cap of the larger blend q is the mitre and, from
+    /// Y over the faces of the way of its other side (the first the other support of p, [`side_way`]), the cuts with
+    /// them up to its cap point there. Where Y lies on the rim of both bands, within their tolerances (equal blends
+    /// that meet symmetrically), it is the cap point of the other side of both, and both caps are the mitre alone.
+    ///
+    /// None where the contact curves meet the other band nowhere or more than once, none meets it inside but both
+    /// meet it on its rim at different places, the first face of the way of q is not the other support of p, the
+    /// mitre has no branch from X to Y, or a cut or the cap of one of them fails as at an end of a chain
+    /// ([`PieceCap::traced`]).
+    ///
+    /// # Preconditions
+    /// Both pieces have contact curves on both sides; X lies on the contact curves of both on their common support.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] where an intersection fails.
+    ///
+    /// # Cost
+    /// Per piece one intersection of a contact curve with the other blend; the tracing of the mitre between two points
+    /// and of one cut per face of the way of q ([`PieceCap::traced`]).
+    pub fn mitred(
+        world: &World,
+        ends: [MitreEnd<'_>; 2],
+        meeting: (Vec3, f64),
+        v: VertexId,
+    ) -> Result<Option<[PieceCap; 2]>, BlendError> {
+        let fail = |p: &MitreEnd<'_>, q: &MitreEnd<'_>| {
+            let cells = (p.piece.edge, q.piece.edge);
+            move |why| {
+                BlendError::IntersectionFailed(
+                    BlendCell::Blend(cells.0),
+                    SewPartner::Sheet(BlendCell::Blend(cells.1)),
+                    why,
+                )
+            }
+        };
+        // Where the contact curve of the other side of p, on its support, meets the blend of q: inside the band of q
+        // (true), or on its rim on the other side of q (false). Beyond its support the contact curve is no rim of the
+        // band of p.
+        let meets_band = |p: &MitreEnd<'_>, q: &MitreEnd<'_>| -> Result<Vec<(Vec3, f64, bool)>, BlendError> {
+            let outer = 1 - p.common;
+            let contact = p.piece.contact(outer);
+            let support = world.face(p.piece.supports[outer]);
+            let (lo, hi) = p.piece.side_range(outer);
+            let tol = floored_tolerance(contact.tolerance());
+            let x = contact
+                .curve
+                .intersect_surface(&q.piece.blended.surface, lo, hi, q.piece.band(), tol)
+                .map_err(fail(p, q))?;
+            let on_support = |t: f64| match support.try_classify(contact.on_support.eval(t)) {
+                Some(Containment::Inside | Containment::Boundary(..)) => true,
+                Some(Containment::Outside) | None => false,
+            };
+            Ok(x.points
+                .iter()
+                .filter(|h| on_support(h.t))
+                .filter_map(|h| match q.piece.locate(h.uv, h.position, tol) {
+                    PiecePlace::Inside => Some((h.position, tol, true)),
+                    PiecePlace::OnRim(PieceRim::Contact(side)) if side != q.common => Some((h.position, tol, false)),
+                    PiecePlace::OnRim(_) | PiecePlace::Outside => None,
+                })
+                .collect())
+        };
+        let [a, b] = &ends;
+        let found = [meets_band(a, b)?, meets_band(b, a)?];
+        let inside: Vec<(usize, Vec3, f64)> = (0..2)
+            .flat_map(|p| found[p].iter().filter(|h| h.2).map(move |h| (p, h.0, h.1)))
+            .collect();
+        // The smaller blend, none where Y lies on the rim of both bands.
+        let (smaller, (y, y_tol)) = match (inside.as_slice(), found[0].as_slice(), found[1].as_slice()) {
+            ([(p, y, tol)], _, _) => (Some(*p), (*y, *tol)),
+            ([], [(y, ty, _)], [(z, tz, _)]) if y.coincides(*z, ty + tz) => (None, (*y, larger_tolerance(*ty, *tz))),
+            _ => return Ok(None),
+        };
+        let (x, x_tol) = meeting;
+        let tol = larger_tolerance(x_tol, y_tol);
+        let (sa, sb) = (&a.piece.blended.surface, &b.piece.blended.surface);
+        let search = SearchRegion {
+            uv_a: about_chord(sa, a.piece.band(), [x, y]),
+            uv_b: about_chord(sb, b.piece.band(), [x, y]),
+            space: Box3::from_points([x, y]).expanded(x.dist(y)),
+        };
+        // Where both blends touch the common support at X (rounds, not chamfers), they touch each other there: X is the
+        // singular point of their cut. Their normals there tell it.
+        let normal_at = |s: &Surface, band: Box2| {
+            let uv = s.project(x, band).0;
+            s.normal(uv.x, uv.y).normalized()
+        };
+        let touching = match (normal_at(sa, a.piece.band()), normal_at(sb, b.piece.band())) {
+            (Some(na), Some(nb)) => na.is_parallel_within(nb, x.dist(y), tol),
+            _ => false,
+        };
+        let hints = pm_geometric_algorithms::Hints {
+            through: vec![x, y],
+            touching: if touching { vec![0] } else { Vec::new() },
+            ..pm_geometric_algorithms::Hints::default()
+        };
+        let cut = sa.intersect_through(sb, &search, &hints, tol).map_err(fail(a, b))?;
+        let Some((index, from_x)) = super::trace::branch_between(&cut) else {
+            return Ok(None);
+        };
+        let branch = &cut.branches[index];
+        let mitre_tol = larger_tolerance(tol, branch.tolerance());
+        let mut caps: Vec<PieceCap> = Vec::with_capacity(2);
+        for (n, p) in ends.iter().enumerate() {
+            let q = &ends[1 - n];
+            let e = world.edge(p.piece.edge);
+            let outwards = (-e.leaving(v).1).normalized();
+            let origin = world.vertex(v).point();
+            let beyond = |at: Vec3| outwards.map_or(0.0, |d| (at - origin).dot(d));
+            let on_mitre = |position: Vec3, tol: f64| CapPoint {
+                position,
+                tol,
+                on: CapPointOn::Mitre,
+                beyond: beyond(position),
+            };
+            // The way from X to the cap point of the other side, each segment running that way where `forward`.
+            let [on_p, on_q] = if n == 0 {
+                [&branch.pcurve_a, &branch.pcurve_b]
+            } else {
+                [&branch.pcurve_b, &branch.pcurve_a]
+            };
+            let mut segments = vec![CapSegment {
+                against: CapAgainst::Piece(q.index),
+                curve: branch.curve.clone(),
+                t0: branch.t0,
+                t1: branch.t1,
+                forward: from_x,
+                on_blend: on_p.clone(),
+                on_face: on_q.clone(),
+                tol: mitre_tol,
+            }];
+            let mut joints: Vec<CapJointPoint> = Vec::new();
+            let surface = &p.piece.blended.surface;
+            let (band, width) = (p.piece.band(), p.piece.width);
+            let outer = match smaller {
+                Some(s) if s == n => on_mitre(y, y_tol),
+                // Y on the rim of both: the cap point of the other side, where the walk along that side found it.
+                None if p.outer.point.position.coincides(y, p.outer.point.tol + y_tol) => p.outer.point.clone(),
+                None => return Ok(None),
+                Some(_) => {
+                    if p.outer.faces.first() != Some(&q.piece.supports[1 - q.common]) {
+                        return Ok(None);
+                    }
+                    let region = surface.grown_range(band, width);
+                    let Some(walked) = joint_points(world, (p.piece.edge, surface, region), &p.outer.joints)? else {
+                        return Ok(None);
+                    };
+                    joints.push(CapJointPoint {
+                        position: y,
+                        tol: y_tol,
+                        on_edge: None,
+                    });
+                    joints.extend(walked);
+                    let point = &p.outer.point;
+                    let stops: Vec<(Vec3, f64)> = joints
+                        .iter()
+                        .map(|j| (j.position, j.tol))
+                        .chain(std::iter::once((point.position, point.tol)))
+                        .collect();
+                    for (j, &face) in p.outer.faces.iter().enumerate() {
+                        let Some(segment) = face_segment(
+                            world,
+                            (p.piece.edge, surface, band, width),
+                            face,
+                            [stops[j], stops[j + 1]],
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        segments.push(segment);
+                    }
+                    point.clone()
+                }
+            };
+            let mut points = [on_mitre(x, x_tol), outer];
+            // From left to right: X is the cap point of the common side.
+            if p.common == 1 {
+                segments.reverse();
+                joints.reverse();
+                for segment in &mut segments {
+                    segment.forward = !segment.forward;
+                }
+                points.reverse();
+            }
+            let end = if p.k == 0 { p.piece.range.0 } else { p.piece.range.1 };
+            let place = |uv: Vec2| p.piece.blended.place_of(uv, end).x;
+            let ball = (surface, width);
+            let Some(cap) = PieceCap::assembled(
+                (segments, joints),
+                points,
+                ball,
+                (place, &p.piece.contact(0).curve),
+                p.k,
+            ) else {
+                return Ok(None);
+            };
+            caps.push(cap);
+        }
+        let [cap_a, cap_b]: [PieceCap; 2] = caps.try_into().expect("one cap per piece");
+        Ok(Some([cap_a, cap_b]))
     }
 
     /// Whether the point `x` of the blend surface `surface` at the place `u` along the edge lies inside the piece
@@ -828,7 +1192,7 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{BlendSection, CurveEval, Law, SurfaceEval};
-    use pm_numerics::Vec3;
+    use pm_numerics::{Vec3, sqrt};
     use pm_topology::{BodyId, EdgeId, World};
 
     use super::super::trace::{
@@ -881,6 +1245,100 @@ mod tests {
 
     fn holds(points: &[Vec3], p: Vec3) -> bool {
         points.iter().any(|q| q.dist(p) < NEAR)
+    }
+
+    /// Phase B of the rounds of the edges of a 10 block from its corner (0, 0, 10) along x with `ra` and along y with
+    /// `rb`, the vertical edge there sharp; per edge the cap of its piece at the corner.
+    fn mitre_caps(ra: f64, rb: f64) -> [super::PieceCap; 2] {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let corner = Vec3::new(0.0, 0.0, 10.0);
+        let a = edge_between(&world, body, corner, Vec3::new(10.0, 0.0, 10.0));
+        let b = edge_between(&world, body, corner, Vec3::new(0.0, 10.0, 10.0));
+        let spec = |edge: EdgeId, r: f64| BlendChainSpec {
+            edges: vec![edge],
+            section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+            skip_unblendable: false,
+        };
+        let options = BlendOptions::default();
+        let found = chains(&world, body, &[spec(a, ra), spec(b, rb)], |_| false).expect("the edges can be rounded");
+        let Tracing::Traced(traced) =
+            trace(&world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds")
+        else {
+            panic!("two rounds at a corner overlap nothing");
+        };
+        [a, b].map(|edge| {
+            let piece = traced
+                .pieces
+                .iter()
+                .find(|p| p.edge == edge)
+                .expect("a piece of the edge");
+            piece
+                .caps
+                .iter()
+                .flatten()
+                .find(|cap| {
+                    cap.segments
+                        .iter()
+                        .any(|s| matches!(s.against, super::CapAgainst::Piece(_)))
+                })
+                .expect("the piece ends at the mitre")
+                .clone()
+        })
+    }
+
+    #[test]
+    fn rounds_of_different_radii_at_a_corner_cap_each_other_in_a_mitre_and_the_larger_one_the_side_of_the_smaller() {
+        // a along x with r = 2, b along y with r = 1. Their contact curves meet on the top at X = (1, 2, 10). The mitre
+        // reaches the contact curve of b on the side x = 0 (z = 9) on the cylinder of a, (y − 2)² + (z − 8)² = 4, at
+        // Y = (0, 2 − √3, 9). The cap of b is the mitre alone; that of a goes on from Y over the side x = 0 down to its
+        // cap point on the vertical edge, (0, 0, 8).
+        let [cap_a, cap_b] = mitre_caps(2.0, 1.0);
+        let x = Vec3::new(1.0, 2.0, 10.0);
+        let y = Vec3::new(0.0, 2.0 - sqrt(3.0), 9.0);
+        let p = Vec3::new(0.0, 0.0, 8.0);
+        let points = |cap: &super::PieceCap| cap.points.iter().map(|q| q.position).collect::<Vec<_>>();
+        assert_eq!(cap_b.segments.len(), 1, "the mitre alone");
+        assert!(
+            holds(&points(&cap_b), x) && holds(&points(&cap_b), y),
+            "{:?}",
+            points(&cap_b)
+        );
+        assert_eq!(cap_a.segments.len(), 2, "the mitre and the cut with the side");
+        assert!(
+            holds(&points(&cap_a), x) && holds(&points(&cap_a), p),
+            "{:?}",
+            points(&cap_a)
+        );
+        assert!(
+            cap_a.joints[0].position.dist(y) < NEAR,
+            "the joint at Y: {:?}",
+            cap_a.joints[0].position
+        );
+        assert!(cap_a.joints[0].on_edge.is_none());
+        // Both caps share the mitre: one curve from X to Y.
+        let mitre_of = |cap: &super::PieceCap| {
+            let s = cap
+                .segments
+                .iter()
+                .find(|s| matches!(s.against, super::CapAgainst::Piece(_)))
+                .expect("a mitre");
+            [s.curve.eval(s.t0), s.curve.eval(s.t1)]
+        };
+        assert_eq!(mitre_of(&cap_a), mitre_of(&cap_b));
+    }
+
+    #[test]
+    fn rounds_of_one_radius_at_a_corner_meet_in_a_mitre_down_to_the_vertical_edge() {
+        // Both with r = 2: X = (2, 2, 10), and the mitre ends on the vertical edge at (0, 0, 8), where the contact
+        // curves of both on the sides reach it: the cap of each is the mitre alone.
+        let [cap_a, cap_b] = mitre_caps(2.0, 2.0);
+        for cap in [&cap_a, &cap_b] {
+            let points: Vec<Vec3> = cap.points.iter().map(|q| q.position).collect();
+            assert_eq!(cap.segments.len(), 1);
+            assert!(holds(&points, Vec3::new(2.0, 2.0, 10.0)), "{points:?}");
+            assert!(holds(&points, Vec3::new(0.0, 0.0, 8.0)), "{points:?}");
+        }
     }
 
     #[test]
@@ -1025,7 +1483,7 @@ mod tests {
             joint.dist(Vec3::new(10.0, 1.0, 28.0 + pm_numerics::sqrt(3.0))) < NEAR,
             "{joint:?}"
         );
-        assert_ne!(cap.segments[0].face, cap.segments[1].face);
+        assert_ne!(cap.segments[0].against, cap.segments[1].against);
         // Every point of the cap lies on the round and on the side x = 10 or on the slanted side.
         for (_, x) in cap.samples() {
             let axis = Vec3::new(0.0, x.y - RADIUS, x.z - 28.0).length();
@@ -1079,13 +1537,16 @@ mod tests {
             .iter()
             .find(|p| p.position.dist(Vec3::new(10.0, RADIUS, 30.0)) < NEAR)
             .expect("the cap point on the top lies behind the vertex");
-        assert!(on_top.continued.is_some(), "on the continuation of the edge");
+        assert!(
+            matches!(on_top.on, super::CapPointOn::Continued(..)),
+            "on the continuation of the edge"
+        );
         let on_front = cap
             .points
             .iter()
             .find(|p| p.position.dist(Vec3::new(10.0, 0.0, 30.0 - RADIUS)) < NEAR)
             .expect("the cap point on the front lies on the concave edge");
-        assert!(on_front.continued.is_none());
+        assert!(matches!(on_front.on, super::CapPointOn::Edge(..)));
         assert_eq!(cap.segments.len(), 1);
         let centre = Vec3::new(10.0, RADIUS, 30.0 - RADIUS);
         for (_, x) in cap.samples() {

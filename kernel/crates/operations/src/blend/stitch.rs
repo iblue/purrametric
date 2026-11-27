@@ -10,9 +10,10 @@
 //!   between twins of its vertices, and a face per piece on them: a valid sheet before anything is asked of it.
 //! - **C2 Cuts:** first the events, every question once: the edges of the body and the curves of the sheet against
 //!   the pieces. Then every piece against every face of the body near it that does not lie on the surface of one of
-//!   its supports, and against every other piece near it: a cut runs through an event of the two (a corner of the
-//!   sheet on the face, an edge of the face that pierces the piece, a rim of the piece that meets the surface of the
-//!   face, a curve of the sheet on that surface that meets the piece; for two pieces the rims of each on the other)
+//!   its supports, and against every other piece near it but the other piece of its mitre (`super::cap`), whose cut
+//!   is the mitre: a cut runs through an event of the two (a corner of the sheet on the face, an edge of the face that
+//!   pierces the piece, a rim of the piece that meets the surface of the face, a curve of the sheet on that surface
+//!   that meets the piece; for two pieces the rims of each on the other)
 //!   and is traced from there inside the piece ([`super::trace::TracedPiece::traced_band`]), beyond the face only
 //!   where it may grow up to the sheet, which a trial imprint of the supports tells before the cuts. A pair without
 //!   an event has no cut, but for two with a known cause: a face that stands in the strip is cut where a line on it
@@ -26,11 +27,13 @@
 //! - **C3 Groups:** all points of the table and the vertices of the body near them grouped once; the twins of the
 //!   vertices of a group merged as the vertices are.
 //! - **C4 Imprint:** edges split at the groups on them, on both sides alike, every support imprinted with its contact
-//!   curves, the strips found by reaching from the blended edges.
+//!   curves and the cap edges on it (at a mitre, the cut of the larger blend with the other support of the smaller),
+//!   the strips found by reaching from the blended edges.
 //! - **C5 Reroute:** every crossing face (a face with a lane on an edge whose other lane lies in a strip) gets the
 //!   path along its cuts with the sheet (and along the continuations of its edges and the contact curves beyond it)
 //!   between the anchors of each gap in its rim; the lost faces are the strips, the consumed faces and what hangs
-//!   only on them. The cap edges are links of the paths of the faces that cap the blends, oriented as their cuts.
+//!   only on them. The cap edges on faces that are no supports are links of the paths of the faces that cap the
+//!   blends, oriented as their cuts.
 //! - **C6 Choice:** the face of every piece replaced by the faces of its regions, split by its cuts (before C5, which
 //!   changes only faces of the body); a region at a free rim (or at a contact curve beyond its support that no face
 //!   grew over) goes, a region in the wedge of another blend goes, at a cut with another piece outside a mitre inside
@@ -1718,8 +1721,22 @@ fn imprint_supports(
         }
     }
     // The pieces of the contact curves beyond their supports and the cap edges: links of the paths of their supports
-    // and of the faces that cap the blends in C5.
+    // and of the faces that cap the blends in C5. A cap edge on a support of another blend of the round (at a mitre,
+    // where the contact curve of that blend ends at the cap edge) bounds the strip of that blend with its contact
+    // curves, and is imprinted with them.
     for (i, c) in sheet.curves.iter().enumerate() {
+        if let SheetCurveKind::Cap(face, pcurve) = &c.kind
+            && sheet.supports.contains(face)
+        {
+            for piece in pieces_of(split_pieces, curve_edges[i]) {
+                contact_edges.insert(piece, owner[&i]);
+                imprints.entry(*face).or_default().push(ImprintEdge {
+                    edge: piece,
+                    pcurve: pcurve.clone(),
+                });
+            }
+            continue;
+        }
         if let SheetCurveKind::Off(face, pcurve) | SheetCurveKind::Cap(face, pcurve) = &c.kind {
             let piece = matches!(c.kind, SheetCurveKind::Cap(..)).then(|| owner[&i]);
             for edge in pieces_of(split_pieces, curve_edges[i]) {
@@ -2602,12 +2619,12 @@ fn wedged(
     out
 }
 
-/// C2, stage 3: every pair of pieces of different edges whose boxes meet and that share no cross curve, cut along
-/// the branches through the places where the rims of each meet the other (`events`, see [`rim_events`]), the corners
-/// and the crossings of their contact curves beyond the faces ([`contact_crossings`]) at which both touch one face as
-/// points that touch, and the circles in which both end ([`common_cross_sections`]) as known branches; the parts
-/// inside both stay. Returns the places of stage 2, where a cut of one piece with a face meets the other piece, at
-/// which [`split_cuts`] splits the cuts once C3 has grouped the points.
+/// C2, stage 3: every pair of pieces of different edges whose boxes meet and that share no cross curve nor mitre, cut
+/// along the branches through the places where the rims of each meet the other (`events`, see [`rim_events`]), the
+/// corners and the crossings of their contact curves beyond the faces ([`contact_crossings`]) at which both touch one
+/// face as points that touch, and the circles in which both end ([`common_cross_sections`]) as known branches; the
+/// parts inside both stay. Returns the places of stage 2, where a cut of one piece with a face meets the other piece,
+/// at which [`split_cuts`] splits the cuts once C3 has grouped the points.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`].
@@ -2631,6 +2648,13 @@ fn cut_pieces(
                 continue;
             }
             let (ci, cj) = (curves_of(i), curves_of(j));
+            // Two pieces that end at their mitre share it as a curve of the sheet: that is their cut.
+            if ci
+                .intersection(&cj)
+                .any(|&c| matches!(sheet.curves[c].kind, SheetCurveKind::Mitre))
+            {
+                continue;
+            }
             if joined_closely(world, traced, i, j) {
                 #[cfg(any(test, feature = "verify-special-cases"))]
                 if verifies_special_cases() {
@@ -3841,9 +3865,9 @@ fn shared_corners(sheet: &super::sheet::Sheet, ci: &BTreeSet<usize>, cj: &BTreeS
     ends(ci).intersection(&ends(cj)).copied().collect()
 }
 
-/// The strips: per run of pieces joined at their cross curves, the pieces of their supports reachable from their
-/// blended edges without crossing a contact curve of the run and without entering a face that is not a piece of one
-/// of their supports (`support_of`: the support of every piece of one). Ascending.
+/// The strips: per run of pieces joined at their cross curves or at a mitre, the pieces of their supports reachable
+/// from their blended edges without crossing a contact curve of the run and without entering a face that is not a
+/// piece of one of their supports (`support_of`: the support of every piece of one). Ascending.
 ///
 /// From a piece of one support to a piece of another the strip passes only a blended edge of the run or a smooth edge
 /// (a change of support), never a sharp edge between two supports. From a piece of a support to another piece of it
@@ -3861,13 +3885,15 @@ fn strips(
     let sheet = &traced.sheet;
     let mut runs = DisjointSets::new(traced.pieces.len());
     // Two pieces also share a contact curve (a full round, in whole or along a part): it is no edge of the support, so
-    // their strips are one region there, and only the contact curves of both beside it close that.
+    // their strips are one region there, and only the contact curves of both beside it close that. Two pieces that end
+    // at their mitre bound their strips together as well: the contact curves of both end where they meet on the
+    // common support, and on the other support of the smaller blend the cap edge of the larger one ends its strip.
     let mut shared_by: BTreeMap<usize, usize> = BTreeMap::new();
     for (p, piece) in sheet.pieces.iter().enumerate().take(traced.pieces.len()) {
         for u in piece.loops.iter().flatten() {
             if matches!(
                 sheet.curves[u.curve].kind,
-                SheetCurveKind::Cross | SheetCurveKind::Contact(..)
+                SheetCurveKind::Cross | SheetCurveKind::Contact(..) | SheetCurveKind::Mitre
             ) {
                 match shared_by.get(&u.curve) {
                     Some(&q) => runs.union(p, q),
@@ -4054,7 +4080,8 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
             SheetCurveKind::EndOn(..)
             | SheetCurveKind::Section
             | SheetCurveKind::RunOut(..)
-            | SheetCurveKind::Cap(..) => true,
+            | SheetCurveKind::Cap(..)
+            | SheetCurveKind::Mitre => true,
             SheetCurveKind::Cross
             | SheetCurveKind::Extension(_)
             | SheetCurveKind::ExtensionAcross(..)
@@ -6287,7 +6314,24 @@ fn in_wedge_of_another(traced: &Traced, piece: usize, x: Vec3, edge_ranges: &[(f
                 .blended
                 .section_through(x, (other.range.0 + other.range.1) / 2.0)
                 .is_ok_and(|u| !beyond_contacts_at(traced, j, u, edge_ranges[j]))
+            && behind_caps(other, x)
     })
+}
+
+/// Whether the point `x` in the cross section of `piece` lies behind the caps of the piece: the wedge of a capped piece
+/// ends at its caps, not at the farthest place of a cap along the edge, where its range ends. The point of the blend
+/// nearest to x, the foot of x on the band, lies inside the piece or on its rim. Every point lies behind the caps of a
+/// piece without caps.
+///
+/// # Cost
+/// None without caps; one projection onto the blend and the place of the foot in the piece otherwise.
+fn behind_caps(piece: &super::trace::TracedPiece, x: Vec3) -> bool {
+    if piece.caps.iter().all(Option::is_none) {
+        return true;
+    }
+    let surface = &piece.blended.surface;
+    let (uv, _) = surface.project(x, piece.band());
+    piece.locate(uv, surface.eval(uv.x, uv.y), LINEAR_RESOLUTION) != PiecePlace::Outside
 }
 
 /// Where `x` lies against the ball of `piece` inside the sector of its cross section through `x`, the part of its plane
@@ -6640,11 +6684,11 @@ mod tests {
     use crate::prelude::*;
 
     /// The sheet of the rounds of radius `radius` along `edges` of `body`, traced, with the points the table of the
-    /// sewing starts with, its corners.
+    /// sewing starts with, its corners; `later` are the edges a later round blends.
     fn traced_with_its_corners(
         world: &World,
         body: BodyId,
-        edges: Vec<pm_topology::EdgeId>,
+        (edges, later): (Vec<pm_topology::EdgeId>, &[pm_topology::EdgeId]),
         radius: f64,
     ) -> (super::Traced, Vec<super::SewPoint>) {
         use crate::blend::BlendOptions;
@@ -6657,7 +6701,7 @@ mod tests {
         };
         let options = BlendOptions::default();
         let found = chains(world, body, &[spec], |_| options.propagate).expect("the edges can be rounded");
-        let traced = match trace(world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
+        let traced = match trace(world, &found, later, &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("rounds of one convexity overlap nothing"),
         };
@@ -6700,7 +6744,7 @@ mod tests {
         let mut world = World::new();
         let body = crate::blend_tests::rounded_block(&mut world);
         let rim = edge_from(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
-        let (traced, points) = traced_with_its_corners(&world, body, vec![rim], 1.0);
+        let (traced, points) = traced_with_its_corners(&world, body, (vec![rim], &[]), 1.0);
         let events = std::collections::BTreeMap::new();
         let mut joined = 0;
         for i in 0..traced.pieces.len() {
@@ -6732,9 +6776,10 @@ mod tests {
 
     #[test]
     fn a_cut_inside_both_pieces_contradicts_that_they_are_not_cut() {
-        // Two top edges of a cube that meet at a corner, rounded with r = 2: their rounds cut each other in the mitre
-        // from the corner to the crossing (2, 2, 10) of their contact curves on the top. They are not joined closely;
-        // asked as if they were, the check finds the mitre inside both and raises the contradiction.
+        // Two top edges of a cube that meet at a corner, rounded with r = 2, whose vertical edge a later round blends:
+        // they end there without a cap, reach beyond the corner and cut each other in the mitre from the corner to the
+        // crossing (2, 2, 10) of their contact curves on the top. They are not joined closely; asked as if they were,
+        // the check finds the mitre inside both and raises the contradiction.
         let mut world = World::new();
         let body = crate::boolean_tests::cube(&mut world);
         crate::boolean_tests::name_all(&mut world);
@@ -6743,7 +6788,8 @@ mod tests {
             edge_from(&world, body, p(0.0, 0.0), p(10.0, 0.0)),
             edge_from(&world, body, p(0.0, 0.0), p(0.0, 10.0)),
         ];
-        let (traced, points) = traced_with_its_corners(&world, body, edges, 2.0);
+        let vertical = edge_from(&world, body, Vec3::ZERO, p(0.0, 0.0));
+        let (traced, points) = traced_with_its_corners(&world, body, (edges, &[vertical]), 2.0);
         assert_eq!(traced.pieces.len(), 2);
         assert!(!super::joined_closely(&world, &traced, 0, 1));
         let events = std::collections::BTreeMap::new();
@@ -6785,7 +6831,7 @@ mod tests {
             edge_from(&world, body, p(0.0, 0.0), p(10.0, 0.0)),
             edge_from(&world, body, p(0.0, 0.0), p(0.0, 10.0)),
         ];
-        let (traced, mut points) = traced_with_its_corners(&world, body, edges, 2.0);
+        let (traced, mut points) = traced_with_its_corners(&world, body, (edges, &[]), 2.0);
         let regions = [0, 1].map(|k| {
             let piece = &traced.pieces[k];
             let band = piece.band();

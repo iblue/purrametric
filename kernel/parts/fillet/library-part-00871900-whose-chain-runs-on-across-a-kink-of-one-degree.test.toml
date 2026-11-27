@@ -6,6 +6,10 @@ description = "Library part 00871900 up to its fillet: tangent propagation goes 
 # vertices at (4.824, -2.379, ±3.864) lay between two edges of one curve between the same two faces (the torus and the
 # cylinder of the round), which the merge after the blend now joins. The cuts kept are the same. Volume and area
 # within 10⁻¹² of the former body.
+#
+# Six edges and eight vertices fewer (58, 32) since the rounds that meet at the kinks of one degree are capped by their
+# mitre: on a circle of the plane and one of the cone, each a contact curve of the round, the vertices at the four
+# kinks are gone, and each is one closed edge instead of four arcs. Faces and their names, volume and area as before.
 
 [[bodies]]
 name = "Revolve 1 · Body()"
@@ -22,8 +26,8 @@ centroid = [-0.00000000000000017463322342240705, 0.00000000000000002097422526744
 name = "Revolve 2 · Body()"
 shells = 1
 faces = 27
-edges = 64
-vertices = 40
+edges = 58
+vertices = 32
 genus = 1
 volume = 1617.7818873063468
 area = 1087.643085241307

@@ -175,6 +175,10 @@ pub(super) enum SheetCurveKind {
     /// that caps it there, from one cap point to the other, on that face with its curve there, sharp. The face ends
     /// at it and borders the blend along it.
     Cap(FaceId, PCurve),
+    /// The mitre of two blends whose chains end at one vertex (`super::cap`): the cut of both blend surfaces from the
+    /// meeting of their contact curves on their common support to where it reaches the rim of one band, sharp. A cap
+    /// edge of both pieces, which end at it and are joined along it.
+    Mitre,
     /// The rim of an end face on a support of its blend, from the vertex where the chain ends to the contact curve:
     /// on that face with its curve there, it ends the strip on it; sharp.
     EndOn(FaceId, PCurve),
@@ -244,6 +248,7 @@ impl SheetCurveKind {
             | SheetCurveKind::RunOut(f, _)
             | SheetCurveKind::Cap(f, _) => Some(*f),
             SheetCurveKind::Cross
+            | SheetCurveKind::Mitre
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Extension(_)
             | SheetCurveKind::ExtensionAcross(..)
@@ -261,6 +266,7 @@ impl SheetCurveKind {
             SheetCurveKind::Contact(f, _) | SheetCurveKind::Off(f, _) | SheetCurveKind::RunOut(f, _) => Some(*f),
             SheetCurveKind::EndOn(..)
             | SheetCurveKind::Cap(..)
+            | SheetCurveKind::Mitre
             | SheetCurveKind::Cross
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Extension(_)
