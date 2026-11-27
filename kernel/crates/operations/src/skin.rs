@@ -64,7 +64,7 @@ use pm_topology::{
 };
 use pm_trace::{Module, Span, Trace};
 
-use crate::ruled::{SideMiss, line_between, normal_along, on_side, ruled_side};
+use crate::ruled::{SideImage, SideMiss, line_between, normal_along, on_side, ruled_side};
 
 mod gap;
 mod split;
@@ -1766,12 +1766,6 @@ fn step_plan(
             (&corner.curve, corner.range)
         })
         .collect();
-    let (lo, hi) =
-        if compare_exact(da, db, "distances of faces as given, ordered for the range of the step") == Ordering::Less {
-            (da, db)
-        } else {
-            (db, da)
-        };
     let tol = floored_tolerance(larger_tolerance(on_a.1.tol, on_b.1.tol));
     let (curve_a, range_a) = (&on_a.1.curve, on_a.2);
     // The face lies left of its lanes: from the image on a towards that on b, along the normal by db − da.
@@ -1807,16 +1801,21 @@ fn step_plan(
             "parameters of images of one edge, which share its parameter",
         ),
     );
-    let side = ruled_side(
-        a,
-        along,
-        (lo, hi),
-        &[(curve_a, range_a), (&on_b.1.curve, on_b.2)],
-        &closing,
-        tol,
-        facing,
-    )
-    .map_err(|_: SideMiss| failed)?;
+    let images = [
+        SideImage {
+            curve: curve_a,
+            range: range_a,
+            reversed: on_a.1.reversed,
+            distance: da,
+        },
+        SideImage {
+            curve: &on_b.1.curve,
+            range: on_b.2,
+            reversed: on_b.1.reversed,
+            distance: db,
+        },
+    ];
+    let side = ruled_side(a, along, &images, &closing, tol, facing).map_err(|_: SideMiss| failed)?;
     let mut pcurves = side.images.into_iter();
     let (pcurve_a, pcurve_b) = (pcurves.next().ok_or(failed)?, pcurves.next().ok_or(failed)?);
     let loops = if ring {

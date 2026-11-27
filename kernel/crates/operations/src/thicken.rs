@@ -1,6 +1,9 @@
 //! Thickening a sheet: the solid between two skins of it ([`crate::skin`]), the one in front of its faces by `front`
 //! and the one behind them by `behind` (a skin at 0 is the sheet itself), closed by a side face per boundary edge:
-//! the ruled surface the normal of the face sweeps along the edge, C(t) + s · n(t).
+//! the ruled surface between the two images of the edge, whose lines join the points of equal share of their ranges
+//! ([`crate::ruled`]). Where both images are the edge moved along the normal of its face, it is the surface C(t) +
+//! s · n(t) that the normal sweeps along the edge; where an image runs on beyond an end of the edge, its lines lean
+//! there, and it ends with the line between the images of the vertex.
 //!
 //! | Of the sheet | What becomes of it |
 //! |---|---|
@@ -10,7 +13,7 @@
 //! | a vertex of the boundary that splits in one skin | a line to each of its points, a cone per new edge of them |
 //! | an edge or a vertex inside | nothing of its own: both skins have it |
 //!
-//! **The side face** is in general a fit of the ruled surface. Special cases, each taken only where its boundary lies
+//! **The side face** is in general a fit of that ruled surface. Special cases, each taken only where its boundary lies
 //! on it and it meets the ruled surface where that is measured:
 //!
 //! | Boundary edge | Side surface |
@@ -38,7 +41,7 @@ use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneRef, LaneSpec, LoopSpec, VertexId, World,
 };
 
-use crate::ruled::{SideMiss, line_between, normal_along, ruled_side};
+use crate::ruled::{SideImage, SideMiss, line_between, normal_along, ruled_side};
 use crate::skin::{self, Plan, Skin, SkinCell, SkinError};
 
 /// Why a sheet has no solid of a thickness.
@@ -180,7 +183,13 @@ fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Resul
     // where they are images of it.
     let (behind, front) = (layers[1].distance, layers[0].distance);
     let range = (edge.t0(), edge.t1());
-    let on_images: Vec<(&Curve, (f64, f64))> = images.iter().map(|(curve, over, _)| (curve, *over)).collect();
+    // From the image behind to the one in front.
+    let on_images = [1, 0].map(|k| SideImage {
+        curve: &images[k].0,
+        range: images[k].1,
+        reversed: images[k].2,
+        distance: layers[k].distance,
+    });
     let closing: Vec<(&Curve, (f64, f64))> = lines.iter().map(|(_, (line, length))| (line, (0.0, *length))).collect();
     // The face faces away from the sheet: against the direction into the face of the edge.
     let facing = |surface: &Surface, region: Box2| {
@@ -198,18 +207,17 @@ fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Resul
             Ordering::Equal => None,
         }
     };
-    let side =
-        ruled_side(lane, range, (behind, front), &on_images, &closing, tol, facing).map_err(|miss| match miss {
-            SideMiss::Images => fails,
-            SideMiss::Closing(k) => ThickenError::SidesDoNotClose(lines[k].0.0),
-        })?;
-    let [first, second] = <[PCurve; 2]>::try_from(side.images).expect("two images");
+    let side = ruled_side(lane, range, &on_images, &closing, tol, facing).map_err(|miss| match miss {
+        SideMiss::Images => fails,
+        SideMiss::Closing(k) => ThickenError::SidesDoNotClose(lines[k].0.0),
+    })?;
+    let [at_back, in_front] = <[PCurve; 2]>::try_from(side.images).expect("two images");
     Ok(SidePlan {
         edge: edge.id(),
         direction: lane.direction(),
         surface: side.surface,
         facing: side.facing,
-        images: [first, second],
+        images: [in_front, at_back],
         lines: <[PCurve; 2]>::try_from(side.closing).ok(),
         ends: <[Line; 2]>::try_from(lines.iter().map(|(line, _)| *line).collect::<Vec<_>>()).ok(),
         deviation: side.deviation,

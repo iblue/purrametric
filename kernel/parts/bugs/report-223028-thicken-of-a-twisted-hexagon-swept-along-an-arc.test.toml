@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-26-223028: a hexagon swept along an arc with a twist, its ends deleted, the sheet thickened by 1 to the outside (Thicken 2). At every corner of its rims the vertex splits in the skin; the sides of the rim edges are the ruled surfaces between each edge and its image by equal shares of their ranges, and a triangle closes each corner. Failed with SidesDoNotClose."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 36
+edges = 72
+vertices = 36
+genus = 1
+volume = 2785.456033592379
+area = 5636.085956949897
+centroid = [0.10164452791736422, 16.872364647230494, -0.34929044330562814]

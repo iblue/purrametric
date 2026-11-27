@@ -1,0 +1,135 @@
+{
+  "test": "bugs/report-223028-thicken-of-a-twisted-hexagon-swept-along-an-arc",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 36,
+      "edges": 72,
+      "vertices": 36,
+      "genus": 1,
+      "volume": 2785.456033592379,
+      "area": 5636.085956949897,
+      "centroid": [
+        0.10164452791736422,
+        16.872364647230494,
+        -0.34929044330562814
+      ],
+      "min": [
+        -38.18891331831392,
+        -8.391961669047172,
+        -8.383698745021809
+      ],
+      "max": [
+        38.188912941205764,
+        37.432141625843094,
+        7.432803064546704
+      ],
+      "faceNames": [
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5)",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)",
+        "Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1))",
+        "Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2))",
+        "Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3))",
+        "Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4))",
+        "Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5))",
+        "Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6))",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›",
+        "Thicken 2 · Side() ‹Thicken 2: Twin, Around(Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))), Thicken 2 · Front(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5)))›",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))",
+        "Thicken 2 · Side(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 713,
+        "NewtonSolves": 82,
+        "NewtonSteps": 10,
+        "Projections": 104
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {
+        "CurveEvaluations": 12,
+        "Projections": 1
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 68,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 8587,
+        "CurveSurfaceIntersections": 1,
+        "Projections": 3,
+        "QuadratureIntervals": 208,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 2676
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 480,
+        "LeafCopies": 9,
+        "SurfaceEvaluations": 168
+      }
+    },
+    {
+      "feature": "Thicken 2",
+      "counters": {
+        "CurveEvaluations": 84694,
+        "Fits": 84,
+        "IsolationParts": 1532,
+        "LeafCopies": 16,
+        "MarchingSteps": 336,
+        "NewtonSolves": 4841,
+        "NewtonSteps": 6294,
+        "NotConverged": 120,
+        "Projections": 666,
+        "QuadratureIntervals": 2752,
+        "RootSteps": 211,
+        "SurfaceEvaluations": 166120,
+        "SurfaceIntersections": 6
+      }
+    }
+  ]
+}

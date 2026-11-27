@@ -1,10 +1,12 @@
-//! The ruled side of an edge: the surface C(t) + s · n(t) that the normal n of a face sweeps along the curve C of its
-//! edge, between two distances along the normal. On it lie the side face of a thickened sheet at a boundary edge
-//! ([`crate::thicken`]) and the step face of a skin at a smooth edge between faces that move by different distances
-//! ([`crate::skin`]).
+//! The ruled side of an edge between two of its images: the surface whose lines join the points of equal share of
+//! the ranges of both images. On it lie the side face of a thickened sheet at a boundary edge ([`crate::thicken`])
+//! and the step face of a skin at a smooth edge between faces that move by different distances ([`crate::skin`]).
+//! Where both images are the edge moved along the normal n of its face over its own range, it is the surface C(t) +
+//! s · n(t) that the normal sweeps along the curve C of the edge; where an image runs on beyond an end of the edge or
+//! ends before it, its lines lean, and the line between the ends of the images is the line that bounds it there.
 //!
-//! The side is in general a fit of the ruled surface. Special cases, each taken only where the curves that bound the
-//! side lie on it and it meets the ruled surface where that is measured:
+//! The side is in general a fit of that surface. Special cases, each taken only where the curves that bound the side
+//! lie on it and it meets the surface between the images where that is measured:
 //!
 //! | Edge | Side surface |
 //! |---|---|
@@ -46,6 +48,40 @@ pub(crate) fn normal_along(lane: LaneRef<'_>, t: f64) -> Vec3 {
     face.surface().normal(uv.x, uv.y) * sign
 }
 
+/// An image of an edge that bounds its ruled side: the curve, the range of the image on it, whether the curve runs
+/// against the edge, and the signed distance along the normal of the face at which the image lies.
+#[derive(Clone, Copy)]
+pub(crate) struct SideImage<'c> {
+    /// The curve of the image.
+    pub(crate) curve: &'c Curve,
+    /// The range of the image on the curve, ascending.
+    pub(crate) range: (f64, f64),
+    /// Whether the curve runs against the edge.
+    pub(crate) reversed: bool,
+    /// The distance of the image along the normal of the face.
+    pub(crate) distance: f64,
+}
+
+impl SideImage<'_> {
+    /// The point of the image at the share `share` of its range, counted in the direction of the edge: 0 at the end of
+    /// the image at the start of the edge, 1 at the other.
+    fn at(&self, share: f64) -> Vec3 {
+        let (from, to) = if self.reversed {
+            (self.range.1, self.range.0)
+        } else {
+            self.range
+        };
+        self.curve.eval(from + share * (to - from))
+    }
+}
+
+/// The point of the ruled side between `images` at the share `share` of their ranges and the share `across` of the
+/// way from the first image to the second: the line between the points of equal share, from the first at 0 to the
+/// second at 1.
+fn between(images: &[SideImage<'_>; 2], share: f64, across: f64) -> Vec3 {
+    images[0].at(share) * (1.0 - across) + images[1].at(share) * across
+}
+
 /// The kinds of side surfaces, the special cases before the general one ([`candidate`]).
 #[derive(Clone, Copy, Debug)]
 enum SideKind {
@@ -65,13 +101,14 @@ impl SideKind {
     const ALL: [SideKind; 4] = [SideKind::Plane, SideKind::AboutAxis, SideKind::Extrusion, SideKind::Fit];
 }
 
-/// The side surface of the kind `kind` at the edge of `lane` between the distances `behind` and `front` along the
-/// normal, over the parameters [t0, t1] of the edge; none where the edge has none of that kind. A candidate is only a
-/// proposal: whoever takes one measures it ([`ruled_side`]).
+/// The side surface of the kind `kind` at the edge of `lane` between `images`, over the parameters [t0, t1] of the
+/// edge; none where the edge has none of that kind. A candidate is only a proposal: whoever takes one measures it
+/// ([`ruled_side`]). The fit has the parameter of the edge along it, t0 at the share 0 of the images and t1 at 1, and
+/// across it the share of the way from the first image to the second.
 ///
 /// # Cost
 /// O(1) for the special cases; a fit of a surface for the general one.
-fn candidate(kind: SideKind, lane: LaneRef<'_>, (t0, t1): (f64, f64), (behind, front): (f64, f64)) -> Option<Surface> {
+fn candidate(kind: SideKind, lane: LaneRef<'_>, (t0, t1): (f64, f64), images: &[SideImage<'_>; 2]) -> Option<Surface> {
     let edge = lane.edge();
     let curve = edge.curve();
     let middle = (t0 + t1) / 2.0;
@@ -88,7 +125,7 @@ fn candidate(kind: SideKind, lane: LaneRef<'_>, (t0, t1): (f64, f64), (behind, f
             let frame = circle.frame();
             let outwards = (at - frame.origin()).normalized()?;
             let (lean, rise) = (normal.dot(outwards), normal.dot(frame.z()));
-            let thickness = front - behind;
+            let thickness = images[1].distance - images[0].distance;
             match (
                 classify(lean * thickness, LINEAR_RESOLUTION),
                 classify(rise * thickness, LINEAR_RESOLUTION),
@@ -120,8 +157,8 @@ fn candidate(kind: SideKind, lane: LaneRef<'_>, (t0, t1): (f64, f64), (behind, f
             normal,
         )))),
         SideKind::Fit => {
-            let (us, vs) = (curve.spans(t0, t1), vec![behind, front]);
-            let ruled = |t: f64, s: f64| Ok(curve.eval(t) + normal_along(lane, t) * s);
+            let (us, vs) = (curve.spans(t0, t1), vec![0.0, 1.0]);
+            let ruled = |t: f64, across: f64| Ok(between(images, (t - t0) / (t1 - t0), across));
             // Along a ring edge the ruled surface closes over the period of the edge, and so does its fit.
             NurbsSurface::fit(us, vs, [edge.is_ring(), false], ruled)
                 .ok()
@@ -165,12 +202,12 @@ pub(crate) enum SideMiss {
     Closing(usize),
 }
 
-/// The ruled side at the edge of `lane` over the parameters `along` of the edge, between the distances `behind` and
-/// `front` along the normal of its face: the first candidate ([`SideKind::ALL`], [`candidate`]) on which every curve
-/// of `images` and of `closing` (each with its range) lies within `tol`, and which meets the ruled surface at
-/// [`SIDE_PLACES`] parts along that range and across the distances, and on which `facing` tells the side the face
-/// faces over the region of its images. The images run along the edge (closed where the edge is a ring), the
-/// closing curves across it.
+/// The ruled side at the edge of `lane` over the parameters `along` of the edge, between its two `images`: the first
+/// candidate ([`SideKind::ALL`], [`candidate`]) on which both images (each over its range) and every curve of
+/// `closing` (with its range) lie within `tol`, which meets the surface between the images ([`between`]) at
+/// [`SIDE_PLACES`] parts along their shares and across, and on which `facing` tells the side the face faces over the
+/// region of its images. The images run along the edge (closed where the edge is a ring), the closing curves across
+/// it.
 ///
 /// # Errors
 /// [`SideMiss::Closing`] with the first closing curve that missed a candidate on which the images lie;
@@ -181,8 +218,7 @@ pub(crate) enum SideMiss {
 pub(crate) fn ruled_side(
     lane: LaneRef<'_>,
     along: (f64, f64),
-    (behind, front): (f64, f64),
-    images: &[(&Curve, (f64, f64))],
+    images: &[SideImage<'_>; 2],
     closing: &[(&Curve, (f64, f64))],
     tol: f64,
     facing: impl Fn(&Surface, Box2) -> Option<Facing>,
@@ -192,14 +228,14 @@ pub(crate) fn ruled_side(
     let holds = |off: f64| classify(off, tol) != Comparison::Greater;
     let mut missed: Option<usize> = None;
     for kind in SideKind::ALL {
-        let Some(surface) = candidate(kind, lane, range, (behind, front)) else {
+        let Some(surface) = candidate(kind, lane, range, images) else {
             continue;
         };
         let closed = edge.is_ring();
         let mut on = Vec::with_capacity(images.len());
         let mut deviation = 0.0;
-        for (curve, over) in images {
-            let Some((pcurve, off)) = on_side(&surface, curve, *over, closed) else {
+        for image in images {
+            let Some((pcurve, off)) = on_side(&surface, image.curve, image.range, closed) else {
                 break;
             };
             deviation = larger_tolerance(deviation, off);
@@ -226,21 +262,20 @@ pub(crate) fn ruled_side(
             missed = missed.or(Some(k));
             continue;
         }
-        // Against the ruled surface, inside the face: where the surface holds the boundary but bulges between, it
-        // is not the side.
+        // Against the surface between the images, inside the face: where the surface holds the boundary but bulges
+        // between, it is not the side.
         let region = on
             .iter()
             .zip(images)
-            .map(|(pcurve, (_, over))| pcurve.bounding_box(over.0, over.1))
+            .map(|(pcurve, image)| pcurve.bounding_box(image.range.0, image.range.1))
             .fold(Box2::empty(), |all, part| all.union(&part))
             .expanded(LINEAR_RESOLUTION);
         let region = surface.domain(region).range;
         let meets = (0..=SIDE_PLACES).all(|i| {
-            let t = part_bound(range.0, range.1, SIDE_PLACES, i);
+            let share = part_bound(0.0, 1.0, SIDE_PLACES, i);
             (0..=SIDE_PLACES).all(|j| {
-                let s = part_bound(behind, front, SIDE_PLACES, j);
-                let ruled = edge.curve().eval(t) + normal_along(lane, t) * s;
-                holds(surface.project(ruled, region).1)
+                let across = part_bound(0.0, 1.0, SIDE_PLACES, j);
+                holds(surface.project(between(images, share, across), region).1)
             })
         });
         if !meets {
@@ -258,4 +293,47 @@ pub(crate) fn ruled_side(
         });
     }
     Err(missed.map_or(SideMiss::Images, SideMiss::Closing))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lines_between_two_images_join_their_points_of_equal_share_in_the_direction_of_the_edge() {
+        // The edge along x over [0, 10] on the ground, moved up by 2 along its normal: one image along it, one against
+        // it, over the same points. Their lines stand upright, as the rulings C(t) + s · n(t) of the moved edge do.
+        let along = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 2.0), Vec3::X));
+        let against = Curve::Line(Line::new(Vec3::new(10.0, 0.0, 0.0), -Vec3::X));
+        let images = [
+            SideImage {
+                curve: &against,
+                range: (0.0, 10.0),
+                reversed: true,
+                distance: 0.0,
+            },
+            SideImage {
+                curve: &along,
+                range: (0.0, 10.0),
+                reversed: false,
+                distance: 2.0,
+            },
+        ];
+        for (share, across) in [(0.0, 0.0), (0.3, 0.5), (1.0, 1.0)] {
+            let expected = Vec3::new(10.0 * share, 0.0, 2.0 * across);
+            assert!(
+                between(&images, share, across).dist(expected) < 1e-12,
+                "{share}, {across}"
+            );
+        }
+        // An image that runs on beyond the end of the edge to x = 12: its lines lean, and the last one joins the ends.
+        let longer = SideImage {
+            range: (0.0, 12.0),
+            ..images[1]
+        };
+        let leaning = [images[0], longer];
+        assert!(between(&leaning, 1.0, 1.0).dist(Vec3::new(12.0, 0.0, 2.0)) < 1e-12);
+        assert!(between(&leaning, 1.0, 0.0).dist(Vec3::new(10.0, 0.0, 0.0)) < 1e-12);
+        assert!(between(&leaning, 0.5, 1.0).dist(Vec3::new(6.0, 0.0, 2.0)) < 1e-12);
+    }
 }

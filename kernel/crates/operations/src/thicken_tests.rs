@@ -299,11 +299,12 @@ fn face_with_an_arc(world: &mut World, frame: Frame, n: u32) -> BodyId {
 }
 
 #[test]
-fn sides_that_no_straight_edge_closes_fail_at_their_vertex() {
+fn sides_whose_images_end_off_the_normal_lean_and_close_with_the_straight_edge() {
     // Two flat faces at a right angle along the y axis, mirror images of each other, each with an arc that ends at
-    // the origin, the end of the fold. Their skin has one vertex there, by the symmetry. But the sides along the
-    // arcs are cylinders, and the line from the origin to that vertex lies on neither: it leans along the fold,
-    // where the rulings of the cylinders stand upright on their faces.
+    // the origin, the end of the fold. Their skin has one vertex there, by the symmetry, which does not lie on the
+    // normal of either face at the origin: the line from the origin to it leans along the fold. The side of each arc
+    // is the ruled surface between the arc and its image by equal shares of their ranges, which ends with that line;
+    // away from the fold its rulings stand upright on the face. The solid is valid and closes there.
     let mut world = World::new();
     let flat = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let upright = Frame::new(Vec3::ZERO, -Vec3::X, Vec3::Z).expect("not parallel");
@@ -314,14 +315,14 @@ fn sides_that_no_straight_edge_closes_fail_at_their_vertex() {
         .expect("the faces share the fold")
         .body;
     assert_eq!(counts(&world, folded), (2, 7, 6));
-    let corner = world
-        .body(folded)
-        .vertices()
-        .find(|v| v.point().coincides(Vec3::ZERO, 1e-9))
-        .expect("the end of the fold")
-        .id();
-    let failed = world.thicken(folded, 3.0, 0.0, cell);
-    assert_eq!(failed, Err(ThickenError::SidesDoNotClose(corner)));
+    let area = world.body(folded).area(1e-9).expect("converges");
+    let solid = thickened(&mut world, folded, 3.0, 0.0);
+    // The fold is convex on this side: the area times the thickness and the square of the thickness along the fold of
+    // length 10, where the skins run on to meet, and a little more where the sides lean towards the origin, less
+    // than the cube of the thickness.
+    let v = volume(&world, solid);
+    let plain = area * 3.0 + 10.0 * 3.0 * 3.0;
+    assert!(v > plain && v < plain + 3.0 * 3.0 * 3.0, "{v} against {plain}");
 }
 
 /// A flat face on a plane with the frame `frame`, facing along its normal, with the corners `corners` in its
