@@ -4521,17 +4521,19 @@ fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
     let meow = |rim: &[NameId], strength: f64| FeatureSpec::MeowNurbs {
         boundary: rim
             .iter()
-            .zip(levels)
+            .zip(levels.into_iter().cycle())
             .map(|(&piece, continuity)| MeowPieceSpec { piece, continuity })
             .collect(),
         guides: vec![upright],
         strength,
     };
 
-    // Three edges of the rim do not close, and the operation says so; a strength above 1 fails before it.
+    // The rim and an edge between two walls branch at its top, and the operation says so; a strength above 1 fails
+    // before it.
+    let branching: Vec<NameId> = rim.iter().copied().chain([upright]).collect();
     let (open, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
-            spec: meow(&rim[..3], 0.5),
+            spec: meow(&branching, 0.5),
         },
         quality: None,
     }));

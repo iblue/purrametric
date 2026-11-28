@@ -84,30 +84,38 @@ fn the_feature_holds_its_pieces_with_their_continuity_then_its_guides() {
 }
 
 #[test]
-fn a_failed_fill_reaches_the_part_as_the_error_of_the_operation() {
+fn the_rim_of_open_walls_gets_a_curved_cap_of_its_own() {
     let mut part = box_walls();
     let rim = rim(&part);
+    let bodies = last(&part).bodies().len();
     let boundary = pieces(
         rim.iter().map(|name| reference(&part, name)).collect(),
         ContinuityLevel::G1,
     );
-    let error = meow(&mut part, boundary, Vec::new(), MEOW_STRENGTH_DEFAULT).expect_err("the fill fails for now");
-    let FeatureError::Operation(failure) = error else {
-        panic!("{error:?}");
-    };
-    assert_eq!(failure.operation, OperationKind::MeowFill);
-    assert!(matches!(failure.error, OperationError::Meow(_)), "{failure:?}");
+    let at = meow(&mut part, boundary, Vec::new(), MEOW_STRENGTH_DEFAULT).expect("a cap");
+    let state = part.state_after(at).expect("computed");
+    assert_eq!(state.bodies().len(), bodies + 1, "the cap is a sheet of its own");
+    let world = state.world();
+    let cap = *state.bodies().last().expect("the cap");
+    let face = world.body(cap).faces().next().expect("a face");
+    assert!(matches!(face.surface(), pm_geometry::Surface::Nurbs(_)));
+    assert_eq!(world.body(cap).edges().count(), 4);
 }
 
 #[test]
-fn an_open_boundary_fails_in_the_operation_with_the_names_it_reports() {
+fn a_boundary_that_branches_fails_in_the_operation_with_the_names_it_reports() {
     let mut part = box_walls();
     let rim = rim(&part);
+    // The rim and an upright edge between two walls: three edges meet at its top.
+    let upright = edges_where(last(&part), |e| e.lanes().count() == 2)[0].clone();
     let boundary = pieces(
-        rim[..3].iter().map(|name| reference(&part, name)).collect(),
+        rim.iter()
+            .chain([&upright])
+            .map(|name| reference(&part, name))
+            .collect(),
         ContinuityLevel::G0,
     );
-    let error = meow(&mut part, boundary, Vec::new(), MEOW_STRENGTH_DEFAULT).expect_err("three edges stay open");
+    let error = meow(&mut part, boundary, Vec::new(), MEOW_STRENGTH_DEFAULT).expect_err("the boundary branches");
     let FeatureError::Operation(failure) = error else {
         panic!("{error:?}");
     };
@@ -118,7 +126,10 @@ fn an_open_boundary_fails_in_the_operation_with_the_names_it_reports() {
     // The objects are the names the error carries, translated by nothing: they are names of the input already.
     match meow {
         pm_operations::MeowError::NotClosed(source) => assert_eq!(failure.objects, vec![source.clone()]),
-        pm_operations::MeowError::NotAChain(sources) => assert_eq!(&failure.objects, sources),
+        pm_operations::MeowError::NotAChain(sources) => {
+            assert_eq!(&failure.objects, sources);
+            assert!(sources.contains(&upright), "{sources:?}");
+        }
         pm_operations::MeowError::TooManyChains | pm_operations::MeowError::Fill(_) => {
             assert!(failure.objects.is_empty())
         }
