@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-17-175022: three lofts from three circles to one square, united, three rounds on them; Fillet 6 rounds one edge of the square with r = 4. At its end five faces meet: the valley between a side of the first loft and a side of the third rises to the corner of the square. The cap of the round runs over three faces and turns in that valley. Past the turn the surface of the first side goes on inside the material, below the cap edge on the third: the sewing took that continuation for a cut of the round, closed the end along it, and the check of the body aborted with a vertex of two fans (Internal.Check). The middle face of the cap, which meets the strips of the round in the corner only, was rerouted only because of such a cut. Expected: a face ends at its cap edge, the continuation of its surface past the turn of the cap is no cut, and every face with a cap edge is rerouted along it."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 30
+edges = 77
+vertices = 49
+genus = 0
+volume = 347320.81720524037
+area = 38692.063380525964
+centroid = [17.329499247584042, 5.185881814898426, 43.39022015020657]

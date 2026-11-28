@@ -91,7 +91,7 @@ use pm_topology::{
 };
 use pm_trace::Module;
 
-use super::sheet::{AcrossTheData, CornerOn, Sheet, SheetCurveKind, inside};
+use super::sheet::{AcrossTheData, CornerOn, Sheet, SheetCurve, SheetCurveKind, inside};
 use super::sheet_body::{Collapses, SheetBody};
 use super::trace::{PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, in_strip, mitre_ends, of_opposite_convexity};
 use super::{BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
@@ -881,12 +881,22 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 }),
                 BranchEnds::Closed => false,
             };
+            let caps: Vec<&SheetCurve> = rims
+                .iter()
+                .map(|&rim| &sheet.curves[rim])
+                .filter(|c| matches!(&c.kind, SheetCurveKind::Cap(g, _) if *g == f))
+                .collect();
             for (index, branch) in x.branches.iter().cloned().enumerate() {
                 // A branch whose middle lies on the rim of the piece runs along that curve of the sheet within the
                 // tolerances: it is that curve, no cut.
                 let m = (branch.t0 + branch.t1) / 2.0;
                 let (middle, tol) = (branch.curve.eval(m), branch.tolerance());
                 if piece.locate(branch.pcurve_a.eval(m), middle, tol) != PiecePlace::Inside {
+                    continue;
+                }
+                // So is a branch that meets a cap edge of this face and lies beside the face wherever it is not that
+                // cap edge: the surface of the face continued past the turn of the cap.
+                if is_its_cap_edges(&branch, face, &caps) {
                     continue;
                 }
                 let beyond = compare_exact(
@@ -1256,7 +1266,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         mitres_beyond: !mitres_beyond.is_empty(),
     };
     // A rerouted face gives up the edges of its gap, and a face beyond them that the sheet cuts loses them too, though
-    // none of its lanes borders a strip. Faces without a cut stay with [`spread_lost`], which takes them whole.
+    // none of its lanes borders a strip: a face with a cut of C2, or with a cap edge, its cut known from phase B (the
+    // middle face of a cap over three faces, which meets the strips in the vertex at the end of the chain only).
+    // Faces without a cut stay with [`spread_lost`], which takes them whole.
     let mut passed: BTreeSet<EdgeId> = BTreeSet::new();
     let mut next = crossing.clone();
     while !next.is_empty() {
@@ -1277,7 +1289,10 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 !lost.contains(&f.id())
                     && !rerouted.contains(&f.id())
                     && f.lanes().any(|l| passed.contains(&l.edge().id()))
-                    && cuts.iter().any(|cut| cut.other == SewOther::Face(f.id()))
+                    && (cuts.iter().any(|cut| cut.other == SewOther::Face(f.id()))
+                        || links.iter().any(|link| {
+                            link.piece.is_some() && link.face == origin.get(&f.id()).copied().unwrap_or(f.id())
+                        }))
             })
             .map(|f| f.id())
             .collect();
@@ -4113,6 +4128,77 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
     })
 }
 
+/// Whether `branch`, a branch of the cut of a piece with `face`, is nothing but cap edges of that face on the piece
+/// (`caps`) and the surface of the face continued beside it: the branch meets a cap edge (it runs along it, or
+/// begins or ends at one of its ends), and every stretch of it that no cap edge covers lies outside the face.
+///
+/// A cap edge is the cut of the piece with the face that caps it, from one turn of the cap to the next, and a curve of
+/// the rim of the piece. Past a turn another face caps the piece, and the surface of this one bounds nothing there,
+/// also where its continuation runs through the piece: at a turn on a concave edge of the body the surfaces of both
+/// faces go on inside the material, below the cap edge of the other. The search hands the continuation over as a
+/// part of the branch of the cap edge or as a branch of its own that begins at the turn.
+///
+/// # Preconditions
+/// The curves of `caps` are cap edges on `face`; the second curve of `branch` lies on the surface of `face`.
+///
+/// # Cost
+/// Three projections onto the branch per cap edge and one classification on the face per stretch beside them.
+fn is_its_cap_edges(branch: &IntersectionBranch, face: FaceRef<'_>, caps: &[&SheetCurve]) -> bool {
+    let place = |p: Vec3| branch.curve.project(p, branch.t0, branch.t1).0;
+    let mut covered: Vec<(f64, f64)> = Vec::new();
+    let mut meets = false;
+    for cap in caps {
+        let tol = branch.tolerance() + cap.tol;
+        let [start, middle, end] = [cap.t0, (cap.t0 + cap.t1) / 2.0, cap.t1].map(|t| {
+            let p = cap.curve.eval(t);
+            let at = place(p);
+            (at, p.coincides(branch.curve.eval(at), tol))
+        });
+        if middle.1 {
+            covered.push((
+                smaller_exact(
+                    start.0,
+                    end.0,
+                    "the places of the two ends of a cap edge on one branch, in either order",
+                ),
+                larger_exact(
+                    start.0,
+                    end.0,
+                    "the places of the two ends of a cap edge on one branch, in either order",
+                ),
+            ));
+        }
+        meets |= start.1 || middle.1 || end.1;
+    }
+    if !meets {
+        return false;
+    }
+    covered.sort_by(|p, q| {
+        compare_exact(
+            p.0,
+            q.0,
+            "the starts of stretches of one branch, equal ones in any order",
+        )
+    });
+    // A stretch of the branch from `from` to `to` that no cap edge covers: empty, or beside the face.
+    let beside = |from: f64, to: f64| match compare_parameters(from, to) {
+        Comparison::Less => face.classify(branch.pcurve_b.eval((from + to) / 2.0)) == Containment::Outside,
+        Comparison::Within | Comparison::Greater => true,
+    };
+    let mut from = branch.t0;
+    for &(start, end) in &covered {
+        if !beside(from, start) {
+            return false;
+        }
+        from = larger_exact(
+            from,
+            end,
+            "the end of what the cap edges cover so far, places on one branch",
+        );
+    }
+    beside(from, branch.t1)
+}
+
 /// Whether `cut` lies wholly on the continuation of the surface of a face beyond that face, which stays as it is: a
 /// face that does not grow up to the sheet (not in `growing`, [`growing_faces`]), whose boundary the cut does not
 /// meet. Such a cut bounds nothing. It comes from the search for cuts, which reaches beyond every face that may grow
@@ -6689,6 +6775,7 @@ mod tests {
 
     use pm_face_algorithms::Containment;
     use pm_face_algorithms::prelude::*;
+    use pm_geometric_algorithms::prelude::*;
     use pm_geometric_algorithms::{Contact, CurveSurfacePoint};
     use pm_geometry::{
         Circle, Circle2, Curve, CurveEval, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Surface,
@@ -6699,8 +6786,10 @@ mod tests {
     use pm_oriented_geometry::prelude::*;
     use pm_topology::{BodyId, Direction, FaceId, LaneId, LaneSpec, LoopSpec, World};
 
+    use super::super::sheet::{SheetCurve, SheetCurveKind};
     use super::{
-        CutPlace, SewCut, SewOther, check_sheet, paths_between, rim_against_ring, rim_against_ring_around, split_cuts,
+        BranchEnds, CutPlace, IntersectionBranch, SewCut, SewOther, check_sheet, is_its_cap_edges, paths_between,
+        rim_against_ring, rim_against_ring_around, split_cuts,
     };
     use crate::imprint::{GroupMember, ImprintEdge, PointGroups};
     use crate::prelude::*;
@@ -6976,6 +7065,75 @@ mod tests {
     }
 
     /// The frame of the surfaces of the tests.
+    /// The stretch of the line y = 5 on the top of a block (z = 10, x and y from 0 to 20) from x = `from` to x = `to`
+    /// with its curve on the plane of `top`; beyond x = 20 it lies on the continuation of that plane.
+    fn on_the_top(top: pm_topology::FaceRef<'_>, from: f64, to: f64) -> (Curve, PCurve) {
+        let line = Curve::Line(Line::new(Vec3::new(0.0, 5.0, 10.0), Vec3::X));
+        let (on_top, _) = line
+            .pcurve_on(top.surface(), from, to, false)
+            .expect("a line on a plane");
+        (line, on_top)
+    }
+
+    /// A branch of the cut of a piece with `top` along the line of [`on_the_top`], lifted by `lift` across it.
+    fn branch_on_the_top(top: pm_topology::FaceRef<'_>, from: f64, to: f64, lift: f64) -> IntersectionBranch {
+        let (line, on_top) = on_the_top(top, from, to);
+        let curve = match lift {
+            0.0 => line,
+            _ => Curve::Line(Line::new(Vec3::new(0.0, 5.0 + lift, 10.0), Vec3::X)),
+        };
+        IntersectionBranch {
+            curve,
+            pcurve_a: on_top.clone(),
+            pcurve_b: on_top,
+            t0: from,
+            t1: to,
+            ends: BranchEnds::Closed,
+            contact: Contact::Transversal,
+            deviation: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_branch_is_its_cap_edges_where_it_meets_one_and_lies_beside_the_face_everywhere_else() {
+        let mut world = World::new();
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+        let top = world
+            .body(body)
+            .faces()
+            .find(|f| {
+                f.lanes()
+                    .all(|l| l.start_vertex().is_some_and(|v| (v.point().z - 10.0).abs() < 1e-9))
+            })
+            .expect("the top of the block");
+        // The cap edge on the top from x = 12 to the rim of the top at x = 20, where the cap turns onto the side.
+        let (curve, on_top) = on_the_top(top, 12.0, 20.0);
+        let cap = SheetCurve {
+            curve,
+            t0: 12.0,
+            t1: 20.0,
+            start: None,
+            end: None,
+            tol: LINEAR_RESOLUTION,
+            kind: SheetCurveKind::Cap(top.id(), on_top),
+            beyond_data: None,
+        };
+        let caps = [&cap];
+        let is = |from: f64, to: f64, lift: f64| is_its_cap_edges(&branch_on_the_top(top, from, to, lift), top, &caps);
+        // The cap edge itself, the cap edge with the plane continued past the turn, and that continuation alone, which
+        // begins at the turn: none is a cut.
+        assert!(is(12.0, 20.0, 0.0));
+        assert!(is(12.0, 26.0, 0.0));
+        assert!(is(20.0, 26.0, 0.0));
+        // A stretch on the face is a cut, before the cap edge on its branch or ending at its start.
+        assert!(!is(5.0, 26.0, 0.0));
+        assert!(!is(5.0, 12.0, 0.0));
+        // A branch beside the face that meets no cap edge is judged as any cut beside its face, not here; without a
+        // cap edge of the face nothing is one.
+        assert!(!is(20.0, 26.0, 4.0));
+        assert!(!is_its_cap_edges(&branch_on_the_top(top, 12.0, 26.0, 0.0), top, &[]));
+    }
+
     fn axes() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
     }
