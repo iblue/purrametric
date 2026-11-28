@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-17-174832: a loft with a plane top; the edge between two of its sides that ends at a corner of the top is rounded with r = 1 (Fillet 1); the round adds material. At that corner three faces lie between the two supports: a side, the top and another side. The top only touches the band in one point, 0.86 beyond the corner on the continuation of its edge with the first side, so its two edges there do not pierce the band, and the round failed with Unclosed: the cap was sought over all three faces in their order. Expected: the two sides meet under the band on the curve in which their surfaces intersect, a new edge from the corner, and cap the round there; the top is no part of the cap."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 18
+edges = 44
+vertices = 28
+genus = 0
+volume = 347814.9047890222
+area = 39030.245804169695
+centroid = [17.32074889375157, 5.142193224560759, 43.42815657687054]
