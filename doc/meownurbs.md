@@ -1,0 +1,175 @@
+# meowNURBS
+
+**Status: proposal, not signed off. Nothing is built.** The open points at the end need a decision before code for them is created.
+
+This document specifies the feature meowNURBS: a filled surface that closes a closed boundary of edges and curves with the fairest NURBS surface through it, meeting the faces beside its edges with the continuity asked for per edge (G0 to G3). The algorithm comes from an earlier code base of the same author (the fairing "meowNURBS" of its Filled Surface). This document takes over its principle and replaces what it decided case by case. The other surface features are specified in [surface-features.md](surface-features.md); the result is checked by the continuity measurement of the tab Evaluate (`pm-analysis`, module `continuity`). How the code is documented is described in [writing-docs.md](writing-docs.md).
+
+## Goal
+
+A command **meowNURBS** in the tab "Surfaces". Its input:
+
+- **Boundary:** edges of bodies and curves of sketches that connect at shared end points into one closed chain.
+- **Continuity per piece of the boundary:** G0 (position), G1 (tangent), G2 (curvature), G3 (rate of curvature). G1 and up need the face beside the piece: a boundary edge of a sheet (one face) has it. An edge of a solid (two faces) or a sketch curve has none, and only G0 is offered there.
+- **Guides** (optional): curves of sketches and edges inside the hole, with one **strength** from 0 to 1. The fill is drawn toward them, not through them.
+
+Its result is a new sheet body with one face on a NURBS surface. The edges of the fill keep the curves of the boundary, so Knit joins the fill with the sheets beside it into one sheet or a solid.
+
+Typical uses: close the hole that Delete Face leaves in a sheet; cap the open end of a lofted or swept sheet tangent to it; build a free-form patch between surface edges with a smooth curvature flow.
+
+## Principle
+
+### 1. One energy over one space
+
+**Rule: the fill is the B-spline surface S that minimizes the energy**
+
+E(S) = ∫∫_D (S_uuu² + 3 S_uuv² + 3 S_uvv² + S_vvv²) + (c / A) ∫∫_D (S_uu² + 2 S_uv² + S_vv²)
+
+**over its domain D (area A), subject to the conditions of its boundary (section 2).** The first integral is the variation of curvature (the third derivatives), the second the thin plate (the second derivatives). The third derivatives alone leave a tight bend of constant curvature free of cost, so the fill would gather its turn in one bend at an edge held only in position; the share of the plate prevents that. c is dimensionless and the ratio c / A makes the energy independent of the size of the fill: the same shape at every scale. The weights 1, 3, 3, 1 and 1, 2, 1 make each integrand the norm of a tensor, independent of how the domain is rotated in its plane.
+
+The unknowns are the control points of one tensor-product B-spline of degree p over a rectangle that contains D (all three coordinates, no height field). Outside D, inside the rectangle, the energy counts at a small share: the control points there stay determined, and they are the slack with which the fill meets its edges. The surface is trimmed by the boundary.
+
+**Domain.** The parameters (u, v) of the fill are the coordinates of the plane over which the boundary is projected; the projected chain bounds D. A boundary with exactly four corners (section 4) gets a rectangle as its domain instead: its four sides are the sides of the rectangle, each by length, and the surface is not trimmed.
+
+**Grid.** The fill is solved on a grid of spans, which is refined until the fill meets its conditions within their tolerances (section 5) or until the grid reaches its largest size.
+
+### 2. The continuity is met order by order
+
+**Rule: the conditions of the boundary are geometric, not parametric. They are met in passes, one per order k from 0 to the highest order asked for. Pass k holds the orders 0 to k. The target of order k is computed from the fill of pass k − 1: its derivative of order k across the edge, with the part that the continuity fixes set to the value of the face beside, and the rest kept.**
+
+At samples along each piece, with d the direction across the edge in the domain, n the normal of the face beside and II its second fundamental form:
+
+| Order | Condition | Target of the pass |
+|---|---|---|
+| G0 | S = C(t), the point of the edge | the point of the edge |
+| G1 | S_d · n = 0 | S_d of the fill before, turned about the tangent of the edge into the tangent plane of the face, keeping its length |
+| G2 | S_dd · n = II(S_d, S_d) | S_dd of the fill before, its normal part set to the normal curvature of the face along S_d |
+| G3 | S_ddd · n = the third-order term of the face along S_d | S_ddd of the fill before, its normal part set to that term |
+
+Each target is a full vector, not only its normal part: a condition on the normal part alone leaves the tangential part to the energy, which shrinks the derivative onto the direction of the edge (tangent on paper, folded in fact). The target is the exact linearization of the geometric condition about the fill before, so the passes converge on the geometric continuity and not on a parametrization of it.
+
+**Side of the face.** A G1 target lies in the tangent plane of the face, on one of the two sides of the edge. A fill that is joined to the face beside (the boundary edge of a sheet) has its side given by the orientation of the edge: the fill continues the sheet and does not fold back over it. The side is a fact of the construction, never a comparison of measured directions.
+
+The conditions are rows of a least-squares system with the energy. Their weights stay in the ratio the grid can follow: about a span squared per order. Higher weights make the rows of derivatives outrun what the splines can follow along an edge oblique to the grid. Within a pass, the rows of position are met by multipliers (augmented Lagrangian): the residuals of the positions are added to their targets until they are within the tolerance. The matrix of a pass does not change between its rounds, so one Cholesky decomposition of the banded system serves all of them.
+
+The face beside gives its derivatives analytically, up to the third order (`pm-geometry`); nothing is taken by differences.
+
+### 3. Where the continuity cannot hold: one rule at every vertex
+
+**Rule: at every vertex of the chain the data of the two pieces that meet there (their curves, the faces beside, the continuities asked for) are checked for compatibility order by order. The lowest order k at which no surface can meet both pieces up to the vertex is the order of the vertex. Every condition of order k and higher gives way at that vertex: over a relief along each piece, its target is blended into the fill before's own derivative, and its rows weigh little. Position never gives way.**
+
+The compatibility conditions of order k are the conditions a surface of continuity k must satisfy at a point that lies on both pieces:
+
+| Order | At a corner (the chain turns) | At a smooth joint (the chain runs on) |
+|---|---|---|
+| 1 | the tangent of each edge lies in the tangent plane of the other's face | the normals of the two faces agree |
+| 2 | the normal curvature of each face along the other edge equals that edge's curvature along its normal | the curvature of the chain along the normal of the faces agrees on both sides, and the normal curvatures of the two faces across the chain agree |
+| 3 | likewise for the rates of curvature | likewise for the rates |
+
+Each is checked against the tolerance of its level, the same tolerances that Evaluate › Continuity uses (`ContinuityTolerances` in `pm-analysis`): what the fill promises at an edge is what the measurement then confirms. A result within the tolerance is compatible; there is no third case at this point, since the tolerance is the definition of the level.
+
+This one rule covers what the earlier implementation handled with three mechanisms:
+
+- **Corners whose faces do not agree** (the reliefs of the earlier implementation).
+- **Joints**, where the chain runs on straight but its curvature jumps (a line into an arc: the rim of a sheet bent with a round). No surface of continuous curvature holds such a chain and is tangent to the faces beside it there: its normal curvature along the chain cannot jump. This is the incompatibility of order 2 at a smooth joint. The earlier implementation eased the positions about a joint (the fill left its edges by up to 0.007 mm there). Here position never gives way; G1 is held up to the joint and G2 and up give way, see open point 1.
+- **Slivers**, pieces too short for samples of their own (the gaps a chain is closed over, the splinters cuts leave). A sliver shorter than the resolution of the grid carries no derivatives of its own: it holds its position, and the pieces either side meet each other across it, as if the vertex were one, see open point 4.
+
+A piece whose own vertex is compatible, but which meets a piece that gives way there, gives way over a short relief too, so that both agree on the twist of the fill at the vertex.
+
+### 4. Four corners: a rectangle
+
+**Rule: a chain with exactly four corners is filled over a rectangle whose sides are the four sides of the chain; every other chain over a plane, trimmed by it.** A corner is a vertex where the chain is not tangent-continuous (the tangents of the two pieces are not parallel within the angular tolerance). Between corners the chain may have any number of smooth joints.
+
+Over a rectangle every edge runs along a line of the grid: the boundary row of control points carries the position, the rows next to it the derivatives across, as exactly as the patch's own rows. The fill is not trimmed. Over a plane the edges run oblique to the grid and are met in least squares at samples, and the face is trimmed.
+
+### 5. What is accepted
+
+**Rule: a fill is accepted when it meets its conditions within their tolerances, wherever no relief applies, and when it does not fold. Otherwise the feature fails with the piece where it misses.**
+
+- **Position:** the largest distance of an edge from the fill. The edges of the fill keep their curves; their tolerance is the measured distance (a tolerant edge), and it must stay below the tolerance of the fill (open point 2).
+- **G1 to G3** outside the reliefs, measured as Evaluate › Continuity measures them.
+- **Folds:** the normal of the fill turns over between neighboring points of a grid finer than its spans (a fold turns it by half a turn within one step, a sound fill by a few degrees).
+
+The grid is refined while it misses the tolerances and has not reached its largest size; the best grid is the one that misses least.
+
+### 6. Guides
+
+**Rule: a guide pulls the nearest points of the fill toward it in least squares, with a weight that is small against the energy and scaled so that the strength means the same at every size.** Samples along a guide pull their nearest points of the fill (found on the fill before, again before every pass). The weight per length of guide is a unit pull over the length of the guide over the fill and the fourth power of the width of the fill where it runs, times s / (1 − s) for the strength s. What the energy charges for a shape grows with the sixth power of how fine it is, what the guide pays for being met does not: the fill takes the long shape of a guide and lets go of its short wiggles. The unit pull is defined by the meaning of the strength: a guide along the middle of a square fill held flat at its edges, a tenth of its size above it, draws the fill half of the way up at s = 0.5. A guide to pass through exactly (an infinite weight) would crease the fill along it, so s stays below 1.
+
+## Cases
+
+| Boundary | Continuity | Result |
+|---|---|---|
+| the open end of a lofted sheet (a circle) | G1 | a dome tangent to the sheet, trimmed over its plane |
+| the open end of a sheet whose walls stand around the gap (a tube) | G1, G2 | a dome; it must not run back between the walls behind its rim |
+| four boundary edges of sheets meeting at four corners | G0 to G3 per edge | an untrimmed patch over the rectangle |
+| a hole Delete Face leaves in a sheet, its rim of lines and arcs | G2 | trimmed; at the joints of lines and arcs G1 holds up to the joint, G2 gives way there |
+| a hole whose rim has corners where the faces beside do not agree | G1 | trimmed; G1 gives way at those corners over a relief, holds between them |
+| a closed chain of sketch curves | G0 | the fairest surface through the curves |
+| a chain with a sliver between two edges | G1 | the sliver holds position; the pieces either side meet across it |
+| any boundary with guides | as asked | drawn toward the guides by their strength |
+| a chain that is not closed, or branches | | `NotClosed`, `Branches`, naming the vertex |
+| a chain that folds over every plane it could be filled over | | `NoDomain` |
+| continuity the fill cannot meet (walls round a gap it would run back between) | | `ContinuityNotMet`, naming the piece |
+| the fill folds over itself | | `Folds` |
+| two closed chains (a ring) | | `Unsupported` in the first build, see open point 5 |
+
+## Layers
+
+| Crate | What |
+|---|---|
+| `pm-numerics` | the banded Cholesky decomposition (`SymmetricEnvelope`, exists); Gauss-Legendre points per cell for the energy, if the quadrature does not yet offer a fixed rule |
+| `pm-geometry` | B-spline bases with derivatives (exists), `NurbsSurface` (exists), the third-order term of a surface along a curve on it |
+| `pm-geometric-algorithms` | the fill itself: boundary pieces as geometry (curve and range, the surface beside with its PCurve, the side, the continuity), guides as curves; out: the `NurbsSurface`, the PCurve of every piece, the measured deviations. No topology |
+| `pm-operations` | the chain from edges and curves (order, direction, closing), the sheet body with tolerant edges, the error per piece |
+| `pm-features` | the feature: references (boundary, continuity per piece, guides, strength), names (the face `Fill`, its edges after the boundary) |
+| `pm-protocol`, `pm-api` | the parameters and errors of the feature |
+| UI | a feature module: the field of the boundary, the continuity of each piece as a tag at it in the view (a click cycles G0, G1, G2, G3) and a setting for all pieces, the field of the guides with the strength, the preview; i18n English and German |
+
+The earlier implementation was one crate of operations with its own least squares; its tests are rebuilt here from the features of this kernel (the parts of the earlier code base have another file format):
+
+| Earlier test | Checks |
+|---|---|
+| a fill turned over is seen to fold | the fold check (section 5) |
+| the fill is drawn toward its guides loosely | the meaning of the strength (section 6) |
+| the tangent fill of a disc's top is a dome | G1 to walls standing round the gap |
+| the fill of a strip is not bumpy | the energy and the grid |
+| a sliver between two edges is of its vertex | section 3, slivers |
+| the fill between three arms of rounds does not fold | the reliefs at corners |
+| the tangent cap of a rim of rounds does not run back through it | the dome must not dive |
+
+Every part test checks validity, Knit of the fill with the sheet beside it, and the continuity at its edges by Evaluate › Continuity.
+
+## Costs
+
+For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) control points per coordinate; the system is banded with half bandwidth about p (n_v + p) + p in the order of the shorter direction. The three coordinates share the matrix. A decomposition costs O(N b²) for N unknowns and band b, the memory N b values. At the largest grid of the earlier implementation (72 spans, degree 7): N ≈ 6200, b ≈ 560, about 2 · 10⁹ operations and 28 MB per decomposition. A pass decomposes once; a fill takes one pass per order plus one per round of the guides, on each grid it refines through. The energy is assembled once per grid (Gauss points per cell, the basis values cached per direction).
+
+## Stages
+
+1. This document, signed off.
+2. The fill over a plane, one closed chain, G0 and G1, with the fold check, as a function of `pm-geometric-algorithms` with its tests.
+3. G2 and G3, and the compatibility rule at vertices (section 3).
+4. Four corners over a rectangle.
+5. The operation and the feature, protocol, UI (tab "Surfaces", the tags of the continuity, preview), part tests.
+6. Guides.
+7. Open point 5 (rings), open point 6 (Delete Face › Delete and Fill), if signed off.
+
+## Open points
+
+1. **Position never gives way.** The earlier implementation eased the positions about a joint (a line into an arc), rounded the joint off and left the edges by up to 0.007 mm there; held, the joint rippled the fill. Proposal: position is never relaxed (Knit and the tolerance model need the edges in the face); at an incompatibility of order 2 the conditions of order 2 and up give way and G1 holds. Whether a fill of continuous curvature can then hold G1 at a joint without ripples is the first thing stage 3 measures; if it cannot, the joint needs a rule of its own and this point comes back.
+2. **The tolerance of the fill.** A B-spline meets edges oblique to its grid only in least squares; the earlier implementation aimed for 2 · 10⁻⁶ of the size and accepted up to 10⁻³ of the size (0.1 mm on a fill of 100 mm) as tolerant edges. Proposal: the fill aims for the linear resolution and accepts at most a fixed tolerance of the fill, derived from the linear resolution, as the tolerance of its edges; over a rectangle (section 4) the boundary rows are the fitted edges and meet them to the accuracy of the fit. The value is to be decided.
+3. **The length of a relief.** The earlier implementation gave way over 0.3 of the pieces' mean length per radian of the mismatch, at least 0.108, 0.162, 0.216 of it for the orders 1 to 3, a third of every piece kept in full continuity, the rows within a relief at a thousandth of their weight. These are measured values, not a rule. Proposal: derive the length from the mismatch and the curvature the fill may take to absorb it (the normal turns by the mismatch over the relief, with a curvature of the order of one over the size of the fill), with the grid's span as its lower bound. To be decided with measurements in stage 3.
+4. **Slivers.** The earlier implementation took a piece shorter than a quarter of a span for a sliver. Proposal: a piece whose samples cannot stand apart on the grid (shorter than one span) is of its vertex. A sliver then depends on the grid, which refines; to be checked that the result stays the same across refinements.
+5. **Rings.** The earlier implementation filled two closed chains (the ring between two rims) either as one face trimmed by both over a plane, or as a band whose grid has both rims as lines, with about 30 further thresholds of its own. Proposal: not in the first build; the feature rejects two chains with `Unsupported` until a principle for the ring is signed off.
+6. **Delete Face › Delete and Fill.** The earlier implementation offered a third option of Delete Face that closes every hole with a fill and knits the result back. Proposal: after stage 5, as an option of Delete Face built on the same operation; [delete-and-patch.md](delete-and-patch.md) excludes it so far.
+7. **The plane of the domain.** The earlier implementation took the best-fit plane of the chain and, where it scored badly, tried tilted planes in steps and directions with a cost per tilt (five thresholds). Proposal: the plane is the one over which the projected chain keeps the most of its length without folding, found by an optimization over the normal instead of steps; a chain that folds over every plane fails with `NoDomain`.
+8. **The share of the plate.** c is the one constant that shapes the fill. The earlier implementation took c = 60 (on a square of 60 mm: the variation of curvature measured on the surface lowest about there, its peaks less than half of those of the third derivatives alone). Proposal: keep it as a named constant of the energy with this meaning, not a setting of the feature.
+
+## What the earlier implementation decided case by case
+
+The fairing module of the earlier code base had 103 named thresholds, of which about 50 concern meowNURBS and its band, several of them justified by a single bug report. They are not taken over. Each is either part of a rule above (the side of the face, the order of a vertex, the tolerance of a level, the refinement), or of an open point above, or not needed:
+
+- `lay_over`, `lay_away`, `credible`: the side of a G1 target and how far a derivative leans away from the edge. Here the side follows from the orientation of the edge (section 2), and the target keeps its length. Whether the dome over walls round a gap then forms without the lean is measured in stage 2; the earlier implementation also lengthened the target to the arc of a circle over the same chord (θ / sin θ), which is a geometric rule and stays a candidate.
+- `fit_angle`, `fit_order`, `fit_rate`, `joint_turn`, `corner_angle`, `side_corner`, `kink_angle`, `kink_kept`: thresholds for corners, joints and kinks. Here the tolerances of the levels of continuity and the angular tolerance (sections 3 and 4).
+- `joint_spans`, `joint_weight`, `joint_core`, `joint_far`, `theirs_spans`, `relief_*`, `ramp_round`: the reach and weight of the reliefs. Open point 3.
+- `far_off`, `far_dev`, `g1_fail`, `dive`: refusals. Here the tolerances of section 5 and the fold check.
+- `spans_*`, `refine_gain`, `samples_per_span`: the refinement. Named constants of the grid with their costs.
