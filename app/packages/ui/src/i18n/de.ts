@@ -1534,6 +1534,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Meow.Surface':
     'Die Fläche der Füllung oder die Kurven ihrer Grenze auf ihr ließen sich nicht bauen.',
   'error.Operation.Meow.Invalid': 'Die Füllung ist keine gültige Fläche.',
+  'error.Operation.Meow.OffEdges':
+    'Die Füllung kann ihrem Rand nicht genau genug folgen (sie läge weiter von ihren Kanten entfernt, als das Modell zulässt). Eine geringere Stetigkeit an den Kanten, wo der Rand scharf abknickt, kann helfen.',
   'error.Operation.Offset.SurfaceEnds':
     'Die Fläche von {o0} hat in diesem Abstand keinen Offset: Der Abstand erreicht ihren Krümmungsmittelpunkt, oder die Fläche endet.',
   'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Der Abstand ist zu groß für die Flächen daneben.',

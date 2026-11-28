@@ -1456,6 +1456,8 @@ export const en = {
   'error.Operation.Meow.Folds': 'The fill folds over itself.',
   'error.Operation.Meow.Surface': 'The surface of the fill or the curves of its boundary on it could not be built.',
   'error.Operation.Meow.Invalid': 'The fill is not a valid face.',
+  'error.Operation.Meow.OffEdges':
+    'The fill cannot follow its boundary closely enough (it would lie farther from its edges than the model allows). A lower continuity at the edges where the boundary bends sharply can help.',
   'error.Operation.Offset.SurfaceEnds':
     'The surface of {o0} has no offset at this distance: the distance reaches its centre of curvature, or the surface ends.',
   'error.Operation.Offset.Collapses': '{o0} would keep no length: the distance is too large for the faces beside it.',

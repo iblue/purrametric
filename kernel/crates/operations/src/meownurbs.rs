@@ -25,6 +25,8 @@
     )
 )]
 
+use std::cmp::Ordering;
+
 use pm_analysis::ContinuityLevel;
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
@@ -33,7 +35,7 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, planar_faces};
@@ -656,6 +658,20 @@ fn built(
                 .map_err(|_| MeowError::Fill(MeowFailure::Surface))?;
             pcurves[part] = Some(laid);
         }
+    }
+    // (the tolerant edges and vertices the fill needs, within the bound of the world)
+    let widest = pcurves
+        .iter()
+        .flatten()
+        .fold(gap, |m, (_, deviation)| m.max(GAP_MARGIN * deviation));
+    let bound = world.tolerance_bound();
+    if compare_exact(
+        widest,
+        bound,
+        "a tolerance the fill needs against the bound of the model: the bound is the contract",
+    ) == Ordering::Greater
+    {
+        return Err(MeowError::Fill(MeowFailure::OffEdges));
     }
     // the facing: the outer loop counterclockwise in (u, v)
     let outline: Vec<pm_numerics::Vec2> = chains[0]
