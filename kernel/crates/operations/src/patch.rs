@@ -1,0 +1,258 @@
+//! Deleting faces and patching what they leave ([`crate::OperationsWorld::delete_and_patch_faces`]): the faces around
+//! the deleted ones grow on their own surfaces, and the edges at the hole along their own curves, until they close it.
+//! The body keeps its kind: a solid stays a solid, a sheet a sheet. No surface and no face is created; new are only the
+//! edges and vertices where faces meet that were no neighbours before.
+//!
+//! The deleted faces of a body fall into **regions**, the faces that hang together across edges. Each region is closed
+//! by the faces around it, as its shape allows:
+//!
+//! | The region | The faces around it | How it closes |
+//! |---|---|---|
+//! | faces beyond inner loops of the faces around it (a hole, a pocket, a slot, a boss): every loop it borders lies on one face | each covers the disc of its loop on its own surface | the loops go ([`solid_offset::close_feet`]) |
+//! | a disk whose boundary has vertices and runs over several faces (a fillet, a chamfer, a face with corners) | they are drawn together at one node and meet there in one point, or in the points every three of them meet in with new edges between them | the skin of the body at distance 0 with the region as its gap ([`skin::patched`]) |
+//! | a region with an edge of the boundary of a sheet | the hole is open on one side | [`PatchError::OpenWound`] |
+//! | any other shape: a band between two rings (the round at the foot of a boss, a fillet on the rim of a cylinder), a region of several loops that are not inner loops | | not built: [`PatchError::NotCovered`] |
+//!
+//! The two ways to close follow from one rule, each face grows on its surface until it meets another: a loop on one
+//! face meets no other face, so the face covers it alone; a loop over several faces is closed where they meet.
+//!
+//! Every region of every body is planned before the world changes. The patched body is built new beside the old one,
+//! checked for faces that cut each other ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`]), and only
+//! then replaces it, under its name; its faces keep their names, and so do the edges and vertices that stay one each.
+//! If anything fails, the world is as it was.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use pm_face_algorithms::prelude::*;
+use pm_naming::Name;
+use pm_numerics::DisjointSets;
+use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
+
+use crate::skin::{self, Plan, SkinCell, SkinError, Unpatched};
+use crate::solid_offset;
+
+/// Why deleted faces could not be patched. All are failures, not bugs: they depend on the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatchError {
+    /// The faces around the deleted face do not close the gap it leaves: they meet neither in one point nor in the
+    /// points every three of them meet in with edges between them (the top of a box, whose sides are parallel), or no
+    /// face of the body is left.
+    DoesNotClose(FaceId),
+    /// The deleted face has an edge of the boundary of its sheet: the hole is open on one side.
+    OpenWound(FaceId),
+    /// The deleted faces that hang together with this one have a shape whose patch is not built: neither faces beyond
+    /// inner loops nor a disk whose boundary has vertices (a band between two rings, a fillet on the rim of a
+    /// cylinder).
+    NotCovered(FaceId),
+    /// Two faces of the patched body that share no edge and no vertex cut each other: a face that grew runs through
+    /// another one. The faces of the body given.
+    Crosses(FaceId, FaceId),
+    /// A face or an edge cannot grow as far as the patch needs, or the patch fails there, with the failure of the skin:
+    /// [`SkinError::SurfaceEnds`] for a surface that ends before, [`SkinError::EdgeLost`] for an edge whose curve has
+    /// no definition beyond its data, [`SkinError::Collapses`] for an edge the patch leaves without a length.
+    Skin(SkinError),
+}
+
+/// A region of deleted faces beyond inner loops of the faces around it ([`solid_offset::feet_of`]).
+struct OnFeet {
+    faces: Vec<FaceId>,
+    /// The inner loops it borders, each as its face and the place of the loop among the loops of the face.
+    feet: Vec<(FaceId, usize)>,
+}
+
+/// The patch of one body: its deleted faces by the way their regions close, and the plan of the skin.
+struct BodyPatch {
+    body: BodyId,
+    /// The regions closed by their feet.
+    features: Vec<OnFeet>,
+    /// The plan of the skin of the faces that stay around the deleted faces of the other regions, if there are any.
+    skin: Option<Plan>,
+    /// Every deleted face of the body.
+    deleted: BTreeSet<FaceId>,
+}
+
+/// See [`crate::OperationsWorld::delete_and_patch_faces`].
+pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Result<Vec<BodyId>, PatchError> {
+    let mut by_body: BTreeMap<BodyId, BTreeSet<FaceId>> = BTreeMap::new();
+    for &face in faces {
+        by_body.entry(world.face(face).body().id()).or_default().insert(face);
+    }
+    let patches: Vec<BodyPatch> = by_body
+        .into_iter()
+        .map(|(body, deleted)| planned(world, body, deleted))
+        .collect::<Result<_, _>>()?;
+    let mut built: Vec<(BodyId, BTreeMap<FaceId, FaceId>)> = Vec::with_capacity(patches.len());
+    for patch in &patches {
+        built.push(build(world, patch));
+    }
+    // A face that grew may run through another face of its body, which no plan sees.
+    for (made, _) in &built {
+        if let Some((a, b)) = world.body(*made).crossing_faces() {
+            let source = |new: FaceId| {
+                built
+                    .iter()
+                    .find_map(|(_, sources)| sources.get(&new).copied())
+                    .expect("every face of a patched body comes from a face of the body given")
+            };
+            let error = PatchError::Crosses(source(a), source(b));
+            for (made, _) in &built {
+                world.remove_body(*made);
+            }
+            return Err(error);
+        }
+    }
+    for patch in &patches {
+        world.remove_body(patch.body);
+    }
+    Ok(built.into_iter().map(|(made, _)| made).collect())
+}
+
+/// The patch of `body` without its faces `deleted` ([`BodyPatch`]), planned without changing the world.
+///
+/// # Errors
+/// Those of [`crate::OperationsWorld::delete_and_patch_faces`] for this body.
+///
+/// # Cost
+/// Per region its feet; for the regions closed by the skin its plan of all faces of the body.
+fn planned(world: &World, body: BodyId, deleted: BTreeSet<FaceId>) -> Result<BodyPatch, PatchError> {
+    let all: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let mut features = Vec::new();
+    let mut gone: Vec<FaceId> = Vec::new();
+    for region in regions(world, &deleted) {
+        let faces: BTreeSet<FaceId> = region.iter().copied().collect();
+        if let Some(feet) = solid_offset::feet_of(world, &faces) {
+            features.push(OnFeet { faces: region, feet });
+            continue;
+        }
+        if let Some(&open) = region.iter().find(|&&face| {
+            world
+                .face(face)
+                .lanes()
+                .any(|lane| lane.edge().lanes().all(|other| other.id() == lane.id()))
+        }) {
+            return Err(PatchError::OpenWound(open));
+        }
+        gone.extend(region);
+    }
+    let kept: Vec<FaceId> = all.iter().copied().filter(|face| !deleted.contains(face)).collect();
+    let first = *deleted
+        .iter()
+        .next()
+        .expect("a body is patched for at least one deleted face");
+    if kept.is_empty() {
+        return Err(PatchError::DoesNotClose(first));
+    }
+    // The faces beyond inner loops stay faces of the skin for now: they go once the body is built.
+    let skin = if gone.is_empty() {
+        None
+    } else {
+        let faces: Vec<FaceId> = all.iter().copied().filter(|face| !gone.contains(face)).collect();
+        Some(skin::patched(world, &faces, &gone).map_err(|why| match why {
+            Unpatched::NoGap(face) => PatchError::NotCovered(face),
+            Unpatched::Fails(SkinError::Unclosed(face)) => PatchError::DoesNotClose(face),
+            Unpatched::Fails(error) => PatchError::Skin(error),
+        })?)
+    };
+    Ok(BodyPatch {
+        body,
+        features,
+        skin,
+        deleted,
+    })
+}
+
+/// The regions of `deleted`: the faces that hang together across edges, each in the order of the IDs, the regions in
+/// the order of their first faces.
+///
+/// # Cost
+/// O(lanes of the faces · log(faces)).
+fn regions(world: &World, deleted: &BTreeSet<FaceId>) -> Vec<Vec<FaceId>> {
+    let faces: Vec<FaceId> = deleted.iter().copied().collect();
+    let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
+    let mut sets = DisjointSets::new(faces.len());
+    for (k, &face) in faces.iter().enumerate() {
+        for lane in world.face(face).lanes() {
+            for other in lane.edge().lanes() {
+                if let Some(&m) = index.get(&other.face().id()) {
+                    sets.union(k, m);
+                }
+            }
+        }
+    }
+    sets.groups_of(&faces)
+}
+
+/// Builds the patched body of `patch` beside the old one: the skin of its plan, or a copy where every region closes by
+/// its feet, with the feet then closed over their faces. Returns the new body and per face of it the face of the old
+/// body it comes from. The faces, the body and every edge and vertex that is the image of one keep their names; the
+/// edges and vertices where faces meet anew have none.
+///
+/// # Cost
+/// O(objects of the body); per foot its face rebuilt.
+fn build(world: &mut World, patch: &BodyPatch) -> (BodyId, BTreeMap<FaceId, FaceId>) {
+    let kind = world.body(patch.body).kind();
+    let (made, image) = match &patch.skin {
+        Some(plan) => {
+            let body_name = world.body(patch.body).name().clone();
+            let made = skin::built(world, plan, kind, |cell| match cell {
+                SkinCell::Body => body_name.clone(),
+                SkinCell::Face(source) => source.clone(),
+                SkinCell::Step(_) => panic!("a skin at distance 0 has no steps: every face moves by the same distance"),
+            });
+            let names: Vec<(EdgeId, Option<Name>)> = made
+                .edges
+                .iter()
+                .map(|&(old, new)| (new, world.edge(old).name().cloned()))
+                .collect();
+            for (edge, name) in names {
+                if let Some(name) = name {
+                    world.edge_mut(edge).set_name(name);
+                }
+            }
+            // A vertex of a deleted face is drawn together with the others of its gap: its images are new.
+            let drawn: BTreeSet<VertexId> = patch
+                .deleted
+                .iter()
+                .flat_map(|&face| world.face(face).lanes().flat_map(|lane| lane.edge().vertices()))
+                .map(|vertex| vertex.id())
+                .collect();
+            let names: Vec<(VertexId, Option<Name>)> = made
+                .vertices
+                .iter()
+                .filter(|(old, _)| !drawn.contains(old))
+                .map(|&(old, new)| (new, world.vertex(old).name().cloned()))
+                .collect();
+            for (vertex, name) in names {
+                if let Some(name) = name {
+                    world.vertex_mut(vertex).set_name(name);
+                }
+            }
+            (made.body, made.faces.into_iter().collect::<BTreeMap<_, _>>())
+        }
+        None => {
+            let copy = world.copy_body_mapped(patch.body);
+            (copy.body, copy.faces.into_iter().collect())
+        }
+    };
+    let mut sources: BTreeMap<FaceId, FaceId> = image.iter().map(|(&old, &new)| (new, old)).collect();
+    // All feet at once: a face may be the foot of several regions.
+    let feet: Vec<(FaceId, usize)> = patch
+        .features
+        .iter()
+        .flat_map(|region| region.feet.iter().copied())
+        .collect();
+    let faces: Vec<FaceId> = patch
+        .features
+        .iter()
+        .flat_map(|region| region.faces.iter().copied())
+        .collect();
+    for face in &faces {
+        sources.remove(&image[face]);
+    }
+    for (face, rebuilt) in solid_offset::close_feet(world, &image, &feet, &faces) {
+        sources.remove(&image[&face]);
+        sources.insert(rebuilt, face);
+    }
+    world.regroup_shells(made);
+    (made, sources)
+}

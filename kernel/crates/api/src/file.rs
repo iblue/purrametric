@@ -29,9 +29,9 @@ use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
-    DeleteFaceFeature, Draft, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature,
-    ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature, FilletSet, HoleEnd, HoleFeature,
-    HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
+    DeleteFaceFeature, DeleteFaceOption, Draft, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent,
+    ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature, FilletSet, HoleEnd,
+    HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
     LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MirrorFeature, ModifiedInstance, Motion,
     OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice,
     PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint,
@@ -504,6 +504,8 @@ enum FeatureFile {
         name: NameIndex,
         suppressed: bool,
         faces: Vec<ReferenceFile>,
+        #[serde(default, skip_serializing_if = "DeleteFaceOptionFile::is_delete")]
+        option: DeleteFaceOptionFile,
     },
     DeleteBody {
         name: NameIndex,
@@ -780,6 +782,23 @@ enum TrimToolFile {
 enum TrimKeepFile {
     Front,
     Behind,
+}
+
+/// What a delete face feature does with the hole the faces leave; a file without it deletes, as all did before the
+/// option existed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum DeleteFaceOptionFile {
+    #[default]
+    Delete,
+    Patch,
+}
+
+impl DeleteFaceOptionFile {
+    /// Whether the option is the one a file without it means.
+    fn is_delete(&self) -> bool {
+        *self == DeleteFaceOptionFile::Delete
+    }
 }
 
 /// What a knit feature makes of its sheets.
@@ -2150,6 +2169,10 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             faces: f.faces().iter().map(|r| reference(r, table)).collect(),
+            option: match f.option() {
+                DeleteFaceOption::Delete => DeleteFaceOptionFile::Delete,
+                DeleteFaceOption::Patch => DeleteFaceOptionFile::Patch,
+            },
         },
         Feature::DeleteBody(f) => FeatureFile::DeleteBody {
             name: table.name(f.header().name()),
@@ -3569,12 +3592,18 @@ impl NameReader<'_> {
                 };
                 Feature::Pattern(PatternFeature::new(self.at(*name)?, layout, seed, skip, *propagate).with_vary(vary))
             }
-            FeatureFile::DeleteFace { name, faces, .. } => {
+            FeatureFile::DeleteFace {
+                name, faces, option, ..
+            } => {
                 if faces.is_empty() {
                     return Err(Refusal::BadRequest("a delete face feature without a face".to_string()));
                 }
                 let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
-                Feature::DeleteFace(DeleteFaceFeature::new(self.at(*name)?, faces))
+                let option = match option {
+                    DeleteFaceOptionFile::Delete => DeleteFaceOption::Delete,
+                    DeleteFaceOptionFile::Patch => DeleteFaceOption::Patch,
+                };
+                Feature::DeleteFace(DeleteFaceFeature::new(self.at(*name)?, faces, option))
             }
             FeatureFile::DeleteBody { name, bodies, .. } => {
                 if bodies.is_empty() {

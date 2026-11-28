@@ -186,7 +186,8 @@ export const en = {
   'tip.linearPattern': 'Copy bodies along one or two directions, each copy a body of its own.',
   'tip.circularPattern': 'Copy bodies about an axis, each copy a body of its own.',
   'tip.transform': 'Move, turn or copy bodies; a copy is a body of its own.',
-  'tip.deleteFace': 'Remove faces from their bodies. What remains of a body is a surface.',
+  'tip.deleteFace':
+    'Remove faces from their bodies. What remains of a body is a surface, or the faces around close the hole.',
   'tip.deleteBody': 'Remove bodies from the part, solids or surfaces.',
   'tip.extendSurface': 'Move boundary edges of surface bodies outward along their surfaces by a distance.',
   'tip.offsetSurface': 'Copy faces at a distance along their normals as a new surface body.',
@@ -628,7 +629,10 @@ export const en = {
   'mirror.section': 'Mirror',
   'deleteFace.section': 'Faces to delete',
   'deleteFace.faces': 'Faces',
-  'deleteFace.facesHint': 'Pick the faces to remove. Their bodies become surfaces.',
+  'deleteFace.facesHint': 'Pick the faces to remove.',
+  'deleteFace.option': 'Option',
+  'deleteFace.option.delete': 'Delete',
+  'deleteFace.option.patch': 'Delete and patch',
   'deleteBody.section': 'Bodies to delete',
   'deleteBody.bodies': 'Bodies',
   'deleteBody.bodiesHint': 'Pick a face of each body to remove.',
@@ -1386,6 +1390,7 @@ export const en = {
   'error.Operation.Thicken.Crosses': 'The offsets of {o0} and {o1} cut each other: the solid would run through itself.',
   'error.Operation.Thicken.LoopsPass':
     'The edges of {o0} would pass each other: the thickness is too large for the face.',
+  'error.Operation.Thicken.Unclosed': 'The faces around {o0} do not close the gap it leaves.',
   'error.Operation.Thicken.SidesDoNotClose': 'The side faces do not close with a straight edge at {o0}.',
   'error.Operation.Image.Surface':
     'The surface of {o0} cannot be scaled: scaling is not available for fillets and chamfers yet.',
@@ -1427,6 +1432,7 @@ export const en = {
   'error.Operation.Offset.Crosses': 'The offsets of {o0} and {o1} cut each other: the offset would run through itself.',
   'error.Operation.Offset.LoopsPass':
     'The edges of {o0} would pass each other: the distance is too large for the face.',
+  'error.Operation.Offset.Unclosed': 'The faces around {o0} do not close the gap it leaves.',
   'error.Operation.Extend.NotBoundary': '{o0} is no boundary edge of a surface body.',
   'error.Operation.Extend.EdgeEnds': '{o0} would have to grow beyond the end of its curve, which is not defined there.',
   'error.Operation.Extend.NotConverged': 'The new edge of {o0} could not be computed to its accuracy.',
@@ -1434,6 +1440,15 @@ export const en = {
   'error.Operation.Extend.SidesDoNotMeet':
     'The edges at the ends of the extended edge do not close its new boundary ({o0}).',
   'error.Operation.Extend.CrossesItself': '{o0} would run through itself: the distance is too large.',
+  'error.Operation.Patch.DoesNotClose': 'The faces around {o0} do not close the hole it leaves.',
+  'error.Operation.Patch.OpenWound': '{o0} lies at the boundary of its surface body: the hole would stay open there.',
+  'error.Operation.Patch.NotCovered': 'The hole that {o0} leaves with the faces beside it cannot be patched yet.',
+  'error.Operation.Patch.Crosses': 'Patched, {o0} and {o1} would cut each other.',
+  'error.Operation.Patch.SurfaceEnds': 'The surface of {o0} ends before the hole is closed.',
+  'error.Operation.Patch.Collapses': '{o0} would keep no length in the patch.',
+  'error.Operation.Patch.EdgeEnds': '{o0} would have to grow beyond the end of its curve, which is not defined there.',
+  'error.Operation.Patch.Steps': 'The faces at {o0} do not meet.',
+  'error.Operation.Patch.LoopsPass': 'The edges of {o0} would pass each other in the patch.',
   'error.Operation.LineCrossings.InSurface':
     'The axis of a hole runs in the surface of {o0}, so where it enters the part is unclear. Move the point.',
   'error.Operation.LineCrossings.IntersectionFailed.NotConverged':

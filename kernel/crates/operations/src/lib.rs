@@ -36,6 +36,7 @@ mod knit;
 mod loft;
 mod merge;
 mod nested;
+mod patch;
 mod planar;
 mod product;
 mod profile;
@@ -58,6 +59,7 @@ pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, Import
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use knit::{KnitError, Knitted};
 pub use loft::{LoftCell, LoftEnds, LoftError, LoftPoint, LoftRail, SectionPoint, SheetConnection, SheetGuide};
+pub use patch::PatchError;
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
@@ -1439,6 +1441,105 @@ pub trait OperationsWorld {
     /// ```
     fn delete_faces(&mut self, faces: &[FaceId]) -> Vec<BodyId>;
 
+    /// Removes the faces `faces` from their bodies and closes what they leave with the faces around them: each grows
+    /// on its own surface, and each edge at the hole along its own curve, until they meet. The body keeps its kind, a
+    /// solid stays a solid and a sheet a sheet with the same boundary. No surface and no face is created; new are only
+    /// the edges and vertices where faces meet that were no neighbours before (see the module `patch`):
+    ///
+    /// | The deleted faces that hang together | How the hole closes |
+    /// |---|---|
+    /// | faces beyond inner loops of the faces around them (a hole, a pocket, a boss) | each face covers the disc of its loop on its surface |
+    /// | a disk whose boundary has vertices (a fillet, a chamfer, a face with corners) | the faces around meet in one point, or in the points every three of them meet in, with new edges between them |
+    /// | any other shape | [`PatchError::NotCovered`] |
+    ///
+    /// The patched body is a new body that takes the place of the old one: its faces have new IDs, and keep their
+    /// names, as do the body and every edge and vertex that stays one; the new edges and vertices have no name. Faces
+    /// of several bodies are patched body by body.
+    ///
+    /// # Parameters
+    /// - `faces`: the faces to delete, of any bodies.
+    ///
+    /// # Returns
+    /// The patched bodies, one per body of `faces`, in the order of the IDs of those bodies.
+    ///
+    /// # Preconditions
+    /// The faces live in this world, each named once, at least one.
+    ///
+    /// # Errors
+    /// [`PatchError::DoesNotClose`] where the faces around a deleted face do not meet so, or nothing is left;
+    /// [`PatchError::OpenWound`] for a deleted face at the boundary of a sheet; [`PatchError::NotCovered`] for a
+    /// shape that is not built; [`PatchError::Crosses`] where a face that grew runs through another;
+    /// [`PatchError::Skin`] where a surface or an edge cannot grow as far as the patch needs. The world is unchanged
+    /// then.
+    ///
+    /// # Cost
+    /// Per region of faces beyond inner loops its feet; for the other regions the plan of the skin of the body at
+    /// distance 0, O(1) per face and edge away from them besides the points where the faces around them meet; the
+    /// new body, O(objects of the body); and its check for faces that cut each other, O(faces²) box tests.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileLoop, ProfileSegment};
+    /// use pm_topology::{BodyKind, Direction, FaceId, World};
+    /// use std::f64::consts::TAU;
+    ///
+    /// # let named = |token, n| Name::numbered(None, token, n);
+    /// # let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    /// # let segments = (0..4)
+    /// #     .map(|i| {
+    /// #         let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    /// #         ProfileSegment {
+    /// #             curve: Curve::Line(Line::new(a, (b - a) * 0.1)),
+    /// #             t0: 0.0,
+    /// #             t1: 10.0,
+    /// #             direction: Direction::Along,
+    /// #             name: named(Token::Line, i as u32 + 1),
+    /// #         }
+    /// #     })
+    /// #     .collect();
+    /// # let frame = Frame::new(Vec3::new(5.0, 5.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    /// # let hole = ProfileSegment {
+    /// #     curve: Curve::Circle(Circle::new(frame, 2.0)),
+    /// #     t0: 0.0,
+    /// #     t1: TAU,
+    /// #     direction: Direction::Against,
+    /// #     name: named(Token::Circle, 1),
+    /// # };
+    /// # let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// # let profile = [
+    /// #     ProfileLoop { segments, corners: corners.to_vec() },
+    /// #     ProfileLoop { segments: vec![hole], corners: Vec::new() },
+    /// # ];
+    /// let mut world = World::new();
+    /// // A plate of 10 × 10 × 2 with a hole of radius 2 through it, its setup hidden here.
+    /// # let sheet = world
+    /// #     .planar_sheet(plane, &profile, named(Token::Region, 1), named(Token::Body, 1))
+    /// #     .expect("a valid profile");
+    /// # let plate = world
+    /// #     .extrude(sheet, Vec3::new(0.0, 0.0, 2.0), named(Token::Body, 2), |_, _| Some(named(Token::Side, 1)))
+    /// #     .expect("a height of 2");
+    /// # world.remove_body(sheet);
+    /// let wall: Vec<FaceId> = world
+    ///     .body(plate)
+    ///     .faces()
+    ///     .filter(|f| matches!(f.surface(), pm_geometry::Surface::Cylinder(_)))
+    ///     .map(|f| f.id())
+    ///     .collect();
+    ///
+    /// // Without the wall of the hole, top and bottom close over it: a plate of six faces.
+    /// let patched = world.delete_and_patch_faces(&wall).expect("the hole closes");
+    /// let body = world.body(patched[0]);
+    /// assert_eq!((body.kind(), body.faces().count()), (BodyKind::Solid, 6));
+    /// let volume = body.mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - 200.0).abs() < 1e-6);
+    /// ```
+    fn delete_and_patch_faces(&mut self, faces: &[FaceId]) -> Result<Vec<BodyId>, PatchError>;
+
     /// Knits sheets: joins them along the boundary edges they share into one sheet, which becomes a solid where
     /// `solid` asks for one and the result is closed.
     ///
@@ -2300,6 +2401,10 @@ impl OperationsWorld for World {
         delete::delete_faces(self, faces)
     }
 
+    fn delete_and_patch_faces(&mut self, faces: &[FaceId]) -> Result<Vec<BodyId>, PatchError> {
+        patch::delete_and_patch_faces(self, faces)
+    }
+
     fn offset_faces(
         &mut self,
         faces: &[FaceId],
@@ -2455,6 +2560,8 @@ mod extend_tests;
 mod knit_tests;
 #[cfg(test)]
 mod nested_tests;
+#[cfg(test)]
+mod patch_tests;
 #[cfg(test)]
 mod planar_tests;
 #[cfg(test)]

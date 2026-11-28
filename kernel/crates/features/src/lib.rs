@@ -75,7 +75,7 @@ pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use copies::{CopyOf, Creator};
 pub use delete_body::DeleteBodyFeature;
-pub use delete_face::DeleteFaceFeature;
+pub use delete_face::{DeleteFaceFeature, DeleteFaceOption};
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
     OperationError, OperationFailure, OperationKind, ParameterError,

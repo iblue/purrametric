@@ -1,0 +1,361 @@
+//! Tests of deleting faces and patching what they leave: fillets and chamfers give their sharp edges back, holes and
+//! pockets close, faces with corners meet in points and new edges; each result checked for valid topology and geometry
+//! and for its volume against the hand calculation, with the names of what stays. And the failures, which leave the
+//! world as it was.
+
+use pm_analysis::prelude::*;
+use pm_geometry::Surface;
+use pm_naming::Name;
+use pm_numerics::Vec3;
+use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, World};
+
+use crate::blend_tests::{chamfer, edge_between, fillet};
+use crate::boolean_tests::{block, column, cube, name_all, prism_at};
+use crate::prelude::*;
+use crate::tests::{faces_only, name, rectangle, sheet};
+use crate::{BoolOp, PatchError};
+
+/// The relative target of the volumes.
+const VOLUME_TARGET: f64 = 1e-9;
+
+/// The faces, edges and vertices of `body`.
+fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
+    let b = world.body(body);
+    (b.faces().count(), b.edges().count(), b.vertices().count())
+}
+
+/// The names of the faces of `body`, ascending.
+fn face_names(world: &World, body: BodyId) -> Vec<Name> {
+    let mut names: Vec<Name> = world.body(body).faces().map(|f| f.name().clone()).collect();
+    names.sort();
+    names
+}
+
+/// Asserts that `body` is valid by the full check, of the kind `kind`, and encloses `volume` if it is a solid. Names
+/// the new edges and vertices first, as the feature layer does at the end of a feature.
+fn assert_valid(world: &mut World, body: BodyId, kind: BodyKind, volume: Option<f64>) {
+    name_all(world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    assert_eq!(world.body(body).kind(), kind);
+    if let Some(volume) = volume {
+        let got = world
+            .body(body)
+            .mass_properties(VOLUME_TARGET * volume)
+            .expect("converges")
+            .volume;
+        assert!((got - volume).abs() <= 1e-6 * volume, "volume {got} against {volume}");
+    }
+}
+
+/// Asserts that `world` has the bodies, faces, edges and vertices of `before`, unchanged.
+fn assert_unchanged(world: &World, before: &World) {
+    assert!(
+        world.bodies().diff(before.bodies()).is_empty(),
+        "the bodies are unchanged"
+    );
+    assert!(world.faces().diff(before.faces()).is_empty(), "the faces are unchanged");
+    assert!(world.edges().diff(before.edges()).is_empty(), "the edges are unchanged");
+    assert!(
+        world.vertices().diff(before.vertices()).is_empty(),
+        "the vertices are unchanged"
+    );
+}
+
+/// The faces of `body` on a surface for which `on` holds.
+fn faces_on(world: &World, body: BodyId, on: impl Fn(&Surface) -> bool) -> Vec<FaceId> {
+    world
+        .body(body)
+        .faces()
+        .filter(|f| on(f.surface()))
+        .map(|f| f.id())
+        .collect()
+}
+
+/// The face of `body` whose points all have the coordinate `axis` (0 x, 1 y, 2 z) at `at`.
+fn face_at(world: &World, body: BodyId, axis: usize, at: f64) -> FaceId {
+    world
+        .body(body)
+        .faces()
+        .find(|f| {
+            f.lanes()
+                .flat_map(|l| l.edge().vertices())
+                .all(|v| ([v.point().x, v.point().y, v.point().z][axis] - at).abs() < 1e-9)
+        })
+        .map(|f| f.id())
+        .expect("a face at that coordinate")
+}
+
+#[test]
+fn a_fillet_on_a_convex_edge_gives_the_sharp_edge_back() {
+    let mut world = World::new();
+    let body = cube(&mut world);
+    name_all(&mut world);
+    let names = face_names(&world, body);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let blend = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    // The edges of the cube that the fillet left alone keep their names; the edge where top and front meet again is
+    // new and has none until the end of the feature.
+    let kept: Vec<Name> = world.body(body).edges().filter_map(|e| e.name().cloned()).collect();
+
+    let patched = world
+        .delete_and_patch_faces(&blend.faces)
+        .expect("top and front meet again");
+    assert_eq!(patched.len(), 1);
+    let cube = patched[0];
+    assert!(
+        world.bodies().try_get(body).is_none(),
+        "the patched body takes the place of the old one"
+    );
+    assert_eq!(counts(&world, cube), (6, 12, 8));
+    assert_eq!(face_names(&world, cube), names);
+    assert_eq!(world.body(cube).name(), &name(pm_naming::Token::Body, 1));
+    let unnamed = world.body(cube).edges().filter(|e| e.name().is_none()).count();
+    assert_eq!(unnamed, 1);
+    assert!(
+        world
+            .body(cube)
+            .edges()
+            .filter_map(|e| e.name().cloned())
+            .all(|n| kept.contains(&n))
+    );
+    assert_valid(&mut world, cube, BodyKind::Solid, Some(1000.0));
+}
+
+#[test]
+fn a_chamfer_gives_the_sharp_edge_back() {
+    for (left, right) in [(2.0, 2.0), (1.0, 3.0)] {
+        let mut world = World::new();
+        let body = cube(&mut world);
+        let edge = edge_between(&world, body, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 10.0));
+        let blend = chamfer(&mut world, body, vec![edge], left, right).expect("the chamfer succeeds");
+        let patched = world
+            .delete_and_patch_faces(&blend.faces)
+            .expect("the sides meet again");
+        assert_eq!(counts(&world, patched[0]), (6, 12, 8));
+        assert_valid(&mut world, patched[0], BodyKind::Solid, Some(1000.0));
+    }
+}
+
+#[test]
+fn a_fillet_on_a_concave_edge_gives_the_inner_corner_back() {
+    // An L of 10 × 10 less 6 × 6, 5 high: its inner edge at (4, 4) is concave. Without the fillet the L is whole.
+    let mut world = World::new();
+    let corners = [
+        (0.0, 0.0),
+        (10.0, 0.0),
+        (10.0, 4.0),
+        (4.0, 4.0),
+        (4.0, 10.0),
+        (0.0, 10.0),
+    ];
+    let body = prism_at(&mut world, 1, &corners, 0.0, 5.0);
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(4.0, 4.0, 0.0), Vec3::new(4.0, 4.0, 5.0));
+    let blend = fillet(&mut world, body, &[(vec![edge], 1.5)]).expect("the blend succeeds");
+    let patched = world
+        .delete_and_patch_faces(&blend.faces)
+        .expect("the walls meet again");
+    assert_eq!(counts(&world, patched[0]), (8, 18, 12));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(64.0 * 5.0));
+}
+
+#[test]
+fn a_vertex_blend_closes_neither_alone_nor_with_its_fillets() {
+    // The corner alone: the fillets meet the faces beside them tangentially there, and the point the three fillets
+    // meet in is not found. With the fillets: the faces around meet at the corner of the cube, but also, with the
+    // ends of the fillets, at the far corners, beyond the reach of the faces around the gap. Both fail, and the world
+    // stays as it was.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let p = Vec3::new;
+    let edges = vec![
+        edge_between(&world, body, p(0.0, 0.0, 10.0), p(10.0, 0.0, 10.0)),
+        edge_between(&world, body, p(10.0, 0.0, 10.0), p(10.0, 10.0, 10.0)),
+        edge_between(&world, body, p(10.0, 0.0, 0.0), p(10.0, 0.0, 10.0)),
+    ];
+    let blend = fillet(&mut world, body, &[(edges, 2.0)]).expect("the blend succeeds");
+    assert_eq!(blend.faces.len(), 4);
+    let corner = faces_on(&world, body, |s| matches!(s, Surface::Sphere(_)));
+    let before = world.clone();
+    assert_eq!(
+        world.delete_and_patch_faces(&corner),
+        Err(PatchError::DoesNotClose(corner[0]))
+    );
+    assert_unchanged(&world, &before);
+    let result = world.delete_and_patch_faces(&blend.faces);
+    assert!(
+        matches!(result, Err(PatchError::DoesNotClose(face)) if blend.faces.contains(&face)),
+        "{result:?}"
+    );
+    assert_unchanged(&world, &before);
+}
+
+#[test]
+fn a_through_hole_closes_over_both_ends() {
+    // A plate of 10 × 10 × 2 less a cylinder of radius 2 through it: top and bottom cover the discs of their inner
+    // loops, and nothing new is made.
+    let mut world = World::new();
+    let plate = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 2.0));
+    let tool = column(&mut world, 2, 5.0, 5.0, 2.0, -1.0, 4.0);
+    world.boolean(plate, &[tool], BoolOp::Subtract).expect("the hole");
+    name_all(&mut world);
+    let edges: Vec<Name> = world.body(plate).edges().filter_map(|e| e.name().cloned()).collect();
+    let wall = faces_on(&world, plate, |s| matches!(s, Surface::Cylinder(_)));
+    let patched = world.delete_and_patch_faces(&wall).expect("the hole closes");
+    let body = patched[0];
+    assert_eq!(counts(&world, body), (6, 12, 8));
+    assert!(
+        world
+            .body(body)
+            .edges()
+            .all(|e| e.name().is_some_and(|n| edges.contains(n)))
+    );
+    assert_valid(&mut world, body, BodyKind::Solid, Some(200.0));
+}
+
+#[test]
+fn a_blind_hole_closes_with_its_floor_and_not_without_it() {
+    // A block of 10 × 10 × 4 with a hole of radius 2 and depth 3 from the top.
+    let mut world = World::new();
+    let solid = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 4.0));
+    let tool = column(&mut world, 2, 5.0, 5.0, 2.0, 1.0, 4.0);
+    world.boolean(solid, &[tool], BoolOp::Subtract).expect("the hole");
+    let wall = faces_on(&world, solid, |s| matches!(s, Surface::Cylinder(_)));
+    let floor = face_at(&world, solid, 2, 1.0);
+    // The wall alone leaves a band between the rim at the top and the floor: no shape the patch is built for.
+    let before = world.clone();
+    assert_eq!(
+        world.delete_and_patch_faces(&wall),
+        Err(PatchError::NotCovered(wall[0]))
+    );
+    assert_unchanged(&world, &before);
+    let patched = world
+        .delete_and_patch_faces(&[wall[0], floor])
+        .expect("the top closes over the hole");
+    assert_eq!(counts(&world, patched[0]), (6, 12, 8));
+    assert_valid(&mut world, patched[0], BodyKind::Solid, Some(400.0));
+}
+
+#[test]
+fn the_top_of_a_box_does_not_close() {
+    // The four sides are parallel in pairs: no three of them meet in a point.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let top = face_at(&world, body, 2, 10.0);
+    let before = world.clone();
+    assert_eq!(world.delete_and_patch_faces(&[top]), Err(PatchError::DoesNotClose(top)));
+    assert_unchanged(&world, &before);
+}
+
+/// The frustum of the rectangle `w` × `h` at the origin whose sides lean inward by 1 in 3, 3 high.
+fn frustum(world: &mut World, w: f64, h: f64) -> BodyId {
+    let profile = sheet(world, &[rectangle(w, h)]);
+    let solid = world
+        .extrude_drafted(
+            profile,
+            Vec3::new(0.0, 0.0, 3.0),
+            -1.0 / 3.0,
+            name(pm_naming::Token::Body, 2),
+            faces_only,
+        )
+        .expect("the frustum");
+    world.remove_body(profile);
+    solid
+}
+
+#[test]
+fn the_sides_of_a_frustum_meet_beyond_the_reach_of_their_faces_and_do_not_close() {
+    // The sides rise 3 per 1 inward: over a square of 10 they meet in the apex 15 high, over a rectangle of 10 × 6 in
+    // a ridge 9 high. A point around a gap counts only within the box of each of its faces with the gap beside it,
+    // and these lie far above both: the top is not closed, and the world stays as it was.
+    for (w, h) in [(10.0, 10.0), (10.0, 6.0)] {
+        let mut world = World::new();
+        let body = frustum(&mut world, w, h);
+        let top = face_at(&world, body, 2, 3.0);
+        let before = world.clone();
+        assert_eq!(
+            world.delete_and_patch_faces(&[top]),
+            Err(PatchError::DoesNotClose(top)),
+            "{w} × {h}"
+        );
+        assert_unchanged(&world, &before);
+    }
+}
+
+#[test]
+fn a_fillet_inside_a_sheet_is_patched_and_the_sheet_keeps_its_boundary() {
+    // The filleted cube without its bottom is an open box; its fillet lies inside it.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let blend = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    let bottom = face_at(&world, body, 2, 0.0);
+    world.delete_faces(&[bottom]);
+    let patched = world
+        .delete_and_patch_faces(&blend.faces)
+        .expect("top and front meet again");
+    let open = patched[0];
+    assert_eq!(counts(&world, open), (5, 12, 8));
+    let boundary = world.body(open).edges().filter(|e| e.data().lane_count() == 1).count();
+    assert_eq!(boundary, 4);
+    assert_valid(&mut world, open, BodyKind::Sheet, None);
+}
+
+#[test]
+fn a_face_at_the_boundary_of_a_sheet_leaves_an_open_wound() {
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let top = face_at(&world, body, 2, 10.0);
+    world.delete_faces(&[top]);
+    let side = face_at(&world, body, 0, 10.0);
+    let before = world.clone();
+    assert_eq!(world.delete_and_patch_faces(&[side]), Err(PatchError::OpenWound(side)));
+    assert_unchanged(&world, &before);
+}
+
+#[test]
+fn deleting_every_face_closes_nothing() {
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let all: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let result = world.delete_and_patch_faces(&all);
+    assert!(
+        matches!(result, Err(PatchError::DoesNotClose(face)) if all.contains(&face)),
+        "{result:?}"
+    );
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(world.body(body).faces().count(), 6);
+}
+
+#[test]
+fn faces_of_two_bodies_are_patched_body_by_body() {
+    let mut world = World::new();
+    let first = cube(&mut world);
+    let second = block(&mut world, 2, Vec3::new(20.0, 0.0, 0.0), Vec3::new(30.0, 10.0, 10.0));
+    let mut faces = Vec::new();
+    for (body, x) in [(first, 0.0), (second, 20.0)] {
+        let edge = edge_between(&world, body, Vec3::new(x, 0.0, 10.0), Vec3::new(x + 10.0, 0.0, 10.0));
+        faces.extend(
+            fillet(&mut world, body, &[(vec![edge], 2.0)])
+                .expect("the blend succeeds")
+                .faces,
+        );
+    }
+    let patched = world.delete_and_patch_faces(&faces).expect("both close");
+    assert_eq!(patched.len(), 2);
+    for body in patched {
+        assert_valid(&mut world, body, BodyKind::Solid, Some(1000.0));
+    }
+    // A failure in one body leaves the other as it was too.
+    let mut world = World::new();
+    let solid = cube(&mut world);
+    let other = block(&mut world, 2, Vec3::new(20.0, 0.0, 0.0), Vec3::new(30.0, 10.0, 10.0));
+    let edge = edge_between(&world, solid, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let blend = fillet(&mut world, solid, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    let top = face_at(&world, other, 2, 10.0);
+    let before = world.clone();
+    let mut both = blend.faces.clone();
+    both.push(top);
+    assert_eq!(world.delete_and_patch_faces(&both), Err(PatchError::DoesNotClose(top)));
+    assert_unchanged(&world, &before);
+}

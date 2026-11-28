@@ -172,7 +172,9 @@ impl OffsetSurfaceFeature {
 /// name yet are left out.
 pub(crate) fn skin_objects(world: &World, error: SkinError) -> Vec<Name> {
     let named = match error {
-        SkinError::SurfaceEnds(face) | SkinError::LoopsPass(face) => vec![world.face_name(face)],
+        SkinError::SurfaceEnds(face) | SkinError::LoopsPass(face) | SkinError::Unclosed(face) => {
+            vec![world.face_name(face)]
+        }
         SkinError::Collapses(edge) | SkinError::EdgeLost(edge) | SkinError::Steps(edge) => {
             vec![world.edge_name(edge)]
         }

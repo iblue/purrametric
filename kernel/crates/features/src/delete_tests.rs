@@ -1,6 +1,6 @@
 //! Tests of the delete face and the delete body feature over the part: the sheets a body leaves without some of its
-//! faces, with the names everything had; the bodies that go, solids and sheets; what a later feature still finds; and
-//! the references of both.
+//! faces, with the names everything had; the patch that closes what they leave instead, and what it cannot close; the
+//! bodies that go, solids and sheets; what a later feature still finds; and the references of both.
 
 use pm_analysis::prelude::*;
 use pm_naming::{Name, NameBody, Reference, Token};
@@ -10,9 +10,10 @@ use crate::Seed;
 use crate::prelude::*;
 use crate::tests::{boxes, face_reference};
 use crate::{
-    BasePlane, DeleteBodyFeature, DeleteFaceFeature, Feature, FeatureError, MirrorFeature, Part, PlaneChoice,
-    ReferenceError, State,
+    BasePlane, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption, Feature, FeatureError, FilletFeature, FilletSet,
+    MirrorFeature, OperationError, Part, PlaneChoice, ReferenceError, State,
 };
+use pm_operations::PatchError;
 
 /// A part with one box over [0, 4] × [0, 2] × [0, 5], a new body; the index of its extrusion.
 fn one_box() -> (Part, usize) {
@@ -40,8 +41,13 @@ fn faces_with_role(part: &Part, at: usize, role: Token) -> Vec<Reference> {
 
 /// Inserts a delete face feature of `faces` and regenerates it; its index or the error.
 fn delete_faces(part: &mut Part, faces: Vec<Reference>) -> Result<usize, FeatureError> {
+    delete_faces_with(part, faces, DeleteFaceOption::Delete)
+}
+
+/// Inserts a delete face feature of `faces` with `option` and regenerates it; its index or the error.
+fn delete_faces_with(part: &mut Part, faces: Vec<Reference>, option: DeleteFaceOption) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::DeleteFace);
-    let at = part.insert(Feature::DeleteFace(DeleteFaceFeature::new(name, faces)));
+    let at = part.insert(Feature::DeleteFace(DeleteFaceFeature::new(name, faces, option)));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
@@ -210,6 +216,7 @@ fn the_references_are_the_faces_and_the_bodies_in_their_order() {
     let mut feature = Feature::DeleteFace(DeleteFaceFeature::new(
         Name::numbered(None, Token::DeleteFace, 1),
         faces.clone(),
+        DeleteFaceOption::Delete,
     ));
     assert_eq!(feature.kind(), Token::DeleteFace);
     assert_eq!(feature.references(), faces.iter().collect::<Vec<_>>());
@@ -226,4 +233,73 @@ fn the_references_are_the_faces_and_the_bodies_in_their_order() {
     assert_eq!(feature.references(), bodies.iter().collect::<Vec<_>>());
     feature.set_reference(0, bodies[1].clone());
     assert_eq!(feature.references(), vec![&bodies[1], &bodies[1]]);
+}
+
+/// The reference to the edge of the state after `at` between the end of the box and a side of it, the first by name.
+fn edge_of_the_end(part: &Part, at: usize) -> Reference {
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let role = |n: &Name| match n.body() {
+        NameBody::Created { role, .. } => Some(*role),
+        _ => None,
+    };
+    let mut edges: Vec<Name> = world
+        .edges()
+        .iter()
+        .filter(|&(id, _)| {
+            let mut roles: Vec<Option<Token>> = world.edge(id).lanes().map(|l| role(l.face().name())).collect();
+            roles.sort();
+            roles == vec![Some(Token::Side), Some(Token::End)]
+        })
+        .map(|(_, e)| e.name().expect("named").clone())
+        .collect();
+    edges.sort();
+    Reference::new(state, edges[0].clone()).expect("the edge exists")
+}
+
+#[test]
+fn a_patched_fillet_gives_the_box_back_with_every_name() {
+    // The box, a fillet on an edge of its end, and the fillet deleted with its hole patched: the box again, a solid
+    // of the volume 4 · 2 · 5, whose faces and edges have the names they had before the fillet. The edge where end
+    // and side meet again is named after them at the end of the feature, as it was.
+    let (mut part, at) = one_box();
+    let before = names_of(part.state_after(at).expect("computed"));
+    let edge = edge_of_the_end(&part, at);
+    let name = part.new_feature_name(Token::Fillet);
+    let set = FilletSet {
+        targets: vec![edge],
+        radius: 0.5,
+    };
+    let fillet = part.insert(Feature::Fillet(FilletFeature::new(name, vec![set], true)));
+    part.regenerate(fillet).expect("the fillet");
+    let rounds = faces_with_role(&part, fillet, Token::Blend);
+    assert_eq!(rounds.len(), 1);
+    let patched = delete_faces_with(&mut part, rounds, DeleteFaceOption::Patch).expect("end and side meet again");
+    let state = part.state_after(patched).expect("computed");
+    assert_eq!(bodies_of(state), vec![(BodyKind::Solid, 6)]);
+    assert_eq!(names_of(state), before);
+    let body = state.bodies()[0];
+    let volume = state
+        .world()
+        .body(body)
+        .mass_properties(1e-9)
+        .expect("converges")
+        .volume;
+    assert!((volume - 40.0).abs() < 1e-6, "{volume}");
+}
+
+#[test]
+fn a_patch_that_does_not_close_names_the_face_and_keeps_the_state_before() {
+    // The sides of the box are parallel in pairs: without its end, nothing closes.
+    let (mut part, at) = one_box();
+    let ends = faces_with_role(&part, at, Token::End);
+    let error = delete_faces_with(&mut part, ends.clone(), DeleteFaceOption::Patch).expect_err("nothing closes");
+    let FeatureError::Operation(failure) = error else {
+        panic!("{error:?}");
+    };
+    assert!(
+        matches!(failure.error, OperationError::Patch(PatchError::DoesNotClose(_))),
+        "{failure:?}"
+    );
+    assert_eq!(failure.objects, vec![ends[0].name().clone()]);
 }

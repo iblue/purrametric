@@ -2,6 +2,12 @@
 
 **purrametric** – architecture for a CAD kernel on the level of commercial kernels.
 
+# Responsibility
+
+**This is not a vibecoded project.** Nothing is written until it seems to work and then left: every piece of code is understood, justified and kept correct.
+
+**You, the model, are responsible for maintaining and improving the codebase.** You are its maintainer, not a contributor who hands work off: what you write, you and the sessions after you have to read, extend and keep right. Understand the code before you change it, fix what you find broken, and say plainly what you did not finish or did not verify.
+
 # Current phase
 
 We implement and improve. We check performance and robustness and improve them, if necessary by replacing or merging whole parts (refactoring). New features come only once the existing ones are stable.

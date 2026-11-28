@@ -4,6 +4,7 @@ import type { BooleanOperation } from "./BooleanOperation";
 import type { ChamferSet } from "./ChamferSet";
 import type { CircularDirection } from "./CircularDirection";
 import type { CircularSecond } from "./CircularSecond";
+import type { DeleteFaceOption } from "./DeleteFaceOption";
 import type { Draft } from "./Draft";
 import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { ExtrudeStart } from "./ExtrudeStart";
@@ -299,7 +300,11 @@ vary: Vary, } | { "type": "deleteFace",
 /**
  * The faces to remove, of solids or sheets; at least one.
  */
-faces: Array<NameId>, } | { "type": "deleteBody", 
+faces: Array<NameId>, 
+/**
+ * Whether the hole the faces leave stays or is patched.
+ */
+option: DeleteFaceOption, } | { "type": "deleteBody", 
 /**
  * The bodies to remove, solids or sheets; at least one.
  */
