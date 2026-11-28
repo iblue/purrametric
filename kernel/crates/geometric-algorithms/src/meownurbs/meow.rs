@@ -1,0 +1,1045 @@
+//! meowNURBS: the fill met order by order, each order's derivatives across
+//! an edge laid in full from the fill before.
+//!
+//! The control points minimise the energy of the third derivatives (the
+//! variation of curvature) with a share of the second's (the plate: the
+//! third alone leave a tight bend of even curvature free of cost, and the
+//! fill gathers its turn in one at an edge held in position only), over the
+//! domain in full, a trace of it outside. The edges are met in least
+//! squares, by penalties at samples along them:
+//!
+//! 1. Position only: the natural fill. The multipliers' rounds act on the
+//!    positions alone, so that the edges are met closely whatever the
+//!    derivatives' targets do not agree with them on.
+//! 2. Order by order (1 to 3), for the pieces that ask for it: the fill
+//!    before's derivative of that order across the edge, its part along the
+//!    face beside kept and its part along that face's normal set to what the
+//!    continuity asks (none; the face's curvature along the first; the rate
+//!    of it, see `height_jet`), is the target of all three coordinates.
+//!    Targets in the normal direction alone leave the part along the face
+//!    to the energy, which shrinks the derivative onto the edge's own
+//!    direction: tangent on paper, folded in fact. The first derivative is
+//!    turned into the face's tangent plane, not dropped onto it, and as long
+//!    as a circle's arc over the same chord (see `lay`): the fill stays
+//!    round where the natural fill leaves an edge steeply off its face, and
+//!    is a dome over walls standing round a gap. Over a plane that
+//!    derivative is the chord of the fill's section across the edge, and
+//!    the arc over it arrives at its far end as it leaves the edge, the
+//!    other way about the chord. A chord so far off the face that the arc
+//!    would arrive past square to the plane is none of a fill over it (the
+//!    fill before, flat across every arm of a junction, dives where the arms
+//!    meet and leaves the faces there nearly square to them; what such a
+//!    chord leaves in a face's tangent plane runs along the edge, and the
+//!    fill laid by it folds): its slope is taken where the arc arrives
+//!    square (see `credible`). A piece left apart (tangent either way)
+//!    along which the fill before lies over the face beside, back from the
+//!    edge, is laid that way (`Policy::lay_over`).
+//! 3. Corners: where the face beside a piece does not agree with what the
+//!    next edge forces at their vertex (its tangent not in the face's tangent
+//!    plane, its curvature not the face's; at a smooth joint: the next
+//!    piece's face not this one's across the edge), the continuity cannot
+//!    hold up to the vertex. There the target is blended into the fill before's own
+//!    derivative over a length (the more the normals differ, see `Policy::relief`),
+//!    at least a third of the piece staying in full continuity; the blend a
+//!    spline along the piece, as smooth as the fill's own derivatives, so
+//!    that the target can be met without ringing. Within a relief the order's
+//!    rows weigh little (`Policy::relief_weight`): the blend is a guide there, not a
+//!    condition (held in full it is one more course along the edge the fill
+//!    cannot follow, and rings: the tangency beside it off by a tenth of a
+//!    degree, in waves a span and a half long). A relief is of its order: a
+//!    piece gives way at a vertex for the order the piece it meets cannot
+//!    hold there, not for a higher one (a curvature that cannot hold takes
+//!    nothing from the tangency).
+//!
+//! 4. Joints: a vertex where the chain runs on straight but its curvature
+//!    jumps (a line into an arc: the rim of a sheet bent with a round). No
+//!    smooth surface holds such a chain and is tangent to the faces beside
+//!    it there: a surface's curvature along a direction cannot jump at a
+//!    point, so one through the chain lies in the plane the chain bends in
+//!    at the joint (square to the wall whose rim it is), and one tangent to
+//!    the wall leaves the chain. Held to both, the rows about the joint
+//!    contradict each other, the multipliers' rounds drive the contradiction
+//!    up, and it spreads as ripples a span long over the fill (over the
+//!    natural fill already, whose derivatives, the next orders' targets,
+//!    carry them on). The rows of every order within `Policy::joint_spans` of a
+//!    joint along the chain weigh `Policy::joint_weight` and take no part in the
+//!    multipliers' rounds: the fill rounds the joint off over that length
+//!    (rounds of 10 between planes, spans of 1.4: 0.007 off its edges there
+//!    and 1.2° off the faces) and meets the rest of its chain far closer
+//!    than with the joints held (within 6e-5 and 0.016° for 3e-3 and 0.3°).
+//!    Finer spans round a joint off less, by their square; where the finest
+//!    still leave the fill too far off its edges (`Policy::joint_far`) the joints
+//!    are held after all.
+//!
+//! 5. Guides (curves inside the hole): the fill is drawn toward them, not
+//!    through them. Samples along a guide pull their nearest points of the
+//!    fill (found on the fill before, again before every pass) in least
+//!    squares, by a weight per length of guide that is small against the
+//!    energy: `Policy::guide_unit` over the guide's length and the fourth power of
+//!    the fill's width where it runs, times s / (1 − s) for the strength s.
+//!    What the energy charges for a shape
+//!    grows with the sixth power of how fine it is, what the guide pays for
+//!    being met does not: so the fill takes a guide's long shape (at s = ½
+//!    about half of the way to a guide along its middle, at any size) and
+//!    lets go of its short ones, and stays as fair as its energy makes it.
+//!    Near an edge the edge's own penalties, many orders heavier, decide.
+//!    A guide to pass through (a heavy weight) would crease the fill along
+//!    it: a load on a line bends a plate in a ridge as narrow as it is heavy.
+//!
+//! The penalties' weights stay in their natural ratio, about a span squared
+//! per order: raised beyond that, or raised where a sample is out of
+//! tolerance, the derivatives' rows outrun what the splines can follow
+//! along an edge oblique to the grid and the fill goes wild. Edges along the
+//! grid's lines (a four-sided chain over its rectangle) carry every order as
+//! exactly as a patch's own rows. The ring between two rims that stands on
+//! the plane it could be filled over is filled that way: over a band, both
+//! rims lines of its grid and their continuity its rows (see `band`).
+
+#![cfg_attr(
+    dylint_lib = "float_comparison",
+    allow(
+        float_comparison,
+        reason = "ported solver, to be brought to the three-valued comparisons"
+    )
+)]
+
+use pm_numerics::{SolveError, acos, atan2, sin};
+
+use super::dome::ribbon;
+use super::spline_ls::{
+    Assembler, Layout, Op, Region, Rows, Rule, Square, Squares, Sum, Targets, TensorGrid, alm, diag_mean,
+    penalty_system,
+};
+use super::support::{Banded, MAX_DERS, MAX_ORDER, ders_basis_funs, find_span, powf, powi, root};
+use super::*;
+
+/// Rounds of the positions' multipliers.
+const POSITION_ROUNDS: usize = 10;
+/// Passes of the natural fill with its guides (their samples' nearest points
+/// found again after each).
+pub(super) const GUIDE_ROUNDS: usize = 3;
+
+/// The relief's profile: 1 at the vertex, 0 from 1 on; a ramp with rounded
+/// ends (the least steep that is still smooth: the fill's normal turns by
+/// the vertex's mismatch along it, the slower the less it curves).
+fn ramp(t: f64) -> f64 {
+    if t <= 0.0 {
+        return 1.0;
+    }
+    if t >= 1.0 {
+        return 0.0;
+    }
+    let r = Policy::DEFAULT.ramp_round;
+    let f = |x: f64| r * (x * x * x - x * x * x * x / 2.0);
+    1.0 - (if t <= r {
+        f(t / r)
+    } else if t >= 1.0 - r {
+        (1.0 - r) - f((1.0 - t) / r)
+    } else {
+        t - r / 2.0
+    }) / (1.0 - r)
+}
+
+/// A quintic spline over [0, 1] (clamped, `spans` even spans) whose
+/// coefficients are a function at its Greville abscissae: the function
+/// without its corners (and no overshoot).
+struct Smooth {
+    knots: Vec<f64>,
+    c: Vec<f64>,
+}
+
+impl Smooth {
+    fn of(spans: usize, f: &dyn Fn(f64) -> f64) -> Smooth {
+        let p = 5;
+        let mut knots = vec![0.0; p + 1];
+        knots.extend((1..spans).map(|i| i as f64 / spans as f64));
+        knots.extend(std::iter::repeat_n(1.0, p + 1));
+        let c = (0..spans + p)
+            .map(|i| f((1..=p).map(|m| knots[i + m]).sum::<f64>() / p as f64))
+            .collect();
+        Smooth { knots, c }
+    }
+    fn at(&self, t: f64) -> f64 {
+        let p = 5;
+        let t = t.clamp(0.0, 1.0);
+        let s = find_span(self.c.len() - 1, p, t, &self.knots);
+        let mut d = [[0.0; MAX_ORDER]; MAX_DERS + 1];
+        ders_basis_funs(s, t, p, 0, &self.knots, &mut d);
+        (0..=p).map(|k| d[0][k] * self.c[s - p + k]).sum()
+    }
+}
+
+/// The fill, and how many joints of its chain were eased (`ease_joints`:
+/// else none, all held).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn solve_meow(
+    src: &MeowSource,
+    chain: &[FillEdge],
+    next: &[usize],
+    dm: &Domain,
+    uv_at: &dyn Fn(usize, f64) -> Vec2,
+    grid: &Grid,
+    poly: &Loops2,
+    kinks: &[Vec2],
+    guides: &Guides<'_>,
+    hs: f64,
+    size: f64,
+    over_plane: bool,
+    ease_joints: bool,
+) -> Result<(Solved, usize), MeowFailure> {
+    let area = poly.area().abs().max(1e-300);
+    // the energy: Gauss points per cell, inside the domain in full
+    let k0 = meow_energy(grid, poly, Policy::DEFAULT.plate / area);
+    // the samples along the chain; the first of each piece its vertex
+    let (samples, ts) = samples_of(src, chain, uv_at, hs);
+    let f = Fit {
+        src,
+        samples: &samples,
+        grid,
+        dm,
+        hs,
+        size,
+    };
+    let mut m = Meow::new(f, chain, next, poly, &ts, kinks, k0, ease_joints);
+    // the targets per sample and order (relative to the domain's origin)
+    let mut tg: Vec<[Vec3; 4]> = samples
+        .iter()
+        .map(|s| [s.p - dm.o, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO])
+        .collect();
+    let mut soft = vec![[1.0f64; 4]; samples.len()];
+    let mut x = vec![0.0; grid.unknowns()];
+    let none = GuideRows {
+        rows: Rows::new(grid.p),
+        p: Vec::new(),
+    };
+    m.pass(0, &tg, &soft, &none, &mut x)?;
+    // the guides: from the natural fill, each sample's nearest point of it
+    // (first the nearest of a grid of its points), then the fill with their
+    // pull, the nearest points found again
+    let mut pull = Pull::new(&m, guides, area, &x);
+    let mut gr = none;
+    if pull.any() {
+        for _ in 0..GUIDE_ROUNDS {
+            gr = pull.rows(&m, &x);
+            m.pass(0, &tg, &soft, &gr, &mut x)?;
+        }
+    }
+    let misfit = m.misfits();
+    let mut z: Vec<(f64, f64)> = vec![(0.0, 0.0); samples.len()];
+    // (about a joint no continuity is asked: as within a relief)
+    let mut relieved: Vec<bool> = m.ease.iter().map(|&e| e < 1.0).collect();
+    let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(MeowContinuity::G0);
+    for j in 1..=top.order() {
+        let blend = m.reliefs(j, &misfit);
+        let laid = Laid {
+            over_plane,
+            over: if j == 1 {
+                m.lying_over(&x)
+            } else {
+                vec![false; chain.len()]
+            },
+        };
+        m.targets(j, &x, &blend, &laid, &mut tg, &mut soft, &mut z, &mut relieved);
+        if pull.any() {
+            gr = pull.rows(&m, &x);
+        }
+        m.pass(j, &tg, &soft, &gr, &mut x)?;
+    }
+    // what it reaches is measured where the continuity is asked in full:
+    // the samples within a relief count as position only
+    let measured: Vec<Sample> = samples
+        .iter()
+        .enumerate()
+        .map(|(si, s)| {
+            let free = relieved[si] || m.vertex[si] || m.sliver[s.piece];
+            Sample {
+                uv: s.uv,
+                p: s.p,
+                d: s.d,
+                g: if free { MeowContinuity::G0 } else { s.g },
+                nb: if free { None } else { s.nb },
+                sigma: s.sigma,
+                piece: s.piece,
+            }
+        })
+        .collect();
+    let joints = m.joints;
+    Ok((finish(src, chain, next, dm, grid, x, &measured, &ts), joints))
+}
+
+/// A meowNURBS fill in the making: its chain and samples, per sample its
+/// rows of the orders 0 to 3 (row 4 si + o; their weights set per pass),
+/// the length it stands for (`w`: eased about a joint, light by a kink),
+/// whether it is its piece's vertex, and the energy.
+struct Meow<'a> {
+    f: Fit<'a>,
+    chain: &'a [FillEdge],
+    next: &'a [usize],
+    prev: Vec<usize>,
+    poly: &'a Loops2,
+    ts: &'a [f64],
+    /// Per piece its length and whether it is a sliver; per sample how far
+    /// along its piece (0 to 1) and its joints' easing (1: none).
+    len: Vec<f64>,
+    sliver: Vec<bool>,
+    along: Vec<f64>,
+    ease: Vec<f64>,
+    joints: usize,
+    rows: Rows,
+    w: Vec<f64>,
+    vertex: Vec<bool>,
+    /// The orders' weights.
+    mu: [f64; 4],
+    k0: Banded,
+}
+
+impl<'a> Meow<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        f: Fit<'a>,
+        chain: &'a [FillEdge],
+        next: &'a [usize],
+        poly: &'a Loops2,
+        ts: &'a [f64],
+        kinks: &[Vec2],
+        k0: Banded,
+        ease_joints: bool,
+    ) -> Meow<'a> {
+        let (src, samples, hs) = (f.src, f.samples, f.hs);
+        let len: Vec<f64> = chain
+            .iter()
+            .map(|fe| {
+                let (a, b) = range(src, fe);
+                src.length(fe.edge, a, b).max(1e-300)
+            })
+            .collect();
+        let count: Vec<usize> = (0..chain.len())
+            .map(|pi| samples.iter().filter(|s| s.piece == pi).count())
+            .collect();
+        let mut prev = vec![0; chain.len()];
+        for (i, &n) in next.iter().enumerate() {
+            prev[n] = i;
+        }
+        // slivers: pieces too short for a sample of their own to stand apart
+        // (the gaps a chain is closed over, the splinters cuts leave: 4e-5 long
+        // between two edges of bug report 174455's fill). Such a piece is of its
+        // vertex: it holds its position only, and the pieces either side of it
+        // meet each other across it (`met_at`). Taken for the piece met, a
+        // sliver hid the corner between its neighbours' faces from both of them:
+        // each agreed with the sliver, neither gave way, and the fill, held to
+        // two faces 5.7° apart at one point, was chequered about that vertex
+        // (0.17 /mm curvature continuous, off its faces' tangency by 1.3° along
+        // the edges; 0.001 /mm and 0.02° across the sliver)
+        let sliver = len.iter().map(|&l| l < Policy::DEFAULT.sliver * hs).collect();
+        let along: Vec<f64> = samples
+            .iter()
+            .zip(ts)
+            .map(|(s, &t)| {
+                let (a, b) = range(src, &chain[s.piece]);
+                ((t - a) / (b - a)).clamp(0.0, 1.0)
+            })
+            .collect();
+        let (ease, joints) = if ease_joints {
+            joint_ease(&f, chain, next, &prev, &len, &along)
+        } else {
+            (vec![1.0; samples.len()], 0)
+        };
+        let mut rows = Rows::new(f.grid.p);
+        let (mut w, mut vertex) = (Vec::with_capacity(samples.len()), Vec::with_capacity(samples.len()));
+        for (si, s) in samples.iter().enumerate() {
+            let at = f.grid.at(s.uv, 3);
+            rows.push(&at, Op::Value, Vec3::ZERO, 0.0);
+            for k in 1..=3 {
+                rows.push(&at, Op::Along { d: s.d, k, scale: 1.0 }, Vec3::ZERO, 0.0);
+            }
+            let kink = if kinks.iter().any(|&q| q.dist(s.uv) < Policy::DEFAULT.kink_spans * hs) {
+                Policy::DEFAULT.kink_weight
+            } else {
+                1.0
+            };
+            vertex.push(along[si] == 0.0);
+            w.push(
+                ease[si]
+                    * kink
+                    * if along[si] == 0.0 {
+                        hs
+                    } else {
+                        len[s.piece] / count[s.piece] as f64
+                    },
+            );
+        }
+        let mu = std::array::from_fn(|o| {
+            Policy::DEFAULT.weight / powi(hs, 5)
+                * Policy::DEFAULT.order_weight[o]
+                * powi(Policy::DEFAULT.order_span * hs, 2 * o)
+        });
+        Meow {
+            f,
+            chain,
+            next,
+            prev,
+            poly,
+            ts,
+            len,
+            sliver,
+            along,
+            ease,
+            joints,
+            rows,
+            w,
+            vertex,
+            mu,
+            k0,
+        }
+    }
+
+    /// The piece a piece meets at its start or end (`end`), across slivers.
+    fn met_at(&self, pi: usize, end: bool) -> usize {
+        let mut o = if end { self.next[pi] } else { self.prev[pi] };
+        for _ in 0..self.chain.len() {
+            if !self.sliver[o] || o == pi {
+                break;
+            }
+            o = if end { self.next[o] } else { self.prev[o] };
+        }
+        o
+    }
+
+    /// The order a sample's rows are held to, up to `upto` (its piece's
+    /// continuity; position only at a vertex, a sliver or without a face).
+    fn order_of(&self, si: usize, upto: usize) -> usize {
+        let s = &self.f.samples[si];
+        if self.vertex[si] || s.nb.is_none() || self.sliver[s.piece] {
+            0
+        } else {
+            upto.min(self.chain[s.piece].continuity.order())
+        }
+    }
+
+    /// The face beside piece pi at its start or end, where the piece asks
+    /// for continuity: the face, the point's parameters there, its normal.
+    fn face_at(&self, pi: usize, end: bool) -> Option<(usize, Vec2, Vec3)> {
+        let (src, fe) = (self.f.src, &self.chain[pi]);
+        if fe.continuity == MeowContinuity::G0 {
+            return None;
+        }
+        let b = src.beside(fe.edge)?;
+        let (t0, t1) = range(src, fe);
+        let suv = b.pcurve.eval(if end { t1 } else { t0 });
+        Some((fe.edge, suv, b.normal(suv)))
+    }
+
+    /// An edge's derivatives at a piece's end, the chain's way: first to
+    /// third, the third from the second a little way in.
+    fn edge_jet(&self, pi: usize, end: bool) -> [Vec3; 3] {
+        let (a, b) = range(self.f.src, &self.chain[pi]);
+        let c = self.f.src.curve(self.chain[pi].edge);
+        let t = if end { b } else { a };
+        let d = c.derivatives(t, 3);
+        let way = if b >= a { 1.0 } else { -1.0 };
+        [d.at(1) * way, d.at(2), d.at(3) * way]
+    }
+
+    /// One pass: the energy with the rows of the orders up to `upto`
+    /// (`soft`: per sample and order the share of its weight its row has:
+    /// less within a relief) and the guides' pull, solved for the three
+    /// coordinates (into x); the positions' residuals added to their targets
+    /// (the multipliers) for up to `POSITION_ROUNDS` rounds, not about a
+    /// joint, where the positions are not to be met.
+    fn pass(
+        &mut self,
+        upto: usize,
+        tg: &[[Vec3; 4]],
+        soft: &[[f64; 4]],
+        gr: &GuideRows,
+        x: &mut [f64],
+    ) -> Result<(), MeowFailure> {
+        let (grid, n) = (self.f.grid, self.f.samples.len());
+        for si in 0..n {
+            let top = self.order_of(si, upto);
+            for o in 0..4 {
+                self.rows.w[4 * si + o] = if o <= top {
+                    self.mu[o] * self.w[si] * soft[si][o]
+                } else {
+                    0.0
+                };
+            }
+        }
+        let layout = Layout::Scalar { band: self.k0.band() };
+        let mut k = penalty_system(&self.k0, &[&gr.rows, &self.rows], grid, layout, 1.0, 0.0);
+        k.factor().map_err(|_: SolveError| MeowFailure::Singular)?;
+        let coords = |p: &Vec3| [p.x, p.y, p.z];
+        let mut targets = Targets::new(
+            3,
+            vec![
+                gr.p.iter().flat_map(coords).collect(),
+                tg.iter().flat_map(|t| t.iter().flat_map(coords)).collect(),
+            ],
+        );
+        let goal = tol_of(self.f.size) * 0.05;
+        let (rows, ease) = (&self.rows, &self.ease);
+        let y = {
+            alm(
+                &k,
+                &[&gr.rows, rows],
+                grid,
+                layout,
+                1.0,
+                POSITION_ROUNDS + 1,
+                &mut targets,
+                &mut |round, y, t| {
+                    if round == POSITION_ROUNDS {
+                        return false;
+                    }
+                    let mut worst: f64 = 0.0;
+                    for si in (0..n).filter(|&si| ease[si] == 1.0) {
+                        let at = Vec3::new(
+                            rows.value(grid, layout, 4 * si, &y[0]),
+                            rows.value(grid, layout, 4 * si, &y[1]),
+                            rows.value(grid, layout, 4 * si, &y[2]),
+                        );
+                        let d = tg[si][0] - at;
+                        for c in 0..3 {
+                            t.mu[1][(4 * si) * 3 + c] -= d[c];
+                        }
+                        worst = worst.max(d.len());
+                    }
+                    worst > goal
+                },
+            )
+        };
+        for (c, yc) in y.iter().enumerate() {
+            for (i, v) in yc.iter().enumerate() {
+                x[i * 3 + c] = *v;
+            }
+        }
+        Ok(())
+    }
+
+    /// The vertices: per piece and end, how far the face beside the piece is
+    /// from what the piece it meets there forces on the fill: the angle of
+    /// the normals, the curvature's residual and its rate's (the latter two
+    /// times the piece's length to their order less one). At a corner the
+    /// edge met is a curve of the fill through the vertex: its direction,
+    /// curvature and rate of it along its own course, against the face's
+    /// along it. At a smooth joint (the chain running on) the edges force
+    /// nothing: the face beside the piece met, where that asks for
+    /// continuity, against this one's across the edge. (Not from the natural
+    /// fill's normal there: at a smooth joint nothing holds that, and at a
+    /// corner in one face it is that face's only within the fit.)
+    fn misfits(&self) -> Vec<[[f64; 3]; 2]> {
+        (0..self.chain.len())
+            .map(|pi| {
+                [false, true].map(|end| {
+                    if self.sliver[pi] {
+                        [0.0; 3]
+                    } else {
+                        self.misfit(pi, end)
+                    }
+                })
+            })
+            .collect()
+    }
+
+    fn misfit(&self, pi: usize, end: bool) -> [f64; 3] {
+        let src = self.f.src;
+        let Some((f, suv, nn)) = self.face_at(pi, end) else {
+            return [0.0; 3];
+        };
+        let other = self.met_at(pi, end);
+        let (own, met) = (self.edge_jet(pi, end), self.edge_jet(other, !end));
+        let (Some(t_own), Some(t_met)) = (own[0].try_normalize(), met[0].try_normalize()) else {
+            return [0.0; 3];
+        };
+        let surf = src.surface_of(f);
+        let len = self.len[pi];
+        if t_own.angle_to(t_met) > Policy::DEFAULT.joint_turn {
+            // (the fill's normal there: square to both edges; about this
+            // edge's direction off the face's by the angle the edge met
+            // leaves the face's tangent plane at, seen along this edge)
+            let w = nn.cross(t_own);
+            let angle = atan2(t_met.dot(nn).abs(), t_met.dot(w).abs());
+            let (z2, z3) = height_jet(surf, suv, tan(met[0], nn), tan(met[1], nn), nn);
+            let l = met[0].len().max(1e-300);
+            [
+                angle,
+                (met[1].dot(nn) - z2).abs() / (l * l) * len,
+                (met[2].dot(nn) - z3).abs() / (l * l * l) * len * len,
+            ]
+        } else {
+            let Some((fo, suvo, no)) = self.face_at(other, !end) else {
+                return [0.0; 3];
+            };
+            if src.face_index(fo) == src.face_index(f) {
+                return [0.0; 3];
+            }
+            let w = nn.cross(t_own);
+            let (a, b) = (
+                height_jet(surf, suv, w, Vec3::ZERO, nn),
+                height_jet(src.surface_of(fo), suvo, tan(w, no), Vec3::ZERO, no),
+            );
+            // (the faces' normals the same way round, as their edges run)
+            let same = if nn.dot(no) >= 0.0 { 1.0 } else { -1.0 };
+            [
+                acos(nn.dot(no).abs().min(1.0)),
+                (a.0 - same * b.0).abs() * len,
+                (a.1 - same * b.1).abs() * len * len,
+            ]
+        }
+    }
+
+    /// The reliefs of order j: per piece held to it a blend along the piece,
+    /// 1 at a vertex where the continuity cannot hold up to it, 0 in full
+    /// continuity (its two ends' lengths shares of the piece).
+    fn reliefs(&self, j: usize, misfit: &[[[f64; 3]; 2]]) -> Vec<Option<Smooth>> {
+        let (chain, hs) = (self.chain, self.f.hs);
+        let needs = |pi: usize, end: bool| -> bool {
+            let m = misfit[pi][end as usize];
+            m[0] > Policy::DEFAULT.fit_angle
+                || (j >= 2 && m[1] > Policy::DEFAULT.fit_order)
+                || (j >= 3 && m[2] > Policy::DEFAULT.fit_rate)
+        };
+        let g_of = |pi: usize| chain[pi].continuity.order();
+        (0..chain.len())
+            .map(|pi| {
+                if g_of(pi) < j || self.face_at(pi, false).is_none() || self.sliver[pi] {
+                    return None;
+                }
+                let len = &self.len;
+                let mut wid = [0.0; 2];
+                for (e, end) in [false, true].into_iter().enumerate() {
+                    let other = self.met_at(pi, end);
+                    // (the piece met there asking for this order where it cannot
+                    // have it up to the vertex: both give way there)
+                    let theirs = g_of(other) >= j && self.face_at(other, !end).is_some() && needs(other, !end);
+                    let lref = root(len[pi] * len[other]);
+                    if needs(pi, end) {
+                        wid[e] = (Policy::DEFAULT.relief * misfit[pi][e][0] * lref)
+                            .max(Policy::DEFAULT.relief_min[j - 1] * lref)
+                            / len[pi];
+                    } else if theirs {
+                        // (only the other piece's: a few spans, for the two to
+                        // agree on the vertex's twist)
+                        wid[e] = (Policy::DEFAULT.theirs_spans * hs / len[pi])
+                            .min(Policy::DEFAULT.relief_min[j - 1] * lref / len[pi]);
+                    }
+                }
+                let room = 1.0 - Policy::DEFAULT.relief_keep;
+                if wid[0] + wid[1] > room {
+                    let f = room / (wid[0] + wid[1]);
+                    wid = [wid[0] * f, wid[1] * f];
+                }
+                let spans = ((len[pi] / hs * 1.5).round() as usize).max(8);
+                Some(Smooth::of(spans, &|t| {
+                    ((if wid[0] > 0.0 { ramp(t / wid[0]) } else { 0.0 })
+                        + if wid[1] > 0.0 { ramp((1.0 - t) / wid[1]) } else { 0.0 })
+                    .min(1.0)
+                }))
+            })
+            .collect()
+    }
+
+    /// The first order: the pieces left apart along which the fill before
+    /// lies over the face beside, back from the edge: a sheet's own edges
+    /// filled tangent to it, the fill a copy lying on the sheet. Left apart a
+    /// fill is tangent either way, and that way there: its derivative across
+    /// is no folding back to be laid along the edge.
+    fn lying_over(&self, x: &[f64]) -> Vec<bool> {
+        let (chain, grid) = (self.chain, self.f.grid);
+        let plane_n = self.f.dm.e1.cross(self.f.dm.e2);
+        let mut lies = vec![(0.0, 0usize); chain.len()];
+        for (si, s) in self.f.samples.iter().enumerate() {
+            let (false, Some((_, _, nn))) = (chain[s.piece].joins || self.order_of(si, 1) < 1, s.nb) else {
+                continue;
+            };
+            let Some((r, _)) = ribbon(self.f.src, &chain[s.piece], self.ts[si], plane_n) else {
+                continue;
+            };
+            let s1 = self.rows.point(grid, 4 * si + 1, x);
+            lies[s.piece].0 += tan(s1, nn).dot(r) / s1.len().max(1e-300);
+            lies[s.piece].1 += 1;
+        }
+        lies.iter()
+            .map(|&(sum, n)| n > 0 && sum < -Policy::DEFAULT.lay_over * n as f64)
+            .collect()
+    }
+
+    /// The targets of order j from the fill before (x): the derivative
+    /// across laid (j = 1, `Laid`) or its part along the face's normal the
+    /// face's term (2, 3), blended into the fill before's own within the
+    /// reliefs (`blend`), where its row weighs `Policy::relief_weight`.
+    #[allow(clippy::too_many_arguments)]
+    fn targets(
+        &self,
+        j: usize,
+        x: &[f64],
+        blend: &[Option<Smooth>],
+        laid: &Laid,
+        tg: &mut [[Vec3; 4]],
+        soft: &mut [[f64; 4]],
+        z: &mut [(f64, f64)],
+        relieved: &mut [bool],
+    ) {
+        let (src, grid, chain) = (self.f.src, self.f.grid, self.chain);
+        let plane_n = self.f.dm.e1.cross(self.f.dm.e2);
+        for (si, s) in self.f.samples.iter().enumerate() {
+            if self.order_of(si, j) < j {
+                continue;
+            }
+            let (Some((f, suv, nn)), Some(bl)) = (s.nb, &blend[s.piece]) else {
+                continue;
+            };
+            let (s1, s2, s3) = (
+                self.rows.point(grid, 4 * si + 1, x),
+                self.rows.point(grid, 4 * si + 2, x),
+                self.rows.point(grid, 4 * si + 3, x),
+            );
+            let (own, target) = match j {
+                1 => {
+                    let away = ribbon(src, &chain[s.piece], self.ts[si], plane_n)
+                        .map(|r| if laid.over[s.piece] { -r.0 } else { r.0 });
+                    (
+                        s1,
+                        lay(credible(laid.over_plane, self.f.dm, s1, nn, away, s.d), nn, away),
+                    )
+                }
+                _ => {
+                    let fresh = height_jet(src.surface_of(f), suv, tan(s1, nn), tan(s2, nn), nn);
+                    if fresh.0.is_finite() && fresh.1.is_finite() {
+                        z[si] = fresh;
+                    }
+                    if j == 2 {
+                        (s2, tan(s2, nn) + nn * z[si].0)
+                    } else {
+                        (s3, tan(s3, nn) + nn * z[si].1)
+                    }
+                }
+            };
+            let beta = bl.at(self.along[si]).clamp(0.0, 1.0);
+            if beta > Policy::DEFAULT.relief_from {
+                relieved[si] = true;
+                soft[si][j] = Policy::DEFAULT.relief_weight;
+            }
+            tg[si][j] = target * (1.0 - beta) + own * beta;
+        }
+    }
+}
+
+/// How the first order's derivatives are laid: over the plane (`credible`),
+/// and per piece whether it is laid lying over its face (`lying_over`).
+struct Laid {
+    over_plane: bool,
+    over: Vec<bool>,
+}
+
+/// The joints: the vertices where the chain runs on straight and its
+/// curvature jumps by more than a surface a span fine follows within the
+/// tolerance; the samples about them eased, each way along the chain (over
+/// as many pieces as that length reaches). Per sample its easing (1: none),
+/// and the joints' count.
+fn joint_ease(
+    f: &Fit,
+    chain: &[FillEdge],
+    next: &[usize],
+    prev: &[usize],
+    len: &[f64],
+    along: &[f64],
+) -> (Vec<f64>, usize) {
+    let (src, samples, hs) = (f.src, f.samples, f.hs);
+    let bend = |pi: usize, end: bool| -> Option<(Vec3, Vec3)> {
+        let (a, b) = range(src, &chain[pi]);
+        let d = src.curve(chain[pi].edge).derivatives(if end { b } else { a }, 2);
+        let (d1, d2) = (d.at(1), d.at(2));
+        let t = (d1 * if b >= a { 1.0 } else { -1.0 }).try_normalize()?;
+        Some((t, (d2 - t * d2.dot(t)) * (1.0 / d1.len2().max(1e-300))))
+    };
+    let mut ease = vec![1.0f64; samples.len()];
+    let zone = Policy::DEFAULT.joint_spans * hs;
+    let mut joints = 0;
+    for j in 0..chain.len() {
+        let (Some((t_in, k_in)), Some((t_out, k_out))) = (bend(prev[j], true), bend(j, false)) else {
+            continue;
+        };
+        if t_in.angle_to(t_out) > Policy::DEFAULT.joint_turn || !((k_out - k_in).len() * hs * hs > tol_of(f.size)) {
+            continue;
+        }
+        joints += 1;
+        for forward in [true, false] {
+            let (mut p, mut done) = (if forward { j } else { prev[j] }, 0.0);
+            loop {
+                for (si, _) in samples.iter().enumerate().filter(|(_, s)| s.piece == p) {
+                    let d = (done + len[p] * if forward { along[si] } else { 1.0 - along[si] }) / zone;
+                    let rise = ((d - Policy::DEFAULT.joint_core) / (1.0 - Policy::DEFAULT.joint_core)).clamp(0.0, 1.0);
+                    ease[si] = ease[si].min(powf(
+                        Policy::DEFAULT.joint_weight,
+                        1.0 - rise * rise * (3.0 - 2.0 * rise),
+                    ));
+                }
+                done += len[p];
+                p = if forward { next[p] } else { prev[p] };
+                if done >= zone || p == j {
+                    break;
+                }
+            }
+        }
+    }
+    (ease, joints)
+}
+
+/// The fill before's derivative across an edge, laid into the face's
+/// tangent plane: turned into it, not dropped onto it (its length would
+/// fall with the angle between them, to nothing where the fill before
+/// leaves the edge square to the face: walls standing round a gap, and the
+/// fill folds flat inside them). As long as the arc of a circle over the
+/// same chord that leaves it at that angle: the angle over its sine times
+/// its own; where it stands square, along the face away from the edge
+/// (`ribbon`).
+fn lay(s1: Vec3, nn: Vec3, away: Option<Vec3>) -> Vec3 {
+    let t1 = tan(s1, nn);
+    let l = s1.len();
+    if !(l > TINY) {
+        return t1;
+    }
+    // (folding back over the face: its part along the edge only)
+    let t1 = match away {
+        Some(r) if t1.dot(r) < 0.0 => t1 - r * t1.dot(r),
+        _ => t1,
+    };
+    let theta = acos((t1.len() / l).min(1.0));
+    let dir = (t1 + away.unwrap_or(Vec3::ZERO) * (Policy::DEFAULT.lay_away * l * theta))
+        .try_normalize()
+        .unwrap_or(Vec3::ZERO);
+    dir * (l * if theta > Policy::DEFAULT.arc_from {
+        theta / sin(theta)
+    } else {
+        1.0
+    })
+}
+
+/// The fill before's derivative across an edge as a chord the fill can be
+/// an arc over (over a plane; `d` the domain's direction across): in the
+/// section across the edge, the plane's direction across there and its
+/// normal, the arc over a chord leaves the edge along the face and arrives
+/// at its far end the other way about the chord, at twice the chord's
+/// angle off the plane less the face's. Past square to the plane there
+/// (past the face's own angle, where the face overhangs the fill) the chord
+/// is none of a fill over the plane: its slope is taken where the arc
+/// arrives square, its run over the plane kept.
+fn credible(over_plane: bool, dm: &Domain, s1: Vec3, nn: Vec3, away: Option<Vec3>, d: Vec2) -> Vec3 {
+    let (true, Some(r)) = (over_plane, away) else { return s1 };
+    let plane_n = dm.e1.cross(dm.e2);
+    let (across, along) = (dm.e1 * d.x + dm.e2 * d.y, dm.e1 * d.y - dm.e2 * d.x);
+    // (the face's direction in the section, away from the edge)
+    let Some(g) = nn.cross(along).try_normalize() else {
+        return s1;
+    };
+    let g = if g.dot(r) < 0.0 { -g } else { g };
+    let run = s1.dot(across);
+    if !(run > 0.0) {
+        return s1;
+    }
+    let (face, chord) = (atan2(g.dot(plane_n), g.dot(across)), atan2(s1.dot(plane_n), run));
+    let square = std::f64::consts::FRAC_PI_2.max(face.abs());
+    let far = 2.0 * chord - face;
+    if far.abs() <= square {
+        return s1;
+    }
+    across * run + plane_n * (run * pm_numerics::tan(0.5 * (face + far.clamp(-square, square))))
+}
+
+/// The guides' rows: per sample of a guide over the fill, the fill's basis
+/// at its nearest point, its weight, and the guide's point (relative to the
+/// domain's origin).
+struct GuideRows {
+    rows: Rows,
+    p: Vec<Vec3>,
+}
+
+/// The guides' pull: samples along them (relative to the domain's origin),
+/// each with the length of guide it stands for and its guide, their nearest
+/// points of the fill, and per guide its weight per length.
+struct Pull {
+    pts: Vec<(Vec3, f64, usize)>,
+    feet: Vec<Vec2>,
+    gmu: Vec<f64>,
+}
+
+impl Pull {
+    /// The guides' samples, their nearest points of the natural fill x
+    /// (first the nearest of a grid of its points) and their weights: by a
+    /// guide's own length over the fill and the fourth power of the fill's
+    /// width where it runs (twice its furthest from the edges, over the
+    /// domain): what it takes to draw the fill a share of the way goes with
+    /// that width's fourth power and is the same pull whatever the guide's
+    /// length. So the strength means the same for a guide across a narrow
+    /// ring and one along the middle of a wide patch.
+    fn new(m: &Meow, guides: &Guides<'_>, area: f64, x: &[f64]) -> Pull {
+        let (grid, dm, hs, poly) = (m.f.grid, m.f.dm, m.f.hs, m.poly);
+        let pts = guide_samples(guides, dm.o, Policy::DEFAULT.guide_spacing * hs);
+        let strength = guides.strength.clamp(0.0, Policy::DEFAULT.guide_max);
+        let pull = Policy::DEFAULT.guide_unit * strength / (1.0 - strength);
+        let mut out = Pull {
+            pts,
+            feet: Vec::new(),
+            gmu: Vec::new(),
+        };
+        if out.pts.is_empty() || !(pull > 0.0) {
+            out.pts.clear();
+            return out;
+        }
+        let [(u0, u1), (v0, v1)] = grid.rectangle();
+        let net: Vec<(Vec2, Vec3)> = (0..=GUIDE_COARSE)
+            .flat_map(|i| {
+                (0..=GUIDE_COARSE).map(move |j| {
+                    v2(
+                        u0 + (u1 - u0) * i as f64 / GUIDE_COARSE as f64,
+                        v0 + (v1 - v0) * j as f64 / GUIDE_COARSE as f64,
+                    )
+                })
+            })
+            .filter(|&q| poly.contains(q))
+            .map(|q| (q, grid.point(x, &grid.at(q, 0), 0, 0)))
+            .collect();
+        out.feet = out
+            .pts
+            .iter()
+            .map(|&(p, _, _)| {
+                net.iter()
+                    .min_by(|a, b| a.1.dist2(p).total_cmp(&b.1.dist2(p)))
+                    .map_or(v2(0.5 * (u0 + u1), 0.5 * (v0 + v1)), |n| n.0)
+            })
+            .collect();
+        out.gmu = vec![1.0; guides.curves.len()];
+        let _ = out.rows(m, x);
+        let to_edge = |q: Vec2| -> f64 { poly.boundary_dist(q) };
+        let floor = (Policy::DEFAULT.guide_width_min * root(area)).max(2.0 * hs);
+        let feet = &out.feet;
+        out.gmu = guide_weights(
+            &out.pts,
+            guides.curves.len(),
+            &|i| poly.contains(feet[i]).then(|| to_edge(feet[i])),
+            2.0,
+            floor,
+            pull,
+        );
+        out
+    }
+
+    fn any(&self) -> bool {
+        !self.pts.is_empty()
+    }
+
+    /// The samples' nearest points of the fill x, from where they were; a
+    /// sample whose nearest point is off the fill pulls nothing.
+    fn rows(&mut self, m: &Meow, x: &[f64]) -> GuideRows {
+        let grid = m.f.grid;
+        let mut out = GuideRows {
+            rows: Rows::new(grid.p),
+            p: Vec::new(),
+        };
+        for (i, &(p, w, gi)) in self.pts.iter().enumerate() {
+            let q = foot(grid, x, Vec3::ZERO, p, self.feet[i]);
+            self.feet[i] = q;
+            if m.poly.contains(q) {
+                out.rows.push(&grid.at(q, 0), Op::Value, Vec3::ZERO, w * self.gmu[gi]);
+                out.p.push(p);
+            }
+        }
+        out
+    }
+}
+
+/// Points of a fill's guide net per side, the guides' samples' first
+/// nearest points among them.
+const GUIDE_COARSE: usize = 40;
+
+/// Samples along guides, `spacing` apart (8 to 4000 per guide): each
+/// (relative to `o`), the length of guide it stands for, and its guide.
+pub(super) fn guide_samples(guides: &Guides<'_>, o: Vec3, spacing: f64) -> Vec<(Vec3, f64, usize)> {
+    let mut pts = Vec::new();
+    if !guides.any() {
+        return pts;
+    }
+    for (gi, g) in guides.curves.iter().enumerate() {
+        let (a, b) = (g.t0.min(g.t1), g.t0.max(g.t1));
+        let len = g.curve.length(a, b).unwrap_or(0.0);
+        if !(len > 0.0) {
+            continue;
+        }
+        let m = ((len / spacing).ceil() as usize).clamp(8, 4000);
+        for i in 0..m {
+            let t = a + (b - a) * (i as f64 + 0.5) / m as f64;
+            let d = g.curve.derivatives(t, 1);
+            pts.push((d.at(0) - o, d.at(1).len() * (b - a) / m as f64, gi));
+        }
+    }
+    pts
+}
+
+/// Each guide's weight per length: `pull` over its length over the fill
+/// and the fourth power of the fill's width where it runs, both at least
+/// `floor`. `over(i)`: sample i's distance from the fill's nearer edge
+/// where it is over the fill; the width is `scale` times their largest.
+pub(super) fn guide_weights(
+    pts: &[(Vec3, f64, usize)],
+    guides: usize,
+    over: &dyn Fn(usize) -> Option<f64>,
+    scale: f64,
+    floor: f64,
+    pull: f64,
+) -> Vec<f64> {
+    (0..guides)
+        .map(|gi| {
+            let on: Vec<(usize, f64)> = (0..pts.len())
+                .filter(|&i| pts[i].2 == gi)
+                .filter_map(|i| over(i).map(|h| (i, h)))
+                .collect();
+            let len: f64 = on.iter().map(|&(i, _)| pts[i].1).sum();
+            let width = (scale * on.iter().map(|&(_, h)| h).fold(0.0, f64::max)).max(floor);
+            if len > 0.0 {
+                pull / (len.max(floor) * powi(width, 4))
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+/// meowNURBS's energy over the grid: the third derivatives and `plate` of
+/// the second, Gauss points per cell, inside the domain in full, outside at
+/// `Policy::outside_meow`; a trace of its scale on the diagonal.
+fn meow_energy(grid: &Grid, poly: &Loops2, plate: f64) -> Banded {
+    let tg = TensorGrid::new(grid, Rule::whole(grid.p, 3));
+    let asm = Assembler::new(
+        grid,
+        &tg,
+        None,
+        &Region {
+            inside: &|q| poly.contains(q),
+            outside: Policy::DEFAULT.outside_meow,
+            cut: None,
+            by_centre: false,
+        },
+    );
+    let squares = [
+        Square::of(3, 0, 1.0),
+        Square::of(2, 1, 3.0),
+        Square::of(1, 2, 3.0),
+        Square::of(0, 3, 1.0),
+        Square::of(2, 0, plate),
+        Square::of(1, 1, 2.0 * plate),
+        Square::of(0, 2, plate),
+    ];
+    let mut k0 = asm.energy(
+        &Squares(&squares),
+        Layout::Scalar {
+            band: grid.p * grid.inner() + grid.p,
+        },
+        Sum::PerCell,
+    );
+    let tikhonov = diag_mean(&k0) * Policy::DEFAULT.tikhonov;
+    for i in 0..k0.n() {
+        k0.add(i, i, tikhonov);
+    }
+    k0
+}

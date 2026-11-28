@@ -2596,6 +2596,8 @@ mod extend_tests;
 #[cfg(test)]
 mod knit_tests;
 #[cfg(test)]
+mod meownurbs_tests;
+#[cfg(test)]
 mod nested_tests;
 #[cfg(test)]
 mod patch_tests;

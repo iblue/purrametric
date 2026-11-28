@@ -80,7 +80,9 @@ pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
 pub use march::IntersectionContinuation;
 pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};
-pub use meownurbs::MeowFailure;
+pub use meownurbs::{
+    FillEdge, GuideCurve, Guides, MeowBeside, MeowContinuity, MeowEdge, MeowFailure, MeowFill, MeowSource, meow_fill,
+};
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
 pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
 pub use result::{

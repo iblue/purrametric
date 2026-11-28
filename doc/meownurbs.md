@@ -1,6 +1,6 @@
 # meowNURBS
 
-**Status: proposal, not signed off. Nothing is built.** The open points at the end need a decision before code for them is created.
+**Status: the earlier implementation is ported as it was (decided by the user on 2026-11-28: port first, clean up afterwards).** Ported: the solver over a plane and over the rectangle of four corners, one chain or two over a plane (a ring trimmed by both), guides, the planar case, the operation and the feature. Not ported: the band of a ring that stands on its plane, and Delete Face › Delete and Fill. The principle and the open points below are not signed off; they are the target of the cleanup, which replaces the thresholds of the port by rules.
 
 This document specifies the feature meowNURBS: a filled surface that closes a closed boundary of edges and curves with the fairest NURBS surface through it, meeting the faces beside its edges with the continuity asked for per edge (G0 to G3). The algorithm comes from an earlier code base of the same author (the fairing "meowNURBS" of its Filled Surface). This document takes over its principle and replaces what it decided case by case. The other surface features are specified in [surface-features.md](surface-features.md); the result is checked by the continuity measurement of the tab Evaluate (`pm-analysis`, module `continuity`). How the code is documented is described in [writing-docs.md](writing-docs.md).
 
