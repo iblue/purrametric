@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-223141: a revolved ring with a rounded section, cut by an extrusion whose edges are rounded with r = 5 and chamfered; Fillet 3 (r = 1) rounds an edge of the cut with propagation. At two vertices the edge goes on tangentially in the next one, and the edge between their side faces there carries no smooth flag and opens by 1.3e-9 rad: above the angular resolution, so it counted as sharp, the chain ended at the vertex, and the round failed with NoCap. Expected: over the lever of the round that opening moves the contact points of the two balls by 1.3e-9, nothing against the tolerance of the vertex; the edges continue each other and are one chain."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 18
+edges = 36
+vertices = 20
+genus = 0
+volume = 608316.9804183539
+area = 63077.43806380419
+centroid = [-5.530249933682027, -0.11467205444381527, 18.20151151796446]

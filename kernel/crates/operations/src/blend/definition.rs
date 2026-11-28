@@ -749,8 +749,10 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
 /// opening there: by that lever the cross sections of both blends move apart); each of its faces is a face of `e` or
 /// joins one across smooth edges at `v`, and every other edge at `v` is smooth, a change of support and not an end; or
 /// both faces of `f` lie on the supports of `e`, whatever else ends at `v`.
-/// A stored smooth flag proves the join; without it the geometric opening at `v` decides it. A conservative flag
-/// left by an earlier operation must not change which chain is propagated or linked from explicit selections.
+/// A stored smooth flag proves the join; without it the geometric opening at `v` decides it, by the same lever as
+/// the tangents: an opening times L at most the tolerance of `v`, at least the angular resolution, moves the contact
+/// points of the two balls by no more than that tolerance and is none. A conservative flag left by an earlier
+/// operation must not change which chain is propagated or linked from explicit selections.
 fn continues(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
     continues_within(world, e, f, v, radius, None)
 }
@@ -796,10 +798,16 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
                 && !edge.is_slit()
                 && match edge.convexity(t) {
                     Convexity::Smooth => true,
-                    // At exactly the angle the kink is admitted, as it is for the tangents of the chain above.
-                    Convexity::Convex(a) | Convexity::Concave(a) => within.is_some_and(|within| {
-                        compare_with_tolerance(a, within, ANGULAR_RESOLUTION) != Comparison::Greater
-                    }),
+                    // An opening is an angle between the supports of the two balls, by which their contact points
+                    // move apart over the same lever as by the angle between the tangents of the chain: within the
+                    // angle the tolerance allows it is none, and at exactly the angle the kink is admitted, both as
+                    // for those tangents above. An angle is not negative.
+                    Convexity::Convex(a) | Convexity::Concave(a) => match classify(a, allowed) {
+                        Comparison::Less | Comparison::Within => true,
+                        Comparison::Greater => within.is_some_and(|within| {
+                            compare_with_tolerance(a, within, ANGULAR_RESOLUTION) != Comparison::Greater
+                        }),
+                    },
                 }
         }
     };
@@ -1443,9 +1451,16 @@ mod tests {
     /// the side edge from that vertex is smooth there and opens with the height, by 0.08 rad per unit near the bottom
     /// (each of its faces turns by the rise of the corner, 0.2 per unit, over half the side, 5).
     fn loft_whose_side_edge_is_smooth_at_the_bottom(world: &mut World) -> (BodyId, [EdgeId; 2], VertexId) {
-        let body = crate::blend_tests::pentagons_lofted(world, 10.0, 12.0, 0.0);
+        loft_with_the_corner_at(world, 10.0, 12.0)
+    }
+
+    /// The loft of two pentagons, the square of 10 with a fifth corner at x = `below` in the middle of its side
+    /// x = 10 at the bottom and at x = `above` at the top, with the two halves of that side at the bottom and the
+    /// vertex between them, from which the edge between their side faces rises.
+    fn loft_with_the_corner_at(world: &mut World, below: f64, above: f64) -> (BodyId, [EdgeId; 2], VertexId) {
+        let body = crate::blend_tests::pentagons_lofted(world, below, above, 0.0);
         crate::boolean_tests::name_all(world);
-        let corner = Vec3::new(10.0, 5.0, 0.0);
+        let corner = Vec3::new(below, 5.0, 0.0);
         let halves = [Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0)]
             .map(|end| crate::blend_tests::edge_between(world, body, end, corner));
         let vertex = world
@@ -1494,6 +1509,57 @@ mod tests {
         let chains = chains_of(&mut world, body, &halves, 0.05);
         assert_eq!(chains.len(), 1, "one round over the joint");
         assert_eq!(chains[0].edges.len(), 2);
+    }
+
+    /// The edge at `vertex` that is none of `halves`: the edge between their side faces.
+    fn side_edge(world: &World, halves: [EdgeId; 2], vertex: VertexId) -> EdgeId {
+        world
+            .vertex(vertex)
+            .edges()
+            .map(|x| x.id())
+            .find(|x| !halves.contains(x))
+            .expect("a third edge at the vertex")
+    }
+
+    #[test]
+    fn a_side_edge_that_opens_within_the_tolerance_of_the_joint_over_the_lever_of_the_blend_is_smooth_there() {
+        // The fifth corner stands 1e-6 beside the side x = 10 at both pentagons: the halves kink by 4e-7 rad, and the
+        // edge between their side faces opens by as much along its whole length. Without the smooth flag, as a
+        // boolean or an import leaves such an edge, its opening decides: over the lever of a round of r = 1 it moves
+        // the contact points by 6e-7, within the tolerance of the vertex.
+        let mut world = World::new();
+        let (body, halves, vertex) = loft_with_the_corner_at(&mut world, 10.0 + 1e-6, 10.0 + 1e-6);
+        let side = side_edge(&world, halves, vertex);
+        world.edge_mut(side).set_smooth(false);
+        let side = world.edge(side);
+        let opening = side.convexity(side.leaving(vertex).0);
+        assert!(
+            matches!(opening, Convexity::Convex(a) if a > 1e-7 && a < 1e-6),
+            "an opening far above the angular resolution, got {opening:?}"
+        );
+        assert!(continues(&world, halves[0], halves[1], vertex, 1.0));
+        assert!(meet_at_the_cross_section(&world, halves[0], halves[1], vertex, 1.0));
+        let chains = chains_of(&mut world, body, &halves, 1.0);
+        assert_eq!(chains.len(), 1, "one round over the joint");
+    }
+
+    #[test]
+    fn a_side_edge_that_opens_beyond_the_tolerance_of_the_joint_over_the_lever_is_a_joint_only_within_the_kink() {
+        // The corner stands 0.001 beside the side: the halves kink by 4e-4 rad, and so opens the side edge. Over the
+        // lever of r = 1 that is 4e-4, beyond the tolerance of the vertex: no joint of explicit selections. The
+        // propagation admits a kink of the tangents up to its angle, and with it the same opening of the side edge.
+        let mut world = World::new();
+        let (_, halves, vertex) = loft_with_the_corner_at(&mut world, 10.001, 10.001);
+        assert!(!world.edge(side_edge(&world, halves, vertex)).is_smooth());
+        assert!(!continues(&world, halves[0], halves[1], vertex, 1.0));
+        assert!(continues_within(
+            &world,
+            halves[0],
+            halves[1],
+            vertex,
+            1.0,
+            Some(PROPAGATION_ANGLE)
+        ));
     }
 
     #[test]
