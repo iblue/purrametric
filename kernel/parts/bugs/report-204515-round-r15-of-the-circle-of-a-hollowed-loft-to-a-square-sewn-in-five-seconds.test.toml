@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-28-204515: a loft from a circle to a square, hollowed with a wall of 9 and one face open; the outer circle rounded with r = 15 (Fillet 1), four rounds that meet in mitres. The round built, but took 5.2 s (6.7 s in the application), 5.0 s of it in the sewing: two of its mitres end on their side edges 0.004 beside the place where the contact curve of the larger round ends there, the cap edge of that round between the two places runs along the side edge, such a cap was refused, no end of the sheet was capped, and the sewing cut the four rounds against each other as whole surfaces. Expected: the cap edge is the stretch of the side edge, every end is capped in phase B, and the sewing has nothing to cut; 0.17 s."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 15
+edges = 36
+vertices = 24
+genus = 0
+volume = 310081.8739373061
+area = 72957.88914271025
+centroid = [0.00000000000001376546476059043, -0.000000000000038028334302638314, 48.660967593381265]
+
+# Measured 165 ms on the machine of the report; three times that.
+[budget.time_ms]
+"Fillet 1" = 500

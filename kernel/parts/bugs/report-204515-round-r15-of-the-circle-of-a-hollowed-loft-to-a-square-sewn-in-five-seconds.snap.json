@@ -1,0 +1,120 @@
+{
+  "test": "bugs/report-204515-round-r15-of-the-circle-of-a-hollowed-loft-to-a-square-sewn-in-five-seconds",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 15,
+      "edges": 36,
+      "vertices": 24,
+      "genus": 0,
+      "volume": 310081.8739373061,
+      "area": 72957.88914271025,
+      "centroid": [
+        1.376546476059043e-14,
+        -3.8028334302638314e-14,
+        48.660967593381265
+      ],
+      "min": [
+        -83.43205604647783,
+        -80.62790314296826,
+        -0.5813911016727322
+      ],
+      "max": [
+        83.43205604648114,
+        80.6279031429683,
+        113.53426574369249
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Hollow 1 · Offset(Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))",
+        "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 699,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 34,
+        "CurveEvaluations": 178350,
+        "FaceIntersections": 8,
+        "IsolationParts": 22850,
+        "LeafCopies": 4,
+        "MarchingSteps": 429,
+        "NewtonSolves": 5889,
+        "NewtonSteps": 8556,
+        "NotConverged": 17,
+        "Projections": 1125,
+        "QuadratureIntervals": 256,
+        "RootSteps": 939,
+        "SubdivisionPairs": 8,
+        "SurfaceEvaluations": 221556,
+        "SurfaceIntersections": 20
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 2,
+        "BlendSections": 3675,
+        "Classifications": 64,
+        "CurveEvaluations": 802020,
+        "CurveSurfaceIntersections": 62,
+        "Fits": 30,
+        "IsolationParts": 2360,
+        "LeafCopies": 18,
+        "MarchingSteps": 1030,
+        "NewtonSolves": 15339,
+        "NewtonSteps": 25041,
+        "NotConverged": 706,
+        "Projections": 4969,
+        "QuadratureIntervals": 416,
+        "RootSteps": 6735,
+        "SurfaceEvaluations": 391587,
+        "SurfaceIntersections": 12
+      }
+    }
+  ]
+}

@@ -4748,6 +4748,13 @@ fn rounds_of_collinear_edges_whose_side_edge_opens_above_them_meet_in_a_mitre() 
 /// The loft from the circle of radius 40 about the origin at z = 0 to the square of side 65 at z = 60, with the four
 /// arcs of its circle: its four side edges are smooth at the circle and open towards the corners of the square.
 fn circle_to_square_loft(world: &mut World) -> (BodyId, Vec<EdgeId>) {
+    circle_to_rectangle_loft(world, (32.5, 32.5))
+}
+
+/// The loft from the circle of radius 40 about the origin at z = 0 to the rectangle of the half sides `half` (along x
+/// and y) at z = 60, with the four arcs of its circle: its four side edges are smooth at the circle and open towards
+/// the corners of the rectangle. Symmetric about its diagonals only for a square.
+pub(crate) fn circle_to_rectangle_loft(world: &mut World, (hx, hy): (f64, f64)) -> (BodyId, Vec<EdgeId>) {
     use crate::loft::tests::{polygon, sheet};
     let circle = ProfileLoop {
         segments: vec![ProfileSegment {
@@ -4762,12 +4769,11 @@ fn circle_to_square_loft(world: &mut World) -> (BodyId, Vec<EdgeId>) {
         }],
         corners: vec![],
     };
-    let h = 32.5;
     let sections = [
         sheet(world, &[circle], 0.0, false),
         sheet(
             world,
-            &[polygon(&[(-h, -h), (h, -h), (h, h), (-h, h)], 60.0)],
+            &[polygon(&[(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)], 60.0)],
             60.0,
             false,
         ),
@@ -4782,7 +4788,7 @@ fn circle_to_square_loft(world: &mut World) -> (BodyId, Vec<EdgeId>) {
             Name::numbered(None, Token::Body, 2),
             crate::loft::operation_tests::namer(),
         )
-        .expect("a loft from a circle to a square");
+        .expect("a loft from a circle to a rectangle");
     for s in sections {
         world.remove_body(s);
     }
@@ -4827,6 +4833,32 @@ fn the_rounds_of_the_circle_of_a_loft_to_a_square_meet_in_four_mitres_at_small_a
     );
     assert_eq!(built(20.0), small);
     assert_eq!(built(30.0), small);
+}
+
+#[test]
+fn the_rounds_of_the_circle_of_a_loft_to_a_rectangle_meet_in_mitres_that_end_beside_their_side_edges() {
+    // The mitres of the four rounds of the circle of a loft to a rectangle of 60 by 56 are not symmetric: each ends
+    // on its side edge beside the place where the contact curve of the larger of its two rounds ends on that edge, at
+    // two of them only 0.001 to 0.003 beside it, where the rim of that round between the two places is the side edge
+    // itself. Four rounds, and per side edge a vertex and an edge more than on the loft to a square.
+    let built = |r: f64| {
+        let mut world = World::new();
+        let (body, arcs) = circle_to_rectangle_loft(&mut world, (30.0, 28.0));
+        let before = world.body(body).faces().count();
+        let blends = fillet(&mut world, body, &[(arcs, r)]).expect("four rounds").faces;
+        name_all(&mut world);
+        assert_eq!(
+            world.deep_check(Some(body)),
+            vec![],
+            "the full check of the body at r = {r}"
+        );
+        assert_eq!(blends.len(), 4, "a round per arc at r = {r}");
+        let b = world.body(body);
+        (b.faces().count() - before, b.edges().count(), b.vertices().count())
+    };
+    for r in [15.0, 20.0] {
+        assert_eq!(built(r), (4, 24, 16), "at r = {r}");
+    }
 }
 
 #[test]

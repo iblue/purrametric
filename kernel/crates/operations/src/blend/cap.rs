@@ -1066,10 +1066,12 @@ type WaySegments = (Vec<CapSegment>, Vec<CapJointPoint>);
 /// parameters, of the width `width`) between the two points `a` and `b` of the way (each with its tolerance): the
 /// branch of the blend surface and the surface of the face between them that runs across the band
 /// ([`GeometricAlgorithmsSurface::intersect_through`], in the range about the chord; its middle in `band`), running
-/// from a to b where it is `forward`; with the parameter of the branch at each of the `exits` (before b, after a), where it leaves the face for
-/// a cap point outside the support, and beyond which it runs outside the body. None where no branch runs between them across the band,
-/// the branch crosses the boundary of the face anywhere but at them and at the exits, misses an exit, or runs along
-/// the boundary. A branch inside the face shrinks it, one beside it lets it grow.
+/// from a to b where it is `forward`; with the parameter of the branch at each of the `exits` (before b, after a),
+/// where it leaves the face for a cap point outside the support, and beyond which it runs outside the body. Where the
+/// branch runs along the boundary of the face and no exit is asked, the cap edge is the stretch of the Edge there
+/// ([`edge_segment`]). None where no branch runs between them across the band, the branch crosses the boundary of
+/// the face anywhere but at them and at the exits, misses an exit, or runs along the boundary on no one Edge. A
+/// branch inside the face shrinks it, one beside it lets it grow.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] where the intersection or the crossings with the boundary of the face fail.
@@ -1145,10 +1147,15 @@ fn face_segment(
     }
     let middle = branch.pcurve_b.eval((branch.t0 + branch.t1) / 2.0);
     let on_boundary = match face.classify(middle) {
-        Containment::Inside | Containment::Outside => false,
-        Containment::Boundary(..) => true,
+        Containment::Inside | Containment::Outside => None,
+        Containment::Boundary(lane, _) => Some(lane),
     };
-    if inner || on_boundary {
+    if let Some(lane) = on_boundary
+        && exits.iter().all(Option::is_none)
+    {
+        return edge_segment(world, (edge, surface), face.lane_at(lane), [(a, a_tol), (b, b_tol)]);
+    }
+    if inner || on_boundary.is_some() {
         return Ok(None);
     }
     let segment = CapSegment {
@@ -1162,6 +1169,70 @@ fn face_segment(
         tol: larger_tolerance(tol, branch.tolerance()),
     };
     Ok(Some((segment, left)))
+}
+
+/// The cap edge between the points `a` and `b` of the way (each with its tolerance) where the cut of the blend surface
+/// `surface` of the blended `edge` with a Face runs along the boundary of that Face, on the Edge of `lane`: the
+/// stretch of that Edge between the feet of the two points on it ([`CapAgainst::Edge`]), with its curve on the blend
+/// fitted in the parameter of the Edge and its tolerance the distance of the stretch from the blend, at least that of
+/// the Edge. The mitre of two rounds that do not meet symmetrically ends on the Edge between their other supports
+/// beside the place where the contact curve of the larger round ends on it; between the two places that round touches
+/// its support within the tolerance, and its rim is the Edge. A point lies beside its foot by what its corner then
+/// has to enclose: None where that exceeds the largest local tolerance, or where both feet are one place of the Edge.
+/// None also where the Face beyond the Edge is no support of the blend: only a support ends at the Edge with its
+/// strip.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the curve of the stretch on the blend cannot be fitted.
+///
+/// # Cost
+/// Two projections onto the Edge and one fit of a curve on a surface.
+fn edge_segment(
+    world: &World,
+    (edge, surface): (EdgeId, &Surface),
+    lane: LaneRef<'_>,
+    [(a, a_tol), (b, b_tol)]: [(Vec3, f64); 2],
+) -> Result<Option<FaceCut>, BlendError> {
+    let failed = |why| BlendError::IntersectionFailed(BlendCell::Blend(edge), SewPartner::Face(lane.face().id()), why);
+    let along = lane.edge();
+    // Beyond the Edge lies a support of the blend, whose strip the Edge bounds there: that Face ends at the Edge, and
+    // the blend takes its place along it.
+    let capping = lane.face().id();
+    let beyond_is_a_support = along
+        .faces()
+        .any(|f| f.id() != capping && world.edge(edge).faces().any(|support| support.id() == f.id()));
+    if !beyond_is_a_support {
+        return Ok(None);
+    }
+    let curve = along.curve();
+    let tol = floored_tolerance(along.tolerance());
+    let [(ta, da), (tb, db)] = [a, b].map(|x| curve.project(x, along.t0(), along.t1()));
+    if exceeds_local_tolerance(da + a_tol + tol) || exceeds_local_tolerance(db + b_tol + tol) || same_parameter(ta, tb)
+    {
+        return Ok(None);
+    }
+    let forward = compare_exact(ta, tb, "the places of two points on one Edge, apart") == Ordering::Less;
+    let (t0, t1) = if forward { (ta, tb) } else { (tb, ta) };
+    let (on_blend, deviation) = curve.pcurve_on(surface, t0, t1, false).map_err(failed)?;
+    let off = pm_numerics::largest_exact(
+        pm_numerics::part_bounds(t0, t1, CAP_SAMPLES - 1).map(|t| {
+            let uv = on_blend.eval(t);
+            curve.eval(t).dist(surface.eval(uv.x, uv.y))
+        }),
+        0.0,
+        "distances of a curve from its feet, the largest of which bounds it; a tie changes nothing",
+    );
+    let segment = CapSegment {
+        against: CapAgainst::Edge(along.id()),
+        curve: curve.clone(),
+        t0,
+        t1,
+        forward,
+        on_blend,
+        on_face: lane.pcurve().clone(),
+        tol: larger_tolerance(tol, larger_tolerance(a_tol, b_tol)) + deviation + off,
+    };
+    Ok(Some((segment, [None, None])))
 }
 
 /// The cap edges of the way over `faces` between the points `stops` (each with its tolerance, one more than the faces),
@@ -1218,7 +1289,7 @@ fn way_segments(
         if let Some(t) = at_exits[0] {
             cut(start, t, beyond);
         }
-        cut(inner[0], inner[1], CapAgainst::Face(face));
+        cut(inner[0], inner[1], segment.against);
         if let Some(t) = at_exits[1] {
             cut(t, end, beyond);
         }
@@ -1436,6 +1507,10 @@ pub(super) enum CapAgainst {
     /// The surface of a face of the way beyond its boundary, outside the body: the cut runs on from where it leaves
     /// the face to a cap point outside the support ([`CapPointOn::Over`]), a free rim of the cap.
     Beyond(FaceId),
+    /// An Edge of a Face of the way along which the cut of the blend with that Face runs, within the tolerances: the
+    /// stretch of the Edge between two points of the way. The blend meets the Face along the Edge, and the Face beyond
+    /// the Edge ends there. The curve of the cap edge is that of the Edge, in its parameter.
+    Edge(EdgeId),
 }
 
 /// One edge of a cap: the cut of the blend with one face of its way or with the blend of another piece, from one point
@@ -1918,10 +1993,15 @@ impl PieceCap {
                     else {
                         return Ok(None);
                     };
+                    // Where the cap goes on from Y along an Edge of the body, Y lies on that Edge.
+                    let on_edge = walked_segments.first().and_then(|first| match first.against {
+                        CapAgainst::Edge(along) => Some((along, first.ends()[0])),
+                        CapAgainst::Face(_) | CapAgainst::Piece(_) | CapAgainst::Beyond(_) => None,
+                    });
                     joints.push(CapJointPoint {
                         position: y,
                         tol: y_tol,
-                        on_edge: None,
+                        on_edge,
                         seam: None,
                     });
                     joints.extend(walked_joints);

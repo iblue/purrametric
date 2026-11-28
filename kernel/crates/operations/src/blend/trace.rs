@@ -7132,6 +7132,7 @@ impl<'w> Builder<'w> {
                 CapAgainst::Face(face) => (SheetCurveKind::Cap(face, segment.on_face.clone()), None),
                 CapAgainst::Piece(other) => (SheetCurveKind::Mitre, Some([index.min(other), index.max(other)])),
                 CapAgainst::Beyond(_) => (SheetCurveKind::Free, None),
+                CapAgainst::Edge(edge) => (SheetCurveKind::OnEdge(edge), None),
             };
             // The mitre is one curve of both pieces, made by the first of them, between the same corners.
             let known = shared.and_then(|pair| self.mitres.get(&pair).copied());
@@ -11619,6 +11620,45 @@ mod tests {
     fn at(piece: &TracedPiece, u: f64, v: f64) -> (Vec2, Vec3) {
         let uv = piece.blended.on_surface(u, v);
         (uv, piece.blended.surface.eval(uv.x, uv.y))
+    }
+
+    #[test]
+    fn the_cap_of_the_larger_round_of_a_mitre_goes_on_along_the_edge_between_the_other_supports() {
+        // The circle of a loft to a rectangle of 60 by 56, rounded with r = 15: four rounds that meet in mitres. A
+        // mitre ends on the side edge between the other supports of its two rounds; at two of the four it ends 0.001
+        // beside the place where the contact curve of the larger round ends on that edge. Between the two places the
+        // cut of that round with the face beyond the edge runs along the edge, and its cap edge there is the stretch
+        // of the edge (at the other two the cut runs through the face, 0.24 long). Every end of the four pieces is
+        // capped in phase B, and the sewing has nothing left to cut.
+        let mut world = World::new();
+        let (body, arcs) = crate::blend_tests::circle_to_rectangle_loft(&mut world, (30.0, 28.0));
+        let spec = BlendChainSpec {
+            edges: arcs,
+            section: Arc::new(BlendSection::Circular(Law::Constant(15.0))),
+            skip_unblendable: false,
+        };
+        let options = BlendOptions::default();
+        let found = chains(&world, body, &[spec], |_| options.propagate).expect("the arcs can be rounded");
+        let traced = match trace(&world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
+            Tracing::Traced(traced) => *traced,
+            Tracing::Overlap(..) => panic!("the rounds of one ring overlap nothing"),
+        };
+        assert_eq!(traced.pieces.len(), 4, "a piece per arc");
+        assert!(
+            traced.pieces.iter().all(|piece| piece.caps.iter().all(Option::is_some)),
+            "every end is capped by its mitre"
+        );
+        let along_an_edge = traced
+            .pieces
+            .iter()
+            .flat_map(|piece| piece.caps.iter().flatten())
+            .flat_map(|cap| &cap.segments)
+            .filter(|segment| matches!(segment.against, super::super::cap::CapAgainst::Edge(_)))
+            .count();
+        assert_eq!(
+            along_an_edge, 2,
+            "at two mitres the larger round has a cap edge on the side edge"
+        );
     }
 
     #[test]
