@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-14-123957 with r = 4: the ridge is 10 long, and the cap at the apex of the pyramid reaches back along it to 12.3, beyond the cap of its other end: the two caps cross. The band is what has passed neither wall, with the cap turning from the one to the other where their cuts cross; that is not built, the caps are refused, and the faces at the ends find no path along the extended sheet (Operation.Blend.Unclosed). Before the caps of both ends were compared, the kernel built a body 16 mm^3 off here."
+# Only the failure is expected. The body below is the one before the round, 8 faces: the block under its roof.
+
+[fails]
+feature = "Fillet 11"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 389235.0327567066
+area = 35810.1695167756
+centroid = [-0.0000000000000064760640551451005, 5.429598581057281, 26.517971008888328]

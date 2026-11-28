@@ -526,7 +526,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     .extend([c.start, c.end].into_iter().flatten());
             }
         }
-        if let SheetCurveKind::ExtensionAcross(_, on) = &c.kind {
+        if let SheetCurveKind::ExtensionAcross(_, on) | SheetCurveKind::Seam(on) = &c.kind {
             for (f, _) in on {
                 beyond
                     .entry(*f)
@@ -1718,6 +1718,22 @@ fn imprint_supports(
                 pcurve: on_grows.clone(),
                 piece: None,
             });
+        }
+    }
+    // The seams of two Faces of a wall: links of the paths of both, which grow along them up to the cap.
+    for (i, c) in sheet.curves.iter().enumerate() {
+        let SheetCurveKind::Seam(on) = &c.kind else {
+            continue;
+        };
+        for (face, pcurve) in on {
+            for edge in pieces_of(split_pieces, curve_edges[i]) {
+                links.push(Link {
+                    face: *face,
+                    edge,
+                    pcurve: pcurve.clone(),
+                    piece: None,
+                });
+            }
         }
     }
     // The pieces of the contact curves beyond their supports and the cap edges: links of the paths of their supports
@@ -4090,6 +4106,7 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
             SheetCurveKind::Cross
             | SheetCurveKind::Extension(_)
             | SheetCurveKind::ExtensionAcross(..)
+            | SheetCurveKind::Seam(_)
             | SheetCurveKind::Free
             | SheetCurveKind::Off(..) => false,
         }

@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-14-123957: a block with a roof of planes; the ridge between two of them rises from the apex of a pyramid of three other planes and is rounded with r = 2 (Fillet 11). At the apex the contact curves leave their supports over the edges to the two outer faces of the pyramid; the middle face never reaches the band. The round failed with Unclosed for every radius: the cap was sought over all three faces in their order. Expected: the two outer faces grow along the line in which their planes meet, a new edge from the apex up to where it pierces the band, 6.48 before the apex under the ridge, and cap the round there."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 19
+vertices = 12
+genus = 0
+volume = 389199.5828995999
+area = 35774.806381557224
+centroid = [-0.000000000000005143104232810134, 5.429536058684526, 26.511209367958433]

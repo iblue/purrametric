@@ -1,0 +1,148 @@
+{
+  "test": "bugs/report-123957-round-r4-of-a-ridge-whose-caps-cross",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 9,
+    "name": "Fillet 11",
+    "error": "Operation.Blend.Unclosed"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 14,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 389235.0327567066,
+      "area": 35810.1695167756,
+      "centroid": [
+        -6.4760640551451005e-15,
+        5.429598581057281,
+        26.517971008888328
+      ],
+      "min": [
+        -50.00000000029433,
+        -49.99999999735121,
+        -7.063545730602006e-10
+      ],
+      "max": [
+        50.00000000000003,
+        58.94427190917942,
+        104.47213595487327
+      ],
+      "faceNames": [
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Extrude 2 · Side(Sketch 3 / Line 1)",
+        "Extrude 3 · Side(Sketch 4 / Line 1)",
+        "Extrude 3 · Side(Sketch 4 / Line 2)",
+        "Extrude 9 · End(Sketch 11 · Region() ‹Sketch 11: Twin, Bounded(Sketch 11 / Line 1 Left, Sketch 11 / Line 2 Right, Sketch 11 / Line 3 Right)›)",
+        "Extrude 9 · Side(Sketch 11 / Line 1)",
+        "Extrude 9 · Side(Sketch 11 / Line 2)",
+        "Extrude 9 · Side(Sketch 11 / Line 3)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 312,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 35,
+        "LeafCopies": 2,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 145,
+        "Classifications": 351,
+        "CurveEvaluations": 3332,
+        "CurveSurfaceIntersections": 55,
+        "FaceIntersections": 18,
+        "LeafCopies": 11,
+        "Projections": 1611,
+        "SurfaceEvaluations": 794,
+        "SurfaceIntersections": 18
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 35,
+        "LeafCopies": 2,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 170,
+        "Classifications": 190,
+        "CurveEvaluations": 2704,
+        "CurveSurfaceIntersections": 60,
+        "FaceIntersections": 20,
+        "LeafCopies": 19,
+        "Projections": 1437,
+        "SurfaceEvaluations": 512,
+        "SurfaceIntersections": 20
+      }
+    },
+    {
+      "feature": "Sketch 11",
+      "counters": {
+        "CurveEvaluations": 35,
+        "LeafCopies": 1,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 9",
+      "counters": {
+        "CandidatePairs": 150,
+        "Classifications": 139,
+        "CurveEvaluations": 1830,
+        "CurveSurfaceIntersections": 56,
+        "FaceIntersections": 21,
+        "LeafCopies": 11,
+        "Projections": 995,
+        "SurfaceEvaluations": 479,
+        "SurfaceIntersections": 21
+      }
+    },
+    {
+      "feature": "Fillet 11",
+      "counters": {
+        "Classifications": 31,
+        "CurveEvaluations": 2746,
+        "CurveSurfaceIntersections": 38,
+        "IsolationParts": 1576,
+        "LeafCopies": 17,
+        "NewtonSolves": 133,
+        "NewtonSteps": 156,
+        "Projections": 543,
+        "RootSteps": 222,
+        "SurfaceEvaluations": 1050,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

@@ -1,0 +1,405 @@
+//! The wall at an open end of a chain: Faces that border the strips of the chain there, beyond the Edges of each
+//! support from the Vertex where the chain ends out to where its contact curve leaves it, and around that Vertex from
+//! one support to the other. The wall ends the band of the blend (`super::cap`).
+//!
+//! The wall is a piece of the boundary of the Body. The solid behind it is what its Faces bound when each is continued
+//! along its Surface: across a convex Edge of the Body between two of them the intersection of their material sides,
+//! across a concave one their union. So the Faces joined by convex Edges form groups, and the solid is the union over
+//! the groups of the intersection of the material sides within each. A Face that appears twice counts once.
+//!
+//! The cap of the band is a part of the boundary of that solid: it runs on the Surface of a Face of the wall where the
+//! solid ends at that Surface ([`Wall::ends_at`]), and turns from one Surface to another where the solid has an edge
+//! of both ([`Wall::turns_at`]).
+//!
+//! A Surface continued far beyond its Face says nothing there: a cylinder closes on itself, and its other side is no
+//! side of the Face. So a wall is made of the Faces that meet where it is asked, the two Faces of a turn of the cap
+//! with those between them, and asked at that turn; the sides against the two Faces of the turn come from the
+//! directions of the cap edges there, the sides against those between from the place of the turn.
+
+use pm_face_algorithms::Convexity;
+use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::SurfaceEval;
+use pm_numerics::{Box2, Comparison, DisjointSets, Vec3, classify, floored_tolerance};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{EdgeId, FaceId, VertexId, World};
+
+/// The wall at an open end of a chain (see the module).
+///
+/// Invariant: `faces` holds each Face once; `regions` holds one range per Face, the box of its parameters grown by the
+/// reach the wall was made with; `groups` are the classes of the Faces under the joints that are convex or smooth
+/// Edges of the Body, as indices into `faces`, each Face in exactly one. Established by [`Wall::new`].
+#[derive(Clone, Debug)]
+pub(super) struct Wall {
+    /// The Faces, each once, in the order of the way.
+    faces: Vec<FaceId>,
+    /// Per Face the range of the parameters of its Surface in which its side is asked.
+    regions: Vec<Box2>,
+    /// The Faces joined by convex Edges of the Body.
+    groups: Vec<Vec<usize>>,
+}
+
+impl Wall {
+    /// The wall of the Faces `faces` with the joints `joints` between them, each an Edge of two of them with the
+    /// Vertex where the way turns from one to the other; the sides of its Faces are asked as far as `reach` beyond
+    /// them. A joint is convex where its Edge is a convex or a smooth Edge of the Body at that Vertex; a joint whose
+    /// Edge has not exactly two lanes, in two Faces of the wall, joins nothing.
+    ///
+    /// # Preconditions
+    /// `reach` is positive; every Vertex of a joint is a Vertex of its Edge.
+    ///
+    /// # Cost
+    /// Per Face the range of its Surface, per joint the convexity of its Edge at one place.
+    pub fn new(
+        world: &World,
+        faces: &[FaceId],
+        joints: impl IntoIterator<Item = (EdgeId, VertexId)>,
+        reach: f64,
+    ) -> Wall {
+        let mut distinct: Vec<FaceId> = Vec::with_capacity(faces.len());
+        for &f in faces {
+            if !distinct.contains(&f) {
+                distinct.push(f);
+            }
+        }
+        let regions = distinct
+            .iter()
+            .map(|&f| {
+                let face = world.face(f);
+                face.surface().grown_range(face.uv_box(), reach)
+            })
+            .collect();
+        let mut sets = DisjointSets::new(distinct.len());
+        for (edge, vertex) in joints {
+            let e = world.edge(edge);
+            let mut lanes = e.lanes();
+            let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
+                continue;
+            };
+            let at = |f: FaceId| distinct.iter().position(|&g| g == f);
+            let (Some(fa), Some(fb)) = (at(a.face().id()), at(b.face().id())) else {
+                continue;
+            };
+            if fa == fb {
+                continue;
+            }
+            match e.convexity(e.leaving(vertex).0) {
+                Convexity::Convex(_) | Convexity::Smooth => sets.union(fa, fb),
+                Convexity::Concave(_) => {}
+            }
+        }
+        Wall {
+            faces: distinct,
+            regions,
+            groups: sets.groups(),
+        }
+    }
+
+    /// The Faces of the wall, each once.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn faces(&self) -> &[FaceId] {
+        &self.faces
+    }
+
+    /// On which side of the Surface of the Face `f` (an index into the Faces) the point `y` lies, within the tolerance
+    /// `tol`: `Less` on its material side, `Greater` on the other, `Within` on the Surface. The Surface is continued
+    /// beyond the Face: its nearest point within the range of the Face decides, with the normal of the Face there.
+    /// `Within` also where the Surface has no normal there.
+    ///
+    /// # Preconditions
+    /// `f` is an index into the Faces of the wall; `tol` is positive.
+    ///
+    /// # Cost
+    /// A projection onto the Surface and its normal there.
+    pub fn side(&self, world: &World, f: usize, y: Vec3, tol: f64) -> Comparison {
+        let face = world.face(self.faces[f]);
+        let (uv, _) = face.surface().project(y, self.regions[f]);
+        let foot = face.surface().eval(uv.x, uv.y);
+        let Some(normal) = face.normal(uv).normalized() else {
+            return Comparison::Within;
+        };
+        classify((y - foot).dot(normal), floored_tolerance(tol))
+    }
+
+    /// The sides of `y` against the Surfaces of all Faces of the wall, within `tol` ([`Wall::side`]).
+    ///
+    /// # Cost
+    /// One side per Face.
+    pub fn sides(&self, world: &World, y: Vec3, tol: f64) -> Vec<Comparison> {
+        (0..self.faces.len()).map(|f| self.side(world, f, y, tol)).collect()
+    }
+
+    /// Whether a point with the sides `sides` (one per Face, [`Wall::sides`]) lies in the solid behind the wall:
+    /// `Less` in it, `Greater` before the wall, `Within` on the boundary of the solid or undecided. The union over the
+    /// groups of the intersection of the material sides of their Faces, in three values: an intersection is left where
+    /// one side is, held where all are; a union is held where one member is, left where all are.
+    ///
+    /// # Preconditions
+    /// `sides` holds one side per Face of the wall.
+    ///
+    /// # Cost
+    /// O(Faces).
+    pub fn holds(&self, sides: &[Comparison]) -> Comparison {
+        assert!(sides.len() == self.faces.len(), "one side per Face of the wall");
+        let mut union = Comparison::Greater;
+        for group in &self.groups {
+            let mut meet = Comparison::Less;
+            for &f in group {
+                meet = match (meet, sides[f]) {
+                    (Comparison::Greater, _) | (_, Comparison::Greater) => Comparison::Greater,
+                    (Comparison::Within, _) | (_, Comparison::Within) => Comparison::Within,
+                    (Comparison::Less, Comparison::Less) => Comparison::Less,
+                };
+            }
+            union = match (union, meet) {
+                (Comparison::Less, _) | (_, Comparison::Less) => Comparison::Less,
+                (Comparison::Within, _) | (_, Comparison::Within) => Comparison::Within,
+                (Comparison::Greater, Comparison::Greater) => Comparison::Greater,
+            };
+        }
+        union
+    }
+
+    /// Whether the solid behind the wall ends at the Surface of the Face `f` at a point of that Surface with the sides
+    /// `sides` against the other Faces: the solid holds the points beside it on the material side of that Surface and
+    /// not those on the other. None where that is undecided: the point lies on the Surface of another Face that
+    /// matters there as well.
+    ///
+    /// # Preconditions
+    /// `sides` holds one side per Face of the wall; `f` is an index into them.
+    ///
+    /// # Cost
+    /// O(Faces).
+    pub fn ends_at(&self, sides: &[Comparison], f: usize) -> Option<bool> {
+        let mut sides = sides.to_vec();
+        sides[f] = Comparison::Less;
+        let inside = self.holds(&sides);
+        sides[f] = Comparison::Greater;
+        let outside = self.holds(&sides);
+        match (inside, outside) {
+            (Comparison::Less, Comparison::Greater) => Some(true),
+            (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => Some(false),
+            (Comparison::Within, _) | (_, Comparison::Within) | (Comparison::Greater, Comparison::Less) => None,
+        }
+    }
+
+    /// Whether the solid behind the wall has an edge of the Surfaces of the Faces `f` and `g` at a point of both with
+    /// the sides `sides` against the other Faces: whether a point beside it lies in the solid depends on its side of
+    /// each of the two. None where that is undecided ([`Wall::ends_at`]).
+    ///
+    /// # Preconditions
+    /// `sides` holds one side per Face of the wall; `f` and `g` are different indices into them.
+    ///
+    /// # Cost
+    /// O(Faces).
+    pub fn turns_at(&self, sides: &[Comparison], f: usize, g: usize) -> Option<bool> {
+        assert!(f != g, "an edge of the solid lies on two Surfaces");
+        let mut sides = sides.to_vec();
+        // The solid ends at the Surface of f for one side of g, and at that of g for one side of f.
+        let mut matters = [false, false];
+        for (n, (a, b)) in [(f, g), (g, f)].into_iter().enumerate() {
+            for side in [Comparison::Less, Comparison::Greater] {
+                sides[b] = side;
+                matters[n] |= self.ends_at(&sides, a)?;
+            }
+        }
+        Some(matters[0] && matters[1])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3};
+    use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
+
+    use super::Wall;
+    use crate::boolean_tests::{block, prism};
+
+    /// How close a point of a test lies to the one it names.
+    const NEAR: f64 = 1e-9;
+
+    /// How far beyond its Faces a wall of the tests is asked.
+    const REACH: f64 = 5.0;
+
+    /// The Face of `body` whose plane holds the three points.
+    fn face_through(world: &World, body: BodyId, points: [Vec3; 3]) -> FaceId {
+        use pm_geometric_algorithms::GeometricAlgorithmsSurface;
+        use pm_oriented_geometry::OrientedFaceRef;
+        world
+            .body(body)
+            .faces()
+            .find(|f| {
+                let region = f.surface().grown_range(f.uv_box(), REACH);
+                points.iter().all(|&p| f.surface().project(p, region).1 < NEAR)
+            })
+            .map(|f| f.id())
+            .expect("the body has the Face")
+    }
+
+    /// The Edge of `body` from `a` to `b`, either way, and its Vertex at `a`.
+    fn edge_from(world: &World, body: BodyId, a: Vec3, b: Vec3) -> (EdgeId, VertexId) {
+        let at = |v: Option<pm_topology::VertexRef<'_>>, p: Vec3| v.is_some_and(|v| v.point().dist(p) < NEAR);
+        let edge = world
+            .body(body)
+            .edges()
+            .find(|e| (at(e.start(), a) && at(e.end(), b)) || (at(e.start(), b) && at(e.end(), a)))
+            .expect("the body has the Edge");
+        let vertex = edge
+            .vertices()
+            .find(|v| v.point().dist(a) < NEAR)
+            .expect("the Edge has the Vertex");
+        (edge.id(), vertex.id())
+    }
+
+    /// A block from the origin to (10, 10, 10) with its Faces x = 10 and y = 10 and the Edge between them from
+    /// (10, 10, 10) down.
+    fn corner_of_a_block(world: &mut World) -> (FaceId, FaceId, (EdgeId, VertexId)) {
+        let body = block(world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let x = face_through(
+            world,
+            body,
+            [
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::new(10.0, 10.0, 0.0),
+                Vec3::new(10.0, 0.0, 10.0),
+            ],
+        );
+        let y = face_through(
+            world,
+            body,
+            [
+                Vec3::new(0.0, 10.0, 0.0),
+                Vec3::new(10.0, 10.0, 0.0),
+                Vec3::new(0.0, 10.0, 10.0),
+            ],
+        );
+        let joint = edge_from(world, body, Vec3::new(10.0, 10.0, 10.0), Vec3::new(10.0, 10.0, 0.0));
+        (x, y, joint)
+    }
+
+    /// An L-shaped prism whose inner corner lies at (5, 5): its Faces x = 5 (for y from 5 to 10) and y = 5 (for x
+    /// from 5 to 10), and the concave Edge between them from its upper end down.
+    fn inner_corner_of_an_l(world: &mut World) -> (FaceId, FaceId, (EdgeId, VertexId)) {
+        let outline = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 5.0),
+            (5.0, 5.0),
+            (5.0, 10.0),
+            (0.0, 10.0),
+        ];
+        let body = prism(world, 1, &outline);
+        let heights = || world.body(body).vertices().map(|v| v.point().z);
+        let (bottom, top) = (
+            heights().fold(f64::INFINITY, f64::min),
+            heights().fold(f64::NEG_INFINITY, f64::max),
+        );
+        let x = face_through(
+            world,
+            body,
+            [
+                Vec3::new(5.0, 5.0, bottom),
+                Vec3::new(5.0, 10.0, bottom),
+                Vec3::new(5.0, 5.0, top),
+            ],
+        );
+        let y = face_through(
+            world,
+            body,
+            [
+                Vec3::new(5.0, 5.0, bottom),
+                Vec3::new(10.0, 5.0, bottom),
+                Vec3::new(5.0, 5.0, top),
+            ],
+        );
+        let joint = edge_from(world, body, Vec3::new(5.0, 5.0, top), Vec3::new(5.0, 5.0, bottom));
+        (x, y, joint)
+    }
+
+    #[test]
+    fn behind_one_face_lies_what_lies_on_its_material_side() {
+        let mut world = World::new();
+        let (x, _, _) = corner_of_a_block(&mut world);
+        let wall = Wall::new(&world, &[x], [], REACH);
+        let at = |px: f64| wall.holds(&wall.sides(&world, Vec3::new(px, 5.0, 5.0), LINEAR_RESOLUTION));
+        assert_eq!(at(9.0), Comparison::Less, "in the block");
+        assert_eq!(at(11.0), Comparison::Greater, "before the Face");
+        assert_eq!(at(10.0), Comparison::Within, "on the Face");
+        // The Surface is continued beyond the Face.
+        let beside = wall.holds(&wall.sides(&world, Vec3::new(9.0, 13.0, 5.0), LINEAR_RESOLUTION));
+        assert_eq!(beside, Comparison::Less, "behind the plane beside the Face");
+    }
+
+    #[test]
+    fn across_a_convex_edge_the_solid_behind_the_wall_is_the_intersection_of_the_material_sides() {
+        let mut world = World::new();
+        let (x, y, joint) = corner_of_a_block(&mut world);
+        let wall = Wall::new(&world, &[x, y], [joint], REACH);
+        let at = |px: f64, py: f64| wall.holds(&wall.sides(&world, Vec3::new(px, py, 5.0), LINEAR_RESOLUTION));
+        assert_eq!(at(9.0, 9.0), Comparison::Less, "behind both");
+        assert_eq!(at(11.0, 9.0), Comparison::Greater, "before the one");
+        assert_eq!(at(9.0, 11.0), Comparison::Greater, "before the other");
+        assert_eq!(at(11.0, 11.0), Comparison::Greater, "before both");
+    }
+
+    #[test]
+    fn across_a_concave_edge_the_solid_behind_the_wall_is_the_union_of_the_material_sides() {
+        let mut world = World::new();
+        let (x, y, joint) = inner_corner_of_an_l(&mut world);
+        let wall = Wall::new(&world, &[x, y], [joint], REACH);
+        let z = world.edge(joint.0).middle().z;
+        let at = |px: f64, py: f64| wall.holds(&wall.sides(&world, Vec3::new(px, py, z), LINEAR_RESOLUTION));
+        assert_eq!(at(4.0, 4.0), Comparison::Less, "behind both");
+        assert_eq!(at(6.0, 4.0), Comparison::Less, "behind the one");
+        assert_eq!(at(4.0, 6.0), Comparison::Less, "behind the other");
+        assert_eq!(at(6.0, 6.0), Comparison::Greater, "before both, in the corner");
+    }
+
+    #[test]
+    fn a_face_given_twice_counts_once() {
+        let mut world = World::new();
+        let (x, y, joint) = corner_of_a_block(&mut world);
+        let wall = Wall::new(&world, &[x, y, x], [joint], REACH);
+        assert_eq!(wall.faces(), &[x, y]);
+    }
+
+    #[test]
+    fn the_solid_has_an_edge_where_both_surfaces_end_it() {
+        let mut world = World::new();
+        let (x, y, joint) = corner_of_a_block(&mut world);
+        let convex = Wall::new(&world, &[x, y], [joint], REACH);
+        // On the Edge of the block both Faces end the solid; with the general case: a point beside it lies in the
+        // solid exactly on the material side of both.
+        let on_edge = convex.sides(&world, Vec3::new(10.0, 10.0, 5.0), LINEAR_RESOLUTION);
+        assert_eq!(convex.turns_at(&on_edge, 0, 1), Some(true));
+        assert_eq!(
+            convex.ends_at(&on_edge, 0),
+            None,
+            "the other Surface runs through the point as well"
+        );
+        // Inside the Face x = 10 only that Face ends the solid.
+        let on_face = convex.sides(&world, Vec3::new(10.0, 5.0, 5.0), LINEAR_RESOLUTION);
+        assert_eq!(convex.ends_at(&on_face, 0), Some(true));
+        // On the plane of that Face beyond the Edge, before the other Face, nothing ends there.
+        let beyond = convex.sides(&world, Vec3::new(10.0, 12.0, 5.0), LINEAR_RESOLUTION);
+        assert_eq!(convex.ends_at(&beyond, 0), Some(false));
+    }
+
+    #[test]
+    fn across_a_concave_edge_a_surface_ends_the_solid_only_before_the_other() {
+        let mut world = World::new();
+        let (x, y, joint) = inner_corner_of_an_l(&mut world);
+        let concave = Wall::new(&world, &[x, y], [joint], REACH);
+        let z = world.edge(joint.0).middle().z;
+        // The Face x = 5 itself, for y above 5: the solid ends there.
+        let on_face = concave.sides(&world, Vec3::new(5.0, 7.0, z), LINEAR_RESOLUTION);
+        assert_eq!(concave.ends_at(&on_face, 0), Some(true));
+        // Its plane continued into the material, for y below 5, lies behind the other Face.
+        let in_material = concave.sides(&world, Vec3::new(5.0, 3.0, z), LINEAR_RESOLUTION);
+        assert_eq!(concave.ends_at(&in_material, 0), Some(false));
+        let on_edge = concave.sides(&world, Vec3::new(5.0, 5.0, z), LINEAR_RESOLUTION);
+        assert_eq!(concave.turns_at(&on_edge, 0, 1), Some(true));
+    }
+}

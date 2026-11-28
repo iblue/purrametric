@@ -157,6 +157,10 @@ pub(super) enum SheetCurveKind {
     /// with a support that goes on past the vertex at the end of its chain, from that vertex up to the contact curve
     /// it ends. Per face its curve there: the support of that contact curve first, then the face that grows.
     ExtensionAcross(Option<EdgeId>, [(FaceId, PCurve); 2]),
+    /// The seam of two Faces of the wall at the end of a chain that share a Vertex there but no Edge (`super::wall`):
+    /// the cut of their Surfaces from that Vertex to the turn of the cap where it pierces the blend. Both Faces grow
+    /// along it up to the cap, and it becomes the Edge between them. Per Face its curve there.
+    Seam([(FaceId, PCurve); 2]),
     /// A rim that borders no face of the body: the end of a sheet beyond a cap or a mitre, the piece of a contact
     /// curve beyond the place where the mitre of its blend begins, and beside a piece trimmed at its apex the piece of
     /// the contact curve beyond the cut with the blend across it and the part of the cross curve below the apex. A
@@ -252,6 +256,7 @@ impl SheetCurveKind {
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Extension(_)
             | SheetCurveKind::ExtensionAcross(..)
+            | SheetCurveKind::Seam(_)
             | SheetCurveKind::Free
             | SheetCurveKind::Section => None,
         }
@@ -271,6 +276,7 @@ impl SheetCurveKind {
             | SheetCurveKind::OnEdge(_)
             | SheetCurveKind::Extension(_)
             | SheetCurveKind::ExtensionAcross(..)
+            | SheetCurveKind::Seam(_)
             | SheetCurveKind::Free
             | SheetCurveKind::Section => None,
         }
@@ -290,7 +296,9 @@ impl SheetCurveKind {
             SheetCurveKind::OnEdge(e) | SheetCurveKind::Extension(e) => {
                 world.edge(*e).lanes().any(|l| faces.contains(&l.face().id()))
             }
-            SheetCurveKind::ExtensionAcross(_, on) => on.iter().any(|(f, _)| faces.contains(f)),
+            SheetCurveKind::ExtensionAcross(_, on) | SheetCurveKind::Seam(on) => {
+                on.iter().any(|(f, _)| faces.contains(f))
+            }
             _ => self.surface_of().is_some_and(|f| faces.contains(&f)),
         }
     }

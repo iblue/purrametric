@@ -99,6 +99,7 @@ mod sheet;
 mod sheet_body;
 mod stitch;
 mod trace;
+mod wall;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;

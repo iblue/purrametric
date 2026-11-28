@@ -83,7 +83,7 @@ use pm_topology::{
 };
 use pm_trace::{Module, Span, Trace};
 
-use super::cap::{CapAgainst, CapEnd, CapPointOn, MitreEnd, PieceCap, SideWay, cap_points, side_way};
+use super::cap::{CapAgainst, CapCut, CapEnd, CapPointOn, CapSeam, MitreEnd, PieceCap, SideWay, cap_points, side_way};
 use super::definition::{Chain, RunOut};
 use super::sheet::{
     AcrossTheData, CornerOn, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse, align_uses,
@@ -115,7 +115,9 @@ fn curve_role(kind: &SheetCurveKind) -> &'static str {
         SheetCurveKind::Contact(..) => "sheet.contact",
         SheetCurveKind::Cross => "sheet.cross",
         SheetCurveKind::OnEdge(_) => "sheet.on-edge",
-        SheetCurveKind::Extension(_) | SheetCurveKind::ExtensionAcross(..) => "sheet.extension",
+        SheetCurveKind::Extension(_) | SheetCurveKind::ExtensionAcross(..) | SheetCurveKind::Seam(_) => {
+            "sheet.extension"
+        }
         SheetCurveKind::Free => "sheet.free",
         SheetCurveKind::Off(..) => "sheet.off",
         SheetCurveKind::Section | SheetCurveKind::EndOn(..) | SheetCurveKind::RunOut(..) => "sheet.end",
@@ -6847,6 +6849,7 @@ impl<'w> Builder<'w> {
                         (|uv| blended.place_of(uv, end).x, &piece.contact(0).curve),
                         cap,
                         k,
+                        self.along,
                     )?
                     else {
                         return Ok(());
@@ -6895,7 +6898,9 @@ impl<'w> Builder<'w> {
                             outer: &other.outer,
                         },
                     ];
-                    let Some([at_i, at_j]) = PieceCap::mitred(world, pair, (corner.position, corner.tol), v)? else {
+                    let Some([at_i, at_j]) =
+                        PieceCap::mitred(world, pair, (corner.position, corner.tol), v, self.along)?
+                    else {
                         return Ok(());
                     };
                     found.insert((i, k), at_i);
@@ -6951,18 +6956,37 @@ impl<'w> Builder<'w> {
             }
             capped.push((i, k, cap));
         }
-        // Between the caps of both ends of a piece each contact curve keeps a length: caps that cross on a side end
-        // the piece before it begins there.
-        let crossing = capped.iter().any(|(i, k, a)| {
-            *k == 0
-                && capped.iter().any(|(j, l, b)| {
-                    j == i
-                        && *l == 1
-                        && (0..2).any(|side| compare_parameters(a.places[side], b.places[side]) != Comparison::Less)
-                })
-        });
-        if crossing {
-            return Ok(());
+        // A cap lies within its piece. Between the caps of both ends of a piece each contact curve keeps a length, and
+        // the two caps do not cross: caps that cross end the piece before it begins there, and the band is what lies
+        // before both. Towards an end that is no cap, a cap ends before the cross section of that end.
+        for (i, k, cap) in &capped {
+            let piece = &traced[*i];
+            if let Some((_, _, other)) = capped.iter().find(|(j, l, _)| j == i && l != k) {
+                if *k == 1 {
+                    continue;
+                }
+                let no_length =
+                    (0..2).any(|side| compare_parameters(cap.places[side], other.places[side]) != Comparison::Less);
+                let crossing = cap.crosses(other).map_err(|why| {
+                    BlendError::IntersectionFailed(
+                        BlendCell::Blend(piece.edge),
+                        super::SewPartner::Sheet(BlendCell::Blend(piece.edge)),
+                        why,
+                    )
+                })?;
+                if no_length || crossing {
+                    return Ok(());
+                }
+            } else {
+                let (far, beyond) = if *k == 0 {
+                    (piece.range.1, Comparison::Less)
+                } else {
+                    (piece.range.0, Comparison::Greater)
+                };
+                if compare_parameters(cap.inner, far) != beyond {
+                    return Ok(());
+                }
+            }
         }
         for (i, k, found) in capped {
             let piece = &mut traced[i];
@@ -7033,10 +7057,31 @@ impl<'w> Builder<'w> {
                  changes nothing",
             );
             let tol = larger_tolerance(joint.tol, larger_tolerance(before.tol, after.tol)) + gap;
-            let on = joint.on_edge.map_or(CornerOn::Nothing, |(edge, t)| {
-                CornerOn::on_edge(self.world.edge(edge), t)
-            });
-            stops.push(self.corners.add(joint.position, tol, on));
+            let corner = match (&joint.seam, joint.on_edge) {
+                // The two Faces of the turn grow along the continuation of the Edge between them up to the cap: a
+                // continuation that ends inside the piece, a link of the paths of both.
+                (Some(CapSeam::Continued(edge, s, c)), _) => {
+                    let corner = self.add_extension(Pierced {
+                        edge: *edge,
+                        s_v: c.s_v,
+                        s: *s,
+                        curve: c.curve.clone(),
+                        beyond_data: c.beyond_data.clone(),
+                        position: joint.position,
+                        tol,
+                        on: CornerOn::Nothing,
+                    });
+                    self.inner.insert((index, corner));
+                    corner
+                }
+                (Some(CapSeam::Cut(cut)), _) => self.add_seam(cut, joint.position, tol),
+                (None, Some((edge, t))) => {
+                    let on = CornerOn::on_edge(self.world.edge(edge), t);
+                    self.corners.add(joint.position, tol, on)
+                }
+                (None, None) => self.corners.add(joint.position, tol, CornerOn::Nothing),
+            };
+            stops.push(corner);
         }
         stops.push(corners[1]);
         let mut uses = Vec::with_capacity(cap.segments.len());
@@ -8818,6 +8863,29 @@ impl<'w> Builder<'w> {
             tol: floored_tolerance(e.tolerance()),
             kind: SheetCurveKind::Extension(e.id()),
             beyond_data: c.beyond_data.clone(),
+        });
+        corner
+    }
+
+    /// The seam `cut` of two Faces of a wall as a curve of the sheet ([`SheetCurveKind::Seam`]), from the corner on its
+    /// Vertex to a corner at the turn of the cap where it ends, at `position` with the tolerance `tol`, which it
+    /// returns: both Faces grow along it up to the cap.
+    fn add_seam(&mut self, cut: &CapCut, position: Vec3, tol: f64) -> usize {
+        let corner = self.corners.add(position, tol, CornerOn::Nothing);
+        let vertex = self.world.vertex(cut.vertex);
+        let at_v = self
+            .corners
+            .add(vertex.point(), vertex.tolerance(), CornerOn::Vertex(cut.vertex));
+        let (start, end) = if cut.from_start { (at_v, corner) } else { (corner, at_v) };
+        self.curves.push(SheetCurve {
+            curve: cut.curve.clone(),
+            t0: cut.t0,
+            t1: cut.t1,
+            start: Some(start),
+            end: Some(end),
+            tol: cut.tol,
+            kind: SheetCurveKind::Seam(cut.on.clone()),
+            beyond_data: None,
         });
         corner
     }
