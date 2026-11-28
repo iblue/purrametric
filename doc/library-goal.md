@@ -1,57 +1,57 @@
-# Ziel: 9000 korrekte Teile in CADFS 10000
+# Goal: 9000 correct parts in CADFS 10000
 
-## Ziel
+## Goal
 
-Der Lauf der Library über 10.000 Teile der aufbereiteten Programme (`cargo run --release -p pm-testing -- library run --data <daten> --limit 10000`, Bericht `kernel/library/report.md`) baut mindestens 9000 Teile korrekt. Stand beim Start (22. November 2026, `5997914a`): 6242 korrekt, 3335 Unsupported, 194 FeatureFailed, 136 Built, 59 TranslationFailed, 26 ReferenceFailed, 6 Bug, 2 Invalid.
+The library run over 10,000 parts of the prepared programs (`cargo run --release -p pm-testing -- library run --data <data> --limit 10000`, report `kernel/library/report.md`) builds at least 9000 parts correctly. Status at the start (2026-11-22, `5997914a`): 6242 correct, 3335 Unsupported, 194 FeatureFailed, 136 Built, 59 TranslationFailed, 26 ReferenceFailed, 6 Bug, 2 Invalid.
 
-## Prinzip
+## Principle
 
-Jede Operation von CADFS wird zum Feature des Kernels, das dasselbe tut; fehlt es, bekommt der Kernel das Feature (mit Protokoll, Datei und UI, wie jedes Feature), nicht der Translator eine Nachbildung. Jede Query wird strukturell übersetzt, nie über Positionen oder über Sonderregeln für einzelne Teile. Fortschritt wird am Lauf gemessen: Jeder Schritt läuft über die 10.000 Teile, wird mit 0 Regressionen aufgezeichnet und committet.
+Every operation of CADFS becomes the feature of the kernel that does the same; if it is missing, the kernel gets the feature (with protocol, file and UI, like every feature), not the translator an emulation. Every query is translated structurally, never via positions or via special rules for individual parts. Progress is measured on the run: every step runs over the 10,000 parts, is recorded with 0 regressions and committed.
 
-Der Bericht nennt pro Teil nur den ersten Grund. Hinter jedem Block können weitere stehen; die Zahlen sind obere Schranken dessen, was ein Block bringt.
+The report names only the first reason per part. Behind each block there can be more; the numbers are upper bounds of what a block brings.
 
-## Blöcke (erster Grund, Teile)
+## Blocks (first reason, parts)
 
-Voller Lauf auf `a94e1202e`: 8210 korrekt (eine Regression, 00247639, beim IMPRINT-Zweig). Danach auf main: Knicke in Splines aus STEP (Zweig, ~+46), Domain des Extrude, Schalter des Circular Patterns, Sketch auf Regionen (+24). Vorher seit 8089 (`d6c14cfdc`): Achse des Revolve aus Kreis, Bogen oder Rotationsfläche (+34 gemessen), elliptische Bögen aus der Startschätzung (+16), Naht der Kurvenschnitte über mehr als eine Periode (6 Bugs weg, +2).
+Full run on `a94e1202e`: 8210 correct (one regression, 00247639, at the IMPRINT branch). After that on main: kinks in splines from STEP (~+46), domain of the extrude, switch of the circular pattern, sketch on regions (+24). Before that since 8089 (`d6c14cfdc`): axis of the revolve from circle, arc or surface of revolution (+34 measured), elliptical arcs from the initial guess (+16), seam of the curve intersections over more than one period (6 bugs gone, +2).
 
-| Block | Teile | Art | Wer |
+| Block | Parts | Kind | Who |
 |---|---|---|---|
-| IMPRINT-Queries (Reihenfolge von Schnitten ~224 nicht herleitbar, Modellgeometrie im Imprint 55, Kante ohne Region 19, Bridges, Linie auf früherer Linie) | ~350 | Translator, Naming; Regel, Fälle und Befunde in [library-imprint.md](library-imprint.md) | Zweig IMPRINT: Kanten der Face nach ihrer Konstruktion gelesen (+34) |
-| Falsches Volumen (`Built`, Volumen 91, Fläche 10) | 101 | Gruppen in [library-volumes.md](library-volumes.md); die meisten sind Imprint-Queries (Linie auf früherer Linie 37, erstes Extrude 10), Loft 10 | Zweig Volumen: ein Extrude hat eine Richtung (+18) |
-| Falsche Zahl von Bodies (`Built`) | 74 | Gruppen in [library-bodies.md](library-bodies.md); Berührung in einer Kante und Kopien, die nichts berühren, gebaut (+10 in den Stichproben); Gegenbeleg 00555008 offen | Zweig Bodies |
-| Referenz nicht lesbar (Knoten der Vielfachheit p − 1 quer und in Kurven 53, Flächenempfindlichkeit 13 + 24 Invalid, Fit) | ~140 | STEP-Leser, Analyse | Zweig Referenzen |
-| Fillet/Chamfer (Unclosed 51, TooBig 35, NoCap 29, NotManifold 27, …) | ~200 | Kernel, Blend | offen |
-| Hollow (SurfaceEnds 41, VertexSplits 12, Collapses 11) | ~64 | Kernel: Selbstvereinigung des rohen Offsets | offen ([hollow.md](hollow.md)) |
-| Sweep (PathCorner, TooShort, UnsupportedPath) | ~50 | Kernel | offen ([sweep.md](sweep.md)) |
-| `SWEPT_EDGE` mit Entities, die das Programm nicht hat | 47 | nicht übersetzbar ohne Raten | – |
-| Projektion einer Spline in einen Sketch (`ProjectionUnsupported`) | 17 | Kernel: Entity mit fester Kurve im Sketch | offen |
-| Uniformes Skalieren (`transform SCALE_UNIFORMLY`) | 23 | Kernel: Ähnlichkeit für Topologie und PCurves ([transform.md](transform.md), Abschnitt 6) | Zweig Skalieren: gebaut außer für Blends, 16 der 20 Teile korrekt; Blend offen |
-| `cPoint`, Loft zu einem Punkt, Muster von Faces, `loft startCondition` | ~75 | Kernel-Features; Prinzip und Fälle der Enden des Lofts in [loft-ends.md](loft-ends.md) | Zweig Loft: Loft zu einem Punkt (`loft point section` 20 von 23 korrekt); Bedingungen an den Enden offen; Zweig Konstruktionspunkt: `cPoint` gebaut ([construction-point.md](construction-point.md)), 11 der 21 Teile korrekt; Rest offen |
-| Offset eines Endes an einem Objekt (`hasOffset` 11, `hasSecondDirectionOffset` 1), Extrude schräg zur Ebene (6) | 18 | Kernel-Feature: Offset am Ende, Richtung des Extrudes ([extrude-start-draft.md](extrude-start-draft.md), Abschnitte 7 und 8) | Zweig Extrude (Ergebnis siehe dort) |
-| Queries, die nichts nennen (`CAP_FACE`, `COPY`, `CAP_EDGE`, `SWEPT_FACE`, `MERGE`, …) | ~100 | Translator, je Fall | offen |
-| Sketch auf einer Region eines anderen Sketches: Imprint des Regionsrands fehlt (`a region: qUnion` 16, Rest von `a region closed by the face of the sketch`) | ~40 | Translator, Imprint; Regel in [library-imprint.md](library-imprint.md) („Was ein Sketch imprintet“) | Zweig Imprint der Face: Projektion der Region, Bridges und Konstruktionsgeometrie nennen keine Face (+39 auf den Gruppen); übrig `imprint of model geometry` 35 (Kanten anderer Faces des Modells) |
-| Sweep entlang Kanten von Bodies (`sweep path makeQuery CAP_EDGE` 11) | 11 | Kernel: Rahmen eines Pfads ohne Sketch-Normale | offen ([sweep.md](sweep.md)) |
-| Kanten der Kappen eines Lofts (`MID_CAP_EDGE` von `opLoft`, `capPos` ist der Index des Abschnitts) | 11 | Translator, [loft-ends.md](loft-ends.md) | Zweig Loft: 5 von 11 korrekt, der Rest an anderen Blöcken |
-| True Dependency auf einen Schnittpunkt (`INTERSECT` mit `OD`) | ~12 | Reihenfolge der Schnitte, nicht herleitbar | – |
+| IMPRINT queries (order of intersections ~224 not derivable, model geometry in the imprint 55, edge without region 19, bridges, line on an earlier line) | ~350 | translator, naming; rule, cases and findings in [library-imprint.md](library-imprint.md) | branch IMPRINT: edges of the face read by their construction (+34) |
+| wrong volume (`Built`, volume 91, area 10) | 101 | groups in [library-volumes.md](library-volumes.md); most are imprint queries (line on an earlier line 37, first extrude 10), loft 10 | branch volume: an extrude has one direction (+18) |
+| wrong number of bodies (`Built`) | 74 | groups in [library-bodies.md](library-bodies.md); touching in an edge and copies that touch nothing, built (+10 in the samples); counter-evidence 00555008 open | branch bodies |
+| reference not readable (knots of multiplicity p − 1 across and in curves 53, area sensitivity 13 + 24 Invalid, fit) | ~140 | STEP reader, analysis | branch references |
+| fillet/chamfer (Unclosed 51, TooBig 35, NoCap 29, NotManifold 27, …) | ~200 | kernel, blend | open |
+| hollow (SurfaceEnds 41, VertexSplits 12, Collapses 11) | ~64 | kernel: self-union of the raw offset | open ([hollow.md](hollow.md)) |
+| sweep (PathCorner, TooShort, UnsupportedPath) | ~50 | kernel | open ([sweep.md](sweep.md)) |
+| `SWEPT_EDGE` with entities the program does not have | 47 | not translatable without guessing | – |
+| projection of a spline into a sketch (`ProjectionUnsupported`) | 17 | kernel: entity with a fixed curve in the sketch | open |
+| uniform scaling (`transform SCALE_UNIFORMLY`) | 23 | kernel: similarity for topology and PCurves ([transform.md](transform.md), section 6) | branch scaling: built except for blends, 16 of the 20 parts correct; blend open |
+| `cPoint`, loft to a point, pattern of faces, `loft startCondition` | ~75 | kernel features; principle and cases of the ends of the loft in [loft-ends.md](loft-ends.md) | branch loft: loft to a point (`loft point section` 20 of 23 correct); conditions at the ends open; branch construction point: `cPoint` built ([construction-point.md](construction-point.md)), 11 of the 21 parts correct; rest open |
+| offset of an end at an object (`hasOffset` 11, `hasSecondDirectionOffset` 1), extrude oblique to the plane (6) | 18 | kernel feature: offset at the end, direction of the extrude ([extrude-start-draft.md](extrude-start-draft.md), sections 7 and 8) | branch extrude (result see there) |
+| queries that name nothing (`CAP_FACE`, `COPY`, `CAP_EDGE`, `SWEPT_FACE`, `MERGE`, …) | ~100 | translator, per case | open |
+| sketch on a region of another sketch: imprint of the region boundary missing (`a region: qUnion` 16, rest of `a region closed by the face of the sketch`) | ~40 | translator, imprint; rule in [library-imprint.md](library-imprint.md) ("What a sketch imprints") | branch imprint of the face: projection of the region, bridges and construction geometry name no face (+39 on the groups); remaining `imprint of model geometry` 35 (edges of other faces of the model) |
+| sweep along edges of bodies (`sweep path makeQuery CAP_EDGE` 11) | 11 | kernel: frame of a path without a sketch normal | open ([sweep.md](sweep.md)) |
+| edges of the caps of a loft (`MID_CAP_EDGE` of `opLoft`, `capPos` is the index of the section) | 11 | translator, [loft-ends.md](loft-ends.md) | branch loft: 5 of 11 correct, the rest at other blocks |
+| true dependency on an intersection point (`INTERSECT` with `OD`) | ~12 | order of the intersections, not derivable | – |
 
-## Arbeitsweise
+## Way of working
 
-- Branches arbeiten in Worktrees an je einem Block, mit vollem Gate, und committen auf ihrem Branch; zusammengeführt wird auf main nach grünem Gate und einem Lauf ohne Regressionen.
-- Translator-Code eines Blocks steht in einem eigenen Untermodul von `translator/`, damit sich Branches nur im Verteiler `Builder::call` berühren.
-- Jeder Wakeup (stündlich um xx:23) prüft den Stand: Branches, Läufe, Bericht, und macht mit dem nächsten offenen Block weiter.
+- Branches work in worktrees on one block each, with the full gate, and commit on their branch; merging into main happens after a green gate and a run without regressions.
+- Translator code of a block lives in a submodule of its own of `translator/`, so that branches touch only in the dispatcher `Builder::call`.
+- Every wakeup (hourly at xx:23) checks the status: branches, runs, report, and continues with the next open block.
 
-## Verlauf
+## History
 
-- 22.11.: Start bei 6242.
-- Variablen der Part (`assignVariable`), `surfaceEntities` bei Solids: 6409.
-- IMPRINT-Faces als Ebenen, Modellkanten im Imprint, verschachtelte Unions: 6693.
-- Faces des Modells als Profil: 6882. Surfaces (Sheets gebaut, Vergleich der Sheets mit der Referenz offen): 6884. TDD bei einem Objekt: 6896.
-- IMPRINT-Face-Query als Filter über alle passenden Regionen, Transform-Feature (Zweig): 7018.
-- Shell (Hollow), Splines, Sheets im Vergleich, TDD-Stücke, Start-Offset und Draft beim Extrude (Branches), Schnittpunkt von Kurven bei der größten Annäherung: 7693. Originalmodelle 6542; ihr Lauf braucht `--jobs 4`, mehr Worker überschreiten zusammen 6 GB.
-- Faces des Modells als Abschnitte eines Lofts, B-Splines aus STEP ohne Klemmung oder Periode über ihrem Bereich geklemmt, Sweep mit Gehrung an Ecken und Pfaden aus mehreren Sketches (Zweig), Hollow mit regularisiertem Offset (Zweig): 7756. Originalmodelle 6587.
-- Text in Sketches (Zweig, [sketch-text.md](sketch-text.md)), Seeds von Mirror und Pattern als Tools ([library-bodies.md](library-bodies.md)), konischer Fillet (Zweig, [conic-fillet.md](conic-fillet.md)), Suche auf Surfaces ohne geschlossene Inverse über ihren definierten Bereich: 8089. Originalmodelle 6627 mit einer Regression (00555008, Mirror ADD mit zwei Seeds: ein Body statt zwei), daher nicht aufgezeichnet.
-- Achse des Revolve aus Kreis, Bogen und Rotationsfläche, elliptische Bögen aus der Startschätzung, Naht der Kurvenschnitte, `TWEAK_EDGE`, Body-Query eines Lofts, Domain des Extrude, Sketch auf Regionen, ein Extrude hat eine Richtung (Zweig Volumen), Knicke in Splines aus STEP in jeder Richtung (Zweig Referenzen), Kanten der Face nach ihrer Konstruktion und die früheste von zusammenfallenden Quellen (Zweig IMPRINT): 8379. Eine Ausnahme der Regel der frühesten Quelle, 00710981, steht in [library-imprint.md](library-imprint.md). Originalmodelle 7257 (+670, vor allem Knicke) mit 90 Regressionen: 70 sind die dort gelisteten Folgen der Regel der frühesten Quelle, 00555008 der Gegenbeleg in [library-bodies.md](library-bodies.md), 17 weitere sind im aufbereiteten Lauf korrekt (die Referenzen beider Läufe widersprechen sich, das Ziel ist der aufbereitete), 3 sind in beiden Läufen nicht korrekt (00418760, 00463619, 00463204).
-- Versatz des Endes und Richtung beim Extrude (Zweig), Flächen-Loft, Blends am Sattel (Zweig), Imprint des Randes von Face oder Region (Zweig): 8435. Originalmodelle 7305, eine Regression (00188847, Timeout unter der Last mehrerer Branches).
-- Quadratur mit der Summe als Schranke ihres Fehlers (Zweig), Berührung über Kante und Punkt und Kopien ohne Berührung als Bodies (Zweig), Punkt als Abschnitt eines Lofts und `MID_CAP_EDGE` (Zweig): 8508 (Binary von `e08abcc12`). Danach gemergt, noch nicht gemessen: Konstruktionspunkte (+11) und uniformes Skalieren (+16) aus ihrem Zweig, `6639d378a`. Der Lauf der Originalmodelle wurde für den Neustart der Maschine abgebrochen. Offen beim Abbruch: Branches für Bugs und Timeouts und für Queries, die nichts nennen (ihre Worktrees `branch-a2ef36e0824e89aa0` und `branch-a4ceb4a122e34d939` mit unfertiger Arbeit).
+- 11-22: start at 6242.
+- Variables of the part (`assignVariable`), `surfaceEntities` for solids: 6409.
+- IMPRINT faces as planes, model edges in the imprint, nested unions: 6693.
+- Faces of the model as profile: 6882. Surfaces (sheets built, comparison of the sheets with the reference open): 6884. TDD for one object: 6896.
+- IMPRINT face query as a filter over all matching regions, transform feature: 7018.
+- Shell (hollow), splines, sheets in the comparison, TDD pieces, start offset and draft for the extrude, intersection point of curves at the closest approach: 7693. Original models 6542; their run needs `--jobs 4`, more workers together exceed 6 GB.
+- Faces of the model as sections of a loft, B-splines from STEP without clamping or period clamped over their range, sweep with mitre at corners and paths from several sketches, hollow with regularized offset: 7756. Original models 6587.
+- Text in sketches ([sketch-text.md](sketch-text.md)), seeds of mirror and pattern as tools ([library-bodies.md](library-bodies.md)), conic fillet ([conic-fillet.md](conic-fillet.md)), search on surfaces without a closed inverse over their defined range: 8089. Original models 6627 with one regression (00555008, mirror ADD with two seeds: one body instead of two), therefore not recorded.
+- Axis of the revolve from circle, arc and surface of revolution, elliptical arcs from the initial guess, seam of the curve intersections, `TWEAK_EDGE`, body query of a loft, domain of the extrude, sketch on regions, an extrude has one direction (branch volume), kinks in splines from STEP in every direction (branch references), edges of the face by their construction and the earliest of coinciding sources (branch IMPRINT): 8379. An exception to the rule of the earliest source, 00710981, is in [library-imprint.md](library-imprint.md). Original models 7257 (+670, mostly kinks) with 90 regressions: 70 are the consequences of the rule of the earliest source listed there, 00555008 the counter-evidence in [library-bodies.md](library-bodies.md), 17 more are correct in the prepared run (the references of the two runs contradict each other, the goal is the prepared one), 3 are not correct in either run (00418760, 00463619, 00463204).
+- Offset of the end and direction for the extrude, surface loft, blends at the saddle, imprint of the boundary of face or region: 8435. Original models 7305, one regression (00188847, timeout under the load of several processes).
+- Quadrature with the sum as the bound of its error, touching via edge and point and copies without touching as bodies, point as a section of a loft and `MID_CAP_EDGE`: 8508 (binary of `e08abcc12`). Merged after that, not yet measured: construction points (+11) and uniform scaling (+16) from their branch, `6639d378a`. The run of the original models was aborted for the restart of the machine. Open at the abort: branches for bugs and timeouts and for queries that name nothing (their worktrees `branch-a2ef36e0824e89aa0` and `branch-a4ceb4a122e34d939` with unfinished work).
 
-Nicht erreichbar in den aufbereiteten Programmen: `skEllipticalArc` (34), deren Programme keine Geometrie tragen (`{}`). `skText` ist erreichbar: Lage, Richtung und Höhe eines Textes stehen im Initial Guess seines Sketches (`skSetInitialGuess`), siehe [sketch-text.md](sketch-text.md); von den 363 Teilen sind damit 282 korrekt.
+Not reachable in the prepared programs: `skEllipticalArc` (34), whose programs carry no geometry (`{}`). `skText` is reachable: position, direction and height of a text are in the initial guess of its sketch (`skSetInitialGuess`), see [sketch-text.md](sketch-text.md); of the 363 parts, 282 are correct with that.

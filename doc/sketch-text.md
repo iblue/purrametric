@@ -1,91 +1,91 @@
-# Text im Sketch
+# Text in the sketch
 
-## Ziel
+## Goal
 
-Der Sketch hat Text als Entity wie jede andere: im Solver über seine Punkte, in Regionen und Profilen, in jedem Feature, das Regionen nimmt (Extrude, Revolve, Planar Surface …), im Protokoll, in der Datei, in der UI und im Translator der Library (`skText`, 363 Teile der Library scheitern zuerst daran, siehe [library-goal.md](library-goal.md)). Die Kurven sind dieselben, die CADFS baut: die Umrisse der Glyphen der TrueType-Schrift, gesetzt nach derselben Regel, so dass Volumen, Fläche und Lage eines Teils innerhalb der Toleranzen der Library übereinstimmen.
+The sketch has text as an entity like any other: in the solver via its points, in regions and profiles, in every feature that takes regions (Extrude, Revolve, Planar Surface …), in the protocol, in the file, in the UI and in the translator of the library (`skText`, 363 parts of the library fail on it first, see [library-goal.md](library-goal.md)). The curves are the same ones CADFS builds: the outlines of the glyphs of the TrueType font, set by the same rule, so that volume, area and position of a part agree within the tolerances of the library.
 
-## Prinzip
+## Principle
 
-**Ein Text ist eine Kurvenschar zweier Punkte.** Die Entity `Text` hat zwei Punkte des Sketches, `origin` und `top`, und ihren Inhalt: die Zeichenkette, den Namen der Schrift und den Umriss, den die Schrift für die Zeichenkette setzt (in Einheiten des Em). `origin` liegt auf der Grundlinie der ersten Zeile am linken Ende der Vorschubbox des ersten Zeichens (der Stift am Anfang), `top` über ihm senkrecht zur Grundlinie im Abstand der Höhe h des Textes. Die Richtung von `origin` nach `top` ist „oben“, die Grundlinie läuft rechtwinklig dazu nach rechts (oben um −90° gedreht). Gespiegelter Text existiert nicht (CADFS dreht nur: die Richtung (−1, 0) ist der um 180° gedrehte Text, gemessen an 00747554). Der Text bringt keine Gleichung in den Solver, seine Kurven folgen aus der Lage seiner Punkte wie die einer Spline aus ihren Fit-Punkten. Constraints halten die Punkte wie alle anderen; eine Bemaßung von `origin` nach `top` ist die Höhe.
+**A text is a family of curves of two points.** The entity `Text` has two points of the sketch, `origin` and `top`, and its content: the string, the name of the font and the outline the font sets for the string (in units of the em). `origin` lies on the baseline of the first line at the left end of the advance box of the first character (the pen at the start), `top` above it perpendicular to the baseline at the distance of the height h of the text. The direction from `origin` to `top` is "up", the baseline runs to the right at a right angle to it (up rotated by −90°). The text brings no equation into the solver; its curves follow from the position of its points like those of a spline from its fit points. Constraints hold the points like all others; a dimension from `origin` to `top` is the height.
 
-**Die Kurven sind die Strokes.** Jedes Stück eines Umrisses (eine Strecke zwischen zwei Punkten auf der Kontur oder ein quadratisches Stück mit seinem Kontrollpunkt) ist ein Stroke, eine eigene Kurve des Textes mit eigenem Namen: `Sketch 1 / Text 1 / Stroke n`. Eine Strecke ist eine `Line`, ein quadratisches Stück eine NURBS vom Grad 2 ohne innere Knoten (eine Bézier-Kurve, die dem Kern ohne Weiteres C2 ist); eine Kontur als eine Kurve ginge nicht, ihre Stöße sind nur C0 oder C1. Die Strokes sind keine Entities und haben keine Punkte des Sketches: Sie sind Kurven einer Entity, so wie die Bögen einer Polylinie Kurven eines Werkzeugs wären. Die Regionen nehmen jeden Stroke als Kurve (Schritt 1 der Regionen: die Kurven jeder Entity), ihre Enden als Knoten ihrer Lage, und benennen Grenzen und Seitenflächen nach den Strokes. Was eine Entity eigens behandelt (Split, Trim, Extend, Offset, Constraints auf der Kurve, Bemaßung einer Kurve, Pfad eines Sweeps, Achse, Schnitt zweier Entities), nimmt der Text nicht.
+**The curves are the strokes.** Each piece of an outline (a segment between two points on the contour or a quadratic piece with its control point) is a stroke, a curve of the text of its own with a name of its own: `Sketch 1 / Text 1 / Stroke n`. A segment is a `Line`, a quadratic piece a NURBS of degree 2 without inner knots (a Bézier curve, which is C2 for the kernel without further ado); a contour as one curve would not work, its joints are only C0 or C1. The strokes are not entities and have no points of the sketch: they are curves of an entity, just as the arcs of a polyline would be curves of a tool. The regions take every stroke as a curve (step 1 of the regions: the curves of every entity), its ends as nodes of their arrangement, and name boundaries and side faces after the strokes. What an entity treats specially (split, trim, extend, offset, constraints on the curve, dimension of a curve, path of a sweep, axis, intersection of two entities), the text does not take.
 
-**Der Umriss gehört zum Inhalt, die Schrift kommt von außen.** Der Sketch kennt keine Schriftdateien. Wer den Inhalt eines Textes setzt (die Session bei einer Anfrage des Anwenders und beim Lesen einer Datei, der Translator der Library), holt die Schrift über das Interface `FontSource` aus `pm-font` und lässt sie den Umriss setzen (`Font::outline`); der Sketch rechnet nur noch die Lage. Eine Regeneration braucht deshalb keine Schrift: Der Sketch trägt den Umriss als unveränderlichen Wert (`Arc`). Die Datei speichert Zeichenkette und Schriftname, nicht den Umriss; beim Lesen setzt die Session ihn neu, und eine fehlende Schrift ist ein Fehler der Datei. Die Library liest sie mit `FontDirectory` aus einem Verzeichnis (`<verzeichnis>/<name>`, `--fonts`, Vorgabe: `fonts` neben dem Verzeichnis der Daten); das sind Eingabedaten wie der Datensatz, sie liegen außerhalb des Repositorys.
+**The outline belongs to the content, the font comes from outside.** The sketch knows no font files. Whoever sets the content of a text (the session on a request of the user and when reading a file, the translator of the library) gets the font via the interface `FontSource` from `pm-font` and lets it set the outline (`Font::outline`); the sketch only computes the position. A regeneration therefore needs no font: the sketch carries the outline as an immutable value (`Arc`). The file stores string and font name, not the outline; when reading, the session sets it anew, and a missing font is an error of the file. The library reads them with `FontDirectory` from a directory (`<directory>/<name>`, `--fonts`, default: `fonts` next to the directory of the data); these are input data like the data set, they lie outside the repository.
 
-**Die Session bekommt ihre Schriften von der UI, auf jedem Transport gleich.** Sie beginnt ohne Schriften; die Anfrage `AddFont { name, data }` gibt ihr eine (`FontSet`), als Bytes der Datei, nie als Pfad. Ein Name bleibt bei der ersten Schrift, die ihn bekam (`Font.Taken`), damit ein Text, der zweimal gesetzt wird, zweimal denselben Umriss hat; dieselbe Datei noch einmal ändert nichts. Der Kernel-Client gibt jeder Session, auch der nach einem Absturz, alle Schriften, bevor er das Teil öffnet. Die App liest ihre Schriften, bevor sie sich verbindet: Zwischen der Verbindung und dem Öffnen des behaltenen Teils liegt so keine Wartezeit, in der der Anwender ein Teil öffnen könnte, das das behaltene dann ersetzt. Die App hat zwei Arten von Schriften: die mitgelieferten (`app/apps/web/public/fonts`, mit ihren Lizenzen) und die, die der Anwender lädt; diese behält der Browser in seiner IndexedDB. Ein Teil enthält keine Schrift, nur ihren Namen: Wer ein Teil mit einer Schrift öffnet, die er nicht hat, lädt sie zuerst.
+**The session gets its fonts from the UI, the same on every transport.** It starts without fonts; the request `AddFont { name, data }` gives it one (`FontSet`), as bytes of the file, never as a path. A name stays with the first font that got it (`Font.Taken`), so that a text set twice has the same outline twice; the same file once more changes nothing. The kernel client gives every session, including the one after a crash, all fonts before it opens the part. The app reads its fonts before it connects: so between the connection and the opening of the kept part there is no waiting time in which the user could open a part that the kept one would then replace. The app has two kinds of fonts: the bundled ones (`app/apps/web/public/fonts`, with their licenses) and those the user loads; the browser keeps these in its IndexedDB. A part contains no font, only its name: whoever opens a part with a font they do not have loads it first.
 
-**Eine Schrift ist fremde Eingabe.** Was auch immer in der Datei steht: Sie wird gelesen oder abgelehnt, nie ist sie ein Bug. Der Parser ist Rust ohne `unsafe`, jeder Zugriff prüft seine Grenze, und der Kernel führt nichts aus der Datei aus (kein Hinting, keine Layout-Tabellen). Was Speicher und Zeit kostet, ist begrenzt: die Datei (`MAX_FONT_BYTES`), die Komponenten und Punkte einer Glyphe (`MAX_GLYPH_PARTS`; die Tiefe allein begrenzt nichts, zusammengesetzte Glyphen wachsen mit der Potenz der Tiefe) und die Stücke eines Textes (`MAX_TEXT_PIECES`). Ein Test beschädigt die Testschrift an jeder Stelle und kürzt sie auf jede Länge.
+**A font is foreign input.** Whatever is in the file: it is read or rejected, it is never a bug. The parser is Rust without `unsafe`, every access checks its bound, and the kernel executes nothing from the file (no hinting, no layout tables). What costs memory and time is bounded: the file (`MAX_FONT_BYTES`), the components and points of a glyph (`MAX_GLYPH_PARTS`; depth alone bounds nothing, composite glyphs grow with the power of the depth) and the pieces of a text (`MAX_TEXT_PIECES`). A test damages the test font at every place and truncates it to every length.
 
-**TrueType liest der Kernel selbst**, nach der öffentlichen Spezifikation von OpenType, ohne fremden Code: die Tabellen `head`, `maxp`, `hhea`, `hmtx`, `cmap` (Formate 4 und 12), `loca` und `glyf` mit zusammengesetzten Glyphen. Schriften mit CFF-Umrissen (`.otf`, z. B. Noto Sans CJK) sind `FontError::Unsupported`.
+**The kernel reads TrueType itself**, following the public specification of OpenType, without foreign code: the tables `head`, `maxp`, `hhea`, `hmtx`, `cmap` (formats 4 and 12), `loca` and `glyf` with composite glyphs. Fonts with CFF outlines (`.otf`, e.g. Noto Sans CJK) are `FontError::Unsupported`.
 
-## Satz
+## Typesetting
 
-| Größe | Regel |
+| Quantity | Rule |
 |---|---|
-| Em | h / 0,72: Die Höhe eines Textes ist 0,72 Em, etwa die Höhe der Großbuchstaben üblicher Schriften (Open Sans 0,714, Arimo 0,688). Gemessen: Der Maßstab passt bei allen Schriften (Einheiten pro Em 1024 und 2048) auf 10⁻⁴, der Rundung von h im Programm. |
-| Zeichen | in der Reihenfolge der Zeichenkette (Codepoints), jedes über `cmap` zu einer Glyphe; ein Zeichen ohne Glyphe nimmt die Glyphe 0 (`.notdef`), wie die Schrift sie zeichnet. |
-| Vorschub | die Breite der Glyphe aus `hmtx`, ohne Unterschneidung (`kern`, `GPOS`): gemessen passt der Satz ohne Unterschneidung (z. B. „Flex“ 100 % der Punkte, mit `kern` 68 %). |
-| Zeilen | `\n` beginnt eine neue Zeile am linken Rand; ihre Grundlinie liegt eine Zeilenhöhe unter der vorigen. Die Zeilenhöhe ist Ascender − Descender + LineGap aus `hhea`, gerundet auf ganze Hundertstel des Em (Open Sans und Noto Sans 1,36, Roboto Slab 1,32, Allerta Stencil 1,28 gemessen; ungerundet wären es 1,3618, 1,3188, 1,2783). |
-| Konturen | in der Reihenfolge der Glyphe; eine zusammengesetzte Glyphe in der Reihenfolge ihrer Komponenten, jede mit ihrer Matrix (F2Dot14) und ihrem Versatz (ohne `SCALED_COMPONENT_OFFSET` unskaliert). |
-| Stücke einer Kontur | ab dem Anfang der Kontur, wie TrueType ihn festlegt: ihr erster Punkt, wenn er auf der Kontur liegt, sonst der Punkt auf der Kontur davor (der letzte Punkt, oder die Mitte zwischen letztem und erstem); jeder Punkt auf der Kontur beendet ein Stück, zwei Kontrollpunkte hintereinander haben den Punkt in ihrer Mitte auf der Kontur, das letzte Stück schließt die Kontur. Ein Stück, dessen Enden in Einheiten der Schrift derselbe Punkt sind, ist keines. |
-| Strokes | durchgezählt über alle Stücke aller Konturen aller Zeichen in dieser Reihenfolge, ab `FIRST_NUMBER`; CADFS zählt dieselben Stücke ab 0 (`E0.sketch_text.stroke-k` ist Stroke k + 1). Gemessen an „SWE“ (Open Sans: S die Strokes 0–24, W 25–44, E 45–56), „N“, „1“ und „L“ (Stroke 1 die obere Kante, Stroke 5 die untere). |
+| em | h / 0.72: the height of a text is 0.72 em, about the height of the capital letters of common fonts (Open Sans 0.714, Arimo 0.688). Measured: the scale fits for all fonts (units per em 1024 and 2048) to 10⁻⁴, the rounding of h in the program. |
+| characters | in the order of the string (code points), each via `cmap` to a glyph; a character without a glyph takes glyph 0 (`.notdef`), as the font draws it. |
+| advance | the width of the glyph from `hmtx`, without kerning (`kern`, `GPOS`): measured, the setting without kerning fits (e.g. "Flex" 100% of the points, with `kern` 68%). |
+| lines | `\n` starts a new line at the left margin; its baseline lies one line height below the previous one. The line height is ascender − descender + line gap from `hhea`, rounded to whole hundredths of the em (Open Sans and Noto Sans 1.36, Roboto Slab 1.32, Allerta Stencil 1.28 measured; unrounded they would be 1.3618, 1.3188, 1.2783). |
+| contours | in the order of the glyph; a composite glyph in the order of its components, each with its matrix (F2Dot14) and its offset (unscaled without `SCALED_COMPONENT_OFFSET`). |
+| pieces of a contour | from the start of the contour as TrueType defines it: its first point if it lies on the contour, otherwise the point on the contour before it (the last point, or the middle between last and first); every point on the contour ends a piece, two control points in a row have the point in their middle on the contour, the last piece closes the contour. A piece whose ends are the same point in units of the font is none. |
+| strokes | counted through over all pieces of all contours of all characters in this order, from `FIRST_NUMBER`; CADFS counts the same pieces from 0 (`E0.sketch_text.stroke-k` is stroke k + 1). Measured on "SWE" (Open Sans: S the strokes 0–24, W 25–44, E 45–56), "N", "1" and "L" (stroke 1 the top edge, stroke 5 the bottom one). |
 
-## Fälle
+## Cases
 
-| Fall | Ergebnis |
+| Case | Result |
 |---|---|
-| Text mit Zeichen, die Umrisse haben | ein Stroke je Stück; die Regionen wie bei jeder anderen Kurve |
-| Text ohne Umriss (leer, nur Leerzeichen) | keine Kurve, wie eine Punkt-Entity |
-| \|top − origin\| nicht über der linearen Auflösung | `Degenerate` |
-| `origin` und `top` derselbe Punkt | `Degenerate` beim Einfügen |
-| Glyphen, die sich überlappen (Kursive, enge Paare) | die Regionen schneiden die Strokes wie jede andere Kurve; die Flächen entstehen aus dem Arrangement |
-| Schrift fehlt im Verzeichnis | `FontError::Missing` (Session: Ablehnung der Anfrage bzw. der Datei; Translator: `Unsupported`) |
-| Schrift mit CFF-Umrissen, defekte Tabellen | `FontError::Unsupported`, `FontError::Malformed` |
-| Datei, Glyphe oder Text über den Grenzen | `FontError::TooLarge`, `FontError::TooComplex` |
-| ein anderer Inhalt unter einem vergebenen Namen | `FontError::Taken` |
-| Zeichen von rechts nach links (Hebräisch, Arabisch) | `FontError::RightToLeft`: Der Satz wäre ohne die Regeln der Bidirektionalität falsch, er wird nicht halb gebaut |
-| Split, Trim, Extend, Offset, Constraint auf dem Text, Pfad, Achse | `WrongEntityKind` bzw. `NotOffsettable` |
+| text with characters that have outlines | one stroke per piece; the regions as for any other curve |
+| text without outline (empty, only spaces) | no curve, like a point entity |
+| \|top − origin\| not above the linear resolution | `Degenerate` |
+| `origin` and `top` the same point | `Degenerate` on insertion |
+| glyphs that overlap (italics, tight pairs) | the regions intersect the strokes like any other curve; the faces arise from the arrangement |
+| font missing in the directory | `FontError::Missing` (session: rejection of the request or the file; translator: `Unsupported`) |
+| font with CFF outlines, broken tables | `FontError::Unsupported`, `FontError::Malformed` |
+| file, glyph or text beyond the limits | `FontError::TooLarge`, `FontError::TooComplex` |
+| a different content under a name already given | `FontError::Taken` |
+| characters from right to left (Hebrew, Arabic) | `FontError::RightToLeft`: the setting would be wrong without the rules of bidirectionality, it is not half built |
+| split, trim, extend, offset, constraint on the text, path, axis | `WrongEntityKind` or `NotOffsettable` |
 
 ## Translator
 
-`skText(sketch, "E0", {"text": …, "fontName": …})` mit `skSetInitialGuess(sketch, {"E0": [x, y, dx, dy, h]})`: Die fünf Zahlen sind die gelöste Lage des Textes in CADFS, `origin` = (x, y), Richtung der Grundlinie (dx, dy), Höhe h, in Metern. Der Translator liest die Lage aus dem Initial Guess (ohne ihn ist der Text `Unsupported`), setzt `origin` und `top` = `origin` + h · (−dy, dx) und dreht beide wie jeden Punkt in den Frame des Kernels. `sQuery(…, EDGE, "E0.sketch_text.stroke-k")` nennt Stroke k + 1 des Textes.
+`skText(sketch, "E0", {"text": …, "fontName": …})` with `skSetInitialGuess(sketch, {"E0": [x, y, dx, dy, h]})`: the five numbers are the solved position of the text in CADFS, `origin` = (x, y), direction of the baseline (dx, dy), height h, in meters. The translator reads the position from the initial guess (without it the text is `Unsupported`), sets `origin` and `top` = `origin` + h · (−dy, dx) and rotates both like any point into the frame of the kernel. `sQuery(…, EDGE, "E0.sketch_text.stroke-k")` names stroke k + 1 of the text.
 
-## Im Kernel und in der UI
+## In the kernel and in the UI
 
-| Ort | Was |
+| Place | What |
 |---|---|
-| `pm-font` (neues Crate unter `sketch`) | `Font` (Tabellen, Glyphen, `outline`, `line_height`), `TextOutline` aus `OutlinePiece` (Strecke oder quadratisches Stück in Em), `FontSource` mit `FontDirectory` und `NoFonts`, `FontError` |
-| `pm-sketch` | `EntityGeometry::Text(TextEntity { origin, top, content })`, `TextContent::set`, `Sketch::entity_curves` (alle Kurven einer Entity mit Namen), `Sketch::named_curve` (Kurve einer Entity oder eines Strokes nach Namen), `Sketch::curve_intersections` (nach Namen statt nach IDs), `SketchEdit::SetText`; die Regionen nehmen die Kurven aller Entities, die Enden ohne Punkt des Sketches als Knoten ihrer Lage |
+| `pm-font` (new crate below `sketch`) | `Font` (tables, glyphs, `outline`, `line_height`), `TextOutline` of `OutlinePiece` (segment or quadratic piece in em), `FontSource` with `FontDirectory` and `NoFonts`, `FontError` |
+| `pm-sketch` | `EntityGeometry::Text(TextEntity { origin, top, content })`, `TextContent::set`, `Sketch::entity_curves` (all curves of an entity with names), `Sketch::named_curve` (curve of an entity or a stroke by name), `Sketch::curve_intersections` (by names instead of by IDs), `SketchEdit::SetText`; the regions take the curves of all entities, the ends without a point of the sketch as nodes of their arrangement |
 | `pm-geometry` | `Nurbs::bezier` |
-| Protokoll 29 | `EntitySpec::Text { origin, top, text, font }`, `SketchOp::SetText`, `polylines` statt `polyline` an `SketchEntityView` und `SketchCurveView` (ein Polygonzug je zusammenhängendem Stück, bei einem Text je Kontur) |
-| Datei | `GeometryFile::Text { origin, top, text, font }` ohne neue Version (ein älterer Kernel lehnt die Variante als unbekannt ab); beim Lesen setzt die Session den Umriss aus ihren Schriften |
-| Protokoll 34 | `RequestBody::AddFont`, `ReplyBody::FontAdded`, `Bytes` (Base64), `ShapeSpec::Text { origin, height, text, font }` |
-| Session | `FontSet` im Zustand der Session, gefüllt von `AddFont`; `Shape::Text` setzt `top` um die Höhe über `origin`, ohne Constraint, so dass der Text sich daran drehen und skalieren lässt |
-| `kernel-client`, `store` | der Client gibt jeder Session die Schriften vor dem Teil; `FontLibrary` (mitgelieferte und geladene), `AppActions::addFont` |
-| Fehler | `Font.Missing`, `Font.Unsupported`, `Font.Malformed`, `Font.TooLarge`, `Font.TooComplex`, `Font.Taken`, `Font.RightToLeft` (Codes mit Texten der i18n) |
-| UI | Werkzeug `text`: Ein Klick setzt den Text (der Kernel zeigt ihn vorher am Zeiger), danach hat das Feld der Zeichenkette den Fokus und der Sketch zeigt, was getippt wird. Das Feld zu verlassen übernimmt es als einen Schritt, Escape verwirft es, eine leere Zeichenkette löscht den Text. Schrift und Höhe eines neuen Textes stehen auf der Seite des Werkzeugs, Zeichenkette und Schrift des ausgewählten Textes auf der Seite des Sketches; ein Klick mit dem Werkzeug oder ein Doppelklick mit der Auswahl auf einen Text beginnt das Tippen |
+| protocol 29 | `EntitySpec::Text { origin, top, text, font }`, `SketchOp::SetText`, `polylines` instead of `polyline` on `SketchEntityView` and `SketchCurveView` (one polyline per connected piece, for a text per contour) |
+| file | `GeometryFile::Text { origin, top, text, font }` without a new version (an older kernel rejects the variant as unknown); when reading, the session sets the outline from its fonts |
+| protocol 34 | `RequestBody::AddFont`, `ReplyBody::FontAdded`, `Bytes` (Base64), `ShapeSpec::Text { origin, height, text, font }` |
+| session | `FontSet` in the state of the session, filled by `AddFont`; `Shape::Text` sets `top` by the height above `origin`, without a constraint, so that the text can be rotated and scaled by it |
+| `kernel-client`, `store` | the client gives every session the fonts before the part; `FontLibrary` (bundled and loaded), `AppActions::addFont` |
+| errors | `Font.Missing`, `Font.Unsupported`, `Font.Malformed`, `Font.TooLarge`, `Font.TooComplex`, `Font.Taken`, `Font.RightToLeft` (codes with texts from the i18n) |
+| UI | tool `text`: a click places the text (the kernel shows it at the pointer beforehand), after that the field of the string has the focus and the sketch shows what is typed. Leaving the field takes it over as one step, Escape discards it, an empty string deletes the text. Font and height of a new text are on the page of the tool, string and font of the selected text on the page of the sketch; a click with the tool or a double click with the selection on a text starts typing |
 
-## Schriften
+## Fonts
 
-Die Library braucht die Schriften, die CADFS verwendet: die statischen Fassungen aus der Geschichte von github.com/google/fonts, Stand `4e24bf1805f1526cd1ce3e39447d5f8e6f1f6b67` (Open Sans 1.10 vor der variablen Fassung von 2021, Roboto Slab, Allerta Stencil, Tinos, Arimo, Droid Sans Mono, Noto Sans, Noto Serif; Apache 2.0 bzw. OFL). Sie liegen in `/home/user/data/fonts/` (die Library findet sie als `fonts` neben dem Verzeichnis der Daten), z. B. `https://raw.githubusercontent.com/google/fonts/<stand>/apache/opensans/OpenSans-Bold.ttf`. Die Noto-Sans-CJK-Schriften (`.otf`, CFF) fehlen dort; ihre 16 Texte sind `Unsupported` mit der fehlenden Schrift als Grund, und auch mit der Datei blieben sie es (CFF).
+The library needs the fonts CADFS uses: the static versions from the history of github.com/google/fonts, revision `4e24bf1805f1526cd1ce3e39447d5f8e6f1f6b67` (Open Sans 1.10 before the variable version of 2021, Roboto Slab, Allerta Stencil, Tinos, Arimo, Droid Sans Mono, Noto Sans, Noto Serif; Apache 2.0 or OFL). They are in `/home/user/data/fonts/` (the library finds them as `fonts` next to the directory of the data), e.g. `https://raw.githubusercontent.com/google/fonts/<revision>/apache/opensans/OpenSans-Bold.ttf`. The Noto Sans CJK fonts (`.otf`, CFF) are missing there; their 16 texts are `Unsupported` with the missing font as the reason, and they would stay so even with the file (CFF).
 
-## Messung der Regeln
+## Measurement of the rules
 
-An den Referenzen der 363 Teile (STEP in Metern, Punkte der Umrisse gegen die Punkte der STEP-Datei, Ursprung und Maßstab je Text frei angepasst, Skripte im Verlauf dieser Arbeit):
+On the references of the 363 parts (STEP in meters, points of the outlines against the points of the STEP file, origin and scale fitted freely per text, scripts in the course of this work):
 
-| Frage | Ergebnis |
+| Question | Result |
 |---|---|
-| Maßstab | Em = h / 0,72 bei allen Schriften (1024 und 2048 Einheiten pro Em) auf 10⁻⁴, der Rundung von h im Programm |
-| Unterschneidung | ohne: „Flex“ 100 % der Punkte ohne, 68 % mit `kern`; „Andrew Lee“ 91 % gegen 45 % |
-| Richtung | Drehung: „BUZZUP“ mit (−1, 0) 100 % als Drehung um 180°; gespiegelt passen bei keinem Text mehr als 31 % |
-| Zeilen | Open Sans, Noto Sans 1,36 Em, Roboto Slab 1,32, Allerta Stencil 1,28, über bis zu sechs Zeilen konstant (0,0002 Em) |
-| Strokes | ein Stroke je Stück, durchgezählt über Zeichen und Konturen (SWE, N, 1, L) |
+| scale | em = h / 0.72 for all fonts (1024 and 2048 units per em) to 10⁻⁴, the rounding of h in the program |
+| kerning | without: "Flex" 100% of the points without, 68% with `kern`; "Andrew Lee" 91% against 45% |
+| direction | rotation: "BUZZUP" with (−1, 0) 100% as rotation by 180°; mirrored, no text fits more than 31% |
+| lines | Open Sans, Noto Sans 1.36 em, Roboto Slab 1.32, Allerta Stencil 1.28, constant over up to six lines (0.0002 em) |
+| strokes | one stroke per piece, counted through over characters and contours (SWE, N, 1, L) |
 
-## Messung in der Library
+## Measurement in the library
 
-Die 363 Teile, deren erster Grund `skText` war (Ergebnisse von main), gebaut mit `library run --ids` außerhalb von `kernel/library`:
+The 363 parts whose first reason was `skText` (results of main), built with `library run --ids` outside `kernel/library`:
 
-| Ergebnis | vorher | mit Text |
+| Result | before | with text |
 |---|---|---|
 | Correct | 0 | 282 |
 | Unsupported | 363 | 34 |
@@ -96,12 +96,12 @@ Die 363 Teile, deren erster Grund `skText` war (Ergebnisse von main), gebaut mit
 | TranslationFailed | 0 | 3 |
 | Bug | 0 | 2 |
 
-Die neuen ersten Gründe der nicht korrekten Teile: Unsupported vor allem die fehlenden CJK-Schriften (9 Teile), Imprint-Queries nach der Reihenfolge von Schnitten (3) und mit Geometrie des Modells (3), `skEllipticalArc` (3), Transform mit Skalierung (3); FeatureFailed vor allem Fillets (`Blend.IntersectionFailed` 2, `Blend.Unsupported.RunOut` 2) und Booleans der Extrusion; Invalid 8 Teile, deren Flächenempfindlichkeit nicht konvergiert (der offene Punkt aus [sketch-spline.md](sketch-spline.md), hier an Extrusionen der quadratischen Stücke); Built 12 Teile mit anderem Volumen oder anderer Zahl von Körpern, deren Texte nach der Messung der Regeln richtig liegen. 300 zufällig gewählte, auf main korrekte Teile: 300 korrekt, 0 Regressionen.
+The new first reasons of the parts that are not correct: Unsupported mostly the missing CJK fonts (9 parts), imprint queries by the order of intersections (3) and with geometry of the model (3), `skEllipticalArc` (3), transform with scaling (3); FeatureFailed mostly fillets (`Blend.IntersectionFailed` 2, `Blend.Unsupported.RunOut` 2) and Booleans of the extrusion; Invalid 8 parts whose area sensitivity does not converge (the open point from [sketch-spline.md](sketch-spline.md), here on extrusions of the quadratic pieces); Built 12 parts with a different volume or a different number of bodies, whose texts lie correctly according to the measurement of the rules. 300 randomly chosen parts correct on main: 300 correct, 0 regressions.
 
-## Offene Punkte
+## Open points
 
-- Unterschneidung, Bidirektionalität und Ligaturen (`GSUB`) setzt der Kernel nicht; CADFS setzt nach der Messung auch keine Unterschneidung.
-- CFF-Umrisse (kubische Stücke) für `.otf`-Schriften.
-- Fehlt beim Öffnen eines Teils eine Schrift, nennt die Meldung sie nicht: Die Fehler des Protokolls tragen Objekte und Zahlen, keine Zeichenketten.
-- Eine geladene Schrift lässt sich nicht wieder entfernen.
-- Die 12 Teile `Built` und die 8 `Invalid` einzeln ansehen.
+- The kernel does not apply kerning, bidirectionality and ligatures (`GSUB`); according to the measurement CADFS does not apply kerning either.
+- CFF outlines (cubic pieces) for `.otf` fonts.
+- If a font is missing when a part is opened, the message does not name it: the errors of the protocol carry objects and numbers, no strings.
+- A loaded font cannot be removed again.
+- Look at the 12 parts `Built` and the 8 `Invalid` individually.

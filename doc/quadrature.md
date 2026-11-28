@@ -1,48 +1,48 @@
-# Adaptive Quadratur
+# Adaptive quadrature
 
-## Ziel
+## Goal
 
-Jedes Integral des Kernels (Fläche, Masseneigenschaften, Flächenempfindlichkeit, Bogenlänge, Fläche einer Kurve) konvergiert, wo sein Integrand integrierbar ist, mit Kosten, die der Rauheit des Integranden folgen und nicht der Feinheit der Zerlegung, die der Aufrufer wählt. Anlass: 48 Teile der Library (34 `Invalid`, 14 `ReferenceFailed`) scheiterten daran, dass `area_sensitivity` nicht konvergierte (siehe [sketch-spline.md](sketch-spline.md), Offene Punkte, und [library-goal.md](library-goal.md)).
+Every integral of the kernel (area, mass properties, area sensitivity, arc length, area of a curve) converges wherever its integrand is integrable, at a cost that follows the roughness of the integrand and not the fineness of the decomposition the caller chooses. Occasion: 48 parts of the library (34 `Invalid`, 14 `ReferenceFailed`) failed because `area_sensitivity` did not converge (see [sketch-spline.md](sketch-spline.md), Open points, and [library-goal.md](library-goal.md)).
 
-## Prinzip
+## Principle
 
-**Das Ziel einer Integration ist eine Schranke der Summe der Fehlerschätzungen aller ihrer Stücke.** Solange die Summe darüber liegt, wird das Stück mit der größten Schätzung geteilt (Intervall halbiert, Zelle geviertelt). Nicht: jedes Stück gegen seinen Anteil am Ziel nach Länge oder Fläche. Der Anteil nach Fläche verlangt von einer Zelle, die einen Knick des Integranden entlang einer Linie überdeckt, einen Fehler im Verhältnis ihrer Fläche; ihr Fehler fällt aber nur mit h³ (Knick wie |x|, Zelle der Breite h), ihr Anteil mit h², so dass die Breite der Zellen an der Linie proportional zum Ziel wird und ihre Zahl umgekehrt proportional. Mit der Summe als Schranke tragen die Zellen entlang der Linie das Ziel gemeinsam: Fehler g · h² · L ≤ Ziel, die Zahl der Zellen wächst nur mit der Wurzel aus dem Kehrwert des Ziels.
+**The target of an integration is a bound on the sum of the error estimates of all its pieces.** As long as the sum is above it, the piece with the largest estimate is split (interval halved, cell quartered). Not: each piece against its share of the target by length or area. The share by area demands of a cell that covers a kink of the integrand along a line an error in proportion to its area; but its error falls only with h³ (kink like |x|, cell of width h), its share with h², so that the width of the cells at the line becomes proportional to the target and their number inversely proportional. With the sum as the bound, the cells along the line carry the target together: error g · h² · L ≤ target, the number of cells grows only with the square root of the reciprocal of the target.
 
-**Eine Integration kann mit mehreren Stücken beginnen** (die Teile eines Dreiecks in den Zellen der Spans einer Fläche, `integrate_triangle_in_cells`). Sie teilen das Ziel nach derselben Regel, und jedes Stück bringt ein Budget von `QUADRATURE_MAX_INTERVALS` Teilungen mit; das Budget ist eine Schranke der Kosten, die nicht von der Zahl der Spans abhängen darf.
+**An integration can start with several pieces** (the parts of a triangle in the cells of the spans of a surface, `integrate_triangle_in_cells`). They share the target by the same rule, and each piece brings a budget of `QUADRATURE_MAX_INTERVALS` splits; the budget is a bound on the cost that must not depend on the number of spans.
 
-**Ein Ziel kann relativ sein** (`QuadratureTarget::relative_or_absolute`): die Summe der Schätzungen höchstens das Größere aus einer absoluten Schranke und einem Anteil am Betrag des Integrals (größte Komponente). Das ist das Ziel einer Größe, die auf eine Zahl von Stellen gebraucht wird, unabhängig von ihrer Größe; die absolute Schranke hält ein Integral nahe 0 davon ab, dem Rundungsrauschen seines Integranden nachzujagen. Ein Anteil an einem Ziel (`QuadratureTarget::share`) teilt die absolute Schranke und behält den relativen Anteil: Teile, die je ihr Ziel einhalten, halten zusammen das Ziel des Ganzen ein, wenn ihre Integrale ein Vorzeichen haben; sonst die absolute Schranke plus den relativen Anteil an der Summe ihrer Beträge.
+**A target can be relative** (`QuadratureTarget::relative_or_absolute`): the sum of the estimates at most the larger of an absolute bound and a share of the magnitude of the integral (largest component). That is the target of a quantity needed to a number of digits, independent of its size; the absolute bound keeps an integral near 0 from chasing the rounding noise of its integrand. A share of a target (`QuadratureTarget::share`) divides the absolute bound and keeps the relative share: parts that each meet their target together meet the target of the whole if their integrals have one sign; otherwise the absolute bound plus the relative share of the sum of their magnitudes.
 
-**Determinismus:** Gleich große Schätzungen teilt die Integration in der Reihenfolge, in der die Stücke entstanden; summiert wird am Ende in dieser Reihenfolge. Die laufenden Summen der Schätzungen und der Integrale werden vor dem Ende neu gebildet, damit die Rundung der Subtraktionen nicht entscheidet. Eine Schätzung NaN scheitert sofort.
+**Determinism:** Estimates of equal size are split by the integration in the order in which the pieces were created; at the end they are summed in this order. The running sums of the estimates and of the integrals are formed anew before the end, so that the rounding of the subtractions does not decide. An estimate NaN fails immediately.
 
-## Fälle
+## Cases
 
-| Stelle | Vorher | Jetzt |
+| Site | Before | Now |
 |---|---|---|
-| `Quadrature::integrate`, `integrate_2d`, `integrate_triangle` | jedes Stück gegen seinen Anteil nach Länge bzw. Fläche, 1000 Stücke | Summe der Schätzungen gegen das Ziel, 1000 Teilungen |
-| `Quadrature::integrate_triangle_in_cells` | je Teil eine eigene Integration mit dem Anteil nach Fläche und je 1000 Stücken | eine Integration über alle Teile, 1000 Teilungen je Teil |
-| Fläche einer Face (`face_density_integral`) | Ziel zu gleichen Teilen je Dreieck und Seite | unverändert (absoluter Teil nach Anzahl, relativer Teil bleibt) |
-| Fläche, Masseneigenschaften, Bogenlänge | absolutes Ziel | unverändert, absolut |
-| `area_sensitivity` in der Library (`measured`) | absolut 1 % der Diagonale | 1 % von S, mindestens 1 % der Diagonale |
+| `Quadrature::integrate`, `integrate_2d`, `integrate_triangle` | each piece against its share by length or area, 1000 pieces | sum of the estimates against the target, 1000 splits |
+| `Quadrature::integrate_triangle_in_cells` | one integration of its own per part with the share by area and 1000 pieces each | one integration over all parts, 1000 splits per part |
+| area of a face (`face_density_integral`) | target in equal parts per triangle and side | unchanged (absolute part by count, relative part stays) |
+| area, mass properties, arc length | absolute target | unchanged, absolute |
+| `area_sensitivity` in the library (`measured`) | absolute 1% of the diagonal | 1% of S, at least 1% of the diagonal |
 
-Die Flächenempfindlichkeit S = ∫ √(2(κ₁² + κ₂²)) dA + ∫ θ ds skaliert nur eine Toleranz, die zwei Stellen braucht. Ihre Dichte ist nirgends negativ, die relativen Anteile der Faces und Edges addieren sich also zu dem von S (bis auf die Korrekturen der Seiten zwischen Sehne und Kurve, die negativ sein können, aber von der Größe der Pfeilhöhe sind). Die Annahme des absoluten Ziels, S sei einige Male die Diagonale (Würfel etwa 5·L, Kugel etwa 7·L), gilt nicht für das Extrude einer Spline, die hin und her läuft: Dort ist S ein Vielfaches davon, und das absolute Ziel verlangte Stellen, die niemand liest.
+The area sensitivity S = ∫ √(2(κ₁² + κ₂²)) dA + ∫ θ ds only scales a tolerance that needs two digits. Its density is nowhere negative, so the relative shares of the faces and edges add up to that of S (except for the corrections of the sides between chord and curve, which can be negative but are of the size of the sagitta). The assumption of the absolute target that S is a few times the diagonal (cube about 5·L, sphere about 7·L) does not hold for the extrude of a spline that runs back and forth: there S is a multiple of that, and the absolute target demanded digits nobody reads.
 
-## Messung (22. November 2026, auf `214125198`)
+## Measurement (2026-11-22, on `214125198`)
 
-Ursache, gemessen an den Teilen:
+Cause, measured on the parts:
 
-- 00127058 (Extrude einer `InterpolatingSpline`): S = 6680 bei einer Diagonale von 175. Die Dichte √2·|κ|·|S_u × S_v| hat entlang der Wendelinien Nullstellen mit Knick (z. B. u = 0,2993 und 0,3221 auf einer Face), dazwischen Knoten der Spline. Anteil am Ziel je Dreieck etwa 10⁻⁴; ein Teildreieck über einem Knick brauchte mehr als 1000 Zellen. Die Glättung √(2(κ₁² + κ₂²) + ε²) mit ε aus dem Anteil der Face änderte nichts, weil die Zone, die sie auflöst, so breit ist wie ε / g und damit wieder proportional zum Ziel: dieselbe Zahl von Zellen.
-- 00867384: mit der Summe als Schranke allein noch nicht: S = 8939 bei einer Diagonale von 111, das Ziel 1,11 ist 1,2 · 10⁻⁴ von S; eine Face mit 178 Dreiecken und 178 Seiten brauchte 32.152 Zellen. Mit dem relativen Ziel konvergiert sie.
-- 00184006: Eine erste Fassung gab den Teilen eines Dreiecks zusammen 1000 Teilungen; ein Dreieck auf der NURBS-Fläche eines Revolve, an 46 Knoten in u geschnitten, brauchte mehr. Daher das Budget je Teil.
+- 00127058 (extrude of an `InterpolatingSpline`): S = 6680 with a diagonal of 175. The density √2·|κ|·|S_u × S_v| has roots with a kink along the inflection lines (e.g. u = 0.2993 and 0.3221 on one face), knots of the spline in between. Share of the target per triangle about 10⁻⁴; a sub-triangle over a kink needed more than 1000 cells. The smoothing √(2(κ₁² + κ₂²) + ε²) with ε from the share of the face changed nothing, because the zone it resolves is as wide as ε / g and thus again proportional to the target: the same number of cells.
+- 00867384: with the sum as the bound alone not yet: S = 8939 with a diagonal of 111, the target 1.11 is 1.2 · 10⁻⁴ of S; a face with 178 triangles and 178 sides needed 32,152 cells. With the relative target it converges.
+- 00184006: A first version gave the parts of a triangle 1000 splits together; a triangle on the NURBS surface of a revolve, cut at 46 knots in u, needed more. Hence the budget per part.
 
-Läufe (`--jobs 6`, Vergleich mit `kernel/library/results` auf main):
+Runs (`--jobs 6`, comparison with `kernel/library/results` on main):
 
-| Auswahl | vorher | nachher |
+| Selection | before | after |
 |---|---|---|
-| die 48 Teile | 34 `Invalid`, 14 `ReferenceFailed` (S konvergiert nicht) | 37 `Correct`, 9 `ReferenceFailed` (7 `Fit` der Referenz konvergiert nicht, 1 `Unbounded`, 1 Bug der Tessellierung der Referenz), 2 `Built` (Zahl der Bodies, Schwerpunkt) |
-| 500 Teile `Correct` auf main | 500 `Correct`, 93,5 s | 500 `Correct`, 93,1 s |
-| 10 Teile `Built` mit falscher Fläche | 10 `Built` | 10 `Built`, Toleranz höchstens in der 6. Stelle anders |
-| 306 Teile des ursprünglichen Laufs (35 mit S, 265 `Correct`, 6 `Built` mit Fläche), `--jobs 4` | – | keine Regression, 1 besser (00297350); 34 der 35 scheitern jetzt am STEP-Leser (`SURFACE_OF_LINEAR_EXTRUSION`) |
+| the 48 parts | 34 `Invalid`, 14 `ReferenceFailed` (S does not converge) | 37 `Correct`, 9 `ReferenceFailed` (7 `Fit` of the reference does not converge, 1 `Unbounded`, 1 bug of the tessellation of the reference), 2 `Built` (number of bodies, center of mass) |
+| 500 parts `Correct` on main | 500 `Correct`, 93.5 s | 500 `Correct`, 93.1 s |
+| 10 parts `Built` with wrong area | 10 `Built` | 10 `Built`, tolerance different at most in the 6th digit |
+| 306 parts of the original run (35 with S, 265 `Correct`, 6 `Built` with area), `--jobs 4` | – | no regression, 1 better (00297350); 34 of the 35 now fail at the STEP reader (`SURFACE_OF_LINEAR_EXTRUSION`) |
 
-## Offene Punkte
+## Open points
 
-- Die Ziele je Dreieck und Seite einer Face und je Face und Edge eines Bodys werden noch nach Anzahl verteilt. Eine Integration je Face (alle Teile der Dreiecke und Seiten in einer Warteschlange) verteilte das Ziel auch dort nach der Rauheit; gebraucht wurde das für die gemessenen Teile nicht.
+- The targets per triangle and side of a face and per face and edge of a body are still distributed by count. One integration per face (all parts of the triangles and sides in one queue) would distribute the target there by roughness too; the measured parts did not need it.

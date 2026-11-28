@@ -1,164 +1,164 @@
-# Offset-Fläche
+# Offset surface
 
-Dieses Dokument legt fest, wie der Kernel die Fläche im Abstand von einer anderen darstellt: das Ziel, das Prinzip, die Tabellen der Fälle, die Kosten, die Stufen und was offen ist. Die Regeln des Skins, der sie verwendet (Offset Surface, Thicken, Hollow), stehen in [surface-features.md](surface-features.md#offset-surface-und-thicken) und [hollow.md](hollow.md). Wie der Code dokumentiert wird, steht in [writing-docs.md](writing-docs.md).
+This document specifies how the kernel represents the surface at a distance from another: the goal, the principle, the tables of cases, the costs, the stages and what is open. The rules of the skin that uses it (Offset Surface, Thicken, Hollow) are in [surface-features.md](surface-features.md#offset-surface-and-thicken) and [hollow.md](hollow.md). How the code is documented is in [writing-docs.md](writing-docs.md).
 
-## Ziel
+## Goal
 
-Der Offset einer Fläche S um den Abstand d ist die Fläche O(u, v) = S(u, v) + d · n(u, v). Für Ebene, Zylinder, Kegel, Kugel und Torus ist O wieder eine Fläche derselben Art. Für jede andere Fläche (NURBS, Extrusion, Blend, Sweep, Loft, Guided Loft) war O bisher ein Fit: ein NURBS, das S + d · n innerhalb von `FIT_ACCURACY` trifft. Das ist langsam und bläht alles auf, was danach kommt (siehe [Anlass](#anlass)).
+The offset of a surface S by the distance d is the surface O(u, v) = S(u, v) + d · n(u, v). For plane, cylinder, cone, sphere and torus, O is again a surface of the same kind. For every other surface (NURBS, extrusion, blend, sweep, loft, guided loft) O used to be a fit: a NURBS that meets S + d · n within `FIT_ACCURACY`. That is slow and bloats everything that comes after (see [Occasion](#occasion)).
 
-Kein Fit, keine Kontrollpunkte, keine Abweichung.
+No fit, no control points, no deviation.
 
-## Prinzip
+## Principle
 
-**Die Offset-Fläche ist ihre Definition: Basis und Abstand. Alles, was der Kernel von einer Fläche verlangt, folgt aus O = S + d · n durch dieselbe Formel**: Werte und Ableitungen durch Differenzieren, Schranken über einem Bereich aus den Längen der Ableitungen der Basis durch die Produktregel, und was die Parameterebene betrifft (Perioden, Spans, singuläre Linien, Enden), von der Basis, weil O die Parameter von S hat.
+**The offset surface is its definition: base and distance. Everything the kernel demands of a surface follows from O = S + d · n by the same formula**: values and derivatives by differentiation, bounds over a region from the lengths of the derivatives of the base by the product rule, and what concerns the parameter plane (periods, spans, singular lines, ends) from the base, because O has the parameters of S.
 
-Drei Folgen tragen den Entwurf:
+Three consequences carry the design:
 
-1. **O hat die Normale von S.** Wo O regulär ist, gilt O_u × O_v = (1 − d·κ₁)(1 − d·κ₂) · S_u × S_v mit den Hauptkrümmungen κ₁, κ₂ von S (positiv, wo S sich zu seiner Normalen hin krümmt). Die Normale, der Kegel der Normalen über einem Bereich und die Krümmungslinien sind die der Basis; die Hauptkrümmungen von O sind κᵢ / (1 − d·κᵢ).
-2. **O braucht eine Ableitung mehr, als sie liefert.** n enthält die ersten Ableitungen von S, also enthält die k-te Ableitung von O die (k + 1)-te von S. Der Vertrag jeder Fläche sind Ableitungen bis zur Ordnung 3 (`MAX_DERIVATIVE_ORDER`); die Basis muss also an einem Punkt die vierten Ableitungen liefern. Das ist dieselbe Lage wie beim Sweep, dessen Rahmen die Tangente des Spines enthält und der dafür `Curve::fourth_derivative` nimmt.
-3. **O endet, wo d ein Krümmungszentrum erreicht.** Bei 1 − d·κᵢ = 0 laufen die Punkte von O zusammen, dahinter ist O umgestülpt. Wie bei jedem Typ, der falten kann (Blend, Sweep, Loft), ist die Regularität über dem verwendeten Bereich eine Vorbedingung, die der Erzeuger herstellt, keine Eigenschaft des Typs.
+1. **O has the normal of S.** Where O is regular, O_u × O_v = (1 − d·κ₁)(1 − d·κ₂) · S_u × S_v with the principal curvatures κ₁, κ₂ of S (positive where S curves toward its normal). The normal, the cone of the normals over a region and the lines of curvature are those of the base; the principal curvatures of O are κᵢ / (1 − d·κᵢ).
+2. **O needs one derivative more than it delivers.** n contains the first derivatives of S, so the k-th derivative of O contains the (k + 1)-th of S. The contract of every surface is derivatives up to order 3 (`MAX_DERIVATIVE_ORDER`); so the base must deliver the fourth derivatives at a point. That is the same situation as for the sweep, whose frame contains the tangent of the spine and which takes `Curve::fourth_derivative` for that.
+3. **O ends where d reaches a center of curvature.** At 1 − d·κᵢ = 0 the points of O run together, beyond that O is turned inside out. As for every type that can fold (blend, sweep, loft), regularity over the region used is a precondition that the producer establishes, not a property of the type.
 
-### Welche Fläche welchen Offset bekommt
+### Which surface gets which offset
 
-Eine Regel, eine Stelle (`GeometricAlgorithmsSurface::offset` in `pm-geometric-algorithms`):
+One rule, one place (`GeometricAlgorithmsSurface::offset` in `pm-geometric-algorithms`):
 
-| Fläche | Offset | ein Punkt bei (u, v) liegt bei | Abweichung |
+| Surface | Offset | a point at (u, v) lies at | Deviation |
 |---|---|---|---|
-| jede, Abstand 0 | die Fläche selbst | (u, v) | 0 |
-| Plane | die Ebene, entlang ihrer Normalen verschoben | (u, v) | 0 |
-| Cylinder, Sphere | dieselbe Art um dieselbe Achse bzw. denselben Mittelpunkt, Radius r + σ·d | (u, v) | 0 |
-| Torus | derselbe mit dem kleinen Radius r + σ·d | (u, v) | 0 |
-| Cone | der Kegel derselben Achse und desselben halben Winkels α, Radius R + σ·d / cos α | (u, v − σ·d·tan α) | 0 |
-| Offset-Fläche über B mit Abstand e | der Offset von B um e + d (nach dieser Tabelle; bei e + d = 0 also B selbst) | (u, v) | 0 |
-| jede andere, die vierte Ableitungen hat | die Offset-Fläche über ihr | (u, v) | 0 |
-| Rundung: eine Blend-Fläche mit einem Kreis von einem Radius r zwischen zwei Flächen, die an keinem Ende ausläuft | die Rundung vom Radius r ± d zwischen den Offsets ihrer Stützflächen, entlang derselben Edge, gestartet am Querschnitt bei t0 mit den Kontaktpunkten der Basis | (u, v) | gemessen gegen die Punkte der Basis, versetzt entlang des Radius ihres exakten Querschnitts; innerhalb der linearen Auflösung, sonst scheitert der Offset (`NotConverged`) |
-| jede andere | Fit von S + d·n über dem Bereich (`NurbsSurface::fit`) | (u, v) | die gemessene des Fits |
+| any, distance 0 | the surface itself | (u, v) | 0 |
+| Plane | the plane, moved along its normal | (u, v) | 0 |
+| Cylinder, Sphere | the same kind about the same axis or the same center, radius r + σ·d | (u, v) | 0 |
+| Torus | the same with the minor radius r + σ·d | (u, v) | 0 |
+| Cone | the cone of the same axis and the same half angle α, radius R + σ·d / cos α | (u, v − σ·d·tan α) | 0 |
+| offset surface over B with distance e | the offset of B by e + d (according to this table; for e + d = 0 thus B itself) | (u, v) | 0 |
+| any other that has fourth derivatives | the offset surface over it | (u, v) | 0 |
+| round: a blend surface with a circle of a radius r between two surfaces, that runs out at neither end | the round of radius r ± d between the offsets of its supports, along the same edge, started at the cross section at t0 with the contact points of the base | (u, v) | measured against the points of the base, offset along the radius of its exact cross section; within the linear resolution, otherwise the offset fails (`NotConverged`) |
+| any other | fit of S + d·n over the region (`NurbsSurface::fit`) | (u, v) | the measured one of the fit |
 
-Der Fit ist der allgemeine Fall, den jede Fläche hat; alle Zeilen darüber sind exakt und Optimierungen von ihm, gegen ihn getestet. Welche Zeile gilt, folgt aus der Art der Fläche allein: Hinter keiner Zeile steht eine zweite. Eine Rundung, deren neue Rundung sich nicht bauen lässt (eine Stützfläche hat keinen Offset, zwischen den Offsets gibt es nicht überall einen Querschnitt) oder nicht auf den versetzten Punkten liegt, hat keinen Offset; der Fit springt nicht ein.
+The fit is the general case that every surface has; all rows above it are exact and optimizations of it, tested against it. Which row applies follows from the kind of the surface alone: behind no row stands a second one. A round whose new round cannot be built (a support has no offset, there is not a cross section everywhere between the offsets) or does not lie on the offset points has no offset; the fit does not step in.
 
-**Die Normale einer Rundung.** Die Daten einer Blend-Fläche sind ein Fit ihrer Hüllfläche innerhalb `FIT_ACCURACY`. Der Fit bindet die Punkte, nicht die Ableitungen: Seine Normale weicht um die Steigung des Fehlers vom Radius des Querschnitts ab (gemessen an Bug-Report 2026-11-26-193930: bis 6,6·10⁻⁷ rad), und über einen Abstand von vielen Radien verschiebt das einen Punkt um mehr, als zwei Fits voneinander abweichen (dort 22 mm · 6,6·10⁻⁷ = 1,45·10⁻⁵ mm). Die Normale der Rundung ist deshalb die ihrer Hüllfläche, der Radius des exakten Querschnitts (`section_at`): An ihr entlang werden die Punkte der Basis versetzt, gegen die die neue Rundung gemessen wird. Nach dem Umbau trifft die letzte Zeile nur noch Flächen, deren Definition auf einer Kurve auf einer Offset-Fläche ruht (siehe [Vierte Ableitungen](#vierte-ableitungen)).
+**The normal of a round.** The data of a blend surface are a fit of its envelope within `FIT_ACCURACY`. The fit binds the points, not the derivatives: its normal deviates from the radius of the cross section by the slope of the error (measured on bug report 2026-11-26-193930: up to 6.6·10⁻⁷ rad), and over a distance of many radii this moves a point by more than two fits deviate from each other (there 22 mm · 6.6·10⁻⁷ = 1.45·10⁻⁵ mm). The normal of the round is therefore that of its envelope, the radius of the exact cross section (`section_at`): along it the points of the base are offset, against which the new round is measured. After the rebuild, the last row only hits surfaces whose definition rests on a curve on an offset surface (see [Fourth derivatives](#fourth-derivatives)).
 
-Eine Offset-Fläche über einer analytischen Fläche oder über einer Offset-Fläche gibt es nie: Die Tabelle faltet beides. Das ist eine Invariante des Typs.
+An offset surface over an analytic surface or over an offset surface never exists: the table folds both. That is an invariant of the type.
 
-### Der Vertrag der Fläche, Methode für Methode
+### The contract of the surface, method by method
 
-O über der Basis S mit Abstand d (`SurfaceEval` und die Methoden von `Surface`):
+O over the base S with distance d (`SurfaceEval` and the methods of `Surface`):
 
-| Methode | Offset-Fläche | woher |
+| Method | Offset surface | from where |
 |---|---|---|
-| `eval`, `normal` | S + d·n; n | Basis |
-| `derivatives` bis 3 | durch Differenzieren von S + d·N/\|N\| mit N = S_u × S_v | Basis bis 3 und `fourth_derivatives` |
-| `fourth_derivatives` | keine (bräuchte die fünften der Basis) | – |
-| `periods`, `spans`, `span_widths`, `singularities`, `parameters_are_lengths`, `defined_region`, `held_at_ends` | die der Basis | Basis |
-| `poles` | keine: An einem Pol der Basis endet O (siehe `domain`) | – |
-| `domain` | die der Basis, an einem Pol der Basis mit `DomainLimit::Pole` beendet | Basis |
-| `normal_cone` | der der Basis | Basis |
-| `bounding_box`, `extent_along` | die der Basis, je Richtung erweitert um d mal den Bereich dieser Koordinate über dem Kegel der Normalen | Basis |
-| `derivative_bounds`, `higher_derivative_bounds` (dritte; vierte ∞) | aus Längen, die keine Wahl der Achsen lockert: N = S_u × S_v und g = \|N\| mit der Produktregel, n aus N = g·n; die ersten und zweiten Ableitungen von g, n und O aus der Mitte des Bereichs über die Schranken der nächsten Ordnung, wo das kleiner ist; über den Vierteln, wo \|N\| nicht innerhalb eines Faktors 2 feststeht | `higher_derivative_bounds` der Basis; leer, wo sie keine hat |
-| `derivative_enclosures`, `exact_piece` | keine | – |
-| `approximate` | Taylor-Patch vom Grad 2 mit dem Rest dritter Ordnung (`taylor_patch`) | wie jeder prozedurale Typ ohne vierte Schranke |
-| `has_taylor_patches`, `has_principal_parameter_lines` | wie die Basis | Basis |
-| `parameter_line` | die Kurve der Linie auf O (`Curve::Surface`) | wie der Sweep abseits seiner geschlossenen Formen |
-| `similar` | die Offset-Fläche über dem Bild der Basis, Abstand mal Längenfaktor, bei einer Spiegelung mit umgekehrtem Vorzeichen (die Normale bleibt S_u × S_v des Bildes) | Basis |
-| `is_analytic`, `implicit`, `uv_of` | nein | – |
-| `is_procedural`, `can_fold` | ja | Folge 3 |
+| `eval`, `normal` | S + d·n; n | base |
+| `derivatives` up to 3 | by differentiating S + d·N/\|N\| with N = S_u × S_v | base up to 3 and `fourth_derivatives` |
+| `fourth_derivatives` | none (would need the fifth of the base) | – |
+| `periods`, `spans`, `span_widths`, `singularities`, `parameters_are_lengths`, `defined_region`, `held_at_ends` | those of the base | base |
+| `poles` | none: at a pole of the base O ends (see `domain`) | – |
+| `domain` | that of the base, ended at a pole of the base with `DomainLimit::Pole` | base |
+| `normal_cone` | that of the base | base |
+| `bounding_box`, `extent_along` | those of the base, extended per direction by d times the range of this coordinate over the cone of the normals | base |
+| `derivative_bounds`, `higher_derivative_bounds` (third; fourth ∞) | from lengths that no choice of axes loosens: N = S_u × S_v and g = \|N\| with the product rule, n from N = g·n; the first and second derivatives of g, n and O from the middle of the region via the bounds of the next order, where that is smaller; over the quarters where \|N\| is not fixed within a factor of 2 | `higher_derivative_bounds` of the base; empty where it has none |
+| `derivative_enclosures`, `exact_piece` | none | – |
+| `approximate` | Taylor patch of degree 2 with the third-order remainder (`taylor_patch`) | like every procedural type without a fourth bound |
+| `has_taylor_patches`, `has_principal_parameter_lines` | like the base | base |
+| `parameter_line` | the curve of the line on O (`Curve::Surface`) | like the sweep away from its closed forms |
+| `similar` | the offset surface over the image of the base, distance times length factor, under a reflection with reversed sign (the normal stays S_u × S_v of the image) | base |
+| `is_analytic`, `implicit`, `uv_of` | no | – |
+| `is_procedural`, `can_fold` | yes | consequence 3 |
 
-Die Einschlüsse konvergieren mit dem Bereich: Der Kasten von O ist der von S plus d mal dem Kasten des Kegels, und der Kegel wird mit dem Bereich eng. Ein Kasten, der pauschal um \|d\| wächst, würde die Unterteilung des Schnitts nie unter 2·\|d\| bringen.
+The enclosures converge with the region: the box of O is that of S plus d times the box of the cone, and the cone becomes narrow with the region. A box that grows by \|d\| across the board would never bring the subdivision of the intersection below 2·\|d\|.
 
-### Regularität
+### Regularity
 
-Der Erzeuger (`offset` mit Fläche, Abstand und Bereich) gibt die Offset-Fläche nur, wo sie über dem ganzen Bereich regulär ist:
+The producer (`offset` with surface, distance and region) gives the offset surface only where it is regular over the whole region:
 
-| Prüfung | Fehler |
+| Check | Error |
 |---|---|
-| Die Basis ist über dem Bereich definiert und regulär, ohne Pol | `SurfaceEnds` mit dem Grund der Basis |
-| An der Mitte des Bereichs sind beide Faktoren 1 − d·κᵢ positiv, und was vom Krümmungsradius bleibt, ist an der linearen Auflösung eine Fläche: länger als die kleinste Größe eines Features, 10 Auflösungen, um mehr als eine Auflösung (`Principal::radius_clears`, seit dem 26.11.2026; vorher eine Auflösung) | `Focal` |
-| Über dem ganzen Bereich ist (1 − d·κ₁)(1 − d·κ₂) > 0, bewiesen aus denselben Schranken: \|S_u × S_v\| und (O_u × O_v)·n sind in der Mitte positiv und bleiben es bis zum Rand, weil ihre Steigungen mal der Reichweite weniger wegnehmen (die Steigung des Zweiten enthält n_u nicht, weil n_u senkrecht auf n steht: höchstens \|O_uu\|·\|O_v\| + \|O_u\|·\|O_uv\| in u). Wo das nicht reicht, wird in der Richtung halbiert, die von der ersten unbewiesenen der beiden Aussagen mehr wegnimmt | `Focal`, wo zwölf Halbierungen nicht reichen oder ein Punkt mit einem Faktor ≤ 0 gefunden ist |
+| the base is defined and regular over the region, without a pole | `SurfaceEnds` with the reason of the base |
+| at the middle of the region both factors 1 − d·κᵢ are positive, and what remains of the radius of curvature is a surface at the linear resolution: longer than the smallest size of a feature, 10 resolutions, by more than one resolution (`Principal::radius_clears`, since 2026-11-26; before one resolution) | `Focal` |
+| over the whole region (1 − d·κ₁)(1 − d·κ₂) > 0, proven from the same bounds: \|S_u × S_v\| and (O_u × O_v)·n are positive in the middle and stay so up to the boundary, because their slopes times the reach take away less (the slope of the second does not contain n_u, because n_u is perpendicular to n: at most \|O_uu\|·\|O_v\| + \|O_u\|·\|O_uv\| in u). Where that is not enough, the region is halved in the direction that takes away more from the first unproven of the two statements | `Focal`, where twelve halvings are not enough or a point with a factor ≤ 0 is found |
 
-Aus dem Zweiten und dem Dritten folgt, dass beide Faktoren überall im Bereich positiv sind: Sie sind stetig, ihr Produkt verschwindet nirgends, also wechselt keiner das Vorzeichen. Das ersetzt die Stichprobe des Fits (die Hauptradien an den Stellen, an denen der Fit einen Punkt nimmt) durch einen Beweis über dem Bereich. Der Fit behält seine Stichprobe.
+From the second and the third it follows that both factors are positive everywhere in the region: they are continuous, their product vanishes nowhere, so neither changes its sign. This replaces the sample of the fit (the principal radii at the places where the fit takes a point) by a proof over the region. The fit keeps its sample.
 
-### Vierte Ableitungen
+### Fourth derivatives
 
-`SurfaceEval::fourth_derivatives(u, v)` gibt die fünf partiellen Ableitungen vierter Ordnung an einem Punkt, oder nichts, wo der Typ sie nicht in geschlossener Form hat. Sie ist das Gegenstück zu `Curve::fourth_derivative` und hat genau einen Abnehmer: die dritte Ableitung einer Offset-Fläche.
+`SurfaceEval::fourth_derivatives(u, v)` gives the five partial derivatives of fourth order at a point, or nothing where the type does not have them in closed form. It is the counterpart of `Curve::fourth_derivative` and has exactly one consumer: the third derivative of an offset surface.
 
-| Typ | vierte Ableitungen | woher |
+| Type | fourth derivatives | from where |
 |---|---|---|
-| Extrusion | ∂u⁴ S = P⁗(u), die übrigen 0 | `Curve::fourth_derivative` des Profils |
-| Sweep | R⁽ʲ⁾ q⁽ⁱ⁾ + δᵢ₀ P⁽ʲ⁾ mit der Winkelgeschwindigkeit ω des Rahmens bis ω‴ | vierte Ableitung des Profils, fünfte des Spines |
-| NURBS | aus dem Bézier-Stück, das (u, v) hält; rational mit der Quotientenregel | wie `Nurbs::fourth_derivative_at` |
-| Loft | die Gewichte in v und die Schnitte in u je bis zur vierten Ordnung | vierte Ableitung der Schnittkurven |
-| Guided Loft | der Loft und die Bewegung auf die Guides auf Jets der Ordnung 4 | vierte Ableitung der Guides |
-| Blend | die Daten des Bands bis zur vierten Ordnung | die Stücke des Fits |
-| Plane, Cylinder, Cone, Sphere, Torus | geschlossene Formen | nur für Kurven auf ihnen (unten) |
-| Offset | keine | bräuchte die fünften |
+| Extrusion | ∂u⁴ S = P⁗(u), the others 0 | `Curve::fourth_derivative` of the profile |
+| Sweep | R⁽ʲ⁾ q⁽ⁱ⁾ + δᵢ₀ P⁽ʲ⁾ with the angular velocity ω of the frame up to ω‴ | fourth derivative of the profile, fifth of the spine |
+| NURBS | from the Bézier piece that holds (u, v); rational with the quotient rule | like `Nurbs::fourth_derivative_at` |
+| Loft | the weights in v and the sections in u each up to fourth order | fourth derivative of the section curves |
+| Guided Loft | the loft and the motion onto the guides on jets of order 4 | fourth derivative of the guides |
+| Blend | the data of the band up to fourth order | the pieces of the fit |
+| Plane, Cylinder, Cone, Sphere, Torus | closed forms | only for curves on them (below) |
+| Offset | none | would need the fifth |
 
-Eine Fläche, die auf einer Kurve ruht, hat vierte Ableitungen nur, wo die Kurve eine vierte Ableitung hat. Eine Kurve auf einer Fläche (`Curve::Surface`) hat sie, wo ihre Fläche vierte Ableitungen und ihre Kurve in der Parameterebene eine vierte Ableitung hat; auf einer Offset-Fläche also nie. Deshalb bleibt für den Turm „Offset einer Fläche, die auf einer Kurve auf einer Offset-Fläche ruht“ der Fit: der allgemeine Fall der Tabelle oben. Der Turm entsteht nur, wenn eine Kante einer Wand (einer Offset-Face) als Profil, Spine, Schnitt oder Guide einer neuen Fläche dient und diese wieder versetzt wird.
+A surface that rests on a curve has fourth derivatives only where the curve has a fourth derivative. A curve on a surface (`Curve::Surface`) has them where its surface has fourth derivatives and its curve in the parameter plane has a fourth derivative; on an offset surface therefore never. That is why for the tower "offset of a surface that rests on a curve on an offset surface" the fit remains: the general case of the table above. The tower only arises if an edge of a wall (an offset face) serves as profile, spine, section or guide of a new surface and this is offset again.
 
-### Knicke
+### Kinks
 
-Wo die Basis nur C1 ist (an der Linie, an der ein Loft in seinen geraden Strahl übergeht, an der Fuge zweier Abschnitte eines Lofts), springt ihre Krümmung und mit ihr die ersten Ableitungen des Offsets: O ist dort nur G1, ein Knick in den Parametern, keiner im Raum (`singularities` meldet die Linie als Gelenk der Ordnung 1). Fläche und Normale sind stetig, die Geschwindigkeit S_u und mit ihr jede Größe aus ersten Ableitungen springt.
+Where the base is only C1 (at the line where a loft passes into its straight ray, at the joint of two sections of a loft), its curvature jumps and with it the first derivatives of the offset: O is only G1 there, a kink in the parameters, none in space (`singularities` reports the line as a joint of order 1). Surface and normal are continuous, the velocity S_u and with it every quantity from first derivatives jumps.
 
-Ob eine Linie ein Knick ist, folgt aus der Ordnung, die die Basis für sie meldet. Der Loft meldet je Schnitt die Gelenke mit ihrer genauen Ordnung: die der Kurve (`Curve::joints`, Linie, Kreis und Ellipse keine), die Enden einer kubischen Abbildung mit C2 (ihre Verlängerung schließt dort C2 an) und die Enden eines geraden Strahls mit C1. Am Ende eines natürlich verlängerten Lofts liegt also kein Knick seines Offsets. Vorher meldete er jede Grenze der Spannen pauschal als C1-Gelenk; an Stellen ohne Sprung rechneten Schnitte (Richtungen einer Kreuzung je Seite) dann mit Rauschen statt mit einer Größe (Library 00475432, Boolean NotConverged).
+Whether a line is a kink follows from the order the base reports for it. The loft reports per section the joints with their exact order: those of the curve (`Curve::joints`, line, circle and ellipse none), the ends of a cubic map with C2 (its extension joins with C2 there) and the ends of a straight ray with C1. So at the end of a naturally extended loft there is no kink of its offset. Before, it reported every boundary of the spans as a C1 joint across the board; at places without a jump, intersections (directions of a crossing per side) then computed with noise instead of a quantity (library 00475432, Boolean NotConverged).
 
-**Prinzip.** *Was im Raum glatt über einen Knick läuft, läuft in den Parametern geknickt: Jeder Algorithmus, der dort erste Ableitungen voraussetzt, teilt an der Linie und rechnet auf jeder Seite mit deren eigenen Ableitungen. Die Linien eines Bereichs liefert eine Stelle (`Surface::joints_in`, auch die am Rand des Bereichs), die Seiten einer Linie eine zweite (`Singularity::sides`).*
+**Principle.** *What runs smoothly across a kink in space runs kinked in the parameters: every algorithm that presupposes first derivatives there splits at the line and computes on each side with its own derivatives. The lines of a region are delivered by one place (`Surface::joints_in`, including those at the boundary of the region), the sides of a line by a second (`Singularity::sides`).*
 
-| Wo | was an einem Knick geschieht |
+| Where | what happens at a kink |
 |---|---|
-| Geodäte und Pfad (`Surface::path`) | kein Schritt läuft über die Linie: einer endet an ihr, alle seine Stufen auf seiner Seite ausgewertet; der nächste beginnt dahinter mit der Rate derselben Richtung im Raum. Ein Pfad, der auf der Linie beginnt, beginnt auf der Seite, in die er läuft |
-| Fit einer Kurve im Parameterraum (`Surface::fit_pcurve`) | ein Bruch dort, wo die Kurve die Linie kreuzt, und je einer `FIT_ACCURACY` davor und dahinter |
-| Offset einer Kurve auf der Fläche (`Offsets`) | Tangente, Geschwindigkeit und Krümmung aus der Kurve im Raum, wo sie bekannt ist (`offsets_along`, die Lane einer Edge) |
-| Fläche und Masse (Seiten der Triangulierung) | eine Spalte zwischen Sehne und Kurve wird in Zellen zwischen den Linien integriert, die Summe der Zellen auf einmal; die Sehne bricht, wo sie eine Linie kreuzt |
-| Kreuzung zweier Zweige auf einer Linie (Schnitt) | die Richtungen je Paar von Seiten, und zwei Knoten der Kurve davor und dahinter (siehe [hollow.md](hollow.md#edges-mit-einem-tangentialen-ende)) |
+| geodesic and path (`Surface::path`) | no step runs across the line: one ends at it, all its stages evaluated on its side; the next starts beyond it with the rate of the same direction in space. A path that starts on the line starts on the side into which it runs |
+| fit of a curve in parameter space (`Surface::fit_pcurve`) | a break where the curve crosses the line, and one each `FIT_ACCURACY` before and after it |
+| offset of a curve on the surface (`Offsets`) | tangent, velocity and curvature from the curve in space where it is known (`offsets_along`, the lane of an edge) |
+| area and mass (sides of the triangulation) | a gap between chord and curve is integrated in cells between the lines, the sum of the cells at once; the chord breaks where it crosses a line |
+| crossing of two branches on a line (intersection) | the directions per pair of sides, and two nodes of the curve before and after it (see [hollow.md](hollow.md#edges-with-a-tangent-end)) |
 
-Anlass: Bug-Report 2026-11-25-181832. Die Geodäten, die die Wände zum Extend verschieben, liefen ohne die Regel über den Knick mit der Rate der anderen Seite weiter, und ihre Enden rauschten um 10⁻⁴; der Fit der verschobenen Kante erreichte seine Genauigkeit nicht (`NotConverged`), danach die Messung der Fläche.
+Occasion: bug report 2026-11-25-181832. Without the rule, the geodesics that move the walls for the extend ran on across the kink with the rate of the other side, and their ends were noisy by 10⁻⁴; the fit of the moved edge did not reach its accuracy (`NotConverged`), after that the measurement of the area.
 
-## Kosten
+## Costs
 
-Für eine realistische World: ein Körper mit 20 Faces auf prozeduralen Flächen, jede 100 mm lang.
+For a realistic World: a body with 20 faces on procedural surfaces, each 100 mm long.
 
-| | Fit (bisher) | Offset-Fläche |
+| | fit (before) | offset surface |
 |---|---|---|
-| Erzeugen | 10⁵ Auswertungen der Basis je Fläche (zweite Ableitungen) und die Normalgleichungen des Fits, Sekunden | der Beweis der Regularität: Schranken über einigen Zellen, unter 1 ms |
-| Speicher | 10³ bis 10⁵ Kontrollpunkte je Fläche (24 Byte je Punkt) | 24 Byte: ein `Arc` auf Basis und Abstand |
-| Auswertung | eine NURBS-Auswertung | eine Auswertung der Basis eine Ordnung höher und O(1) Arithmetik |
-| Einschlüsse je Bereich | ein Durchlauf über alle Bézier-Stücke im Bereich (bei Hunderten Spans je Richtung Millisekunden) | die Schranken der Basis und rund 800 Operationen (Mikrosekunden) |
-| Schnittkurven | ein Knoten an jeder Knotenlinie beider Fits: über 1000 Punkte je Kante | so viele Stücke, wie die Kurve selbst braucht |
-| Abweichung | bis `FIT_ACCURACY` je Fläche, geht in die Toleranz der Kanten | 0 |
+| creation | 10⁵ evaluations of the base per surface (second derivatives) and the normal equations of the fit, seconds | the proof of regularity: bounds over a few cells, under 1 ms |
+| memory | 10³ to 10⁵ control points per surface (24 bytes per point) | 24 bytes: an `Arc` to base and distance |
+| evaluation | one NURBS evaluation | one evaluation of the base one order higher and O(1) arithmetic |
+| enclosures per region | one pass over all Bézier pieces in the region (with hundreds of spans per direction, milliseconds) | the bounds of the base and about 800 operations (microseconds) |
+| intersection curves | a node at every knot line of both fits: over 1000 points per edge | as many pieces as the curve itself needs |
+| deviation | up to `FIT_ACCURACY` per surface, goes into the tolerance of the edges | 0 |
 
-## Stufen
+## Stages
 
-1. **Der Typ.** `OffsetSurface` in `pm-geometry`, die Variante `Surface::Offset`, jede Stelle des Kernels, die über die Arten der Flächen unterscheidet. Die Arithmetik für n und seine Ableitungen in zwei Variablen steht einmal, über Zahlen und über Bereichen (wie die Jets in einer Variablen). `fourth_derivatives` für Sweep und Extrusion.
-2. **Die Regel.** `offset` gibt die Offset-Fläche nach der Tabelle; der Skin nimmt sie unverändert (Verschiebung 0, Abweichung 0). Die analytischen Formen und die Offset-Fläche sind gegen den Fit getestet. Die Part-Tests mit versetzten Freiformflächen werden neu freigegeben, nachdem Volumen und Fläche gegen die alten Werte innerhalb der Abweichung des Fits geprüft sind.
-3. **Vierte Ableitungen der übrigen Typen:** NURBS, Loft, Guided Loft, Blend; danach die analytischen Typen und `Curve::Surface`. Jeder Typ, der sie bekommt, wechselt damit von der letzten Zeile der Tabelle in die vorletzte.
-4. **STEP.** Die Offset-Fläche wird als `OFFSET_SURFACE` über ihrer Basis geschrieben, wo die Basis exakt geschrieben wird (NURBS, Extrusion), und gelesen; sonst wie jeder prozedurale Typ als Fit.
+1. **The type.** `OffsetSurface` in `pm-geometry`, the variant `Surface::Offset`, every place of the kernel that distinguishes by the kinds of surfaces. The arithmetic for n and its derivatives in two variables exists once, over numbers and over ranges (like the jets in one variable). `fourth_derivatives` for sweep and extrusion.
+2. **The rule.** `offset` gives the offset surface according to the table; the skin takes it unchanged (displacement 0, deviation 0). The analytic forms and the offset surface are tested against the fit. The part tests with offset free-form surfaces are approved anew after volume and area have been checked against the old values within the deviation of the fit.
+3. **Fourth derivatives of the remaining types:** NURBS, loft, guided loft, blend; after that the analytic types and `Curve::Surface`. Every type that gets them thereby moves from the last row of the table to the second-to-last.
+4. **STEP.** The offset surface is written as `OFFSET_SURFACE` over its base where the base is written exactly (NURBS, extrusion), and read; otherwise like every procedural type as a fit.
 
-## Offen
+## Open
 
-1. **Die Offset-Fläche gegen ihre Basis.** Lokal schneidet eine Fläche ihren Offset nie. Der Schnitt weiß das nicht und beweist es durch Unterteilung, bis die Kästen sich trennen. Die Beziehung gehört an die Fläche (`Surface::constructed_contacts` des SSI-Plans, Abschnitt 8.7), sobald sie dort gebaut ist.
-2. **Vierte Schranke und Einschlüsse der Offset-Fläche.** Sie bräuchten die der Basis bis zur fünften Ordnung. Ohne sie nimmt der Schnitt Taylor-Patches vom Grad 2 (der Rest fällt mit der dritten statt der vierten Potenz des Bereichs), und der Beweis eines Kurvenstücks auf einer Offset-Fläche hat nur die Schranken der Längen. Zu messen an den Zählern der Unterteilung, bevor es gebaut wird.
-3. **Blend-Fläche als Basis einer Offset-Fläche.** Versucht am 26.11.: Die Blend-Fläche hat die vierten Ableitungen aus den quintischen Stücken ihres Fits; mit ihnen trüge sie eine Offset-Fläche. Der Boolean B − O des Hollows von Library 00463446 konvergierte damit aber nicht mehr; über die Knoten des Fits hinweg hat die vierte Ableitung keine Schranke, die Unterteilung teilt dort. Nicht übernommen; die Rundung mit einem Radius hat seitdem ihre geschlossene Form (Tabelle oben), für die übrigen Blend-Flächen bleibt der Fit. Die NURBS-Fläche trägt seit dem 26.11. eine Offset-Fläche: Ihre vierten Ableitungen kommen aus dem Bézier-Stück, das den Punkt hält (`Patch::fourth_derivatives_at`), ihre Schranken gelten je Paar von Knotenintervallen, und über einen Knoten hinweg hat der Offset ein Gelenk eine Ordnung unter dem der Fläche. In der Library scheitert damit ein Teil, das vorher am Fit scheiterte, am Boolean (00474220, `IntersectionFailed.NotConverged`): derselbe Mangel wie beim Blend, der Schnitt trägt nicht über jedes Gelenk des Offsets.
-4. **Offset einer Blend-Fläche mit veränderlichem Radius, einer Fase oder einer Stütze, die eine Kurve ist.** Gebaut ist die Rundung mit einem Radius zwischen zwei Flächen (Tabelle oben, `offset_round`): Ihre Kugeln behalten ihre Mittelpunkte, der Radius ändert sich um den Abstand, und die Stützflächen werden um ebenso viel versetzt. Sie berührt die Offsets ihrer Stützflächen so genau wie die Basis ihre Stützflächen; gegen die versetzten Punkte der Basis liegt sie um das daneben, was die Fits beider Rundungen abweichen (Library 00463446: höchstens 3,2·10⁻⁶ mm, im Median 4·10⁻¹⁰). Für die übrigen Blend-Flächen bleibt der Fit: Bei veränderlichem Radius liegt der Kreis nicht im Großkreis der Kugel, und der Offset ist die Hülle der Kugeln vom Radius r(u) ± d, deren Kreis sich verschiebt. Auch die Rundung, die an einem Ende ausläuft (`BlendStart::RunOuts`), wird gefittet: Ihre neue Rundung müsste innerhalb ihres Bereichs mit vollem Radius starten, die Edge liegt aber nicht auf den versetzten Stützflächen, und einen solchen Start hat die Blend-Fläche nicht (Reports 201929 und 204152; der Hollow von 201929 braucht 0,26 s). Ein solcher Fit kostet bei großen Faces Sekunden (Report 193930: 7 s für 334 Spans); der Start „Querschnitt im Inneren“ ist der nächste Schritt, wenn ein Teil das braucht.
+1. **The offset surface against its base.** Locally a surface never intersects its offset. The intersection does not know this and proves it by subdivision until the boxes separate. The relation belongs on the surface (`Surface::constructed_contacts` of the SSI plan, section 8.7), as soon as it is built there.
+2. **Fourth bound and enclosures of the offset surface.** They would need those of the base up to fifth order. Without them the intersection takes Taylor patches of degree 2 (the remainder falls with the third instead of the fourth power of the region), and the proof of a curve piece on an offset surface has only the bounds of the lengths. To be measured on the counters of the subdivision before it is built.
+3. **Blend surface as the base of an offset surface.** Tried on 11-26: the blend surface has the fourth derivatives from the quintic pieces of its fit; with them it would carry an offset surface. But the Boolean B − O of the hollow of library 00463446 then no longer converged; across the knots of the fit the fourth derivative has no bound, the subdivision splits there. Not adopted; the round with one radius has had its closed form since then (table above), for the other blend surfaces the fit remains. The NURBS surface has carried an offset surface since 11-26: its fourth derivatives come from the Bézier piece that holds the point (`Patch::fourth_derivatives_at`), its bounds hold per pair of knot intervals, and across a knot the offset has a joint one order below that of the surface. In the library one part that previously failed at the fit now fails at the Boolean (00474220, `IntersectionFailed.NotConverged`): the same deficiency as with the blend, the intersection does not carry across every joint of the offset.
+4. **Offset of a blend surface with variable radius, a chamfer or a support that is a curve.** Built is the round with one radius between two surfaces (table above, `offset_round`): its balls keep their centers, the radius changes by the distance, and the supports are offset by just as much. It touches the offsets of its supports as exactly as the base touches its supports; against the offset points of the base it lies off by what the fits of both rounds deviate (library 00463446: at most 3.2·10⁻⁶ mm, median 4·10⁻¹⁰). For the other blend surfaces the fit remains: with variable radius the circle does not lie in the great circle of the ball, and the offset is the envelope of the balls of radius r(u) ± d, whose circle shifts. The round that runs out at one end (`BlendStart::RunOuts`) is fitted too: its new round would have to start with full radius within its range, but the edge does not lie on the offset supports, and the blend surface has no such start (reports 201929 and 204152; the hollow of 201929 needs 0.26 s). Such a fit costs seconds for large faces (report 193930: 7 s for 334 spans); the start "cross section in the interior" is the next step when a part needs it.
 
-## Anlass
+## Occasion
 
-Bug-Reports 2026-11-24-204146 und -204319: ein regelmäßiges Sechseck (Umkreis 4,79 mm), mit 71° Twist entlang eines Splines durch drei Punkte gesweept (Länge etwa 95 mm), Hollow 1,5 mm nach innen, beide Endflächen offen. Gemessen auf main (Release, nativ, ein Thread): Hollow 14 bis 20 s; im Browser 33 s.
+Bug reports 2026-11-24-204146 and -204319: a regular hexagon (circumradius 4.79 mm), swept with 71° twist along a spline through three points (length about 95 mm), hollow 1.5 mm inward, both end faces open. Measured on main (release, native, one thread): hollow 14 to 20 s; in the browser 33 s.
 
-| Wo die Zeit bleibt | Anteil |
+| Where the time goes | Share |
 |---|---|
-| Fit der sechs Offsets (`fitted_offset`), davon gut die Hälfte Auswertungen des Sweeps | etwa 25 % |
-| Bézier-Stücke und Schranken der gefitteten NURBS in Schnitt und Boolean (`interval_patch`, `higher_derivative_bounds`, `KnotVector::basis`, Kopien) | etwa 60 % |
-| Bogenlänge des Spines je Auswertung des Sweeps (1,5 Mio. Intervalle der Quadratur) | 17 % (in beiden enthalten) |
+| fit of the six offsets (`fitted_offset`), of which a good half evaluations of the sweep | about 25% |
+| Bézier pieces and bounds of the fitted NURBS in intersection and Boolean (`interval_patch`, `higher_derivative_bounds`, `KnotVector::basis`, copies) | about 60% |
+| arc length of the spine per evaluation of the sweep (1.5 million intervals of the quadrature) | 17% (contained in both) |
 
-Zähler des Hollow: 774.175 Auswertungen von Flächen, 1.936.339 von Kurven, 85 Schnitte zweier Flächen (zusammen 8,4 s: NURBS × NURBS bis 860 ms je Aufruf, Sweep × NURBS um 150 ms, Ebene × NURBS um 150 ms), 198 Schnitte von Kurve und Fläche. Die Kanten zwischen den Wänden tragen über 1000 Punkte, weil die Schnittkurve an jeder Knotenlinie beider Fits einen Knoten bekommt. Ein C2-Fit dritten Grades auf 10⁻⁶ mm braucht über 95 mm verdrehter Fläche Hunderte Spans; alles danach skaliert mit ihnen.
+Counters of the hollow: 774,175 evaluations of surfaces, 1,936,339 of curves, 85 intersections of two surfaces (together 8.4 s: NURBS × NURBS up to 860 ms per call, sweep × NURBS about 150 ms, plane × NURBS about 150 ms), 198 intersections of curve and surface. The edges between the walls carry over 1000 points, because the intersection curve gets a node at every knot line of both fits. A C2 fit of third degree to 10⁻⁶ mm needs hundreds of spans over 95 mm of twisted surface; everything after that scales with them.
 
-## Stand
+## Status
 
-Abgenommen am 25.11.2026. Gebaut sind die Stufen 1 und 2 und von Stufe 3 der Loft und die NURBS-Fläche ohne Pol (26.11.: Hollow von Library 00592132 8,6 → 1,4 s; 00270055 und 00038267, deren Fit die Genauigkeit nicht erreichte, bauen korrekt; die 445 Teile mit `shell(` 272 statt 270 korrekt). Die Zeiten stehen in [hollow.md](hollow.md#messung-teil-204146).
+Signed off on 2026-11-25. Built are stages 1 and 2 and, of stage 3, the loft and the NURBS surface without pole (11-26: hollow of library 00592132 8.6 → 1.4 s; 00270055 and 00038267, whose fit did not reach the accuracy, build correctly; of the 445 parts with `shell(`, 272 instead of 270 correct). The times are in [hollow.md](hollow.md#measurement-part-204146).
 
-## Entscheidungen
+## Decisions
 
-- **Eigener Typ statt besserem Fit.** Ein Fit höheren Grades oder mit weniger Knoten bliebe eine zweite Darstellung derselben Fläche mit einer Abweichung, die in jede Kante eingeht. Die Offset-Fläche ist exakt und ihre Kosten hängen nicht von einer Genauigkeit ab.
-- **Vertrag bis zur dritten Ableitung auch für die Offset-Fläche.** Eine Verrundung auf einer Wand eines Hollow braucht die dritten Ableitungen ihrer Stützfläche (`SupportPoint::bent`); ein Typ, der nur zwei liefert, bräuchte an jedem solchen Abnehmer eine Fallunterscheidung.
-- **Der Fit bleibt der allgemeine Fall.** Er ist die Referenz, gegen die jede exakte Zeile getestet ist, und trägt den Turm über Kurven auf Offset-Flächen.
-- **Kein Fit hinter der Rundung** (26.11.2026, Bug-Report 193930 „Shell 1 is too slow“). Bis dahin wurde die neue Rundung gegen S + d·n mit der Normalen des Fits gemessen und bei mehr als der linearen Auflösung durch den Fit ersetzt. Bei einer Wandstärke von 22 mm lag die Rundung vom Radius 28 zwischen einer Ebene und einem Torus so um 1,45·10⁻⁵ mm „daneben“, obwohl ihre exakten Querschnitte die der Basis sind (Mittelpunkte auf 2·10⁻⁹, Richtungen auf 4·10⁻¹¹): Gemessen wurde das Rauschen der Normalen, und der Hollow fittete 7 s lang. Jetzt wird entlang des Radius des exakten Querschnitts versetzt (Abweichung dort 9,9·10⁻⁷ mm, die zwei Fits; über alle Part-Tests 7,9·10⁻⁷ bis 9,9·10⁻⁷), und eine Rundung, die die Prüfung nicht besteht, scheitert. Hollow des Reports 7,17 s → 0,06 s; die 197 Teile mit `shell(` unter 5.000 der Library liefern dieselben Ergebnisse.
-- **Die Rundung wird neu gebaut, nicht skaliert und nicht als Offset-Fläche über dem Fit getragen** (26.11.2026). Die Offset-Fläche über der Blend-Fläche war versucht (offener Punkt 3) und scheiterte an den Knoten des Fits. Die Rundung zwischen den versetzten Stützflächen ist eine gewöhnliche Blend-Fläche mit ihrer eigenen Definition: Alles, was der Kernel von Blend-Flächen weiß (Querschnitte, Kontaktkurven, der Weg „Sections“ des Schnitts), gilt für sie unverändert, weil sie ihre Stützflächen wirklich berührt. Gemessen: Hollow von Library 00463446 18,1 s → 0,75 s (zwei Fits von je 3 s und die Schnitte mit den gefitteten Flächen entfallen), Thicken von Report 173931 4,0 → 1,5 s; die 445 Teile der Library mit `shell(` zusammen 389 → 305 s bei denselben Ergebnissen.
+- **A type of its own instead of a better fit.** A fit of higher degree or with fewer knots would remain a second representation of the same surface with a deviation that goes into every edge. The offset surface is exact and its costs do not depend on an accuracy.
+- **Contract up to the third derivative for the offset surface too.** A fillet on a wall of a hollow needs the third derivatives of its support (`SupportPoint::bent`); a type that delivers only two would need a case distinction at every such consumer.
+- **The fit stays the general case.** It is the reference against which every exact row is tested, and carries the tower over curves on offset surfaces.
+- **No fit behind the round** (2026-11-26, bug report 193930 "Shell 1 is too slow"). Until then the new round was measured against S + d·n with the normal of the fit and replaced by the fit at more than the linear resolution. At a wall thickness of 22 mm the round of radius 28 between a plane and a torus thus lay 1.45·10⁻⁵ mm "off", although its exact cross sections are those of the base (centers to 2·10⁻⁹, directions to 4·10⁻¹¹): what was measured was the noise of the normals, and the hollow fitted for 7 s. Now the offset is taken along the radius of the exact cross section (deviation there 9.9·10⁻⁷ mm, the two fits; over all part tests 7.9·10⁻⁷ to 9.9·10⁻⁷), and a round that does not pass the check fails. Hollow of the report 7.17 s → 0.06 s; the 197 parts with `shell(` among 5,000 of the library deliver the same results.
+- **The round is rebuilt, not scaled and not carried as an offset surface over the fit** (2026-11-26). The offset surface over the blend surface was tried (open point 3) and failed at the knots of the fit. The round between the offset supports is an ordinary blend surface with its own definition: everything the kernel knows about blend surfaces (cross sections, contact curves, the path "Sections" of the intersection) holds for it unchanged, because it really touches its supports. Measured: hollow of library 00463446 18.1 s → 0.75 s (two fits of 3 s each and the intersections with the fitted surfaces drop out), thicken of report 173931 4.0 → 1.5 s; the 445 parts of the library with `shell(` together 389 → 305 s with the same results.

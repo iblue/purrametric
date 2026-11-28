@@ -1,356 +1,356 @@
 # Hollow (Shell)
 
-Dieses Dokument legt fest, wie das Feature Hollow (im UI „Shell“ bzw. „Wandung“, in CADFS `shell`) einen Volumenkörper zu Wänden einer Dicke macht: das Ziel, das Prinzip, die Tabellen der Fälle, die Fehler und was offen ist. Wie der Code dokumentiert wird, steht in [writing-docs.md](writing-docs.md); der Weg zu 9000 korrekten Teilen der Library steht in [library-goal.md](library-goal.md).
+This document specifies how the feature Hollow (in the UI "Shell", in German "Wandung", in CADFS `shell`) turns a solid into walls of a thickness: the goal, the principle, the tables of cases, the errors and what is open. How the code is documented is in [writing-docs.md](writing-docs.md); the way to 9000 correct parts of the library is in [library-goal.md](library-goal.md).
 
-## Ziel
+## Goal
 
-Ein Solid B wird zu Wänden der Dicke t. Die gewählten Faces R werden geöffnet, alle anderen Faces werden zu Wänden. Die Wände liegen innen (B behält seine Größe) oder außen (B wächst um t). Ohne gewählte Face wird B geschlossen ausgehöhlt: Es bekommt einen Hohlraum.
+A solid B becomes walls of thickness t. The selected faces R are opened, all other faces become walls. The walls lie inside (B keeps its size) or outside (B grows by t). Without a selected face B is hollowed out closed: it gets a cavity.
 
-Das Ergebnis ist das von CADFS: Die Wand steht an jeder Stelle senkrecht zu ihrer Face mit der Dicke t, die Kanten zwischen den Wänden sind scharf, wo sich die versetzten Faces schneiden (keine Verrundung, die im Original nicht war), und der Rand einer Öffnung liegt auf der Fläche der geöffneten Face.
+The result is that of CADFS: the wall stands at every place perpendicular to its face with the thickness t, the edges between the walls are sharp where the offset faces intersect (no fillet that was not in the original), and the boundary of an opening lies on the surface of the opened face.
 
-## Prinzip
+## Principle
 
-**Die Wände sind die Differenz eines Körpers und seines Offsets.** Der Offset O von B ist der Solid, dessen Faces die Faces von B sind, jede entlang ihrer Normalen um ihren Abstand verschoben:
+**The walls are the difference of a body and its offset.** The offset O of B is the solid whose faces are the faces of B, each moved along its normal by its distance:
 
-| Face von B | Abstand d | Wände innen | Wände außen |
+| Face of B | Distance d | Walls inside | Walls outside |
 |---|---|---|---|
-| bleibt geschlossen | ∓t | −t (in das Material) | +t (aus dem Material) |
-| wird geöffnet | 0 | 0 | 0 |
+| stays closed | ∓t | −t (into the material) | +t (out of the material) |
+| is opened | 0 | 0 | 0 |
 
-Innen sind die Wände B − O, außen O − B (Boolean `Subtract`; wo die beiden verschachtelt sind, ohne ihn, siehe [Verschachtelte Differenz](#verschachtelte-differenz)). Damit folgt alles, was die Öffnung betrifft, aus dem Boolean, ohne eigene Regel: Eine geöffnete Face liegt mit Abstand 0 auf ihrem eigenen Offset. Wo B und O dort aufeinander liegen (dieselbe Fläche, dieselbe Seite), bleibt nichts: Das ist die Öffnung. Was von der einen nicht von der anderen bedeckt ist, ist der Rand der Öffnung, die Stirnfläche der Wand:
+Inside the walls are B − O, outside O − B (Boolean `Subtract`; where the two are nested, without it, see [Nested difference](#nested-difference)). With this everything concerning the opening follows from the Boolean, without a rule of its own: an opened face lies with distance 0 on its own offset. Where B and O lie on each other there (the same surface, the same side), nothing remains: that is the opening. What of one is not covered by the other is the boundary of the opening, the end face of the wall:
 
-| Wo die Wand an die Öffnung stößt | Rand | woher |
+| Where the wall meets the opening | Boundary | from where |
 |---|---|---|
-| die Wand neigt sich von der Öffnung weg (Kasten oben offen) | Ring auf der Fläche der Öffnung zwischen B und O | Stück der Face von B, behält ihren Namen |
-| die Wand neigt sich über die Öffnung (Boden einer Tasche geöffnet) | Streifen auf der Fläche der Öffnung jenseits der Face von B | Stück der Face von O, `Side(Face)` |
+| the wall leans away from the opening (box open at the top) | ring on the surface of the opening between B and O | piece of the face of B, keeps its name |
+| the wall leans over the opening (bottom of a pocket opened) | strip on the surface of the opening beyond the face of B | piece of the face of O, `Side(Face)` |
 
-Ohne geöffnete Face liegt O ganz in B (innen) bzw. B ganz in O (außen), und der Boolean macht daraus einen Hohlraum: eine zweite Shell.
+Without an opened face O lies wholly in B (inside) or B wholly in O (outside), and the Boolean makes a cavity of it: a second shell.
 
-**Der Offset ist der regularisierte rohe Offset.** Der rohe Offset R von B ist das Bild des Randes von B: jede Face auf dem Offset ihrer Fläche, jede Edge dort, wo sich die Offsets ihrer Faces treffen, jeder Vertex dort, wo sich seine Edges treffen (Tabellen unten). R ist eine geschlossene, orientierte Fläche wie der Rand von B, aber sie darf sich selbst durchdringen und stellenweise umgestülpt sein: Eine Rundung vom Radius r < t liegt nach innen versetzt auf der anderen Seite ihrer Achse, zwei Loops einer Face, deren Offsets aneinander vorbeilaufen, beranden ein Stück, das andersherum umlaufen wird. **Der Offset O ist die Menge der Punkte, die R mindestens einmal umläuft** (Windungszahl w ≥ 1). Das ist die Regel der Offsetter mit Gehrung in der Ebene (roher Offset, dann Vereinigung nach der Windungszahl), in den Raum übertragen. Sie erklärt jeden Wechsel der Topologie, ohne eigene Regel für ihn:
+**The offset is the regularized raw offset.** The raw offset R of B is the image of the boundary of B: each face on the offset of its surface, each edge where the offsets of its faces meet, each vertex where its edges meet (tables below). R is a closed, oriented surface like the boundary of B, but it may penetrate itself and be turned inside out in places: a round of radius r < t offset inward lies on the other side of its axis, two loops of a face whose offsets run past each other bound a piece that is traversed the other way round. **The offset O is the set of points that R winds around at least once** (winding number w ≥ 1). This is the rule of offsetters with mitre in the plane (raw offset, then union by the winding number), carried over into space. It explains every change of topology, without a rule of its own for it:
 
-| R an einer Stelle | w | in O |
+| R at a place | w | in O |
 |---|---|---|
-| eingebettet, mit der Topologie von B | 1 innen, 0 außen | das Innere von R |
-| umgestülpt: eine Face, deren Ränder aneinander vorbeigelaufen sind oder deren Fläche über ein Krümmungszentrum hinaus versetzt ist | −1 oder 0 | fällt weg, die Nachbarn treffen sich direkt |
-| durchdrungen: zwei Teile von R laufen ineinander (Bohrung nahe der Wand) | 2 im gemeinsamen Teil | vereinigt, die Durchdringung wird zur Edge |
+| embedded, with the topology of B | 1 inside, 0 outside | the interior of R |
+| turned inside out: a face whose boundaries have run past each other or whose surface is offset beyond a center of curvature | −1 or 0 | drops out, the neighbors meet directly |
+| penetrated: two parts of R run into each other (hole near the wall) | 2 in the common part | united, the penetration becomes an edge |
 
-**Der rohe Offset, Objekt für Objekt** (Modul `skin` in `pm-operations`, dieselben Regeln wie für Offset Surface und Thicken, mit einem Abstand je Face). Gebaut wird in der Reihenfolge der Dimension, siehe „Aufbau von unten nach oben“: zuerst Punkte der neuen Edges und Vertices, jeder ein Punkt in gegebenen Abständen von den Flächen der alten Faces, gefunden von einem bekannten Punkt aus; dann der Offset jeder Fläche über der Box ihrer Face und dieser Punkte; dann die Edges als Zweige durch ihre Punkte; zuletzt die Vertices auf den Edges. Wie weit eine Face über ihren Rand hinaus versetzt wird, folgt damit aus den Punkten und wird nicht geschätzt.
+**The raw offset, object by object** (module `skin` in `pm-operations`, the same rules as for Offset Surface and Thicken, with one distance per face). It is built in the order of dimension, see the bottom-up construction: first points of the new edges and vertices, each a point at given distances from the surfaces of the old faces, found from a known point; then the offset of each surface over the box of its face and these points; then the edges as branches through their points; finally the vertices on the edges. How far a face is offset beyond its boundary thus follows from the points and is not estimated.
 
-| Edge von B | in R |
+| Edge of B | in R |
 |---|---|
-| zwischen zwei Faces, deren Bilder eines Punktes übereinstimmen (\|n_a − n_b\| · d innerhalb der Auflösung): tangential mit demselben Abstand, oder beide mit dem Abstand 0 | ihr Bild, auf beiden Offsets dasselbe |
-| scharf | Schnitt der beiden Offsets: zur konvexen Seite wachsen die Faces bis dorthin, zur konkaven werden sie dort beschnitten. Die neue Edge ist der Zweig durch den Punkt beider Offsets neben der Mitte der alten Edge ([Kanten aus ihrer Nachbarschaft](#kanten-aus-ihrer-nachbarschaft)) |
-| glatt, Faces mit verschiedenem Abstand (eine geschlossene Face tangential an eine geöffnete) | zwei Bilder, eines auf jedem Offset, und zwischen ihnen die Stufenfläche (siehe Stufen) |
+| between two faces whose images of a point agree (\|n_a − n_b\| · d within the resolution): tangent with the same distance, or both with distance 0 | its image, the same on both offsets |
+| sharp | intersection of the two offsets: toward the convex side the faces grow up to there, toward the concave side they are trimmed there. The new edge is the branch through the point of both offsets next to the midpoint of the old edge ([Edges from their neighborhood](#edges-from-their-neighborhood)) |
+| smooth, faces with different distance (a closed face tangent to an opened one) | two images, one on each offset, and between them the step surface (see Steps) |
 
-| Vertex von B | in R |
+| Vertex of B | in R |
 |---|---|
-| alle Faces mit demselben Abstand und übereinstimmenden Bildern (eine Normale, oder der Abstand 0) | sein Bild P + d·n |
-| sonst | der Punkt, an dem die Ecken seiner Faces enden, durch den jede seiner neuen Edges läuft. Je Ecke ist er ein Punktproblem auf den alten Flächen (Bild des Vertex, Bild einer Edge gegen den Abstand einer Face, drei Abstände), siehe „Aufbau von unten nach oben“ |
-| die Ecken enden an verschiedenen Punkten | siehe [Vertices, die sich teilen](#vertices-die-sich-teilen) |
-| an einer Stufe | siehe Stufen |
+| all faces with the same distance and agreeing images (one normal, or distance 0) | its image P + d·n |
+| otherwise | the point at which the corners of its faces end, through which each of its new edges runs. Per corner it is a point problem on the old surfaces (image of the vertex, image of an edge against the distance of a face, three distances), see the bottom-up construction |
+| the corners end at different points | see [Vertices that split](#vertices-that-split) |
+| at a step | see Steps |
 
-**Stufen.** An einer glatten Edge zwischen Faces verschiedenen Abstands (eine geschlossene Rundung tangential an eine geöffnete Face) liegen die Offsets parallel auseinander; R verbindet sie mit der Stufenfläche, der Regelfläche C(t) + s·n(t) entlang der gemeinsamen Normalen zwischen den beiden Bildern (dieselbe Fläche wie die Seitenfläche von Thicken). Die Edge hat zwei Bilder, eines auf jedem Offset. Für die Vertices an ihr gilt: Eine Edge, die an einem Vertex endet, an dem eine ihrer Faces eine Stufe hat, endet dort, wo sie das Bild der Stufe auf dieser Face trifft, sonst dort, wo sie ihre Nachbarn trifft. Enden die beiden Edges einer Ecke einer Face an verschiedenen Punkten, ist die Strecke zwischen ihnen eine Edge dieser Face und der Stufenfläche; Strecken mit denselben Enden sind eine Edge. Das erklärt die drei Fälle der Library: den Vertex aus Stufe, Wand und Boden (die Bodenface bekommt die Strecke), die Kugelecke dreier Rundungen an der Öffnung und die Gehrung zweier Rundungen (beide Stufen teilen die Strecke).
+**Steps.** At a smooth edge between faces of different distance (a closed round tangent to an opened face) the offsets lie apart in parallel; R connects them with the step surface, the ruled surface C(t) + s·n(t) along the common normal between the two images (the same surface as the side face of Thicken). The edge has two images, one on each offset. For the vertices on it: an edge that ends at a vertex at which one of its faces has a step ends where it meets the image of the step on this face, otherwise where it meets its neighbors. If the two edges of a corner of a face end at different points, the segment between them is an edge of this face and of the step surface; segments with the same ends are one edge. This explains the three cases of the library: the vertex of step, wall and bottom (the bottom face gets the segment), the sphere corner of three rounds at the opening and the mitre of two rounds (both steps share the segment).
 
-**Berechnung: Die Windungszahl ist additiv.** R wird nie als sich durchdringende Fläche gebaut. Gebaut werden nur gültige Solids, und O folgt aus ihnen mit dem Boolean:
+**Computation: the winding number is additive.** R is never built as a self-penetrating surface. Only valid solids are built, and O follows from them with the Boolean:
 
-1. Behält R die Topologie von B und durchdringt sich nicht (Prüfungen unten), ist O der Solid, den R berandet.
-2. Zerfällt der Rand von B in Zyklen, ∂B = ∂B₀ ∓ ∂M, deren Hilfsfaces sich gegenseitig aufheben und dabei wie die Face verschoben werden, auf deren Fläche sie liegen, dann ist R(B) = R(B₀) ∓ R(M) und w = w₀ ∓ w_M. Wo R(B₀) und R(M) eingebettet sind, ist O = O(B₀) ∖ O(M) bzw. O(B₀) ∪ O(M), exakt und ohne Annahme über die Lage der beiden. Die Zerlegung, die gebaut ist, sind die Merkmale an inneren Loops.
-3. Was weder eingebettet noch zerlegbar ist, scheitert mit dem Objekt, an dem R die Topologie wechselt (Gültigkeit).
+1. If R keeps the topology of B and does not penetrate itself (checks below), O is the solid that R bounds.
+2. If the boundary of B splits into cycles, ∂B = ∂B₀ ∓ ∂M, whose auxiliary faces cancel each other and are moved like the face on whose surface they lie, then R(B) = R(B₀) ∓ R(M) and w = w₀ ∓ w_M. Where R(B₀) and R(M) are embedded, O = O(B₀) ∖ O(M) or O(B₀) ∪ O(M), exactly and without assumption about the position of the two. The decomposition that is built is the features at inner loops.
+3. What is neither embedded nor decomposable fails with the object at which R changes topology (validity).
 
-**Merkmale an inneren Loops.** Ein Loop L einer Face F, der auf der Fläche von F eine Scheibe berandet (jeder innere Loop einer Ebene, auf einer periodischen Fläche einer, der sie nicht umläuft), ist der Fuß eines Merkmals M: der Faces jenseits von L, gesammelt über ihre Edges bis zu Faces, die sie nur an inneren Loops erreichen (das andere Ende einer Durchgangsbohrung). Die Art folgt aus den Edges seiner Füße:
+**Features at inner loops.** A loop L of a face F that bounds a disc on the surface of F (every inner loop of a plane, on a periodic surface one that does not wind around it) is the foot of a feature M: the faces beyond L, collected via their edges up to faces they reach only at inner loops (the other end of a through hole). The kind follows from the edges of its feet:
 
-| Edges an den Füßen von M | M | B | O |
+| Edges at the feet of M | M | B | O |
 |---|---|---|---|
-| alle konvex (Bohrung, Tasche, Nut) | Vertiefung: der Raum, den die Faces von M umschließen | B₀ − M | O(B₀) ∖ O(M) |
-| alle konkav (Boss oder Rippe innerhalb der Face) | Aufsatz | B₀ ∪ M | O(B₀) ∪ O(M) |
-| gemischt oder glatt | kein Merkmal | – | – |
+| all convex (hole, pocket, slot) | depression: the space the faces of M enclose | B₀ − M | O(B₀) ∖ O(M) |
+| all concave (boss or rib within the face) | protrusion | B₀ ∪ M | O(B₀) ∪ O(M) |
+| mixed or smooth | no feature | – | – |
 
-B₀ ist B ohne die Faces von M, jede Face mit einem Fuß über ihm geschlossen. M ist durch Kappen geschlossen: die Stücke der Flächen der Füße innerhalb der Loops. Jede Face von M wird verschoben wie in B, jede Kappe wie die Face ihres Fußes, sodass sich die Kappen in R(B₀) ∓ R(M) aufheben. Zerlegt wird, wenn R(B) an einer Face mit inneren Loops die Topologie nicht hält (`LoopsPass`, `Crosses`): an allen inneren Loops von B, die Merkmale sind. B₀ und jedes M werden wieder nach derselben Regel versetzt. Ist O leer (ein Ring oder eine Platte, die nicht dicker als 2t ist), scheitert das Feature mit `NoRoomForWalls`: Es wird nichts ausgehöhlt (Reports 2026-11-26-234046 und -234137, „Shell 9 does nothing. Should error.“; bis zum 27.11.2026 blieb der ganze Körper Wand und das Feature tat nichts).
+B₀ is B without the faces of M, each face with a foot closed over it. M is closed by caps: the pieces of the surfaces of the feet within the loops. Each face of M is moved as in B, each cap like the face of its foot, so that the caps cancel in R(B₀) ∓ R(M). It is decomposed when R(B) does not keep the topology at a face with inner loops (`LoopsPass`, `Crosses`): at all inner loops of B that are features. B₀ and each M are offset again by the same rule. If O is empty (a ring or a plate that is not thicker than 2t), the feature fails with `NoRoomForWalls`: nothing is hollowed out (reports 2026-11-26-234046 and -234137, "Shell 9 does nothing. Should error."; until 2026-11-27 the whole body stayed wall and the feature did nothing).
 
-**Namen.** Die Wand einer Face heißt `Offset(Face)` nach der Face, deren Offset sie ist (Token `Offset`); eine Face von O auf einer geöffneten Face heißt `Side(Face)`. Die Faces von B behalten ihre Namen, auch die Stücke einer geöffneten Face, die Rand bleiben. Der Körper behält den Namen von B. Edges und Vertices benennt der Namer am Ende des Features. Eine Query von CADFS nach `OFFSET_FACE` einer Face nennt die Wand `Offset(Face)`, eine nach `OFFSET_EDGE` einer Edge die Edge zwischen den Wänden (oder Wand und Rand) der beiden Faces dieser Edge.
+**Names.** The wall of a face is called `Offset(Face)` after the face whose offset it is (token `Offset`); a face of O on an opened face is called `Side(Face)`. The faces of B keep their names, also the pieces of an opened face that remain boundary. The body keeps the name of B. Edges and vertices are named by the namer at the end of the feature. A query of CADFS for `OFFSET_FACE` of a face names the wall `Offset(Face)`, one for `OFFSET_EDGE` of an edge the edge between the walls (or wall and boundary) of the two faces of this edge.
 
-## Gültigkeit des Offsets
+## Validity of the offset
 
-Der rohe Offset wird gebaut, wenn er die Topologie von B halten kann. Der Plan prüft das, bevor die World sich ändert, und der Offset wird nach dem Bauen geprüft; was nicht hält und sich nicht zerlegen lässt, ist ein sauberes Scheitern mit dem Objekt, das es zeigt, nie ein ungültiger Körper für den Boolean:
+The raw offset is built if it can keep the topology of B. The plan checks this before the World changes, and the offset is checked after building; what does not hold and cannot be decomposed is a clean failure with the object that shows it, never an invalid body for the Boolean:
 
-| Prüfung | Fehler (`SkinError`) | Beispiel |
+| Check | Error (`SkinError`) | Example |
 |---|---|---|
-| Die Fläche hat über der Face einen Offset | `SurfaceEnds(Face)` | Kegel über seine Spitze; eine Rundung vom Radius r ≤ t nach innen verschwindet ([Faces, die verschwinden](#faces-die-verschwinden)) und scheitert nur, wo ihre Nachbarn die Lücke nicht schließen |
-| Jede Edge behält Länge und Richtung | `Collapses(Edge)` | Wand zwischen parallelen Faces, die aneinander vorbeilaufen; eine Face, die dabei kein Gebiet behält, verschwindet |
-| Die Offsets einer scharfen Edge treffen sich bei ihr | `EdgeLost(Edge)` | Messerkante, deren Offsets weit von ihr auseinanderlaufen |
-| Die Ecken eines Vertex enden in einem Punkt, durch den seine Edges laufen | `VertexSplits(Vertex)` | Vertex mit vier Faces, an dem eine neue Edge entstehen müsste |
-| Die Stufenfläche hat eine Fläche, und ihre Ecken schließen | `Steps(Edge)` | Ecke einer Face, deren Edges an Stufen verschiedener Edges enden |
-| Die Loops einer Face behalten ihre Seiten | `LoopsPass(Face)` | Platte dünner als 2t, Bohrung, deren Offset über die Außenkontur wächst |
-| Keine zwei Faces ohne gemeinsame Edge schneiden sich | `Crosses(Face, Face)` | Hohlraum, der in die Wand wächst |
+| the surface has an offset over the face | `SurfaceEnds(Face)` | cone beyond its apex; a round of radius r ≤ t inward vanishes ([Faces that vanish](#faces-that-vanish)) and fails only where its neighbors do not close the gap |
+| every edge keeps length and direction | `Collapses(Edge)` | wall between parallel faces that run past each other; a face that keeps no region in the process vanishes |
+| the offsets of a sharp edge meet near it | `EdgeLost(Edge)` | knife edge whose offsets run far apart from it |
+| the corners of a vertex end in one point through which its edges run | `VertexSplits(Vertex)` | vertex with four faces at which a new edge would have to arise |
+| the step surface has an area, and its corners close | `Steps(Edge)` | corner of a face whose edges end at steps of different edges |
+| the loops of a face keep their sides | `LoopsPass(Face)` | plate thinner than 2t, hole whose offset grows beyond the outer contour |
+| no two faces without a common edge intersect | `Crosses(Face, Face)` | cavity that grows into the wall |
 
-Die Seite eines Loops gegenüber einem anderen wird am nächsten Punkt des anderen Loops gelesen: in einer Lane links von ihr, an einer Ecke, die zur Face hin dreht, links beider Lanes, an einer Ecke, die von ihr weg dreht, links einer der beiden. Geprüft werden Anfang und Mitte jeder Lane; ein Loop, der einen anderen zwischen diesen Punkten kreuzt, bleibt unentdeckt.
+The side of a loop relative to another is read at the nearest point of the other loop: in a lane to its left, at a corner that turns toward the face, to the left of both lanes, at a corner that turns away from it, to the left of one of the two. Checked are start and midpoint of each lane; a loop that crosses another between these points stays undetected.
 
-## Kanten aus ihrer Nachbarschaft
+## Edges from their neighborhood
 
-**Prinzip.** *Der rohe Offset behält die Topologie von B. Also ist jede seiner scharfen Edges die Fortsetzung einer alten, und ein Punkt von ihr folgt aus einem Punkt der alten Edge.* Der Schnitt zweier Offsets ist hier keine Frage „wo treffen sich diese Flächen?“, sondern „wohin ist dieser Punkt gewandert?“. Nur wo sich Teile treffen können, die in B nicht benachbart sind, wird gesucht.
+**Principle.** *The raw offset keeps the topology of B. So each of its sharp edges is the continuation of an old one, and a point of it follows from a point of the old edge.* The intersection of two offsets is here not a question "where do these surfaces meet?", but "where has this point moved to?". Only where parts can meet that are not neighbors in B is there a search.
 
-Die Regel für eine scharfe Edge:
+The rule for a sharp edge:
 
-1. **Punkte.** An fünf Stellen der alten Edge (Anfang, Ende, drei dazwischen) der Punkt in den Abständen ihrer zwei Faces in der Ebene durch die Stelle senkrecht zur Tangente der alten Edge (`beside`, `MeetingPoint::at_distances`: drei Gleichungen in den drei Koordinaten, die Jacobi-Matrix sind die drei Normalen). Gerechnet wird auf den alten Flächen, gestartet am alten Punkt. Wo die Faces an einer Stelle tangential sind und denselben Abstand haben, ist der Punkt das Bild der Stelle.
-2. **Bereiche.** Jedes Stück der alten Kurve der Edge zwischen zwei Stellen, verschoben um das, was der Punkt an jedem seiner Enden von ihr entfernt liegt, dazu die Fußpunkte der Punkte der Vertices: Das legt fest, über welchem Bereich jede Fläche versetzt wird. Daneben bekommt die Fläche Raum für das Verfolgen, soweit ihr Offset ihn hat (`offset_with_room`): den ganzen; sonst bei einer geschlossenen Form, was sie davon hat (ein Kegel bis zur Spitze), und bei einem bewiesenen oder gefitteten Offset den größten Anteil des Raums auf jeder Seite, über dem er eine Fläche ist, auf ein Achtel des Raums gesucht. In einer Richtung, in der der Bereich damit eine Periode der Fläche überdeckt (neben einem Pol hat ein Schritt entlang des Pols keine Länge), ist er genau eine Periode um die Mitte dessen, was gehalten wird.
-3. **Kurve.** Vom Punkt nahe der Mitte wird der Zweig nach beiden Seiten bis zum Ende der Bereiche verfolgt, ohne Suche, mit den Beweisen, die jede verfolgte Schnittkurve hat (`GeometricAlgorithmsSurface::branch_near`).
-4. **Enden.** Aus den Vertices.
+1. **Points.** At five places of the old edge (start, end, three in between) the point at the distances of its two faces in the plane through the place perpendicular to the tangent of the old edge (`beside`, `MeetingPoint::at_distances`: three equations in the three coordinates, the Jacobian matrix are the three normals). It is computed on the old surfaces, started at the old point. Where the faces are tangent at a place and have the same distance, the point is the image of the place.
+2. **Regions.** Each piece of the old curve of the edge between two places, moved by how far the point at each of its ends lies from it, plus the foot points of the points of the vertices: this determines over which region each surface is offset. Beyond that the surface gets room for tracing as far as its offset has it (`offset_with_room`): all of it; otherwise for a closed form what it has of it (a cone up to the apex), and for a proven or fitted offset the largest share of the room on each side over which it is a surface, searched to an eighth of the room. In a direction in which the region thereby covers a period of the surface (next to a pole a step along the pole has no length), it is exactly one period around the middle of what is held.
+3. **Curve.** From the point near the middle the branch is traced to both sides up to the end of the regions, without search, with the proofs every traced intersection curve has (`GeometricAlgorithmsSurface::branch_near`).
+4. **Ends.** From the vertices.
 
-Eine Auswahl unter Zweigen gibt es nicht, weil nur der eine entsteht.
+There is no choice among branches, because only the one arises.
 
-| Edge | bekannte Punkte | Kurve |
+| Edge | known points | Curve |
 |---|---|---|
-| zwischen Faces mit demselben Bild (glatt, oder beide Abstand 0) | keine | ihr Bild |
-| am Rand der Faces (eine Face) | keine | ihr Bild |
-| glatt, verschiedene Abstände (Stufe) | keine | zwei Bilder und die Stufenfläche |
-| scharf, offen | fünf | der Zweig durch den nahe der Mitte |
-| scharf, geschlossen (Ring) | fünf | der Zweig durch ihn, der sich schließen muss, sonst `EdgeLost` |
-| scharf, Offsets mit geschlossener Form (zwei Ebenen, gemeinsame Achse) | fünf | von der geschlossenen Form der Zweig durch ihn |
-| scharf, eine der Faces mit Abstand 0 (Rand einer Öffnung) | fünf | der Zweig durch ihn |
-| scharf, kein Punkt zwischen den Enden (die Offsets treffen sich neben der Edge nicht) | keiner | `EdgeLost` |
-| scharf, die Offsets berühren sich am Punkt, statt sich zu schneiden | – | `EdgeLost` |
-| scharf, der Zweig verlässt zwischen zwei bekannten Punkten den Bereich (die Edge verschiebt sich dazwischen anders als an ihren Punkten) | – | was folgt, scheitert an `VertexSplits` oder `EdgeLost` |
+| between faces with the same image (smooth, or both distance 0) | none | its image |
+| at the boundary of the faces (one face) | none | its image |
+| smooth, different distances (step) | none | two images and the step surface |
+| sharp, open | five | the branch through the one near the middle |
+| sharp, closed (ring) | five | the branch through it, which must close, otherwise `EdgeLost` |
+| sharp, offsets with closed form (two planes, common axis) | five | from the closed form the branch through it |
+| sharp, one of the faces with distance 0 (boundary of an opening) | five | the branch through it |
+| sharp, no point between the ends (the offsets do not meet next to the edge) | none | `EdgeLost` |
+| sharp, the offsets touch at the point instead of intersecting | – | `EdgeLost` |
+| sharp, the branch leaves the region between two known points (the edge moves differently in between than at its points) | – | what follows fails at `VertexSplits` or `EdgeLost` |
 
-Die Suche bleibt der allgemeine Fall, gegen den `branch_near` getestet ist. Offset Surface und Thicken verwenden denselben `skin`.
+The search remains the general case against which `branch_near` is tested. Offset Surface and Thicken use the same `skin`.
 
-## Edges mit einem tangentialen Ende
+## Edges with a tangent end
 
-Abgenommen und gebaut am 25.11.2026. Anlass ist der Bug-Report 2026-11-25-182236: Loft von einem Kreis auf ein Rechteck, Hollow 9 mm nach innen, beide Enden offen. Die Seiten gehen am Kreis tangential ineinander über und stoßen zum Rechteck hin scharf aneinander.
+Signed off and built on 2026-11-25. The occasion is the bug report 2026-11-25-182236: loft from a circle to a rectangle, hollow 9 mm inward, both ends open. The sides merge tangentially at the circle and meet sharply toward the rectangle.
 
-**Prinzip.** *Was der rohe Offset von einer scharfen Edge schon weiß, wird nicht gesucht: Sind ihre Faces an einem Punkt P tangential und haben sie denselben Abstand d, dann ist Q = P + d·n ein Punkt beider Offsets und damit ein Punkt der neuen Edge. Die neue Edge läuft durch jeden solchen Punkt geradeaus.*
+**Principle.** *What the raw offset already knows about a sharp edge is not searched: if its faces are tangent at a point P and have the same distance d, then Q = P + d·n is a point of both offsets and thus a point of the new edge. The new edge runs straight on through every such point.*
 
-Warum „geradeaus“ dort nicht von selbst geschieht: In Q haben beide Offsets dieselbe Normale. Ihr Unterschied quer zur Tangentialebene ist dort von zweiter Ordnung, im häufigen Fall eine indefinite Form Q(x, x), und der Schnitt besteht aus zwei Zweigen, die sich in Q kreuzen. Der eine setzt die alte Edge fort, der andere ist das Nebenprodukt der verlängerten Flächen. Auf dem ersten wechselt n_a × n_b in Q das Vorzeichen (der Winkel zwischen den Faces geht durch null), auf jedem Weg, der in Q auf den anderen Zweig abbiegt, nicht. Die Verfolgung hält das Vorzeichen und biegt deshalb ab.
+Why "straight on" does not happen by itself there: in Q both offsets have the same normal. Their difference across the tangent plane is of second order there, in the frequent case an indefinite form Q(x, x), and the intersection consists of two branches that cross in Q. One continues the old edge, the other is the by-product of the extended surfaces. On the first, n_a × n_b changes sign in Q (the angle between the faces goes through zero), on every path that turns off onto the other branch in Q it does not. The tracing keeps the sign and therefore turns off.
 
-Die Enden der Edge kommen wie bisher aus den Vertices. Ob das neue Ende vor oder hinter Q liegt, ist deshalb kein Fall: Die Kurve läuft immer durch Q bis zum Ende der Bereiche, und der Vertex schneidet sie ab.
+The ends of the edge come from the vertices as before. Whether the new end lies before or behind Q is therefore not a case: the curve always runs through Q to the end of the regions, and the vertex cuts it off.
 
-| Faces der scharfen Edge an ihrem Ende P | Form der Offsets in Q | Kurve |
+| Faces of the sharp edge at its end P | Form of the offsets in Q | Curve |
 |---|---|---|
-| schneiden sich | – | der Zweig durch den Startpunkt, wie oben |
-| tangential, derselbe Abstand | indefinit: zwei Zweige kreuzen sich | der Zweig durch den Startpunkt bis Q, jenseits von Q derselbe Zweig geradeaus weiter: von den vier halben Richtungen in Q die, die der ankommenden gegenüberliegt. Eine Kurve, ihre Tangente ist in Q stetig |
-| tangential, derselbe Abstand | definit: die Offsets berühren sich nur in Q | `EdgeLost` |
-| tangential, derselbe Abstand | entartet: höhere Ordnung, die Richtungen fallen zusammen | `EdgeLost` |
-| tangential, verschiedene Abstände | – (die Offsets liegen dort parallel auseinander, Q gibt es nicht) | der Zweig durch den Punkt nahe der Mitte; neben dem Ende hat die Edge keinen Punkt |
+| intersect | – | the branch through the start point, as above |
+| tangent, same distance | indefinite: two branches cross | the branch through the start point up to Q, beyond Q the same branch straight on: of the four half directions in Q the one opposite the arriving one. One curve, its tangent is continuous in Q |
+| tangent, same distance | definite: the offsets touch only in Q | `EdgeLost` |
+| tangent, same distance | degenerate: higher order, the directions coincide | `EdgeLost` |
+| tangent, different distances | – (the offsets lie apart in parallel there, Q does not exist) | the branch through the point near the middle; next to the end the edge has no point |
 
-Die erste Zeile ist die heutige Regel. Ist Q zugleich der neue Vertex (alle Faces des Vertex mit demselben Abstand), gilt die Zeile „sein Bild“ der Tabelle der Vertices unverändert, und die Kurve läuft über ihr Ende hinaus.
+The first row is today's rule. If Q is at the same time the new vertex (all faces of the vertex with the same distance), the row "its image" of the table of vertices applies unchanged, and the curve runs beyond its end.
 
-**Wo es steht:** Der Skin (`edge_plan` in `pm-operations`) sammelt je scharfer, offener Edge die Enden, an denen ihre Faces tangential sind und denselben Abstand haben, und gibt ihre Punkte Q mit. `branch_near` nimmt sie als bekannte Punkte der Schnittkurve; die Verfolgung endet in ihnen, und `branch_through` setzt die gegenüberliegende Hälfte an. Innerhalb der Zone s₀ = √(tol/\|Q(x, x)\|) liegen die Flächen quer zum Zweig weiter beisammen, als Q entfernt ist, die Punkte der Hälften sind dort nicht exakt. Die gemeinsame Kurve ist deshalb die erste Hälfte bis zu ihrem letzten Knoten außerhalb der Zone, zwei quintische Stücke, die sich in Q treffen (Punkt, halbe Richtung, Krümmung), und die andere Hälfte ab ihrem ersten Knoten außerhalb. Hälften in geschlossener Form auf einer Kurve sind diese Kurve über beide Bereiche. Der Offset des Lofts ist exakt ([offset-surface.md](offset-surface.md#stufen), Stufe 3); mit einem Fit hätten die Flächen statt der Kreuzung zwei Äste einer engen Hyperbel.
+**Where it is:** the skin (`edge_plan` in `pm-operations`) collects per sharp, open edge the ends at which its faces are tangent and have the same distance, and passes their points Q along. `branch_near` takes them as known points of the intersection curve; the tracing ends in them, and `branch_through` attaches the opposite half. Within the zone s₀ = √(tol/\|Q(x, x)\|) the surfaces lie closer together across the branch than Q is away, the points of the halves are not exact there. The common curve is therefore the first half up to its last node outside the zone, two quintic pieces that meet in Q (point, half direction, curvature), and the other half from its first node outside. Halves in closed form on one curve are this curve over both regions. The offset of the loft is exact ([offset-surface.md](offset-surface.md#stages), stage 3); with a fit the surfaces would have two arms of a narrow hyperbola instead of the crossing.
 
-Die Zeile „indefinit“ trifft auch zwei gleich große Rundungen, die sich in einer Ellipse schneiden und an einem Ende ihrer Edge tangential sind (6 Teile der Library): Dort ist die Kurve die Ellipse über beide Seiten von Q.
+The row "indefinite" also hits two rounds of equal size that intersect in an ellipse and are tangent at one end of their edge (6 parts of the library): there the curve is the ellipse over both sides of Q.
 
-**Der Vertex an einem tangentialen Ende.** Die Ecke dreier Faces, von denen zwei am Vertex tangential sind, hat ihren Punkt nicht aus drei Abständen vom Vertex aus: Die drei Normalen liegen dort in einer Ebene.
+**The vertex at a tangent end.** The corner of three faces, two of which are tangent at the vertex, does not get its point from three distances starting from the vertex: the three normals lie in one plane there.
 
-| Die zwei tangentialen Faces | Punkt der Ecke |
+| The two tangent faces | Point of the corner |
 |---|---|
-| derselbe Abstand: Die Offsets berühren sich in Q und kreuzen sich in zwei Zweigen, und jeder Zweig erreicht die dritte Face | der Punkt auf dem Zweig, der Q entlang der alten Edge verlässt: Newton startet dort, wo die Gerade durch Q entlang der Edge den Abstand der dritten Face in erster Ordnung erreicht (`MeetingPoint::leaving_touch`). Liegt Q selbst im Abstand der dritten Face, ist es der Punkt |
-| verschiedene Abstände: Die Offsets liegen am Vertex parallel auseinander | der Punkt in den drei Abständen, gesucht vom Punkt einer neuen Edge der Ecke neben dem Vertex aus; er liegt um ein Vielfaches des Abstands entfernt, dort, wo die gerade verlängerte Wand die andere Face trifft ([Verlängerung des Lofts](#verlängerung-des-lofts)) |
-| eine glatte Edge zwischen ihnen | wo das Bild dieser Edge den Abstand der dritten Face erreicht |
+| same distance: the offsets touch in Q and cross in two branches, and each branch reaches the third face | the point on the branch that leaves Q along the old edge: Newton starts where the line through Q along the edge reaches the distance of the third face to first order (`MeetingPoint::leaving_touch`). If Q itself lies at the distance of the third face, it is the point |
+| different distances: the offsets lie apart in parallel at the vertex | the point at the three distances, searched from the point of a new edge of the corner next to the vertex; it lies a multiple of the distance away, where the straight extended wall meets the other face ([Extension of the loft](#extension-of-the-loft)) |
+| a smooth edge between them | where the image of this edge reaches the distance of the third face |
 
-**Nicht abgedeckt:** eine Edge, deren Faces in ihrem Inneren tangential werden (konvex, dann konkav). Für sie gälte dieselbe Regel, der Punkt P müsste aber auf der Edge gesucht werden.
+**Not covered:** an edge whose faces become tangent in its interior (convex, then concave). The same rule would apply to it, but the point P would have to be searched on the edge.
 
-### Messung (Teil 182236)
+### Measurement (part 182236)
 
-25.11.2026. Alle drei Dicken werden ohne Fehler gebaut: 10 Faces, jede Wand eine Offset-Fläche mit vier Edges, keine Ecke in Q. Verglichen ist eine der vier Ecken in z = 0 mit der Newton-Lösung auf den exakten Offsets der geradlinig über z = 0 verlängerten Regelflächen:
+2026-11-25. All three thicknesses are built without errors: 10 faces, each wall an offset surface with four edges, no corner in Q. Compared is one of the four corners in z = 0 with the Newton solution on the exact offsets of the ruled surfaces extended straight beyond z = 0:
 
 
-Der Neuaufbau ist der des ganzen Dokuments (Import und Shell).
+The rebuild is that of the whole document (import and shell).
 
-Unser Stand (Release, nativ, ein Thread): vorher `VertexSplits` nach rund 2,6 s; mit der Offset-Fläche über dem Loft statt des Fits kam dasselbe Scheitern nach 24 ms; mit der Regel oben baut das Hollow in 88 ms. Volumen 277945,95136 mm³ gegen 277945,95162 mm³ aus einer unabhängigen Integration der Querschnitte (exakte Offsets der Regelflächen, je Höhe die Ecken mit Newton).
+Our status (release, native, one thread): before, `VertexSplits` after about 2.6 s; with the offset surface over the loft instead of the fit the same failure came after 24 ms; with the rule above the hollow builds in 88 ms. Volume 277,945.95136 mm³ against 277,945.95162 mm³ from an independent integration of the cross sections (exact offsets of the ruled surfaces, per height the corners with Newton).
 
-## Vertices, die sich teilen
+## Vertices that split
 
-Abgenommen am 25.11.2026, gebaut am 26.11.2026 für Hollow und Offset Surface (Modul `skin/split` im Kernel).
+Signed off on 2026-11-25, built on 2026-11-26 for Hollow and Offset Surface (module `skin/split` in the kernel).
 
-Anlass sind die Bug-Reports 2026-11-25-201929 (Hollow), -202059 und -202134 (Offset Surface) sowie die 11 Teile der Library, die an `VertexSplits` scheitern. Er ersetzt den offenen Punkt 3.
+The occasion are the bug reports 2026-11-25-201929 (Hollow), -202059 and -202134 (Offset Surface) and the 11 parts of the library that fail at `VertexSplits`. It replaces open point 3.
 
-**Prinzip.** *Eine Ecke einer Face endet dort, wo sich ihre beiden neuen Kanten auf dem Offset der Face treffen. Ein Vertex wird zu so vielen Punkten, wie seine Ecken verschiedene haben; die Strecke zwischen zwei Punkten gehört genau den Faces, deren Ecken sie trennt.* Die Regel der Stufen („enden die beiden Edges einer Ecke an verschiedenen Punkten, ist die Strecke zwischen ihnen eine Edge dieser Face und der Stufenfläche“) ist ihr Fall mit einer Stufe.
+**Principle.** *A corner of a face ends where its two new edges meet on the offset of the face. A vertex becomes as many points as its corners have different ones; the segment between two points belongs exactly to the faces whose corners it separates.* The rule of steps ("if the two edges of a corner end at different points, the segment between them is an edge of this face and of the step surface") is its case with one step.
 
-Ob die Faces der Skin den Vertex ganz umlaufen, entscheidet, wem die Strecke gehört:
+Whether the faces of the skin go all around the vertex decides to whom the segment belongs:
 
-| Vertex | Ecken | in R |
+| Vertex | Corners | in R |
 |---|---|---|
-| ein Punkt für alle Ecken | treffen sich | der Vertex, wie heute |
-| an einer Stufe | enden verschieden | wie heute: Strecke zwischen Face und Stufenfläche |
-| am Rand der Faces (Sheet): die Faces laufen von einer Randkante zur anderen | die Ecken zweier Nachbarn f, g enden an verschiedenen Punkten ihrer gemeinsamen neuen Edge | die Edge f–g endet am ersten der beiden Punkte; von dort bis zum zweiten läuft die Face, die weiter reicht, auf derselben Kurve mit einer freien Edge weiter |
-| umlaufen, vier oder mehr Faces | enden verschieden | zwei Faces, die an dem Vertex nicht benachbart waren, werden Nachbarn: je drei Faces ein Punkt, zwischen zwei Punkten eine neue Edge, die der Schnitt der Offsets der beiden neuen Nachbarn ist (Zerlegung des Umlaufs in Dreiecke, k − 2 Punkte und k − 3 neue Edges bei k Faces) |
-| umlaufen, drei Faces | enden verschieden | `VertexSplits` (drei Faces haben einen gemeinsamen Punkt, oder ihre Schnittkurven sind nicht die, die zusammengehören) |
+| one point for all corners | meet | the vertex, as today |
+| at a step | end differently | as today: segment between face and step surface |
+| at the boundary of the faces (sheet): the faces run from one boundary edge to the other | the corners of two neighbors f, g end at different points of their common new edge | the edge f–g ends at the first of the two points; from there to the second the face that reaches further continues on the same curve with a free edge |
+| all around, four or more faces | end differently | two faces that were not neighbors at the vertex become neighbors: one point per three faces, between two points a new edge that is the intersection of the offsets of the two new neighbors (decomposition of the cycle into triangles, k − 2 points and k − 3 new edges for k faces) |
+| all around, three faces | end differently | `VertexSplits` (three faces have one common point, or their intersection curves are not the ones that belong together) |
 
-**Welche Zerlegung.** Bei k Faces gibt es mehrere. Es gilt die eine, in der keine Face am Vertex umgestülpt ist: Ihre Ecke läuft von der ankommenden Kante über die neuen Edges zur abgehenden, ohne dass sie sich überschlägt. Das ist die Regel der Windungszahl (w ≥ 1), am Vertex gelesen. Erfüllt sie keine Zerlegung oder mehr als eine (Sattel), ist es `VertexSplits`.
+**Which decomposition.** For k faces there are several. The one that applies is the one in which no face is turned inside out at the vertex: its corner runs from the arriving edge via the new edges to the leaving one, without folding over. This is the rule of the winding number (w ≥ 1), read at the vertex. If no decomposition or more than one fulfills it (saddle), it is `VertexSplits`.
 
-| Fall | Faces im Umlauf | Zerlegung |
+| Case | Faces in the cycle | Decomposition |
 |---|---|---|
-| 201929: Verrundung, die in einem tangentialen Ende ausläuft (Breite 0) | Boden, A, Verrundung, B | A–B werden Nachbarn: Die Verrundung endet in Q mit einer Spitze, von Q bis zum Boden läuft die Edge A–B. Die andere (Verrundung bis zum Boden) schneidet die beiden Kanten der Verrundung vor dem Boden: überschlagen |
-| Vertex mit vier Wänden, deren Offsets sich nicht in einem Punkt treffen | vier | die Diagonale, deren Edge in allen vier Faces richtig herum läuft |
-| 202059, 202134: zwei Faces eines Sheets mit zwei Randkanten, deren Bilder die neue Edge an verschiedenen Stellen treffen | A, B, Rand | freie Edge der weiter reichenden Face |
+| 201929: fillet that runs out in a tangent end (width 0) | bottom, A, fillet, B | A–B become neighbors: the fillet ends in Q with a tip, from Q to the bottom runs the edge A–B. The other one (fillet to the bottom) intersects the two edges of the fillet before the bottom: folded over |
+| vertex with four walls whose offsets do not meet in one point | four | the diagonal whose edge runs the right way round in all four faces |
+| 202059, 202134: two faces of a sheet with two boundary edges whose images meet the new edge at different places | A, B, boundary | free edge of the face that reaches further |
 
 
-**Gebaut:** der Plan eines Vertex mit mehreren Punkten für die zwei neuen Zeilen, die neue Edge als Schnitt zweier Offsets mit bekanntem Anfangspunkt, die Namen der neuen Edges und Vertices.
+**Built:** the plan of a vertex with several points for the two new rows, the new edge as the intersection of two offsets with a known start point, the names of the new edges and vertices.
 
-**Thicken an einer geteilten Ecke** (Bug-Report 2026-11-25-213724, gebaut am 26.11. für ebene Seiten). An einer Randecke, an der zwei Faces in einem Winkel aneinanderstoßen, wird der Vertex V im Skin zu zwei Punkten P1 und P2 mit der freien Edge P1–P2 zwischen ihnen (der Rand der Face, die weiter reicht); in der anderen Lage bleibt er einer.
+**Thicken at a split corner** (bug report 2026-11-25-213724, built on 11-26 for planar sides). At a boundary corner at which two faces meet at an angle, the vertex V becomes in the skin two points P1 and P2 with the free edge P1–P2 between them (the boundary of the face that reaches further); in the other position it stays one.
 
-**Gekrümmte Seiten an einer geteilten Ecke: Regel (b), entschieden am 27.11.2026** (Reports 2026-11-25-213724, 2026-11-26-223028 und -222920; gemessen am 27.11.2026). Im Report 213724 ist die Randkante eine Gerade auf der gekrümmten Seite des Lofts; ihre Normale dreht sich entlang der Kante, die Seitenfläche C(t) + s·n(t) ist keine Ebene, und das Bild der Kante reicht über ihr Ende hinaus (bis P1). Die Regelfläche über dem Bereich der Kante trägt diese Verlängerung nicht, und die Linie V–P1 liegt nicht auf ihr: Thicken scheitert sauber mit `SideFails` bzw. `SidesDoNotClose`. Zwei Regeln kommen in Frage: (a) die Regelfläche entlang der Normalen über das Ende der Kante hinaus verlängert, auf der die Linie V–P1 im Allgemeinen nicht liegt (die Seitenfläche braucht eine gekrümmte Edge von V nach P1), oder (b) die Fläche der Linien zwischen Kante und Bild nach gleichem Anteil ihrer Bereiche, die mit der Linie V–P1 endet und im ebenen Fall dieselbe Ebene ist.
+**Curved sides at a split corner: rule (b), decided on 2026-11-27** (reports 2026-11-25-213724, 2026-11-26-223028 and -222920; measured on 2026-11-27). In report 213724 the boundary edge is a straight line on the curved side of the loft; its normal turns along the edge, the side face C(t) + s·n(t) is not a plane, and the image of the edge reaches beyond its end (up to P1). The ruled surface over the region of the edge does not carry this extension, and the line V–P1 does not lie on it: Thicken fails cleanly with `SideFails` or `SidesDoNotClose`. Two rules come into question: (a) the ruled surface extended along the normal beyond the end of the edge, on which the line V–P1 in general does not lie (the side face needs a curved edge from V to P1), or (b) the surface of the lines between edge and image by equal fraction of their regions, which ends with the line V–P1 and is the same plane in the planar case.
 
 
-An der Ecke V = (−27,472432, −1,685045, −4,150346) von 223028 liegen P1 = (−26,973413, −1,972501, −5,153587) und P2 = (−27,017298, −2,050031, −5,149033), die freie Edge zwischen ihnen ist 0,0892 mm lang und gerade. Die Seitenfläche einer Randkante ist die Regelfläche entlang der Normalen, über beide Enden der Kante hinaus verlängert (Kontrollnetz 3 × 16, quer von −0,01 bis 1, längs 0,64 mm über V hinaus). Die Edges V–P1 und V–P2 sind Kurven auf ihr, 2,06·10⁻³ mm neben ihrer Sehne. Die Eck-Face ist die Ebene durch V, P1 und P2; V–P1 liegt bis 1,5·10⁻⁴ mm neben dieser Ebene.
+At the corner V = (−27.472432, −1.685045, −4.150346) of 223028 lie P1 = (−26.973413, −1.972501, −5.153587) and P2 = (−27.017298, −2.050031, −5.149033), the free edge between them is 0.0892 mm long and straight. The side face of a boundary edge is the ruled surface along the normal, extended beyond both ends of the edge (control net 3 × 16, across from −0.01 to 1, lengthwise 0.64 mm beyond V). The edges V–P1 and V–P2 are curves on it, 2.06·10⁻³ mm beside their chord. The corner face is the plane through V, P1 and P2; V–P1 lies up to 1.5·10⁻⁴ mm beside this plane.
 
-**Entscheidung.** Regel (b), als die eine Regel aller Seiten (der Anwender hat die Entscheidung am 27.11.2026 freigegeben; gewählt, weil sie exakt ist, ohne Schnitt zweier Seitenflächen und ohne Toleranz auskommt und im gewöhnlichen Fall die Regelfläche entlang der Normalen bleibt): *Die Seite einer Randkante ist die Regelfläche zwischen dem, was die Kante in den beiden Lagen ist; Punkte gleichen Anteils ihrer Bereiche sind durch eine Linie verbunden.*
+**Decision.** Rule (b), as the one rule of all sides (the user approved the decision on 2026-11-27; chosen because it is exact, gets by without intersecting two side faces and without tolerance, and in the ordinary case stays the ruled surface along the normal): *the side of a boundary edge is the ruled surface between what the edge is in the two positions; points of equal fraction of their regions are connected by a line.*
 
-| In der einen Lage | in der anderen Lage | Seite |
+| In one position | in the other position | Side |
 |---|---|---|
-| Kante | ihr Bild über demselben Bereich | die Regelfläche entlang der Normalen wie heute, mit ihren Spezialfällen (Ebene, Zylinder, Kegel, Extrusion) |
-| Kante | ihr Bild, das über ein Ende hinaus reicht oder davor endet (eine scharfe Edge des Sheets endet an dem Randvertex) | die Regelfläche zwischen beiden; sie endet mit der Linie V–P. Wo alles in einer Ebene liegt, die Ebene |
-| Vertex | freie Edge P1–P2 (geteilte Ecke) | der Kegel von V über der Edge (gebaut) |
-| Kante einer Face, die verschwindet | Punkt des Knotens | der Kegel vom Punkt über der Kante |
-| Kante einer Face, die verschwindet | freie Edge des Knotens | die Regelfläche zwischen Kante und freier Edge |
+| edge | its image over the same region | the ruled surface along the normal as today, with its special cases (plane, cylinder, cone, extrusion) |
+| edge | its image, which reaches beyond an end or ends before it (a sharp edge of the sheet ends at the boundary vertex) | the ruled surface between both; it ends with the line V–P. Where everything lies in one plane, the plane |
+| vertex | free edge P1–P2 (split corner) | the cone from V over the edge (built) |
+| edge of a face that vanishes | point of the node | the cone from the point over the edge |
+| edge of a face that vanishes | free edge of the node | the ruled surface between edge and free edge |
 
-Jede Edge zwischen den Lagen ist dann eine Gerade, die beide Flächen neben ihr als Erzeugende enthalten: exakt, ohne Schnitt zweier Seitenflächen und ohne Toleranz. Der Preis: An einem Randvertex, an dem eine scharfe Edge endet, steht die Seite nicht mehr genau entlang der Normalen, und eine Seite, die dort ein Zylinder oder Kegel wäre (Kreisbogen als Randkante), wird eine Regelfläche als NURBS. Regel (a) hielte diese Seiten analytisch, braucht aber für jede Edge zwischen den Lagen den Schnitt zweier Flächen, für die Eck-Face eine Toleranz oder ebene Schnitte, und für die Kante einer verschwundenen Face eine zweite Regel.
+Every edge between the positions is then a straight line that both surfaces next to it contain as a generator: exact, without intersecting two side faces and without tolerance. The price: at a boundary vertex at which a sharp edge ends, the side no longer stands exactly along the normal, and a side that would be a cylinder or cone there (circular arc as boundary edge) becomes a ruled surface as NURBS. Rule (a) would keep these sides analytic, but needs for every edge between the positions the intersection of two surfaces, for the corner face a tolerance or planar intersections, and for the edge of a vanished face a second rule.
 
-**Gebaut am 27.11.2026** in `ruled_side` (`crate::ruled`), für Thicken und die Stufen des Skins: Die Bezugsfläche, gegen die jeder Kandidat gemessen wird, und der Fit sind die Fläche der Linien zwischen den beiden Bildern nach gleichem Anteil ihrer Bereiche, in Richtung der Kante gezählt (`SideImage`). Der Unit Test, der an den Bögen zweier gefalteter Faces `SidesDoNotClose` erwartete, baut jetzt einen gültigen Solid (`sides_whose_images_end_off_the_normal_lean_and_close_with_the_straight_edge`). Offen bleibt 222920 (`SurfaceEnds` bei r = t): der Umbau unten.
+**Built on 2026-11-27** in `ruled_side` (`crate::ruled`), for Thicken and the steps of the skin: the reference surface against which each candidate is measured, and the fit, are the surface of the lines between the two images by equal fraction of their regions, counted in the direction of the edge (`SideImage`). The unit test that expected `SidesDoNotClose` at the arcs of two folded faces now builds a valid solid (`sides_whose_images_end_off_the_normal_lean_and_close_with_the_straight_edge`). Still open is 222920 (`SurfaceEnds` at r = t): the rebuild below.
 
-Dazu gehört der Umbau, den der Report 222920 verlangt („should use the same algo altogether“): Eine Randkante ist eine Stufe zwischen den beiden Lagen derselben Face (tangential, verschiedene Abstände). `side_plan` und `cone_plans` in `thicken` und `step_plan` und `step_vertex_plan` im Skin lösen dieselbe Aufgabe über derselben `ruled_side`; als eine Implementierung gelten die Regel der Vertices und die der Lücken auch im Thicken, und die Zeile „Lücke am Rand eines Sheets, oder an einer Stufe“ der Tabelle der Lücken folgt aus ihr.
+Part of this is the rebuild that report 222920 demands ("should use the same algo altogether"): a boundary edge is a step between the two positions of the same face (tangent, different distances). `side_plan` and `cone_plans` in `thicken` and `step_plan` and `step_vertex_plan` in the skin solve the same task over the same `ruled_side`; as one implementation, the rule of vertices and that of gaps also apply in Thicken, and the row "gap at the boundary of a sheet, or at a step" of the table of gaps follows from it.
 
-## Faces, die verschwinden
+## Faces that vanish
 
-Abgenommen und gebaut am 26.11.2026 (Modul `skin/gap` im Kernel). Anlass sind die Bug-Reports 2026-11-26-213351 (Hollow 12 mm, `Collapses`), -213448 (Hollow 4 mm, `SurfaceEnds`) und -221452 (Hollow 2,1 mm an einem verdrehten Sweep, `SurfaceEnds`): Alle drei Hollows sollten bauen, und in allen hat eine Face innen keinen Platz. Der Abschnitt ersetzt für Faces mit einem Loop den offenen Punkt 1.
+Signed off and built on 2026-11-26 (module `skin/gap` in the kernel). The occasion are the bug reports 2026-11-26-213351 (hollow 12 mm, `Collapses`), -213448 (hollow 4 mm, `SurfaceEnds`) and -221452 (hollow 2.1 mm on a twisted sweep, `SurfaceEnds`): all three hollows should build, and in all of them a face has no room inside. For faces with one loop the section replaces open point 1.
 
-**Prinzip.** *Eine Face, die auf ihrem Offset kein Gebiet behält, verschwindet, und ihre Nachbarn schließen die Lücke. Die Lücke wird zu einem Vertex zusammengezogen, und für ihn gilt die Regel der Vertices: Die Faces um ihn treffen sich in einem Punkt, oder er teilt sich.* Das ist die Zeile „umgestülpt“ der Windungszahl (w ≤ 0 fällt weg, die Nachbarn treffen sich direkt), als Rechnung: Die neuen Edges in der Lücke bilden einen Baum zwischen den Faces des Umlaufs, dual zu einer Zerlegung des Umlaufs in Dreiecke, und welche Zerlegung gilt, entscheidet die Regel von [Vertices, die sich teilen](#vertices-die-sich-teilen) (keine Face umgestülpt).
+**Principle.** *A face that keeps no region on its offset vanishes, and its neighbors close the gap. The gap is contracted to a vertex, and the rule of vertices applies to it: the faces around it meet in one point, or it splits.* This is the row "turned inside out" of the winding number (w ≤ 0 drops out, the neighbors meet directly), as a computation: the new edges in the gap form a tree between the faces of the cycle, dual to a decomposition of the cycle into triangles, and which decomposition applies is decided by the rule of [Vertices that split](#vertices-that-split) (no face turned inside out).
 
-Wann eine Face kein Gebiet behält:
+When a face keeps no region:
 
-| Die Face | woran erkannt | Beispiel |
+| The face | how recognized | Example |
 |---|---|---|
-| ihre Fläche ist um ihren Abstand überall umgestülpt, oder was vom Radius bleibt, ist an der linearen Auflösung keine Fläche mehr (unter der kleinsten Größe eines Features, 10 Auflösungen = 10⁻⁴ mm, `Principal::radius_clears`) | an der Fläche allein, vor allen Punkten (`inverted_by`): Zylinder, Kugel, Rohr eines Torus und Rundung, zur Achse hin versetzt | Rundung r = 3 bei Wand 4 (213448), Rundungen r = 2 bei Wand 2,1, 2 und 1,9999 (221452) |
-| jede ihrer Edges ist an der Ecke gegenüber vorbeigelaufen: Keine Ecke ihres neuen Loops liegt auf ihrer Seite aller anderen Edges (`keeps_no_region`) | wenn eine ihrer Edges kollabiert, für Faces mit drei bis fünf Edges: Ein Gebiet ohne eine alte Ecke bräuchte drei Edges, von denen keine zwei Nachbarn waren | Eckstück einer Deckfläche neben einer Fußrundung (213351), Band einer Fase, das schmaler ist, als seine Nachbarn wachsen |
+| its surface is turned inside out everywhere by its distance, or what remains of the radius is no longer a surface at the linear resolution (below the minimum feature size, 10 resolutions = 10⁻⁴ mm, `Principal::radius_clears`) | on the surface alone, before all points (`inverted_by`): cylinder, sphere, tube of a torus and round, offset toward the axis | round r = 3 at wall 4 (213448), rounds r = 2 at wall 2.1, 2 and 1.9999 (221452) |
+| each of its edges has run past the corner opposite: no corner of its new loop lies on its side of all other edges (`keeps_no_region`) | when one of its edges collapses, for faces with three to five edges: a region without an old corner would need three edges of which no two were neighbors | corner piece of a top face next to a foot round (213351), band of a chamfer that is narrower than its neighbors grow |
 
-Der Umlaufsinn des Loops taugt dafür nicht: Eine Face, die durch einen Punkt schrumpft, kommt punktgespiegelt wieder heraus, mit demselben Umlaufsinn und jeder Edge rückwärts.
+The sense of the loop is no good for this: a face that shrinks through a point comes out again point-mirrored, with the same sense and every edge backward.
 
-**Reichweite am Knoten.** Um eine Lücke reicht eine Face über sich selbst und die Lücke neben ihr, nicht weiter: ihre Box in ihrer Parameterebene mit den Fußpunkten der Vertices des Knotens, dazu der Raum des längsten Abstands. Die Flächen der Faces an den zwei Enden einer langen Lücke können sich weit entfernt noch einmal treffen (221452: die zwei Endflächen des Sweeps und eine Seite 30 bis 70 mm neben dem Teil); ein solcher Punkt ist keiner des Knotens.
+**Reach at the node.** Around a gap a face reaches over itself and the gap next to it, no further: its box in its parameter plane with the foot points of the vertices of the node, plus the room of the longest distance. The surfaces of the faces at the two ends of a long gap can meet once more far away (221452: the two end faces of the sweep and a side 30 to 70 mm beside the part); such a point is not one of the node.
 
-Zusammengezogen wird die Face mit allen Edges ihres Loops; ihre Vertices werden einer (ein **Knoten**). Verschwinden Faces, die aneinander grenzen, sind sie zusammen eine Lücke mit einem Knoten. Jede Face um die Lücke behält ihre übrigen Edges: In ihrem Loop folgt auf die Edge vor der Lücke die Edge nach ihr, das ist ihre Ecke am Knoten. Danach wird der Plan neu gemacht, auf der Topologie mit dem Knoten; kollabiert dort wieder etwas, wiederholt sich das.
+The face is contracted with all edges of its loop; its vertices become one (a **node**). If faces that border each other vanish, they are together one gap with one node. Each face around the gap keeps its other edges: in its loop the edge before the gap is followed by the edge after it, that is its corner at the node. Then the plan is made anew, on the topology with the node; if something collapses there again, this repeats.
 
-| Lücke | Faces im Umlauf | in R |
+| Gap | Faces in the cycle | in R |
 |---|---|---|
-| Dreieck: eine Face mit drei Nachbarn | 3 | ein Punkt der drei Nachbarn (213351: Torus und zwei Wände) |
-| Streifen zwischen zwei Faces A und B mit zwei Enden (Rundung, Fase) | 4: A, Ende, B, Ende | A und B werden Nachbarn: je ein Punkt an jedem Ende, dazwischen die Edge A–B als Schnitt ihrer Offsets (213448: die scharfe Kante zwischen den Wänden) |
-| Face mit k Nachbarn, oder mehrere Faces, die zusammen eine Scheibe sind (drei Rundungen mit ihrer Kugelecke) | k | Zerlegung des Umlaufs in Dreiecke, k − 2 Punkte und k − 3 neue Edges |
-| keine Zerlegung, in der keine Face umgestülpt ist: Die Nachbarn treffen sich nicht (Rippe dünner als 2t zwischen parallelen Seiten) | – | der Fehler, an dem die Lücke erkannt wurde: `SurfaceEnds(Face)` oder `Collapses(Edge)` |
-| Lücke am Rand eines Sheets, oder an einer Stufe | offen | wie bisher der Fehler |
-| Lücke, die keine Scheibe ist: Face mit mehreren Loops (Zapfen dünner als 2t, soweit ihn die Merkmale an inneren Loops nicht lösen), Ring von Rundungen um eine Face | mehrere Umläufe | offen: wie bisher der Fehler |
-| Face, die nur in einem Teil umgestülpt ist (Spline mit engem Bogen, Kegel über seine Spitze) | – | offen: wie bisher `SurfaceEnds` |
-| Edge, die kollabiert, ohne dass eine ihrer Faces verschwindet (zwei Faces tauschen die Nachbarschaft) | 4 | offen: wie bisher `Collapses` |
-| Face, die wiederkommt, weil ihre Nachbarn verschwinden | – | offen: scheitert an dem, was verschwindet |
+| triangle: a face with three neighbors | 3 | one point of the three neighbors (213351: torus and two walls) |
+| strip between two faces A and B with two ends (round, chamfer) | 4: A, end, B, end | A and B become neighbors: one point at each end, in between the edge A–B as the intersection of their offsets (213448: the sharp edge between the walls) |
+| face with k neighbors, or several faces that together are a disc (three rounds with their sphere corner) | k | decomposition of the cycle into triangles, k − 2 points and k − 3 new edges |
+| no decomposition in which no face is turned inside out: the neighbors do not meet (rib thinner than 2t between parallel sides) | – | the error at which the gap was recognized: `SurfaceEnds(Face)` or `Collapses(Edge)` |
+| gap at the boundary of a sheet, or at a step | open | the error, as before |
+| gap that is not a disc: face with several loops (peg thinner than 2t, insofar as the features at inner loops do not solve it), ring of rounds around a face | several cycles | open: the error, as before |
+| face that is turned inside out only in part (spline with a tight arc, cone beyond its apex) | – | open: `SurfaceEnds`, as before |
+| edge that collapses without one of its faces vanishing (two faces swap the neighborhood) | 4 | open: `Collapses`, as before |
+| face that comes back because its neighbors vanish | – | open: fails at what vanishes |
 
 
-213448: 23 Faces, 55 Edges, 186.124,83 mm³, 7 ms. 221452: 21 Faces, 3.817,35 mm³, 203 ms; von Hand ist der Hohlraum das scharfe Sechseck mit Inkreis 2,05 über 84,4 mm, 1.229 mm³. Alle drei sind Part-Tests mit Zeitbudget. Alle 674 Part-Tests davor bauen dieselben Formen; `offset/a-block-offset-into-itself-by-more-than-half-its-height` scheitert weiter mit `Collapses` (parallele Nachbarn), braucht dafür eine Runde mehr.
+213448: 23 faces, 55 edges, 186,124.83 mm³, 7 ms. 221452: 21 faces, 3,817.35 mm³, 203 ms; by hand the cavity is the sharp hexagon with incircle 2.05 over 84.4 mm, 1,229 mm³. All three are part tests with a time budget. All 674 part tests before build the same shapes; `offset/a-block-offset-into-itself-by-more-than-half-its-height` still fails with `Collapses` (parallel neighbors), but needs one round more for it.
 
-**Offen: Freiform-Rundung mit kleinem Rest-Radius** (221452 bei 1,99 und 1,999: `EdgeLost`). Zwischen der Dicke, bei der die innere Rundung noch gut baut (1,9: r = 0,1), und der, ab der sie verschwindet (1,9999: r = 10⁻⁴), müsste die Rundung mit r = 0,01 oder 0,001 gebaut werden. Das scheitert an den Punkten ihrer scharfen Edges an den Enden: Sie werden in den Ebenen quer zur alten Edge gesucht ([Kanten aus ihrer Nachbarschaft](#kanten-aus-ihrer-nachbarschaft)), und die neue Edge ist ein Bogen vom Radius 0,01 um die Mittelpunktskurve, den diese Ebenen an einem gekrümmten und verdrehten Sweep nach 1,99 mm Weg nicht mehr treffen (die Mittelpunktskurve weicht dort weiter aus, als der Bogen groß ist). Eine Fortsetzung im Abstand am Punktproblem hilft nicht, weil es keine Lösung in diesen Ebenen gibt. Es braucht die scharfe Edge von Vertex zu Vertex: Ihre Enden sind Punkte dreier Faces, die es gibt, und die Edge ist der Zweig zwischen ihnen (offener Punkt 4 in „Aufbau von unten nach oben“).
+**Open: free-form round with a small remaining radius** (221452 at 1.99 and 1.999: `EdgeLost`). Between the thickness at which the inner round still builds well (1.9: r = 0.1) and the one from which it vanishes (1.9999: r = 10⁻⁴), the round would have to be built with r = 0.01 or 0.001. This fails at the points of its sharp edges at the ends: they are searched in the planes across the old edge ([Edges from their neighborhood](#edges-from-their-neighborhood)), and the new edge is an arc of radius 0.01 around the center curve, which these planes no longer hit on a curved and twisted sweep after 1.99 mm of travel (the center curve deviates further there than the arc is large). A continuation in the distance at the point problem does not help, because there is no solution in these planes. It needs the sharp edge from vertex to vertex: its ends are points of three faces that exist, and the edge is the branch between them (open point 4 in the bottom-up construction).
 
-## Verlängerung des Lofts
+## Extension of the loft
 
-Abgenommen am 25.11.2026, gebaut am 26.11.2026 mit der Abweichung unten.
+Signed off on 2026-11-25, built on 2026-11-26 with the deviation below.
 
-Anlass ist der Bug-Report 2026-11-25-201055: derselbe Loft, Hollow 4 mm nach innen, offen ist eine der vier Seiten. Am Kreis ist die geöffnete Seite A (Abstand 0) tangential zu ihren Nachbarn B (Abstand −4). Das ist die Zeile „tangential, verschiedene Abstände“ der Tabelle oben: Die Offsets liegen am Kreis parallel auseinander, und ob sie sich weiter hinten treffen, entscheidet allein, wie B über sein Ende hinaus verlängert wird.
+The occasion is the bug report 2026-11-25-201055: the same loft, hollow 4 mm inward, open is one of the four sides. At the circle the opened side A (distance 0) is tangent to its neighbors B (distance −4). This is the row "tangent, different distances" of the table above: the offsets lie apart in parallel at the circle, and whether they meet further back is decided solely by how B is extended beyond its end.
 
-| | Verlängerung in u | Folge |
+| | Extension in u | Consequence |
 |---|---|---|
-| unser Loft | Die Abbildung des Parameters wird verlängert, der Punkt läuft auf der Kurve des Schnitts weiter: am Kreis auf dem Kreis | Die versetzte Wand läuft am Kreis konzentrisch zu A (45,6 und 49,6 mm) und trifft A dort nie. Der Zweig A ∩ B' kommt bis z = 10,6 mm herunter und steigt wieder; die Ebene des Bodens (z = 4) erreicht er nicht |
+| our loft | the map of the parameter is extended, the point runs on along the curve of the section: at the circle on the circle | the offset wall runs concentric to A at the circle (45.6 and 49.6 mm) and never meets A there. The branch A ∩ B' comes down to z = 10.6 mm and rises again; it does not reach the plane of the bottom (z = 4) |
 
-**Prinzip.** *Ein Loft verlängert sich wie die Fläche, die er ist, nicht wie die Kurven, aus denen er gebaut ist: über sein Ende in u hinaus läuft jeder Schnitt geradeaus weiter, nach derselben Regel wie ein NURBS (C2-Übergang, dann Strahl).* In v tut er das schon. Das gilt für Loft und Guided Loft.
+**Principle.** *A loft extends like the surface it is, not like the curves from which it is built: beyond its end in u each section runs straight on, by the same rule as a NURBS (C2 transition, then ray).* In v it already does this. This applies to Loft and Guided Loft.
 
-| Schnitt | heute | dann |
+| Section | today | then |
 |---|---|---|
-| Linie | geradeaus | geradeaus (dasselbe) |
-| Kreisbogen, Ellipse | auf dem Kreis bzw. der Ellipse | Übergang und Strahl |
-| Stück eines Splines | auf dem Rest des Splines, dahinter dessen Verlängerung | Übergang und Strahl |
+| line | straight on | straight on (the same) |
+| circular arc, ellipse | on the circle or the ellipse | transition and ray |
+| piece of a spline | on the rest of the spline, behind it its extension | transition and ray |
 
-Die Regel, dass die Bereiche der Faces wachsen, bis der Zweig einer Edge ihren Vertex erreicht, war als Versuch gebaut und ist wieder herausgenommen: Ohne die Verlängerung geradeaus wuchs der Bereich, und der Vertex kam trotzdem nicht. Seit dem Aufbau von unten folgt der Bereich aus dem Punkt des Vertex, der vor den Edges bekannt ist.
+The rule that the regions of the faces grow until the branch of an edge reaches its vertex was built as an experiment and has been taken out again: without the straight extension the region grew, and the vertex still did not come. Since the bottom-up construction the region follows from the point of the vertex, which is known before the edges.
 
-**Kosten:** die Auswertung, die Einschlüsse und die Schranken eines Schnitts jenseits von [0, 1] (`CurvePiece`, der Guided Loft entsprechend), die Enden der Spans dort. **Risiko:** Extend, Boolean und Verrundung, die einen Loft über sein u-Ende hinaus verwenden, ändern dort ihre Form.
+**Costs:** the evaluation, the enclosures and the bounds of a section beyond [0, 1] (`CurvePiece`, the Guided Loft correspondingly), the ends of the spans there. **Risk:** Extend, Boolean and fillet that use a loft beyond its u end change their shape there.
 
-**Abweichung beim Bau.** Das Risiko ist eingetreten: Ein Loft, der überall geradeaus weiterläuft, brach Extend, Boolean und Verrundung (Report 214759 ist die Regression des ersten Versuchs). Extend braucht die natürliche Fortsetzung, weil seine Randkurven ihrer Kurve folgen. Gebaut ist deshalb: Der Loft bleibt, wie er ist; der Skin (Offset Surface, Hollow, Thicken) nimmt für jede Face den Loft, der über den Bereich der Face hinaus geradeaus weiterläuft (`LoftSurface::straight_beyond`, `Surface::straight_beyond`; der Schnitt jenseits ist der Strahl entlang der Tangente am Ende, ohne den C2-Übergang), und versetzt diesen. Innerhalb des Bereichs der Face sind beide derselbe Loft. Der Guided Loft bleibt natürlich, gemessen ist er nicht.
+**Deviation in building.** The risk materialized: a loft that runs straight on everywhere broke Extend, Boolean and fillet (report 214759 is the regression of the first attempt). Extend needs the natural continuation, because its boundary curves follow their curve. Therefore built is: the loft stays as it is; the skin (Offset Surface, Hollow, Thicken) takes for each face the loft that runs straight on beyond the region of the face (`LoftSurface::straight_beyond`, `Surface::straight_beyond`; the section beyond is the ray along the tangent at the end, without the C2 transition), and offsets this one. Within the region of the face both are the same loft. The Guided Loft stays natural, it is not measured.
 
-## Verschachtelte Differenz
+## Nested difference
 
-**Prinzip.** *Treffen sich die Ränder zweier Solids nur entlang der Ränder ihrer gemeinsamen Faces und liegt der innere im äußeren, dann ist der Rand der Differenz der äußere ohne die gemeinsamen Stücke und der innere umgedreht.* Nichts wird geschnitten, und jede Edge bleibt, was sie war (`OperationsWorld::subtract_nested`, Modul `nested` in `pm-operations`).
+**Principle.** *If the boundaries of two solids meet only along the boundaries of their common faces and the inner lies in the outer, then the boundary of the difference is the outer without the common pieces and the inner reversed.* Nothing is intersected, and every edge stays what it was (`OperationsWorld::subtract_nested`, module `nested` in `pm-operations`).
 
-| Bedingung | Prüfung | sonst |
+| Condition | Check | otherwise |
 |---|---|---|
-| beide sind Solids mit genau einer Shell | Topologie | Boolean |
-| eine gemeinsame Face liegt auf derselben Fläche mit derselben Seite (gleiche Daten, auch dieselben Parameter) | Vergleich der Fläche | keine gemeinsame Face: Die Faces treffen sich, also Boolean |
-| die Face des inneren hat einen Loop, und ihre Nachbarn sind nicht gemeinsam; ebenso die Nachbarn der Face des äußeren | Topologie | Boolean (zwei offene Faces nebeneinander, offene Face mit Loch) |
-| keine andere Face des inneren trifft eine Face des äußeren, außer entlang ihrer Edges auf gemeinsamen Faces | die Boxen trennen sich (`EnclosedFace`), sonst der Schnitt der Faces | Boolean |
-| die gemeinsame Face des inneren liegt im Inneren der des äußeren | ein Punkt je Loop | Boolean (die Wand neigt sich über die Öffnung) |
-| der innere läuft von den gemeinsamen Faces in das Material des äußeren | die Edges sind konvex; ohne gemeinsame Face ein Punkt | Boolean |
+| both are solids with exactly one shell | topology | Boolean |
+| a common face lies on the same surface with the same side (equal data, also the same parameters) | comparison of the surface | no common face: the faces meet, so Boolean |
+| the face of the inner has one loop, and its neighbors are not common; likewise the neighbors of the face of the outer | topology | Boolean (two open faces next to each other, open face with a hole) |
+| no other face of the inner meets a face of the outer, except along their edges on common faces | the boxes separate (`EnclosedFace`), otherwise the intersection of the faces | Boolean |
+| the common face of the inner lies in the interior of that of the outer | one point per loop | Boolean (the wall leans over the opening) |
+| the inner runs from the common faces into the material of the outer | the edges are convex; without a common face a point | Boolean |
 
-Das Hollow ruft sie, wenn der Offset aus genau einem Solid besteht. Der Boolean ist der allgemeine Fall und der Test dagegen. Keine der Bedingungen beruht darauf, dass der innere ein Offset ist: Was der Boolean gefragt hätte, ist hier geprüft und nicht vorausgesetzt.
+The hollow calls it when the offset consists of exactly one solid. The Boolean is the general case and the test against it. None of the conditions relies on the inner being an offset: what the Boolean would have asked is checked here and not presupposed.
 
-**Getrennt ohne Schnitt.** Ob zwei Faces sich treffen, entscheidet im häufigsten Fall der Baum der Boxen, den auch die Suche der Schnitte benutzt: Trennen sich die (orientierten) Boxen aller Paare von Knoten um mehr als die Toleranz, treffen sich die Faces nicht. `EnclosedSurface` hält den Baum einer Fläche über alle Paare, sodass ihre Boxen nur einmal entstehen. Er beweist nur „getrennt“; was er nicht trennt, entscheidet der Schnitt.
+**Separated without intersection.** Whether two faces meet is decided in the most frequent case by the tree of boxes that the search for intersections also uses: if the (oriented) boxes of all pairs of nodes separate by more than the tolerance, the faces do not meet. `EnclosedSurface` holds the tree of a surface over all pairs, so that its boxes arise only once. It proves only "separated"; what it does not separate is decided by the intersection.
 
-## Messung (Teil 204146)
+## Measurement (part 204146)
 
-Regelmäßiges Sechseck (Umkreis 4,79 mm), mit 71° Twist entlang eines Splines gesweept, Hollow 1,5 mm nach innen, beide Enden offen. 25.11.2026, Release, nativ, ein Thread.
+Regular hexagon (circumradius 4.79 mm), swept with 71° twist along a spline, hollow 1.5 mm inward, both ends open. 2026-11-25, release, native, one thread.
 
-| Stand | Hollow |
+| Status | Hollow |
 |---|---|
-| Fit der Offsets, Suche je Edge, Boolean | 14 bis 20 s |
-| Offset-Flächen | 9,4 s |
-| Kanten aus ihrer Nachbarschaft | 5,7 s |
-| Knoten ohne Patch werden an der Linie geteilt, die ihnen den Patch nimmt; Kurve gegen Fläche nimmt denselben Baum wie Fläche gegen Fläche | 3,3 s |
-| Bogenlänge des Spines als gehaltene Stammfunktion | 2,3 s |
-| Schranken der Offset-Fläche aus Längen statt aus Intervallen je Achse | 0,66 s |
-| verschachtelte Differenz statt Boolean | 0,35 s |
-| ein Baum je Fläche über alle Paare | 0,16 s |
+| fit of the offsets, search per edge, Boolean | 14 to 20 s |
+| offset surfaces | 9.4 s |
+| edges from their neighborhood | 5.7 s |
+| nodes without a patch are split at the line that takes the patch from them; curve against surface takes the same tree as surface against surface | 3.3 s |
+| arc length of the spine as a held antiderivative | 2.3 s |
+| bounds of the offset surface from lengths instead of intervals per axis | 0.66 s |
+| nested difference instead of Boolean | 0.35 s |
+| one tree per surface over all pairs | 0.16 s |
 
-## Fälle der Library
+## Cases of the library
 
-Die Teile der Library, deren Programm `shell(` ruft (445), nach dem ersten Grund, an dem das Hollow-Feature auf dem Stand von main am Offset scheiterte (96), und was die Regel für sie sagt:
+The parts of the library whose program calls `shell(` (445), by the first reason at which the hollow feature on the status of main failed at the offset (96), and what the rule says for them:
 
-| Fall | Teile | R | Berechnung | Stand |
+| Case | Parts | R | Computation | Status |
 |---|---|---|---|---|
-| Edges und Vertices zwischen Faces, die bleiben (zwei oder drei geöffnete Faces an einer Ecke) | 6 | eingebettet | die Bilder stimmen überein: die Edge und der Vertex selbst | gebaut |
-| Edge, an der eine Face nicht bis zu ihrer neuen Edge wuchs | 5 | eingebettet | der Bereich der Face folgt aus den Punkten der neuen Edge | gebaut |
-| weitere Edge eines Vertex, die weiter als der Abstand von ihrem alten Ende läuft | 3 | eingebettet | der Punkt des Vertex ist vor den Edges bekannt | gebaut |
-| Stufe (Rundung tangential an die Öffnung) | 8 | eingebettet | Stufenfläche | gebaut |
-| Bohrung oder Boss nahe der Wand, Ring dünner als 2t (`LoopsPass` an inneren Loops) | 16 | durchdrungen | Zerlegung an inneren Loops und Shells | gebaut |
-| Rundung, Bogen, Kugel- oder Torusecke mit r ≤ t, Kegel über seine Spitze (`SurfaceEnds`) | 18 | umgestülpt | | offen |
-| Spline-, Loft- oder NURBS-Fläche mit einem Krümmungsradius < t in der Face | 14 | in einem Teil der Face umgestülpt | | offen |
-| schmale Face, deren Edges kollabieren (`Collapses`), Band dünner als 2t | 12 | umgestülpt | | offen |
-| Vertex mit vier Faces, deren Offsets sich nicht in einem Punkt treffen | 5 | eingebettet, mit einer Edge mehr | | offen |
-| Messerkante, Offsets ohne Schnitt nahe der Edge (`EdgeLost`) | 9 | | | offen |
+| edges and vertices between faces that stay (two or three opened faces at a corner) | 6 | embedded | the images agree: the edge and the vertex themselves | built |
+| edge at which a face did not grow up to its new edge | 5 | embedded | the region of the face follows from the points of the new edge | built |
+| further edge of a vertex that runs further than the distance from its old end | 3 | embedded | the point of the vertex is known before the edges | built |
+| step (round tangent to the opening) | 8 | embedded | step surface | built |
+| hole or boss near the wall, ring thinner than 2t (`LoopsPass` at inner loops) | 16 | penetrated | decomposition at inner loops and shells | built |
+| round, arc, sphere or torus corner with r ≤ t, cone beyond its apex (`SurfaceEnds`) | 18 | turned inside out | | open |
+| spline, loft or NURBS surface with a radius of curvature < t in the face | 14 | turned inside out in a part of the face | | open |
+| narrow face whose edges collapse (`Collapses`), band thinner than 2t | 12 | turned inside out | | open |
+| vertex with four faces whose offsets do not meet in one point | 5 | embedded, with one edge more | | open |
+| knife edge, offsets without intersection near the edge (`EdgeLost`) | 9 | | | open |
 
-Gemessen mit `library run --out` über die 445 Teile, auf main mit diesem Branch: 237 korrekt (main 209), keine Regression. Von den 105, an denen das Hollow-Feature auf main scheitert, sind 28 korrekt; 66 scheitern weiter am Offset (`SurfaceEnds` 39, `VertexSplits` 11, `Collapses` 11, `LoopsPass` 3, `EdgeLost` 2), eines am Boolean B − O (00474069: der Boolean und das Mergen allein geben einen gültigen Körper, `LoopNotChained` meldet erst die volle Prüfung am Ende des Features), die übrigen an späteren Features oder am Vergleich (Built 3).
+Measured with `library run --out` over the 445 parts, on main with this branch: 237 correct (main 209), no regression. Of the 105 at which the hollow feature fails on main, 28 are correct; 66 still fail at the offset (`SurfaceEnds` 39, `VertexSplits` 11, `Collapses` 11, `LoopsPass` 3, `EdgeLost` 2), one at the Boolean B − O (00474069: the Boolean and the merging alone give a valid body, `LoopNotChained` is reported only by the full check at the end of the feature), the rest at later features or at the comparison (Built 3).
 
-## Offene Punkte
+## Open points
 
-1. **Umgestülpte Faces** (`SurfaceEnds`, `Collapses`): gebaut für Faces mit einem Loop, die ganz verschwinden, siehe [Faces, die verschwinden](#faces-die-verschwinden); offen bleibt, was dort als offen steht (Lücke ohne Scheibe, teilweise umgestülpt, Freiform-Rundung mit kleinem Rest-Radius). Der Text unten ist der Stand davor. Rundungen und Bögen mit r ≤ t, schmale Fasen, Kegel, deren Offset über die Spitze läuft. Ihr Stück von R hat w = −1 und fällt weg; die Nachbarn treffen sich direkt. Für Rundungen eines Blends ist das der Offset von B ohne die Rundung (`unblend` des Moduls `reblend`, die scharfe Kante kommt zurück), was für t ≥ r exakt dasselbe ergibt; `unblend` kennt noch keine Eckfaces (Kugelecken), und für Zylinder aus Bögen eines Sketches fehlt die Erkennung als Rundung. Allgemein braucht es den Bau von R mit umgestülpten Faces (die Fläche jenseits des Krümmungszentrums, mit umgekehrter Normale) und seine Regularisierung durch eine Selbstvereinigung, für die das Arrangement des Booleans Paare von Faces desselben Körpers und eine Auswahl nach der Windungszahl braucht.
-2. **Dünne Bereiche ohne inneren Loop** (Rippe dünner als 2t, Band einer Fase): Die Zerlegung an inneren Loops greift nicht. Es braucht einen Schnitt durch B, dessen Faces bleiben (Abstand 0) und sich in R(B₁) + R(B₂) aufheben, oder die Selbstvereinigung. Ein Fall dafür ist der Bug-Report 2026-11-26-230700 (untersucht am 27.11.2026): Thicken um 8 einer Innenwand, die ein Kegel ist (halber Öffnungswinkel 0,622, Fase 76 an einer Kugel r = 80), deren kleiner Randkreis 3 mm vor der Spitze liegt (Radius 1,74). Nach innen versetzt geht der Offset über die Achse, die Normalen des Randkreises treffen sie schon nach 2,15 mm; `offset_with_room` meldet `SurfaceEnds(Pole)`. Gültig ist nur der dicke Körper nach der Selbstvereinigung: die Seite des Randkreises bis zu ihrem Schnitt mit dem Offset der Gegenseite, der Offset-Kegel von dort an.
-3. **Thicken an einer geteilten Ecke mit gekrümmten Seiten und an Faces, die verschwinden** (siehe [Vertices, die sich teilen](#vertices-die-sich-teilen)): welche Fläche die Seite jenseits des Endes ihrer Kante hat; ebene Seiten sind gebaut. Offen ist 222920 (`SurfaceEnds`): Faces, die im Thicken verschwinden, und eine Implementierung für Seiten und Stufen.
-4. **Splines mit engen Bögen**: Ein Teil einer Face ist umgestülpt (Schwalbenschwanz in der Face); nur die Selbstvereinigung erklärt ihn.
-5. **Extend über eine Faltung des Lofts** (Report 213439): Die natürliche Fortsetzung des Lofts faltet etwa eine Viertel- bis halbe Drehung jenseits des Kreisbogens (S_u → 0, wo Kreis und Linie gegeneinander laufen). Extend findet das richtig (`CrossesItself`), aber erst nach 3,4 s: Die Geodäten der Länge 64 nähern sich der Faltung mit winzigen Schritten (du/ds ≈ 1/|S_u|), und der Fit der Randkurve braucht rund 4000 von ihnen. Keine Geodäte kreuzt die Faltung, eine Prüfung im Pfad greift also nicht; eine Faltprüfung vor dem Fit kennt den Bereich der Face noch nicht. Sauber wäre, dass der Bereich eines Lofts dort endet, wo seine Fläche faltet (S_u × S_v = 0 in der Fortsetzung), wie `DomainLimit::Folds` für die Abbildung eines Schnitts. Dann endete die Geodäte an der Faltung, und Extend scheiterte schnell mit `SurfaceEnds(face, Folds)` statt `CrossesItself`. Das kostet eine Suche nach Nullstellen von S_u × S_v in `LoftSurface::domain` und trifft Extend, Boolean und Blend auf jedem Loft jenseits seiner Schnitte; zu entscheiden ist, ob die Fehlerart wechseln darf und was `domain` kosten darf.
-6. **Offset dicht an einem Krümmungszentrum** (Report 223109: Sechseck, 5,7 mm neben dem Pfad verdreht entlang eines Bogens gesweept, Hollow nach außen). Wir bauen bis 3,1 mm; 3,2 bis 3,4 scheitern sauber mit `VertexSplits`, ab 3,5 mit `SurfaceEnds` (der Offset ist über der Face selbst nicht mehr bewiesen). Dazwischen liegt das Krümmungszentrum näher an der neuen Edge als ein Achtel des Raums, der Offset behält keinen Raum, und die neue Edge läuft aus ihrem Bereich. Eine feinere Suche des Raums (zehn Halbierungen) endet bei 3,2 und 3,3 in einem Kernel-Bug weiter hinten und ist nicht übernommen. Sauber wäre die Reihenfolge Vertex, Edge, Face auch hier: die Edge auf den Offsets entlang ihrer Kurve verfolgen und den Beweis der Fläche erst über dem Gebiet führen, das die neuen Loops beranden, statt über einer Box, die vor den Edges geschätzt wird.
+1. **Faces turned inside out** (`SurfaceEnds`, `Collapses`): built for faces with one loop that vanish entirely, see [Faces that vanish](#faces-that-vanish); what remains open is what is listed as open there (gap without a disc, partly turned inside out, free-form round with a small remaining radius). The text below is the status before that. Rounds and arcs with r ≤ t, narrow chamfers, cones whose offset runs beyond the apex. Their piece of R has w = −1 and drops out; the neighbors meet directly. For rounds of a blend this is the offset of B without the round (`unblend` of the module `reblend`, the sharp edge comes back), which gives exactly the same for t ≥ r; `unblend` does not know corner faces yet (sphere corners), and for cylinders from arcs of a sketch the recognition as a round is missing. In general it needs the construction of R with faces turned inside out (the surface beyond the center of curvature, with reversed normal) and its regularization by a self-union, for which the arrangement of the Boolean needs pairs of faces of the same body and a selection by the winding number.
+2. **Thin regions without an inner loop** (rib thinner than 2t, band of a chamfer): the decomposition at inner loops does not apply. It needs a cut through B whose faces stay (distance 0) and cancel in R(B₁) + R(B₂), or the self-union. One case of this is the bug report 2026-11-26-230700 (investigated on 2026-11-27): Thicken by 8 of an inner wall that is a cone (half opening angle 0.622, chamfer 76 on a sphere r = 80), whose small boundary circle lies 3 mm before the apex (radius 1.74). Offset inward, the offset goes over the axis, the normals of the boundary circle already meet it after 2.15 mm; `offset_with_room` reports `SurfaceEnds(Pole)`. Valid is only the thick body after the self-union: the side of the boundary circle up to its intersection with the offset of the opposite side, the offset cone from there on.
+3. **Thicken at a split corner with curved sides and at faces that vanish** (see [Vertices that split](#vertices-that-split)): which surface the side has beyond the end of its edge; planar sides are built. Open is 222920 (`SurfaceEnds`): faces that vanish in Thicken, and one implementation for sides and steps.
+4. **Splines with tight arcs**: a part of a face is turned inside out (swallowtail in the face); only the self-union explains it.
+5. **Extend across a fold of the loft** (report 213439): the natural continuation of the loft folds about a quarter to half a turn beyond the circular arc (S_u → 0, where circle and line run against each other). Extend finds this correctly (`CrossesItself`), but only after 3.4 s: the geodesics of length 64 approach the fold with tiny steps (du/ds ≈ 1/|S_u|), and the fit of the boundary curve needs about 4000 of them. No geodesic crosses the fold, so a check in the path does not apply; a fold check before the fit does not know the region of the face yet. Clean would be that the domain of a loft ends where its surface folds (S_u × S_v = 0 in the continuation), like `DomainLimit::Folds` for the map of a section. Then the geodesic would end at the fold, and Extend would fail quickly with `SurfaceEnds(face, Folds)` instead of `CrossesItself`. This costs a search for roots of S_u × S_v in `LoftSurface::domain` and hits Extend, Boolean and blend on every loft beyond its sections; to be decided is whether the kind of error may change and what `domain` may cost.
+6. **Offset close to a center of curvature** (report 223109: hexagon, swept twisted along an arc 5.7 mm beside the path, hollow outward). We build up to 3.1 mm; 3.2 to 3.4 fail cleanly with `VertexSplits`, from 3.5 with `SurfaceEnds` (the offset is no longer proven over the face itself). In between, the center of curvature lies closer to the new edge than an eighth of the room, the offset keeps no room, and the new edge runs out of its region. A finer search of the room (ten halvings) ends at 3.2 and 3.3 in a kernel bug further back and is not taken over. Clean would be the order vertex, edge, face here too: trace the edge on the offsets along its curve and carry out the proof of the surface only over the region that the new loops bound, instead of over a box that is estimated before the edges.
 
-## Fehler des Features
+## Errors of the feature
 
-| Fehler | wann |
+| Error | when |
 |---|---|
-| `Parameter.LengthNotPositive` | Dicke nicht über 0 oder nicht endlich |
-| `Reference` | eine Face oder ein Body löst sich nicht auf |
-| `Parameter.NotSolid` | ein Body ist ein Sheet |
-| `Operation.Offset.*` | der Offset scheitert (Tabelle oben) |
-| `Operation.Boolean.*` | der Boolean zwischen B und O scheitert |
+| `Parameter.LengthNotPositive` | thickness not above 0 or not finite |
+| `Reference` | a face or a body does not resolve |
+| `Parameter.NotSolid` | a body is a sheet |
+| `Operation.Offset.*` | the offset fails (table above) |
+| `Operation.Boolean.*` | the Boolean between B and O fails |
 
-## Entscheidungen
+## Decisions
 
-- **Direkter Aufbau, wo er bewiesen ist, sonst die Differenz.** Der Rand einer Öffnung ist im Allgemeinen die symmetrische Differenz der geöffneten Face und ihres Offsets (siehe die Tabelle der Ränder), und genau das entscheidet der Boolean mit seinen Regeln für Faces, die aufeinander liegen. Der direkte Aufbau ist sein Spezialfall für verschachtelte Solids: eine Regel mit geprüften Bedingungen, keine Tabelle von Randformen. Er war nötig, weil der Boolean für zwölf Paare von Wänden, die einander nie treffen, mehr Zeit brauchte als alles andere.
-- **Der Offset ist eine eigene Operation** (`OperationsWorld::offset_solid`), keine Hilfe des Features: Er ist dieselbe Operation wie Offset Surface mit einem Abstand je Face und taugt für ein späteres Offset Face und Thicken eines Solids.
-- **Mitre, keine Rolling-Ball-Verrundung** an Edges, an denen die Offsets auseinanderlaufen: CADFS verlängert und schneidet.
-- **Name `Hollow`** im Code (Token `Hollow` gab es schon), weil `Shell` der Klassenname der Topologie ist; im UI heißt das Feature „Shell“ bzw. „Wandung“.
+- **Direct construction where it is proven, otherwise the difference.** The boundary of an opening is in general the symmetric difference of the opened face and its offset (see the table of boundaries), and exactly that is decided by the Boolean with its rules for faces that lie on each other. The direct construction is its special case for nested solids: one rule with checked conditions, not a table of boundary shapes. It was necessary because the Boolean needed more time for twelve pairs of walls that never meet each other than everything else.
+- **The offset is an operation of its own** (`OperationsWorld::offset_solid`), not a helper of the feature: it is the same operation as Offset Surface with one distance per face and is suitable for a later Offset Face and Thicken of a solid.
+- **Mitre, no rolling-ball fillet** at edges at which the offsets run apart: CADFS extends and intersects.
+- **Name `Hollow`** in the code (the token `Hollow` already existed), because `Shell` is the class name of the topology; in the UI the feature is called "Shell", in German "Wandung".
 
-## Verlauf
+## History
 
-- 22.11.: Ohne Feature 0 der 317 Teile korrekt. Erster Lauf mit Offset und Boolean: 124 korrekt. Mit `OFFSET_FACE`/`OFFSET_EDGE` im Translator: 157 korrekt; die übrigen scheitern am Offset (Tabelle der offenen Punkte) oder an anderen Gründen. Lauf über alle 10.000 Teile: 6400 korrekt (vorher 6242), 0 Regressionen. Auf dem Stand von main mit den Queries der echten Abhängigkeit (TDD) und dem Transform: 180 der 317 Teile korrekt; erste Gründe der übrigen: Hollow scheitert am Offset 72 (LoopsPass 16, SurfaceEnds 16, EdgeLost 12, VertexSplits 12, Collapses 9, Steps 7), andere Features 8, Unsupported 35 (z. B. skText 6), TranslationFailed 12, Built 6, Bug 1 (Boolean, Teil 00474069), Timeout 1 (Loft, Teil 00955558).
-- 22.11. (Branch des Regularisierens): Bilder, die übereinstimmen (Abstand 0), Wachstum vom eigenen Bild, die Suche weiterer Edges eines Vertex, Zerlegung an Shells und inneren Loops, Stufen: 226 der 445 Teile mit `shell(` korrekt (vorher 198); auf dem neueren main 237 (main 209).
-- Zeit: Bei Lofts bestimmen die Fits der Offsets der NURBS-Flächen und der Boolean die Kosten (Teil 00495736: Plan 17 s, Boolean 17 s, Prüfung auf Durchdringung 0,2 s); Teil 00955558 läuft in die Zeitgrenze.
-- 26.11.: Vertices, die sich teilen, und die gerade Verlängerung des Lofts für den Skin gebaut, dazu die Knicke der Offset-Fläche (siehe [offset-surface.md](offset-surface.md#knicke)). Die Reports 181832, 182236, 201055, 201929, 202059, 202134 und 214759 bauen; 213439 scheitert sauber an `CrossesItself` (nach 3,4 s, offener Punkt 5). Thicken an einer geteilten Randecke ist für ebene Seiten gebaut; 213724 scheitert an der gekrümmten Seite sauber mit `SideFails` (offener Punkt 3).
-- 26.11. (Aufbau von unten): Der Skin baut erst Punkte, dann Faces, dann Edges, dann Vertices („Aufbau von unten nach oben“). Die Schätzung der Gehrung, das Verdoppeln der Bereiche und die Suche der Vertices als Treffen zweier Kurven sind entfernt. Alle Part-Tests bauen dieselben Formen.
-- 26.11. (Faces, die verschwinden): Eine Face ohne Gebiet auf ihrem Offset wird mit ihren Edges zu einem Knoten zusammengezogen, und die Regel der Vertices schließt die Lücke ([Faces, die verschwinden](#faces-die-verschwinden)). Was vom Radius einer Fläche bleiben muss, damit ihr Offset eine Fläche ist, ist jetzt die kleinste Größe eines Features (10 Auflösungen) statt einer Auflösung.
-- 26.11. (Reports nach 221452): Das Bild einer geschlossenen Edge auf dem Offset schließt mit der Periode der Edge (225111, Thicken einer Kugel mit einem Loch neben ihrer Achse: 3 Faces, 34.556,72 mm³).
+- 11-22: without the feature 0 of the 317 parts correct. First run with offset and Boolean: 124 correct. With `OFFSET_FACE`/`OFFSET_EDGE` in the translator: 157 correct; the rest fail at the offset (table of open points) or for other reasons. Run over all 10,000 parts: 6400 correct (before 6242), 0 regressions. On the status of main with the queries of the real dependency (TDD) and the transform: 180 of the 317 parts correct; first reasons of the rest: hollow fails at the offset 72 (LoopsPass 16, SurfaceEnds 16, EdgeLost 12, VertexSplits 12, Collapses 9, Steps 7), other features 8, Unsupported 35 (e.g. skText 6), TranslationFailed 12, Built 6, Bug 1 (Boolean, part 00474069), Timeout 1 (loft, part 00955558).
+- 11-22 (branch of the regularization): images that agree (distance 0), growth from the own image, the search for further edges of a vertex, decomposition at shells and inner loops, steps: 226 of the 445 parts with `shell(` correct (before 198); on the newer main 237 (main 209).
+- Time: for lofts the fits of the offsets of the NURBS surfaces and the Boolean determine the costs (part 00495736: plan 17 s, Boolean 17 s, check for penetration 0.2 s); part 00955558 runs into the time limit.
+- 11-26: vertices that split and the straight extension of the loft built for the skin, plus the kinks of the offset surface (see [offset-surface.md](offset-surface.md#kinks)). The reports 181832, 182236, 201055, 201929, 202059, 202134 and 214759 build; 213439 fails cleanly at `CrossesItself` (after 3.4 s, open point 5).
+- 11-26 (bottom-up construction): the skin first builds points, then faces, then edges, then vertices (the bottom-up construction). The estimate of the mitre, the doubling of the regions and the search for the vertices as the meeting of two curves are removed. All part tests build the same shapes.
+- 11-26 (faces that vanish): a face without a region on its offset is contracted with its edges to a node, and the rule of vertices closes the gap ([Faces that vanish](#faces-that-vanish)). What must remain of the radius of a surface for its offset to be a surface is now the minimum feature size (10 resolutions) instead of one resolution.
+- 11-26 (reports after 221452): the image of a closed edge on the offset closes with the period of the edge (225111, Thicken of a sphere with a hole next to its axis: 3 faces, 34,556.72 mm³).

@@ -1,44 +1,44 @@
-# Konische Verrundung
+# Conic fillet
 
-## Ziel
+## Goal
 
-Der Fillet bekommt neben dem Kreisquerschnitt den konischen Querschnitt von CADFS (`FilletCrossSection.CONIC` mit `rho`), als Feature des Kernels mit Datei, Protokoll und UI, nicht als Nachbildung im Translator. In der Library scheitern 26 Teile allein daran (Stand `01705077`, [library-goal.md](library-goal.md)).
+Next to the circular cross section, the fillet gets the conic cross section of CADFS (`FilletCrossSection.CONIC` with `rho`), as a feature of the kernel with file, protocol and UI, not as an emulation in the translator. In the library, 26 parts fail on this alone (status `01705077`, [library-goal.md](library-goal.md)).
 
-## Prinzip
+## Principle
 
-Ein konischer Querschnitt ist der Kreisquerschnitt mit anderem Bogen: Ball, Kontaktpunkte und Kontaktkurven sind die der Verrundung mit demselben Radius r, nur die Kurve zwischen den Kontaktpunkten ist ein Kegelschnitt statt des Kreisbogens.
+A conic cross section is the circular cross section with a different arc: ball, contact points and contact curves are those of the fillet with the same radius r; only the curve between the contact points is a conic instead of the circular arc.
 
-- **Kontakte:** Der Ball vom Radius r rollt wie beim Kreis; seine Fußpunkte L und R auf den Supports sind die Kontaktpunkte.
-- **Kurve:** die rationale quadratische Bézier-Kurve mit den Kontrollpunkten L, P1, R und den Gewichten 1, w, 1. P1 ist der Schnittpunkt der Tangenten der Supports in der Ebene des Querschnitts, das sind die Tangenten des Kreises in L und R: P1 = C + (L + R − 2C) / (1 + cos 2α) mit cos 2α = (L − C) · (R − C) / r² und C der Mitte des Balls. Damit ist der Kegelschnitt in L und R tangential an die Supports (G1, glatte Kanten wie beim Kreis).
-- **rho:** Der Schulterpunkt (der Punkt bei t = 1/2, auf der Symmetrieachse des gleichschenkligen Dreiecks L, P1, R) liegt bei M + rho · (P1 − M), M die Mitte von L und R. Das ergibt w = rho / (1 − rho): rho < 1/2 eine Ellipse, rho = 1/2 eine Parabel, rho > 1/2 eine Hyperbel. Der Kreisbogen selbst ist der Fall w = cos α; an einer rechtwinkligen Kante rho = √2 − 1 ≈ 0,414.
-- **Beleg:** Teil 00115252 (U-Profil, 2500 mm lang, konkave Kanten, r = 10, rho = 0,5): Der Kernel mit Kreisquerschnitt baut 23 967 mm³ mehr als die Referenz, je Querschnitt 4,79 mm². Kreis minus Parabel zwischen denselben Kontaktpunkten: r²(1 − π/4) − r²/6 = 21,46 − 16,67 = 4,79 mm².
-- **Parameter quer:** Der Platz v auf dem Querschnitt ist linear im Parameter t der Bézier-Kurve, v = (t − 1/2) · |R − L|: die Kontaktpunkte bei ±|R − L| / 2, wie beim Querschnitt einer Fase. Über die Kontaktpunkte hinaus läuft die Fläche als derselbe Kegelschnitt weiter, je Seite um höchstens die Hälfte des Parameters des Bandes (eine Breite des Bandes bei der Parabel), als eine rationale quadratische Kurve über die ganze Reichweite (eine Kurve vom Grad 2 hat keine inneren Knoten, der Kernel verlangt C2): nur so weit, wie jedes ihrer Gewichte die Hälfte seines Wertes auf dem Band behält. Bei der Hyperbel fallen die Endgewichte (gegen die Asymptote), bei der Ellipse das mittlere (gegen die halbe Umdrehung, ab der es negativ würde); eine flache Ellipse (rho = 0,15) reicht so nur etwa 5 % ihres Parameters über die Kontaktpunkte hinaus.
+- **Contacts:** The ball of radius r rolls as for the circle; its foot points L and R on the supports are the contact points.
+- **Curve:** the rational quadratic Bézier curve with the control points L, P1, R and the weights 1, w, 1. P1 is the intersection point of the tangents of the supports in the plane of the cross section, which are the tangents of the circle at L and R: P1 = C + (L + R − 2C) / (1 + cos 2α) with cos 2α = (L − C) · (R − C) / r² and C the center of the ball. So the conic is tangent to the supports at L and R (G1, smooth edges as for the circle).
+- **rho:** The shoulder point (the point at t = 1/2, on the axis of symmetry of the isosceles triangle L, P1, R) lies at M + rho · (P1 − M), M the midpoint of L and R. This gives w = rho / (1 − rho): rho < 1/2 an ellipse, rho = 1/2 a parabola, rho > 1/2 a hyperbola. The circular arc itself is the case w = cos α; at a right-angled edge rho = √2 − 1 ≈ 0.414.
+- **Evidence:** Part 00115252 (U-profile, 2500 mm long, concave edges, r = 10, rho = 0.5): the kernel with circular cross section builds 23,967 mm³ more than the reference, 4.79 mm² per cross section. Circle minus parabola between the same contact points: r²(1 − π/4) − r²/6 = 21.46 − 16.67 = 4.79 mm².
+- **Cross parameter:** The place v on the cross section is linear in the parameter t of the Bézier curve, v = (t − 1/2) · |R − L|: the contact points at ±|R − L| / 2, as for the cross section of a chamfer. Beyond the contact points the surface continues as the same conic, on each side by at most half the parameter of the band (one width of the band for the parabola), as one rational quadratic curve over the whole reach (a curve of degree 2 has no inner knots, the kernel requires C2): only as far as each of its weights keeps half of its value on the band. For the hyperbola the end weights fall (toward the asymptote), for the ellipse the middle one (toward the half turn, from which on it would become negative); a flat ellipse (rho = 0.15) therefore reaches only about 5% of its parameter beyond the contact points.
 
-## Fälle
+## Cases
 
-| Fall | Was der Kernel tut | Folgt aus |
+| Case | What the kernel does | Follows from |
 |---|---|---|
-| Kante und Supports behalten ihre Form entlang einer Geraden | Extrusion des Kegelschnitts entlang der Kante, exakt | dem Falten wie beim Kreis (Zylinder) |
-| ... um eine Achse | Sweep des Kegelschnitts entlang des Kreises der Kante, exakt (Drehfläche) | dem Falten wie beim Kreis (Torus) |
-| Reichweite über die Kontaktpunkte hinaus käme der Achse nahe | die Reichweite endet vorher (jeder Kontrollpunkt der Kurve weiter als `ON_AXIS` von der Achse) | die Drehfläche des Kegelschnitts ist an der Achse nicht regulär |
-| das Band selbst (Kontaktpunkte und Apex) liegt an der Achse oder jenseits | nicht gefaltet; ohne prozedurale Fläche `Unsupported.Surface` | ebenso |
-| Wechsel des Supports über eine glatte Kante, ältere Rundung neu gebaut | der Blend dort ist prozedural: `Unsupported.Surface` | die Kante liegt nicht auf dem neuen Support, das Falten kennt nur Kanten auf ihren Supports |
-| Kante oder Support ohne Symmetrie (prozedural) | `Unsupported.Surface` | die prozedurale Fläche kennt nur Kreis und Sehne |
-| Tangenten fast parallel (Kante fast ohne Öffnung) | `TooBig` (kein Querschnitt) | P1 nicht entschieden: eine Drehung eines Supports um die Winkelauflösung verschiebt P1 um mehr als die lineare Auflösung |
-| Ecke aus drei oder mehr konischen Verrundungen | `Unsupported.Vertex` | eine Kugel gibt es nur für den Kreis, das Eckenpatch fehlt |
-| Ecke aus zwei Verrundungen, Ende einer Kette, Kappe | wie beim Kreis und bei der Fase: die Flächen schneiden einander bzw. die Kappe | dem Einnähen, das die Art des Querschnitts nicht kennt |
-| Klippenkante (Ball rollt an einer Kante entlang), Auslauf (Supports werden tangential) | wie bei der Fase: Kerbe statt Klippe, `CannotRunOut` | ohne Tangente an einer Kante hat der Kegelschnitt dort keine Kontrollpunkte; am Auslauf fallen L, P1, R zusammen |
+| edge and supports keep their shape along a straight line | extrusion of the conic along the edge, exact | folding as for the circle (cylinder) |
+| ... about an axis | sweep of the conic along the circle of the edge, exact (surface of revolution) | folding as for the circle (torus) |
+| reach beyond the contact points would come close to the axis | the reach ends before (every control point of the curve farther than `ON_AXIS` from the axis) | the surface of revolution of the conic is not regular at the axis |
+| the band itself (contact points and apex) lies at the axis or beyond | not folded; without a procedural surface `Unsupported.Surface` | likewise |
+| change of support across a smooth edge, older round rebuilt | the blend there is procedural: `Unsupported.Surface` | the edge does not lie on the new support, folding knows only edges on their supports |
+| edge or support without symmetry (procedural) | `Unsupported.Surface` | the procedural surface knows only circle and chord |
+| tangents almost parallel (edge with almost no opening) | `TooBig` (no cross section) | P1 not decided: rotating a support by the angular resolution moves P1 by more than the linear resolution |
+| corner of three or more conic fillets | `Unsupported.Vertex` | a sphere exists only for the circle, the corner patch is missing |
+| corner of two fillets, end of a chain, cap | as for the circle and the chamfer: the surfaces intersect each other or the cap | sewing in, which does not know the kind of cross section |
+| cliff edge (ball rolls along an edge), runout (supports become tangent) | as for the chamfer: notch instead of cliff, `CannotRunOut` | without a tangent at an edge the conic has no control points there; at the runout L, P1, R coincide |
 
-Was die Operation über den Querschnitt fragt, beantwortet er selbst: `rolls_a_ball` ist falsch (keine Klippe, kein Auslauf, keine Kugel an der Ecke), `is_chord` ist falsch (keine Ecke der Fase), `contacts_tangential` ist wahr (glatte Kanten, die Berührung zweiter Ordnung mit dem Krümmungsradius des Kegelschnitts am Kontakt).
+What the operation asks about the cross section, the cross section answers itself: `rolls_a_ball` is false (no cliff, no runout, no sphere at the corner), `is_chord` is false (no corner of the chamfer), `contacts_tangential` is true (smooth edges, second-order contact with the radius of curvature of the conic at the contact).
 
-Wo die Operation einen Bereich der Fläche fragt, rechnet sie ihn über die Abbildung der Plätze in die Parameter der Fläche um (`Blended::surface_region`, `Blended::ends_within`): bei Extrusion und Sweep des Kegelschnitts läuft u der Fläche quer, v längs der Kante, anders als bei der prozeduralen Fläche. Der Bereich eines Bandes bleibt innerhalb des Bereichs, den der Querschnitt hält (`Blended::section_range`), beim Kegelschnitt also innerhalb seiner Reichweite.
+Where the operation asks for a region of the surface, it converts it into the parameters of the surface via the mapping of the places (`Blended::surface_region`, `Blended::ends_within`): for extrusion and sweep of the conic, u of the surface runs across and v along the edge, unlike the procedural surface. The region of a band stays within the region the cross section holds (`Blended::section_range`), so for the conic within its reach.
 
-## Offen
+## Open
 
-- Die prozedurale Fläche für konische Querschnitte (Kanten ohne Symmetrie, Freiformflächen als Supports, Wechsel des Supports): 00263318, 00542344, 00703026.
-- Das Eckenpatch für drei konische Verrundungen an einer Ecke: 00291226, 00980192.
-- Der STEP-Leser liest die konischen Flächen der Referenz jetzt als Ringe von Streifen ([spline-kinks.md](spline-kinks.md)): 00119756, 00264719, 00388616, 00576130 sind korrekt; 00545102 und 00829924 sind gebaut, ihr Volumen weicht um 3,5 % und 5 % ab.
+- The procedural surface for conic cross sections (edges without symmetry, free-form surfaces as supports, change of support): 00263318, 00542344, 00703026.
+- The corner patch for three conic fillets at a corner: 00291226, 00980192.
+- The STEP reader now reads the conic surfaces of the reference as rings of strips ([spline-kinks.md](spline-kinks.md)): 00119756, 00264719, 00388616, 00576130 are correct; 00545102 and 00829924 are built, their volume deviates by 3.5% and 5%.
 
-## Verlauf
+## History
 
-- 22.11.: konischer Querschnitt gefaltet (Extrusion und Sweep); von den 26 Teilen der Library sind 10 korrekt (00023477, 00113712, 00115252, 00185661, 00297012, 00403316, 00609305, 00653597, 00682162, 00785149). Die Reichweite war zuerst zusätzlich auf eine Breite des Bandes begrenzt; das hielt die Hyperbel von 00403316 vor ihrem Schnitt an, die Grenze ist entfallen.
+- 11-22: conic cross section folded (extrusion and sweep); of the 26 parts of the library 10 are correct (00023477, 00113712, 00115252, 00185661, 00297012, 00403316, 00609305, 00653597, 00682162, 00785149). The reach was at first additionally limited to one width of the band; that stopped the hyperbola of 00403316 before its intersection, the limit has been dropped.

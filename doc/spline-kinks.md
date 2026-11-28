@@ -1,70 +1,70 @@
-# Splines mit Knicken aus STEP
+# Splines with kinks from STEP
 
-## Ziel
+## Goal
 
-Der STEP-Leser liest jede B-Spline-Kurve und -Fläche einer Datei, auch wenn ein innerer Knoten eine Vielfachheit über Grad − 2 hat, die sich nicht entfernen lässt (ein Sprung der Krümmung oder ein Knick). Bisher lehnte der Leser solche Splines ab (`Nurbs(…, Multiplicity(…))`), außer bei Flächen mit Knicken entlang v, deren andere Richtung offen ist. Ausgangslage (Lauf vom 22.11.2026, `ed7844fd1`): 53 Referenzen der aufbereiteten Programme mit `Multiplicity` und 7 mit `a bound that closes over a kink`; in den Originalmodellen 704 und 84.
+The STEP reader reads every B-spline curve and surface of a file, even if an inner knot has a multiplicity above degree − 2 that cannot be removed (a jump in curvature or a kink). Until now the reader rejected such splines (`Nurbs(…, Multiplicity(…))`), except for surfaces with kinks along v whose other direction is open. Starting point (run of 2026-11-22, `ed7844fd1`): 53 references of the prepared programs with `Multiplicity` and 7 with `a bound that closes over a kink`; in the original models 704 and 84.
 
-| Gruppe | aufbereitet | Original |
+| Group | prepared | original |
 |---|---|---|
-| Fläche, Knicke entlang u, u offen | 19 | 54 |
-| Fläche, Knicke entlang u, u geschlossen | 15 | 24 |
-| Fläche, Knicke in u und v | 9 | 7 |
-| Fläche, Knicke entlang v, u geschlossen | 0 | 1 |
-| Kurve (Edge) | 9 | 619 |
-| geschlossen, geklemmt, Knicke innen (`a bound that closes over a kink`) | 7 | 84 |
+| surface, kinks along u, u open | 19 | 54 |
+| surface, kinks along u, u closed | 15 | 24 |
+| surface, kinks in u and v | 9 | 7 |
+| surface, kinks along v, u closed | 0 | 1 |
+| curve (edge) | 9 | 619 |
+| closed, clamped, kinks inside (`a bound that closes over a kink`) | 7 | 84 |
 
-## Prinzip
+## Principle
 
-Der Kernel hält jeden NURBS als C2 (Invariante von `KnotVector`). Ein Spline einer Datei mit einem Knoten zu hoher Vielfachheit, der nach `repaired_knots` bleibt, wird deshalb als **Stücke zwischen diesen Knoten** gehalten, in jeder Richtung und bei Kurven ebenso. Die Stücke behalten die Parameter der Datei.
+The kernel holds every NURBS as C2 (invariant of `KnotVector`). A spline of a file with a knot of too high multiplicity that remains after `repaired_knots` is therefore held as **pieces between these knots**, in each direction and likewise for curves. The pieces keep the parameters of the file.
 
-1. **Stücke einer Richtung.** Eine Richtung (die einzige einer Kurve, u oder v einer Fläche) mit einem solchen Knoten im Inneren ihres Bereichs k_p … k_n wird an jedem solchen Knoten geteilt; jedes Stück ist der Spline über seinem Bereich, geklemmt (`clamp_ends`). Ist die Richtung ein **Ring** (die Datei nennt sie geschlossen, und jede Linie des Splines über seinem Bereich endet, wo sie beginnt, in der ungeklemmten wie in der geklemmten Form), wird sie auch an ihrer Naht geteilt, dem Anfang ihres Bereichs: Das letzte Stück endet, wo das erste beginnt. Eine einzige Funktion (`Cut`) teilt Kurven und beide Richtungen einer Fläche.
-2. **Kurven.** Eine Edge auf einer Kurve mit Knicken wird eine Edge je Stück, das sie durchläuft, mit einem neuen Vertex an jedem Knick im Inneren ihres Bereichs. Knicke außerhalb ihres Bereichs und an ihren Vertices zählen nicht.
-3. **Flächen.** Eine Fläche mit Knicken wird ein Gitter von Patches. Eine Face darauf wird nacheinander je Richtung mit Knicken geteilt, jedes Mal nach derselben Regel: Die Edges ihrer Bounds bekommen Vertices, wo sie eine Knicklinie kreuzen; jede Lane gehört zum Streifen, in dem sie liegt, und liegt sie auf einer Knicklinie, zum Streifen links von ihr, auf dem die Face liegt; die Lanes eines Streifens werden über Edges entlang der Knicklinien zu Loops geschlossen. Zuerst wird die Face in Streifen zwischen den Knicklinien der ersten Richtung geteilt, dann jeder Streifen zwischen denen der zweiten. Eine Knicklinie der ersten Richtung kreuzt die der zweiten; eine Edge entlang ihr ist eine Edge auf einer Kurve mit Knicken und wird nach Regel 2 an diesen Ecken geteilt. Danach liegen die Ecken als Vertices auf den Rändern der Streifen, und die zweite Teilung findet sie wie jeden anderen Vertex auf einer Knicklinie.
-4. **Reihenfolge.** Eine Knicklinie läuft entlang der anderen Richtung. Ist diese ein Ring ohne Knick, wäre die Knicklinie eine Schleife ohne Vertex; das ist abgelehnt. Hat auch sie Knicke, wird der Ring zuerst geteilt: Seine Knicklinien laufen entlang der offenen Richtung, und die Knicklinien der zweiten Teilung sind auf einen Streifen des Rings begrenzt und haben Enden. Sind beide Richtungen Ringe, ist das abgelehnt.
-5. **Lage auf einem Knick.** Ein Vertex innerhalb der größten lokalen Toleranz (`MAX_LOCAL_TOL`) einer Knicklinie liegt auf ihr, und ein Schnitt innerhalb dieser Toleranz vom Fußpunkt eines Vertex auf seiner Kurve ist dieser Vertex: Der Import gibt einem Vertex der Datei, der so weit neben seinen Edges und Faces liegt, eine eigene Toleranz, und zwei Vertices, die näher beieinander liegen, begrenzten eine Edge, die kürzer ist, als eine Edge sein darf.
-6. **Reichweite eines Knicks.** Eine Edge, die neben ihrer Fläche liegt (Dateien liegen dort oft weiter daneben als jede Toleranz), kreuzt einen Knick, wenn sie ihm näher kommt als der Mitte der Streifen neben ihm, also innerhalb der halben Breite des schmaleren. So zählt auch bei einem Ring aus zwei Streifen die gegenüberliegende Seite nicht als am Knick.
+1. **Pieces of a direction.** A direction (the only one of a curve, u or v of a surface) with such a knot in the interior of its range k_p … k_n is split at each such knot; each piece is the spline over its range, clamped (`clamp_ends`). If the direction is a **ring** (the file calls it closed, and every line of the spline over its range ends where it begins, in the unclamped as in the clamped form), it is also split at its seam, the start of its range: the last piece ends where the first begins. One single function (`Cut`) splits curves and both directions of a surface.
+2. **Curves.** An edge on a curve with kinks becomes one edge per piece it passes through, with a new vertex at each kink in the interior of its range. Kinks outside its range and at its vertices do not count.
+3. **Surfaces.** A surface with kinks becomes a grid of patches. A face on it is split successively per direction with kinks, each time by the same rule: the edges of its bounds get vertices where they cross a kink line; each lane belongs to the strip in which it lies, and if it lies on a kink line, to the strip to its left, on which the face lies; the lanes of a strip are closed into loops via edges along the kink lines. First the face is split into strips between the kink lines of the first direction, then each strip between those of the second. A kink line of the first direction crosses those of the second; an edge along it is an edge on a curve with kinks and is split at these corners according to rule 2. After that the corners lie as vertices on the boundaries of the strips, and the second split finds them like any other vertex on a kink line.
+4. **Order.** A kink line runs along the other direction. If that is a ring without a kink, the kink line would be a loop without a vertex; that is rejected. If it has kinks as well, the ring is split first: its kink lines run along the open direction, and the kink lines of the second split are confined to a strip of the ring and have ends. If both directions are rings, that is rejected.
+5. **Position on a kink.** A vertex within the largest local tolerance (`MAX_LOCAL_TOL`) of a kink line lies on it, and an intersection within this tolerance of the foot point of a vertex on its curve is that vertex: the import gives a vertex of the file that lies that far beside its edges and faces a tolerance of its own, and two vertices lying closer together would bound an edge shorter than an edge may be.
+6. **Reach of a kink.** An edge lying beside its surface (files are often farther off there than any tolerance) crosses a kink if it comes closer to it than the middle of the strips next to it, i.e. within half the width of the narrower one. So even for a ring of two strips the opposite side does not count as at the kink.
 
-### Fälle
+### Cases
 
-| Fall | Ergebnis | Folgt aus |
+| Case | Result | Follows from |
 |---|---|---|
-| Fläche, Knicke in einer Richtung, die andere offen | ein Streifen je Stück | 1, 3 |
-| Fläche, Knicke in beiden Richtungen, beide offen | erst u, dann v | 1, 3 |
-| Fläche, Knicke in beiden Richtungen, eine ein Ring | erst der Ring | 1, 3, 4 |
-| Fläche, Knicke in einer Richtung, die andere ein Ring ohne Knick | abgelehnt (`Unsupported`) | 4 |
-| Fläche, beide Richtungen Ringe mit Knicken | abgelehnt (`Unsupported`) | 4 |
-| Ring der ungeklemmten Form, Naht zu vielfach (Hermite-Ring) | die Naht teilt | 1 |
-| Ring der ungeklemmten Form, Naht glatt, Knicke innen | die Naht teilt auch, eine Edge über eine glatte Stelle | 1 |
-| geklemmte Richtung, geschlossen genannt, Enden fallen zusammen | Ring, die Naht teilt | 1 |
-| geklemmte Richtung, geschlossen genannt, Enden getrennt | offen | 1 |
-| ungeklemmt, geschlossen genannt, Enden getrennt | offen über seinem Bereich | 1 |
-| Ring mit Knick nur an der Naht, kein Knick innen | kein Schnitt: der Spline über seinem Bereich, dessen Enden sich treffen (`spline_knots`, wie bisher) | 1 |
-| Edge auf einer Kurve mit Knicken | eine Edge je durchlaufenem Stück | 2 |
-| Knick innerhalb der größten lokalen Toleranz vom Fußpunkt eines Vertex | kein neuer Vertex | 2, 5 |
-| Edge der Datei entlang einer Knicklinie (z. B. die Naht-Edge eines geklemmten Rings) | Lane zum Streifen links von ihr | 3 |
-| Edge entlang einer Knicklinie der ersten Richtung, die Knicke der zweiten kreuzt | eine Edge je Patch | 2, 3 |
-| Ring aus zwei Streifen | Vertices gegenüber zählen nicht als am Knick | 6 |
-| Knotenwert mehrfach in der Liste, Vielfachheiten zusammen über Grad + 1 | `Malformed` (vorher Panic in `remove_knot`) | – |
+| surface, kinks in one direction, the other open | one strip per piece | 1, 3 |
+| surface, kinks in both directions, both open | first u, then v | 1, 3 |
+| surface, kinks in both directions, one a ring | the ring first | 1, 3, 4 |
+| surface, kinks in one direction, the other a ring without a kink | rejected (`Unsupported`) | 4 |
+| surface, both directions rings with kinks | rejected (`Unsupported`) | 4 |
+| ring of the unclamped form, seam too multiple (Hermite ring) | the seam splits | 1 |
+| ring of the unclamped form, seam smooth, kinks inside | the seam splits too, one edge across a smooth place | 1 |
+| clamped direction, called closed, ends coincide | ring, the seam splits | 1 |
+| clamped direction, called closed, ends separate | open | 1 |
+| unclamped, called closed, ends separate | open over its range | 1 |
+| ring with a kink only at the seam, no kink inside | no cut: the spline over its range, whose ends meet (`spline_knots`, as before) | 1 |
+| edge on a curve with kinks | one edge per piece passed through | 2 |
+| kink within the largest local tolerance of the foot point of a vertex | no new vertex | 2, 5 |
+| edge of the file along a kink line (e.g. the seam edge of a clamped ring) | lane to the strip to its left | 3 |
+| edge along a kink line of the first direction that crosses kinks of the second | one edge per patch | 2, 3 |
+| ring of two strips | vertices opposite do not count as at the kink | 6 |
+| knot value repeated in the list, multiplicities together above degree + 1 | `Malformed` (before: panic in `remove_knot`) | – |
 
-## Messung
+## Measurement
 
-Stichproben, Vergleich mit den Ergebnissen auf main (`kernel/library/results`, `kernel/library/original/results`):
+Samples, comparison with the results on main (`kernel/library/results`, `kernel/library/original/results`):
 
-| Stichprobe | vorher | nachher |
+| Sample | before | after |
 |---|---|---|
-| aufbereitet: die 109 ReferenceFailed | 109 ReferenceFailed | 46 Correct, 7 Built, 55 ReferenceFailed, 1 Timeout |
-| aufbereitet: 300 Correct, 100 Built (zufällig) | 300 Correct, 100 Built | unverändert, 0 Regressionen |
-| Original: 250 ReferenceFailed mit Knick (zufällig aus 788) | 250 ReferenceFailed | 200 Correct, 22 Built, 27 ReferenceFailed, 1 Timeout |
-| Original: 150 Correct (zufällig) | 150 Correct | unverändert, 0 Regressionen |
+| prepared: the 109 ReferenceFailed | 109 ReferenceFailed | 46 Correct, 7 Built, 55 ReferenceFailed, 1 Timeout |
+| prepared: 300 Correct, 100 Built (random) | 300 Correct, 100 Built | unchanged, 0 regressions |
+| original: 250 ReferenceFailed with kink (random from 788) | 250 ReferenceFailed | 200 Correct, 22 Built, 27 ReferenceFailed, 1 Timeout |
+| original: 150 Correct (random) | 150 Correct | unchanged, 0 regressions |
 
-Von den 60 Referenzen der aufbereiteten Programme mit Knick lesen 51; davon sind 44 Correct und 7 Built (Volumen oder Zahl der Bodies weichen ab; bei 00748216 stimmt das gelesene Volumen der Referenz mit dem STL des Originalmodells überein, die Abweichung liegt im Bau). Es bleiben:
+Of the 60 references of the prepared programs with a kink, 51 read; of those 44 are Correct and 7 Built (volume or number of bodies differ; for 00748216 the read volume of the reference agrees with the STL of the original model, the deviation is in the build). Remaining:
 
-- `kinks of a B-spline across a closed direction` (00265262): Regel 4, abgelehnt.
-- Kurven, die weiter als `MAX_LOCAL_TOL` neben ihren Faces liegen (00029066, 00037756) und Grad-2-Kurven mit einem Stück von 1 % des Bereichs vor einem Knick (00804302, 00827381, 00583654: `EdgeTooShort`, `OutOfTolerance`); der neue Vertex am Knick liegt auf der Kurve der Datei, nicht auf dem Schnitt der Knicklinie mit der anderen Face.
-- Ein Patch, dessen Regularität nicht beweisbar ist (00295205, `Singular`), ein Fit, der nicht konvergiert (00499333), die Flächenempfindlichkeit (00297350), ein Timeout (00061147).
+- `kinks of a B-spline across a closed direction` (00265262): rule 4, rejected.
+- Curves lying farther than `MAX_LOCAL_TOL` beside their faces (00029066, 00037756) and degree-2 curves with a piece of 1% of the range before a kink (00804302, 00827381, 00583654: `EdgeTooShort`, `OutOfTolerance`); the new vertex at the kink lies on the curve of the file, not on the intersection of the kink line with the other face.
+- A patch whose regularity cannot be proven (00295205, `Singular`), a fit that does not converge (00499333), the area sensitivity (00297350), a timeout (00061147).
 
-## Offene Punkte
+## Open points
 
-- Der Vertex, an dem eine Edge zwischen zwei Faces eine Knicklinie kreuzt, liegt auf der Kurve der Datei. Weicht diese um mehr als `MAX_LOCAL_TOL` von der Fläche mit Knicken ab, ersetzt der Import die Kurve durch den Schnitt der Flächen, findet ihn aber nicht durch den neuen Vertex. Der Vertex gehörte auf den Schnitt der Knicklinie mit der Fläche der anderen Face (3 Teile der Stichprobe).
-- Eine Knicklinie, die sich schließt (die andere Richtung ein Ring ohne Knick), bräuchte eine geschlossene Edge mit einem Vertex, der auf keiner Bound liegt; abgelehnt.
-- Die 7 Built der aufbereiteten Programme sind nicht gegen ein unabhängiges Volumen der Referenz geprüft (das STL des Originalmodells weicht bei 4 von ihnen in der Geometrie ab).
+- The vertex at which an edge between two faces crosses a kink line lies on the curve of the file. If that deviates by more than `MAX_LOCAL_TOL` from the surface with kinks, the import replaces the curve with the intersection of the surfaces, but does not find it through the new vertex. The vertex belongs on the intersection of the kink line with the surface of the other face (3 parts of the sample).
+- A kink line that closes (the other direction a ring without a kink) would need a closed edge with a vertex lying on no bound; rejected.
+- The 7 Built of the prepared programs are not checked against an independent volume of the reference (the STL of the original model deviates in geometry for 4 of them).

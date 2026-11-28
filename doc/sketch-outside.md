@@ -1,72 +1,72 @@
-# Objekte außerhalb des Sketches
+# Objects outside the sketch
 
-Dieses Dokument sagt, was ein offener Sketch von den Objekten vor ihm nimmt (Vertices, Edges und Faces des Modells, Kurven und Punkte früherer Sketches), und was die Relation Pierce für Kurven tut, die seine Ebene durchstoßen. Die Splines des Sketches stehen in [sketch-spline.md](sketch-spline.md).
+This document says what an open sketch takes from the objects before it (vertices, edges and faces of the model, curves and points of earlier sketches), and what the relation Pierce does for curves that pierce its plane. The splines of the sketch are in [sketch-spline.md](sketch-spline.md).
 
-## Bilder in der Ebene
+## Images in the plane
 
-### Ziel
+### Goal
 
-Ein Punkt des Sketches liegt dort, wo eine Kurve außerhalb des Sketches beginnt oder endet, z. B. die Mitte eines Vielecks am Anfang der Spline, entlang der es ausgetragen wird.
+A point of the sketch lies where a curve outside the sketch starts or ends, e.g. the center of a polygon at the start of the spline along which it is swept.
 
-### Prinzip
+### Principle
 
-**Ein Objekt außerhalb des Sketches zählt als das, was es im Sketch wird.** Wer es in einer Relation, einer Bemaßung oder beim Zeichnen nennt, nennt sein Bild in der Ebene; der Kernel nimmt das Bild durch eine implizite Ableitung `Convert` als Konstruktionsgeometrie in den Sketch. Ein Punkt wird immer ein Punkt. Deshalb sind die Punkte einer Kurve unabhängig von der Art der Kurve da: Eine Spline, für die ein Sketch kein Bild hat, gibt ihm trotzdem ihre Enden und Fit-Punkte.
+**An object outside the sketch counts as what it becomes in the sketch.** Whoever names it in a relation, a dimension or while drawing names its image in the plane; the kernel takes the image into the sketch as construction geometry through an implicit derivation `Convert`. A point always becomes a point. That is why the points of a curve are there independently of the kind of curve: a spline for which a sketch has no image still gives it its ends and fit points.
 
-| Objekt außerhalb | Bild | Relationen |
+| Object outside | Image | Relations |
 |---|---|---|
-| Vertex, Punkt eines früheren Sketches (Ende, Mittelpunkt, Fit-Punkt, Ursprung) | Punkt | wie ein Punkt des Sketches, der nicht wandert |
-| Edge oder Kurve auf einer Linie | Linie | wie eine Linie |
-| auf einem Kreis | Kreis, Bogen, Ellipse oder Strecke, je nach Lage | wie ein Kreis oder Bogen |
-| auf einer Ellipse | Ellipse oder Strecke | Punkt auf Kurve |
-| NURBS, Schnittkurve, Text | keins (`ProjectionUnsupported`) | keine auf der Projektion; ihre Punkte zählen nach der ersten Zeile |
-| Face | ihre Edges | keine, nur als Ganzes ableitbar |
+| vertex, point of an earlier sketch (end, center, fit point, origin) | point | like a point of the sketch that does not move |
+| edge or curve on a line | line | like a line |
+| on a circle | circle, arc, ellipse or segment, depending on position | like a circle or arc |
+| on an ellipse | ellipse or segment | point on curve |
+| NURBS, intersection curve, text | none (`ProjectionUnsupported`) | none on the projection; their points count according to the first row |
+| face | its edges | none, derivable only as a whole |
 
-Wählbar sind die Punkte der gezeigten früheren Sketches, auch die von Konstruktionsgeometrie, so wie in jedem Feature, das einen Punkt eines Sketches nimmt; sie erscheinen dazu als Punkte in der Ansicht. Ein Punkt des Sketches selbst geht vor, dann folgen die Punkte des Modells, dann die Kurven.
+The points of the shown earlier sketches can be selected, including those of construction geometry, just as in every feature that takes a point of a sketch; for this they appear as points in the view. A point of the sketch itself takes precedence, then come the points of the model, then the curves.
 
-Liegt ein Ende in der Ebene des Sketches (die Ebene steht am Ende senkrecht auf der Kurve), ist sein Bild der Ort, an dem die Kurve die Ebene durchstößt; das prüft ein Test gegen die Ableitung `Intersection`. Liegt es daneben, ist es die Projektion.
+If an end lies in the plane of the sketch (the plane is perpendicular to the curve at the end), its image is the place where the curve pierces the plane; a test checks this against the derivation `Intersection`. If it lies beside it, it is the projection.
 
-### Durchstoßpunkte
+### Pierce points
 
-Den Ort, an dem eine Kurve irgendwo auf ihrer Länge die Ebene durchstößt, gibt die Ableitung `Intersection` (Befehl Intersection Points) für jede Art von Kurve: Sie legt einen festen Punkt je Durchstoß in den Sketch, der dann wie jeder Punkt coincident wird. In einem Schritt, für einen Punkt, tut es die Relation Pierce.
+The place where a curve pierces the plane anywhere along its length is given by the derivation `Intersection` (command Intersection Points) for every kind of curve: it puts one fixed point per piercing into the sketch, which then becomes coincident like any point. In one step, for one point, the relation Pierce does it.
 
-## Die Relation Pierce
+## The relation Pierce
 
-### Ziel
+### Goal
 
-Ein Punkt des Sketches und eine Kurve außerhalb, zusammen gewählt, bieten eine Relation an, die den Punkt auf den Durchstoß der Kurve durch die Ebene legt, z. B. die Mitte eines Profils auf den Pfad seines Sweeps.
+A point of the sketch and a curve outside, selected together, offer a relation that puts the point onto the piercing of the curve through the plane, e.g. the center of a profile onto the path of its sweep.
 
-### Prinzip
+### Principle
 
-**Eine Kurve außerhalb hat in der Ebene des Sketches zwei Bilder: ihre Projektion und ihre Durchstoßpunkte.** Punkt auf Kurve, Tangente usw. meinen die Projektion, Pierce meint einen Durchstoßpunkt. Pierce ist keine Gleichung: Der Punkt wird eins mit dem Punkt einer impliziten Ableitung `Intersection` dieser Kurve, so wie coincident mit einem Vertex ihn eins mit dem Punkt einer impliziten `Convert` macht. Der Sketch folgt dem Modell über die Ableitung, ein Widerspruch zu anderen Relationen meldet sich wie bei jedem festen Punkt, und die Relation gilt für jede Art von Kurve gleich, weil `plane_crossings` für jede gilt.
+**A curve outside has two images in the plane of the sketch: its projection and its pierce points.** Point on curve, tangent etc. mean the projection, Pierce means a pierce point. Pierce is not an equation: the point becomes one with the point of an implicit derivation `Intersection` of this curve, just as coincident with a vertex makes it one with the point of an implicit `Convert`. The sketch follows the model via the derivation, a contradiction with other relations is reported as for any fixed point, and the relation holds the same for every kind of curve, because `plane_crossings` holds for every one.
 
-Welcher Durchstoßpunkt gemeint ist, entscheidet eine Regel: **der Ort, der dem Punkt des Sketches jetzt am nächsten liegt** (`Vec2::nearest_of`). Durchstoßpunkte, die innerhalb der Toleranz zusammenfallen, sind ein Ort, von dem der erste entlang der Kurve genommen wird; zwei verschiedene Orte, deren Abstände sich nur innerhalb der Toleranz unterscheiden, sind gleich nah, und weder das Rauschen noch die Reihenfolge entscheidet. Die Toleranz ist die Summe der Toleranzen zweier Orte, zweimal die lineare Auflösung. Die Ableitung enthält alle Durchstoßpunkte, die Relation hängt am Namen des gewählten (`Pierce(Kurve)`, mehrere nach ihrer Ordnung entlang der Kurve). Jeder weitere Punkt auf derselben Kurve nimmt dieselbe Ableitung.
+Which pierce point is meant is decided by one rule: **the place that is now nearest to the point of the sketch** (`Vec2::nearest_of`). Pierce points that coincide within the tolerance are one place, of which the first along the curve is taken; two different places whose distances differ only within the tolerance are equally near, and neither the noise nor the order decides. The tolerance is the sum of the tolerances of two places, twice the linear resolution. The derivation contains all pierce points, the relation hangs on the name of the selected one (`Pierce(curve)`, several by their order along the curve). Every further point on the same curve takes the same derivation.
 
-### Fälle
+### Cases
 
-| Fall | Orte | Ergebnis |
+| Case | Places | Result |
 |---|---|---|
-| Kurve kreuzt die Ebene einmal, innen oder an einem Ende | 1 | der Punkt liegt darauf |
-| Kurve kreuzt mehrmals (Kreis, Spline) | n | der nächste |
-| zwei Orte gleich weit vom Punkt, innerhalb der Toleranz | n | `PierceTied`: den Punkt näher schieben |
-| Kurve berührt die Ebene nur | wie `plane_crossings` es meldet | wie ein Durchstoß |
-| Kurve trifft die Ebene nicht, liegt in ihr oder parallel zu ihr | 0 | `NotPierced`; liegt sie in der Ebene, ist Punkt auf Kurve gemeint |
-| Suche scheitert | – | `PierceFailed` |
-| nach einer Änderung des Modells ein anderer Satz von Durchstoßpunkten | – | wie bei jeder Ableitung `Intersection`, siehe offene Punkte |
-| Auswahl: Ursprung, Punkt außerhalb, mehrere Punkte, mehrere Kurven | – | nicht angeboten |
-| Auswahl: Text, Face | – | nicht angeboten (mehrere Kurven) |
-| Auswahl: Kurve des Sketches selbst | – | nicht angeboten; sie liegt in der Ebene |
+| curve crosses the plane once, inside or at an end | 1 | the point lies on it |
+| curve crosses several times (circle, spline) | n | the nearest |
+| two places equally far from the point, within the tolerance | n | `PierceTied`: move the point closer |
+| curve only touches the plane | as `plane_crossings` reports it | like a piercing |
+| curve does not meet the plane, lies in it or parallel to it | 0 | `NotPierced`; if it lies in the plane, point on curve is meant |
+| search fails | – | `PierceFailed` |
+| after a change of the model a different set of pierce points | – | as for every derivation `Intersection`, see open points |
+| selection: origin, point outside, several points, several curves | – | not offered |
+| selection: text, face | – | not offered (several curves) |
+| selection: curve of the sketch itself | – | not offered; it lies in the plane |
 
-### Wo es gebaut ist und was es kostet
+### Where it is built and what it costs
 
-- **Protokoll** (Version 36): die Referenz `SketchRef::Pierce { curve, near }` neben `PointOf`; `near` ist der Punkt des Sketches, wie er vor dem Batch liegt. Aufgelöst wird sie in `sketch_edits` wie ein Name außerhalb, mit `Intersection` statt `Convert`. Die UI kann den Durchstoßpunkt nicht selbst nennen: Sie kennt ihre Zahl nicht.
-- **UI:** die Art `pierce` in `constraints.ts`; sie erzeugt `mergePoints`. Sie steht neben „Punkt auf Kurve“ auch für Linien, Kreise und Edges.
-- **Kernel:** keine neue Constraint, keine Gleichung, keine Änderung am Solver und an der Datei. Je Kurve eine Ableitung mit einer Quelle (rund 60 Byte und n Punkte) und bei jeder Regeneration ein `plane_crossings`: O(1) für Linie, Kreis und Ellipse, der allgemeine Weg für NURBS und Schnittkurven.
+- **Protocol** (version 36): the reference `SketchRef::Pierce { curve, near }` next to `PointOf`; `near` is the point of the sketch as it lies before the batch. It is resolved in `sketch_edits` like a name outside, with `Intersection` instead of `Convert`. The UI cannot name the pierce point itself: it does not know their number.
+- **UI:** the kind `pierce` in `constraints.ts`; it creates `mergePoints`. It is offered next to "Point on curve", also for lines, circles and edges.
+- **Kernel:** no new constraint, no equation, no change to the solver or the file. Per curve one derivation with one source (about 60 bytes and n points) and on every regeneration one `plane_crossings`: O(1) for line, circle and ellipse, the general path for NURBS and intersection curves.
 
-## Offene Punkte
+## Open points
 
-- **Ränge der Durchstoßpunkte:** Ein einziger heißt `Pierce(Kurve)` ohne Rang. Wird die Kurve so geändert, dass sie ein zweites Mal kreuzt, heißen beide anders, und der bisherige Punkt ist `Lost`, obwohl es ihn noch gibt; kommt bei mehreren einer davor hinzu, wandert die Relation auf einen anderen. Das galt schon für den Befehl Intersection Points und gilt ebenso für Pierce. Ein anderer Name (nach der Richtung des Durchstoßes) oder ein Wiederfinden nach der Lage ändert Namen in gespeicherten Teilen.
-- **Fangen beim Zeichnen:** Durchstoßpunkte werden nicht gefangen. Als Art der Punkte des Kernels (`SnapKind`) kostete das ein `plane_crossings` je Kurve der Ansicht.
+- **Ranks of the pierce points:** A single one is called `Pierce(curve)` without a rank. If the curve is changed so that it crosses a second time, both are named differently, and the previous point is `Lost` although it still exists; if, with several, one is added before, the relation moves to a different one. This already held for the command Intersection Points and holds for Pierce as well. A different name (by the direction of the piercing) or re-finding by position changes names in saved parts.
+- **Snapping while drawing:** Pierce points are not snapped to. As a kind of the kernel's points (`SnapKind`) this would cost one `plane_crossings` per curve of the view.
 
-## Verlauf
+## History
 
-- 24.11.: Bug Report 2026-11-24-192942. Der Kernel nahm die Punkte früherer Sketches schon als Referenzgeometrie, die Ansicht des Sketches bot sie nicht an (`SKETCH_PICKABLE` ohne `sketchPoint`, `viewObjects` ohne Punkte). Die Auswahl des Berichts, Punkt und Spline, deckt die Relation Pierce; Entwurf am selben Tag abgenommen.
+- 11-24: Bug report 2026-11-24-192942. The kernel already took the points of earlier sketches as reference geometry, the view of the sketch did not offer them (`SKETCH_PICKABLE` without `sketchPoint`, `viewObjects` without points). The selection of the report, point and spline, is covered by the relation Pierce; draft signed off the same day.

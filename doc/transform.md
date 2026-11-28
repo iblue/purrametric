@@ -1,147 +1,147 @@
-# Transform: Bodies verschieben, kopieren und skalieren
+# Transform: moving, copying and scaling bodies
 
-Dieses Dokument legt fest, wie das Feature Transform Bodies bewegt: welche Bewegungen es gibt, woraus sie sich bestimmen, was mit den Namen eines verschobenen und eines kopierten Bodies geschieht, was mit dem Body mitgeht und woran das Feature scheitert. Wie der Code dokumentiert wird, steht in [writing-docs.md](writing-docs.md).
+This document specifies how the feature Transform moves bodies: which motions there are, what determines them, what happens to the names of a moved and of a copied body, what goes along with the body and where the feature fails. The model is the operation `transform` of CADFS ([library-goal.md](library-goal.md)). How the code is documented is in [writing-docs.md](writing-docs.md).
 
-## Ziel
+## Goal
 
-Ein Teil kann Bodies (Solids und Sheets) verschieben, drehen und gleichmäßig skalieren, an ihrem Platz oder als Kopie. Die Programme der Library schreiben das als `transform` mit `transformType` und `makeCopy`; 101 Teile scheitern zuerst daran, 189 verwenden es.
+A part can translate, rotate and uniformly scale bodies (solids and sheets), in place or as a copy. The programs of the library write this as `transform` with `transformType` and `makeCopy`; 101 parts fail on it first, 189 use it.
 
-Vorhanden ist, was eine Kopie unter einer Bewegung braucht: Mirror und Pattern kopieren Bodies (`World::copy_body`), bewegen sie (`World::transform_body`) und benennen sie nach ihren Originalen (`copies::image`, `CopyOf`). Transform verwendet dieselben Funktionen, nicht eine zweite Fassung.
+What a copy under a motion needs is in place: mirror and pattern copy bodies (`World::copy_body`), move them (`World::transform_body`) and name them after their originals (`copies::image`, `CopyOf`). Transform uses the same functions, not a second version.
 
-## Prinzip
+## Principle
 
-### 1. Eine Transformation ist eine Ähnlichkeitsabbildung
+### 1. A transformation is a similarity
 
-Ein Transform-Feature bestimmt genau eine Abbildung T: eine Translation, eine Rotation oder eine gleichmäßige Skalierung. T wirkt auf jeden gewählten Body gleich. Was die Bodies sind, ändert sich nicht: Ein Solid bleibt ein Solid, ein Sheet ein Sheet; Faces, Edges und Vertices behalten ihre Topologie, nur ihre Geometrie wird durch ihr Bild unter T ersetzt.
+A transform feature determines exactly one map T: a translation, a rotation or a uniform scaling. T acts the same on every selected body. What the bodies are does not change: a solid stays a solid, a sheet a sheet; faces, edges and vertices keep their topology, only their geometry is replaced by its image under T.
 
-| Bewegung | Eingaben | T |
+| Motion | Inputs | T |
 |---|---|---|
-| Translate | Vektor v (mm, Weltkoordinaten) | p ↦ p + v |
-| Along | Richtung d (`AxisChoice`), Abstand s ≥ 0, Reverse | p ↦ p ± s · d |
-| Between | Punkt a, Punkt b (`PointChoice`) | p ↦ p + (b − a) |
-| Rotate | Achse (`AxisChoice`, muss eine Gerade geben), Winkel θ, Reverse | Rotation um die Achse um ±θ, rechtshändig um ihre Richtung |
-| Scale | Zentrum c (`PointChoice`), Faktor k > 0 | p ↦ c + k · (p − c) |
+| Translate | vector v (mm, world coordinates) | p ↦ p + v |
+| Along | direction d (`AxisChoice`), distance s ≥ 0, Reverse | p ↦ p ± s · d |
+| Between | point a, point b (`PointChoice`) | p ↦ p + (b − a) |
+| Rotate | axis (`AxisChoice`, must give a line), angle θ, Reverse | rotation about the axis by ±θ, right-handed about its direction |
+| Scale | center c (`PointChoice`), factor k > 0 | p ↦ c + k · (p − c) |
 
-Richtung und Achse folgen der einen Regel von `AxisChoice` ([pattern.md](pattern.md), Abschnitt 2): Eine gerade Edge oder Line gibt ihre Gerade, ein Kreis seine Achse, eine Rotationsfläche ihre Achse, eine planare Face oder Konstruktionsebene ihre Normale. Along nimmt die Richtung von beidem, Rotate braucht eine Gerade. Reverse kehrt die Richtung bzw. den Drehsinn um. Der Winkel hat ein Vorzeichen; ein negativer Winkel dreht in die andere Richtung, 0 ist erlaubt. Der Vektor darf null sein: Das ist eine Kopie an Ort und Stelle (`TransformType.COPY`) oder eine Bewegung, die nichts ändert.
+Direction and axis follow the one rule of `AxisChoice` ([pattern.md](pattern.md), section 2): a straight edge or line gives its line, a circle its axis, a surface of revolution its axis, a planar face or construction plane its normal. Along takes the direction of either, Rotate needs a line. Reverse reverses the direction or the sense of rotation. The angle has a sign; a negative angle turns the other way, 0 is allowed. The vector may be zero: that is a copy in place (`TransformType.COPY`) or a motion that changes nothing.
 
-Eine Base Plane ist als Richtung nicht wählbar, wie beim Pattern: Ihre Normale ist eine Base Axis (Top Z, Front −Y, Right X), `BasePlane::normal_axis` gibt sie mit ihrem Vorzeichen.
+A base plane cannot be selected as a direction, as with the pattern: its normal is a base axis (Top Z, Front −Y, Right X), `BasePlane::normal_axis` gives it with its sign.
 
-Die Rotation und die Translation sind Starrbewegungen; die Skalierung ist eine Ähnlichkeit, die Längen um k ändert. Beides ist dieselbe Regel (T wirkt auf die Geometrie); die Skalierung verlangt aber, dass jede Kurve und jede Fläche ein Bild unter einer Ähnlichkeit hat, deren Parameter sich dabei linear ändern kann (Abschnitt 6).
+Rotation and translation are rigid motions; scaling is a similarity that changes lengths by k. Both are the same rule (T acts on the geometry); but scaling requires that every curve and every surface have an image under a similarity, whose parameter may change linearly in the process (section 6).
 
-### 2. Verschieben oder Kopieren
+### 2. Moving or copying
 
-Ein Flag `copy` entscheidet, was aus dem Bild wird:
+A flag `copy` decides what becomes of the image:
 
-- **Verschieben** (`copy` aus): Der Body selbst wird durch sein Bild ersetzt. Er behält seine ID, seinen Platz in der Reihenfolge der Bodies und jeden Namen: den des Bodies, jeder Face, Edge und jedes Vertex. Spätere Referenzen auf ihn und seine Objekte bleiben gültig und finden ihn an seinem neuen Ort.
-- **Kopieren** (`copy` an): Das Original bleibt, wie es ist. Das Bild ist ein neuer Body hinter den vorhandenen, in der Reihenfolge der Namen der Originale, benannt wie die Kopie eines Mirror (`copies::image`): der Body und jede Face `Transform n · Copy(x)` mit dem Namen x des Originals, ein vorgeschriebener Name einer Edge oder eines Vertex ebenso, jeder andere am Ende des Features aus den Namen der Faces um ihn. Ein Transform macht eine Kopie je Body, wie ein Mirror; ihr Name hat keine Instanz.
+- **Moving** (`copy` off): the body itself is replaced by its image. It keeps its ID, its place in the order of the bodies and every name: that of the body, of each face, edge and vertex. Later references to it and its objects stay valid and find it at its new place.
+- **Copying** (`copy` on): the original stays as it is. The image is a new body after the existing ones, in the order of the names of the originals, named like the copy of a mirror (`copies::image`): the body and each face `Transform n · Copy(x)` with the name x of the original, a prescribed name of an edge or a vertex likewise, every other one at the end of the feature from the names of the faces around it. A transform makes one copy per body, like a mirror; its name has no instance.
 
-Ein Bild wird nicht mit anderen Bodies vereinigt, auch nicht, wenn es sie berührt oder durchdringt: Transform ist keine Boolean-Operation. Zwei Bodies, die sich danach durchdringen, bleiben zwei Bodies.
+An image is not united with other bodies, not even if it touches or penetrates them: Transform is not a Boolean operation. Two bodies that penetrate each other afterwards stay two bodies.
 
-### 3. Was mitgeht und was stehen bleibt
+### 3. What goes along and what stays
 
-Was zu einem Body gehört, geht mit ihm; was nicht zu ihm gehört, bleibt.
+What belongs to a body goes with it; what does not belong to it stays.
 
-| Objekt | Verschieben | Kopieren |
+| Object | Moving | Copying |
 |---|---|---|
-| Geometrie der Faces, Edges, Vertices | Bild unter T | Kopie mit dem Bild unter T |
-| Namen | bleiben | `Copy` des Originals (Abschnitt 2) |
-| Looks (Appearance nach Namen) | bleiben, die Namen bleiben | die Kopie nimmt die Looks ihres Originals (`State::propagate`) |
-| Kosmetische Gewinde | die Platzierung jedes Lochs, dessen Faces auf einem verschobenen Body liegen, wird mit T bewegt | jedes Gewinde mit einer Face auf einem kopierten Body wird für die Kopie kopiert (`copy_threads`, wie Mirror und Pattern mit Propagate) |
-| Sketches, Konstruktionsebenen | bleiben | bleiben |
-| andere Bodies | bleiben | bleiben |
+| geometry of the faces, edges, vertices | image under T | copy with the image under T |
+| names | stay | `Copy` of the original (section 2) |
+| looks (appearance by names) | stay, the names stay | the copy takes the looks of its original (`State::propagate`) |
+| cosmetic threads | the placement of every hole whose faces lie on a moved body is moved with T | every thread with a face on a copied body is copied for the copy (`copy_threads`, like mirror and pattern with propagate) |
+| sketches, construction planes | stay | stay |
+| other bodies | stay | stay |
 
-Die Kopie übernimmt alles, was ihr Original trägt, ohne Option: Ein kopierter Body ist dasselbe Teil an einem anderen Ort. Das ist der Unterschied zu Mirror und Pattern, die dafür Propagate visual properties haben.
+The copy takes over everything its original carries, without an option: a copied body is the same part at a different place. That is the difference from mirror and pattern, which have propagate visual properties for this.
 
-Ein Loch, das ein Hole-Feature durch mehrere Bodies gebohrt hat, hat eine Platzierung mit Faces auf jedem dieser Bodies. Wird nur ein Teil davon verschoben, kann das Gewinde nur an einer Achse liegen: Es bleibt, wo die Faces stehen bleiben. Ein Gewinde hat eine Achse je Loch; das ist eine Grenze des Modells der Gewinde, keine Regel des Transforms.
+A hole that a hole feature drilled through several bodies has a placement with faces on each of these bodies. If only some of them are moved, the thread can lie on only one axis: it stays where the faces stay. A thread has one axis per hole; that is a limit of the model of the threads, not a rule of the transform.
 
-### 4. Reihenfolge der Auflösung
+### 4. Order of resolution
 
-Alle Referenzen werden im Zustand vor dem Feature aufgelöst: die Bodies, die Richtung, die Achse, die Punkte. Liegt eine Achse auf einer Edge des Bodies, der sich bewegt, gilt die Edge an ihrem Ort vor der Bewegung. Dann wird T einmal bestimmt und auf jeden Body angewendet.
+All references are resolved in the state before the feature: the bodies, the direction, the axis, the points. If an axis lies on an edge of the body that moves, the edge at its place before the motion applies. Then T is determined once and applied to every body.
 
-### 5. Als Seed-Feature eines Patterns oder Mirrors
+### 5. As the seed feature of a pattern or mirror
 
-Ein Transform von Bodies, die ein Seed-Feature erzeugt hat, ist selbst ein mögliches Seed-Feature (Regel 2 von `seed.rs`: Es referenziert ein Objekt eines früheren Seed-Features). In der Kopie gilt Regel 3: Richtung, Achse und Punkte werden neu aufgelöst, eine Referenz auf ein Objekt eines Seed-Features nennt dessen Kopie; ein Vektor und ein Faktor sind Zahlen und bleiben. Unter einer Spiegelung kehrt sich der Drehsinn einer Rotation um (`Feature::reflect`), wie bei Revolve; der Spiegel nimmt die Achse mit, aber nicht ihren Drehsinn.
+A transform of bodies that a seed feature created is itself a possible seed feature (rule 2 of `seed.rs`: it references an object of an earlier seed feature). In the copy, rule 3 applies: direction, axis and points are resolved anew, a reference to an object of a seed feature names its copy; a vector and a factor are numbers and stay. Under a reflection the sense of rotation of a rotation reverses (`Feature::reflect`), as with revolve; the mirror takes the axis along, but not its sense of rotation.
 
-### 6. Skalieren
+### 6. Scaling
 
-**Regel.** T ist eine Ähnlichkeit p ↦ s · Q p + b mit dem Faktor s > 0 und Q orthogonal (`Transform`). Das Bild jeder Kurve und jeder Fläche unter T hat denselben Typ; jede Länge ihrer Definition (Radius, Halbachse, Lage) wird mit s multipliziert, jeder Winkel bleibt, jede Richtung wird mit Q gedreht. Jeder Parameter, der eine Länge misst, wird mit s multipliziert, jeder andere (ein Winkel, ein freier Parameter) bleibt: Das Bild C′ einer Kurve erfüllt C′(k · t) = T(C(t)), das Bild S′ einer Fläche S′(k_u · u, k_v · v) = T(S(u, v)), mit den Parameterfaktoren k ∈ {1, s}, die der Typ festlegt (`CurveEval::parameter_is_length`, `SurfaceEval::parameters_are_lengths`). Eine Starrbewegung ist der Fall s = 1: alle Faktoren 1, die Parametrisierung bleibt, wie bisher.
+**Rule.** T is a similarity p ↦ s · Q p + b with the factor s > 0 and Q orthogonal (`Transform`). The image of every curve and every surface under T has the same type; every length of its definition (radius, semi-axis, position) is multiplied by s, every angle stays, every direction is rotated by Q. Every parameter that measures a length is multiplied by s, every other one (an angle, a free parameter) stays: the image C′ of a curve satisfies C′(k · t) = T(C(t)), the image S′ of a surface S′(k_u · u, k_v · v) = T(S(u, v)), with the parameter factors k ∈ {1, s} that the type fixes (`CurveEval::parameter_is_length`, `SurfaceEval::parameters_are_lengths`). A rigid motion is the case s = 1: all factors 1, the parametrization stays, as before.
 
-| Typ | Parameter | Faktor | Bild |
+| Type | Parameter | Factor | Image |
 |---|---|---|---|
-| Line | Bogenlänge t | s | Ursprung T, Richtung Q |
-| Circle | Winkel | 1 | Frame T, Radius · s |
-| Ellipse | Winkel | 1 | Frame T, Halbachsen · s |
-| NURBS-Kurve | frei | 1 | Kontrollpunkte T, Knoten und Gewichte bleiben |
-| Kurve auf einer Fläche (`SurfaceCurve`) | der ihrer PCurve | 1 | Fläche T, PCurve mit den Faktoren der Fläche abgebildet (s. u.) |
-| Plane | u, v Längen | (s, s) | Frame T |
-| Cylinder | u Winkel, v Länge längs der Achse | (1, s) | Frame T, Radius · s |
-| Cone | u Winkel, v Länge längs der Mantellinie | (1, s) | Frame T, Radius · s, halber Öffnungswinkel bleibt |
-| Sphere | Winkel | (1, 1) | Frame T, Radius · s |
-| Torus | Winkel | (1, 1) | Frame T, beide Radien · s |
-| NURBS-Fläche | frei | (1, 1) | Kontrollpunkte T |
-| Extrusion | u der des Profils, v Länge | (k des Profils, s) | Profil T, Richtung Q |
-| Sweep | u der des Profils, v der der Spine | (k des Profils, k der Spine) | Profil und Spine T, Binormale Q, Parameter `at` · k der Spine, Twist-Rate / s (Radiant pro Länge), ganze Windungen bleiben |
-| Loft | u ∈ [0, 1], v die Knoten | (1, 1) | jede Section T, ihre Abbildung u ↦ t der Kurve mit dem Faktor ihrer Kurve |
-| Guided Loft | wie Loft | (1, 1) | Loft wie oben, jede Führung T mit ihrer Kette (s. u.), Zentren und Kept-Punkte T, Normalen Q |
-| Blend | u der Parameter der Edge der Definition, v Winkel bzw. Sehne | (1, 1) | unter einer Starrbewegung die Placement gefolgt von T; unter einer Skalierung noch keines (s. u.) |
+| Line | arc length t | s | origin T, direction Q |
+| Circle | angle | 1 | frame T, radius · s |
+| Ellipse | angle | 1 | frame T, semi-axes · s |
+| NURBS curve | free | 1 | control points T, knots and weights stay |
+| curve on a surface (`SurfaceCurve`) | that of its PCurve | 1 | surface T, PCurve mapped with the factors of the surface (see below) |
+| Plane | u, v lengths | (s, s) | frame T |
+| Cylinder | u angle, v length along the axis | (1, s) | frame T, radius · s |
+| Cone | u angle, v length along the ruling | (1, s) | frame T, radius · s, half opening angle stays |
+| Sphere | angles | (1, 1) | frame T, radius · s |
+| Torus | angles | (1, 1) | frame T, both radii · s |
+| NURBS surface | free | (1, 1) | control points T |
+| Extrusion | u that of the profile, v length | (k of the profile, s) | profile T, direction Q |
+| Sweep | u that of the profile, v that of the spine | (k of the profile, k of the spine) | profile and spine T, binormal Q, parameter `at` · k of the spine, twist rate / s (radians per length), whole turns stay |
+| Loft | u ∈ [0, 1], v the knots | (1, 1) | each section T, its map u ↦ t of the curve with the factor of its curve |
+| Guided Loft | as Loft | (1, 1) | loft as above, each guide T with its chain (see below), centers and kept points T, normals Q |
+| Blend | u the parameter of the edge of the definition, v angle or chord | (1, 1) | under a rigid motion the placement followed by T; under a scaling none yet (see below) |
 
-Eine Kette (`CurveChain`) hat als Parameter die Bogenlänge ab der ersten Fuge (Abschnitt im Modul): Faktor s, außer bei einem einzigen Stück, das den Parameter seiner Kurve behält (dessen Faktor).
+A chain (`CurveChain`) has as its parameter the arc length from the first joint (section in the module): factor s, except for a single piece, which keeps the parameter of its curve (its factor).
 
-Ein Blend liegt mit seiner Placement im Raum; Fit, Stützflächen und Edge bleiben im Raum der Definition. Das Bild unter einer Skalierung wäre die Placement gefolgt von T, wenn der Blend alles, was er im Raum der Definition misst und als Länge der World ausgibt (der Radius seiner Röhre, die Abstände der Suche nach dem nächsten Punkt und nach dem Fuß auf den Zentren, die Schranken seiner Ableitungen), mit dem Faktor der Placement multipliziert und jede Toleranz der World, gegen die er dort prüft, durch ihn teilt. Das betrifft `tube.rs`, `nearest.rs`, `spine.rs` und die Schranken in `blend_surface.rs` und ist nicht gebaut: `SurfaceEval::similar` eines Blends ist unter einer Skalierung leer, und der Transform scheitert sauber mit `Operation.Image.Surface` an der Face (offener Punkt 1).
+A blend lies in space with its placement; fit, supports and edge stay in the space of the definition. The image under a scaling would be the placement followed by T, if the blend multiplied everything it measures in the space of the definition and outputs as a length of the World (the radius of its tube, the distances of the search for the nearest point and for the foot on the centers, the bounds of its derivatives) by the factor of the placement, and divided by it every tolerance of the World it checks against there. That concerns `tube.rs`, `nearest.rs`, `spine.rs` and the bounds in `blend_surface.rs` and is not built: `SurfaceEval::similar` of a blend is empty under a scaling, and the transform fails cleanly with `Operation.Image.Surface` at the face (open point 1).
 
-**Topologie** (`World::transform_body`, die eine Stelle, die Bodies bewegt):
+**Topology** (`World::transform_body`, the one place that moves bodies):
 
-- Vertex: Punkt T, Toleranz · s.
-- Edge: Kurve wie oben, Bereich [k · t0, k · t1] mit dem Faktor k ihrer Kurve, Toleranz · s.
-- Lane: Ihre PCurve p (Parameter der Edge, Werte in (u, v) der Face) wird q(t′) = D · p(t′ / k) mit k dem Faktor der Edge und D = diag(k_u, k_v) dem der Fläche (`PCurve::mapped`). Line2 und NURBS2 bilden jedes D und k ab. Circle2, Ellipse2 und Sinusoid2 haben einen Winkel als Parameter; sie liegen nur auf Edges mit Winkelparameter (k = 1). Circle2 und Ellipse2 bilden ein D mit k_u = k_v ab; ein D mit k_u ≠ k_v macht aus ihnen eine Ellipse mit schiefen Halbmessern, die kein Typ der PCurves darstellt: Das ist ein sauberes Scheitern (`TransformError::PCurveUnmapped`), kein Fall, der im Modell vorkommt, solange solche PCurves nur auf Flächen mit gleichen Faktoren liegen (Plane, Sphere, Torus, NURBS, Blend).
-- Face: Fläche wie oben; der Querschnitt eines Blends (`BlendSection`) hat Längen als Verläufe (Radius, Offsets): mit s multipliziert, die Anteile der Bogenlänge bleiben; ein Spiegel tauscht zusätzlich die Offsets eines Chamfers wie bisher.
+- Vertex: point T, tolerance · s.
+- Edge: curve as above, range [k · t0, k · t1] with the factor k of its curve, tolerance · s.
+- Lane: its PCurve p (parameter of the edge, values in (u, v) of the face) becomes q(t′) = D · p(t′ / k) with k the factor of the edge and D = diag(k_u, k_v) that of the surface (`PCurve::mapped`). Line2 and NURBS2 map every D and k. Circle2, Ellipse2 and Sinusoid2 have an angle as their parameter; they lie only on edges with an angular parameter (k = 1). Circle2 and Ellipse2 map a D with k_u = k_v; a D with k_u ≠ k_v turns them into an ellipse with oblique semi-diameters, which no type of the PCurves represents: that is a clean failure (`TransformError::PCurveUnmapped`), not a case that occurs in the model as long as such PCurves lie only on surfaces with equal factors (Plane, Sphere, Torus, NURBS, Blend).
+- Face: surface as above; the cross section of a blend (`BlendSection`) has lengths as laws (radius, offsets): multiplied by s, the shares of the arc length stay; a mirror additionally swaps the offsets of a chamfer as before.
 
-Eine Starrbewegung ist der Spezialfall s = 1 jeder Zeile; die Tests prüfen das Bild jedes Typs unter einer Ähnlichkeit gegen T(C(t)) bzw. T(S(u, v)) und die Starrbewegung als Fall davon.
+A rigid motion is the special case s = 1 of every row; the tests check the image of every type under a similarity against T(C(t)) or T(S(u, v)) and the rigid motion as a case of it.
 
-**Skalierte Kleinheit.** Eine Skalierung mit s < 1 kann eine Edge unter die Mindestgröße bringen oder Faces näher als die Auflösung rücken; das prüft der Kernel nach dem Feature wie nach jedem anderen (`CheckError::EdgeTooShort`). Dieselbe Geometrie wäre mit Maßen des Ergebnisses ebenso zu klein.
+**Scaled smallness.** A scaling with s < 1 can bring an edge below the minimum size or move faces closer than the resolution; the kernel checks this after the feature as after any other (`CheckError::EdgeTooShort`). The same geometry with the dimensions of the result would be just as small.
 
-## Fälle und Fehler
+## Cases and errors
 
-| Fall | Ergebnis |
+| Case | Result |
 |---|---|
-| Body-Referenz löst nicht auf | `FeatureError::Reference` |
-| keine Bodies | `ParameterError::TooFewBodies` |
-| derselbe Body mehrfach gewählt | einmal bewegt bzw. kopiert (`resolve_bodies`) |
-| Along: das Objekt gibt keine Richtung | `ParameterError::NoDirection` |
-| Rotate: das Objekt gibt keine Gerade (planare Face, Ebene, nichts) | `ParameterError::NoAxisLine` |
-| Along: Abstand unter 0 oder keine Zahl | `ParameterError::DistanceNegative` |
-| Translate, Rotate: eine Komponente des Vektors oder der Winkel ist keine endliche Zahl | `ParameterError::MotionUndetermined` |
-| Between: a = b | Translation um 0 |
-| Vektor 0, Winkel 0 | T ist die Identität; verschoben ändert sich nichts, kopiert entsteht eine Kopie am Ort des Originals |
-| Kopie berührt oder durchdringt einen Body | zwei Bodies, kein Fehler |
-| Kopie eines Sheets | ein Sheet |
-| Edge unter der Mindestgröße | Starrbewegungen erhalten Längen; eine Skalierung mit s < 1 kann sie erzeugen, der Check nach dem Feature meldet sie (`CheckError::EdgeTooShort`) |
-| Scale: Faktor ≤ 0 oder keine endliche Zahl | `ParameterError::ScaleNotPositive` |
-| Scale: eine Fläche (Blend), eine Kurve oder eine PCurve hat kein Bild, oder eine Toleranz wächst über die Grenze (Abschnitt 6) | `OperationError::Image` (`Operation.Image.Surface`, `.Curve`, `.Tolerance`) mit dem Objekt |
+| body reference does not resolve | `FeatureError::Reference` |
+| no bodies | `ParameterError::TooFewBodies` |
+| the same body selected several times | moved or copied once (`resolve_bodies`) |
+| Along: the object gives no direction | `ParameterError::NoDirection` |
+| Rotate: the object gives no line (planar face, plane, nothing) | `ParameterError::NoAxisLine` |
+| Along: distance below 0 or not a number | `ParameterError::DistanceNegative` |
+| Translate, Rotate: a component of the vector or the angle is not a finite number | `ParameterError::MotionUndetermined` |
+| Between: a = b | translation by 0 |
+| vector 0, angle 0 | T is the identity; moved, nothing changes, copied, a copy arises at the place of the original |
+| copy touches or penetrates a body | two bodies, no error |
+| copy of a sheet | a sheet |
+| edge below the minimum size | rigid motions preserve lengths; a scaling with s < 1 can create it, the check after the feature reports it (`CheckError::EdgeTooShort`) |
+| Scale: factor ≤ 0 or not a finite number | `ParameterError::ScaleNotPositive` |
+| Scale: a surface (blend), a curve or a PCurve has no image, or a tolerance grows beyond the limit (section 6) | `OperationError::Image` (`Operation.Image.Surface`, `.Curve`, `.Tolerance`) with the object |
 
-## Übersetzung der Programme
+## Translation of the programs
 
-`transform(context, id, {…})` wird ein Transform-Feature; der Translator steht in `translator/transform.rs`.
+`transform(context, id, {…})` becomes a transform feature; the translator is in `translator/transform.rs`.
 
-| `transformType` | Parameter | Bewegung |
+| `transformType` | Parameters | Motion |
 |---|---|---|
 | `TRANSLATION_3D` | `dx`, `dy`, `dz` | Translate (dx, dy, dz) |
-| `TRANSLATION_DISTANCE` | `transformDirection`, `distance`, `oppositeDirection` | Along; eine Base Plane gibt ihre Normale als Base Axis |
-| `TRANSLATION_ENTITY` | `transformLine` (eine Line eines Sketches oder zwei Punkte), `oppositeDirectionEntity` | Between: vom Anfang zum Ende der Line bzw. vom ersten zum zweiten Punkt; Reverse vertauscht die Punkte |
+| `TRANSLATION_DISTANCE` | `transformDirection`, `distance`, `oppositeDirection` | Along; a base plane gives its normal as a base axis |
+| `TRANSLATION_ENTITY` | `transformLine` (a line of a sketch or two points), `oppositeDirectionEntity` | Between: from the start to the end of the line or from the first to the second point; Reverse swaps the points |
 | `ROTATION` | `transformAxis`, `angle`, `oppositeDirection` | Rotate |
-| `SCALE_UNIFORMLY` | `scale`, `scalePoint` | Scale um den Punkt mit dem Faktor |
-| `COPY` | – | Translate um 0, kopiert |
+| `SCALE_UNIFORMLY` | `scale`, `scalePoint` | Scale about the point with the factor |
+| `COPY` | – | Translate by 0, copied |
 
-**Richtung einer Edge.** Eine Achse oder Richtung aus einer Line oder Edge hat im Programm die Richtung, die CADFS der Kurve gibt, und die ist nicht immer die des Kernels. Es gilt dieselbe Regel wie für die Imprints (`Builder::swept_reversal`): Eine Schiene zwischen zwei Seiten desselben Sweeps (die gerade Edge einer Extrusion, die ein Vertex des Profils überstreicht) läuft dort gegen die Bewegung, im Kernel mit ihr; eine Cap-Edge hat die Richtung ihrer Entity; eine Line eines Sketches läuft vom Anfang zum Ende, in beiden Systemen. Wo die Richtungen auseinandergehen, kehrt der Translator Reverse um. Die Regel gilt für Rotate und Along des Transforms und für die Achse des Circular Pattern gleich (`Builder::axis_object`). Gemessen: Die Teile 00459903 (Rotation um eine Schiene) und 00877838 (Translation entlang einer Schiene) bauen erst mit ihr wie CADFS.
+**Direction of an edge.** An axis or direction from a line or edge has in the program the direction CADFS gives the curve, and that is not always that of the kernel. The same rule applies as for the imprints (`Builder::swept_reversal`): a rail between two sides of the same sweep (the straight edge of an extrusion that a vertex of the profile sweeps) runs against the motion there, in the kernel with it; a cap edge has the direction of its entity; a line of a sketch runs from start to end, in both systems. Where the directions diverge, the translator reverses Reverse. The rule applies equally to Rotate and Along of the transform and to the axis of the circular pattern (`Builder::axis_object`). Measured: the parts 00459903 (rotation about a rail) and 00877838 (translation along a rail) build like CADFS only with it.
 
-`makeCopy` true kopiert, sonst wird verschoben; `COPY` kopiert immer. Spätere Queries nennen eine Kopie wie die eines Mirror: `makeQuery(id + "F8.opPattern", "COPY", …, {"derivedFrom": q, "instanceName": "1"})` ist die Kopie des Bodies, der Face oder der Edge, die q nennt, durch die Kopie des Transforms gesehen (`Builder::copy_query`). Ein verschobener Body behält seine Namen; die Queries seiner Objekte ändern sich nicht.
+`makeCopy` true copies, otherwise it moves; `COPY` always copies. Later queries name a copy like that of a mirror: `makeQuery(id + "F8.opPattern", "COPY", …, {"derivedFrom": q, "instanceName": "1"})` is the copy of the body, face or edge that q names, seen through the copy of the transform (`Builder::copy_query`). A moved body keeps its names; the queries of its objects do not change.
 
-## Offene Punkte
+## Open points
 
-1. **Skalieren eines Blends:** die Messungen des Blends im Raum der Definition mit dem Faktor seiner Placement (Abschnitt 6). Von den 20 Teilen der Library scheitert eines daran (00788829). Kosten: jede öffentliche Funktion von `tube.rs`, `nearest.rs` und `spine.rs` und die Schranken von `blend_surface.rs` prüfen und mit dem Faktor versehen, mit Tests unter einer skalierten Placement gegen die unskalierte.
-2. **Gewinde unter einer Skalierung:** Die Platzierung eines kosmetischen Gewindes folgt T, seine Daten (Nenndurchmesser, Steigung, Tiefe) bleiben; ein skaliertes Loch trägt dann ein Gewinde, das nicht mehr passt. Ob es fällt, mitskaliert oder bleibt, ist eine Entscheidung über Daten der Fertigung, keine der Geometrie.
-3. **Achse einer Seitenfläche:** Die Achse eines Zylinders, den eine Extrusion aus einem Kreis macht, ist im Kernel die Normale des Kreises, unabhängig von der Richtung der Extrusion. in CADFS lief sie im einzigen beobachteten Fall (00873734, Extrusion gegen die Normale des Sketches, Rotation um 5°) entgegengesetzt, also mit der Extrusion. Ein Fall trägt keine Regel; ob die Achse dort der Bewegung folgt oder immer gegen den Kernel läuft, entscheidet erst ein zweiter Fall mit einer Extrusion entlang der Normalen.
+1. **Scaling a blend:** the measurements of the blend in the space of the definition with the factor of its placement (section 6). Of the 20 parts of the library, one fails on this (00788829). Cost: check every public function of `tube.rs`, `nearest.rs` and `spine.rs` and the bounds of `blend_surface.rs` and provide them with the factor, with tests under a scaled placement against the unscaled one.
+2. **Threads under a scaling:** the placement of a cosmetic thread follows T, its data (nominal diameter, pitch, depth) stay; a scaled hole then carries a thread that no longer fits. Whether it is dropped, scaled along or stays is a decision about manufacturing data, not one of geometry.
+3. **Axis of a side face:** the axis of a cylinder that an extrusion makes from a circle is in the kernel the normal of the circle, independently of the direction of the extrusion. In CADFS, in the only observed case (00873734, extrusion against the normal of the sketch, rotation by 5°), it ran the opposite way, i.e. with the extrusion. One case carries no rule; whether the axis there follows the motion or always runs against the kernel is decided only by a second case with an extrusion along the normal.
 
-## Verlauf
+## History
 
-- 22.11.: Skalieren gebaut (Abschnitt 6) für alle Typen außer dem Blend. Von den 20 Teilen `Unsupported transform transformType SCALE_UNIFORMLY` sind 16 korrekt; 00788829 scheitert am Blend (`Operation.Image.Surface`), 00141417 an einer Imprint-Query, 00162784 an der Referenz, 00617065 an einer Query `SWEPT_BODY`. 395 korrekte Teile (300 zufällig, alle 96 mit `transform`) und 200 der Originalmodelle: keine Regression.
+- 11-22: scaling built (section 6) for all types except the blend. Of the 20 parts `Unsupported transform transformType SCALE_UNIFORMLY`, 16 are correct; 00788829 fails at the blend (`Operation.Image.Surface`), 00141417 at an imprint query, 00162784 at the reference, 00617065 at a query `SWEPT_BODY`. 395 correct parts (300 random, all 96 with `transform`) and 200 of the original models: no regression.

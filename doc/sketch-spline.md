@@ -1,90 +1,90 @@
-# Splines im Sketch
+# Splines in the sketch
 
-## Ziel
+## Goal
 
-Der Sketch hat Splines durch Fit-Punkte (`InterpolatingSpline`) als Entity wie jede andere: im Solver, in Regionen und Loops, in jedem Feature, das Regionen oder Kurven nimmt (Extrude, Revolve, Loft, Sweep, Planar Surface), im Protokoll, in der Datei, in der UI und im Translator der Library (`skFitSpline`, 542 Teile der Library scheitern zuerst daran, siehe [library-goal.md](library-goal.md)). Die Kurve ist dieselbe, die CADFS baut, so dass Volumen, Fläche und Lage eines Teils innerhalb der Toleranzen der Library übereinstimmen.
+The sketch has splines through fit points (`InterpolatingSpline`) as an entity like any other: in the solver, in regions and loops, in every feature that takes regions or curves (Extrude, Revolve, Loft, Sweep, Planar Surface), in the protocol, in the file, in the UI and in the translator of the library (`skFitSpline`, 542 parts of the library fail on it first, see [library-goal.md](library-goal.md)). The curve is the same one CADFS builds, so that volume, area and position of a part agree within the tolerances of the library.
 
-## Prinzip
+## Principle
 
-**Eine Spline ist die Kurve ihrer Fit-Punkte an ihren Parametern.** Die Parameter folgen aus den Punkten, außer ein Stück einer Spline bringt die des Originals mit (siehe Stücke). Die Fit-Punkte sind Punkte des Sketches wie alle anderen: andere Entities teilen sie, Constraints halten sie, der Solver bewegt sie. Die Spline selbst bringt keine Gleichung in den Solver; ihre Kurve folgt aus der Lage ihrer Punkte, so wie die Kurve eines Bogens aus Mittelpunkt, Anfang, Mitte und Ende folgt. Die Ableitungen an den Enden sind gegebene Vektoren der Ebene (wie der Radius eines Kreises gespeichert ist, aber keine Unbekannte); sie bleiben, wie sie sind, wenn sich die Punkte bewegen.
+**A spline is the curve of its fit points at their parameters.** The parameters follow from the points, unless a piece of a spline brings those of the original (see Pieces). The fit points are points of the sketch like all others: other entities share them, constraints hold them, the solver moves them. The spline itself brings no equation into the solver; its curve follows from the position of its points, just as the curve of an arc follows from center, start, middle and end. The derivatives at the ends are given vectors of the plane (as the radius of a circle is stored, but is not an unknown); they stay as they are when the points move.
 
-**Die Kurve:** die kubische B-Spline durch die Fit-Punkte, C2 überall, mit einfachen Knoten an den Parametern der Punkte. Die Parameter sind zentripetal: 0 am ersten Punkt, dann die Wurzeln der Abstände aufeinanderfolgender Punkte aufsummiert und durch ihre Summe geteilt, so dass der letzte Punkt bei 1 liegt. An einem offenen Ende gilt die gegebene erste Ableitung nach diesem Parameter, ohne sie ist das Ende natürlich (zweite Ableitung null). Eine geschlossene Spline ist periodisch, C2 auch am Anfang. Die Interpolation ist eine Methode der Geometrie (`NurbsCurve::interpolating`, `centripetal_nodes`), die Wahl der Parameter gehört zur Definition der Entity (Tabelle der Kurven in `pm-sketch`).
+**The curve:** the cubic B-spline through the fit points, C2 everywhere, with simple knots at the parameters of the points. The parameters are centripetal: 0 at the first point, then the square roots of the distances of consecutive points summed up and divided by their sum, so that the last point lies at 1. At an open end the given first derivative with respect to this parameter applies; without it the end is natural (second derivative zero). A closed spline is periodic, C2 at the start too. The interpolation is a method of the geometry (`NurbsCurve::interpolating`, `centripetal_nodes`), the choice of parameters belongs to the definition of the entity (table of the curves in `pm-sketch`).
 
-**Die Flächen der Features:** Extrude und Sweep nehmen die Kurve, wie sie ist (`Surface::Extrusion`, `SweepSurface`). Für Revolve hat die Geometrie keine eigene Rotationsfläche; die Rotation einer B-Spline ohne Gewichte ist eine NURBS-Fläche (`NurbsSurface::revolution`): längs exakt die Kurve selbst (ihr Stück über den Bereich der Edge, `NurbsCurve::piece`), quer der Kreis der Drehung als kubische Spline durch seine Punkte in gleichen Winkeln (periodisch bei voller Drehung, sonst mit den Tangenten des Kreises eingespannt). Der Abstand der Stützstellen folgt aus der Fehlerschranke der kubischen Spline, √2 · 5/384 · h⁴ mal dem größten Abstand eines Kontrollpunkts von der Achse, so dass die Fläche innerhalb von `FIT_ACCURACY` an der exakten Rotationsfläche liegt; bei u = 0 ist sie die Kurve selbst, u ist der Drehwinkel. Ein Ende der Kurve innerhalb seiner Toleranz auf der Achse wird auf die Achse gelegt: eine Reihe von Kontrollpunkten in einem Punkt, ein Pol, den die NURBS-Fläche kennt.
+**The surfaces of the features:** Extrude and Sweep take the curve as it is (`Surface::Extrusion`, `SweepSurface`). For Revolve the geometry has no surface of revolution of its own; the revolution of a B-spline without weights is a NURBS surface (`NurbsSurface::revolution`): lengthwise exactly the curve itself (its piece over the range of the edge, `NurbsCurve::piece`), across the circle of the rotation as a cubic spline through its points at equal angles (periodic for a full rotation, otherwise clamped with the tangents of the circle). The spacing of the sample sites follows from the error bound of the cubic spline, √2 · 5/384 · h⁴ times the largest distance of a control point from the axis, so that the surface lies within `FIT_ACCURACY` of the exact surface of revolution; at u = 0 it is the curve itself, u is the angle of rotation. An end of the curve within its tolerance on the axis is put onto the axis: a row of control points in one point, a pole that the NURBS surface knows.
 
-**Was eine Kurve kann, kann die Spline.** Die Regionen arbeiten auf `Curve` (Schnitte, Knoten, Ordnung an den Knoten, Zyklen, Fläche); die Fläche einer Kurve ohne Gewichte ist in geschlossener Form exakt (Kronrod-Regel je Span, exakt für den Grad 2p − 1 des Integranden).
+**What a curve can do, the spline can do.** The regions work on `Curve` (intersections, nodes, order at the nodes, cycles, area); the area of a curve without weights is exact in closed form (Kronrod rule per span, exact for the degree 2p − 1 of the integrand).
 
-**Die Schnitte im Sketch sind Schnitte in seiner Ebene.** Alle Kurven eines Sketches liegen in z = 0; der Sketch schneidet sie mit `intersect_curve_in_plane`. Gegen eine Linie oder einen Kreis nimmt der allgemeine Weg dann den vorzeichenbehafteten Abstand (m · (B − o) bzw. |B − c| − r) statt des Abstands ohne Vorzeichen: Seine Nullstellen und Extrema zwischen den Startwerten finden zwei Schnitte, die näher beieinander liegen als zwei Startwerte. Der Fall, an dem das sichtbar wurde: eine Spline, die am gemeinsamen Ende eines Bogens unter 0,34° gegen dessen Tangente ankommt und ihn 0,8 mm davor flach schneidet (eine Familie von etwa 40 Teilen der Library, die bisher an „an imprint edge that bounds no region“ scheiterten); ohne Vorzeichen zeigt der Abstand dort nur ein Minimum am Ende.
+**The intersections in the sketch are intersections in its plane.** All curves of a sketch lie in z = 0; the sketch intersects them with `intersect_curve_in_plane`. Against a line or a circle the general path then takes the signed distance (m · (B − o) or |B − c| − r) instead of the unsigned distance: its roots and extrema between the start values find two intersections that lie closer together than two start values. The case in which this became visible: a spline that arrives at the common end of an arc at 0.34° against its tangent and intersects it flatly 0.8 mm before it (a family of about 40 parts of the library that so far failed at "an imprint edge that bounds no region"); without a sign the distance there shows only a minimum at the end.
 
-**Eine Kurve, die sich selbst schneiden kann, wird mit sich selbst geschnitten.** Linien, Kreise und Ellipsen schneiden sich nie selbst; eine Spline wird an ihren Spans geteilt und dann halbiert, bis die Tangenten jedes Stücks innerhalb weniger als eines rechten Winkels um eine Richtung liegen (ihr Tangentenkegel): Ein solches Stück läuft entlang dieser Richtung vorwärts und kann sich nicht selbst treffen. Je zwei Stücke, deren Boxen sich treffen, werden geschnitten; die Stoßstelle zweier Nachbarn ist kein Schnitt. Eine Kurve, die einen Knoten verlässt und zu ihm zurückkehrt, passiert ihn zweimal, mit der Schleife dazwischen als Edge; zwei Durchgänge, zwischen denen sie am Knoten bleibt (ihre Mitte innerhalb der linearen Auflösung), sind einer, wie bisher. Was eine Entity eigens behandelt (Extend, Offset, Constraints auf der Kurve, Bemaßung), nimmt die Spline nicht; das ist abwesend, nicht halb vorhanden. Split und Trim nehmen sie wie jede Kurve (siehe Stücke).
+**A curve that can intersect itself is intersected with itself.** Lines, circles and ellipses never intersect themselves; a spline is split at its spans and then halved until the tangents of each piece lie within less than a right angle around one direction (its tangent cone): such a piece runs forward along this direction and cannot meet itself. Any two pieces whose boxes meet are intersected; the joint of two neighbors is not an intersection. A curve that leaves a node and returns to it passes it twice, with the loop in between as an edge; two passes between which it stays at the node (its middle within the linear resolution) are one, as before. What an entity treats specially (extend, offset, constraints on the curve, dimension), the spline does not take; that is absent, not half present. Split and trim take it like any curve (see Pieces).
 
-## Fälle
+## Cases
 
-| Fall | Kurve | Fehler |
+| Case | Curve | Error |
 |---|---|---|
-| offen, beide Ableitungen gegeben | kubisch, eingespannt an beiden Enden | – |
-| offen, eine Ableitung gegeben | eingespannt an diesem Ende, natürlich am anderen | – |
-| offen, keine Ableitung | natürlich an beiden Enden; zwei Punkte: die Strecke | – |
-| geschlossen | periodisch C2; unter vier Intervallen wird jedes halbiert (gleiche Kurve, der periodische Knotenvektor braucht vier Kontrollpunkte) | – |
-| zwei aufeinanderfolgende Fit-Punkte innerhalb der linearen Auflösung | – | `Degenerate` (kein Parameterintervall) |
-| ein Punkt zweimal, offen unter zwei, geschlossen unter drei Punkten | – | `Degenerate` beim Einfügen |
-| Kurve nicht regulär (Spitze) | – | `Degenerate` |
-| Spline schneidet sich selbst | Knoten am Schnitt, die Schleife eine Edge vom Knoten zu ihm zurück | – |
-| `PointOnCurve`, Tangente usw. mit der Spline | – | `WrongEntityKind` |
-| Split, Trim | Stücke mit den Parametern des Originals (siehe Stücke) | – |
-| Extend, Offset | – | `WrongEntityKind`, `NotOffsettable` |
-| eigene Parameter, die keine sind (nicht einer pro Punkt, nicht aufsteigend von 0 bis 1) oder an einer geschlossenen Spline | – | `Degenerate` beim Einfügen |
-| ein Fit-Punkt wird gelöscht, genug bleiben (offen zwei, geschlossen drei) | durch die übrigen Punkte; eine Ableitung am gelöschten Ende geht mit ihm, das neue Ende ist natürlich | – |
-| ein Fit-Punkt wird gelöscht, zu wenige bleiben | keine: der Punkt ist für die Spline nötig, sie geht mit ihm wie eine Linie mit ihrem Ende (die UI bietet das Löschen des Punktes dann nicht an) | – |
+| open, both derivatives given | cubic, clamped at both ends | – |
+| open, one derivative given | clamped at this end, natural at the other | – |
+| open, no derivative | natural at both ends; two points: the segment | – |
+| closed | periodic C2; below four intervals each is halved (same curve, the periodic knot vector needs four control points) | – |
+| two consecutive fit points within the linear resolution | – | `Degenerate` (no parameter interval) |
+| a point twice, open below two, closed below three points | – | `Degenerate` on insertion |
+| curve not regular (cusp) | – | `Degenerate` |
+| spline intersects itself | node at the intersection, the loop an edge from the node back to it | – |
+| `PointOnCurve`, tangent etc. with the spline | – | `WrongEntityKind` |
+| split, trim | pieces with the parameters of the original (see Pieces) | – |
+| extend, offset | – | `WrongEntityKind`, `NotOffsettable` |
+| own parameters that are not valid (not one per point, not ascending from 0 to 1) or on a closed spline | – | `Degenerate` on insertion |
+| a fit point is deleted, enough remain (open two, closed three) | through the remaining points; a derivative at the deleted end goes with it, the new end is natural | – |
+| a fit point is deleted, too few remain | none: the point is needed for the spline, it goes with it like a line with its end (the UI then does not offer deleting the point) | – |
 
-Im Translator: `points` sind die Fit-Punkte, der erste und der letzte als Enden (wie bei Linien innerhalb `JOIN_DISTANCE` verbunden), die inneren als Punkte ihrer Koordinaten. Ist der letzte Punkt bitgleich der erste, ist die Spline geschlossen (ohne den wiederholten Punkt). `startDerivative`, `endDerivative` werden wie Punkte in den Frame des Kernels gedreht. Eine geschlossene Spline mit Ableitung und unbekannte Schlüssel sind `Unsupported`.
+In the translator: `points` are the fit points, the first and the last as ends (connected within `JOIN_DISTANCE` as for lines), the inner ones as points of their coordinates. If the last point is bit-identical to the first, the spline is closed (without the repeated point). `startDerivative`, `endDerivative` are rotated into the frame of the kernel like points. A closed spline with a derivative and unknown keys are `Unsupported`.
 
-## Stücke
+## Pieces
 
-**Ziel:** Split und Trim nehmen jede Kurve, die der Sketch als Entity hat, und verändern ihre Form nicht.
+**Goal:** split and trim take every curve the sketch has as an entity and do not change its shape.
 
-**Prinzip 1: Ein Stück ist die Entity derselben Kurve über einem Teil ihres Bereichs.** Split und Trim bestimmen nur noch, welche Teile des Bereichs bleiben; was ein Teil ist, sagt eine einzige Funktion der Entity.
+**Principle 1: a piece is the entity of the same curve over a part of its range.** Split and trim only determine which parts of the range remain; what a part is, is said by a single function of the entity.
 
-**Prinzip 2: Eine Spline ist die Kurve ihrer Fit-Punkte an ihren Parametern** (statt: ihrer Fit-Punkte und sonst nichts). Ohne eigene Parameter sind sie zentripetal, wie bisher. Ein Stück behält die Parameter des Originals: Seine Fit-Punkte sind die des Originals im Teil und die Schnittpunkte als Enden, an jedem Schnitt ist die Ableitung des Originals gegeben, an einem Ende des Originals bleibt dessen Bedingung. Die eingespannte kubische Spline durch gegebene Punkte an gegebenen Parametern ist eindeutig, das Stück ist deshalb das Original. Liegt sein Ende auf einem Punkt, der nur innerhalb der linearen Auflösung auf der Kurve liegt (unten), weicht es höchstens um diese ab.
+**Principle 2: a spline is the curve of its fit points at their parameters** (instead of: its fit points and nothing else). Without own parameters they are centripetal, as before. A piece keeps the parameters of the original: its fit points are those of the original in the part and the intersection points as ends, at every cut the derivative of the original is given, at an end of the original its condition stays. The clamped cubic spline through given points at given parameters is unique, so the piece is the original. If its end lies on a point that lies on the curve only within the linear resolution (below), it deviates by at most that.
 
-**Prinzip 3: Stellen einer Kurve unterscheidet ihr Parameter, nicht ihr Ort.** Eine Spline, die sich selbst schneidet, ist an einem Ort zweimal; sie wird an beiden Parametern geteilt, und ein Fit-Punkt ist die Stelle seines Parameters.
+**Principle 3: places of a curve are distinguished by their parameter, not by their location.** A spline that intersects itself is at one location twice; it is split at both parameters, and a fit point is the place of its parameter.
 
-| Entity | Stück | Trim braucht Schnitte | Split |
+| Entity | Piece | Trim needs intersections | Split |
 |---|---|---|---|
-| Linie | Linie | 1 | ja |
-| Bogen | Bogen mit demselben Mittelpunkt | 1 | ja |
-| Kreis | Bogen mit demselben Mittelpunkt | 2 | nein (keine Enden) |
-| Ellipse | Ellipsenbogen mit denselben drei Punkten | 2 | nein (keine Enden) |
-| Ellipsenbogen | Ellipsenbogen mit denselben drei Punkten | 1 | ja |
-| offene Spline | offene Spline nach Prinzip 2 | 1 | ja |
-| geschlossene Spline | offene Spline nach Prinzip 2, auch über den Anfang hinweg | 2 | nein (keine Enden) |
-| Punkt, Text | – (`WrongEntityKind`) | – | – |
+| line | line | 1 | yes |
+| arc | arc with the same center | 1 | yes |
+| circle | arc with the same center | 2 | no (no ends) |
+| ellipse | elliptical arc with the same three points | 2 | no (no ends) |
+| elliptical arc | elliptical arc with the same three points | 1 | yes |
+| open spline | open spline according to principle 2 | 1 | yes |
+| closed spline | open spline according to principle 2, also across the start | 2 | no (no ends) |
+| point, text | – (`WrongEntityKind`) | – | – |
 
-- **Punkt am Schnitt:** Liegt er innerhalb der linearen Auflösung auf einem Fit-Punkt auf einem Ende der schneidenden Entity oder auf dem Punkt des anderen Schnitts derselben Operation (Selbstkreuzung), wird dieser Punkt genommen, sonst ein neuer, den die schneidende Entity hält, wenn sie `PointOnCurve` nimmt. Die beiden Enden einer einzelnen Schleife bleiben zwei Punkte am selben Ort. Zwei Stücke einer Spline teilen ihn als gemeinsames Ende.
-- **Danach ziehen:** Die Parameter und die gegebenen Ableitungen bleiben, wie sie sind, wie heute eine gegebene Ableitung an einem Ende. Zwei Stücke bleiben an ihrem gemeinsamen Punkt tangential, weil beide dieselbe Ableitung haben.
-- **Fit-Punkt eines Stücks löschen:** Sein Parameter geht mit ihm; nach einem Ende laufen die übrigen wieder von 0 bis 1, und die Ableitung am anderen Ende wird mit ihnen skaliert.
-- **Constraints:** Eine Spline hat keine eigenen; die auf ihren Punkten bleiben bei den Punkten.
-- **Nicht dabei:** Extend einer Spline oder Ellipse, Constraints und Bemaßungen auf der Spline.
+- **Point at the cut:** if it lies within the linear resolution on a fit point, on an end of the cutting entity or on the point of the other cut of the same operation (self-crossing), that point is taken, otherwise a new one, which the cutting entity holds if it takes `PointOnCurve`. The two ends of a single loop stay two points at the same location. Two pieces of a spline share it as a common end.
+- **Dragging afterwards:** the parameters and the given derivatives stay as they are, as a given derivative at an end does today. Two pieces stay tangent at their common point, because both have the same derivative.
+- **Deleting a fit point of a piece:** its parameter goes with it; after an end the remaining ones run from 0 to 1 again, and the derivative at the other end is scaled with them.
+- **Constraints:** a spline has none of its own; those on its points stay with the points.
+- **Not included:** extend of a spline or ellipse, constraints and dimensions on the spline.
 
-**Kosten:** eine Zahl pro Fit-Punkt, nur bei Stücken; `nodes` (optional) an der Entity, im Protokoll (Version 35) und in der Datei (ohne neue Version, ein älterer Kernel lehnt sie ab). `cut.rs` verliert seine Fallunterscheidungen pro Art in Split und Trim.
+**Cost:** one number per fit point, only for pieces; `nodes` (optional) on the entity, in the protocol (version 35) and in the file (without a new version, an older kernel rejects it). `cut.rs` loses its case distinctions per kind in split and trim.
 
-## Messung der Parametrisierung
+## Measurement of the parametrization
 
-Abgeglichen mit den B-Splines, die CADFS in die STEP-Dateien der Library schreibt (Kontrollpunkte gegen die eigenen, invariant unter Bewegungen der Ebene, Skript im Verlauf dieser Arbeit). Kandidaten: Sehnenlänge, zentripetal, uniform; Enden natürlich oder dritte Ableitung null; periodisch.
+Compared with the B-splines that CADFS writes into the STEP files of the library (control points against our own, invariant under motions of the plane, script in the course of this work). Candidates: chord length, centripetal, uniform; ends natural or third derivative zero; periodic.
 
-| Art (erste 120 Programme der 542) | Splines | zentripetal exakt (< 10⁻⁹ mm) | ein anderer Kandidat exakt |
+| Kind (first 120 programs of the 542) | splines | centripetal exact (< 10⁻⁹ mm) | another candidate exact |
 |---|---|---|---|
-| offen mit Ableitungen | 219 | 81 (18 davon Zwei-Punkt-Splines, bei denen jede Parametrisierung gleich ist) | nur bei Zwei-Punkt-Splines |
-| offen ohne Ableitungen | 21 | 8 (natürliche Enden) | keiner |
-| geschlossen | 51 | 31 (periodisch) | keiner |
+| open with derivatives | 219 | 81 (18 of them two-point splines, for which every parametrization is the same) | only for two-point splines |
+| open without derivatives | 21 | 8 (natural ends) | none |
+| closed | 51 | 31 (periodic) | none |
 
-Die übrigen Splines finden keine Kurve gleicher Zahl von Kontrollpunkten in der STEP-Datei: Ihre Edges sind im Ergebnis geteilt oder gehören zu keinem Körper. Bei jeder gefundenen Kurve trifft zentripetal mit natürlichen bzw. gegebenen Enden auf 10⁻¹³ mm; die Ableitungen sind Ableitungen nach dem auf [0, 1] normierten Parameter (zweiter Kontrollpunkt = P₀ + D₀ · t₁ / 3).
+The other splines find no curve with the same number of control points in the STEP file: their edges are split in the result or belong to no body. For every curve found, centripetal with natural or given ends matches to 10⁻¹³ mm; the derivatives are derivatives with respect to the parameter normalized to [0, 1] (second control point = P₀ + D₀ · t₁ / 3).
 
-## Messung in der Library
+## Measurement in the library
 
-Die 542 Teile, deren erster Grund `skFitSpline` war (Ergebnisse von `5997914a`), gebaut mit `library run --ids` außerhalb von `kernel/library`:
+The 542 parts whose first reason was `skFitSpline` (results of `5997914a`), built with `library run --ids` outside `kernel/library`:
 
-| Ergebnis | vorher | Spline-Entity und Extrude | + Revolve | + Schnitte in der Ebene, Selbstschnitt |
+| Result | before | spline entity and extrude | + revolve | + intersections in the plane, self-intersection |
 |---|---|---|---|---|
 | Correct | 0 | – | 173 | 212 |
 | Unsupported | 542 | – | 225 | 189 |
@@ -94,21 +94,21 @@ Die 542 Teile, deren erster Grund `skFitSpline` war (Ergebnisse von `5997914a`),
 | TranslationFailed | 0 | – | 8 | 7 |
 | Built | 0 | – | 5 | 6 |
 | Bug | 0 | – | 4 | 4 |
-| Timeout | 0 | – | 0 | 2 (zwei Teile von 60 bis 70 s, unter Last über der Grenze) |
+| Timeout | 0 | – | 0 | 2 (two parts of 60 to 70 s, above the limit under load) |
 
-Die neuen ersten Gründe der nicht korrekten Teile (letzte Spalte): Unsupported vor allem `shell` (24), `region query makeQuery CAP_FACE` (18), Imprint-Queries nach der Reihenfolge von Schnitten (17) und mit mehreren Regionen (17), `skText` (15), `face query makeQuery IMPRINT` (14), `extrude surfaceEntities` (11), `transform` (9); FeatureFailed vor allem Sweep `NotNormalToPath` (12) und `UnsupportedPath` (10) entlang Splines, Fillet `TooBig` (8), Sketch `Degenerate` (6, Fit-Punkte innerhalb der linearen Auflösung); Invalid 19 Extrudes, deren Flächenempfindlichkeit nicht konvergiert (siehe unten); ReferenceFailed sind STEP-Dateien der Referenz, die der Import nicht liest.
+The new first reasons of the parts that are not correct (last column): Unsupported mostly `shell` (24), `region query makeQuery CAP_FACE` (18), imprint queries by the order of intersections (17) and with several regions (17), `skText` (15), `face query makeQuery IMPRINT` (14), `extrude surfaceEntities` (11), `transform` (9); FeatureFailed mostly sweep `NotNormalToPath` (12) and `UnsupportedPath` (10) along splines, fillet `TooBig` (8), sketch `Degenerate` (6, fit points within the linear resolution); Invalid 19 extrudes whose area sensitivity does not converge (see below); ReferenceFailed are STEP files of the reference that the import does not read.
 
-## Offene Punkte
+## Open points
 
-- Erledigt (22.11.): Die Flächenempfindlichkeit (`area_sensitivity`, Toleranz der Fläche im Vergleich der Library) konvergierte auf Extrusionen von Splines mit Wendepunkten nicht. Ursache war nicht der Knick der Dichte √(2·(κ₁² + κ₂²)) entlang der Wendelinien allein, sondern die Regel der Quadratur, die jede Zelle gegen ihren Anteil am Ziel nach Fläche prüfte: An einer Linie mit Knick braucht das Zellen umgekehrt proportional zum Ziel (eine Glättung der Dichte verschiebt das nur), und das absolute Ziel von 1 % der Diagonale verlangte von einer Spline, die hin und her läuft (S bis zum 80-fachen der Diagonale), Stellen, die niemand liest. Jetzt schränkt das Ziel die Summe der Fehlerschätzungen ein, und S wird auf 1 % von sich selbst berechnet. Regel, Fälle und Messung: [quadrature.md](quadrature.md). 37 der 48 Teile sind korrekt, der Rest scheitert an der Referenz oder an anderen Blöcken.
-- Sweep entlang einer Spline: `NotNormalToPath` (das Profil steht nicht senkrecht auf dem Pfad, was CADFS nicht verlangt) und `UnsupportedPath` (eine NURBS-Strecke, deren Tangente sich um mehr als einen rechten Winkel dreht); die Strecke könnte an denselben Stellen geteilt werden wie für den Selbstschnitt.
-- Revolve einer Ellipse oder einer rationalen Kurve: weiter keine Fläche (`Sweep.Unsupported`); die Rotation als NURBS gilt nur für B-Splines ohne Gewichte. Eine eigene prozedurale Rotationsfläche würde die Näherung quer ersetzen, kostet aber einen neuen Flächentyp in jedem Algorithmus.
-- Zwei Splines, die fast aufeinander liegen und erst gegen ein Ende auseinanderlaufen (eine Spline und dieselbe ohne ihren letzten Punkt): Der allgemeine Weg ohne Vorzeichen entscheidet den Abschnitt nicht (`Sketch.IntersectionFailed`). Ein vorzeichenbehafteter Abstand von einer Spline bräuchte die Projektion; offen.
-- Projektion von B-Spline-Edges des Modells in einen Sketch (`Convert`) als Spline.
-- Eine Spline außerhalb des Sketches gibt ihm ihre Punkte und ihre Durchstoßpunkte, aber keine Projektion: [sketch-outside.md](sketch-outside.md).
-- Constraints auf der Spline (Punkt auf Kurve, Tangente an den Enden über die Ableitung) und Ableitungen als Griffe im Sketcher; das Werkzeug im Sketcher setzt nur Fit-Punkte (natürliche Enden).
-- Bugs unter den 542: Projektion auf eine Sweep-Fläche mit unbegrenztem Bereich (2, `Sweep Internal.Unspecified`), Loft (1), Klassifikation im Mirror (1).
+- Done (11-22): the area sensitivity (`area_sensitivity`, tolerance of the area in the comparison of the library) did not converge on extrusions of splines with inflection points. The cause was not the kink of the density √(2·(κ₁² + κ₂²)) along the inflection lines alone, but the rule of the quadrature, which checked every cell against its share of the target by area: at a line with a kink this needs cells inversely proportional to the target (a smoothing of the density only shifts this), and the absolute target of 1% of the diagonal demanded of a spline that runs back and forth (S up to 80 times the diagonal) digits nobody reads. Now the target bounds the sum of the error estimates, and S is computed to 1% of itself. Rule, cases and measurement: [quadrature.md](quadrature.md). 37 of the 48 parts are correct, the rest fail at the reference or at other blocks.
+- Sweep along a spline: `NotNormalToPath` (the profile is not perpendicular to the path, which CADFS does not require) and `UnsupportedPath` (a NURBS segment whose tangent turns by more than a right angle); the segment could be split at the same places as for the self-intersection.
+- Revolve of an ellipse or a rational curve: still no surface (`Sweep.Unsupported`); the revolution as NURBS holds only for B-splines without weights. A procedural surface of revolution of its own would replace the approximation across, but costs a new surface type in every algorithm.
+- Two splines that lie almost on each other and only diverge toward one end (a spline and the same one without its last point): the general path without a sign does not decide the section (`Sketch.IntersectionFailed`). A signed distance from a spline would need the projection; open.
+- Projection of B-spline edges of the model into a sketch (`Convert`) as a spline.
+- A spline outside the sketch gives it its points and its pierce points, but no projection: [sketch-outside.md](sketch-outside.md).
+- Constraints on the spline (point on curve, tangent at the ends via the derivative) and derivatives as handles in the sketcher; the tool in the sketcher sets only fit points (natural ends).
+- Bugs among the 542: projection onto a sweep surface with unbounded range (2, `Sweep Internal.Unspecified`), loft (1), classification in the mirror (1).
 
-## Messung der Stücke
+## Measurement of the pieces
 
-An der Spline durch (−30, 0), (0, 30), (30, 0), geteilt bei 10, 20 und 35 % des Parameters (Bug Report 2026-11-24-192723): Mit den Parametern des Originals weicht das Stück 10⁻¹⁴ mm ab, mit neuen zentripetalen Parametern 0,56, 1,19 und 2,45 mm.
+On the spline through (−30, 0), (0, 30), (30, 0), split at 10, 20 and 35% of the parameter (bug report 2026-11-24-192723): with the parameters of the original the piece deviates by 10⁻¹⁴ mm, with new centripetal parameters by 0.56, 1.19 and 2.45 mm.

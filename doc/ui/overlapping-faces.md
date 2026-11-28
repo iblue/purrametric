@@ -1,82 +1,82 @@
-# Aufeinanderliegende Faces
+# Overlapping faces
 
-Liegen Faces zweier Bodies an derselben Stelle, entscheidet der Tiefenpuffer Pixel für Pixel zufällig, welche zu sehen ist: Die Netze beider Faces weichen um Rundung voneinander ab und auf gekrümmten Flächen um ihren Sehnenfehler. Das Bild zeigt dann Rauschen oder Flecken einer Face in der anderen. Beispiele: das Ende eines Zylinders auf dem Sheet, bis zu dem er extrudiert wurde; ein Sheet, das auf der Face eines Solids liegt; ein Body, der an seinen eigenen Ort kopiert wurde.
+If faces of two bodies lie in the same place, the depth buffer decides randomly pixel by pixel which one is visible: the meshes of the two faces differ from each other by rounding, and on curved surfaces by their chord error. The image then shows noise or patches of one face in the other. Examples: the end of a cylinder on the sheet up to which it was extruded; a sheet lying on the face of a solid; a body copied to its own place.
 
-Dieses Dokument legt fest, was der Viewer an solchen Stellen zeigt und woran er sie erkennt. Es gilt für die schattierten Faces der aktiven Ansicht, in ihren Looks und in einer Analyse.
+This document specifies what the viewer shows at such places and how it recognizes them. It applies to the shaded faces of the active view, in their looks and in an analysis.
 
-## Regel
+## Rule
 
-**Von den Faces, die an einem Pixel aufeinanderliegen, zeigt das Bild genau einen Body: in Streifen abwechselnd den ersten und den letzten, die Streifen des letzten abgedunkelt.**
+**Of the faces that overlap at a pixel, the image shows exactly one body: in stripes alternately the first and the last, the stripes of the last darkened.**
 
-Die Begriffe der Regel:
+The terms of the rule:
 
-- **Tiefe einer Fläche:** Verglichen werden die Flächen, nicht ihre Netze. Die Tiefe eines Fragments ist die seines Punkts auf dem Dreieck, korrigiert um den Stich der Fläche über dem Dreieck entlang des Sehstrahls (siehe „Erkennung“). Zwei Netze derselben Fläche haben so an jedem Pixel fast dieselbe Tiefe, wie grob sie auch sind.
-- **Aufeinander:** Ein Fragment liegt auf der vordersten Fläche des Pixels, wenn seine Tiefe von deren Tiefe um nicht mehr abweicht, als beide Tiefen unsicher sind: um die Rundung der Tiefen und um den Fehler der Korrektur beider Fragmente. Ein ebenes Dreieck hat keinen Stich und keinen Fehler der Korrektur; für ebene Faces bleibt die Rundung. Der Vergleich gilt in beide Richtungen: Auch was weiter vor der vordersten Fläche liegt, liegt nicht auf ihr (das kommt nur am Rand eines Dreiecks vor, das die Mitte des Pixels nicht trifft).
-- **Teilnehmer:** die Fragmente, die der Pass der undurchsichtigen Faces zeichnet: nicht weggeschnitten, kein Glas.
-- **Erster und letzter Body:** Die Bodies sind in der Reihenfolge der Ansicht nummeriert. Der erste ist der mit der kleinsten Nummer unter denen, die am Pixel aufeinanderliegen, der letzte der mit der größten. Ein Cap (die Rückseite eines Solids, durch den Schnitt gesehen) hat die Nummer 0: Er steht für das Material vor dieser Rückseite und liegt damit vor allem, was auf ihr liegt.
-- **Streifen:** unter 45° im Bild, fest am Fenster, `OVERLAP_STRIPE_PIXELS` breit. Jeder Body erscheint in seinem Look mit seiner Hervorhebung. Die Streifen des letzten sind um `OVERLAP_SHADE` dunkler, damit die Schraffur auch zu sehen ist, wenn beide Bodies denselben Look haben.
+- **Depth of a surface:** The surfaces are compared, not their meshes. The depth of a fragment is that of its point on the triangle, corrected by the sag of the surface above the triangle along the view ray (see "Detection"). Two meshes of the same surface thus have almost the same depth at every pixel, however coarse they are.
+- **Overlapping:** A fragment lies on the nearest surface of the pixel if its depth deviates from that depth by no more than both depths are uncertain: by the rounding of the depths and by the error of the correction of both fragments. A planar triangle has no sag and no error of the correction; for planar faces the rounding remains. The comparison holds in both directions: what lies farther in front of the nearest surface does not lie on it either (this only occurs at the edge of a triangle that does not hit the center of the pixel).
+- **Participants:** the fragments that the pass of the opaque faces draws: not clipped away, no glass.
+- **First and last body:** The bodies are numbered in the order of the view. The first is the one with the smallest number among those that overlap at the pixel, the last the one with the largest. A cap (the back side of a solid, seen through the section) has the number 0: it stands for the material in front of this back side and thus lies in front of everything that lies on it.
+- **Stripes:** at 45° in the image, fixed to the window, `OVERLAP_STRIPE_PIXELS` wide. Each body appears in its look with its highlight. The stripes of the last are darker by `OVERLAP_SHADE`, so that the hatching is visible even when both bodies have the same look.
 
-## Fälle
+## Cases
 
-Alle Fälle folgen aus der Regel; keiner hat eine eigene Entscheidung im Code.
+All cases follow from the rule; none has a decision of its own in the code.
 
-| Was am Pixel aufeinanderliegt | Erster / letzter | Bild |
+| What overlaps at the pixel | First / last | Image |
 |---|---|---|
-| Faces eines Bodies (auch Vorder- und Rückseite einer dünnen Wand) | derselbe | wie ohne die Regel: der Tiefentest entscheidet |
-| Faces zweier Bodies mit verschiedenen Looks | die beiden | Streifen in beiden Looks, die des letzten dunkler |
-| Faces zweier Bodies mit demselben Look | die beiden | Streifen desselben Looks, hell und dunkel |
-| Faces von drei oder mehr Bodies | der mit der kleinsten und der mit der größten Nummer | Streifen dieser beiden; die dazwischen sind nicht zu sehen |
-| Cap und Faces anderer Bodies | Cap (0) / ein Body | nur der Cap: Er ist der erste und wird in keinem Streifen abgelöst |
-| Caps zweier Bodies | beide 0 | Cap, wie ohne die Regel |
-| Glas auf einer undurchsichtigen Face oder auf Glas | nimmt nicht teil | wie ohne die Regel: Glas liegt über dem Bild dahinter |
-| Zwei Flächen, die sich schneiden | entlang der Schnittkurve dünner als ein Pixel aufeinander | nichts zu sehen: Wer an einem solchen Pixel gezeigt wird, ändert das Bild nicht |
+| faces of one body (also front and back of a thin wall) | the same | as without the rule: the depth test decides |
+| faces of two bodies with different looks | the two | stripes in both looks, those of the last darker |
+| faces of two bodies with the same look | the two | stripes of the same look, light and dark |
+| faces of three or more bodies | the one with the smallest and the one with the largest number | stripes of these two; the ones in between are not visible |
+| cap and faces of other bodies | cap (0) / a body | only the cap: it is the first and is not replaced in any stripe |
+| caps of two bodies | both 0 | cap, as without the rule |
+| glass on an opaque face or on glass | does not participate | as without the rule: glass lies over the image behind it |
+| two surfaces that intersect | overlapping along the intersection curve, thinner than a pixel | nothing visible: who is shown at such a pixel does not change the image |
 
-Der Cap wird in keinem Streifen abgelöst, weil er nicht „ein Body unter zweien“ ist, sondern davor liegt: Die Regel zeigt den ersten und den letzten nur, wenn der erste kein Cap ist. Das ist die einzige Unterscheidung, und sie folgt aus der Nummer 0.
+The cap is not replaced in any stripe because it is not "one body of two" but lies in front: the rule shows the first and the last only if the first is not a cap. That is the only distinction, and it follows from the number 0.
 
-## Erkennung
+## Detection
 
-Der Viewer rechnet nur im Bildschirm; welche Faces dieselbe Fläche haben, weiß er nicht und fragt er nicht. Er erkennt die Stellen in zwei Pässen vor dem Schattieren, beide über die Faces der Ansicht, in voller Auflösung:
+The viewer computes only on screen; it does not know and does not ask which faces have the same surface. It detects the places in two passes before shading, both over the faces of the view, at full resolution:
 
-1. **Vorderste Fläche:** Für jedes Pixel die kleinste Tiefe einer Fläche unter den Teilnehmern und der Fehler ihrer Korrektur.
-2. **Nummern:** Für jedes Pixel die kleinste und die größte Nummer unter den Teilnehmern, die auf der vordersten Fläche liegen.
+1. **Nearest surface:** For each pixel the smallest depth of a surface among the participants and the error of its correction.
+2. **Numbers:** For each pixel the smallest and the largest number among the participants that lie on the nearest surface.
 
-Der Pass der Faces liest beides: Ein Fragment, das auf der vordersten Fläche liegt, wird nur gezeichnet, wenn sein Body der ist, den der Streifen zeigt.
+The pass of the faces reads both: a fragment lying on the nearest surface is drawn only if its body is the one the stripe shows.
 
-**Stich und Korrektur:** Die Eckpunkte eines Dreiecks liegen auf der Fläche, seine Seiten sind Sehnen. Der Stich einer Seite von Ecke i nach j folgt aus ihren Enden und den Normalen dort: s = e · (n_j − n_i) / 8 mit e = p_j − p_i, positiv, wo die Fläche über der Sehne zur Normalen hin liegt (für einen Kreisbogen bis auf einen Fehler dritter Ordnung im Winkel der Seite genau). Über dem Dreieck liegt die Fläche in baryzentrischen Koordinaten um h = 4 · (s₀₁ b₀ b₁ + s₁₂ b₁ b₂ + s₂₀ b₂ b₀) über der Ebene; das ist für jede quadratische Fläche durch die Ecken genau. Entlang des Sehstrahls sind das h / (n · w) mit der Normalen n am Fragment und der Richtung w zum Betrachter. Der Viewer rechnet die drei Stiche einmal je Dreieck aus dem Netz, das der Kernel liefert, und legt sie in die Eckdaten.
+**Sag and correction:** The vertices of a triangle lie on the surface, its sides are chords. The sag of a side from corner i to j follows from its ends and the normals there: s = e · (n_j − n_i) / 8 with e = p_j − p_i, positive where the surface lies above the chord toward the normal (for a circular arc exact up to an error of third order in the angle of the side). Above the triangle, in barycentric coordinates, the surface lies h = 4 · (s₀₁ b₀ b₁ + s₁₂ b₁ b₂ + s₂₀ b₂ b₀) above the plane; this is exact for every quadratic surface through the corners. Along the view ray that is h / (n · w) with the normal n at the fragment and the direction w to the viewer. The viewer computes the three sags once per triangle from the mesh the kernel delivers and puts them into the vertex data.
 
-**Tiefe aus der Position:** Die Tiefe des Punkts wird aus seiner Position gerechnet, nicht aus dem Fragment gelesen. Die Tiefe des Fragments enthält den Polygon-Offset seines Passes, und der wächst mit der Neigung des Dreiecks: Zwei Netze derselben Fläche bekämen verschiedene Offsets, mehr als die Korrektur ausgleicht.
+**Depth from the position:** The depth of the point is computed from its position, not read from the fragment. The depth of the fragment contains the polygon offset of its pass, and that grows with the slope of the triangle: two meshes of the same surface would get different offsets, more than the correction compensates.
 
-**Fehler der Korrektur:** `SAG_MODEL_ERROR` mal der größte Stich des Dreiecks, entlang des Strahls. Gemessen stimmen zwei verschiedene Netze einer Regelfläche nach der Korrektur auf 3 bis 9 % ihres Abstands ohne Korrektur überein (Seiten bis 18° Winkel).
+**Error of the correction:** `SAG_MODEL_ERROR` times the largest sag of the triangle, along the ray. Measured, two different meshes of a ruled surface agree after the correction to 3 to 9% of their distance without correction (sides up to 18° angle).
 
-**Flach gesehen:** Wo die Fläche fast in Blickrichtung liegt, wächst h / (n · w) über alle Grenzen und trifft der Strahl die Fläche nicht mehr dort, wo das Modell erster Ordnung sie erwartet. Die Korrektur rechnet mit mindestens `SAG_MIN_FACING` für |n · w|.
+**Seen edge-on:** Where the surface lies almost in the viewing direction, h / (n · w) grows beyond all bounds and the ray no longer meets the surface where the first-order model expects it. The correction uses at least `SAG_MIN_FACING` for |n · w|.
 
-## Grenzen
+## Limits
 
-- **Dünner als die Unsicherheit:** Zwei verschiedene Flächen, die enger beieinanderliegen als die Unsicherheit ihrer Tiefen, gelten als aufeinanderliegend. Für ebene Faces sind das etwa 30 Stufen des Tiefenpuffers (bei einem Modell von 300 mm rund ein Mikrometer), für gekrümmte ein Achtel des Stichs beider Netze, also ein Bruchteil eines Pixels, solange die Netze zur Ansicht passen.
-- **Am Umriss:** Innerhalb der letzten Grade vor dem Umriss einer gekrümmten Fläche (|n · w| < `SAG_MIN_FACING`) können sich zwei Netze derselben Fläche weiter unterscheiden, als die Korrektur ausgleicht. Dort kann ein schmaler Rand ohne Streifen bleiben.
-- **Mehr als 2047 Bodies:** Die Nummern laufen von 1 bis 2047 und beginnen dann von vorn (die Pässe halten sie in halber Genauigkeit). Zwei Bodies mit derselben Nummer werden wie einer behandelt.
-- **Einfache Schattierung:** Solange die Programme übersetzt werden, zeichnet der Viewer die Faces ohne die Regel.
-- **Geist der Vorschau:** Der durchscheinende Geist einer Änderung liegt über dem Bild und nimmt nicht teil.
+- **Thinner than the uncertainty:** Two different surfaces that lie closer together than the uncertainty of their depths count as overlapping. For planar faces that is about 30 steps of the depth buffer (for a model of 300 mm about one micrometer), for curved ones an eighth of the sag of both meshes, i.e. a fraction of a pixel, as long as the meshes fit the view.
+- **At the silhouette:** Within the last degrees before the silhouette of a curved surface (|n · w| < `SAG_MIN_FACING`), two meshes of the same surface can differ by more than the correction compensates. A narrow rim without stripes can remain there.
+- **More than 2047 bodies:** The numbers run from 1 to 2047 and then start over (the passes hold them in half precision). Two bodies with the same number are treated as one.
+- **Simple shading:** As long as the programs are being compiled, the viewer draws the faces without the rule.
+- **Ghost of the preview:** The translucent ghost of a change lies over the image and does not participate.
 
-## Wo es im Code steht
+## Where it is in the code
 
-- `scene/face-corners.ts`: die Stiche je Seite eines Dreiecks in den Eckdaten (`expandFaceCorners`).
-- `scene/view-geometry.ts`: die Nummer des Bodies je Face (`bodyNumber`) im Zustand ihres Slots.
-- `render/shaders/overlap.ts`: die Tiefe einer Fläche (`SURFACE_DEPTH`), wann zwei aufeinanderliegen (`ON_NEAREST`) und was ein Pass davon zeigt (`FACE_OVERLAP`).
-- `render/shaders/overlap-passes.ts` und `render/face-overlap.ts`: die beiden Pässe (`FaceOverlap.prepare`).
-- `render/shaders/surface.ts`, `render/shaders/analysis.ts`: die Pässe, die die Faces schattieren, wenden `FACE_OVERLAP` an.
+- `scene/face-corners.ts`: the sags per side of a triangle in the vertex data (`expandFaceCorners`).
+- `scene/view-geometry.ts`: the number of the body per face (`bodyNumber`) in the state of its slot.
+- `render/shaders/overlap.ts`: the depth of a surface (`SURFACE_DEPTH`), when two overlap (`ON_NEAREST`) and what a pass shows of it (`FACE_OVERLAP`).
+- `render/shaders/overlap-passes.ts` and `render/face-overlap.ts`: the two passes (`FaceOverlap.prepare`).
+- `render/shaders/surface.ts`, `render/shaders/analysis.ts`: the passes that shade the faces apply `FACE_OVERLAP`.
 
-## Kosten
+## Cost
 
-Nur für Ansichten mit Faces von mindestens zwei Bodies: zwei weitere Durchläufe der Faces je Bild (ohne Schattierung) und zwei Texturen in der Größe des Zeichenpuffers (zwei 32-Bit-Floats und zwei 16-Bit-Floats je Pixel, dazu der Tiefenpuffer des ersten Passes). Eine Ansicht mit einem Body zeichnet wie bisher. Die Stiche kosten jede Ansicht 12 Bytes je Ecke eines Dreiecks (76 statt 64).
+Only for views with faces of at least two bodies: two more passes over the faces per frame (without shading) and two textures of the size of the drawing buffer (two 32-bit floats and two 16-bit floats per pixel, plus the depth buffer of the first pass). A view with one body draws as before. The sags cost every view 12 bytes per corner of a triangle (76 instead of 64).
 
-## Konstanten
+## Constants
 
-| Name | Wert | Bedeutung |
+| Name | Value | Meaning |
 |---|---|---|
-| `OVERLAP_STRIPE_PIXELS` | 4 | Breite eines Streifens in CSS-Pixeln: breit genug, dass der Look in einem Streifen zu erkennen ist, schmal genug, dass auch eine kleine Stelle mehrere Streifen zeigt |
-| `OVERLAP_SHADE` | 0,7 | Faktor auf das Licht der Streifen des letzten Bodies: dunkel genug, dass die Streifen bei gleichem Look zu sehen sind, hell genug, dass der Look des letzten Bodies zu erkennen bleibt |
-| `SAG_MODEL_ERROR` | 1/8 | Fehler der Korrektur als Anteil des größten Stichs eines Dreiecks: über den gemessenen 9 % |
-| `SAG_MIN_FACING` | 1/8 | kleinstes \|n · w\| der Korrektur, etwa 83° zur Blickrichtung |
-| `OVERLAP_DEPTH_STEPS` | 32 Stufen des Tiefenpuffers | Rundung der Tiefen zweier Netze aus einfach genauen Punkten und ihrer Interpolation |
-| `BODY_NUMBERS` | 2047 | Nummern, die ein 16-Bit-Float genau hält, ohne die 0 des Caps |
+| `OVERLAP_STRIPE_PIXELS` | 4 | width of a stripe in CSS pixels: wide enough that the look can be recognized in a stripe, narrow enough that even a small place shows several stripes |
+| `OVERLAP_SHADE` | 0.7 | factor on the light of the stripes of the last body: dark enough that the stripes are visible with the same look, light enough that the look of the last body remains recognizable |
+| `SAG_MODEL_ERROR` | 1/8 | error of the correction as a share of the largest sag of a triangle: above the measured 9% |
+| `SAG_MIN_FACING` | 1/8 | smallest \|n · w\| of the correction, about 83° to the viewing direction |
+| `OVERLAP_DEPTH_STEPS` | 32 steps of the depth buffer | rounding of the depths of two meshes from single-precision points and their interpolation |
+| `BODY_NUMBERS` | 2047 | numbers that a 16-bit float holds exactly, without the 0 of the cap |

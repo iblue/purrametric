@@ -1,52 +1,52 @@
-# Doku schreiben
+# Writing docs
 
-Diese Datei beschreibt, wie der Code des Kernels dokumentiert wird: was in einen Doc-Kommentar gehört, wie Testfälle für die Doku vorgegeben werden, wie ein Algorithmus seine Schritte aufzeichnet und was vor einem Commit geprüft wird.
+This file describes how the code of the kernel is documented: what belongs in a doc comment, how test cases for the docs are specified, how an algorithm records its steps and what is checked before a commit.
 
-Der Grundsatz: **Die Doku hat keinen eigenen Inhalt, den man vergessen könnte.** Texte stehen als Doc-Kommentare am Code. Bilder, Zahlen, Schritte, Zeiten und Aufrufer entstehen beim Bau aus dem Kernel und werden nie von Hand gepflegt.
+The principle: **the docs have no content of their own that could be forgotten.** Texts live as doc comments on the code. Images, numbers, steps, times and callers are produced from the kernel during the build and are never maintained by hand.
 
-## Was wo steht
+## What lives where
 
-| Inhalt | Ort | Sprache |
+| Content | Place | Language |
 |---|---|---|
-| Regeln für Code und Arbeitsweise | `AGENTS.md` | Deutsch |
-| Projekt, Aufbau, Start | `README.md` | Deutsch |
-| Vertrag und Verhalten einer Funktion | Doc-Kommentar am Code | Englisch |
-| Testfälle der Doku | `kernel/walkthroughs/blend.toml`, `surface_intersect.toml` | Englisch |
-| Erklärtext und Code-Ausschnitt eines Schritts | `kernel/walkthroughs/steps.toml` | Englisch |
-| Welche Seite welches Instrument zeigt | `kernel/walkthroughs/pages.toml` | Englisch |
-| Text und Werte eines Laufs | `Trace::step` im Code | Englisch |
-| Generator der Seiten | `tools/walkthroughs/` | Englisch |
-| Gebaute Doku | `kernel/target/walkthroughs` | Englisch, von git ignoriert |
+| rules for code and way of working | `AGENTS.md` (`CLAUDE.md` is a symlink to it) | English |
+| project, structure, start | `README.md` | English |
+| contract and behavior of a function | doc comment on the code | English |
+| test cases of the docs | `kernel/walkthroughs/blend.toml`, `surface_intersect.toml` | English |
+| explanatory text and code excerpt of a step | `kernel/walkthroughs/steps.toml` | English |
+| which page shows which instrument | `kernel/walkthroughs/pages.toml` | English |
+| text and values of a run | `Trace::step` in the code | English |
+| generator of the pages | `tools/walkthroughs/` | English |
+| built docs | `kernel/target/walkthroughs` | English, ignored by git |
 
-Die gebaute Doku ist vollständig Englisch, weil sie aus dem Code entsteht. Der Code verweist nicht auf die Markdowns.
+The built docs are entirely English, because they are produced from the code. The code does not refer to the Markdown files.
 
-## Stand
+## Status
 
-Alles unten ist im Repository, mit zwei Ausnahmen:
+Everything below is in the repository, with two exceptions:
 
-| Baustein | Stand |
+| Building block | Status |
 |---|---|
-| Lint, der `# Parameters` und `# Examples` an jeder öffentlichen Funktion verlangt | geplant |
-| Konstante `Step` im Code, damit jeder Schritt in einem Fall feuern muss | geplant |
+| lint that requires `# Parameters` and `# Examples` on every public function | planned |
+| constant `Step` in the code, so that every step must fire in a case | planned |
 
-`# Parameters`, `# Returns` und `# Examples` sind bisher an 9 Funktionen vollständig. Neuer Code hält sich daran, vorhandener wird Crate für Crate von unten nach oben nachgezogen.
+`# Parameters`, `# Returns` and `# Examples` are complete on 9 functions so far. New code follows this, existing code is brought up to date crate by crate from the bottom up.
 
-## Der Doc-Kommentar
+## The doc comment
 
-Ein Doc-Kommentar beginnt mit dem, was die Funktion tut, und zwar so, dass man sie ohne den Code benutzen kann. Danach folgen die Abschnitte in dieser Reihenfolge.
+A doc comment begins with what the function does, in such a way that it can be used without the code. Then come the sections in this order.
 
-Designentscheidungen stehen nicht im Code: keine Kommentare mit `Decision:`, `Deviation:`, `Rejected:` oder `Why:`, keine verworfenen Alternativen, keine Abweichungen von einem Plan, keine Messprotokolle und keine Geschichte eines Falls (Bug-Reports, Suite-Läufe, Datumsangaben). Ein Kommentar sagt, was der Code tut, unter welchen Bedingungen und mit welchen Grenzen. Warum er es so tut und was verworfen wurde, steht in der Commit-Message, bei größeren Entwürfen in einem Markdown unter `doc/`.
+Design decisions do not live in the code: no comments with `Decision:`, `Deviation:`, `Rejected:` or `Why:`, no rejected alternatives, no deviations from a plan, no measurement logs and no history of a case (bug reports, suite runs, dates). A comment says what the code does, under which conditions and with which limits. Why it does it this way and what was rejected goes into the commit message, for larger designs into a Markdown file under `doc/`.
 
-| Abschnitt | Inhalt | Pflicht |
+| Section | Content | Required |
 |---|---|---|
-| `# Parameters` | jeder Parameter der Signatur | wenn es Parameter gibt |
-| `# Returns` | was das Ergebnis bedeutet, nicht nur sein Typ | wenn es ein Ergebnis gibt |
-| `# Preconditions` | was der Aufrufer garantiert; verletzt = Bug | wenn es welche gibt |
-| `# Errors` | jede Art des Scheiterns und wann sie eintritt | wenn es ein `Result` ist |
-| `# Cost` | Komplexität, Auswertungen, Allokationen | wo die Doku Kosten nennt |
-| `# Examples` | ein Aufruf als Doctest | jede öffentliche Funktion |
+| `# Parameters` | every parameter of the signature | if there are parameters |
+| `# Returns` | what the result means, not just its type | if there is a result |
+| `# Preconditions` | what the caller guarantees; violated = bug | if there are any |
+| `# Errors` | every kind of failure and when it occurs | if it is a `Result` |
+| `# Cost` | complexity, evaluations, allocations | where the docs name costs |
+| `# Examples` | a call as a doctest | every public function |
 
-Ein vollständiges Beispiel:
+A complete example:
 
 ````rust
 /// A root of `f` in [a, b], where f(a) and f(b) have different signs.
@@ -84,34 +84,34 @@ Ein vollständiges Beispiel:
 pub fn find_in(mut f: impl FnMut(f64) -> (f64, f64), a: f64, b: f64, target: f64) -> Result<f64, SolveError> {
 ````
 
-### Parameter
+### Parameters
 
-Jede Zeile hat die Form ``- `name`: meaning``, Folgezeilen sind eingerückt. Der Seitengenerator hält an, wenn die Liste nicht zur Signatur passt, in beide Richtungen. `self` wird nicht aufgeführt.
+Each line has the form ``- `name`: meaning``, continuation lines are indented. The page generator stops if the list does not match the signature, in both directions. `self` is not listed.
 
-Die Beschreibung sagt, was der Parameter im Algorithmus bewirkt, und nennt die Einheit. `tol: the tolerance` sagt nichts, was nicht schon im Namen steht. `tol: the distance within which the surfaces count as meeting, in model units` erklärt ihn. Bei einer Closure steht, womit sie aufgerufen wird und was sie liefert. Wo ein Wert eine Abwägung ist, steht auch sie da, z. B. `A larger L costs evaluations, a smaller one can lose zeros.`
+The description says what the parameter does in the algorithm and names the unit. `tol: the tolerance` says nothing that is not already in the name. `tol: the distance within which the surfaces count as meeting, in model units` explains it. For a closure it says what it is called with and what it returns. Where a value is a trade-off, that is stated too, e.g. `A larger L costs evaluations, a smaller one can lose zeros.`
 
-### Beispiele
+### Examples
 
-Ein Beispiel ist ein Doctest und läuft mit `cargo test --doc`, kann also nicht veralten.
+An example is a doctest and runs with `cargo test --doc`, so it cannot become outdated.
 
-- Es zeigt den typischen Aufruf mit realistischen Werten und prüft das Ergebnis mit `assert`.
-- Es erklärt in einem Kommentar, warum das Ergebnis richtig ist, z. B. warum genau zwei Schnittpunkte herauskommen.
-- Aufbau, der vom Aufruf ablenkt, wird mit `# ` versteckt, wie in rustdoc. Der Aufruf selbst und alles, was man für ihn braucht, bleibt sichtbar.
-- Eine private Funktion lässt sich nicht als Doctest aufrufen. Ihre Seite zeigt stattdessen automatisch ihren ersten echten Aufruf.
+- It shows the typical call with realistic values and checks the result with `assert`.
+- It explains in a comment why the result is right, e.g. why exactly two intersection points come out.
+- Setup that distracts from the call is hidden with `# `, as in rustdoc. The call itself and everything needed for it stays visible.
+- A private function cannot be called as a doctest. Its page instead automatically shows its first real call.
 
-### Wie viel eine Funktion braucht
+### How much a function needs
 
-| Stufe | Beispiele | Doku |
+| Level | Examples | Docs |
 |---|---|---|
-| Operation | `OperationsWorld::blend` | alle Abschnitte, Katalog mit Leiter und jedem Fehler, Walkthrough |
-| Algorithmus | `GeometricAlgorithmsSurface::intersect`, `Lipschitz::isolate` | alle Abschnitte, Walkthrough bis in die Numerik |
-| Funktion | `Surface::foot` | alle Abschnitte, Doctest |
-| Privater Helfer | `Search::seed` | Beschreibung und Parameter |
-| Getter und Setter | ein Feld lesen oder setzen | nichts, sie bekommen keine eigene Seite |
+| operation | `OperationsWorld::blend` | all sections, catalog with ladder and every error, walkthrough |
+| algorithm | `GeometricAlgorithmsSurface::intersect`, `Lipschitz::isolate` | all sections, walkthrough down into the numerics |
+| function | `Surface::foot` | all sections, doctest |
+| private helper | `Search::seed` | description and parameters |
+| getters and setters | read or set a field | nothing, they get no page of their own |
 
-## Testfälle vorgeben
+## Specifying test cases
 
-Pro Funktion mit Walkthrough gibt es eine Katalogdatei in `kernel/walkthroughs/`. Ein Fall ist kein zweites Testsystem: Er zeigt auf einen vorhandenen Part-Test (`part`), einen Intersection-Test (`test`) oder ein kleines Modell (`model`) und nennt die Stopps seines Parameters mit dem Ergebnis, das jeder Stopp liefern muss.
+For each function with a walkthrough there is a catalog file in `kernel/walkthroughs/`. A case is not a second test system: it points to an existing part test (`part`), an intersection test (`test`) or a small model (`model`) and names the stops of its parameter with the result that each stop must deliver.
 
 ```toml
 function = "OperationsWorld::blend"
@@ -129,18 +129,18 @@ error = "Operation.Blend.ConsumesBody"
 reason = "The second defence behind the check of the contact curves: no test reaches it."
 ```
 
-- **`group`:** `ladder` für die Leiter, `error` für einen Fehlerfall, `bug` für einen Fehler des Kernels, den ein Scan gefunden hat.
-- **`why`:** ein Satz, was dieser Fall Neues zeigt. Fällt dieser Satz schwer, zeigt der Fall nichts Neues.
-- **Leiter:** Sie beginnt beim einfachsten Fall und steigert sich in der Reihenfolge, in der man den Algorithmus verstehen soll, z. B. Würfel, Würfel mit Loch, Mitre, Eckkappe, Freiform, Freiform mit Mitre und Kappe.
-- **Fehlerfall:** Er enthält den letzten guten Stopp vor dem Fehler, denn das zeigt die Grenze.
-- **Jeder Fehler braucht ein Beispiel:** Ein `match` ohne Default-Arm im Code des Katalogs lässt eine neue Variante nicht kompilieren, bis sie einen Fall oder einen begründeten Eintrag `[[uncovered]]` hat.
-- **`[[uncovered]]`:** Der Grund nennt, warum es kein Beispiel gibt. „Noch nicht gemacht“ ist kein Grund.
+- **`group`:** `ladder` for the ladder, `error` for an error case, `bug` for an error of the kernel that a scan has found.
+- **`why`:** one sentence on what this case shows that is new. If this sentence is hard to write, the case shows nothing new.
+- **Ladder:** it begins with the simplest case and increases in the order in which the algorithm is to be understood, e.g. cube, cube with hole, mitre, corner cap, free form, free form with mitre and cap.
+- **Error case:** it contains the last good stop before the error, because that shows the limit.
+- **Every error needs an example:** a `match` without a default arm in the code of the catalog does not let a new variant compile until it has a case or a justified entry `[[uncovered]]`.
+- **`[[uncovered]]`:** the reason says why there is no example. "Not done yet" is not a reason.
 
-Kandidaten für Fehlerfälle liefert der Fehler-Scan, der alle Parts mit Fillet über eine Reihe von Radien laufen lässt. Bricht er mit `Internal.*` ab, ist das ein Bug des Kernels und kein Fehlerfall für den Anwender.
+Candidates for error cases come from the error scan, which runs all parts with fillet over a range of radii. If it aborts with `Internal.*`, that is a bug of the kernel and not an error case for the user.
 
-## Schritte aufzeichnen
+## Recording steps
 
-Ein Walkthrough ist ein aufgezeichneter Lauf des echten Kernels. Jede Phase eines Algorithmus zeichnet sich mit `Trace::step` auf:
+A walkthrough is a recorded run of the real kernel. Each phase of an algorithm records itself with `Trace::step`:
 
 ```rust
 Trace::step(Module::GeometricAlgorithms, "ssi.seed", || {
@@ -151,97 +151,97 @@ Trace::step(Module::GeometricAlgorithms, "ssi.seed", || {
 });
 ```
 
-- **Schlüssel:** `<Bereich>.<Schritt>`, z. B. `blend.B1`, `ssi.seed`, `num.isolate`. Er ist stabil, denn Snapshots und Links hängen an ihm.
-- **Closure:** Alles, was nur die Doku braucht (Text, Klon einer World), wird in der Closure berechnet. Sie läuft nur auf der Stufe `Full`, deshalb kostet ein Schritt sonst nur eine Abfrage.
-- **Ergebnis unverändert:** Ein Schritt ändert nie das Ergebnis. Der Test-Runner vergleicht die Ergebnisse der Trace-Stufen innerhalb der Toleranz zweier gleicher Formen.
-- **Rollen:** `Tagged::new` gibt einem Wert seine Rolle und damit Farbe und Darstellung. `uv.*` zeichnet in die Parameterebene, `plot.*` in den Plot, alles andere in die 3D-Ansicht.
-- **Erklärtext:** Jeder Schlüssel hat einen Eintrag in `kernel/walkthroughs/steps.toml` mit Titel, Text und dem Code, der den Schritt tut. Fehlt die Zeile `anchor` im Code, hält der Bau an.
-- **Zeitpunkt:** Ein Schritt steht am Ende seiner Arbeit, dann ist sein Δ ihre Dauer. Wird er erst nachträglich aufgezeichnet, nimmt er mit `Trace::step_at` die Zeit, zu der die Arbeit endete. Ohne das stünden z. B. alle Ebenen einer Unterteilung auf demselben Zeitpunkt.
-- **Seite einer Funktion:** Läuft eine Funktion innerhalb einer Operation, zeigt `steps` in `pages.toml` auf ihrer Seite nur die Schritte, deren Schlüssel so beginnen, und die Kamera folgt dem, was der Schritt zeichnet. Schritte in tieferen Crates (z. B. `fold.*` in `pm-geometry`) zeichnen mit den Werten aus `pm-numerics`, weil die Tessellierung darüber liegt.
-- **Solver:** Sie laufen zu oft, um immer aufzuzeichnen. Wer einen Solver erklären will, legt `Trace::detail` um genau den einen Aufruf.
-- **Kein Mehraufwand ohne Aufzeichnung:** Was außerhalb einer Closure nur für die Doku gesammelt wird, steht hinter `Trace::records_steps()`.
+- **Key:** `<area>.<step>`, e.g. `blend.B1`, `ssi.seed`, `num.isolate`. It is stable, because snapshots and links depend on it.
+- **Closure:** everything only the docs need (text, clone of a World) is computed in the closure. It runs only at the level `Full`, so otherwise a step costs only a check.
+- **Result unchanged:** a step never changes the result. The test runner compares the results of the trace levels within the tolerance of two equal shapes.
+- **Roles:** `Tagged::new` gives a value its role and thus color and representation. `uv.*` draws into the parameter plane, `plot.*` into the plot, everything else into the 3D view.
+- **Explanatory text:** every key has an entry in `kernel/walkthroughs/steps.toml` with title, text and the code that does the step. If the line `anchor` is missing in the code, the build stops.
+- **Point in time:** a step stands at the end of its work, then its Δ is its duration. If it is recorded only afterwards, it takes the time at which the work ended with `Trace::step_at`. Without that, e.g. all levels of a subdivision would stand at the same point in time.
+- **Page of a function:** if a function runs within an operation, `steps` in `pages.toml` shows on its page only the steps whose keys begin that way, and the camera follows what the step draws. Steps in deeper crates (e.g. `fold.*` in `pm-geometry`) draw with the values from `pm-numerics`, because the tessellation lies above.
+- **Solvers:** they run too often to always record. Whoever wants to explain a solver puts `Trace::detail` around exactly the one call.
+- **No overhead without recording:** what is collected outside a closure only for the docs stands behind `Trace::records_steps()`.
 
-Geometrie, die der Kernel nicht ohnehin hat, gehört in einen eigenen `TraceValue`, der erst beim Zeichnen rechnet. So ist `TracedSideField` gebaut, und deshalb entsteht das Vorzeichenfeld für jede Suche an einer Stelle, statt im Generator nachgebaut zu werden.
+Geometry the kernel does not have anyway belongs in a `TraceValue` of its own, which computes only when drawing. `TracedSideField` is built this way, and that is why the sign field for every search arises in one place instead of being rebuilt in the generator.
 
-## Zeiten
+## Times
 
-Die Zeiten eines Schritts kommen aus einem eigenen Lauf auf der Stufe `TraceLevel::Steps`, die nur Schlüssel und Uhrzeit festhält. Ein Lauf auf `Full` wäre falsch, weil er auch die Kopien für die Bilder misst. Pro Stopp zählt der Median aus `TIMING_RUNS` Läufen, und die Reihenfolge der Schlüssel muss der des Laufs auf `Full` gleichen.
+The times of a step come from a separate run at the level `TraceLevel::Steps`, which records only key and clock time. A run at `Full` would be wrong, because it also measures the copies for the images. Per stop the median of `TIMING_RUNS` runs counts, and the order of the keys must equal that of the run at `Full`.
 
-Zeiten hängen von der Maschine ab. Deshalb stehen sie in der gebauten Doku, aber nie in einem Snapshot. Ein Stopp, der beim Bau nicht neu läuft (siehe [Bauen und lesen](#bauen-und-lesen)), behält die Zeiten seines letzten Laufs.
+Times depend on the machine. Therefore they are in the built docs, but never in a snapshot. A stop that does not run anew during the build (see [Building and reading](#building-and-reading)) keeps the times of its last run.
 
-## Prüfen
+## Checking
 
-| Was abweichen kann | Was es abfängt |
+| What can deviate | What catches it |
 |---|---|
-| Bilder und Zahlen | nichts nötig, sie werden beim Bau erzeugt |
-| Aufrufer | nichts nötig, sie kommen beim Bau aus `rust-analyzer` |
-| Code-Beispiele | `cargo test --doc` |
-| Parameter gegen Signatur | Seitengenerator, später ein Lint |
-| Links | Prüfung am Ende des Baus |
-| Ergebnis eines Falls | `expect` im Katalog |
-| Ablauf eines Algorithmus | `.steps`-Snapshot in `kernel/walkthroughs/steps`, rot bis `approve`; verglichen wird, was ein Schritt sagt: derselbe Text, Zählungen gleich, gemessene Zahlen innerhalb 1 % |
-| Neuer Fehler | `match` ohne Default-Arm |
-| Trace ändert das Ergebnis | Vergleich der Läufe im Test-Runner, innerhalb der Toleranz |
-| Prosa, die falsch wird | niemand, siehe unten |
+| images and numbers | nothing needed, they are produced during the build |
+| callers | nothing needed, they come from `rust-analyzer` during the build |
+| code examples | `cargo test --doc` |
+| parameters against signature | page generator, later a lint |
+| links | check at the end of the build |
+| result of a case | `expect` in the catalog |
+| flow of an algorithm | `.steps` snapshot in `kernel/walkthroughs/steps`, red until `approve`; compared is what a step says: the same text, counts equal, measured numbers within 1% |
+| new error | `match` without a default arm |
+| trace changes the result | comparison of the runs in the test runner, within the tolerance |
+| prose that becomes wrong | nobody, see below |
 
-Kataloge und Snapshots laufen in `cargo test --workspace` mit (`kernel/crates/testing/tests/walkthroughs.rs`, etwa eine Minute). Geänderte Snapshots schreibt `walkthrough <kernel> <output> approve`, Binary aus `pm-testing`.
+Catalogs and snapshots run as part of `cargo test --workspace` (`kernel/crates/testing/tests/walkthroughs.rs`, about one minute). Changed snapshots are written by `walkthrough <kernel> <output> approve`, binary from `pm-testing`.
 
-**Die eine Lücke:** Ob Prosa noch stimmt, prüft keine Maschine. Deshalb ist `approve` keine Formsache. Wer einen geänderten Snapshot freigibt, liest den geänderten Schritt neben seinem Text und dem Doc-Kommentar der Funktion und zieht beides nach, wenn es nicht mehr stimmt.
+**The one gap:** whether prose is still right is checked by no machine. Therefore `approve` is not a formality. Whoever approves a changed snapshot reads the changed step next to its text and the doc comment of the function and updates both if they are no longer right.
 
-## Bauen und lesen
+## Building and reading
 
-Die Doku wird lokal gebaut und bleibt lokal. Sie liegt in `kernel/target/walkthroughs` und wird nicht veröffentlicht. Geöffnet wird sie über `Docs` im Tab `Debug` der App oder direkt über `index.html` aus dem Dateisystem. Sie lädt nichts von außen, auch keine Bibliotheken und keine Schriften.
+The docs are built locally and stay local. They live in `kernel/target/walkthroughs` and are not published. They are opened via `Docs` in the tab `Debug` of the app or directly via `index.html` from the file system. They load nothing from outside, no libraries and no fonts either.
 
-Gebaut wird mit `npm run docs` in `app/`. Das braucht `rust-analyzer` und läuft nicht bei `cargo build` oder `npm run dev` mit:
+The build is `npm run docs` in `app/`. It needs `rust-analyzer` and does not run as part of `cargo build` or `npm run dev`:
 
-1. Die Kataloge laufen: Stopps auf `Full`, Zeiten auf `Steps`, Prüfung gegen Erwartung und Snapshot. Ein Stopp, der nicht liefert, was der Katalog sagt (oder dessen Schritte nicht freigegeben sind), hält den Bau nicht an: Seine Seite zeigt ihn mit ✗ und der Erwartung, und der Bau meldet es am Ende. Der Bau hält nur an, wenn die Aufzeichnung selbst abbricht.
-2. `rust-analyzer lsif` liefert alle Referenzen.
-3. Der Generator schreibt eine Seite pro Funktion, eine pro Quelldatei und den Index.
-4. Vite bündelt three.js in ein klassisches Skript, weil ein Browser von der Platte keine Module lädt.
-5. Eine Prüfung stellt sicher, dass kein interner Link ins Leere geht.
+1. The catalogs run: stops at `Full`, times at `Steps`, check against expectation and snapshot. A stop that does not deliver what the catalog says (or whose steps are not approved) does not stop the build: its page shows it with ✗ and the expectation, and the build reports it at the end. The build stops only if the recording itself aborts.
+2. `rust-analyzer lsif` delivers all references.
+3. The generator writes one page per function, one per source file and the index.
+4. Vite bundles three.js into a classic script, because a browser does not load modules from disk.
+5. A check ensures that no internal link leads nowhere.
 
-Ohne Build antwortet der Entwicklungsserver unter `Docs` mit 404. Die Doku ist ein Build-Ergebnis, `cargo clean` löscht sie.
+Without a build, the development server answers with 404 under `Docs`. The docs are a build result, `cargo clean` deletes them.
 
-Eine Stufe, deren Eingaben sich nicht geändert haben, läuft nicht noch einmal. Entschieden wird nach dem Inhalt der Eingaben, die Schlüssel liegen in `kernel/target/walkthroughs-work`:
+A stage whose inputs have not changed does not run again. The decision is made by the content of the inputs; the keys are in `kernel/target/walkthroughs-work`:
 
-| Stufe | Läuft neu, wenn sich das ändert | Dauer |
+| Stage | Runs anew when this changes | Duration |
 |---|---|---|
-| Binary | Code ohne Kommentare, den der Compiler für das Binary gelesen hat; Manifest, Lockfile, Toolchain; Parts | etwa 1 Minute nach einer Änderung tief im Kernel |
-| Stopp eines Falls | wie Binary, dazu seine eigenen Zeilen im Katalog (Part, Modell, Test, Parameter, Erwartung) und sein Snapshot | alle Stopps etwa 50 Sekunden |
-| Semantischer Index | der genaue Text des Quellcodes, denn er nennt Zeilen | etwa 75 Sekunden |
-| Paket eines Falls | seine Aufzeichnung, `pack.py` | alle Fälle etwa 15 Sekunden |
-| Seiten, Link-Prüfung | laufen immer | etwa 7 Sekunden |
+| binary | code without comments that the compiler read for the binary; manifest, lockfile, toolchain; parts | about 1 minute after a change deep in the kernel |
+| stop of a case | as binary, plus its own lines in the catalog (part, model, test, parameters, expectation) and its snapshot | all stops about 50 seconds |
+| semantic index | the exact text of the source code, because it names lines | about 75 seconds |
+| package of a case | its recording, `pack.py` | all cases about 15 seconds |
+| pages, link check | always run | about 7 seconds |
 
-| Geändert | Dauer |
+| Changed | Duration |
 |---|---|
-| nichts, oder nur `title` und `why` eines Falls | etwa 10 Sekunden |
-| ein Kommentar im Kernel | etwa 1,5 Minuten |
-| ein Stopp im Katalog | Zeit dieses Stopps dazu |
-| Code | etwa 3 Minuten, wie ein Bau von Grund auf |
+| nothing, or only `title` and `why` of a case | about 10 seconds |
+| a comment in the kernel | about 1.5 minutes |
+| a stop in the catalog | plus the time of this stop |
+| code | about 3 minutes, like a build from scratch |
 
-Ein Stopp wird nur übernommen, wenn er zuletzt bestanden hat. Ein Fehler bleibt also ein Fehler und läuft bei jedem Bau wieder, bis er besteht. `cargo test --workspace` kennt den Schlüssel nicht und rechnet immer alle Stopps; das Gate hängt also nicht an diesem Cache.
+A stop is reused only if it passed last time. So an error stays an error and runs again on every build until it passes. `cargo test --workspace` does not know the key and always computes all stops; so the gate does not depend on this cache.
 
-Ein Stopp, der mit `Internal.*` endet, nennt in `detail` eine Zeile des Codes. Nach einer reinen Änderung an Kommentaren kann sie verrutscht sein, bis sich der Code ändert. Wer sie braucht oder von Grund auf bauen will, löscht `kernel/target/walkthroughs-work`.
+A stop that ends with `Internal.*` names a line of the code in `detail`. After a pure change to comments it may have shifted, until the code changes. Whoever needs it or wants to build from scratch deletes `kernel/target/walkthroughs-work`.
 
-## Checkliste
+## Checklist
 
-**Neue öffentliche Funktion:** Doc-Kommentar mit allen Pflichtabschnitten, Doctest, Unit Tests.
+**New public function:** doc comment with all required sections, doctest, unit tests.
 
-**Neuer Fehler:** Doc-Kommentar an der Variante, dazu ein Fall im Katalog oder ein begründeter Eintrag `[[uncovered]]`.
+**New error:** doc comment on the variant, plus a case in the catalog or a justified entry `[[uncovered]]`.
 
-**Neue Phase eines Algorithmus:** `Trace::step` am Ende der Phase, Eintrag in `steps.toml`, und mindestens ein Fall, in dem der Schritt vorkommt.
+**New phase of an algorithm:** `Trace::step` at the end of the phase, entry in `steps.toml`, and at least one case in which the step occurs.
 
-**Geänderter Algorithmus:** Snapshot-Diff lesen, Prosa prüfen, dann `approve`.
+**Changed algorithm:** read the snapshot diff, check the prose, then `approve`.
 
-**Neuer Spezialfall oder Grenzfall:** Stopp in einem Fall ergänzen, wenn er im Walkthrough etwas Neues zeigt.
+**New special case or edge case:** add a stop to a case if it shows something new in the walkthrough.
 
-## Entscheidungen
+## Decisions
 
-- **Ein eigener Generator in Python statt rustdoc:** rustdoc gibt einer Methode keine eigene Seite und kennt keine Aufrufer. Es bleibt für die Suche in der API. Verworfen: Walkthroughs per `--html-in-header` in rustdoc einzubetten.
-- **`rust-analyzer lsif` für den Aufrufindex:** Es löst Methoden auf ihren Typ auf und läuft auf stable. Verworfen: rustdoc-JSON, das nightly braucht und keine Aufrufe kennt, und eine Textsuche, die z. B. `face.blend()` für einen Aufruf von `OperationsWorld::blend` hält.
-- **Doctests für Code-Beispiele, Aufzeichnungen für Bilder:** Doctests prüfen einen Aufruf, zeigen aber nicht, was im Algorithmus geschieht. Verworfen: Walkthroughs als Doctests, weil sie nichts zeichnen können, und Bilder im Repository, weil sie veralten.
-- **Testfälle zeigen auf vorhandene Tests:** So gibt es nur ein Testsystem. Verworfen: eigene Szenarien nur für die Doku.
-- **Die Instrumentierung bleibt im Kernel:** Sie läuft im echten Code, nicht in einer Kopie. Mit Trace `Off` ist kein Mehraufwand messbar. Im WebAssembly-Kernel zeichnet `Trace::step` nichts auf, weil Texte und Closures die Datei sonst um 3,4 % statt um 0,5 % vergrößern; Walkthroughs laufen auf dem nativen Kernel. Verworfen: ein Cargo-Feature, das jedes Crate durchreichen müsste.
-- **Lokal statt veröffentlicht:** Die Doku gehört zum Stand des Codes im Arbeitsverzeichnis und enthält den Quelltext des Kernels.
-- **Wiederverwendung nach dem Inhalt ohne Kommentare:** Doku schreiben ist der häufigste Grund für einen Bau, und ein Kommentar ändert keinen Lauf. Die Aufzeichnung enthält deshalb keine Zeilen des Codes mehr. Verworfen: das Binary zu hashen, weil Kommentare über verschobene Zeilen auch das Binary ändern; Zeitstempel der Dateien, die jeder Checkout ändert; pro Fall zu ermitteln, welchen Code er durchläuft, weil eine vergessene Abhängigkeit still veraltete Seiten erzeugt.
-- **Der semantische Index wird bei jeder Textänderung neu gerechnet:** Seine Bereiche ließen sich über unveränderte Codezeilen auf den neuen Stand umrechnen, das spart bei einem Kommentar etwa eine Minute. Verworfen, solange der Bau nicht täglich daran hängt: Eine falsche Umrechnung erzeugt Aufrufer an falschen Stellen, und das prüft niemand.
+- **A generator of our own in Python instead of rustdoc:** rustdoc gives a method no page of its own and knows no callers. It stays for searching the API. Rejected: embedding walkthroughs in rustdoc via `--html-in-header`.
+- **`rust-analyzer lsif` for the call index:** it resolves methods to their type and runs on stable. Rejected: rustdoc JSON, which needs nightly and knows no calls, and a text search, which takes e.g. `face.blend()` for a call of `OperationsWorld::blend`.
+- **Doctests for code examples, recordings for images:** doctests check a call, but do not show what happens in the algorithm. Rejected: walkthroughs as doctests, because they cannot draw anything, and images in the repository, because they become outdated.
+- **Test cases point to existing tests:** so there is only one test system. Rejected: scenarios of their own only for the docs.
+- **The instrumentation stays in the kernel:** it runs in the real code, not in a copy. With trace `Off` no overhead is measurable. In the WebAssembly kernel `Trace::step` records nothing, because texts and closures would otherwise enlarge the file by 3.4% instead of 0.5%; walkthroughs run on the native kernel. Rejected: a Cargo feature that every crate would have to pass through.
+- **Local instead of published:** the docs belong to the state of the code in the working directory and contain the source code of the kernel.
+- **Reuse by content without comments:** writing docs is the most frequent reason for a build, and a comment changes no run. The recording therefore no longer contains lines of the code. Rejected: hashing the binary, because comments that shift lines also change the binary; time stamps of the files, which every checkout changes; determining per case which code it runs through, because a forgotten dependency silently produces outdated pages.
+- **The semantic index is recomputed on every change of text:** its ranges could be converted to the new state via unchanged lines of code, which saves about one minute for a comment. Rejected as long as the build does not depend on it daily: a wrong conversion produces callers at wrong places, and nobody checks that.

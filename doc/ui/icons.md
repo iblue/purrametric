@@ -1,118 +1,118 @@
 # Icons
 
-Die Icons der UI stehen in `app/packages/ui/src/icons.tsx`: Jedes Icon ist SVG-Markup auf einem Raster von 24 × 24 Einheiten, die Komponente `Icon` zeichnet es in der Größe, die das CSS ihres Containers vorgibt. Dieses Dokument beschreibt die Regeln, nach denen die Icons gezeichnet sind, und wie ein neues Icon entsteht.
+The icons of the UI are in `app/packages/ui/src/icons.tsx`: each icon is SVG markup on a grid of 24 × 24 units, the component `Icon` draws it at the size the CSS of its container prescribes. This document describes the rules by which the icons are drawn, and how a new icon is made.
 
-## Größen in der App
+## Sizes in the app
 
-Ein Icon muss in jeder Größe lesbar sein, in der die App es zeigt (`styles.css`):
+An icon must be legible at every size at which the app shows it (`styles.css`):
 
-| Ort | Größe in px |
+| Place | Size in px |
 |---|---|
-| Command Toolbar (`.cm-btn`), Häkchen und Kreuz am Rand der 3D-Ansicht (`.cc-btn`) | 26 |
-| Kopf des Feature Settings, Dimension-Editor, Titel des Bug-Reports | 22 |
-| Buttons in der 3D-Ansicht (`.hud-btn`), Titel des Debuggers | 20 |
-| Titelleiste (`.tb-btn`) | 19 |
-| Tabs der linken Spalte, Toasts | 18 |
-| Feature-Baum, Abschnitte des Feature Settings, Kontextmenü | 17 |
-| kleine Buttons in Listen und im Debugger | 14–16 |
+| Command Toolbar (`.cm-btn`), check mark and cross at the edge of the 3D view (`.cc-btn`) | 26 |
+| header of the Feature Settings, dimension editor, title of the bug report | 22 |
+| buttons in the 3D view (`.hud-btn`), title of the debugger | 20 |
+| title bar (`.tb-btn`) | 19 |
+| tabs of the left column, toasts | 18 |
+| feature tree, sections of the Feature Settings, context menu | 17 |
+| small buttons in lists and in the debugger | 14–16 |
 
-Die Titelleiste ist dunkel, alles andere hell. Ein deaktivierter Button im Command Toolbar zeigt sein Icon mit der Deckkraft 0.35.
+The title bar is dark, everything else light. A disabled button in the Command Toolbar shows its icon with the opacity 0.35.
 
-## Regeln
+## Rules
 
-**Eine Farbregel für alle Icons:** Grau (bzw. die aktuelle Textfarbe) ist, was schon existiert; der Akzent ist, was der Befehl erzeugt oder ändert. Extrude zeigt also einen blauen Körper auf einer grauen Ebene, Revolve einen blauen Zylinder, dem ein Viertel fehlt, mit seiner grauen Achse, Sweep einen blauen gebogenen Stab, der am grauen Profil beginnt, Hole einen grauen Block mit einer Bohrung, deren Wand und Rand im Akzent sind, Mirror einen grauen Körper, die Spiegelebene und sein blaues Spiegelbild, Linear Pattern einen grauen Würfel und zwei blaue in einer Reihe, Circular Pattern eine graue Achse mit gestrichelter Bahn, einen grauen Würfel und drei blaue darauf, Transform einen kleinen grauen Würfel, einen Pfeil im Akzent und den bewegten Körper in Blau, Parallel eine graue Referenzlinie und eine blaue Linie, die parallel gemacht wird.
+**One color rule for all icons:** grey (or the current text color) is what already exists; the accent is what the command creates or changes. So Extrude shows a blue body on a grey plane, Revolve a blue cylinder missing a quarter, with its grey axis, Sweep a blue curved bar starting at the grey profile, Hole a grey block with a bore whose wall and rim are in the accent, Mirror a grey body, the mirror plane and its blue mirror image, Linear Pattern a grey cube and two blue ones in a row, Circular Pattern a grey axis with a dashed track, a grey cube and three blue ones on it, Transform a small grey cube, an arrow in the accent and the moved body in blue, Parallel a grey reference line and a blue line that is made parallel.
 
-Die Icons gehören zu sechs Familien:
+The icons belong to six families:
 
-| Familie | Formensprache | Icons |
+| Family | Visual language | Icons |
 |---|---|---|
-| Volumen und Ebenen | isometrisch, Flächen schattiert, Kontur in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `displayShadedWithEdges`, `displayShaded`, `displayWireframe`, `plane`, `planes`, `normalTo`, `extrude`, `revolve`, `sweep`, `boolean`, `mirror`, `linearPattern`, `circularPattern`, `transform`, `fillet`, `chamfer`, `hole`, `massProperties`, `xray`, `measure`, `section`, `draft`, `continuity`, `appearance`, `sketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin` |
-| Analysen | flach, mit dem, was die Analyse zeigt, im Akzent | `zebra`, `curvature`, `comb` |
-| Sketch und Constraints | flach; Referenz dünn und grau (`REFERENCE`), das Erzeugte bzw. Eingeschränkte breit (`ACTION`) im Akzent, Punkte als dunkle Scheiben mit weißem Rand | `line`, `rect`, `polygon`, `circle`, `ellipse`, `arc`, `threePointArc`, `spline`, `sketchText`, `point`, `trim`, `split`, `extend`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `collinear`, `tangent`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `symmetric`, `concentric`, `fix` |
-| Operationen auf Körpern | flach wie ein Venn-Diagramm: die Körper als Kreise, die Referenz dünn in `REFERENCE`, das Ergebnis mit Rand `ACTION` im Akzent und gefüllt in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
-| Bedienelemente | Linien in `currentColor` (`LINE_WIDTH`) mit höchstens einem Akzent, damit sie auch auf der dunklen Titelleiste funktionieren | Titelleiste, Navigation, Feature-Baum, Debugger, z. B. `new`, `open`, `save`, `download`, `exportStep`, `undo`, `fit`, `show`, `edit`, `stepOver`, `debug`, `bugReport` |
-| Zustände | feste Signalfarben, unabhängig vom Theme | `ok`, `cancel`, `warning`, `error`, `info` |
+| volumes and planes | isometric, faces shaded, outline in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `displayShadedWithEdges`, `displayShaded`, `displayWireframe`, `plane`, `planes`, `normalTo`, `extrude`, `revolve`, `sweep`, `boolean`, `mirror`, `linearPattern`, `circularPattern`, `transform`, `fillet`, `chamfer`, `hole`, `massProperties`, `xray`, `measure`, `section`, `draft`, `continuity`, `appearance`, `sketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin` |
+| analyses | flat, with what the analysis shows in the accent | `zebra`, `curvature`, `comb` |
+| sketch and constraints | flat; reference thin and grey (`REFERENCE`), what is created or constrained wide (`ACTION`) in the accent, points as dark discs with a white rim | `line`, `rect`, `polygon`, `circle`, `ellipse`, `arc`, `threePointArc`, `spline`, `sketchText`, `point`, `trim`, `split`, `extend`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `collinear`, `tangent`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `symmetric`, `concentric`, `fix` |
+| operations on bodies | flat like a Venn diagram: the bodies as circles, the reference thin in `REFERENCE`, the result with rim `ACTION` in the accent and filled in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
+| controls | lines in `currentColor` (`LINE_WIDTH`) with at most one accent, so that they also work on the dark title bar | title bar, navigation, feature tree, debugger, e.g. `new`, `open`, `save`, `download`, `exportStep`, `undo`, `fit`, `show`, `edit`, `stepOver`, `debug`, `bugReport` |
+| states | fixed signal colors, independent of the theme | `ok`, `cancel`, `warning`, `error`, `info` |
 
-`origin` folgt der Farbregel wie die anderen Schalter der Ansicht (`planes`): Die Achsen, die der Befehl zeigt, sind im Akzent, der Ursprung ist ein Punkt in `INK`. Der Ursprung in der 3D-Ansicht behält seine eigene Farbe.
+`origin` follows the color rule like the other switches of the view (`planes`): the axes the command shows are in the accent, the origin is a point in `INK`. The origin in the 3D view keeps its own color.
 
-`flip` (Richtung umkehren) zeigt eine Ebene von der Seite, den bisherigen Pfeil in `REFERENCE` und den umgekehrten im Akzent.
+`flip` (reverse direction) shows a plane from the side, the previous arrow in `REFERENCE` and the reversed one in the accent.
 
-### Volumen und Ebenen
+### Volumes and planes
 
-- **Projektion:** isometrisch, ohne Fluchtpunkte. x zeigt nach rechts unten, y nach links unten, z nach oben; Kanten in x und y liegen 30° zur Horizontalen, gleiche Längen in x, y und z bleiben gleich lang. Ein Punkt (x, y, z) liegt auf dem Bildschirm bei
+- **Projection:** isometric, without vanishing points. x points to the lower right, y to the lower left, z up; edges in x and y lie at 30° to the horizontal, equal lengths in x, y and z stay equally long. A point (x, y, z) lies on the screen at
 
   ```text
   sx = ox + (x − y) · cos 30° · k
   sy = oy + (x + y) · sin 30° · k − z · k
   ```
 
-  mit dem Maßstab k und dem Versatz (ox, oy), der die Zeichnung im Raster zentriert.
-- **Licht von oben:** Bei einem Quader sind drei Flächen sichtbar, die obere (z = max), die links im Bild (y = max) und die rechts im Bild (x = max). Bestehende Geometrie hat oben `GREY_LIGHT`, links `GREY_MID`, rechts `GREY_DARK`; Geometrie, die der Befehl erzeugt, entsprechend `ACCENT_LIGHT`, `ACCENT_MID`, `ACCENT_DARK`. Die Reihenfolge wird nie vertauscht, damit alle Körper gleich beleuchtet sind. Innere Flächen (die Wände einer Tasche, die Wand von Hole) bekommen die Schattierung der Außenfläche mit derselben Normalen.
-- **Kontur:** Silhouette und sichtbare Kanten in `INK` mit der Breite `OUTLINE`; verdeckte Kanten nur, wo sie die Aussage tragen (X-Ray), gestrichelt im Akzent.
-- **Kreise:** Ein waagrechter Kreis mit Radius r wird zur achsparallelen Ellipse mit den Halbachsen √(3/2) · r · k und √(1/2) · r · k. Ein Kreis in einer anderen Ebene wird als Folge kubischer Béziers gezeichnet: den Bogen in 3D in Stücke von höchstens 90° teilen, die Kontrollpunkte jedes Stücks im Abstand 4/3 · tan(Δ/4) · r entlang der Tangenten setzen und die vier Punkte projizieren. Die Projektion ist affin, die Kurve bleibt also exakt.
-- **Zylinder** mit senkrechter Achse: Die Silhouettenlinien liegen bei den Winkeln −45° und 135° des Kreises (dort ist die Tangente auf dem Bildschirm senkrecht).
-- **Ebenen** (Basisebenen, Sketch-Ebenen) sind Rauten der Projektion: eine Ebene, die der Befehl erzeugt oder zeigt, in `ACCENT_LIGHT` mit Rand im Akzent; die Ebene, auf der ein Sketch liegt, in `GREY_LIGHT` mit Rand in `REFERENCE`. Mehrere Ebenen (`planes`) liegen übereinander, die untere in `ACCENT_MID`, damit sich beide trennen.
-- **Standardansichten** zeigen den Würfel von `part`; die Fläche, auf die die Ansicht blickt, ist in `ACCENT_MID`, unabhängig von ihrer Beleuchtung (die obere Fläche in `ACCENT_LIGHT` wäre neben `GREY_LIGHT` zu blass). Die isometrische Ansicht hat alle drei Flächen im Akzent, das Menü der Ansichten (`views`) einen grauen Würfel mit einem Pfeil im Akzent, der um ihn herumführt.
-- **Darstellungsarten** zeigen den Würfel von `part` und haben im Akzent, was die Ansicht zeigt: `displayShadedWithEdges` graue Flächen mit Kanten im Akzent, `displayShaded` Flächen im Akzent ohne Kontur, `displayWireframe` nur die Kanten im Akzent, auch die drei verdeckten, ohne Flächen.
-- **Mass properties** zeigt einen grauen isometrischen Körper mit Schwerpunkt und drei Achsen im Akzent.
-- **X-Ray** ist ein grauer Würfel unter einer Lupe, in der die verdeckten Kanten gestrichelt im Akzent erscheinen.
-- **Measure** zeigt einen grauen Würfel mit einer Bemaßung im Akzent über ihm, Maßhilfslinien zu seinen Ecken und Pfeilspitzen.
-- **Section** zeigt einen grauen Block, der an einer Ebene aufgeschnitten ist: die Schnittfläche in `ACCENT_MID`, die Ebene als Rahmen im Akzent um sie.
-- **Draft** zeigt einen grauen Pyramidenstumpf, dessen Seitenflächen (die geprüften Flächen) im Akzent schattiert sind, und die Entformungsrichtung als Pfeil im Akzent nach oben.
-- **Continuity** zeigt die obere und die linke Fläche eines grauen Blocks, die Edge zwischen ihnen breit im Akzent und darauf die aufgetragenen Abweichungen als Balken mit ihrer Hüllkurve.
-- **Material und Licht** (`appearance`) zeigt den Würfel von `part` ganz im Akzent mit einem weißen Glanzstreifen auf der oberen Fläche: das Aussehen, das der Befehl gibt.
-- **Zebra** ist eine Kugel in `GREY_LIGHT` mit gebogenen Streifen in `ACCENT_DARK`, **Curvature** eine Kugel in drei Stufen des Akzents, zur Lichtseite heller, **Comb** eine graue Kurve (`REFERENCE`) mit Zähnen im Akzent und ihrer Hüllkurve breit im Akzent.
-- **Lighting** (Abschnitt Licht) ist eine Sonne: Strahlen in der Textfarbe, die Scheibe im Akzent.
+  with the scale k and the offset (ox, oy) that centers the drawing in the grid.
+- **Light from above:** for a cuboid three faces are visible, the top one (z = max), the one on the left in the image (y = max) and the one on the right in the image (x = max). Existing geometry has `GREY_LIGHT` on top, `GREY_MID` on the left, `GREY_DARK` on the right; geometry the command creates correspondingly `ACCENT_LIGHT`, `ACCENT_MID`, `ACCENT_DARK`. The order is never swapped, so that all bodies are lit the same. Inner faces (the walls of a pocket, the wall of Hole) get the shading of the outer face with the same normal.
+- **Outline:** silhouette and visible edges in `INK` with the width `OUTLINE`; hidden edges only where they carry the message (X-Ray), dashed in the accent.
+- **Circles:** a horizontal circle with radius r becomes the axis-parallel ellipse with the semi-axes √(3/2) · r · k and √(1/2) · r · k. A circle in another plane is drawn as a sequence of cubic Béziers: split the arc in 3D into pieces of at most 90°, set the control points of each piece at the distance 4/3 · tan(Δ/4) · r along the tangents and project the four points. The projection is affine, so the curve stays exact.
+- **Cylinders** with a vertical axis: the silhouette lines lie at the angles −45° and 135° of the circle (there the tangent on the screen is vertical).
+- **Planes** (base planes, sketch planes) are rhombi of the projection: a plane the command creates or shows in `ACCENT_LIGHT` with a rim in the accent; the plane a sketch lies on in `GREY_LIGHT` with a rim in `REFERENCE`. Several planes (`planes`) lie on top of each other, the lower one in `ACCENT_MID`, so that the two separate.
+- **Standard views** show the cube of `part`; the face the view looks at is in `ACCENT_MID`, independently of its lighting (the top face in `ACCENT_LIGHT` would be too pale next to `GREY_LIGHT`). The isometric view has all three faces in the accent, the menu of the views (`views`) a grey cube with an arrow in the accent that leads around it.
+- **Display modes** show the cube of `part` and have in the accent what the view shows: `displayShadedWithEdges` grey faces with edges in the accent, `displayShaded` faces in the accent without outline, `displayWireframe` only the edges in the accent, including the three hidden ones, without faces.
+- **Mass properties** shows a grey isometric body with center of mass and three axes in the accent.
+- **X-Ray** is a grey cube under a magnifying glass, in which the hidden edges appear dashed in the accent.
+- **Measure** shows a grey cube with a dimension in the accent above it, extension lines to its corners and arrowheads.
+- **Section** shows a grey block cut open at a plane: the section face in `ACCENT_MID`, the plane as a frame in the accent around it.
+- **Draft** shows a grey truncated pyramid whose side faces (the checked faces) are shaded in the accent, and the draft direction as an arrow in the accent pointing up.
+- **Continuity** shows the top and the left face of a grey block, the edge between them wide in the accent and on it the plotted deviations as bars with their envelope.
+- **Material and light** (`appearance`) shows the cube of `part` entirely in the accent with a white highlight stripe on the top face: the appearance the command gives.
+- **Zebra** is a sphere in `GREY_LIGHT` with curved stripes in `ACCENT_DARK`, **Curvature** a sphere in three shades of the accent, lighter toward the light side, **Comb** a grey curve (`REFERENCE`) with teeth in the accent and its envelope wide in the accent.
+- **Lighting** (section Light) is a sun: rays in the text color, the disc in the accent.
 
-### Sketch und Constraints
+### Sketch and constraints
 
-- Das erzeugte bzw. eingeschränkte Element hat die Breite `ACTION`, die Referenz die Breite `LINE_WIDTH` in `REFERENCE`, Hilfslinien (Radien, Projektionsstrahlen) die Breite `GUIDE_WIDTH` in `GUIDE`, meist gestrichelt.
-- Punkte sind Scheiben mit Radius 1.75 in `INK` und einem Rand in `PAPER`, damit sie sich von Linien abheben, die durch sie gehen; ein hervorgehobener Punkt (der erzeugte Punkt, der Punkt von Coincident) ist größer und im Akzent.
-- Kein 3D: Sketch-Icons sind flach wie der Sketch selbst.
+- The created or constrained element has the width `ACTION`, the reference the width `LINE_WIDTH` in `REFERENCE`, guide lines (radii, projection rays) the width `GUIDE_WIDTH` in `GUIDE`, mostly dashed.
+- Points are discs with radius 1.75 in `INK` and a rim in `PAPER`, so that they stand out from lines that pass through them; a highlighted point (the created point, the point of Coincident) is larger and in the accent.
+- No 3D: sketch icons are flat like the sketch itself.
 
-### Bedienelemente und Zustände
+### Controls and states
 
-- Linien in `currentColor` mit der Breite `LINE_WIDTH` (das ist der Standard der Komponente, ein Element braucht dann keine eigenen Attribute), runde Enden und Ecken.
-- Ein Akzent markiert das, worum es geht (das Plus von `new`, der Inhalt von `save`, der Pfeil von `exportStep`, der aus der Datei hinaus zu einem anderen System führt, die Pfeile der Debugger-Schritte). Füllungen nur in `ACCENT_LIGHT`, damit das Icon auf hellem und dunklem Grund funktioniert.
-- Zustände: Bestätigen in `OK`, Abbrechen und Fehler in `ERR`, Warnung in `WARN` auf `WARN_FILL`. Symbole auf farbigen Scheiben (Ausrufezeichen, Häkchen) in `PAPER`.
+- Lines in `currentColor` with the width `LINE_WIDTH` (that is the default of the component, an element then needs no attributes of its own), round ends and corners.
+- An accent marks what it is about (the plus of `new`, the content of `save`, the arrow of `exportStep` that leads out of the file to another system, the arrows of the debugger steps). Fills only in `ACCENT_LIGHT`, so that the icon works on light and dark backgrounds.
+- States: confirm in `OK`, cancel and error in `ERR`, warning in `WARN` on `WARN_FILL`. Symbols on colored discs (exclamation mark, check mark) in `PAPER`.
 
-### Farben und Breiten
+### Colors and widths
 
-Alle Farben und Breiten, die das Set teilt, sind Konstanten in `icons.tsx`; ein Icon verwendet keine anderen. Die Koordinaten in den Bodies sind die Zeichnung selbst und werden nicht benannt.
+All colors and widths the set shares are constants in `icons.tsx`; an icon uses no others. The coordinates in the bodies are the drawing itself and are not named.
 
-| Konstante | Wert | Bedeutung |
+| Constant | Value | Meaning |
 |---|---|---|
-| `A` | `var(--accent)` | Akzent aus dem Theme: was der Befehl erzeugt oder ändert |
-| `INK` | `#2a3442` | Konturen von Volumen und Ebenen, Punkte |
-| `GREY_LIGHT`, `GREY_MID`, `GREY_DARK` | `#f2f4f7`, `#c8cfd9`, `#9ca7b6` | obere, linke, rechte Fläche bestehender Geometrie |
-| `ACCENT_LIGHT`, `ACCENT_MID`, `ACCENT_DARK` | `#c2ddfa`, `#69a9ee`, `#2b7fd4` | dieselben Flächen in Tönen des Akzents; `ACCENT_LIGHT` auch für helle Füllungen |
-| `REFERENCE` | `#7f8a99` | Referenzgeometrie in Sketch-Icons |
-| `GUIDE` | `#97a1ae` | Hilfslinien |
-| `PAPER` | `#ffffff` | Rand von Punkten, Symbole auf farbigen Scheiben |
-| `OK`, `ERR`, `WARN`, `WARN_FILL` | `#2da44e`, `#d1242f`, `#b58100`, `#f5c542` | Zustände |
-| `LINE_WIDTH` | 1.6 | Linien in `currentColor` |
-| `OUTLINE` | 1.1 | Konturen von Volumen und Ebenen: dünner als Linien, damit kleine Flächen ihre Farbe behalten |
-| `ACTION` | 1.9 | was ein Sketch-Befehl erzeugt |
-| `GUIDE_WIDTH` | 1 | Hilfslinien |
+| `A` | `var(--accent)` | accent from the theme: what the command creates or changes |
+| `INK` | `#2a3442` | outlines of volumes and planes, points |
+| `GREY_LIGHT`, `GREY_MID`, `GREY_DARK` | `#f2f4f7`, `#c8cfd9`, `#9ca7b6` | top, left, right face of existing geometry |
+| `ACCENT_LIGHT`, `ACCENT_MID`, `ACCENT_DARK` | `#c2ddfa`, `#69a9ee`, `#2b7fd4` | the same faces in shades of the accent; `ACCENT_LIGHT` also for light fills |
+| `REFERENCE` | `#7f8a99` | reference geometry in sketch icons |
+| `GUIDE` | `#97a1ae` | guide lines |
+| `PAPER` | `#ffffff` | rim of points, symbols on colored discs |
+| `OK`, `ERR`, `WARN`, `WARN_FILL` | `#2da44e`, `#d1242f`, `#b58100`, `#f5c542` | states |
+| `LINE_WIDTH` | 1.6 | lines in `currentColor` |
+| `OUTLINE` | 1.1 | outlines of volumes and planes: thinner than lines, so that small faces keep their color |
+| `ACTION` | 1.9 | what a sketch command creates |
+| `GUIDE_WIDTH` | 1 | guide lines |
 
-### Raster und Rand
+### Grid and margin
 
-Die Zeichnung bleibt mitsamt ihren Strichen im Bereich von etwa 1.5 bis 22.5 und ist optisch zentriert. Ein Icon füllt das Raster nicht ganz aus; vergleichbare Icons (z. B. alle Würfel) haben dieselbe Größe.
+The drawing, including its strokes, stays within the range of about 1.5 to 22.5 and is optically centered. An icon does not fill the grid completely; comparable icons (e.g. all cubes) have the same size.
 
-## Ein Icon erstellen
+## Creating an icon
 
-1. **Familie wählen** und die zwei nächsten fertigen Icons derselben Familie ansehen, z. B. `extrude` und `revolve` für ein neues Feature. Das neue Icon übernimmt deren Projektion, Größe, Breiten und Farben; es fügt nur hinzu, was die Operation erklärt.
-2. **Zeichnen:** Ein Grundkörper oder eine Grundfigur plus ein Hinweis auf die Operation, keine Dekoration, kein Text, keine Verläufe oder Schatten. Volumen werden mit der Projektion oben berechnet, nicht nach Augenmaß. Die Koordinaten rechnet man mit einem Wegwerfskript (z. B. Python oder TypeScript) aus, das die Projektion, Bögen als Béziers und Quader mit ihren drei Flächen kennt; das Ergebnis ist SVG-Markup mit höchstens zwei Nachkommastellen.
-3. **Reihenfolge im Markup:** zuerst die Flächen von hinten nach vorne, dann die Konturen. Eine Fläche ohne Kontur bekommt `stroke="none"`, sonst erbt sie die Linie der Komponente. Jeder Pfad beginnt mit `M`; ohne den Move zeichnet der Browser nichts davon.
-4. **Einfügen:** als Eintrag in `BODIES`, Farben und Breiten über die Konstanten (`${INK}`, `${OUTLINE}` …), Zeilen höchstens 120 Zeichen (lange Bodies als mit `+` verbundene Template-Strings, getrennt an Elementen oder Befehlen des Pfads).
-5. **Ansehen:** jedes neue oder geänderte Icon bei 16, 26, 48 und 96 px auf dem Panel, in 19 px auf der dunklen Titelleiste und deaktiviert (Deckkraft 0.35), am besten neben den Nachbarn seiner Familie auf einem Kontaktbogen (eine HTML-Seite mit den Icons, die Playwright als PNG aufnimmt). Bei 16 px muss die Operation noch erkennbar sein. Geprüft werden Perspektive und Schattierung, Verdeckung, Übergänge von Pfeilspitzen, zu feine Details und die Größe im Vergleich zu den Nachbarn.
-6. **Prüfen:** `npm run check`. `icons.test.tsx` stellt sicher, dass jedes Icon gültiges SVG ist, jeder Pfad mit einem Move beginnt und keine Farbe oder Breite leer bleibt.
-7. **Abnehmen:** Der Kontaktbogen geht an den, der die UI verantwortet; erst nach seiner Freigabe kommt das Icon in den Code.
+1. **Choose the family** and look at the two nearest finished icons of the same family, e.g. `extrude` and `revolve` for a new feature. The new icon takes over their projection, size, widths and colors; it only adds what explains the operation.
+2. **Draw:** a base body or base figure plus a hint at the operation, no decoration, no text, no gradients or shadows. Volumes are computed with the projection above, not by eye. The coordinates are computed with a throwaway script (e.g. Python or TypeScript) that knows the projection, arcs as Béziers and cuboids with their three faces; the result is SVG markup with at most two decimal places.
+3. **Order in the markup:** first the faces from back to front, then the outlines. A face without an outline gets `stroke="none"`, otherwise it inherits the line of the component. Every path begins with `M`; without the move the browser draws nothing of it.
+4. **Insert:** as an entry in `BODIES`, colors and widths via the constants (`${INK}`, `${OUTLINE}` …), lines at most 120 characters (long bodies as template strings joined with `+`, split at elements or commands of the path).
+5. **Look:** every new or changed icon at 16, 26, 48 and 96 px on the panel, at 19 px on the dark title bar and disabled (opacity 0.35), ideally next to the neighbors of its family on a contact sheet (an HTML page with the icons that Playwright captures as a PNG). At 16 px the operation must still be recognizable. Checked are perspective and shading, occlusion, transitions of arrowheads, too fine details and the size compared to the neighbors.
+6. **Check:** `npm run check`. `icons.test.tsx` ensures that every icon is valid SVG, every path begins with a move and no color or width stays empty.
+7. **Sign-off:** the contact sheet goes to whoever is responsible for the UI; only after their approval does the icon go into the code.
 
-## Entscheidungen
+## Decisions
 
-**Das Markup in `icons.tsx` ist die einzige Quelle.** Verworfen wurden (a) ein Generator im Repository, der die Icons aus Code erzeugt: Generator und Ergebnis wären zwei Quellen derselben Zeichnung, und jede Hand-Korrektur am Ergebnis ginge beim nächsten Lauf verloren; und (b) SVG-Dateien pro Icon: Sie bräuchten einen Import pro Icon und eine eigene Auflösung der Farbkonstanten, ohne dass die Zeichnungen dadurch einfacher zu pflegen wären. Rechenhilfen für Projektion und Bögen bleiben deshalb Wegwerfskripte.
+**The markup in `icons.tsx` is the only source.** Rejected were (a) a generator in the repository that creates the icons from code: generator and result would be two sources of the same drawing, and every manual correction of the result would be lost on the next run; and (b) SVG files per icon: they would need one import per icon and a resolution of the color constants of their own, without the drawings becoming easier to maintain. Calculation aids for projection and arcs therefore stay throwaway scripts.
 
-**Eigene Regeln, keine übernommenen Icons.** Die Idee eines einheitlichen isometrischen Sets mit grauer Referenz und farbigem Ergebnis kennt man aus anderen CAD-Programmen. Fremde Icons, Screenshots oder deren Koordinaten dienen nie als Vorlage, auch nicht als versteckte Referenz, damit das Set keiner fremden Lizenz unterliegt.
+**Own rules, no adopted icons.** Grid, projection, colors, widths and every drawing are our own work here. Foreign icons, screenshots or their coordinates never serve as a template, not even as a hidden reference, so that the set is not subject to a foreign license.
 
-**Feste Farben statt Theme-Variablen für Flächen und Zustände.** Nur der Akzent (`A`) kommt aus dem Theme. Die Töne der Flächen sind auf das jetzige Akzentblau abgestimmt; ein zweites Theme bräuchte eigene Werte für sie, die dann als CSS-Variablen ins Theme wandern.
+**Fixed colors instead of theme variables for faces and states.** Only the accent (`A`) comes from the theme. The shades of the faces are tuned to the current accent blue; a second theme would need values of its own for them, which would then move into the theme as CSS variables.

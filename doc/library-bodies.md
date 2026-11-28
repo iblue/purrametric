@@ -1,94 +1,94 @@
-# Zahl der Bodies im Lauf der Library
+# Number of bodies in the library run
 
-Teil von [library-goal.md](library-goal.md): die gebauten Teile (`Built`), deren erster Grund eine andere Zahl von Bodies als die der Referenz ist (`2 bodies (2 solids) instead of 1 bodies (1 solids)`, die erste Zahl unsere).
+Part of [library-goal.md](library-goal.md): the built parts (`Built`) whose first reason is a different number of bodies than that of the reference (`2 bodies (2 solids) instead of 1 bodies (1 solids)`, the first number ours).
 
-## Ziel
+## Goal
 
-Der Translator baut aus einem Programm so viele Bodies wie CADFS, weil er dessen Operationen mit derselben Regel für das Vereinigen übersetzt. Keine Regel für einzelne Teile: Jede Regel unten erklärt alle Teile, die sie betrifft, auch die bereits korrekten.
+The translator builds as many bodies from a program as CADFS, because it translates its operations with the same rule for uniting. No rule for individual parts: every rule below explains all parts it affects, including those already correct.
 
-## Prinzip: die Seeds sind Tools
+## Principle: the seeds are tools
 
-Ein `ADD` oder `REMOVE` von CADFS wirkt mit seinen **Tools** auf die anderen Bodies:
+An `ADD` or `REMOVE` of CADFS acts with its **tools** on the other bodies:
 
-- Die Tools sind die neuen Bodies der Operation (die Körper eines Extrude, Revolve, Sweep oder Loft, die Kopien eines Mirror oder Pattern) und bei einem Mirror oder Pattern von Bodies zusätzlich die **Seeds**, die Bodies, die er kopiert.
-- `ADD`: Der Scope sind alle Seeds und jeder andere Body, den ein Tool berührt; alles darin wird vereinigt. Ein Body, den kein Tool berührt, bleibt, wie er ist, auch wenn er einen Body berührt, den ein Tool berührt.
-- **Berühren** heißt: Volumen teilen oder sich innerhalb der Toleranz in einer Fläche, einer Kante oder einem Punkt treffen. Die Vereinigung des Scope mit den Tools verbindet dann, was Volumen oder eine Fläche teilt; Bodies, die sich nur in einer Kante oder einem Punkt treffen, bleiben getrennt. Ein Tool, das nur in einer Kante an einen Body stößt, holt ihn also in den Scope, und teilt dieser Body eine Fläche mit einem anderen Body des Scope, werden beide ein Body.
-- Ein Tool, das nichts berührt, bleibt ein Body für sich: die Körper eines Extrudes ebenso wie die Kopien eines Mirror oder Pattern.
-- `REMOVE`: Die Tools werden von jedem anderen Body abgezogen; die Seeds sind danach verschwunden wie die Kopien, auch wo sie mit keinem Body Volumen teilen. Ist außer den Seeds kein Body da, scheitert die Operation (`EmptyScope`).
-- `INTERSECT` bleibt, wie es ist: jeder Body, auch der Seed, geschnitten mit den Kopien (ein Beleg, 00236995, passt dazu; ob der Seed dort Tool ist, entscheidet er nicht).
+- The tools are the new bodies of the operation (the bodies of an extrude, revolve, sweep or loft, the copies of a mirror or pattern) and, for a mirror or pattern of bodies, additionally the **seeds**, the bodies it copies.
+- `ADD`: the scope is all seeds and every other body that a tool touches; everything in it is united. A body that no tool touches stays as it is, even if it touches a body that a tool touches.
+- **Touching** means: sharing volume or meeting within the tolerance in a face, an edge or a point. The union of the scope with the tools then connects what shares volume or a face; bodies that meet only in an edge or a point stay separate. So a tool that abuts a body only in an edge brings it into the scope, and if this body shares a face with another body of the scope, both become one body.
+- A tool that touches nothing stays a body of its own: the bodies of an extrude as well as the copies of a mirror or pattern.
+- `REMOVE`: the tools are subtracted from every other body; afterwards the seeds have vanished like the copies, even where they share volume with no body. If there is no body other than the seeds, the operation fails (`EmptyScope`).
+- `INTERSECT` stays as it is: every body, including the seed, intersected with the copies (one piece of evidence, 00236995, fits; it does not decide whether the seed is a tool there).
 
-Im Kernel: `ADD` ist `ToolOperation::Add` mit diesem Scope; die Kopien sind die Tools des Kernels, die Seeds Bodies seines Scope (wie Merge solids beim Mirror, [pattern.md](pattern.md) Abschnitt 5). Der Translator bestimmt den Scope (`Builder::touched`): Die Tools sind die neuen Bodies einer Vorschau des Features ohne Boolean und die Seeds; ob ein Tool einen Body berührt, entscheidet `AnalysisWorld::bodies_touch` (zwei Faces innerhalb der Summe ihrer Toleranzen, oder ein Body im anderen). Bleibt ein Tool getrennt, meldet `ToolOperation::Add` `NoContact`, weil der Anwender im Kernel Material hinzufügen wollte; der Translator baut dann, was CADFS baut: beim Extrude ein zweites Feature mit den getrennten Regionen als neue Bodies (`Builder::separate`), beim Mirror und Pattern die Kopien als neue Bodies und eine Vereinigung des Scope mit allen Kopien als weiteres Feature, in der die Kopien, die nichts berühren, bleiben, wie sie sind (`Builder::insert_copies`). `REMOVE` ist `ToolOperation::Remove` auf allen Bodies außer den Seeds, danach ein weiteres Feature des Programm-Features: die Subtraktion der Seeds von diesen Bodies ohne Behalten der Tools, oder, wo sie nichts abzieht, das Löschen der Seeds (`Builder::insert_copies`).
+In the kernel: `ADD` is `ToolOperation::Add` with this scope; the copies are the tools of the kernel, the seeds bodies of its scope (like merge solids for the mirror, [pattern.md](pattern.md) section 5). The translator determines the scope (`Builder::touched`): the tools are the new bodies of a preview of the feature without Boolean and the seeds; whether a tool touches a body is decided by `AnalysisWorld::bodies_touch` (two faces within the sum of their tolerances, or one body inside the other). If a tool stays separate, `ToolOperation::Add` reports `NoContact`, because in the kernel the user wanted to add material; the translator then builds what CADFS builds: for the extrude a second feature with the separate regions as new bodies (`Builder::separate`), for mirror and pattern the copies as new bodies and a union of the scope with all copies as a further feature, in which the copies that touch nothing stay as they are (`Builder::insert_copies`). `REMOVE` is `ToolOperation::Remove` on all bodies except the seeds, then a further feature of the program feature: the subtraction of the seeds from these bodies without keeping the tools, or, where it subtracts nothing, the deletion of the seeds (`Builder::insert_copies`).
 
-| Operation | Tool | berührt / schneidet | Ergebnis |
+| Operation | Tool | touches / intersects | Result |
 |---|---|---|---|
-| `ADD` | neuer Body | einen Body | vereinigt |
-| `ADD` | Kopie | ihren Seed | vereinigt (Hälfte gespiegelt und zusammengefügt) |
-| `ADD` | Kopie | einen anderen Body | vereinigt, mit ihrem Seed, wenn sie ihn berührt |
-| `ADD` | Seed | einen anderen Body, den keine Kopie berührt | vereinigt |
-| `ADD` | – | Body berührt nur einen Body, den ein Tool berührt | getrennt |
-| `ADD` | neuer Body oder Kopie | einen Body nur in einer Kante oder einem Punkt | im Scope; mit den Bodies vereinigt, mit denen er eine Fläche oder Volumen teilt |
-| `ADD` | neuer Body oder Kopie | nichts | eigener Body |
-| `REMOVE` | Kopie und Seed | einen anderen Body | abgezogen, Seed verschwunden |
-| `REMOVE` | Seed | keinen Body | Seed verschwunden |
+| `ADD` | new body | a body | united |
+| `ADD` | copy | its seed | united (half mirrored and joined) |
+| `ADD` | copy | another body | united, with its seed if it touches it |
+| `ADD` | seed | another body that no copy touches | united |
+| `ADD` | – | body touches only a body that a tool touches | separate |
+| `ADD` | new body or copy | a body only in an edge or a point | in the scope; united with the bodies with which it shares a face or volume |
+| `ADD` | new body or copy | nothing | body of its own |
+| `REMOVE` | copy and seed | another body | subtracted, seed vanished |
+| `REMOVE` | seed | no body | seed vanished |
 
-### Belege
+### Evidence
 
-Gemessen an den Referenzen (STEP) und an der Berührung der Bodies vor der Operation, paarweise mit der Vereinigung des Kernels geprüft:
+Measured on the references (STEP) and on the touching of the bodies before the operation, checked pairwise with the kernel's union:
 
-- Seed berührt einen Body, die Kopie auch: alle drei ein Body (00042600, 00079505, 00296595, 00316719; Circular Pattern 00388318, 00927239, 00938995).
-- Seed berührt einen Body, den keine Kopie berührt: ein Body (00926642).
-- Kopie berührt nur ihren Seed: ein Body (00031210 und weitere, 54 Mirror dieser Art in 61 korrekten Teilen).
-- Circular Pattern `REMOVE`: Der Seed fehlt in der Referenz, und ihr Volumen ist um seinen Anteil im Body kleiner (00078364: 2460,605 − 2 · 15,760 = 2429,086; 00197783, 00320981, 00363260, 00634094; im korrekten 00748654 genau um das Volumen des Seeds, 20,713).
+- Seed touches a body, the copy too: all three one body (00042600, 00079505, 00296595, 00316719; circular pattern 00388318, 00927239, 00938995).
+- Seed touches a body that no copy touches: one body (00926642).
+- Copy touches only its seed: one body (00031210 and more, 54 mirrors of this kind in 61 correct parts).
+- Circular pattern `REMOVE`: the seed is missing in the reference, and its volume is smaller by its share in the body (00078364: 2460.605 − 2 · 15.760 = 2429.086; 00197783, 00320981, 00363260, 00634094; in the correct 00748654 exactly by the volume of the seed, 20.713).
 
-- Ein Tool berührt einen Body nur in einer Kante, und dieser Body teilt eine Fläche mit einem anderen Body, den das Tool berührt: alle ein Body. 00749404: Die Platte (ein eigener Body, `NEW`) liegt mit ihrer Unterseite auf dem Rahmen; das Tool eines späteren `ADD` (bis zur Unterseite der Platte) teilt eine Fläche mit dem Rahmen und stößt nur entlang der Kante y = −600 an die Platte; die Referenz hat Rahmen und Platte als einen Solid. 00702254: ein Stopfen im Rohr, das Tool berührt den Stopfen in einer Fläche und das Rohr nur in einer Kreiskante; die Referenz vereinigt Rohr und Stopfen. Mit der Regel ebenso korrekt: 00160388, 00551518, 00944092, 00962773.
-- Kopien eines Mirror oder Circular Pattern `ADD`, die nichts berühren, bleiben Bodies für sich (00017759: vier von fünf Bildern ohne Berührung, die Referenz hat sie als eigene Solids; das Teil scheitert danach an einer Kante der Kopie eines Blends). Mit der Regel korrekt: 00066361, 00304532, 00951959; 00351731 schon durch die Berührung in einer Kante.
-- Lauf der Originalmodelle: 00160388 und 00962773 sind dort nicht mehr korrekt. In 00962773 sind Geometrie und Volumen beider Referenzen gleich (8 670 072); die aufbereitete vereinigt die Stange, die den Zylinder nur in einer Kante berührt, mit ihm, die ursprüngliche nicht. Die Referenzen widersprechen sich; das Ziel ist der aufbereitete Lauf (wie in [library-imprint.md](library-imprint.md), „Zusammenfallende Quellen“).
+- A tool touches a body only in an edge, and this body shares a face with another body the tool touches: all one body. 00749404: the plate (a body of its own, `NEW`) lies with its bottom side on the frame; the tool of a later `ADD` (up to the bottom side of the plate) shares a face with the frame and abuts the plate only along the edge y = −600; the reference has frame and plate as one solid. 00702254: a plug in the pipe, the tool touches the plug in a face and the pipe only in a circular edge; the reference unites pipe and plug. Likewise correct with the rule: 00160388, 00551518, 00944092, 00962773.
+- Copies of a mirror or circular pattern `ADD` that touch nothing stay bodies of their own (00017759: four of five images without touching, the reference has them as solids of their own; the part then fails at an edge of the copy of a blend). Correct with the rule: 00066361, 00304532, 00951959; 00351731 already through touching in an edge.
+- Run of the original models: 00160388 and 00962773 are no longer correct there. In 00962773 geometry and volume of both references are the same (8,670,072); the prepared one unites the rod that touches the cylinder only in an edge with it, the original one does not. The references contradict each other; the goal is the prepared run (as in [library-imprint.md](library-imprint.md), "Coinciding sources").
 
-Von 101 Teilen mit Mirror oder Circular Pattern `ADD` (korrekt, mit falscher Zahl von Bodies oder `NoContact`) widerspricht der Regel nur 00545722: Dort ist die Spiegelebene eine Fläche des Seeds selbst, Seed und Bild teilen die Fläche, und die Referenz lässt beide getrennt. Das bleibt offen.
+Of 101 parts with mirror or circular pattern `ADD` (correct, with a wrong number of bodies or `NoContact`), only 00545722 contradicts the rule: there the mirror plane is a face of the seed itself, seed and image share the face, and the reference leaves both separate. That stays open.
 
-Gegenbeleg aus dem Lauf der Originalmodelle, 00555008 (Mirror `ADD` zweier Seeds): Seed A ist der große Body, Seed B sitzt mit einer ganzen Fläche auf ihm (z = 210) und endet 0,1 mm vor der Spiegelebene, sein Bild verfehlt ihn um 0,2 mm. Die Referenz des Originalmodells vereinigt A mit beiden Bildern und lässt B getrennt (2 Solids, Volumen 543 716,635 und 17 963 592,914). Die Regel oben macht B als Seed zum Tool, das A berührt, und vereinigt alles zu einem Body. Im aufbereiteten Programm (andere Richtungen der Kreise) berührt B sein Bild, und die Referenz hat einen Solid, wie die Regel. Seeds, die sich nur gegenseitig berühren, bleiben hier also getrennt, während in 00926642 ein Seed mit einem Body vereinigt wird, den keine Kopie berührt. Welche Regel beide erklärt (Art der Berührung, Seed gegen Seed, Reihenfolge der Vereinigung), ist mit diesen Teilen nicht zu entscheiden; offen.
+Counter-evidence from the run of the original models, 00555008 (mirror `ADD` of two seeds): seed A is the large body, seed B sits on it with a whole face (z = 210) and ends 0.1 mm before the mirror plane, its image misses it by 0.2 mm. The reference of the original model unites A with both images and leaves B separate (2 solids, volume 543,716.635 and 17,963,592.914). The rule above makes B as a seed a tool that touches A, and unites everything into one body. In the prepared program (other directions of the circles) B touches its image, and the reference has one solid, like the rule. So seeds that only touch each other stay separate here, while in 00926642 a seed is united with a body that no copy touches. Which rule explains both (kind of touching, seed against seed, order of the union) cannot be decided with these parts; open.
 
-## Gruppen der 74 Teile
+## Groups of the 74 parts
 
-Stand `0819afd7a`, 74 Teile mit falscher Zahl von Bodies, dazu die 7 Teile, deren Mirror oder Circular Pattern `ADD` mit `NoContact` scheitert. Gruppiert wie unten; „übereinanderliegende Linien“ heißt: ein Sketch des Programms hat eine Linie auf einer früheren, und eine Query nennt eine von beiden (Scan der Programme).
+Status `0819afd7a`, 74 parts with a wrong number of bodies, plus the 7 parts whose mirror or circular pattern `ADD` fails with `NoContact`. Grouped as below; "overlapping lines" means: a sketch of the program has a line on an earlier one, and a query names one of the two (scan of the programs).
 
-| Gruppe | Teile | Ursache | Stand |
+| Group | Parts | Cause | Status |
 |---|---|---|---|
-| Tool berührt einen Body nur in einer Kante | 6 | Body nicht im Scope | gebaut (Regel oben): 6 korrekt, in der Vereinigung des Kernels dazu die beiseitegelegten Bodies |
-| Kopie eines Mirror/Pattern `ADD`, die nichts berührt (`NoContact`) | 7 | Kernel scheitert, Referenz behält die Kopie | gebaut (Regel oben): 4 korrekt, 3 scheitern danach anders (00017759 Kante der Kopie eines Blends, 00228192 Reihenfolge von Schnitten, 00711879 `BelowMinimumSize` im Boolean) |
-| übereinanderliegende Linien, eine Query nennt eine von beiden | 28 | Regionen der Imprint-Queries (die früheste Quelle erklärt nicht alle, z. B. 00711062 im Volumen; keine Regel erklärt alle, höchstens acht Teile hängen an ihr: [library-imprint.md](library-imprint.md), „Wer ein gemeinsames Stück nennt: Kandidaten“) | Block IMPRINT-Queries, gemessen |
-| übereinanderliegende Linien, die keine Query nennt | 8 | nicht untersucht | offen |
-| Referenz hat Bodies mehrfach, deckungsgleich | 8 | 00410232: ein Surface-Extrude einer Linie, die Referenz hat drei gleiche Sheets; 00945432 sechs gleiche Zylinder; 00057299, 00076476 doppelte Solids. Das Programm trägt das nicht | nicht herleitbar |
-| weitere Auswahl von Regionen (Volumen weicht ab) | ~19 | Region-Queries, meist das erste Extrude | Block IMPRINT-Queries |
-| Text: Glyphen 2 µm neben den Kanten des Modells | 1 | 00346500: der Body der Glyphen bleibt getrennt, das Tool kommt ihm nur auf 2,2 · 10⁻³ mm nahe | Block Text |
-| Berührung auf einer Fläche von 10⁻⁵ mm² | 1 | 00138138: zwei Bodies teilen eine winzige Fläche, die Referenz lässt sie getrennt | offen |
-| Spiegelebene ist eine Fläche des Seeds | 1 | 00545722 | offen (siehe oben) |
-| Rest | 2 | Sheets (00190091), dünnes Tool (00237521) | offen |
+| tool touches a body only in an edge | 6 | body not in the scope | built (rule above): 6 correct, plus the bodies set aside in the kernel's union |
+| copy of a mirror/pattern `ADD` that touches nothing (`NoContact`) | 7 | kernel fails, reference keeps the copy | built (rule above): 4 correct, 3 fail differently afterwards (00017759 edge of the copy of a blend, 00228192 order of intersections, 00711879 `BelowMinimumSize` in the Boolean) |
+| overlapping lines, a query names one of the two | 28 | regions of the imprint queries (the earliest source does not explain all, e.g. 00711062 in the volume; no rule explains all, at most eight parts depend on it: [library-imprint.md](library-imprint.md), "Who names a shared piece: candidates") | block IMPRINT queries, measured |
+| overlapping lines that no query names | 8 | not investigated | open |
+| reference has bodies several times, congruent | 8 | 00410232: a surface extrude of a line, the reference has three equal sheets; 00945432 six equal cylinders; 00057299, 00076476 duplicate solids. The program does not carry this | not derivable |
+| further selection of regions (volume deviates) | ~19 | region queries, mostly the first extrude | block IMPRINT queries |
+| text: glyphs 2 µm beside the edges of the model | 1 | 00346500: the body of the glyphs stays separate, the tool comes only within 2.2 · 10⁻³ mm of it | block text |
+| touching on an area of 10⁻⁵ mm² | 1 | 00138138: two bodies share a tiny face, the reference leaves them separate | open |
+| mirror plane is a face of the seed | 1 | 00545722 | open (see above) |
+| rest | 2 | sheets (00190091), thin tool (00237521) | open |
 
-## Gruppen der 140 Teile (früherer Stand)
+## Groups of the 140 parts (earlier status)
 
-Stand `b16624b95`, 140 Teile mit falscher Zahl von Bodies. Gruppiert nach dem ersten Feature, ab dem unsere Zahl von der der Referenz abweicht, und nach der Differenz des Volumens (gleiches Gesamtvolumen heißt: dieselbe Geometrie, anders vereinigt).
+Status `b16624b95`, 140 parts with a wrong number of bodies. Grouped by the first feature from which our number deviates from that of the reference, and by the difference of the volume (same total volume means: the same geometry, united differently).
 
-| Gruppe | Teile | Ursache | Stand |
+| Group | Parts | Cause | Status |
 |---|---|---|---|
-| Mirror/Pattern `ADD`, Seed als Tool | 21 | Seeds nicht Tools der Vereinigung | gebaut (Regel oben) |
-| Circular Pattern `REMOVE`, Seed als Tool | 5 | Seed blieb ein Body | gebaut (Regel oben) |
-| Regionen einer Query: eine Linie liegt auf einer früheren Linie | ≥ 51 | Imprint-Kante einer Entity, die auf einer früheren liegt | gebaut, [library-imprint.md](library-imprint.md) |
-| weitere Auswahl von Regionen (unser Volumen größer, meist ein Extrude) | ~30 | Region-Queries | offen |
-| `ADD` mit mehreren Bodies im Scope | 5 | Kernel meldete ein Tool als getrennt, das einen Body nach dem ersten berührt | 1 gebaut (00852609), siehe unten |
-| Kopie eines Mirror/Pattern `ADD`, die nichts berührt | 4 | Kernel scheitert mit `NoContact`, Referenz behält die Kopie | gebaut (Regel oben) |
-| Rest (dünne Tools, Kontakt nur an Kanten, Geometrie) | ~30 | verschieden | offen |
+| mirror/pattern `ADD`, seed as tool | 21 | seeds not tools of the union | built (rule above) |
+| circular pattern `REMOVE`, seed as tool | 5 | seed stayed a body | built (rule above) |
+| regions of a query: a line lies on an earlier line | ≥ 51 | imprint edge of an entity lying on an earlier one | built, [library-imprint.md](library-imprint.md) |
+| further selection of regions (our volume larger, mostly an extrude) | ~30 | region queries | open |
+| `ADD` with several bodies in the scope | 5 | kernel reported a tool as separate that touches a body after the first | 1 built (00852609), see below |
+| copy of a mirror/pattern `ADD` that touches nothing | 4 | kernel fails with `NoContact`, reference keeps the copy | built (rule above) |
+| rest (thin tools, contact only at edges, geometry) | ~30 | various | open |
 
-### Imprint-Kanten einer Entity, die auf einer früheren liegt
+### Imprint edges of an entity lying on an earlier one
 
-Liegt eine Linie eines Sketches ganz oder teilweise auf einer früheren Linie, so nennt eine Region-Query mit einer Imprint-Kante `derivedFrom` der späteren Linie in der Referenz die Region auf ihrer Seite nicht (00080756: `E1.bottom` auf `E0.bottom`, die Region über `E2` fehlt in der Referenz; 00067951: die Arme eines Kreuzes, deren Enden auf dem inneren Rechteck liegen). Der Translator lässt dagegen jede zusammenfallende Quelle ihr gemeinsames Stück nennen (Modul-Doku des Translators, Commit `d6c8383f5` für die Originalmodelle). Von den Programmen mit diesem Muster sind 40 korrekt, 51 haben eine falsche Zahl von Bodies und 62 einen anderen Grund in `Built`. Die Regel gehört zum Block IMPRINT-Queries; eine Änderung muss die Originalmodelle mitprüfen. Gebaut ist die Regel der frühesten Quelle (Entscheidung und Messung in [library-imprint.md](library-imprint.md), „Zusammenfallende Quellen“): Ein gemeinsames Stück ist eine Kante der frühesten Entity, eine spätere nennt dort keine Face; aufbereitet 69 → 139 der Programme mit übereinanderliegenden Linien, ursprünglich 127 → 58 als bekannte Folge der verlorenen Reihenfolge der Originalmodelle.
+If a line of a sketch lies wholly or partly on an earlier line, then a region query with an imprint edge `derivedFrom` the later line does not name the region on its side in the reference (00080756: `E1.bottom` on `E0.bottom`, the region above `E2` is missing in the reference; 00067951: the arms of a cross whose ends lie on the inner rectangle). The translator, by contrast, lets each coinciding source name its shared piece (module docs of the translator, commit `d6c8383f5` for the original models). Of the programs with this pattern, 40 are correct, 51 have a wrong number of bodies and 62 another reason in `Built`. The rule belongs to the block IMPRINT queries; a change must also check the original models. Built is the rule of the earliest source (decision and measurement in [library-imprint.md](library-imprint.md), "Coinciding sources"): a shared piece is an edge of the earliest entity, a later one names no face there; prepared 69 → 139 of the programs with overlapping lines, original 127 → 58 as a known consequence of the lost order of the original models.
 
-### `ADD` mit mehreren Bodies im Scope
+### `ADD` with several bodies in the scope
 
-Die Vereinigung des Kernels nimmt den ersten Body des Scope als Target und die anderen mit den Tools als Tools. Ein Body des Scope, der den ersten nur an einer Kante berührt, wird beiseitegelegt und später wieder vereinigt; nimmt ihn dann ein Tool auf, das schon ein eigenes Stück war, trägt das Ergebnis den Namen des Tools. Der Kernel meldete das Tool deshalb als getrennt (`NoContact`), obwohl es einen Body des Scope berührt (00852609: Schaft und Kopf, der den Schaft nur am Rand berührt, je mit einem Querstück aus einem Extrude). Gebaut: Ein Tool bleibt getrennt, wenn der Body, in dem es liegt, keine Fläche eines Body des Scope hat, erkannt an den Namen dieser Flächen vor der Vereinigung; der Name des Body entscheidet nicht (`tool.rs`, `add`). Damit gilt der Vertrag von `ToolOperation::apply` („ein Tool, das keinen Body des Scope berührt“) unabhängig davon, in welcher Reihenfolge die Vereinigung die Stücke aufnimmt.
+The kernel's union takes the first body of the scope as the target and the others together with the tools as tools. A body of the scope that touches the first only at an edge is set aside and united again later; if a tool that was already a piece of its own then takes it in, the result carries the name of the tool. The kernel therefore reported the tool as separate (`NoContact`), although it touches a body of the scope (00852609: shaft and head, which touches the shaft only at the rim, each with a cross piece from an extrude). Built: a tool stays separate if the body in which it lies has no face of a body of the scope, recognized by the names of these faces before the union; the name of the body does not decide (`tool.rs`, `add`). With this the contract of `ToolOperation::apply` ("a tool that touches no body of the scope") holds independently of the order in which the union takes in the pieces.
 
-00702254 (ein Rohr wird in der Referenz mit einem Stopfen vereinigt, den nur das Tool berührt; das Tool berührt das Rohr nur in einer Kreiskante) ist mit der Berührung in einer Kante erklärt (Prinzip oben): Das Rohr ist im Scope, und Rohr und Stopfen teilen eine Fläche. 00852609 widerspricht dem nicht: Schaft und Kopf sind beide im Scope, berühren sich aber nur in einer Kante und bleiben getrennt.
+00702254 (a pipe is united in the reference with a plug that only the tool touches; the tool touches the pipe only in a circular edge) is explained by touching in an edge (principle above): the pipe is in the scope, and pipe and plug share a face. 00852609 does not contradict this: shaft and head are both in the scope, but touch only in an edge and stay separate.
 
-### Vereinigung von Bodies, die beiseitegelegt sind
+### Union of bodies that are set aside
 
-Die Vereinigung des Kernels (`OperationsWorld::boolean` mit `Unite`) nimmt die Tools nacheinander und legt ein Tool beiseite, das die Bodies nur in einer Kante oder einem Punkt berührt; es wird wieder vereinigt, sobald die Bodies gewachsen sind. Wurden alle folgenden Tools ebenfalls beiseitegelegt, blieben sie getrennt, auch wo sie untereinander eine Fläche teilen: Das Ergebnis war nicht die Vereinigung der Operanden und hing von der Reihenfolge der Tools ab. Mit der Berührung in einer Kante kommt das im Scope vor (00050353, 00558140, 00566680: Rahmen im Scope über eine Kante, das Tool teilt eine Fläche mit einem anderen Body des Scope). Gebaut: Die Bodies, die am Ende beiseiteliegen, werden untereinander vereinigt, und was das lässt, kommt zu den Bodies (`steps` in `boolean.rs`).
+The kernel's union (`OperationsWorld::boolean` with `Unite`) takes the tools one after another and sets aside a tool that touches the bodies only in an edge or a point; it is united again as soon as the bodies have grown. If all following tools were set aside as well, they stayed separate, even where they share a face among themselves: the result was not the union of the operands and depended on the order of the tools. With touching in an edge this occurs in the scope (00050353, 00558140, 00566680: frame in the scope via an edge, the tool shares a face with another body of the scope). Built: the bodies that lie set aside at the end are united among themselves, and what that leaves is added to the bodies (`steps` in `boolean.rs`).
