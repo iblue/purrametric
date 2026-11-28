@@ -70,6 +70,33 @@ describe('the dictionaries', () => {
   });
 });
 
+describe('the codes of a meowNURBS fill', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'Parameter.StrengthOutOfRange',
+      'Parameter.GuideNotCurve',
+      ...[
+        'NotClosed',
+        'NotAChain',
+        'TooManyChains',
+        'NoDomain',
+        'RingStands',
+        'RingNarrow',
+        'Singular',
+        'ContinuityNotMet',
+        'Folds',
+        'Surface',
+        'Invalid',
+      ].map((code) => `Operation.Meow.${code}`),
+    ];
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+    }
+  });
+});
+
 describe('the codes of a chamfer', () => {
   it('have a text in both languages', () => {
     const codes = [

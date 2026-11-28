@@ -46,6 +46,7 @@ mod hollow;
 mod index;
 mod knit;
 mod loft_feature;
+mod meownurbs;
 mod mirror;
 mod namer;
 mod offset_surface;
@@ -91,6 +92,7 @@ pub use knit::{KnitFeature, KnitResult};
 pub use loft_feature::{
     LoftConnection, LoftConnector, LoftConnectors, LoftFeature, LoftPoints, OutlinePoint, ProfilePoint,
 };
+pub use meownurbs::{MeowBoundary, MeowNurbsFeature};
 pub use mirror::MirrorFeature;
 pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
@@ -156,6 +158,8 @@ mod hollow_tests;
 mod knit_tests;
 #[cfg(test)]
 mod loft_tests;
+#[cfg(test)]
+mod meownurbs_tests;
 #[cfg(test)]
 mod mirror_tests;
 #[cfg(test)]

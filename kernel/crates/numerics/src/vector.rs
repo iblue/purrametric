@@ -9,7 +9,7 @@
 //! themselves, where the three-valued rules are written out.
 
 use std::cmp::Ordering;
-use std::ops::{Add, Mul, Neg, Sub};
+use std::ops::{Add, Index, Mul, Neg, Sub};
 
 use crate::accuracy::{ANGULAR_RESOLUTION, SKETCH_TARGET};
 use crate::compare::{Comparison, classify, compare_exact, compare_with_tolerance};
@@ -773,6 +773,20 @@ impl Mul<f64> for Vec3 {
     }
 }
 
+/// Coordinate `axis` (0, 1, 2), as [`Vec3::component`].
+impl Index<usize> for Vec3 {
+    type Output = f64;
+    #[inline]
+    fn index(&self, axis: usize) -> &f64 {
+        match axis {
+            0 => &self.x,
+            1 => &self.y,
+            2 => &self.z,
+            _ => panic!("a vector in space has the axes 0, 1 and 2, not {axis}"),
+        }
+    }
+}
+
 impl Neg for Vec3 {
     type Output = Vec3;
     #[inline]
@@ -801,6 +815,18 @@ impl From<Vec3> for [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indexing_is_the_component() {
+        let a = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!([a[0], a[1], a[2]], [a.component(0), a.component(1), a.component(2)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "axes 0, 1 and 2")]
+    fn indexing_beyond_the_third_axis_is_a_bug() {
+        let _ = Vec3::X[3];
+    }
 
     #[test]
     fn the_nearest_of_places_is_one_place_a_tie_or_none() {

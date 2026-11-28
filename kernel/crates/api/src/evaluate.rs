@@ -250,8 +250,8 @@ fn positive(value: f64) -> bool {
         ) == std::cmp::Ordering::Greater
 }
 
-/// The kernel's level of the wire.
-fn kernel_level(level: ContinuityLevel) -> KernelLevel {
+/// The kernel's level of the wire, for every request that carries one.
+pub(crate) fn kernel_level(level: ContinuityLevel) -> KernelLevel {
     match level {
         ContinuityLevel::G0 => KernelLevel::G0,
         ContinuityLevel::G1 => KernelLevel::G1,
@@ -260,8 +260,8 @@ fn kernel_level(level: ContinuityLevel) -> KernelLevel {
     }
 }
 
-/// The wire level of the kernel's.
-fn level_view(level: KernelLevel) -> ContinuityLevel {
+/// The wire level of the kernel's, for every view that carries one.
+pub(crate) fn level_view(level: KernelLevel) -> ContinuityLevel {
     match level {
         KernelLevel::G0 => ContinuityLevel::G0,
         KernelLevel::G1 => ContinuityLevel::G1,

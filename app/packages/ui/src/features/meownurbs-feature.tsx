@@ -1,0 +1,259 @@
+// The meowNURBS feature: a closed boundary of edges of bodies and curves of sketches filled with the fairest NURBS
+// surface, a surface body of its own. Each piece of the boundary has its own continuity with the face beside it (G0 to
+// G3), set in a list on the page, one row per piece, or for all pieces at once; optional guide curves draw the fill
+// toward them by a strength. Which pieces join into a loop, which face lies beside a piece and whether a continuity
+// can hold there the kernel decides.
+import type { ContinuityLevel, NameId } from '@purrametric/protocol';
+import { type AppState, inputView, viewObjects } from '@purrametric/store';
+import { useId } from 'react';
+
+import { command, inModel } from '../commands/command';
+import { useNameLabel, useTranslate } from '../context';
+import { CONTINUITY_LEVELS } from '../evaluate/settings';
+import type { MessageKey } from '../i18n/i18n';
+import { ChoiceField, MeasureField, Section, SelectionBox } from './fields';
+import {
+  type FeatureModule,
+  type FeaturePageProps,
+  fullPreview,
+  nameListField,
+  ON_SURFACES_TAB,
+  openPage,
+  type SelectionField,
+  type SpecOf,
+} from './feature-module';
+
+type MeowSpec = SpecOf<'meowNurbs'>;
+
+/** The continuity of a piece picked into the boundary: position only, which every piece can hold. */
+export const DEFAULT_CONTINUITY: ContinuityLevel = 'G0';
+
+/** The strength of the guides of a new fill: the kernel's default, about half of the way to a guide. */
+export const DEFAULT_MEOW_STRENGTH = 0.5;
+
+/** The code of the error of a strength outside 0 to 1. */
+const STRENGTH_FAILURE = 'Parameter.StrengthOutOfRange';
+
+/** The text of each level of continuity. */
+const LEVEL_LABELS: Readonly<Record<ContinuityLevel, MessageKey>> = {
+  G0: 'meowNurbs.cont.G0',
+  G1: 'meowNurbs.cont.G1',
+  G2: 'meowNurbs.cont.G2',
+  G3: 'meowNurbs.cont.G3',
+};
+
+/** The options of a choice of a level of continuity. */
+const LEVEL_OPTIONS = CONTINUITY_LEVELS.map((value) => ({ value, label: LEVEL_LABELS[value] }));
+
+/** What the choice for all pieces shows while the pieces have different levels; choosing it changes nothing. */
+const MIXED = 'mixed';
+
+/** The kinds of objects that bound a fill or guide it: curves of sketches and edges of bodies. */
+const CURVE_KINDS = ['sketchCurve', 'edge'] as const;
+
+/**
+ * The field of the boundary: edges and curves of sketches, in the order picked; a pick toggles one. A piece picked
+ * anew has `DEFAULT_CONTINUITY`, one that stays keeps its own.
+ */
+const BOUNDARY: SelectionField<'meowNurbs'> = {
+  ...nameListField<MeowSpec>(
+    { id: 'boundary', label: 'meowNurbs.boundary', hint: 'meowNurbs.boundaryHint', kinds: CURVE_KINDS },
+    (spec) => spec.boundary.map((piece) => piece.piece),
+    (spec, names) => ({
+      ...spec,
+      boundary: names.map((piece) => ({
+        piece,
+        continuity: spec.boundary.find((old) => old.piece === piece)?.continuity ?? DEFAULT_CONTINUITY,
+      })),
+    }),
+  ),
+  // Renamed piece by piece, so that each keeps its continuity under its new name.
+  renamed: (spec, rename) => ({
+    ...spec,
+    boundary: spec.boundary.map((piece) => ({ ...piece, piece: rename(piece.piece) })),
+  }),
+};
+
+/** The field of the guides: edges and curves of sketches; a pick toggles one. */
+const GUIDES = nameListField<MeowSpec>(
+  { id: 'guides', label: 'meowNurbs.guides', hint: 'meowNurbs.guidesHint', kinds: CURVE_KINDS },
+  (spec) => spec.guides,
+  (spec, guides) => ({ ...spec, guides }),
+);
+
+/** Whether the feature has something that could bound a fill. */
+function complete(spec: MeowSpec): boolean {
+  return spec.boundary.length > 0;
+}
+
+/**
+ * The level every piece of the boundary has, or `MIXED` if they differ; `DEFAULT_CONTINUITY` for an empty boundary.
+ *
+ * # Preconditions
+ * None.
+ */
+export function commonContinuity(spec: MeowSpec): ContinuityLevel | typeof MIXED {
+  const [first, ...rest] = spec.boundary;
+  if (first === undefined) {
+    return DEFAULT_CONTINUITY;
+  }
+  return rest.every((piece) => piece.continuity === first.continuity) ? first.continuity : MIXED;
+}
+
+/**
+ * The parameters with every piece of the boundary at `continuity`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withContinuity(spec: MeowSpec, continuity: ContinuityLevel): MeowSpec {
+  return { ...spec, boundary: spec.boundary.map((piece) => ({ ...piece, continuity })) };
+}
+
+/**
+ * The parameters with the piece `piece` at `continuity`; the others stay.
+ *
+ * # Preconditions
+ * None; a name that is no piece changes nothing.
+ */
+export function withPieceContinuity(spec: MeowSpec, piece: NameId, continuity: ContinuityLevel): MeowSpec {
+  return {
+    ...spec,
+    boundary: spec.boundary.map((old) => (old.piece === piece ? { ...old, continuity } : old)),
+  };
+}
+
+/**
+ * The parameters of a new fill: what the selection holds of curves of sketches and edges as its boundary, in the order
+ * selected, each at `DEFAULT_CONTINUITY`, no guides, `DEFAULT_MEOW_STRENGTH`.
+ *
+ * # Preconditions
+ * None.
+ */
+export function newMeowNurbs(state: AppState): MeowSpec {
+  const objects = viewObjects(inputView(state));
+  return {
+    type: 'meowNurbs',
+    boundary: state.selection
+      .filter((name) => {
+        const kind = objects.get(name)?.kind;
+        return kind === 'sketchCurve' || kind === 'edge';
+      })
+      .map((piece) => ({ piece, continuity: DEFAULT_CONTINUITY })),
+    guides: [],
+    strength: DEFAULT_MEOW_STRENGTH,
+  };
+}
+
+/** Properties of the row of a piece of the boundary. */
+interface PieceRowProps {
+  readonly piece: NameId;
+  readonly continuity: ContinuityLevel;
+  readonly change: (continuity: ContinuityLevel) => void;
+}
+
+/** A piece of the boundary by its label, with the choice of its continuity. */
+function PieceRow({ piece, continuity, change }: PieceRowProps) {
+  const t = useTranslate();
+  const nameLabel = useNameLabel();
+  const id = useId();
+  return (
+    <div className="pm-row">
+      <label className="pm-label" htmlFor={id}>
+        {nameLabel(piece)}
+      </label>
+      <span className="pm-field">
+        <select
+          id={id}
+          className="pm-input"
+          value={continuity}
+          onChange={(event) => {
+            const chosen = CONTINUITY_LEVELS.find((level) => level === event.target.value);
+            if (chosen !== undefined) {
+              change(chosen);
+            }
+          }}
+        >
+          {CONTINUITY_LEVELS.map((level) => (
+            <option key={level} value={level}>
+              {t(LEVEL_LABELS[level])}
+            </option>
+          ))}
+        </select>
+      </span>
+    </div>
+  );
+}
+
+function MeowNurbsPage({ spec, failure, change }: FeaturePageProps<'meowNurbs'>) {
+  const t = useTranslate();
+  const common = commonContinuity(spec);
+  return (
+    <>
+      <Section title="meowNurbs.section" icon="meowNurbs">
+        <SelectionBox field={BOUNDARY} spec={spec} change={change} />
+      </Section>
+      <Section title="meowNurbs.continuity">
+        <ChoiceField<ContinuityLevel | typeof MIXED>
+          label="meowNurbs.allEdges"
+          value={common}
+          options={common === MIXED ? [{ value: MIXED, label: 'meowNurbs.mixed' }, ...LEVEL_OPTIONS] : LEVEL_OPTIONS}
+          change={(level) => {
+            if (level !== MIXED) {
+              change(withContinuity(spec, level));
+            }
+          }}
+        />
+        {spec.boundary.map(({ piece, continuity }) => (
+          <PieceRow
+            key={piece}
+            piece={piece}
+            continuity={continuity}
+            change={(level) => change(withPieceContinuity(spec, piece, level))}
+          />
+        ))}
+        <div className="pm-note">{t('meowNurbs.continuityHint')}</div>
+      </Section>
+      <Section title="meowNurbs.guides">
+        <SelectionBox field={GUIDES} spec={spec} change={change} />
+        <MeasureField
+          label="meowNurbs.strength"
+          unit="percent"
+          range="share"
+          value={spec.strength}
+          change={(strength) => change({ ...spec, strength })}
+          invalid={failure === STRENGTH_FAILURE}
+        />
+      </Section>
+    </>
+  );
+}
+
+/** The meowNURBS feature in the registry. */
+export const MEOW_NURBS_FEATURE: FeatureModule<'meowNurbs'> = {
+  kind: 'meowNurbs',
+  icon: 'meowNurbs',
+  label: 'token.MeowNurbs',
+  fields: () => [BOUNDARY, GUIDES],
+  previewable: complete,
+  previewModes: true,
+  complete,
+  Page: MeowNurbsPage,
+  measures: null,
+  commands: [
+    command({
+      id: 'meowNurbs',
+      icon: 'meowNurbs',
+      label: 'token.MeowNurbs',
+      tip: 'tip.meowNurbs',
+      enabled: inModel,
+      run: ({ app, ui, state }) => openPage(app, ui, MEOW_NURBS_FEATURE, newMeowNurbs(state), null),
+    }),
+  ],
+  defaultPreview: fullPreview,
+  toolbar: ['meowNurbs'],
+  tabs: ON_SURFACES_TAB,
+  treeMenu: [],
+  placement: null,
+  open: null,
+};

@@ -41,6 +41,14 @@ import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feat
 import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
+import {
+  commonContinuity,
+  DEFAULT_CONTINUITY,
+  DEFAULT_MEOW_STRENGTH,
+  newMeowNurbs,
+  withContinuity,
+  withPieceContinuity,
+} from './meownurbs-feature';
 import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import {
@@ -1204,6 +1212,7 @@ describe('the registry of features', () => {
       'circularPattern',
       'transform',
       'planarSurface',
+      'meowNurbs',
       'trimSurface',
       'extendSurface',
       'offsetSurface',
@@ -2206,6 +2215,83 @@ describe('the planar surface feature', () => {
   it('holds its names in its field', () => {
     expect(SPEC_NAMES.names(planar)).toEqual([7, 5]);
     expect(SPEC_NAMES.renamed(planar, (name) => name + 100)).toEqual({ ...planar, boundary: [107, 105] });
+  });
+});
+
+describe('the meowNURBS feature', () => {
+  // 7 and 8 are curves of a sketch, 5 is an edge, 6 a region, 1 a face.
+  const meow = {
+    type: 'meowNurbs' as const,
+    boundary: [
+      { piece: 7, continuity: 'G0' as const },
+      { piece: 5, continuity: 'G2' as const },
+    ],
+    guides: [8],
+    strength: 0.5,
+  };
+
+  it('starts from the selected curves of sketches and edges, each in position only, without guides', () => {
+    expect(newMeowNurbs(stateWithFaces([5, 1, 6, 8]))).toEqual({
+      type: 'meowNurbs',
+      boundary: [
+        { piece: 5, continuity: DEFAULT_CONTINUITY },
+        { piece: 8, continuity: DEFAULT_CONTINUITY },
+      ],
+      guides: [],
+      strength: DEFAULT_MEOW_STRENGTH,
+    });
+    expect(newMeowNurbs(stateWithFaces([1, 6])).boundary).toEqual([]);
+  });
+
+  it('is complete with a piece of a boundary, stands on the Surfaces tab alone and shows the result in full', () => {
+    expect(FEATURES.meowNurbs.complete(meow)).toBe(true);
+    expect(FEATURES.meowNurbs.previewable(meow)).toBe(true);
+    expect(FEATURES.meowNurbs.previewModes).toBe(true);
+    expect(FEATURES.meowNurbs.complete({ ...meow, boundary: [] })).toBe(false);
+    expect(FEATURES.meowNurbs.defaultPreview(meow)).toBe('full');
+    expect(FEATURES.meowNurbs.tabs).toEqual(['surfaces']);
+    expect(FEATURE_TOOLBAR).not.toContain('meowNurbs');
+  });
+
+  it('picks curves of sketches and edges into the boundary, a new piece in position only, the others kept', () => {
+    const state = stateWithFaces([]);
+    const [boundary, guides] = FEATURES.meowNurbs.fields(meow);
+    expect(boundary?.kinds).toEqual(['sketchCurve', 'edge']);
+    expect(guides?.kinds).toEqual(['sketchCurve', 'edge']);
+    const added = boundary?.pick(meow, { kind: 'sketchCurve', name: 10 }, state);
+    expect(added?.boundary).toEqual([...meow.boundary, { piece: 10, continuity: DEFAULT_CONTINUITY }]);
+    expect(boundary?.pick(meow, { kind: 'sketchCurve', name: 7 }, state)?.boundary).toEqual([meow.boundary[1]]);
+    expect(boundary?.pick(meow, { kind: 'region', name: 6 }, state)).toBeNull();
+    expect(boundary?.pick(meow, { kind: 'face', name: 1 }, state)).toBeNull();
+    expect(boundary?.remove(meow, { kind: 'name', name: 5 }).boundary).toEqual([meow.boundary[0]]);
+    expect(guides?.pick(meow, { kind: 'edge', name: 5 }, state)?.guides).toEqual([8, 5]);
+    expect(guides?.pick(meow, { kind: 'sketchCurve', name: 8 }, state)?.guides).toEqual([]);
+  });
+
+  it('sets the continuity of one piece or of all, and tells whether all pieces have the same', () => {
+    expect(commonContinuity(meow)).toBe('mixed');
+    expect(commonContinuity({ ...meow, boundary: [] })).toBe(DEFAULT_CONTINUITY);
+    const all = withContinuity(meow, 'G1');
+    expect(all.boundary.map((piece) => piece.continuity)).toEqual(['G1', 'G1']);
+    expect(commonContinuity(all)).toBe('G1');
+    const one = withPieceContinuity(all, 5, 'G3');
+    expect(one.boundary).toEqual([
+      { piece: 7, continuity: 'G1' },
+      { piece: 5, continuity: 'G3' },
+    ]);
+    expect(withPieceContinuity(all, 99, 'G3')).toEqual(all);
+  });
+
+  it('holds its names in its fields and keeps the continuity of each piece when they are renamed', () => {
+    expect(SPEC_NAMES.names(meow)).toEqual([7, 5, 8]);
+    expect(SPEC_NAMES.renamed(meow, (name) => name + 100)).toEqual({
+      ...meow,
+      boundary: [
+        { piece: 107, continuity: 'G0' },
+        { piece: 105, continuity: 'G2' },
+      ],
+      guides: [108],
+    });
   });
 });
 

@@ -1,0 +1,184 @@
+//! Tests of the meowNURBS solver.
+
+use std::f64::consts::TAU;
+
+use pm_geometry::{Circle, Cylinder, Frame, Line, Line2};
+
+use super::spline_ls::Grid;
+use super::support::Loops2;
+use super::*;
+
+/// An edge of a line from a to b, without a face beside.
+fn segment(a: Vec3, b: Vec3) -> MeowEdge {
+    let d = b - a;
+    MeowEdge {
+        curve: Curve::Line(Line::new(a, d.normalize())),
+        t0: 0.0,
+        t1: d.len(),
+        beside: None,
+    }
+}
+
+/// The pieces of one chain over the edges in order, each along its curve, all at `continuity`.
+fn chain(n: usize, continuity: MeowContinuity) -> Vec<FillEdge> {
+    (0..n)
+        .map(|edge| FillEdge {
+            edge,
+            forward: true,
+            continuity,
+            joins: true,
+        })
+        .collect()
+}
+
+/// The points of a surface on an n × n net over its knot range.
+fn net(s: &NurbsSurface, n: usize) -> Vec<Vec3> {
+    let r = s.knot_range();
+    (0..=n)
+        .flat_map(|i| {
+            (0..=n).map(move |j| {
+                let (u, v) = (i as f64 / n as f64, j as f64 / n as f64);
+                s.eval(r.min.x + (r.max.x - r.min.x) * u, r.min.y + (r.max.y - r.min.y) * v)
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn a_square_of_lines_held_in_position_is_filled_flat() {
+    let p = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, 0.0),
+    ];
+    let src = MeowSource {
+        edges: (0..4).map(|k| segment(p[k], p[(k + 1) % 4])).collect(),
+    };
+    let fill = meow_fill(&src, &[chain(4, MeowContinuity::G0)], &Guides::NONE).expect("a fill");
+    assert!(fill.deviation <= fill.tolerance, "off its edges by {}", fill.deviation);
+    for q in net(&fill.surface, 8) {
+        assert!(q.z.abs() < 1e-6, "the fill leaves the plane at {q:?}");
+    }
+}
+
+#[test]
+fn a_circle_held_in_position_is_filled_flat() {
+    let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+    let src = MeowSource {
+        edges: vec![MeowEdge {
+            curve: Curve::Circle(Circle::new(frame, 10.0)),
+            t0: 0.0,
+            t1: TAU,
+            beside: None,
+        }],
+    };
+    let fill = meow_fill(&src, &[chain(1, MeowContinuity::G0)], &Guides::NONE).expect("a fill");
+    assert!(fill.deviation < 1e-3, "off its edge by {}", fill.deviation);
+    for q in net(&fill.surface, 8) {
+        assert!((q.z - 3.0).abs() < 1e-6, "the fill leaves the plane at {q:?}");
+    }
+}
+
+#[test]
+fn the_tangent_cap_of_a_tube_is_a_dome() {
+    // The tube: a cylinder of radius 10 about z from z = −20 to its rim at z = 0, facing outward. Its loop runs along
+    // the rim against the circle (the face lies below the rim, to the left seen from outside).
+    let (radius, height) = (10.0, 20.0);
+    let frame = Frame::new(Vec3::new(0.0, 0.0, -height), Vec3::Z, Vec3::X).expect("not parallel");
+    let rim = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let src = MeowSource {
+        edges: vec![MeowEdge {
+            curve: Curve::Circle(Circle::new(rim, radius)),
+            t0: 0.0,
+            t1: TAU,
+            beside: Some(MeowBeside {
+                face: 0,
+                surface: Surface::Cylinder(Cylinder::new(frame, radius)),
+                outward: true,
+                pcurve: PCurve::Line2(Line2::new(v2(0.0, height), v2(1.0, 0.0))),
+                along: false,
+            }),
+        }],
+    };
+    let fill = meow_fill(&src, &[chain(1, MeowContinuity::G1)], &Guides::NONE).expect("a fill");
+    assert!(fill.deviation < 1e-2, "off its edge by {}", fill.deviation);
+    let top = net(&fill.surface, 16)
+        .into_iter()
+        .filter(|q| q.x * q.x + q.y * q.y < 1.0)
+        .fold(0.0, |m: f64, q| m.max(q.z));
+    assert!(top > 0.5 * radius && top < 1.5 * radius, "the dome's top at {top}");
+}
+
+#[test]
+fn a_fill_turned_over_is_seen_to_fold() {
+    let p = 3;
+    let grid = Grid::new(p, (0.0, 1.0), (0.0, 1.0), 8, 6);
+    let poly = Loops2::new(vec![vec![v2(0.0, 0.0), v2(1.0, 0.0), v2(1.0, 1.0), v2(0.0, 1.0)]]);
+    // (a spline's coefficients of u and of u², from its knots: the mean of each coefficient's p inner knots, and of
+    // their products in pairs)
+    let lin = |k: &[f64], i: usize| (1..=p).map(|m| k[i + m]).sum::<f64>() / p as f64;
+    let sq = |k: &[f64], i: usize| {
+        (1..=p)
+            .flat_map(|a| (a + 1..=p).map(move |b| (a, b)))
+            .map(|(a, b)| k[i + a] * k[i + b])
+            .sum::<f64>()
+            / (p * (p - 1) / 2) as f64
+    };
+    // x = u − t u², y = v over the unit square: over itself from u = 1 / 2t on
+    let sheet = |t: f64| {
+        let mut x = vec![0.0; grid.unknowns()];
+        for iu in 0..grid.cu {
+            for iv in 0..grid.cv {
+                x[grid.idx(iu, iv, 0)] = lin(&grid.ku, iu) - t * sq(&grid.ku, iu);
+                x[grid.idx(iu, iv, 1)] = lin(&grid.kv, iv);
+            }
+        }
+        x
+    };
+    assert!(!folds(&grid, &sheet(0.0), &poly));
+    assert!(!folds(&grid, &sheet(0.45), &poly));
+    assert!(folds(&grid, &sheet(1.0), &poly));
+    assert!(folds(&grid, &sheet(4.0), &poly));
+}
+
+/// The highest point of the fill of a flat square of side `size` held in position, with a guide `h` above its
+/// middle from one side to the other, drawn by `strength`.
+fn guided_square(size: f64, h: f64, strength: f64) -> f64 {
+    let a = 0.5 * size;
+    let p = [
+        Vec3::new(-a, -a, 0.0),
+        Vec3::new(a, -a, 0.0),
+        Vec3::new(a, a, 0.0),
+        Vec3::new(-a, a, 0.0),
+    ];
+    let src = MeowSource {
+        edges: (0..4).map(|k| segment(p[k], p[(k + 1) % 4])).collect(),
+    };
+    let guide = segment(Vec3::new(-a, 0.0, h), Vec3::new(a, 0.0, h));
+    let curves = [GuideCurve {
+        curve: guide.curve,
+        t0: guide.t0,
+        t1: guide.t1,
+    }];
+    let guides = Guides {
+        curves: &curves,
+        strength,
+    };
+    let fill = meow_fill(&src, &[chain(4, MeowContinuity::G0)], &guides).expect("a fill");
+    net(&fill.surface, 32).iter().fold(0.0, |m: f64, q| m.max(q.z))
+}
+
+#[test]
+fn a_fill_is_drawn_toward_its_guides_loosely() {
+    // at one half: about half of the way up, at any size (the weight goes with the fill's size)
+    let h = guided_square(60.0, 6.0, 0.5);
+    assert!(h > 2.6 && h < 3.5, "half way to {h}");
+    let big = guided_square(200.0, 20.0, 0.5);
+    assert!((big / 20.0 - h / 6.0).abs() < 0.02, "{big} of 20 against {h} of 6");
+    // more strength, nearer
+    let (low, high) = (guided_square(60.0, 6.0, 0.25), guided_square(60.0, 6.0, 0.75));
+    assert!(low > 1.0 && low < 1.8 && high > 4.5 && high < 5.5, "{low} {high}");
+    // no strength: flat
+    assert!(guided_square(60.0, 6.0, 0.0).abs() < 1e-6);
+}

@@ -514,6 +514,7 @@ describe('Shell', () => {
           'CircularPattern',
           'Transform',
           'PlanarSurface',
+          'MeowNurbs',
           'TrimSurface',
           'ExtendSurface',
           'OffsetSurface',
@@ -534,6 +535,12 @@ describe('Shell', () => {
     cancel();
     fireEvent.click(tools.getByRole('button', { name: t('token.Boolean') }));
     expect(draft()?.spec).toMatchObject({ type: 'boolean', operation: { type: 'subtract' } });
+    cancel();
+    // A meowNURBS fill starts without a boundary, its pieces in position only.
+    fireEvent.click(tools.getByRole('button', { name: t('token.MeowNurbs') }));
+    expect(draft()).toMatchObject({ spec: { type: 'meowNurbs', boundary: [], guides: [] }, previewMode: 'full' });
+    const all = screen.getByRole('combobox', { name: t('meowNurbs.allEdges') });
+    expect(all.querySelector('option:checked')?.textContent).toBe(t('meowNurbs.cont.G0'));
   });
 
   it('returns to the Surfaces tab when a sketch opened from it closes', async () => {

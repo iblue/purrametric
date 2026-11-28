@@ -1,0 +1,179 @@
+//! Tests of the meowNURBS fill as an operation: a tangent cap on a tube that knits to it, a planar boundary that is a
+//! planar face, a boundary off every plane from curves, an open chain closed by a line, and the failures of the
+//! chains.
+
+use std::f64::consts::TAU;
+
+use pm_analysis::prelude::*;
+use pm_analysis::{ContinuityLevel, ContinuityTolerances};
+use pm_geometry::{Circle, Curve, Frame, Line, Surface};
+use pm_naming::{Name, Token};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, BodyKind, EdgeId, World};
+
+use crate::boolean_tests::tube;
+use crate::prelude::*;
+use crate::{BoundaryCurve, MeowCell, MeowError, MeowPiece, MeowSource};
+
+/// Names the cells of a fill after their kind.
+fn named(cell: MeowCell<'_>) -> Name {
+    match cell {
+        MeowCell::Body => Name::numbered(None, Token::Body, 1),
+        MeowCell::Face(_) => Name::numbered(None, Token::Face, 1),
+        MeowCell::Edge(source) => {
+            Name::created(Name::numbered(None, Token::Body, 1), Token::Copy, vec![source.clone()])
+        }
+    }
+}
+
+/// The edge of `body` whose middle lies nearest to `point`.
+fn edge_near(world: &World, body: BodyId, point: Vec3) -> EdgeId {
+    world
+        .body(body)
+        .edges()
+        .min_by(|a, b| a.middle().dist(point).total_cmp(&b.middle().dist(point)))
+        .map(|e| e.id())
+        .expect("a body has edges")
+}
+
+/// An edge of a body as a piece at `continuity`.
+fn piece(edge: EdgeId, continuity: ContinuityLevel) -> MeowPiece {
+    MeowPiece {
+        source: MeowSource::Edge {
+            edge,
+            source: Name::numbered(None, Token::Line, 99),
+        },
+        continuity,
+    }
+}
+
+/// The line from a to b as a piece of a sketch, named by n.
+fn line(a: Vec3, b: Vec3, n: u32) -> MeowPiece {
+    let d = b - a;
+    let len = d.length();
+    MeowPiece {
+        source: MeowSource::Curve(BoundaryCurve {
+            curve: Curve::Line(Line::new(a, d * (1.0 / len))),
+            t0: 0.0,
+            t1: len,
+            tol: LINEAR_RESOLUTION,
+            source: Name::numbered(None, Token::Line, n),
+        }),
+        continuity: ContinuityLevel::G0,
+    }
+}
+
+/// The usual tolerances of the continuity: 0.01 mm, 0.1°, 5 %, 10 %.
+fn tolerances() -> ContinuityTolerances {
+    ContinuityTolerances {
+        gap: 0.01,
+        angle: 0.1_f64.to_radians(),
+        curvature: 0.05,
+        rate: 0.1,
+    }
+}
+
+#[test]
+fn the_tangent_cap_of_a_tube_knits_to_it_tangent() {
+    let mut world = World::new();
+    let body = tube(&mut world, 1, 10.0, -20.0, 20.0);
+    let rim = edge_near(&world, body, Vec3::new(10.0, 0.0, 0.0));
+    let cap = world
+        .meow_fill(&[piece(rim, ContinuityLevel::G1)], &[], 0.0, named)
+        .expect("a cap");
+    let sheet = world.body(cap);
+    assert_eq!((sheet.kind(), sheet.faces().count()), (BodyKind::Sheet, 1));
+    assert!(matches!(
+        sheet.faces().next().expect("a face").surface(),
+        Surface::Nurbs(_)
+    ));
+    let top = sheet.faces().next().expect("a face").space_box().max.z;
+    assert!(top > 5.0 && top < 15.0, "the cap's top at {top}");
+    let knitted = world.knit(&[body, cap], false).expect("the cap shares the rim");
+    assert_eq!(knitted.joined.len(), 1);
+    let joined = knitted.joined[0];
+    let measured = world.continuity(&[joined], ContinuityLevel::G1, &tolerances(), 64);
+    let measured = measured[0].as_ref().expect("measured");
+    let angle = measured.max[1].expect("the angle is measured");
+    assert!(angle < tolerances().angle, "the cap leaves the tube at {angle} rad");
+}
+
+#[test]
+fn a_planar_boundary_held_in_position_is_a_planar_face() {
+    let mut world = World::new();
+    let p = |x: f64, y: f64| Vec3::new(x, y, 5.0);
+    let corners = [p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0)];
+    let pieces: Vec<MeowPiece> = (0..4)
+        .map(|k| line(corners[k], corners[(k + 1) % 4], k as u32 + 1))
+        .collect();
+    let sheet = world.meow_fill(&pieces, &[], 0.0, named).expect("a face");
+    let face = world.body(sheet).faces().next().expect("a face");
+    assert!(matches!(face.surface(), Surface::Plane(_)));
+    assert_eq!(world.body(sheet).edges().count(), 4);
+}
+
+#[test]
+fn a_boundary_off_every_plane_is_filled_through_its_curves() {
+    // A saddle: the four sides of a square in plan, two opposite corners raised.
+    let mut world = World::new();
+    let corners = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(10.0, 0.0, 3.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, 3.0),
+    ];
+    let pieces: Vec<MeowPiece> = (0..4)
+        .map(|k| line(corners[k], corners[(k + 1) % 4], k as u32 + 1))
+        .collect();
+    let sheet = world.meow_fill(&pieces, &[], 0.0, named).expect("a fill");
+    let face = world.body(sheet).faces().next().expect("a face");
+    assert!(matches!(face.surface(), Surface::Nurbs(_)));
+    assert!(
+        face.largest_edge_tolerance() < 1e-3,
+        "off its edges by {}",
+        face.largest_edge_tolerance()
+    );
+}
+
+#[test]
+fn an_open_chain_is_closed_by_a_line_between_its_ends() {
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let half = MeowPiece {
+        source: MeowSource::Curve(BoundaryCurve {
+            curve: Curve::Circle(Circle::new(frame, 5.0)),
+            t0: 0.0,
+            t1: TAU / 2.0,
+            tol: LINEAR_RESOLUTION,
+            source: Name::numbered(None, Token::Arc, 1),
+        }),
+        continuity: ContinuityLevel::G0,
+    };
+    let sheet = world.meow_fill(&[half], &[], 0.0, named).expect("a half disc");
+    assert_eq!(world.body(sheet).edges().count(), 2);
+}
+
+#[test]
+fn three_lines_at_one_point_are_no_chain() {
+    let mut world = World::new();
+    let o = Vec3::ZERO;
+    let pieces = [line(o, Vec3::X, 1), line(o, Vec3::Y, 2), line(o, Vec3::Z, 3)];
+    assert!(matches!(
+        world.meow_fill(&pieces, &[], 0.0, named),
+        Err(MeowError::NotAChain(_))
+    ));
+}
+
+#[test]
+fn two_open_chains_do_not_close() {
+    let mut world = World::new();
+    let pieces = [
+        line(Vec3::ZERO, Vec3::X, 1),
+        line(Vec3::new(0.0, 5.0, 0.0), Vec3::new(1.0, 5.0, 0.0), 2),
+    ];
+    assert!(matches!(
+        world.meow_fill(&pieces, &[], 0.0, named),
+        Err(MeowError::NotClosed(_))
+    ));
+}

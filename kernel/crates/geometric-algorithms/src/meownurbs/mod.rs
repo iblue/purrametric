@@ -1,9 +1,53 @@
-//! meowNURBS: the fairest NURBS surface through a closed boundary of curves, meeting the surfaces beside its pieces
-//! with the continuity asked for per piece (G0 to G3). The surface minimizes the variation of curvature with a share
-//! of the thin plate; the continuity is met order by order, each order's derivatives across a piece laid from the
-//! fill of the order before; where the continuity cannot hold up to a vertex it gives way there.
+//! meowNURBS: the fairest NURBS surface through closed chains of curves, joining the surfaces beside them with the
+//! continuity asked for per piece (G0 to G3).
+//!
+//! The chain is projected onto its best-fit plane: that plane's coordinates are the fill's parameters, and the
+//! projected chain bounds its domain (a chain with four corners is mapped onto a rectangle instead, by length along
+//! its sides). The fill is one tensor-product B-spline over the domain's bounding rectangle, trimmed by the chain. Its
+//! control points minimize the energy of the third derivatives (the variation of curvature) with a share of the
+//! second's (the plate) over the domain, a trace of it outside, subject to rows at samples along each piece: G0 S(uv)
+//! = C(t); G1 the derivative across in the tangent plane of the face beside; G2 its normal curvature; G3 the rate of
+//! it. The orders are met one after another, each order's derivatives across laid from the fill of the order before
+//! (see `meow`). The grid is refined until the fill meets its pieces within the tolerance.
+//!
+//! The solver knows no topology: its input is a [`MeowSource`], the curves of the pieces with the surface beside each
+//! and its curve in the parameter plane of that surface; its output is the surface, which the caller trims.
 //!
 //! This module is a port of an earlier implementation, to be brought to the rules of this kernel.
+
+#![cfg_attr(
+    dylint_lib = "float_comparison",
+    allow(
+        float_comparison,
+        reason = "ported solver, to be brought to the three-valued comparisons"
+    )
+)]
+#![allow(
+    clippy::neg_cmp_op_on_partial_ord,
+    clippy::needless_range_loop,
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    clippy::manual_is_multiple_of,
+    reason = "ported solver as it was, to be brought to the style of this kernel"
+)]
+
+mod domain;
+mod dome;
+mod meow;
+mod policy;
+mod spline_ls;
+mod support;
+
+use std::sync::Arc;
+
+use pm_geometry::{Curve, CurveEval, KnotVector, NurbsSurface, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, asin};
+
+use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width};
+use dome::dome_walls;
+use policy::Policy;
+use spline_ls::Grid;
+use support::{Loops2, V2, V3, v2};
 
 /// Why meowNURBS builds no fill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -26,3 +70,908 @@ pub enum MeowFailure {
     /// The fill is not a valid face.
     Invalid,
 }
+
+/// The continuity a piece asks for with the surface beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum MeowContinuity {
+    /// Position.
+    #[default]
+    G0,
+    /// Tangent.
+    G1,
+    /// Curvature.
+    G2,
+    /// Rate of curvature.
+    G3,
+}
+
+impl MeowContinuity {
+    /// The order of the derivatives the continuity holds, 0 to 3.
+    pub fn order(self) -> usize {
+        match self {
+            MeowContinuity::G0 => 0,
+            MeowContinuity::G1 => 1,
+            MeowContinuity::G2 => 2,
+            MeowContinuity::G3 => 3,
+        }
+    }
+}
+
+/// The surface beside an edge of a fill's source: the one face the edge bounds there.
+#[derive(Clone, Debug)]
+pub struct MeowBeside {
+    /// The face, by an index of the caller's: two pieces beside the same face have the same index.
+    pub face: usize,
+    /// Its surface.
+    pub surface: Surface,
+    /// Whether the face faces along the normal of its surface.
+    pub outward: bool,
+    /// The edge's curve in the parameter plane of the surface, over the edge's parameter.
+    pub pcurve: PCurve,
+    /// Whether the face's loop runs along the edge's curve (the face to its left, seen from its normal).
+    pub along: bool,
+}
+
+impl MeowBeside {
+    /// The face's unit normal at the parameters uv (zero where the surface is singular).
+    pub fn normal(&self, uv: Vec2) -> Vec3 {
+        let d = self.surface.derivatives(uv.x, uv.y, 1);
+        let n = d.at(1, 0).cross(d.at(0, 1)).normalize();
+        if self.outward { n } else { -n }
+    }
+}
+
+/// An edge of a fill's source: a range of a curve and the face beside it, where it has one face.
+///
+/// Invariant: `t0` < `t1`. Established by the caller.
+#[derive(Clone, Debug)]
+pub struct MeowEdge {
+    /// The curve.
+    pub curve: Curve,
+    /// Start of the range.
+    pub t0: f64,
+    /// End of the range.
+    pub t1: f64,
+    /// The face beside, where the edge has exactly one.
+    pub beside: Option<MeowBeside>,
+}
+
+/// What a fill is made from: the edges its pieces name.
+#[derive(Clone, Debug, Default)]
+pub struct MeowSource {
+    /// The edges.
+    pub edges: Vec<MeowEdge>,
+}
+
+impl MeowSource {
+    /// The curve of edge e.
+    fn curve(&self, e: usize) -> &Curve {
+        &self.edges[e].curve
+    }
+
+    /// The face beside edge e.
+    fn beside(&self, e: usize) -> Option<&MeowBeside> {
+        self.edges[e].beside.as_ref()
+    }
+
+    /// The surface beside edge e.
+    ///
+    /// # Preconditions
+    /// The edge has a face beside.
+    fn surface_of(&self, e: usize) -> &Surface {
+        &self.beside(e).expect("an edge asked for its face has one").surface
+    }
+
+    /// The caller's index of the face beside edge e.
+    fn face_index(&self, e: usize) -> Option<usize> {
+        self.beside(e).map(|b| b.face)
+    }
+
+    /// The tangent of the edge's curve at t.
+    fn tangent(&self, e: usize, t: f64) -> Vec3 {
+        self.curve(e).derivatives(t, 1).at(1)
+    }
+
+    /// The direction into the face beside edge e at t: square to the edge, in the face's tangent plane, toward the
+    /// face (zero without a face).
+    fn toward_face(&self, e: usize, t: f64) -> Vec3 {
+        let Some(b) = self.beside(e) else { return Vec3::ZERO };
+        let n = b.normal(b.pcurve.eval(t));
+        let tangent = self.tangent(e, t) * if b.along { 1.0 } else { -1.0 };
+        n.cross(tangent).normalize()
+    }
+
+    /// The length of edge e.
+    fn length(&self, e: usize, a: f64, b: f64) -> f64 {
+        let ed = &self.edges[e];
+        ed.curve.length(a.min(b), a.max(b)).unwrap_or_else(|_| {
+            let n = CHAIN_SAMPLES;
+            (0..n)
+                .map(|k| {
+                    let (s, t) = (
+                        a + (b - a) * k as f64 / n as f64,
+                        a + (b - a) * (k + 1) as f64 / n as f64,
+                    );
+                    ed.curve.eval(s).dist3(ed.curve.eval(t))
+                })
+                .sum()
+        })
+    }
+}
+
+/// A piece of a fill's chain: an edge of the source, its direction, its continuity, and whether the fill is joined
+/// to the face beside there (its outward side then must agree with that face's across the edge: folding back over
+/// the face is refused; a fill left apart may lie over it, tangent either way).
+#[derive(Clone, Copy, Debug)]
+pub struct FillEdge {
+    /// The edge, an index into [`MeowSource::edges`].
+    pub edge: usize,
+    /// Whether the chain runs along the edge's curve.
+    pub forward: bool,
+    /// The continuity asked for with the face beside.
+    pub continuity: MeowContinuity,
+    /// Whether the fill is joined to the face beside.
+    pub joins: bool,
+}
+
+/// A guide of a fill: a range of a curve.
+#[derive(Clone, Debug)]
+pub struct GuideCurve {
+    /// The curve.
+    pub curve: Curve,
+    /// Start of the range.
+    pub t0: f64,
+    /// End of the range.
+    pub t1: f64,
+}
+
+/// A fill's guides and how strongly they draw it: 0 (not at all) to 1 (all the way, capped a little short of it).
+#[derive(Clone, Copy, Debug)]
+pub struct Guides<'a> {
+    /// The curves.
+    pub curves: &'a [GuideCurve],
+    /// The strength.
+    pub strength: f64,
+}
+
+impl Guides<'_> {
+    /// No guides.
+    pub const NONE: Guides<'static> = Guides {
+        curves: &[],
+        strength: 0.0,
+    };
+
+    /// Whether there is anything to be drawn toward.
+    pub fn any(&self) -> bool {
+        !self.curves.is_empty() && self.strength > 0.0
+    }
+}
+
+/// A solved fill: its surface, how far it lies from its pieces at most, and the tolerance it was solved to.
+#[derive(Clone, Debug)]
+pub struct MeowFill {
+    /// The surface, to be trimmed by the chains.
+    pub surface: NurbsSurface,
+    /// The largest distance of a piece from the surface.
+    pub deviation: f64,
+    /// The tolerance the fill meets its pieces within, where it can.
+    pub tolerance: f64,
+}
+
+/// The fill bounded by one or two closed chains (two: the ring between them), each running with the fill on its left
+/// about the fill's outward side, drawn toward `guides`.
+///
+/// # Errors
+/// [`MeowFailure`] where no fill is built.
+///
+/// # Cost
+/// Per grid the refinement tries, one banded factorization per order of continuity and per round of the guides, of
+/// up to about 6000 unknowns in a band of up to about 600.
+pub fn meow_fill(src: &MeowSource, loops: &[Vec<FillEdge>], guides: &Guides) -> Result<MeowFill, MeowFailure> {
+    assert!(
+        !loops.is_empty() && loops.iter().all(|l| !l.is_empty()),
+        "a fill is bounded by chains of at least one piece each"
+    );
+    let s = Setup::new(src, loops)?;
+    refine(&s, guides)
+}
+
+/// Spans along the domain's longer side at first, and at most.
+const SPANS_START: usize = 16;
+const SPANS_MAX: usize = 72;
+
+/// A boundary sample.
+struct Sample {
+    /// Domain point, the edge's point, the domain direction into the fill.
+    uv: Vec2,
+    p: Vec3,
+    d: Vec2,
+    g: MeowContinuity,
+    /// The face beside: the edge, the point's parameters there, its normal.
+    nb: Option<(usize, Vec2, Vec3)>,
+    /// +1 where the fill, joined to the face beside, uses the edge opposite to it (their outward sides then agree),
+    /// −1 where the same way; 0 for a fill left apart (tangent either way).
+    sigma: f64,
+    piece: usize,
+}
+
+/// The plane coordinates: origin, axes (e1 × e2: the fill's outward side).
+#[derive(Clone, Copy)]
+struct Domain {
+    o: Vec3,
+    e1: Vec3,
+    e2: Vec3,
+}
+
+impl Domain {
+    fn at(&self, p: Vec3) -> Vec2 {
+        let q = p - self.o;
+        v2(q.dot(self.e1), q.dot(self.e2))
+    }
+}
+
+/// A four-sided chain mapped onto the rectangle [0, w] × [0, h] by length along each side (side 0 along +u at v = 0,
+/// then counter-clockwise).
+struct Sides {
+    w: f64,
+    h: f64,
+    /// Per piece: its side, where it starts and ends along the side (0..1), and its parameter against its share of
+    /// its length (t, 0..1).
+    side: Vec<usize>,
+    along: Vec<(f64, f64)>,
+    table: Vec<Vec<(f64, f64)>>,
+}
+
+impl Sides {
+    fn uv(&self, pi: usize, t: f64) -> Vec2 {
+        let tb = &self.table[pi];
+        let n = tb.len();
+        let (ta, tz) = (tb[0].0, tb[n - 1].0);
+        let x = if (tz - ta).abs() < TINY {
+            0.0
+        } else {
+            let i = tb
+                .partition_point(|q| (q.0 - ta) / (tz - ta) < (t - ta) / (tz - ta))
+                .clamp(1, n - 1);
+            let (a, b) = (tb[i - 1], tb[i]);
+            let f = if b.0 != a.0 {
+                ((t - a.0) / (b.0 - a.0)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            a.1 + (b.1 - a.1) * f
+        };
+        let (s0, s1) = self.along[pi];
+        let f = s0 + (s1 - s0) * x;
+        let (w, h) = (self.w, self.h);
+        match self.side[pi] {
+            0 => v2(w * f, 0.0),
+            1 => v2(w, h * f),
+            2 => v2(w * (1.0 - f), h),
+            _ => v2(0.0, h * (1.0 - f)),
+        }
+    }
+}
+
+/// Values below this are no length, no determinant: far below every quantity of the model space.
+const TINY: f64 = 1e-12;
+
+/// v's part in the plane of normal n (unit).
+fn tan(v: Vec3, n: Vec3) -> Vec3 {
+    v - n * v.dot(n)
+}
+
+/// A face's height above its tangent plane at a point, along a curve on it with velocity w (tangent) and tangential
+/// acceleration a: its second and third derivatives (normal n).
+fn height_jet(s: &Surface, uv: Vec2, w: Vec3, a: Vec3, n: Vec3) -> (f64, f64) {
+    let d = s.derivatives(uv.x, uv.y, 3);
+    let (du, dv) = (d.at(1, 0), d.at(0, 1));
+    let (duu, duv, dvv) = (d.at(2, 0), d.at(1, 1), d.at(0, 2));
+    // (u', v') from w = Su u' + Sv v'
+    let (g11, g12, g22) = (du.dot(du), du.dot(dv), dv.dot(dv));
+    let det = g11 * g22 - g12 * g12;
+    if !(det.abs() > Policy::DEFAULT.metric_min) {
+        return (0.0, 0.0);
+    }
+    let solve = |r: Vec3| -> (f64, f64) {
+        let (b1, b2) = (du.dot(r), dv.dot(r));
+        ((g22 * b1 - g12 * b2) / det, (g11 * b2 - g12 * b1) / det)
+    };
+    let (u1, v1) = solve(w);
+    let q = duu * (u1 * u1) + duv * (2.0 * u1 * v1) + dvv * (v1 * v1);
+    let z2 = q.dot(n);
+    // (u'', v'') from the tangential acceleration
+    let (u2, v2) = solve(tan(a, n) - tan(q, n));
+    let third = d.at(3, 0) * (u1 * u1 * u1)
+        + d.at(2, 1) * (3.0 * u1 * u1 * v1)
+        + d.at(1, 2) * (3.0 * u1 * v1 * v1)
+        + d.at(0, 3) * (v1 * v1 * v1);
+    let mixed = duu * (3.0 * u1 * u2) + duv * (3.0 * (u1 * v2 + u2 * v1)) + dvv * (3.0 * v1 * v2);
+    (z2, (third + mixed).dot(n))
+}
+
+/// The tolerance a fill of this size meets its edges within.
+fn tol_of(size: f64) -> f64 {
+    (size * Policy::DEFAULT.fit_rel).max(LINEAR_RESOLUTION)
+}
+
+/// A fill's setup: its chains' pieces in a row (each with its neighbours in its chain), points along them
+/// (`CHAIN_SAMPLES` per piece), its size and tolerance; the domain (a plane, or the rectangle of a four-sided chain),
+/// the chains over it, the grid's rectangle; the corners, the kinks, the pieces' starts; the degree.
+struct Setup<'a> {
+    src: &'a MeowSource,
+    loops: &'a [Vec<FillEdge>],
+    chain: Vec<FillEdge>,
+    next: Vec<usize>,
+    pts: Vec<Vec3>,
+    size: f64,
+    tol: f64,
+    dm: Domain,
+    sides: Option<Sides>,
+    poly: Loops2,
+    lo: Vec2,
+    hi: Vec2,
+    top: MeowContinuity,
+    p: usize,
+    kinks: Vec<Vec2>,
+}
+
+impl<'a> Setup<'a> {
+    fn new(src: &'a MeowSource, loops: &'a [Vec<FillEdge>]) -> Result<Setup<'a>, MeowFailure> {
+        let (chain, prev, next) = chain_order(loops);
+        // dense boundary points: the plane, the size
+        let pts: Vec<Vec3> = chain
+            .iter()
+            .flat_map(|fe| {
+                let (a, b) = range(src, fe);
+                let c = src.curve(fe.edge);
+                (0..CHAIN_SAMPLES).map(move |k| c.eval(a + (b - a) * k as f64 / CHAIN_SAMPLES as f64))
+            })
+            .collect();
+        let size = diagonal(&pts).max(LINEAR_RESOLUTION);
+        let tol = tol_of(size);
+        let sides = four_sides(src, &chain, &prev, loops.len());
+        let (domain, _) = fill_plane(src, loops, &chain, &prev, &next, &pts, sides.is_some());
+        // (over a rectangle: the plane only for the origin)
+        let centre = pts.iter().fold(Vec3::ZERO, |s, &p| s + p) * (1.0 / pts.len() as f64);
+        let dm = match (&sides, domain) {
+            (_, Some(d)) => d,
+            (Some(_), None) => Domain {
+                o: centre,
+                e1: Vec3::X,
+                e2: Vec3::Y,
+            },
+            (None, None) => return Err(MeowFailure::NoDomain),
+        };
+        // (a ring that stands on its plane more than it lies on it: not over the plane, see `ring_steepness`)
+        let n0 = loops[0].len() * CHAIN_SAMPLES;
+        if loops.len() == 2
+            && sides.is_none()
+            && ring_steepness(&dm, &pts[..n0], &pts[n0..]) > Policy::DEFAULT.ring_steep
+        {
+            return Err(MeowFailure::RingStands);
+        }
+        // the degree: the third derivatives' energy, so degree 5; over a plane the edges run oblique to the grid,
+        // and the curvature and its rate need a degree more each to be carried along them
+        let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(MeowContinuity::G0);
+        let p = match (sides.is_some(), top) {
+            (false, MeowContinuity::G2) => 6,
+            (false, MeowContinuity::G3) => 7,
+            _ => 5,
+        };
+        let poly: Loops2 = match &sides {
+            Some(sd) => Loops2::new(vec![vec![v2(0.0, 0.0), v2(sd.w, 0.0), v2(sd.w, sd.h), v2(0.0, sd.h)]]),
+            None => polys_of(loops, &pts.iter().map(|&q| dm.at(q)).collect::<Vec<_>>()),
+        };
+        let mut s = Setup {
+            src,
+            loops,
+            chain,
+            next,
+            pts,
+            size,
+            tol,
+            dm,
+            sides,
+            poly,
+            lo: Vec2::ZERO,
+            hi: Vec2::ZERO,
+            top,
+            p,
+            kinks: Vec::new(),
+        };
+        s.place(&prev);
+        Ok(s)
+    }
+
+    /// The kinks over the domain and the grid's rectangle.
+    fn place(&mut self, prev: &[usize]) {
+        let (mut lo, mut hi) = (v2(f64::MAX, f64::MAX), v2(f64::MIN, f64::MIN));
+        for q in self.poly.loops().iter().flatten() {
+            lo = v2(lo.x.min(q.x), lo.y.min(q.y));
+            hi = v2(hi.x.max(q.x), hi.y.max(q.y));
+        }
+        let pad = if self.sides.is_some() {
+            v2(0.0, 0.0)
+        } else {
+            (hi - lo) * 0.02 + v2(self.tol, self.tol)
+        };
+        self.kinks = if self.sides.is_none() {
+            kinks_of(self.src, &self.chain, prev, &self.dm)
+        } else {
+            Vec::new()
+        };
+        (self.lo, self.hi) = (lo - pad, hi + pad);
+    }
+
+    /// Piece pi's point at its parameter t over the domain.
+    fn uv_at(&self, pi: usize, t: f64) -> Vec2 {
+        match &self.sides {
+            Some(sd) => sd.uv(pi, t),
+            None => self.dm.at(self.src.curve(self.chain[pi].edge).eval(t)),
+        }
+    }
+
+    /// The grid for a span count along the longer side (and a share of them across the shorter side; at most twice
+    /// the longest's spans in all).
+    fn dims(&self, spans: usize) -> (usize, usize) {
+        let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
+        let hs = (w.max(h) / spans as f64)
+            .min(w.min(h) * SPANS_START as f64 / (Policy::DEFAULT.spans_across * spans as f64))
+            .max(w.max(h) / (2.0 * SPANS_MAX as f64));
+        (((w / hs).ceil() as usize).max(2), ((h / hs).ceil() as usize).max(2))
+    }
+
+    /// The spans to start from: over a plane, curvature and up, about a dozen spans per edge at the least; a ring
+    /// held to its faces beyond position over the plane only where the grid gives its width as many spans as one of
+    /// the fill's functions covers (see `ring_width`), and from the first grid on that does.
+    fn first_spans(&self) -> Result<usize, MeowFailure> {
+        let mut spans = if self.sides.is_none() && self.top >= MeowContinuity::G2 {
+            SPANS_START * 3 / 2
+        } else {
+            SPANS_START
+        };
+        if self.loops.len() == 2 && self.sides.is_none() && self.top > MeowContinuity::G0 {
+            let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
+            let n0 = self.loops[0].len() * CHAIN_SAMPLES;
+            let width = ring_width(&self.dm, &self.pts[..n0], &self.pts[n0..]);
+            let across = |spans: usize| {
+                let (nu, nv) = self.dims(spans);
+                width / (w / nu as f64).max(h / nv as f64)
+            };
+            let next = |spans: usize| (spans as f64 * Policy::DEFAULT.spans_grow).round() as usize;
+            while across(spans) < (self.p + 1) as f64
+                && next(spans) <= SPANS_MAX
+                && self.dims(next(spans)) != self.dims(spans)
+            {
+                spans = next(spans);
+            }
+            if across(spans) < (self.p + 1) as f64 {
+                return Err(MeowFailure::RingNarrow);
+            }
+        }
+        Ok(spans)
+    }
+
+    /// The fill on one grid (its joints eased or held; the count eased).
+    fn solve(&self, grid: &Grid, guides: &Guides, ease_joints: bool) -> Result<(Solved, usize), MeowFailure> {
+        let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
+        let (nu, nv) = (grid.cu - grid.p, grid.cv - grid.p);
+        let hs = (w / nu as f64).max(h / nv as f64);
+        let uv_at = |pi: usize, t: f64| self.uv_at(pi, t);
+        meow::solve_meow(
+            self.src,
+            &self.chain,
+            &self.next,
+            &self.dm,
+            &uv_at,
+            grid,
+            &self.poly,
+            &self.kinks,
+            guides,
+            hs,
+            self.size,
+            self.sides.is_none(),
+            ease_joints,
+        )
+    }
+
+    /// Between walls standing round the gap, all of them leaving it the plane's way: whether the fill runs back
+    /// between them, past the plane (each wall's round, tangent to it, turns over within the wall's own size, and the
+    /// fill, which changes its curvature as little as it can, goes on turning).
+    fn dives(&self, grid: &Grid, x: &[f64]) -> bool {
+        let nrm = self.dm.e1.cross(self.dm.e2);
+        if !(self.loops.len() == 1 && self.sides.is_none() && dome_walls(self.src, &self.chain, nrm)) {
+            return false;
+        }
+        let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
+        let floor = self
+            .pts
+            .iter()
+            .map(|&q| (q - self.dm.o).dot(nrm))
+            .fold(f64::MAX, f64::min)
+            - Policy::DEFAULT.dive * self.size;
+        (0..=DIVE_SAMPLES).any(|i| {
+            (0..=DIVE_SAMPLES).any(|j| {
+                let q = v2(
+                    self.lo.x + w * i as f64 / DIVE_SAMPLES as f64,
+                    self.lo.y + h * j as f64 / DIVE_SAMPLES as f64,
+                );
+                self.poly.contains(q) && grid.point(x, &grid.at(q, 0), 0, 0).dot(nrm) < floor
+            })
+        })
+    }
+}
+
+/// Points per side of the net a fill is looked through for running back between its walls.
+const DIVE_SAMPLES: usize = 40;
+
+/// The diagonal of the box of points.
+fn diagonal(pts: &[Vec3]) -> f64 {
+    let (mut lo, mut hi) = (
+        Vec3::new(f64::MAX, f64::MAX, f64::MAX),
+        Vec3::new(f64::MIN, f64::MIN, f64::MIN),
+    );
+    for p in pts {
+        lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+        hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    }
+    if pts.is_empty() { 0.0 } else { (hi - lo).len() }
+}
+
+/// Finer until the fill meets its edges, or a finer grid gains little (a kink it cannot follow): the best grid's
+/// fill, checked and built. A fill off its edges with its joints eased again with them held.
+fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
+    let start = s.first_spans()?;
+    let mut spans = start;
+    let mut best: Option<(Grid, Solved)> = None;
+    let mut ease_joints = true;
+    let mut joints;
+    loop {
+        let (nu, nv) = s.dims(spans);
+        let grid = Grid::new(s.p, (s.lo.x, s.hi.x), (s.lo.y, s.hi.y), nu, nv);
+        let (out, eased) = s.solve(&grid, guides, ease_joints)?;
+        joints = eased;
+        if s.dives(&grid, &out.x) {
+            return Err(MeowFailure::ContinuityNotMet);
+        }
+        let miss = |o: &Solved| o.dev / s.tol;
+        let gain = best.as_ref().map_or(f64::MAX, |b| miss(&b.1) / miss(&out).max(1e-300));
+        let capped = s.dims((spans as f64 * Policy::DEFAULT.spans_grow).round() as usize) == (nu, nv);
+        let done = capped
+            || miss(&out) <= 1.0
+            || spans as f64 * Policy::DEFAULT.spans_grow > SPANS_MAX as f64
+            || gain < Policy::DEFAULT.refine_gain;
+        if best.as_ref().is_none_or(|b| miss(&out) < miss(&b.1)) {
+            best = Some((grid, out));
+        }
+        if !done {
+            spans = (spans as f64 * Policy::DEFAULT.spans_grow).round() as usize;
+            continue;
+        }
+        let (grid, out) = best.take().expect("a solve");
+        // (rounding its chain's joints off too far, on its finest grid: again with them held)
+        if joints > 0 && out.dev > s.size * Policy::DEFAULT.far_dev * Policy::DEFAULT.joint_far {
+            ease_joints = false;
+            spans = start;
+            continue;
+        }
+        return accept(s, &grid, &out);
+    }
+}
+
+/// The best grid's fill checked and built: refused where it folds over itself (its edges' continuity laid from a fill
+/// before that does not bear it), or where it is far off its edges or not tangent where asked.
+fn accept(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> {
+    if folds(grid, &out.x, &s.poly) {
+        return Err(if s.top > MeowContinuity::G0 {
+            MeowFailure::ContinuityNotMet
+        } else {
+            MeowFailure::Folds
+        });
+    }
+    if out.dev > s.size * Policy::DEFAULT.far_dev || out.g1 > Policy::DEFAULT.g1_fail {
+        return Err(MeowFailure::ContinuityNotMet);
+    }
+    build(s, grid, out)
+}
+
+/// A solved fill: control points, the boundary's deviation (G0), the worst G1 angle.
+struct Solved {
+    x: Vec<f64>,
+    dev: f64,
+    g1: f64,
+}
+
+/// Rounds of a foot's search at most.
+const FOOT_ROUNDS: usize = 12;
+
+/// The foot of p on the fill (control points x, relative to origin o), from `start`: Gauss-Newton on the distance,
+/// kept in the grid's rectangle, at most [`FOOT_ROUNDS`] steps; the best point found.
+fn foot(grid: &Grid, x: &[f64], o: Vec3, p: Vec3, start: Vec2) -> Vec2 {
+    let [(u0, u1), (v0, v1)] = grid.rectangle();
+    let mut q = start;
+    let mut best = (f64::INFINITY, start);
+    for _ in 0..FOOT_ROUNDS {
+        let at = grid.at(q, 1);
+        let (s, su, sv) = (
+            grid.point(x, &at, 0, 0) + o,
+            grid.point(x, &at, 1, 0),
+            grid.point(x, &at, 0, 1),
+        );
+        let r = s - p;
+        let d2 = r.len2();
+        if d2 < best.0 {
+            best = (d2, q);
+        }
+        let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
+        let det = a * c - b * b;
+        if !(det.abs() > 0.0) {
+            break;
+        }
+        let (gu, gv) = (su.dot(r), sv.dot(r));
+        let step = v2((c * gu - b * gv) / det, (a * gv - b * gu) / det);
+        let next = v2((q.x - step.x).clamp(u0, u1), (q.y - step.y).clamp(v0, v1));
+        if next.dist(q) <= (u1 - u0).max(v1 - v0) * 1e-14 {
+            q = next;
+            break;
+        }
+        q = next;
+    }
+    let at = grid.at(q, 0);
+    let d2 = (grid.point(x, &at, 0, 0) + o - p).len2();
+    if d2 < best.0 { q } else { best.1 }
+}
+
+/// Points per chain piece for the plane and the domain's outline.
+const CHAIN_SAMPLES: usize = 32;
+
+/// Samples to a span, each way, at which a fill is looked through for running far off its edges
+/// (`Policy::far_off`, see `build`).
+const FAR_PER_SPAN: usize = 2;
+
+/// Points to a span along which a fill is looked through for folds (see `folds`).
+const FOLD_SAMPLES: usize = 3;
+
+/// What a fill's rows are fitted with: the source, the samples, the grid and the domain, a span and the fill's size.
+struct Fit<'a> {
+    src: &'a MeowSource,
+    samples: &'a [Sample],
+    grid: &'a Grid,
+    dm: &'a Domain,
+    hs: f64,
+    size: f64,
+}
+
+/// Whether the fill folds over itself inside the domain: its normals at neighbouring points of a grid
+/// (`FOLD_SAMPLES` to a span) more than a quarter turn apart. Across a fold the parameters' sense turns over and the
+/// normal with it, a half turn within a step; a sound fill's turns a few degrees from one point to the next.
+fn folds(grid: &Grid, x: &[f64], poly: &Loops2) -> bool {
+    let [(u0, u1), (v0, v1)] = grid.rectangle();
+    let (nu, nv) = ((grid.cu - grid.p) * FOLD_SAMPLES, (grid.cv - grid.p) * FOLD_SAMPLES);
+    let normal = |i: usize, j: usize| -> Option<Vec3> {
+        let q = v2(
+            u0 + (u1 - u0) * (i as f64 + 0.5) / nu as f64,
+            v0 + (v1 - v0) * (j as f64 + 0.5) / nv as f64,
+        );
+        if !poly.contains(q) {
+            return None;
+        }
+        let at = grid.at(q, 1);
+        grid.point(x, &at, 1, 0).cross(grid.point(x, &at, 0, 1)).try_normalize()
+    };
+    // (each point against the one before it in its row and in its column)
+    let mut row: Vec<Option<Vec3>> = vec![None; nv];
+    for i in 0..nu {
+        let mut before: Option<Vec3> = None;
+        for (j, beside) in row.iter_mut().enumerate() {
+            let n = normal(i, j);
+            if let Some(n) = n
+                && (before.is_some_and(|m| m.dot(n) < 0.0) || beside.is_some_and(|m| m.dot(n) < 0.0))
+            {
+                return true;
+            }
+            before = n;
+            *beside = n;
+        }
+    }
+    false
+}
+
+/// A piece's parameters on its edge, the chain's way.
+fn range(src: &MeowSource, fe: &FillEdge) -> (f64, f64) {
+    let ed = &src.edges[fe.edge];
+    if fe.forward { (ed.t0, ed.t1) } else { (ed.t1, ed.t0) }
+}
+
+/// The boundary samples along the chain (per span length), each with its edge parameter.
+fn samples_of(
+    src: &MeowSource,
+    chain: &[FillEdge],
+    uv_at: &dyn Fn(usize, f64) -> Vec2,
+    hs: f64,
+) -> (Vec<Sample>, Vec<f64>) {
+    let mut samples: Vec<Sample> = Vec::new();
+    let mut ts: Vec<f64> = Vec::new();
+    for (pi, fe) in chain.iter().enumerate() {
+        let (a, b) = range(src, fe);
+        let len = src.length(fe.edge, a, b);
+        let m = ((len / hs * Policy::DEFAULT.samples_per_span).ceil() as usize).max(4);
+        let nb = if fe.continuity > MeowContinuity::G0 {
+            src.beside(fe.edge)
+        } else {
+            None
+        };
+        for i in 0..m {
+            let t = a + (b - a) * i as f64 / m as f64;
+            let pt = src.curve(fe.edge).eval(t);
+            let uv = uv_at(pi, t);
+            // (along the chain, in the domain; inward: to its left)
+            let dt = (b - a) * 1e-4;
+            let tg = uv_at(pi, t + dt) - uv_at(pi, t - dt);
+            let tg = tg * (1.0 / tg.len().max(1e-300));
+            let d = v2(-tg.y, tg.x);
+            let nbx = nb.map(|bs| {
+                let suv = bs.pcurve.eval(t);
+                (fe.edge, suv, bs.normal(suv))
+            });
+            let sigma = match nb {
+                Some(_) if !fe.joins => 0.0,
+                Some(bs) if bs.along == fe.forward => -1.0,
+                _ => 1.0,
+            };
+            let g = fe.continuity;
+            samples.push(Sample {
+                uv,
+                p: pt,
+                d,
+                g,
+                nb: if g > MeowContinuity::G0 { nbx } else { None },
+                sigma,
+                piece: pi,
+            });
+            ts.push(t);
+        }
+    }
+    (samples, ts)
+}
+
+/// The solved fill: how far it misses its edges and how well it meets the faces beside (G1).
+fn finish(
+    src: &MeowSource,
+    chain: &[FillEdge],
+    next: &[usize],
+    dm: &Domain,
+    grid: &Grid,
+    x: Vec<f64>,
+    samples: &[Sample],
+    ts: &[f64],
+) -> Solved {
+    // the feet per piece (t, uv), and how well it holds between them
+    let mut feet: Vec<Vec<(f64, Vec2)>> = vec![Vec::new(); chain.len()];
+    for (s, &t) in samples.iter().zip(ts) {
+        feet[s.piece].push((t, s.uv));
+    }
+    let mut dev: f64 = 0.0;
+    for (pi, fe) in chain.iter().enumerate() {
+        let (a, b) = range(src, fe);
+        let m = feet[pi].len() * 4;
+        for i in 0..=m {
+            let t = a + (b - a) * i as f64 / m as f64;
+            let pt = src.curve(fe.edge).eval(t);
+            let hint = hint_at(&feet, next, pi, t, a, b);
+            let q = foot(grid, &x, dm.o, pt, hint);
+            let d = (grid.point(&x, &grid.at(q, 0), 0, 0) + dm.o).dist3(pt);
+            dev = dev.max(d);
+        }
+    }
+    let mut g1: f64 = 0.0;
+    for s in samples {
+        let Some((_, _, nn)) = s.nb else { continue };
+        let at = grid.at(s.uv, 1);
+        let (su, sv) = (grid.point(&x, &at, 1, 0), grid.point(&x, &at, 0, 1));
+        // (signed: the fill's outward side against the face's across the edge; folding back over the face is a half
+        // turn, not tangent)
+        if let Some(m) = su.cross(sv).try_normalize() {
+            g1 = g1.max(if s.sigma == 0.0 {
+                asin(m.cross(nn).len().min(1.0))
+            } else {
+                m.angle_to(nn * s.sigma)
+            });
+        }
+    }
+    Solved { x, dev, g1 }
+}
+
+/// A domain point near the foot of piece pi's point at t (in [a, b]): the samples' feet interpolated (the next
+/// piece's first after the last).
+fn hint_at(feet: &[Vec<(f64, Vec2)>], next: &[usize], pi: usize, t: f64, a: f64, b: f64) -> Vec2 {
+    let f = &feet[pi];
+    let next = feet[next[pi]].first().map(|x| (b, x.1));
+    let mut pts: Vec<(f64, Vec2)> = f.clone();
+    if let Some(nx) = next {
+        pts.push(nx);
+    }
+    // (in the direction of the piece: x from a to b)
+    let x = |t: f64| (t - a) / (b - a);
+    let xt = x(t);
+    for w in pts.windows(2) {
+        let (x0, x1) = (x(w[0].0), x(w[1].0));
+        if xt >= x0 && xt <= x1 {
+            let f = if x1 > x0 { (xt - x0) / (x1 - x0) } else { 0.0 };
+            return w[0].1 + (w[1].1 - w[0].1) * f;
+        }
+    }
+    pts.last().map(|p| p.1).unwrap_or(v2(0.0, 0.0))
+}
+
+/// The fill's surface, refused where it runs far off its edges' box (continuity it cannot meet, e.g. tangent to
+/// walls standing round the gap).
+fn build(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> {
+    let src = s.src;
+    let mut ctrl: Vec<Vec3> = Vec::with_capacity(grid.cu * grid.cv);
+    for iu in 0..grid.cu {
+        for iv in 0..grid.cv {
+            let i = grid.idx(iu, iv, 0);
+            ctrl.push(Vec3::new(out.x[i], out.x[i + 1], out.x[i + 2]) + s.dm.o);
+        }
+    }
+    let edge_pts: Vec<Vec3> = s
+        .chain
+        .iter()
+        .flat_map(|fe| {
+            let ed = &src.edges[fe.edge];
+            (0..=BOX_SAMPLES).map(move |i| ed.curve.eval(ed.t0 + (ed.t1 - ed.t0) * i as f64 / BOX_SAMPLES as f64))
+        })
+        .collect();
+    let (mut lo, mut hi) = (
+        Vec3::new(f64::MAX, f64::MAX, f64::MAX),
+        Vec3::new(f64::MIN, f64::MIN, f64::MIN),
+    );
+    for p in &edge_pts {
+        lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+        hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    }
+    let grow = (hi - lo).len() * Policy::DEFAULT.far_off;
+    let reach = (lo - Vec3::new(grow, grow, grow), hi + Vec3::new(grow, grow, grow));
+    let inside = |p: Vec3| {
+        p.x >= reach.0.x
+            && p.y >= reach.0.y
+            && p.z >= reach.0.z
+            && p.x <= reach.1.x
+            && p.y <= reach.1.y
+            && p.z <= reach.1.z
+    };
+    let [(u0, u1), (v0, v1)] = grid.rectangle();
+    // (sampled span by span: a coarser net saw none of what ran out within a span)
+    let (su, sv) = ((grid.cu - grid.p) * FAR_PER_SPAN, (grid.cv - grid.p) * FAR_PER_SPAN);
+    let far = (0..su).any(|i| {
+        (0..sv).any(|j| {
+            let q = v2(
+                u0 + (u1 - u0) * (i as f64 + 0.5) / su as f64,
+                v0 + (v1 - v0) * (j as f64 + 0.5) / sv as f64,
+            );
+            s.poly.contains(q) && !inside(grid.point(&out.x, &grid.at(q, 0), 0, 0) + s.dm.o)
+        })
+    });
+    if far {
+        return Err(MeowFailure::ContinuityNotMet);
+    }
+    let knots = |k: &[f64]| KnotVector::new(grid.p, k.to_vec(), false).map(Arc::new);
+    let (ku, kv) = (
+        knots(&grid.ku).map_err(|_| MeowFailure::Surface)?,
+        knots(&grid.kv).map_err(|_| MeowFailure::Surface)?,
+    );
+    let surface = NurbsSurface::new(ku, kv, ctrl, Vec::new()).map_err(|_| MeowFailure::Surface)?;
+    Ok(MeowFill {
+        surface,
+        deviation: out.dev,
+        tolerance: s.tol,
+    })
+}
+
+/// Points along each edge for the box the fill must stay near.
+const BOX_SAMPLES: usize = 16;
+
+#[cfg(test)]
+mod tests;

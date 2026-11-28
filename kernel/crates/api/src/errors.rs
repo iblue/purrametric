@@ -23,11 +23,11 @@ use pm_features::{
     OperationFailure, ParameterError, ReferenceError, ReorderError,
 };
 use pm_font::{FontError, MAX_FONT_BYTES};
-use pm_geometric_algorithms::IntersectionError;
+use pm_geometric_algorithms::{IntersectionError, MeowFailure};
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
-    BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, PatchError, PlanarError,
+    BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError,
     ProfileError, SkinError, SweepEnd, SweepError, ThickenError,
 };
 use pm_protocol::error::RequestError;
@@ -236,6 +236,9 @@ impl Coded for ParameterError {
             }
             ParameterError::ShareOutOfRange { share } => {
                 data.segment("ShareOutOfRange").number(*share);
+            }
+            ParameterError::StrengthOutOfRange { strength } => {
+                data.segment("StrengthOutOfRange").number(*strength);
             }
             ParameterError::LengthUnmeasured { object } => {
                 data.segment("LengthUnmeasured").objects([object]);
@@ -566,6 +569,21 @@ impl Coded for OperationFailure {
                     PlanarError::NoArea(_) => "NoArea",
                     PlanarError::NotPlanar(Some(_)) => "NotPlanar",
                     PlanarError::NotPlanar(None) => "NoPlane",
+                });
+            }
+            OperationError::Meow(error) => {
+                data.segment("Meow").segment(match error {
+                    MeowError::NotClosed(_) => "NotClosed",
+                    MeowError::NotAChain(_) => "NotAChain",
+                    MeowError::TooManyChains => "TooManyChains",
+                    MeowError::Fill(MeowFailure::NoDomain) => "NoDomain",
+                    MeowError::Fill(MeowFailure::RingStands) => "RingStands",
+                    MeowError::Fill(MeowFailure::RingNarrow) => "RingNarrow",
+                    MeowError::Fill(MeowFailure::Singular) => "Singular",
+                    MeowError::Fill(MeowFailure::ContinuityNotMet) => "ContinuityNotMet",
+                    MeowError::Fill(MeowFailure::Folds) => "Folds",
+                    MeowError::Fill(MeowFailure::Surface) => "Surface",
+                    MeowError::Fill(MeowFailure::Invalid) => "Invalid",
                 });
             }
             OperationError::LineCrossings(error) => {

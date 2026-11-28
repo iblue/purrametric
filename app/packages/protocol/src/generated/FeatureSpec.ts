@@ -18,6 +18,7 @@ import type { InstanceIndex } from "./InstanceIndex";
 import type { KnitResult } from "./KnitResult";
 import type { LinearDirection } from "./LinearDirection";
 import type { LoftConnectionSpec } from "./LoftConnectionSpec";
+import type { MeowPieceSpec } from "./MeowPieceSpec";
 import type { Motion } from "./Motion";
 import type { NameId } from "./NameId";
 import type { Overflow } from "./Overflow";
@@ -344,7 +345,19 @@ flip: boolean, } | { "type": "planarSurface",
 /**
  * What bounds the faces, in the order chosen; at least one. The first tells which way the faces face.
  */
-boundary: Array<NameId>, } | { "type": "knit", 
+boundary: Array<NameId>, } | { "type": "meowNurbs", 
+/**
+ * The pieces of the boundary, in the order chosen; at least one.
+ */
+boundary: Array<MeowPieceSpec>, 
+/**
+ * The edges and curves of sketches the fill is drawn toward, not through; empty for none.
+ */
+guides: Array<NameId>, 
+/**
+ * How strongly the guides draw the fill, 0 (not at all) to 1.
+ */
+strength: number, } | { "type": "knit", 
 /**
  * The surface bodies, in the order chosen; at least one. The first gives the result its body and its name.
  */

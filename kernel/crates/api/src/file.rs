@@ -25,6 +25,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use pm_analysis::ContinuityLevel;
 use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
@@ -32,12 +33,12 @@ use pm_features::{
     DeleteFaceFeature, DeleteFaceOption, Draft, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent,
     ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature, FilletSet, HoleEnd,
     HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
-    LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MirrorFeature, ModifiedInstance, Motion,
-    OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice,
-    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint,
-    ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide,
-    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep,
-    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
+    ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout,
+    PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition,
+    PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature,
+    ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::CubicEnds;
@@ -544,6 +545,15 @@ enum FeatureFile {
         suppressed: bool,
         boundary: Vec<ReferenceFile>,
     },
+    MeowNurbs {
+        name: NameIndex,
+        suppressed: bool,
+        boundary: Vec<MeowPieceFile>,
+        /// The guides; not written where the fill has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        guides: Vec<ReferenceFile>,
+        strength: f64,
+    },
     Knit {
         name: NameIndex,
         suppressed: bool,
@@ -846,6 +856,23 @@ enum BooleanFile {
     Intersect {
         bodies: Vec<ReferenceFile>,
     },
+}
+
+/// A piece of the boundary of a meowNURBS fill: the edge or curve of a sketch and its continuity.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MeowPieceFile {
+    piece: ReferenceFile,
+    continuity: ContinuityFile,
+}
+
+/// A level of geometric continuity.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum ContinuityFile {
+    G0,
+    G1,
+    G2,
+    G3,
 }
 
 /// A connection of a loft: per section its point.
@@ -2246,6 +2273,25 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             boundary: f.boundary().iter().map(|r| reference(r, table)).collect(),
+        },
+        Feature::MeowNurbs(f) => FeatureFile::MeowNurbs {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            boundary: f
+                .boundary()
+                .iter()
+                .map(|b| MeowPieceFile {
+                    piece: reference(&b.piece, table),
+                    continuity: match b.continuity {
+                        ContinuityLevel::G0 => ContinuityFile::G0,
+                        ContinuityLevel::G1 => ContinuityFile::G1,
+                        ContinuityLevel::G2 => ContinuityFile::G2,
+                        ContinuityLevel::G3 => ContinuityFile::G3,
+                    },
+                })
+                .collect(),
+            guides: f.guides().iter().map(|r| reference(r, table)).collect(),
+            strength: f.strength(),
         },
         Feature::Knit(f) => FeatureFile::Knit {
             name: table.name(f.header().name()),
@@ -3722,6 +3768,38 @@ impl NameReader<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Feature::PlanarSurface(PlanarSurfaceFeature::new(self.at(*name)?, boundary))
             }
+            FeatureFile::MeowNurbs {
+                name,
+                boundary,
+                guides,
+                strength,
+                ..
+            } => {
+                if boundary.is_empty() {
+                    return Err(Refusal::BadRequest(
+                        "a meowNURBS feature without a boundary".to_string(),
+                    ));
+                }
+                let boundary = boundary
+                    .iter()
+                    .map(|p| {
+                        Ok(MeowBoundary {
+                            piece: self.reference(&p.piece)?,
+                            continuity: match p.continuity {
+                                ContinuityFile::G0 => ContinuityLevel::G0,
+                                ContinuityFile::G1 => ContinuityLevel::G1,
+                                ContinuityFile::G2 => ContinuityLevel::G2,
+                                ContinuityFile::G3 => ContinuityLevel::G3,
+                            },
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Refusal>>()?;
+                let guides = guides
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Feature::MeowNurbs(MeowNurbsFeature::new(self.at(*name)?, boundary, guides, *strength))
+            }
             FeatureFile::Knit {
                 name, bodies, result, ..
             } => {
@@ -3849,6 +3927,7 @@ impl NameReader<'_> {
         | FeatureFile::ExtendSurface { suppressed, .. }
         | FeatureFile::OffsetSurface { suppressed, .. }
         | FeatureFile::PlanarSurface { suppressed, .. }
+        | FeatureFile::MeowNurbs { suppressed, .. }
         | FeatureFile::Knit { suppressed, .. }
         | FeatureFile::Thicken { suppressed, .. }
         | FeatureFile::Hollow { suppressed, .. }
