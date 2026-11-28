@@ -34,6 +34,7 @@ mod import;
 mod imprint;
 mod knit;
 mod loft;
+mod meownurbs;
 mod merge;
 mod nested;
 mod patch;
@@ -59,6 +60,7 @@ pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, Import
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use knit::{KnitError, Knitted};
 pub use loft::{LoftCell, LoftEnds, LoftError, LoftPoint, LoftRail, SectionPoint, SheetConnection, SheetGuide};
+pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
 pub use patch::PatchError;
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfileSegment};
@@ -225,6 +227,31 @@ pub trait OperationsWorld {
         curves: &[BoundaryCurve],
         name: impl FnMut(PlanarCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, PlanarError>;
+
+    /// A meowNURBS fill: a sheet body of one face on the fairest NURBS surface through the closed boundary of
+    /// `pieces` (one closed chain, or two for the ring between them), meeting the face beside each boundary edge of a
+    /// sheet with the continuity asked for, drawn toward `guides` by `strength` (0 to 1); returns the sheet.
+    ///
+    /// The edges of the fill keep the curves of the pieces, so Knit joins the fill with the sheets beside it.
+    ///
+    /// # Parameters
+    /// - `pieces`: the boundary, edges of bodies and curves, in any order and direction.
+    /// - `guides`: curves the fill is drawn toward, not through.
+    /// - `strength`: how strongly the guides draw the fill, 0 (not at all) to 1 (capped a little short of it).
+    /// - `name`: the name of the sheet, its face and each edge ([`MeowCell`]).
+    ///
+    /// # Preconditions
+    /// At least one piece; every edge is an edge of the world.
+    ///
+    /// # Errors
+    /// [`MeowError`]; the world is unchanged after an error.
+    fn meow_fill(
+        &mut self,
+        pieces: &[MeowPiece],
+        guides: &[MeowGuide],
+        strength: f64,
+        name: impl FnMut(MeowCell<'_>) -> Name,
+    ) -> Result<BodyId, MeowError>;
 
     /// A sheet body of one face on `surface`, `facing` as given, bounded by the polygons `loops` in its parameter
     /// plane, with the names `face` and `body`; returns its ID. The first loop is the outer boundary, counterclockwise
@@ -2277,6 +2304,16 @@ impl OperationsWorld for World {
         name: impl FnMut(PlanarCell<'_>) -> Name,
     ) -> Result<Vec<BodyId>, PlanarError> {
         planar::planar_faces(self, side, loops, curves, name)
+    }
+
+    fn meow_fill(
+        &mut self,
+        pieces: &[MeowPiece],
+        guides: &[MeowGuide],
+        strength: f64,
+        name: impl FnMut(MeowCell<'_>) -> Name,
+    ) -> Result<BodyId, MeowError> {
+        meownurbs::meow_fill(self, pieces, guides, strength, name)
     }
 
     fn surface_sheet(
