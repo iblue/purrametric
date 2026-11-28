@@ -8,13 +8,13 @@ import { de } from './de';
 import { en } from './en';
 
 /** The languages of the UI. */
-export type Locale = 'de' | 'en';
+export type Locale = 'en' | 'de';
 
 /** The languages, in the order the language menu lists them. */
-export const LOCALES: readonly Locale[] = ['de', 'en'];
+export const LOCALES: readonly Locale[] = ['en', 'de'];
 
 /** The language when the user has not chosen one and the browser prefers none of ours. */
-export const DEFAULT_LOCALE: Locale = 'de';
+export const DEFAULT_LOCALE: Locale = 'en';
 
 /** The key of a text. The English dictionary defines the keys; the others must have exactly the same. */
 export type MessageKey = keyof typeof en;

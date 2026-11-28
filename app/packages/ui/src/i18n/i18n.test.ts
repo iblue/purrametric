@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { errorMessage, noticeMessage, requestErrorMessage, warningMessage } from './errors';
 import {
+  DEFAULT_LOCALE,
   DICTIONARIES,
   formatNumber,
   formatMeasures,
@@ -307,7 +308,12 @@ describe('formatTime', () => {
 describe('preferredLocale', () => {
   it('takes the first language of ours the browser prefers', () => {
     expect(preferredLocale(['fr-FR', 'en-GB', 'de'])).toBe('en');
-    expect(preferredLocale(['fr'])).toBe('de');
+    expect(preferredLocale(['fr', 'de-AT', 'en'])).toBe('de');
+  });
+
+  it('falls back to the default language when the browser prefers none of ours', () => {
+    expect(preferredLocale(['fr'])).toBe(DEFAULT_LOCALE);
+    expect(preferredLocale([])).toBe('en');
   });
 });
 

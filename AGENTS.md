@@ -1,136 +1,128 @@
-# Projekt
+# Project
 
-**purrametric** – Architektur für einen CAD-Kernel auf dem Niveau kommerzieller Kernel.
+**purrametric** – architecture for a CAD kernel on the level of commercial kernels.
 
-# Aktuelle Phase
+# Current phase
 
-Wir implementieren und verbessern. Wir prüfen Performance und Robustheit und verbessern diese, ggf. indem wir ganze Teile ersetzen oder zusammenführen (Refactoring). Neue Features folgen erst, wenn die bestehenden stabil sind.
+We implement and improve. We check performance and robustness and improve them, if necessary by replacing or merging whole parts (refactoring). New features come only once the existing ones are stable.
 
-# Sprache
+# Language
 
-**Code ist Englisch:** Bezeichner, Klassen, Attribute, Varianten von Enums, Rollen, Kommentare, Doc-Kommentare, Meldungen von Lints und Tests, Commit-Messages. Die Markdowns unter `doc/` bleiben Deutsch, die Inline-Doku ist Englisch. Der Code verweist nicht auf die Markdowns (keine Dateinamen, keine deutschen Abschnittstitel): Jeder Kommentar ist für sich verständlich. Deutsch im Code gibt es nur in den Wörterbüchern der i18n. Text, den der Anwender sieht, kommt immer aus der i18n, ohne Ausnahme. Auch in der Doku sind Bezeichner und die Kurzschreibweise von Namen in Tabellen englisch, z. B. (E1, Side, L1).
+**Everything is English:** identifiers, classes, attributes, enum variants, roles, comments, doc comments, lint and test messages, commit messages, and all Markdown, including the documentation under `doc/`. The code does not refer to the Markdown files (no file names, no section titles): every comment is understandable on its own. German exists only in the German dictionary of the i18n. Text the user sees always comes from the i18n, without exception.
 
 # Code
 
-**Sauber oder gar nicht.** Kein Hack, kein Quickfix, kein Workaround. Wir sind in einer Phase in der es darauf ankommt, dass jeder Code exakt tut, was er soll und mit allen Fällen robust umgeht. Triff Entscheidungen, die lange tragen, um das Ziel gleichauf mit einem kommerziellen Kernel zu sein, zu erreichen.
+**Clean or not at all.** No hack, no quick fix, no workaround. We are in a phase where it matters that every piece of code does exactly what it should and handles all cases robustly. Make decisions that hold for a long time, to reach the goal of being on par with a commercial kernel.
 
-**Sei mutig.** Wenn klar ist, dass die Architektur oder die Idee schwach ist, sich herauskristallisiert, dass etwas nicht trägt oder eine Sammlung von Sonderlösungen wird, refactore. Reiß es ggf. raus und bau es komplett neu. Das benötigt im Einzelfall Fingerspitzengefühl und eine gute Abwägung. Wenn du dir nicht sicher bist, was richtig wäre, berichte deine Bedenken und stoppe.
+**Be bold.** When it is clear that the architecture or the idea is weak, when it becomes apparent that something does not hold up or turns into a collection of special solutions, refactor. If necessary, rip it out and rebuild it completely. In the individual case this requires good judgment and careful weighing. If you are not sure what would be right, report your concerns and stop.
 
-**Keine weitere Sonderregel.** Prüfe vor jedem Fix, was er dem Code hinzufügen würde. Wäre es eine weitere Fallunterscheidung in einer bestehenden Entscheidung, eine weitere Regel in einer Kette von Regeln, deren Vorrang aus der Reihenfolge im Code kommt, oder ein Schwellwert oder eine Konstante, die mit einem einzelnen Teil, Test oder Bug Report begründet ist, dann fehlt das Prinzip. Bau den Fix nicht. Halte an und berichte: welche Entscheidung betroffen ist, welche Regeln es dort schon gibt, welche eine Regel sie ersetzen würde und was der Umbau kostet. Dieses Anhalten ist die erwartete Arbeit, kein Abbruch; es geht jeder Anweisung vor, weiterzumachen, auch einem Wakeup. Ein grüner Test ist kein Ziel: Ein Fix ist fertig, wenn er aus einer Regel folgt, die auch die Fälle erklärt, die es schon gab.
+**No further special rule.** Before every fix, check what it would add to the code. If it would be one more case distinction in an existing decision, one more rule in a chain of rules whose precedence comes from their order in the code, or a threshold or constant justified by a single part, test or bug report, then the principle is missing. Do not build the fix. Stop and report: which decision is affected, which rules already exist there, which single rule would replace them, and what the rebuild costs. This stop is the expected work, not an abort; it takes precedence over any instruction to continue, including a wakeup. A green test is not a goal: a fix is done when it follows from a rule that also explains the cases that already existed.
 
-**DRY:** Bevor eine Funktion geschrieben wird, wird die gesucht, die es schon tut. Reicht sie nicht, wird sie an ihrem Ort erweitert. Zwei Implementierungen desselben Algorithmus sind ein Fehler der Architektur. Eine Umwandlung findet an genau einer Stelle statt. Um schnell zu prüfen, welche Funktionen schon existieren und wie sie funktionieren, kannst du die Inline-Doku verwenden, sie sollte üblicherweise bereits gebaut sein. Siehe [doc/writing-docs.md](doc/writing-docs.md).
+**DRY:** Before a function is written, search for the one that already does it. If it is not sufficient, it is extended where it lives. Two implementations of the same algorithm are an architectural error. A conversion takes place in exactly one place. To quickly check which functions already exist and how they work, you can use the inline documentation; it should usually already be built. See [doc/writing-docs.md](doc/writing-docs.md).
 
-**Ort einer Funktion:** Eine Operation auf einem Typ ist eine Methode dieses Typs (bzw. seiner Extension) in dessen Crate. Ein freier oder privater Helper ist nur zulässig, wenn er ein Konzept seines eigenen Moduls betrifft. Rechnet er nur mit Typen tieferer Crates (z. B. `Vec3` → `f64` für den Winkel zwischen zwei Richtungen), gehört er öffentlich in das tiefste Crate, das diese Typen kennt; vorher wird dort und im ganzen Kernel nach einer bestehenden Fassung gesucht.
+**Location of a function:** An operation on a type is a method of that type (or of its extension) in its crate. A free or private helper is only allowed if it concerns a concept of its own module. If it only computes with types of lower crates (e.g. `Vec3` → `f64` for the angle between two directions), it belongs, public, in the lowest crate that knows these types; before that, search there and in the whole kernel for an existing version.
 
-**Verträge im Code:** Jede öffentliche Funktion hat einen Doc-Kommentar mit dem, was sie tut, ihren Vorbedingungen (`# Preconditions`, verletzt = Bug), ihren Fehlern (`# Errors`) und, wo sie für die Wahl des Aufrufers zählen, ihren Kosten (`# Cost`). Jeder Typ nennt seine Invarianten und wer sie herstellt. Jedes Modul beginnt mit einem Kommentar, wozu es da ist.
+**Contracts in code:** Every public function has a doc comment with what it does, its preconditions (`# Preconditions`, violated = bug), its errors (`# Errors`) and, where they matter for the caller's choice, its costs (`# Cost`). Every type names its invariants and who establishes them. Every module begins with a comment on what it is for.
 
-**Keine Designentscheidungen im Code:** Kommentare sagen, was der Code tut, unter welchen Bedingungen und mit welchen Grenzen. Entscheidungen, verworfene Alternativen, Abweichungen von einem Plan, Messprotokolle und die Geschichte eines Falls (`Decision:`, `Deviation:`, `Rejected:`, `Why:`, Bug-Reports, Suite-Zahlen, Daten) gehören in die Commit-Message oder in ein Markdown unter `doc/`, nie in einen Kommentar.
+**No design decisions in code:** Comments say what the code does, under which conditions and with which limits. Decisions, rejected alternatives, deviations from a plan, measurement logs and the history of a case (`Decision:`, `Deviation:`, `Rejected:`, `Why:`, bug reports, suite numbers, dates) belong in the commit message or in a Markdown under `doc/`, never in a comment.
 
-**Dokumentation**: Siehe [doc/writing-docs.md](doc/writing-docs.md). Doku für neue Funktionen ist Pflicht.
+**Documentation**: See [doc/writing-docs.md](doc/writing-docs.md). Documentation for new functions is mandatory.
 
-**Tests:** Jede öffentliche Funktion hat Unit Tests für den Normalfall und die Sonderfälle, die ihre Beschreibung nennt. Ein Spezialfall wird gegen den allgemeinen Fall getestet.
+**Tests:** Every public function has unit tests for the normal case and for the special cases its description names. A special case is tested against the general case.
 
 ## Kernel (Rust)
 
-- **Ein Crate pro Schicht bzw. Modul**, `kernel/crates/<name>`, Paketname `pm-<name>`: `features`, `exchange`, `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `font`, `geometric-algorithms`, `geometry`, `numerics`, `trace`, `errors`, `naming`, `cache`, `arena`; darüber `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), `wasm` und `server` (die Transporte). Ein Crate hängt nur von Crates unter ihm ab; `kernel/layers.toml` legt die Reihenfolge fest, ein Test prüft sie.
-- **Scheitern und Bugs:** Scheitern ist ein `Result` mit dem Fehler-Enum seiner Schicht. Eine verletzte Vorbedingung bricht mit `assert!` und einer Erklärung ab; `pm_errors::Bug::raise` verwendet, wer dem Bug Art, Modul und Objekte mitgeben kann (ab der Topologie). Die Grenze am Feature fängt beides. Kein `unwrap` außerhalb von Tests; `expect` nur mit der Invariante, die es garantiert.
-- **Vergleiche von Gleitkommazahlen** sind dreiwertig: Außerhalb von `pm-numerics` gibt es auf `f64` und `f32` keine Vergleichsoperatoren (`<`, `>`, `<=`, `>=`, `==`, `!=`) und keine vergleichenden Methoden (`partial_cmp`, `total_cmp`, `min`, `max`, `clamp`, `signum`, `is_sign_negative`, `is_sign_positive`). Es gibt genau zwei Funktionen in `pm-numerics`: `compare_exact(a, b, reason)` für exakt vergleichbare Größen (Knoten derselben Kurve, Werte derselben Herkunft mit garantierter Ordnung), mit der Begründung als nichtleerem String-Literal am Aufruf; und `compare_with_tolerance(a, b, tol)` → `Less | Within | Greater` (dazu `classify(value, tol)` gegen null) für gemessene Größen (Abstände, Winkel, Parameter aus Projektionen und Schnitten, Vorzeichen von Skalarprodukten gemessener Richtungen) mit einer benannten, abgeleiteten Toleranz der richtigen Ordnung (linear, Winkel mal Hebel, Parameterauflösung, zweite Ordnung), nie mit einem Literal. `Within` wird ausdrücklich behandelt (`match` ohne Default-Arm): mit Wissen der Konstruktion oder als sauberes Scheitern, nie als Seite des Rauschens. Integer, `usize` und `Ordering` vergleichen mit Operatoren. `#[cfg(test)]`-Module sind ausgenommen. Ein eigener Lint (`kernel/lints/`, `cargo dylint --all -- --all-targets`) prüft das im Gate; eine Ausnahme ist `#[cfg_attr(dylint_lib = "float_comparison", allow(float_comparison, reason = "…"))]` am Item
-  Die Toleranz richtet sich nach der Art der Größe, und für jede Art gibt es die Hilfsfunktion in `pm-numerics` (alle dreiwertig, wo `Within` nicht dasselbe wie eine Seite ist):
-  - **Längen, Punkte:** lineare Auflösung oder lokale `tol`; zwei Objekte die **Summe** ihrer Toleranzen. `coincides(p, q, tol)` für |p − q| ≤ tol; `compare_with_tolerance(d, r, tol)` für einen Abstand gegen einen Radius oder eine Reichweite.
-  - **Richtungen** (Einheitsvektoren): Winkel mal Hebel ≤ tol, Untergrenze `ANGULAR_RESOLUTION`. `is_parallel_within(a, b, size, tol)` (|a × b|·size ≤ tol), `is_perpendicular_within` (|a · b|·size ≤ tol), `side_within(a, b, size, tol)` für das Vorzeichen von a · b mit `Within`, `is_same_direction_within` (parallel und a · b > 0); für `Vec3` und `Vec2`. Winkel gegen Krümmungen: `is_tangent_within(angle, Δκ, tol)`.
-  - **Berührungen** (zweite Ordnung): `second_order_reach(Δκ, tol)` = √(2·tol/|Δκ|) als Breite der Zone, `touch_zone(gap, Δκ, tol)` für eine Lücke gegen sie.
-  - **Parameter:** relative Auflösung `parameter_resolution_at`. `same_parameter(a, b)`, `compare_parameters(a, b)`, `Range::holds(t)` → `Before | Within | Beyond`; Stützstellen über einen Bereich mit `part_bounds` (Enden exakt), Splitter mit `is_sliver`.
-  - **Flächen, Orientierung, Determinanten:** `classify(signed_area, tol · size)`; Pivots gegen `SINGULAR_PIVOT` in `linalg`.
-  - **Exakt:** `compare_exact`, `smaller_exact`, `larger_exact`, `smallest_exact`, `largest_exact`, `clamp_exact`, `equal_exact` mit `reason`; Schlüssel für geordnete Maps `total_order_key`; gespeicherte Toleranzen ohne `reason` mit `larger_tolerance`, `floored_tolerance`, `largest_tolerance`. Dies ist die Ausnahme, üblicherweise in der Numerik. Du musst bei jedem f32 und f64 damit rechnen, dass eine Toleranz erforderlich ist. Prüfe das jeweils genau, bevor du exakte Funktionen verwendest.
-- **Determinismus:** Methoden wie ̀`sin`, `sqrt`, `sincos` werden aus `pm-numerics` genommen, kein `mul_add`, kein Durchlaufen einer `HashMap`. `clippy.toml` verbietet sie.
-- **Abhängigkeiten von außen** Wir versuchen Abhängigkeiten von außen, außer den vorhandenen, soweit wie möglich zu verhindern.
-- `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` und die Tests des Kernels (`cargo nextest run --workspace` und `cargo test --workspace --doc`; zusammen dasselbe wie `cargo test --workspace`, nur schneller) sind vor dem Abschluss einer Aufgabe grün. Im Zweifelsfall macht es durchaus Sinn, das vor jedem Commit laufen zu lassen, bei vielen Commits kostet es aber Zeit. Der branch main ist auf jeden Fall immer grün zu halten, heißt vor dem Merge in main oder einem Commit in main muss sichergestellt sein, dass die Tests grün sind.
+- **One crate per layer or module**, `kernel/crates/<name>`, package name `pm-<name>`: `features`, `exchange`, `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `font`, `geometric-algorithms`, `geometry`, `numerics`, `trace`, `errors`, `naming`, `cache`, `arena`; above them `protocol` (the messages to the UI), `api` (session and mapping onto the protocol), `wasm` and `server` (the transports). A crate depends only on crates below it; `kernel/layers.toml` defines the order, a test checks it.
+- **Failure and bugs:** Failure is a `Result` with the error enum of its layer. A violated precondition aborts with `assert!` and an explanation; `pm_errors::Bug::raise` is used by whoever can give the bug its kind, module and objects (from the topology upward). The boundary at the feature catches both. No `unwrap` outside of tests; `expect` only with the invariant that guarantees it.
+- **Floating-point comparisons** are three-valued: outside of `pm-numerics` there are no comparison operators (`<`, `>`, `<=`, `>=`, `==`, `!=`) and no comparing methods (`partial_cmp`, `total_cmp`, `min`, `max`, `clamp`, `signum`, `is_sign_negative`, `is_sign_positive`) on `f64` and `f32`. There are exactly two functions in `pm-numerics`: `compare_exact(a, b, reason)` for exactly comparable quantities (knots of the same curve, values of the same origin with guaranteed order), with the justification as a non-empty string literal at the call; and `compare_with_tolerance(a, b, tol)` → `Less | Within | Greater` (plus `classify(value, tol)` against zero) for measured quantities (distances, angles, parameters from projections and intersections, signs of dot products of measured directions) with a named, derived tolerance of the right order (linear, angle times lever, parameter resolution, second order), never with a literal. `Within` is handled explicitly (`match` without a default arm): with knowledge of the construction or as a clean failure, never as a side of the noise. Integers, `usize` and `Ordering` compare with operators. `#[cfg(test)]` modules are exempt. A dedicated lint (`kernel/lints/`, `cargo dylint --all -- --all-targets`) checks this in the gate; an exception is `#[cfg_attr(dylint_lib = "float_comparison", allow(float_comparison, reason = "…"))]` on the item.
+  The tolerance depends on the kind of quantity, and for each kind there is the helper function in `pm-numerics` (all three-valued where `Within` is not the same as one side):
+  - **Lengths, points:** linear resolution or local `tol`; two objects the **sum** of their tolerances. `coincides(p, q, tol)` for |p − q| ≤ tol; `compare_with_tolerance(d, r, tol)` for a distance against a radius or a reach.
+  - **Directions** (unit vectors): angle times lever ≤ tol, lower bound `ANGULAR_RESOLUTION`. `is_parallel_within(a, b, size, tol)` (|a × b|·size ≤ tol), `is_perpendicular_within` (|a · b|·size ≤ tol), `side_within(a, b, size, tol)` for the sign of a · b with `Within`, `is_same_direction_within` (parallel and a · b > 0); for `Vec3` and `Vec2`. Angles against curvatures: `is_tangent_within(angle, Δκ, tol)`.
+  - **Touches** (second order): `second_order_reach(Δκ, tol)` = √(2·tol/|Δκ|) as the width of the zone, `touch_zone(gap, Δκ, tol)` for a gap against it.
+  - **Parameters:** relative resolution `parameter_resolution_at`. `same_parameter(a, b)`, `compare_parameters(a, b)`, `Range::holds(t)` → `Before | Within | Beyond`; sample points over a range with `part_bounds` (ends exact), slivers with `is_sliver`.
+  - **Areas, orientation, determinants:** `classify(signed_area, tol · size)`; pivots against `SINGULAR_PIVOT` in `linalg`.
+  - **Exact:** `compare_exact`, `smaller_exact`, `larger_exact`, `smallest_exact`, `largest_exact`, `clamp_exact`, `equal_exact` with `reason`; keys for ordered maps `total_order_key`; stored tolerances without `reason` with `larger_tolerance`, `floored_tolerance`, `largest_tolerance`. This is the exception, usually in the numerics. With every f32 and f64 you must expect that a tolerance is required. Check this carefully each time before you use exact functions.
+- **Determinism:** Methods like `sin`, `sqrt`, `sincos` are taken from `pm-numerics`, no `mul_add`, no iterating over a `HashMap`. `clippy.toml` forbids them.
+- **External dependencies:** We try to avoid external dependencies, beyond the existing ones, as far as possible.
+- `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` and the kernel's tests (`cargo nextest run --workspace` and `cargo test --workspace --doc`; together the same as `cargo test --workspace`, only faster) are green before a task is finished. When in doubt it makes sense to run them before every commit, but with many commits that costs time. The branch main must always be kept green, meaning that before a merge into main or a commit on main it must be ensured that the tests are green.
 
 ## UI (TypeScript, React)
 
-- **Pakete** in `app/packages/*`, oben nach unten: `ui` (React: Rahmen, Panels, Modi, Features, Sketcher), `store` (Zustand der App und die Abläufe zwischen UI und Kernel), `viewer` (Renderer, imperativ, ohne React), `kernel-client` (Warteschlange und Transporte), `protocol` (aus Rust erzeugte Typen und der Umschlag). Einstiege in `app/apps/*`. Ein Paket importiert nur Pakete unter sich; oxlint prüft das mit `no-restricted-imports` pro Paket. Das Bauteil hält der Kernel (`Part` in einer Session), die UI zeigt, was er meldet.
-- **Strikt:** `strict` in TypeScript, kein `any`, keine Non-Null-Assertion ohne Invariante. `npm run check` (TypeScript, oxlint mit typisierten Regeln, Prettier, Vitest) ist vor jedem Commit grün.
-- **Ein Feature ist ein Modul** (Definition, Seite des Feature Settings, Auswahl, Vorschau); der Rahmen kennt kein einzelnes Feature, nur die Registry. Ebenso Commands und Modi.
-- **Die UI rechnet keine Geometrie.** Was das Modell entscheidet, kommt vom Kernel; die UI rechnet nur im Bildschirm (Fangen in Pixeln, Hover).
-- Jeder Text, den der Anwender sieht, kommt aus der i18n: Labels, Tooltips, Meldungen, Fehlertexte, Einheiten. Der Kernel liefert nie Text für den Anwender, nur Codes mit Daten.
-- **Debug-Werkzeuge** sind die Ausnahme dazu. Was der Kernel für die Debugger liefert, zeigen sie roh: Quellcode, Typ- und Feldnamen, Werte von Variablen, Beschreibungen gezeichneter Werte (z. B. `torus R=20 r=2`) und Objekte als Art und Index ihrer ID statt als Name.
+- **Packages** in `app/packages/*`, top to bottom: `ui` (React: frame, panels, modes, features, sketcher), `store` (state of the app and the flows between UI and kernel), `viewer` (renderer, imperative, without React), `kernel-client` (queue and transports), `protocol` (types generated from Rust and the envelope). Entry points in `app/apps/*`. A package imports only packages below it; oxlint checks this with `no-restricted-imports` per package. The kernel holds the part (`Part` in a session), the UI shows what it reports.
+- **Strict:** `strict` in TypeScript, no `any`, no non-null assertion without an invariant. `npm run check` (TypeScript, oxlint with typed rules, Prettier, Vitest) is green before every commit.
+- **A feature is a module** (definition, page of the feature settings, selection, preview); the frame knows no individual feature, only the registry. The same goes for commands and modes.
+- **The UI computes no geometry.** What the model decides comes from the kernel; the UI computes only on the screen (snapping in pixels, hover).
+- Every text the user sees comes from the i18n: labels, tooltips, messages, error texts, units. The kernel never delivers text for the user, only codes with data.
+- **Debug tools** are the exception to this. What the kernel delivers for the debuggers, they show raw: source code, type and field names, values of variables, descriptions of drawn values (e.g. `torus R=20 r=2`) and objects as the kind and index of their ID instead of as a name.
 
-# Arbeitsweise
+# Way of working
 
-Kommunikation auf Deutsch. Englische Fachausdrücke werden nicht eingedeutscht, sondern englisch verwendet, auch in der Doku (siehe Fachbegriffe).
+Communication is in English: prompts, answers, documentation and commit messages.
 
-Keine Memories anlegen, außer ich bitte ausdrücklich darum. Regeln für das Projekt gehören in diese Datei.
+Do not create memories unless I explicitly ask for it. Rules for the project belong in this file.
 
-**Pläne:** Ein Plan beginnt mit dem Ziel und dem Prinzip, nach dem gebaut wird; darunter stehen die offenen Punkte. Messungen und Verlauf stehen am Ende oder in der Commit-Message. Fortschritt wird am Prinzip gemessen, nicht an der Zahl der Tests, die noch scheitern.
+**Plans:** A plan begins with the goal and the principle by which it is built; below that stand the open points. Measurements and history go at the end or in the commit message. Progress is measured against the principle, not by the number of tests that still fail.
 
-**Weitermachen:** Wer nach einer Unterbrechung, einer Zusammenfassung des Kontexts oder einem Wakeup weitermacht, liest zuerst Ziel und Prinzip im Plan und prüft den nächsten offenen Punkt dagegen. Folgt er aus dem Prinzip, geht es weiter. Wäre er eine weitere Sonderregel, gilt „Keine weitere Sonderregel“. Hat der Anwender zuletzt gesagt, dass gewartet wird, wird gewartet.
+**Continuing:** Whoever continues after an interruption, a summary of the context or a wakeup first reads the goal and principle in the plan and checks the next open point against them. If it follows from the principle, work goes on. If it would be a further special rule, "No further special rule" applies. If the user last said to wait, we wait.
 
-`pgrep -f` immer mit einer eckigen Klammer im Muster aufrufen, z. B. `pgrep -f "[h]f download"` statt `pgrep -f "hf download"`. Ohne Klammer findet das Muster auch die eigene Befehlszeile (etwa die einer Warteschleife), und das Warten endet nie.
+Always call `pgrep -f` with a square bracket in the pattern, e.g. `pgrep -f "[h]f download"` instead of `pgrep -f "hf download"`. Without the bracket the pattern also finds its own command line (e.g. that of a wait loop), and the waiting never ends.
 
-# Architektur
+# Architecture
 
-**Kohäsion und Kopplung:** Jedes Modul hat genau eine Aufgabe und enthält keinen Typ, der ein Konzept einer höheren Schicht benennt. Gekoppelt wird über Daten, IDs, unveränderliche Werte und Interfaces, die die untere Schicht definiert.
+**Cohesion and coupling:** Every module has exactly one task and contains no type that names a concept of a higher layer. Coupling happens through data, IDs, immutable values and interfaces that the lower layer defines.
 
-**Verträge:** Jede Methode nennt ihre Vorbedingungen (verletzt = Bug), Nachbedingungen und die Arten ihres Scheiterns (`Result`). Jede Klasse nennt ihre Invarianten und wer sie herstellt.
+**Contracts:** Every method names its preconditions (violated = bug), postconditions and its kinds of failure (`Result`). Every class names its invariants and who establishes them.
 
-**Kosten:** Jede Entscheidung über Datenlayout oder Algorithmus nennt ihre Kosten (Komplexität, Speicher pro Objekt, Allokationen) für eine realistische World (wie sie das Modul `arena` in `pm-arena` beschreibt). Innere Schleifen kommen ohne Allokation und ohne dynamischen Aufruf aus.
+**Costs:** Every decision about data layout or algorithm names its costs (complexity, memory per object, allocations) for a realistic World (as the module `arena` in `pm-arena` describes it). Inner loops do without allocation and without dynamic calls.
 
-**Prinzip vor Fällen:** Eine Entscheidung mit mehr als zwei Fällen (z. B. wo eine Kontaktkurve endet und was einen Blend kappt) hat eine allgemeine Regel, aus der die Fälle folgen, und eine vollständige Tabelle der Fälle. Beides steht in einem Markdown unter `doc/`, bevor Code dazu entsteht oder erweitert wird, und der Anwender nimmt es ab. Der Code setzt die Regel um: Er sammelt die Kandidaten und entscheidet nach der einen Regel. Der Vorrang zwischen Fällen ergibt sich nie aus der Reihenfolge im Code.
+**Principle before cases:** A decision with more than two cases (e.g. where a contact curve ends and what caps a blend) has a general rule from which the cases follow, and a complete table of the cases. Both are written in a Markdown under `doc/` before code for it is created or extended, and the user signs it off. The code implements the rule: it collects the candidates and decides by the one rule. The precedence between cases never results from the order in the code.
 
-**Spezialfälle:** Ein Spezialfall ist eine Optimierung: Er liefert innerhalb der Toleranz dasselbe wie der allgemeine Fall und wird dagegen getestet. Fälle ohne allgemeinen Fall sind keine Spezialfälle, sondern ein fehlendes Prinzip.
+**Special cases:** A special case is an optimization: within the tolerance it delivers the same as the general case and is tested against it. Cases without a general case are not special cases but a missing principle.
 
-**DRY** Dies ist ein großes Projekt. Um keine Dinge mehrfach zu machen, ist immer zu überprüfen, ob die Funktionalität schon vorhanden ist.
+**DRY:** This is a large project. To avoid doing things more than once, always check whether the functionality already exists.
 
-# Fachbegriffe
+# Terminology
 
-Diese Begriffe werden englisch verwendet, nie übersetzt (also z. B. nicht „Griff“, „Sicht“, „Fassade“, „Erweiterung“):
+The topology and geometry class names (World, Body, Shell, Face, Loop, Lane, Edge, Vertex, Surface, Curve, PCurve, Point) are written as in the code, capitalized, also in prose and in the docs.
 
-- Softwarearchitektur: Handle, View, Facade, Extension, Extension Method, Trait, Interface, Callback, Closure, Builder, Getter, Setter, Prelude, Pattern, Cache
-- Speicher und Besitz: Arena, Borrow, Borrow Checker, Lifetime, Move, Clone, Reference, Pointer, Heap, Stack, Garbage Collector
-- Compiler: Generics, Monomorphization, Inlining, Dead Code Elimination, vtable, Lint, Debug-Build, Release-Build
-- Sonstiges: Iterator, Thread, Solver, Hash, Envelope
-- Topologie und Geometrie: die Klassennamen (World, Body, Shell, Face, Loop, Lane, Edge, Vertex, Surface, Curve, PCurve, Point)
+# Constants
 
-Etablierte deutsche Fachbegriffe bleiben deutsch, z. B. Toleranz, Invariante, Verrundung, Tessellierung, Schnittkurve.
+Every number that occurs in the code is defined as a named constant and explained: what it means, why it has this value and what it depends on (e.g. "a tenth of the linear resolution"). Exempt are only numbers that follow from mathematics, e.g. 0 and 1 as neutral elements, the 2 in x² or π. Tolerances and precisions live in `pm-numerics`, all other constants in the module they belong to. This also applies to comments.
 
-# Konstanten
+# Docs
 
-Jede Zahl, die im Code vorkommt, ist als benannte Konstante definiert und erklärt: was sie bedeutet, warum sie diesen Wert hat und wovon sie abhängt (z. B. „ein Zehntel der linearen Auflösung“). Ausgenommen sind nur Zahlen, die sich aus der Mathematik ergeben, z. B. die 0 und die 1 als neutrale Elemente, die 2 in x² oder π. Toleranzen und Genauigkeiten stehen in `pm-numerics`, alle anderen Konstanten in dem Modul, zu dem sie gehören. Das gilt auch für Kommentare.
+How the code is documented (doc comments, examples, test cases, steps of an algorithm, the built documentation) is described in [doc/writing-docs.md](doc/writing-docs.md).
 
-# Doku
-
-Wie der Code dokumentiert wird (Doc-Kommentare, Beispiele, Testfälle, Schritte eines Algorithmus, die gebaute Doku), steht in [doc/writing-docs.md](doc/writing-docs.md).
-
-Die README.md im Wurzelverzeichnis beschreibt das Projekt, seinen Aufbau und wie man es startet, prüft und die Doku liest; sie wird nachgezogen, wenn sich daran etwas ändert. Die Markdowns sind untereinander verlinkt.
+The README.md in the root directory describes the project, its structure and how to start it, check it and read the documentation; it is updated when any of that changes. The Markdown files link to each other.
 
 # Format
 
-Markdown: Zeilen werden nicht umgebrochen, nur am Ende eines Absatzes oder in Code. Code hat eine Zeilenlänge von höchstens 120 Zeichen.
+Markdown: lines are not wrapped, only at the end of a paragraph or in code. Code has a line length of at most 120 characters.
 
-# Markennamen
+# Brand names
 
-Im Code sollten gar keine Markennamen vorkommen, nur in den Markdowns unter `doc/`, um Vergleiche zu ziehen.
+No brand names should appear in the code at all, only in the Markdown files under `doc/`, to draw comparisons.
 
 # Legal
 
-Reverse Engineering wird nicht angewendet. Das Beobachten von existierender Software und die Verwendung der davon erzeugten Ergebnisse um die Funktionsweise nachzuvollziehen und unseren Code anzupassen ist ausdrücklich erlaubt. Das gilt auch für das CADFS-Dataset. Das Dekompilieren, Disassemblieren oder sonstiges Reverse Engineering das nicht von geltenden **DEUTSCHEN** Gesetzen gedeckt ist, ist nicht erlaubt. Im Zweifelsfall ist der Anwender um Erlaubnis zu bitten, wenn irgendetwas als Grauzone erscheint.
+Reverse engineering is not applied. Observing existing software and using the results it produces to understand how it works and to adapt our code is explicitly allowed. This also applies to the CADFS dataset. Decompiling, disassembling or any other reverse engineering that is not covered by applicable **GERMAN** law is not allowed. When in doubt, ask the user for permission if anything appears to be a gray area.
 
-Code aus anderen Projekten, an denen Anwender das Urheberrecht nicht besitzt, darf in keinem Fall in irgendeiner Art verwendet werden.
+Code from other projects whose copyright the user does not hold must in no case be used in any way.
 
-# Speicherlimit
+# Memory limit
 
-**RAM** Alles was du startest MUSS mit einem Speicherlimit von 6 GB gestartet werden. Wenn der Kernel so viel RAM frisst, ist was kaputt. Wenn wir zu viel RAM verbrauchen, reißt das die ganze WSL in den Abgrund. Das wollen wir nicht. Befehl: systemd-run --user --scope -p MemoryMax=6G {command}
+**RAM** Everything you start MUST be started with a memory limit of 6 GB. If the kernel eats that much RAM, something is broken. If we use too much RAM, it drags the whole WSL down. We do not want that. Command: systemd-run --user --scope -p MemoryMax=6G {command}
 
-**HDD/SSD** Temporäre Dateien (alte Builds, Worktrees die gemerged sind) werden nach Beendigung gelöscht. Es müssen immer mindestens 100 GB frei bleiben.
+**HDD/SSD** Temporary files (old builds, worktrees that are merged) are deleted when finished. At least 100 GB must always remain free.
 
 # Git
 
-Wir arbeiten auf main. Subagents arbeiten in Worktrees.
+We work on main. Subagents work in worktrees.
 
 # Subagents
 
-Fable 5.2 Subagents sind extrem teuer und dürfen nur auf explizite Anweisung des Anwenders gestartet werden. Opus 5.5 sollte der Standard für Subagents sein, entweder auf medium oder high. Starte nicht mehr als 3 Subagents, außer der Anwender fordert das explizit an. Idealerweise starte keine Subagents, wenn es nicht sinnvoll ist.
+Fable 5.2 subagents are extremely expensive and may only be started on the user's explicit instruction. Opus 5.5 should be the default for subagents, on either medium or high. Do not start more than 3 subagents unless the user explicitly asks for it. Ideally, do not start subagents when it does not make sense.
 
 # userEmail
 
-Don't use my email adress at all. It may be wrong.
+Don't use my email address at all. It may be wrong.
