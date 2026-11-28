@@ -101,6 +101,9 @@ pub enum SkinError {
     /// The offsets of the two faces of the sharp edge do not meet near it, their intersection cannot be found, or a
     /// curve the edge has to run on along ends before its new vertex.
     EdgeLost(EdgeId),
+    /// The face is deleted ([`patched`]), and the faces around the gap it leaves do not close it: they meet neither in
+    /// one point nor in the points every three of them meet in with edges between them, or the gap is no disk.
+    Unclosed(FaceId),
 }
 
 /// What of a skin gets a name from the caller.
@@ -419,9 +422,14 @@ fn lanes_in<'w>(edge: EdgeRef<'w>, faces: &BTreeMap<FaceId, usize>) -> Vec<LaneR
 /// | a line | the line through the image of a point with the same direction: a ruling of a cylinder or a cone |
 /// | a circle | the circle about the same axis through the image of a point: a circle around a surface of revolution |
 ///
+/// At a distance of exactly 0 nothing moves, and the image is the curve itself.
+///
 /// # Cost
-/// One evaluation of the curve and of the offset per place; O(1) on a plane.
+/// One evaluation of the curve and of the offset per place; O(1) on a plane and at a distance of 0.
 fn image(curve: &Curve, (t0, t1): (f64, f64), base: &Surface, plan: &FacePlan, on_offset: &PCurve) -> (Curve, f64) {
+    if unmoved(plan) {
+        return (curve.clone(), 0.0);
+    }
     if let Surface::Plane(plane) = base {
         let by = Transform::from_translation(plane.normal(0.0, 0.0) * plan.signed);
         return (curve.transformed(&by), 0.0);
@@ -485,6 +493,11 @@ fn image(curve: &Curve, (t0, t1): (f64, f64), base: &Surface, plan: &FacePlan, o
         Ordering::Less | Ordering::Equal => (candidate, deviation),
         Ordering::Greater => general(),
     }
+}
+
+/// Whether the face of `plan` moves by exactly 0: its offset is its surface, and every curve on it stays as it is.
+fn unmoved(plan: &FacePlan) -> bool {
+    compare_exact(plan.signed, 0.0, "a distance as given: exactly zero moves nothing") == Ordering::Equal
 }
 
 /// A face of a skin before its offset is a surface: what the points of its new vertices and edges are sought on. Its
@@ -685,6 +698,7 @@ struct CornerPoint {
 /// | The edge that arrives, the edge that leaves | The point |
 /// |---|---|
 /// | both keep an image on the face | the image of the vertex on the offset of the face |
+/// | both keep an image on the face, across a gap ([`Gaps`]) | where each image reaches the distance of the face beyond the other edge: the two places are one point |
 /// | one keeps an image, the other is sharp | where the image of the first reaches the distance of the face beyond the second ([`LiftedCurve::reaching`]) |
 /// | both sharp, with one face beyond both | the point at the distances of the two faces in the plane across the edge that arrives |
 /// | both sharp, with different faces beyond | the point of the three faces: the face of the corner and the two beyond |
@@ -705,8 +719,8 @@ struct CornerPoint {
 ///
 /// None where the corner has no such point: an image runs along the offset of the face it is to reach, no new edge of
 /// the corner has a point beside the vertex, the faces have no point at their distances from there, or it lies beyond
-/// an end of a surface; and for a corner across a gap ([`Gaps`]) whose two edges both keep an image on the face, which
-/// end at two vertices and so in two images.
+/// an end of a surface; and for a corner across a gap whose two edges both keep an image on the face where an edge has
+/// no face beyond it in the skin, or the two images reach the faces beyond at places apart.
 ///
 /// # Cost
 /// One point problem; a second one where the three distances have no point from the first of the two edges.
@@ -747,7 +761,33 @@ fn corner_point(
         lift: of(lane).signed,
     };
     match (beyond(0), beyond(1)) {
-        (None, None) if across_gap => None,
+        (None, None) if across_gap => {
+            // Each image runs on along its curve until it reaches the offset of the face beyond the other edge.
+            let across = |k: usize| {
+                let lanes_of = lanes_in(lanes[k].edge(), index);
+                (lanes_of.len() == FACES_OF_A_JOIN).then(|| lane_beyond(lanes[k], index))
+            };
+            let reach = |k: usize| {
+                let other = across(1 - k)?;
+                let found = image_of(lanes[k])
+                    .reaching(of(other).side(other.pcurve().eval(at_vertex(1 - k))), at_vertex(k))
+                    .ok()?;
+                Some((found, other.face().id()))
+            };
+            let ((first, beyond_out), (second, beyond_into)) = (reach(0)?, reach(1)?);
+            if !first.position.coincides(second.position, node.tolerance()) {
+                return None;
+            }
+            Some(CornerPoint {
+                position: first.position,
+                at: [Some(first.t), Some(second.t)],
+                feet: vec![
+                    (corner.face, lanes[0].pcurve().eval(first.t)),
+                    (beyond_out, first.foot),
+                    (beyond_into, second.foot),
+                ],
+            })
+        }
         (None, None) => Some(CornerPoint {
             position: own.image_of(here),
             at: [Some(at_vertex(0)), Some(at_vertex(1))],
@@ -1046,8 +1086,11 @@ fn edge_plan(
             for lane in &lanes {
                 let there = plan_of(lane.face().id());
                 let pcurve = moved(lane);
-                let off = curve.deviation_on_surface(&there.surface, &pcurve, range.0, range.1);
-                deviation = larger_tolerance(deviation, larger_tolerance(off, there.deviation));
+                // On a face that does not move, the edge lies on its surface within its own tolerance already.
+                if !unmoved(there) {
+                    let off = curve.deviation_on_surface(&there.surface, &pcurve, range.0, range.1);
+                    deviation = larger_tolerance(deviation, larger_tolerance(off, there.deviation));
+                }
                 on.push((lane.id(), pcurve));
             }
             return Ok(vec![(
@@ -1928,6 +1971,52 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], distances: &[f64]) -> Res
                 }
             }
         }
+    })
+}
+
+/// Why the faces of a body have no patch at distance 0 around faces deleted from it ([`patched`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unpatched {
+    /// The deleted face cannot be a gap ([`Gaps`]): it has several loops, or an edge of it has no two vertices or no
+    /// second face in the body.
+    NoGap(FaceId),
+    /// The plan fails: at the node of a gap with [`SkinError::Unclosed`] of a face of it, elsewhere with the failure.
+    Fails(SkinError),
+}
+
+/// The plan of the faces `faces` of a body at distance 0 around the faces `gone`, deleted from it: every face stays
+/// on its surface, every edge on its curve, and the faces around each gap that the deleted faces leave grow on their
+/// surfaces and their edges at it along their curves until they meet, in one point or in the points every three of
+/// them meet in with new edges between them ([`split`]). The patch of a body by the rule of its gaps ([`gap`]); the
+/// cause of every gap is [`SkinError::Unclosed`] of its face.
+///
+/// # Preconditions
+/// `faces` and `gone` are disjoint, each face named once, and together all faces of one body; `gone` is not empty.
+///
+/// # Errors
+/// [`Unpatched::NoGap`] where a face of `gone` cannot be a gap; [`Unpatched::Fails`] where the plan fails.
+///
+/// # Cost
+/// That of [`planned`] at distance 0, where every edge and vertex away from the gaps is its own image: per face and
+/// edge O(1) besides the corners at the nodes, their points of three faces and the branches between them.
+pub(crate) fn patched(world: &World, faces: &[FaceId], gone: &[FaceId]) -> Result<Plan, Unpatched> {
+    assert!(!gone.is_empty(), "a patch closes the gap of at least one deleted face");
+    let all: BTreeMap<FaceId, usize> = faces.iter().chain(gone).enumerate().map(|(k, &f)| (f, k)).collect();
+    assert!(
+        all.len() == faces.len() + gone.len(),
+        "the faces of a patch and those it closes are named once each"
+    );
+    let mut gaps = Gaps::default();
+    for &face in gone {
+        gaps = gaps
+            .with(world, &all, face, SkinError::Unclosed(face))
+            .ok_or(Unpatched::NoGap(face))?;
+    }
+    if faces.is_empty() {
+        return Err(Unpatched::Fails(SkinError::Unclosed(gone[0])));
+    }
+    planned_around(world, faces, &vec![0.0; faces.len()], &gaps).map_err(|stop| match stop {
+        Stop::Fails(error) | Stop::Gone(_, error) => Unpatched::Fails(error),
     })
 }
 

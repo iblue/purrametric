@@ -14,8 +14,8 @@ use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_operations::{
-    BlendError, BooleanError, ExtendError, KnitError, LoftError, PlanarError, ProfileError, SkinError, SweepError,
-    ThickenError,
+    BlendError, BooleanError, ExtendError, KnitError, LoftError, PatchError, PlanarError, ProfileError, SkinError,
+    SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -535,6 +535,8 @@ pub enum OperationKind {
     LineCrossings,
     /// Removing faces from their bodies.
     DeleteFaces,
+    /// Removing faces from their bodies and closing what they leave with the faces around them.
+    DeleteAndPatchFaces,
     /// Moving boundary edges of sheets outward.
     ExtendEdges,
     /// Planar faces bounded by curves.
@@ -571,6 +573,8 @@ pub enum OperationError {
     LineCrossings(LineCrossingError),
     /// Extending a sheet at boundary edges.
     Extend(ExtendError),
+    /// Closing what deleted faces leave with the faces around them.
+    Patch(PatchError),
     /// Planar faces bounded by curves.
     Planar(PlanarError),
     /// Knitting sheets; boxed, as the error of the boolean, whose failures of the arrangement it shares.

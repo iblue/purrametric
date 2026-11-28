@@ -196,7 +196,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.linearPattern': 'Körper entlang einer oder zweier Richtungen kopieren, jede Kopie ein eigener Körper.',
   'tip.circularPattern': 'Körper um eine Achse kopieren, jede Kopie ein eigener Körper.',
   'tip.transform': 'Körper verschieben, drehen oder kopieren; eine Kopie ist ein eigener Körper.',
-  'tip.deleteFace': 'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche.',
+  'tip.deleteFace':
+    'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche, oder die Flächen ringsum schließen das Loch.',
   'tip.deleteBody': 'Körper aus dem Teil entfernen, Volumenkörper oder Flächen.',
   'tip.extendSurface': 'Randkanten von Flächenkörpern um einen Abstand entlang ihrer Fläche nach außen verschieben.',
   'tip.offsetSurface': 'Flächen in einem Abstand entlang ihrer Normalen als neuen Flächenkörper kopieren.',
@@ -651,7 +652,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'mirror.section': 'Spiegelung',
   'deleteFace.section': 'Zu löschende Flächen',
   'deleteFace.faces': 'Flächen',
-  'deleteFace.facesHint': 'Die Flächen wählen, die entfernt werden. Ihre Körper werden zu Flächenkörpern.',
+  'deleteFace.facesHint': 'Die Flächen wählen, die entfernt werden.',
+  'deleteFace.option': 'Option',
+  'deleteFace.option.delete': 'Löschen',
+  'deleteFace.option.patch': 'Löschen und Patch',
   'deleteBody.section': 'Zu löschende Körper',
   'deleteBody.bodies': 'Körper',
   'deleteBody.bodiesHint': 'Eine Fläche jedes Körpers wählen, der entfernt wird.',
@@ -1460,6 +1464,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Offsets von {o0} und {o1} schneiden sich: Der Körper würde sich selbst durchdringen.',
   'error.Operation.Thicken.LoopsPass':
     'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Dicke ist zu groß für die Fläche.',
+  'error.Operation.Thicken.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
   'error.Operation.Thicken.SidesDoNotClose': 'Die Seitenflächen schließen sich bei {o0} nicht mit einer geraden Kante.',
   'error.Operation.Image.Surface':
     'Die Fläche von {o0} lässt sich nicht skalieren: Für Verrundungen und Fasen ist das Skalieren noch nicht verfügbar.',
@@ -1505,6 +1510,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Offsets von {o0} und {o1} schneiden sich: Der Versatz würde sich selbst durchdringen.',
   'error.Operation.Offset.LoopsPass':
     'Die Kanten von {o0} würden aneinander vorbeilaufen: Der Abstand ist zu groß für die Fläche.',
+  'error.Operation.Offset.Unclosed': 'Die Flächen um {o0} schließen die Lücke nicht, die sie hinterlässt.',
   'error.Operation.Extend.NotBoundary': '{o0} ist keine Randkante eines Flächenkörpers.',
   'error.Operation.Extend.EdgeEnds':
     '{o0} müsste über das Ende ihrer Kurve hinaus wachsen, die dort nicht definiert ist.',
@@ -1513,6 +1519,17 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Extend.SidesDoNotMeet':
     'Die Kanten an den Enden der verlängerten Kante schließen deren neuen Rand nicht ({o0}).',
   'error.Operation.Extend.CrossesItself': '{o0} würde sich selbst durchdringen: Der Abstand ist zu groß.',
+  'error.Operation.Patch.DoesNotClose': 'Die Flächen um {o0} schließen das Loch nicht, das sie hinterlässt.',
+  'error.Operation.Patch.OpenWound': '{o0} liegt am Rand ihres Flächenkörpers: Das Loch bliebe dort offen.',
+  'error.Operation.Patch.NotCovered':
+    'Das Loch, das {o0} mit den Flächen daneben hinterlässt, kann noch nicht geschlossen werden.',
+  'error.Operation.Patch.Crosses': 'Nach dem Schließen würden sich {o0} und {o1} schneiden.',
+  'error.Operation.Patch.SurfaceEnds': 'Die Fläche von {o0} endet, bevor das Loch geschlossen ist.',
+  'error.Operation.Patch.Collapses': '{o0} behielte beim Schließen keine Länge.',
+  'error.Operation.Patch.EdgeEnds':
+    '{o0} müsste über das Ende ihrer Kurve hinaus wachsen, die dort nicht definiert ist.',
+  'error.Operation.Patch.Steps': 'Die Flächen an {o0} treffen sich nicht.',
+  'error.Operation.Patch.LoopsPass': 'Die Kanten von {o0} würden beim Schließen aneinander vorbeilaufen.',
   'error.Operation.LineCrossings.InSurface':
     'Die Achse einer Bohrung verläuft in der Fläche von {o0}; wo sie ins Bauteil eintritt, ist unklar. Den Punkt verschieben.',
   'error.Operation.LineCrossings.IntersectionFailed.NotConverged':

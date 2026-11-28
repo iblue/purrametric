@@ -9,12 +9,12 @@ use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
-    CircularDirection, CircularSecond, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec,
-    FilletCrossSection, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
-    LinearDirection, LoftConnectionSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView,
-    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
-    ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadExtent,
-    ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    CircularDirection, CircularSecond, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
+    FeatureParameter, FeatureSpec, FilletCrossSection, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
+    InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, ModifiedInstance, Motion, OutlinePointView,
+    Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
+    PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide,
+    Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -4129,7 +4129,10 @@ fn faces_and_bodies_are_deleted_by_features_that_survive_the_file() {
     let (_, _, views) = block(&mut ui, 10.0);
     let (body, face) = (views[0].bodies[0].name, views[0].bodies[0].faces[0]);
     assert!(views[0].bodies[0].solid);
-    let delete_face = FeatureSpec::DeleteFace { faces: vec![face] };
+    let delete_face = FeatureSpec::DeleteFace {
+        faces: vec![face],
+        option: DeleteFaceOption::Delete,
+    };
     let (opened, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: delete_face.clone(),
@@ -4158,7 +4161,10 @@ fn faces_and_bodies_are_deleted_by_features_that_survive_the_file() {
 
     // Neither is a feature without what it deletes.
     for spec in [
-        FeatureSpec::DeleteFace { faces: vec![] },
+        FeatureSpec::DeleteFace {
+            faces: vec![],
+            option: DeleteFaceOption::Patch,
+        },
         FeatureSpec::DeleteBody { bodies: vec![] },
     ] {
         let refused = ui.refused(RequestBody::Edit {
@@ -4183,6 +4189,50 @@ fn faces_and_bodies_are_deleted_by_features_that_survive_the_file() {
 }
 
 #[test]
+fn a_patch_that_does_not_close_names_its_face_and_the_option_survives_the_file() {
+    // The block 20 × 10 × 10: its sides are parallel in pairs, so without a face nothing closes the hole. The feature
+    // fails with the face, and saved and opened again it is the same feature; a file that deletes names no option.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let face = views[0].bodies[0].faces[0];
+    let patch = FeatureSpec::DeleteFace {
+        faces: vec![face],
+        option: DeleteFaceOption::Patch,
+    };
+    let (patched, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: patch.clone() },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &patched.features[2].status else {
+        panic!("nothing closes: {:?}", patched.features[2].status);
+    };
+    assert_eq!(error.code, "Operation.Patch.DoesNotClose");
+    assert_eq!(error.objects, vec![face]);
+    assert!(views[0].bodies[0].solid, "the solid before the feature stays");
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"deleteFace""#) && content.contains(r#""option":"patch""#));
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features[2].spec, patch);
+
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let delete = FeatureSpec::DeleteFace {
+        faces: vec![views[0].bodies[0].faces[0]],
+        option: DeleteFaceOption::Delete,
+    };
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: delete },
+        quality: None,
+    }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"deleteFace""#) && !content.contains(r#""option""#));
+}
+
+#[test]
 fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
     // The block 20 × 10 × 10 without a face is a sheet; a plane 5 beyond Right cuts it across.
     let mut ui = Ui::new();
@@ -4190,7 +4240,10 @@ fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
     let (body, face) = (views[0].bodies[0].name, views[0].bodies[0].faces[0]);
     part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
-            spec: FeatureSpec::DeleteFace { faces: vec![face] },
+            spec: FeatureSpec::DeleteFace {
+                faces: vec![face],
+                option: DeleteFaceOption::Delete,
+            },
         },
         quality: None,
     }));

@@ -11,7 +11,7 @@
 //! | Fan | Its corners | The new vertex |
 //! |---|---|---|
 //! | open | the corners of two neighbours end at different points of their edge | their edge ends at the first of the two; from there to the other one the face that reaches further is bounded by a free edge on the same curve |
-//! | closed, of four faces or more | end at different points | two faces apart in the fan become neighbours: three faces meet in a point each, and between two points lies a new edge on the intersection of the offsets of the two new neighbours |
+//! | closed, of four faces or more | end at different points | two faces apart in the fan become neighbours: three faces meet in a point each, and between two points lies a new edge on the intersection of the offsets of the two new neighbours; where the two points are one, the new neighbours meet in it only |
 //! | closed, of three faces | end at different points | none: three faces have one common point, or the curves do not belong together |
 //!
 //! **Which faces become neighbours.** A closed fan of k faces is a polygon with the faces for its corners and their
@@ -34,7 +34,7 @@ use pm_topology::{FaceId, LaneRef};
 
 use super::{
     Corner, CornerPlan, CornerPoint, EdgePlan, FacePlan, Gaps, Image, Moving, Node, SkinError, VertexPlan,
-    VertexPoints, agree, at_point, corners_at, facing_sign, lane_end, lanes_in, lever, passes, place, search_region,
+    VertexPoints, at_point, corners_at, facing_sign, lane_end, lanes_in, passes, place, search_region,
 };
 
 /// A split of a vertex: the pairs of new neighbours whose edge has a length, and the plan of the vertex.
@@ -457,15 +457,25 @@ impl ClosedFan<'_> {
             .iter()
             .map(|triangle| self.triples.get(triangle))
             .collect::<Option<_>>()?;
-        // The new edges: between the points of the two triples at each pair of new neighbours.
+        // The new edges: between the points of the two triples at each pair of new neighbours. Where the two points
+        // are one within their tolerances, the new neighbours meet in that point only, and no edge lies between them.
         let mut diagonals: BTreeMap<(usize, usize), Diagonal> = BTreeMap::new();
+        let mut in_a_point: BTreeSet<(usize, usize)> = BTreeSet::new();
         for (n, triangle) in triangles.iter().enumerate() {
             for pair in pairs(triangle) {
-                if self.side_of(pair).is_some() || diagonals.contains_key(&pair) {
+                if self.side_of(pair).is_some() || diagonals.contains_key(&pair) || in_a_point.contains(&pair) {
                     continue;
                 }
                 let other = (0..triangles.len()).find(|&m| m != n && pairs(&triangles[m]).contains(&pair))?;
-                diagonals.insert(pair, self.diagonal(pair, [points[n], points[other]])?);
+                let ends = [points[n], points[other]];
+                if ends[0]
+                    .position
+                    .coincides(ends[1].position, self.tolerance + self.tolerance)
+                {
+                    in_a_point.insert(pair);
+                    continue;
+                }
+                diagonals.insert(pair, self.diagonal(pair, ends)?);
             }
         }
         // The parameters of every point on the sides and the new edges that meet in it.
@@ -476,7 +486,7 @@ impl ClosedFan<'_> {
                 tol: self.tolerance,
                 at: BTreeMap::new(),
             };
-            for pair in pairs(triangle) {
+            for pair in pairs(triangle).into_iter().filter(|pair| !in_a_point.contains(pair)) {
                 let (t, off, tol) = match self.side_of(pair) {
                     Some(i) => {
                         let edge = self.sides[i].edge;
@@ -507,15 +517,21 @@ impl ClosedFan<'_> {
 
     /// The new edge between the faces `pair` through the points `ends` of the two triples at its ends: the branch of
     /// the intersection of their offsets, followed from the one where they cut more steeply and straight through the
-    /// one where they are tangent. None where the faces are one, a point lies beyond the region of an offset, or the
-    /// offsets are tangent at both or do not meet so.
+    /// one where they are tangent. The offsets are tangent at an end where their normals there are parallel within
+    /// the tolerance of the edge over its length, the distance between its ends: over that extent a smaller angle
+    /// moves no point of it by more than its tolerance. None where the faces are one, a point lies beyond the region
+    /// of an offset, or the offsets are tangent at both or do not meet so.
     fn diagonal(&self, pair: (usize, usize), ends: [&TriplePoint; 2]) -> Option<Diagonal> {
         let (i, j) = pair;
         if self.corners[i].face == self.corners[j].face {
             return None;
         }
         let (a, b) = (self.plans[i], self.plans[j]);
-        let reach = lever(a.distance, b.distance);
+        let tol = floored_tolerance(larger_tolerance(
+            self.tolerance,
+            larger_tolerance(a.deviation, b.deviation),
+        ));
+        let length = ends[0].position.dist(ends[1].position);
         let mut start: Option<(BranchGuess, f64)> = None;
         let mut through = Vec::new();
         for end in ends {
@@ -524,7 +540,7 @@ impl ClosedFan<'_> {
                 return None;
             }
             let (na, nb) = (self.normal(i, uv_a), self.normal(j, uv_b));
-            if agree(na, nb, reach) {
+            if na.is_parallel_within(nb, length, tol) {
                 through.push(end.position);
                 continue;
             }
@@ -552,10 +568,6 @@ impl ClosedFan<'_> {
         }
         let (guess, _) = start?;
         let region = search_region(a, b)?;
-        let tol = floored_tolerance(larger_tolerance(
-            self.tolerance,
-            larger_tolerance(a.deviation, b.deviation),
-        ));
         let found = a
             .surface
             .branch_near(&b.surface, &region, &guess, &through, tol)

@@ -6,10 +6,10 @@ use pm_features::{
     AngleFrom as KernelAngleFrom, AngularSpacing as KernelSpacing, AxisChoice as KernelAxisChoice,
     BaseAxis as KernelBaseAxis, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
-    CircularSecond as KernelSecond, DeleteBodyFeature, DeleteFaceFeature, Draft as KernelDraft,
-    EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature,
-    ExtrudeStart as KernelStart, Feature, FeatureFailure, FeatureParameter as KernelParameter, FilletCrossSection,
-    FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
+    CircularSecond as KernelSecond, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
+    Draft as KernelDraft, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent,
+    ExtrudeFeature, ExtrudeStart as KernelStart, Feature, FeatureFailure, FeatureParameter as KernelParameter,
+    FilletCrossSection, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
     KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
     LoftFeature, LoftPoints, MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion,
@@ -31,14 +31,14 @@ use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
-    ChamferSet as WireChamferSet, CircularDirection, CircularSecond, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
-    FeatureParameter, FeatureSpec, FilletCrossSection as WireCrossSection, FilletSet as WireFilletSet, HoleEnd,
-    HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection,
-    LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, ModifiedInstance, Motion, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    PointDefinition, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
-    VariedNumber, Vary,
+    ChamferSet as WireChamferSet, CircularDirection, CircularSecond, DeleteFaceOption, Draft, EndCondition,
+    ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletCrossSection as WireCrossSection,
+    FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView,
+    KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, ModifiedInstance, Motion,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
+    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView,
+    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -340,6 +340,10 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         Feature::Pattern(f) => pattern_view(f, names),
         Feature::DeleteFace(f) => FeatureSpec::DeleteFace {
             faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
+            option: match f.option() {
+                KernelDeleteFaceOption::Delete => DeleteFaceOption::Delete,
+                KernelDeleteFaceOption::Patch => DeleteFaceOption::Patch,
+            },
         },
         Feature::DeleteBody(f) => FeatureSpec::DeleteBody {
             bodies: f.bodies().iter().map(|r| names.id(r.name())).collect(),
@@ -1173,9 +1177,13 @@ pub fn build_feature(
                     .with_vary(kernel_vary(vary, names)?),
             ))
         }
-        FeatureSpec::DeleteFace { faces } => {
+        FeatureSpec::DeleteFace { faces, option } => {
             let faces = references(faces, "a delete face feature removes at least one face", input, names)?;
-            Ok(Feature::DeleteFace(DeleteFaceFeature::new(name, faces)))
+            let option = match option {
+                DeleteFaceOption::Delete => KernelDeleteFaceOption::Delete,
+                DeleteFaceOption::Patch => KernelDeleteFaceOption::Patch,
+            };
+            Ok(Feature::DeleteFace(DeleteFaceFeature::new(name, faces, option)))
         }
         FeatureSpec::DeleteBody { bodies } => {
             let bodies = references(bodies, "a delete body feature removes at least one body", input, names)?;
@@ -1667,7 +1675,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(seed.names());
             found.extend(vary_names(vary));
         }
-        Some(FeatureSpec::DeleteFace { faces }) => found.extend(faces),
+        Some(FeatureSpec::DeleteFace { faces, .. }) => found.extend(faces),
         Some(FeatureSpec::DeleteBody { bodies }) => found.extend(bodies),
         Some(FeatureSpec::Transform { bodies, motion, .. }) => {
             found.extend(bodies);

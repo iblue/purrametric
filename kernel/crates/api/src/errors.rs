@@ -27,8 +27,8 @@ use pm_geometric_algorithms::IntersectionError;
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
-    BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, PlanarError, ProfileError,
-    SkinError, SweepEnd, SweepError, ThickenError,
+    BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, PatchError, PlanarError,
+    ProfileError, SkinError, SweepEnd, SweepError, ThickenError,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
@@ -478,6 +478,21 @@ impl Coded for OperationFailure {
                     ExtendError::CrossesItself(_) => "CrossesItself",
                 });
             }
+            OperationError::Patch(error) => {
+                data.segment("Patch").segment(match error {
+                    PatchError::DoesNotClose(_) => "DoesNotClose",
+                    PatchError::OpenWound(_) => "OpenWound",
+                    PatchError::NotCovered(_) => "NotCovered",
+                    PatchError::Crosses(..) => "Crosses",
+                    PatchError::Skin(SkinError::SurfaceEnds(_)) => "SurfaceEnds",
+                    PatchError::Skin(SkinError::Collapses(_)) => "Collapses",
+                    PatchError::Skin(SkinError::VertexSplits(_) | SkinError::Unclosed(_)) => "DoesNotClose",
+                    PatchError::Skin(SkinError::EdgeLost(_)) => "EdgeEnds",
+                    PatchError::Skin(SkinError::Steps(_)) => "Steps",
+                    PatchError::Skin(SkinError::Crosses(..)) => "Crosses",
+                    PatchError::Skin(SkinError::LoopsPass(_)) => "LoopsPass",
+                });
+            }
             OperationError::Skin(error) => {
                 data.segment("Offset").segment(match error {
                     SkinError::SurfaceEnds(_) => "SurfaceEnds",
@@ -487,6 +502,7 @@ impl Coded for OperationFailure {
                     SkinError::Steps(_) => "Steps",
                     SkinError::Crosses(..) => "Crosses",
                     SkinError::LoopsPass(_) => "LoopsPass",
+                    SkinError::Unclosed(_) => "Unclosed",
                 });
             }
             OperationError::Image(error) => {
@@ -505,6 +521,7 @@ impl Coded for OperationFailure {
                     ThickenError::Skin(SkinError::Steps(_)) => "Steps",
                     ThickenError::Skin(SkinError::Crosses(..)) => "Crosses",
                     ThickenError::Skin(SkinError::LoopsPass(_)) => "LoopsPass",
+                    ThickenError::Skin(SkinError::Unclosed(_)) => "Unclosed",
                     ThickenError::SidesDoNotClose(_) => "SidesDoNotClose",
                     ThickenError::SideFails(_) => "SideFails",
                 });

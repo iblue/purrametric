@@ -219,7 +219,7 @@ Edges that only the deleted faces used go along; edges between a deleted and a r
 
 **Delete Body** removes the selected bodies, solids or sheets, with everything that belongs to them. The other bodies stay as they are; a part may be left without a body.
 
-Both pages open with the preview "Full": they only take away, a ghost over the input would have nothing to show. Not built are the variants that close the hole again (Delete and Patch, Delete and Fill).
+Both pages open with the preview "Full": they only take away, a ghost over the input would have nothing to show. The option "Delete and Patch" closes the hole again with the faces around it; its rule and cases are in [delete-and-patch.md](delete-and-patch.md). Not built is "Delete and Fill" (a new face over the hole).
 
 ### Trim Surface
 

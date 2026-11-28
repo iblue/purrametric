@@ -1608,13 +1608,13 @@ describe('the delete features', () => {
   it('start from the selected faces, and from the bodies of the selected faces, each once', () => {
     // 1 and 2 are faces of the body 9, 6 is a region of a sketch.
     const state = stateWithFaces([1, 6, 2]);
-    expect(newDeleteFace(state)).toEqual({ type: 'deleteFace', faces: [1, 2] });
+    expect(newDeleteFace(state)).toEqual({ type: 'deleteFace', faces: [1, 2], option: 'delete' });
     expect(newDeleteBody(state)).toEqual({ type: 'deleteBody', bodies: [9] });
-    expect(newDeleteFace(stateWithFaces([]))).toEqual({ type: 'deleteFace', faces: [] });
+    expect(newDeleteFace(stateWithFaces([]))).toEqual({ type: 'deleteFace', faces: [], option: 'delete' });
   });
 
   it('are complete with something to delete, and show what remains in full', () => {
-    const faces = { type: 'deleteFace' as const, faces: [1] };
+    const faces = { type: 'deleteFace' as const, faces: [1], option: 'delete' as const };
     const bodies = { type: 'deleteBody' as const, bodies: [9] };
     expect(FEATURES.deleteFace.complete(faces)).toBe(true);
     expect(FEATURES.deleteFace.complete({ ...faces, faces: [] })).toBe(false);
@@ -1626,17 +1626,18 @@ describe('the delete features', () => {
 
   it('pick faces, and bodies by a face, a pick toggling one', () => {
     const state = stateWithFaces([]);
-    const faces = FEATURES.deleteFace.fields({ type: 'deleteFace', faces: [] })[0];
-    const picked = faces?.pick({ type: 'deleteFace', faces: [] }, { kind: 'face', name: 1 }, state);
-    expect(picked).toEqual({ type: 'deleteFace', faces: [1] });
-    expect(picked && faces?.pick(picked, { kind: 'face', name: 1 }, state)).toEqual({ type: 'deleteFace', faces: [] });
-    expect(faces?.pick({ type: 'deleteFace', faces: [] }, { kind: 'edge', name: 3 }, state)).toBeNull();
+    const none = { type: 'deleteFace' as const, faces: [], option: 'patch' as const };
+    const faces = FEATURES.deleteFace.fields(none)[0];
+    const picked = faces?.pick(none, { kind: 'face', name: 1 }, state);
+    expect(picked).toEqual({ ...none, faces: [1] });
+    expect(picked && faces?.pick(picked, { kind: 'face', name: 1 }, state)).toEqual(none);
+    expect(faces?.pick(none, { kind: 'edge', name: 3 }, state)).toBeNull();
     const bodies = FEATURES.deleteBody.fields({ type: 'deleteBody', bodies: [] })[0];
     expect(bodies?.pick({ type: 'deleteBody', bodies: [] }, { kind: 'face', name: 1 }, state)).toEqual({
       type: 'deleteBody',
       bodies: [9],
     });
-    expect(SPEC_NAMES.names({ type: 'deleteFace', faces: [1, 2] })).toEqual([1, 2]);
+    expect(SPEC_NAMES.names({ type: 'deleteFace', faces: [1, 2], option: 'delete' })).toEqual([1, 2]);
     expect(SPEC_NAMES.renamed({ type: 'deleteBody', bodies: [9] }, (name) => name + 100)).toEqual({
       type: 'deleteBody',
       bodies: [109],

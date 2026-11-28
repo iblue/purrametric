@@ -80,8 +80,7 @@ struct Feature {
 /// of every edge of the feet at one place.
 fn features(world: &World, body: BodyId) -> Vec<Feature> {
     let outer: BTreeMap<FaceId, Option<usize>> = world.body(body).faces().map(|f| (f.id(), f.outer_loop())).collect();
-    // Whether the loop at `index` of `face` is a foot: the face has an outer loop, and it is another.
-    let is_foot = |face: FaceId, index: usize| outer[&face].is_some_and(|o| o != index);
+    let is_foot = |face: FaceId, index: usize| is_inner_loop(outer[&face], index);
     let mut found: Vec<Feature> = Vec::new();
     for face in world.body(body).faces() {
         let loops: Vec<_> = face.loops().collect();
@@ -180,7 +179,7 @@ struct Piece {
     sources: BTreeMap<FaceId, (FaceId, bool)>,
 }
 
-/// B₀: a copy of `body` without the faces of `features`, every face with a foot closed over it.
+/// B₀: a copy of `body` without the faces of `features`, every face with a foot closed over it ([`close_feet`]).
 ///
 /// # Cost
 /// A copy of the body; per face with a foot its loops rebuilt.
@@ -189,29 +188,107 @@ fn without_features(world: &mut World, body: BodyId, features: &[Feature]) -> Pi
     let image: BTreeMap<FaceId, FaceId> = copy.faces.iter().copied().collect();
     let mut sources: BTreeMap<FaceId, (FaceId, bool)> =
         copy.faces.iter().map(|&(old, new)| (new, (old, false))).collect();
-    let mut feet: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
-    for feature in features {
-        for &(face, index) in &feature.feet {
-            feet.entry(face).or_default().push(index);
-        }
+    let feet: Vec<(FaceId, usize)> = features.iter().flat_map(|f| f.feet.iter().copied()).collect();
+    let faces: Vec<FaceId> = features.iter().flat_map(|f| f.faces.iter().copied()).collect();
+    for face in &faces {
+        sources.remove(&image[face]);
     }
-    for (face, closed) in feet {
-        let new = image[&face];
-        let rebuilt = rebuilt_without(world, new, &closed);
-        sources.remove(&new);
+    for (face, rebuilt) in close_feet(world, &image, &feet, &faces) {
+        sources.remove(&image[&face]);
         sources.insert(rebuilt, (face, false));
-    }
-    for feature in features {
-        for face in &feature.faces {
-            world.remove_face(image[face]);
-            sources.remove(&image[face]);
-        }
     }
     world.regroup_shells(copy.body);
     Piece {
         body: copy.body,
         sources,
     }
+}
+
+/// Whether the loop at the place `index` among the loops of a face is an inner loop, with `outer` the outer loop of
+/// the face ([`OrientedFaceRef::outer_loop`]): the face has one, and it is another. Such a loop bounds a disc on the
+/// surface of the face beside the face, which the face covers once the loop is gone.
+pub(crate) fn is_inner_loop(outer: Option<usize>, index: usize) -> bool {
+    outer.is_some_and(|outer| outer != index)
+}
+
+/// The feet of `faces` as a feature at inner loops: the loops of the other faces of the body that `faces` border,
+/// each an inner loop of its face ([`is_inner_loop`]) every lane of which borders a face of `faces`; each foot as its
+/// face and the place of the loop among its loops, in the order the faces of `faces` and their lanes reach them.
+/// None where `faces` is empty, or a face of it borders another face on a loop that is no such foot, or has an edge
+/// with no face beyond it: then `faces` are no feature at inner loops.
+///
+/// # Preconditions
+/// `faces` are faces of one body.
+///
+/// # Cost
+/// O(lanes of `faces` and of their feet), and per face beyond them its outer loop.
+pub(crate) fn feet_of(world: &World, faces: &BTreeSet<FaceId>) -> Option<Vec<(FaceId, usize)>> {
+    let mut feet: Vec<(FaceId, usize)> = Vec::new();
+    for &face in faces {
+        for lane in world.face(face).lanes() {
+            let mut beyond_any = false;
+            for other in lane.edge().lanes().filter(|l| l.id() != lane.id()) {
+                beyond_any = true;
+                let beyond = other.face();
+                if faces.contains(&beyond.id()) {
+                    continue;
+                }
+                let at = beyond
+                    .loops()
+                    .position(|l| l.id() == other.r#loop().id())
+                    .expect("a lane lies on a loop of its face");
+                if feet.contains(&(beyond.id(), at)) {
+                    continue;
+                }
+                let foot = beyond.loops().nth(at).expect("the loop of a lane of the face");
+                let all_border = foot.lanes().all(|l| {
+                    l.edge()
+                        .lanes()
+                        .any(|o| o.id() != l.id() && faces.contains(&o.face().id()))
+                });
+                if !all_border || !is_inner_loop(beyond.outer_loop(), at) {
+                    return None;
+                }
+                feet.push((beyond.id(), at));
+            }
+            if !beyond_any {
+                return None;
+            }
+        }
+    }
+    (!feet.is_empty()).then_some(feet)
+}
+
+/// Closes the feet `feet` over the faces `faces` of a feature at inner loops in place, on the images of the faces of
+/// the solid (`image`, e.g. those of a copy): the image of every face with a foot is rebuilt without the loops of its
+/// feet ([`rebuilt_without`]), keeping its edges, and then the images of `faces` are removed, with the edges and
+/// vertices only they used. Returns per face with a foot its rebuilt image, in the order of the faces. The shells are
+/// not regrouped.
+///
+/// # Preconditions
+/// `feet` are the feet of `faces` ([`feet_of`]), and `image` maps every face of both to its image, whose loops are
+/// those of the face in the same order.
+///
+/// # Cost
+/// Per face with a foot its loops rebuilt; per face of `faces` its removal.
+pub(crate) fn close_feet(
+    world: &mut World,
+    image: &BTreeMap<FaceId, FaceId>,
+    feet: &[(FaceId, usize)],
+    faces: &[FaceId],
+) -> Vec<(FaceId, FaceId)> {
+    let mut by_face: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
+    for &(face, index) in feet {
+        by_face.entry(face).or_default().push(index);
+    }
+    let rebuilt: Vec<(FaceId, FaceId)> = by_face
+        .into_iter()
+        .map(|(face, closed)| (face, rebuilt_without(world, image[&face], &closed)))
+        .collect();
+    for face in faces {
+        world.remove_face(image[face]);
+    }
+    rebuilt
 }
 
 /// Rebuilds `face` without its loops at the places `closed`: the face is stripped and added again with its other

@@ -194,11 +194,14 @@ pub enum FeatureSpec {
         /// their own; only for features as the seed.
         vary: Vary,
     },
-    /// Faces removed from their bodies: a body that loses a face is a sheet of its other faces from then on, one
-    /// sheet per piece where they share no edge any more.
+    /// Faces removed from their bodies: by the option, a body that loses a face is a sheet of its other faces from
+    /// then on, one sheet per piece where they share no edge any more, or the faces around the hole close it and
+    /// the body keeps its kind.
     DeleteFace {
         /// The faces to remove, of solids or sheets; at least one.
         faces: Vec<NameId>,
+        /// Whether the hole the faces leave stays or is patched.
+        option: DeleteFaceOption,
     },
     /// Bodies removed from the part.
     DeleteBody {
@@ -346,6 +349,17 @@ impl Motion {
             Motion::Scale { centre, .. } => centre.reference().into_iter().collect(),
         }
     }
+}
+
+/// What a delete face feature does with the hole the faces leave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DeleteFaceOption {
+    /// The hole stays: a body that loses a face is a sheet of its other faces.
+    Delete,
+    /// The faces around the hole grow on their surfaces until they close it: a solid stays a solid, a sheet a sheet.
+    Patch,
 }
 
 /// On which side of the faces of a solid a hollow feature lays its walls.
