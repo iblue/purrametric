@@ -388,8 +388,9 @@ fn check_for(
 ///   finds the place, where it changes its sign. Samples that do not open are admitted between two such samples.
 /// - Where the sample at an end of the range does not open and the one next to it does, a contact curve meets the edge
 ///   between them, or at that end ([`meeting_near_end`]): inside the range at the place where it crosses the edge,
-///   beyond which the stretch up to the end does not open; at the end where the faces are tangent there or a contact
-///   point lies on the edge within its tolerance there.
+///   beyond which the stretch up to the end does not open; where the faces open to the other side at the end, at the
+///   place between them where the opening changes its sign, as between two open samples; at the end where the faces
+///   are tangent there or a contact point lies on the edge within its tolerance there.
 ///
 /// A place is no object of its own where it does not lie surely farther than the minimum size
 /// ([`MIN_FEATURE_FACTOR`] times the largest tolerance of the edge and its vertices) from an end of the range or from
@@ -489,6 +490,10 @@ fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: 
         match meeting_near_end(e, (samples[end].0, samples[next].0), radius, convex)? {
             Meeting::AtEnd(how) => runs_out[k] = Some(how),
             Meeting::Inside(t) if apart(ends[k], e.curve().eval(t)) => alone[k] = Some(place_at(t)),
+            // Both contact curves meet the edge where the faces are tangent; the stretch beyond up to the end does not
+            // open. Within the minimum size of the end that place is the end, where the blend runs out in a point.
+            Meeting::Turns(t) if apart(ends[k], e.curve().eval(t)) => alone[k] = Some(place_at(t)),
+            Meeting::Turns(_) => runs_out[k] = Some(RunOut::Tangent),
             // Within the minimum size of the end the place is that end, but the cross section at the end does not hold
             // the contact point there on its side.
             Meeting::Inside(_) => return Err(unsupported()),
@@ -549,6 +554,9 @@ enum Meeting {
     AtEnd(RunOut),
     /// Inside the range at this parameter, where a contact curve alone crosses the edge.
     Inside(f64),
+    /// Inside the range at this parameter, where the faces are tangent and the opening changes its sign: both contact
+    /// curves meet the edge there.
+    Turns(f64),
 }
 
 /// Where a contact curve of the ball of radius `radius` meets the edge `e` between `end`, the parameter of the sample
@@ -556,8 +564,11 @@ enum Meeting {
 /// the sample next to it, where it does and opens to `convex`.
 ///
 /// At the end where the faces are tangent there ([`opening`]), the system of the cross section singular
-/// ([`RunOut::Tangent`]); at the end too where every contact point lies on its side or on the edge within the tolerance
-/// of the edge, the cross section closing the band as its width tells ([`closing`]). Otherwise a contact point lies
+/// ([`RunOut::Tangent`]). Where the faces open to the other side at the end, they are tangent between both samples, and
+/// both contact curves meet the edge where the signed angle of the opening ([`Convexity::signed_angle`]) changes its
+/// sign, found by bisection ([`Meeting::Turns`]). At the end too where every contact point lies on its side or on the
+/// edge within the tolerance of the edge, the cross section closing the band as its width tells ([`closing`]).
+/// Otherwise a contact point lies
 /// beyond the edge at the end: its contact curve crosses the edge between the two samples, at the zero of its distance
 /// from the edge (its offset of [`contact_offsets_at`] with the sign of its side), found by bisection; where both do,
 /// the place nearer to `next`, the first from the side that opens.
@@ -568,11 +579,22 @@ enum Meeting {
 ///
 /// # Cost
 /// A cross section at `end`; a bisection down to the parameter resolution on the cross sections per contact curve that
-/// crosses the edge, about 50.
+/// crosses the edge, about 50; where the faces open to the other side at the end, instead a bisection on the opening,
+/// about 50 openings.
 fn meeting_near_end(e: EdgeRef<'_>, (end, next): (f64, f64), radius: f64, convex: bool) -> Result<Meeting, BlendError> {
     let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(e.id()));
-    if opening(e, end, radius).is_none() {
-        return Ok(Meeting::AtEnd(RunOut::Tangent));
+    match opening(e, end, radius) {
+        None => return Ok(Meeting::AtEnd(RunOut::Tangent)),
+        Some((side, _)) if side != convex => {
+            let signed = |t: f64| (e.convexity(t).signed_angle(), 0.0);
+            let (lo, hi) = match compare_exact(end, next, "two samples of one range, constructed in its order") {
+                Ordering::Less => (end, next),
+                Ordering::Greater | Ordering::Equal => (next, end),
+            };
+            let t = Roots::find_in(signed, lo, hi, 0.0).expect("the opening between two faces is finite");
+            return Ok(Meeting::Turns(t));
+        }
+        Some(_) => {}
     }
     let tol = e.tolerance();
     let at_end = clearances(e, end, radius, convex).map_err(|_| unsupported())?;
@@ -1417,6 +1439,34 @@ mod tests {
             "the place at {:?}",
             between.point()
         );
+    }
+
+    #[test]
+    fn where_the_faces_open_to_the_other_side_at_the_end_both_contact_curves_meet_the_edge_where_they_are_tangent() {
+        // The faces are tangent 1 below the top, convex below and concave above. Asked for the convex ball between the
+        // top and a sample below the place, the meeting is where the opening changes its sign, as the split of the
+        // edge has it.
+        let mut world = World::new();
+        let top = 12.0 - 20.0 / 9.0;
+        let (_, edge) = pentagon_loft(&mut world, top);
+        let e = world.edge(edge);
+        let at = |p: Vec3| e.curve().project(p, e.t0(), e.t1()).0;
+        let (end, next) = (at(Vec3::new(top, 5.0, 10.0)), at(Vec3::new(10.4, 5.0, 8.0)));
+        assert_eq!(
+            opening(e, end, 1.0).map(|(convex, _)| convex),
+            Some(false),
+            "concave at the top"
+        );
+        assert_eq!(
+            opening(e, next, 1.0).map(|(convex, _)| convex),
+            Some(true),
+            "convex below"
+        );
+        let Ok(Meeting::Turns(t)) = meeting_near_end(e, (end, next), 1.0, true) else {
+            panic!("the faces turn between the samples");
+        };
+        let place = e.curve().eval(t);
+        assert!(place.dist(Vec3::new(10.0, 5.0, 9.0)) < 1e-6, "the place at {place:?}");
     }
 
     /// The top edge of a box of 10 along x, between its front (y = 0) and its top (z = 10): convex, a right angle.
