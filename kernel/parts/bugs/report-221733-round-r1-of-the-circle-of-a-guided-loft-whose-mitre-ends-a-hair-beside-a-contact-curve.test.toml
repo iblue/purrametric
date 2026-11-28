@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-221733: Fillet 2 (r = 1) of the lower circle (r = 55) of a guided loft from a circle to a square, a ring of six edges whose rounds meet in mitres. At one corner the mitre ends on the side edge 0.00006 beside the place where the contact curve of the larger round ends on it. That stretch was cut out of the face beyond the side edge as an edge of its own, below the minimum size, and the round failed with Check.EdgeTooShort after it had failed with TooBig. Expected: between the two places the rim of the larger round is the side edge itself, a stretch of an existing edge and no new one."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 14
+edges = 33
+vertices = 21
+genus = 0
+volume = 259239.91017533815
+area = 27985.03462598124
+centroid = [-0.002117805927356512, -0.0024432123399918478, 14.60435512009084]
