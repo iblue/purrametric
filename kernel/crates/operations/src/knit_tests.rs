@@ -218,6 +218,57 @@ fn an_edge_that_ends_in_the_middle_of_another_splits_it_and_the_common_part_is_j
 }
 
 #[test]
+fn a_join_along_a_copy_of_an_edge_knits_as_one_along_an_edge_built_apart() {
+    let floor = [
+        p(0.0, 0.0, 0.0),
+        p(10.0, 0.0, 0.0),
+        p(10.0, 10.0, 0.0),
+        p(0.0, 10.0, 0.0),
+    ];
+    // The wall's first edge is the floor's second as a copy: the same line from (10, 0, 0) over the same range. Built
+    // from the other end, it is another line over the same points, which the general way joins.
+    let copied = [
+        p(10.0, 0.0, 0.0),
+        p(10.0, 10.0, 0.0),
+        p(10.0, 10.0, 6.0),
+        p(10.0, 0.0, 6.0),
+    ];
+    let apart = [
+        p(10.0, 10.0, 0.0),
+        p(10.0, 0.0, 0.0),
+        p(10.0, 0.0, 6.0),
+        p(10.0, 10.0, 6.0),
+    ];
+    let mut results = Vec::new();
+    for wall in [copied, apart] {
+        let mut world = World::new();
+        let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &wall, 2)];
+        let shared = world
+            .body(sheets[0])
+            .edges()
+            .find(|e| e.middle().coincides(p(10.0, 5.0, 0.0), 1e-12));
+        let shared = shared.expect("the floor's edge at x = 10").id();
+        let copy = world
+            .body(sheets[1])
+            .edges()
+            .any(|e| e.is_same_edge_as(world.edge(shared)));
+        let knitted = world.knit(&sheets, false).expect("the sheets share an edge");
+        assert_eq!(knitted.joined.len(), 1);
+        let area = world.body(knitted.body).area(1e-9).expect("converges");
+        results.push((copy, counts(&world, knitted.body), area));
+        checked(&mut world, knitted.body);
+    }
+    assert!(results[0].0 && !results[1].0, "a copy, then an edge built apart");
+    assert_eq!(results[0].1, results[1].1);
+    assert!((results[0].2 - results[1].2).abs() < 1e-9 && (results[0].2 - 160.0).abs() < 1e-9);
+    // A copy of the floor lies on it, every edge a copy: its faces leave the joins on the same side as the floor's, and
+    // they are intersected as any pair, which finds them on each other.
+    let mut world = World::new();
+    let sheets = [polygon(&mut world, &floor, 1), polygon(&mut world, &floor, 2)];
+    assert!(matches!(world.knit(&sheets, false), Err(KnitError::Crosses(..))));
+}
+
+#[test]
 fn a_sheet_apart_and_sheets_that_cross_fail_and_change_nothing() {
     let floor = [
         p(0.0, 0.0, 0.0),

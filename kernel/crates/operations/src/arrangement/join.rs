@@ -424,7 +424,7 @@ mod tests {
     use super::*;
     use crate::arrangement::Participants;
     use crate::arrangement::stamp::Stamping;
-    use crate::arrangement::table::Table;
+    use crate::arrangement::table::{Neighbours, Table};
     use crate::arrangement::tests::imprinted;
     use crate::boolean_tests::{block, column, column_on, extruded, prism_at};
     use crate::tests::{corner_tip, segment};
@@ -433,7 +433,7 @@ mod tests {
     /// Phases 1 to 5 on the faces of `bodies`, the first body the first participant, both imprinted.
     fn stamp(world: &mut World, bodies: [BodyId; 2]) -> Stamped {
         let participants = Participants::new(world, imprinted(world.faces_of_bodies(&bodies)));
-        let table = Table::build(world, &participants).expect("the table of the bodies");
+        let table = Table::build(world, &participants, Neighbours::Intersected).expect("the table of the bodies");
         Stamping::plan(world, &participants, &table)
             .expect("planned")
             .imprint(world)

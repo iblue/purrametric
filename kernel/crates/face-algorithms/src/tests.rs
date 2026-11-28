@@ -20,7 +20,7 @@ use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LaneSpec, LoopSpec, VertexId, World};
 
-use crate::classify::first_crossing;
+use crate::classify::{classify, first_crossing};
 use crate::face_face::{Lying, encloses_nothing, lying_on, tolerance};
 use crate::lower::{touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
@@ -991,6 +991,22 @@ fn a_vertex_on_an_edge_or_a_face_only_in_their_interior() {
     );
     let above = world.add_vertex(Vec3::new(0.5, 0.5, 1.1), None, None);
     assert_eq!(world.vertex(above).on_face(world.face(top)), None);
+    // At a corner, within the tolerances of both vertices: on the rim, as the projection and the loops say too.
+    let corner = world.add_vertex(Vec3::new(1.0, 1.0, 1.0 + 0.5 * LINEAR_RESOLUTION), None, None);
+    assert_eq!(
+        world.vertex(corner).on_face(world.face(top)),
+        None,
+        "at the corner the vertices answer"
+    );
+    let (uv, _) = world
+        .face(top)
+        .surface()
+        .project(world.vertex(corner).point(), world.face(top).uv_box());
+    assert_ne!(
+        classify(world.face(top), uv),
+        Containment::Inside,
+        "the general way says the same"
+    );
 }
 
 #[test]

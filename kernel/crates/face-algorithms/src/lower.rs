@@ -42,6 +42,16 @@ pub(crate) fn on_edge(vertex: VertexRef<'_>, edge: EdgeRef<'_>) -> Option<f64> {
 
 /// See [`crate::FaceAlgorithmsVertexRef::on_face`].
 pub(crate) fn on_face(vertex: VertexRef<'_>, face: FaceRef<'_>) -> Option<Vec2> {
+    // At a corner of the face (within the tolerances of both vertices) the vertex lies on its rim, not inside: known
+    // without projecting onto the surface.
+    let at_corner = face.lanes().filter_map(|l| l.start_vertex()).any(|corner| {
+        corner
+            .point()
+            .coincides(vertex.point(), corner.tolerance() + vertex.tolerance())
+    });
+    if at_corner {
+        return None;
+    }
     let (uv, distance) = face.surface().project(vertex.point(), face.uv_box());
     let near = classify_value(distance, vertex.tolerance() + LINEAR_RESOLUTION) == Comparison::Within;
     (near && classify(face, uv) == Containment::Inside).then_some(uv)
