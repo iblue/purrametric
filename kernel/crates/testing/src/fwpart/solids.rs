@@ -1,0 +1,919 @@
+//! The translation of the old features of the solid and of construction: extrudes and revolves (solid and surface),
+//! sweeps, lofts, fillets, chamfers, planes, shells, and the features that move, mirror, pattern and delete bodies.
+//!
+//! Directions are carried through space: an old extrude goes along the normal of its old sketch frame (a cut against
+//! it, both reversed with `flip`), the kernel's along the normal of its frame, reversed with `flip` where the two
+//! differ; an offset of the start follows the old normal in the same way.
+
+use pm_features::Located;
+use std::cmp::Ordering;
+
+use pm_features::{
+    AngularSpacing, AxisChoice, BaseAxis, BasePlane, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection,
+    DeleteBodyFeature, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
+    FilletCrossSection, FilletFeature, FilletSet, HollowFeature, HollowSide, LinearDirection, LoftFeature, LoftPoints,
+    MirrorFeature, Motion, PatternFeature, PatternLayout, PlaneChoice, PlaneDefinition, PlaneFeature, PointChoice,
+    ProfileResult, RevolveExtent, RevolveFeature, Seed, SweepFeature, ToolOperation, TransformFeature,
+};
+use pm_naming::{Name, Reference, Token};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact};
+use pm_sketch::EntityGeometry;
+use pm_topology::BodyKind;
+use serde_json::Value;
+
+use super::document::{OldFeature, number, vec3};
+use super::sketch::OldSketch;
+use super::{Builder, Step, locate, reference, unsupported};
+use crate::translator::TranslationError;
+
+/// An old end of one direction of an extrude, as the kernel ends it.
+fn end_condition(builder: &Builder, spec: &Value) -> Result<EndCondition, TranslationError> {
+    let end = spec.get("end").and_then(Value::as_str).unwrap_or("blind");
+    let depth = number(spec.get("depth"), 0.0).map_err(|()| unsupported("an expression in a depth"))?;
+    match end {
+        "blind" => Ok(EndCondition::Blind(depth)),
+        "through" | "throughBoth" => Ok(EndCondition::ThroughAll),
+        "upToPoint" => {
+            let point = spec
+                .get("point")
+                .ok_or_else(|| TranslationError::Syntax("the point of an end".into()))?;
+            Ok(EndCondition::up_to(EndObject::Vertex(builder.point(point)?)))
+        }
+        "upToNext" => Ok(EndCondition::up_to(EndObject::Next)),
+        other => Err(unsupported(format!("the extrude end {other}"))),
+    }
+}
+
+/// The draft of an old end, `None` where it has none: the angle in degrees, positive inward, `draftOut` outward.
+fn draft(spec: &Value) -> Result<Option<Draft>, TranslationError> {
+    let degrees = number(spec.get("draft"), 0.0).map_err(|()| unsupported("an expression in a draft"))?;
+    let out = spec.get("draftOut").and_then(Value::as_bool) == Some(true);
+    Ok(
+        match compare_exact(
+            degrees,
+            0.0,
+            "an angle as the old file gives it: 0 is no draft, its sign the side",
+        ) {
+            Ordering::Equal => None,
+            Ordering::Greater => Some(Draft {
+                angle: degrees.to_radians(),
+                outward: out,
+            }),
+            Ordering::Less => Some(Draft {
+                angle: (-degrees).to_radians(),
+                outward: !out,
+            }),
+        },
+    )
+}
+
+/// Three of `points` that span a plane, by their indices: the first, the one farthest from it, the one farthest from
+/// their line, ordered so that the normal of a plane through three points, (third − first) × (second − first), runs
+/// along `normal`; none where they lie on one line within the linear resolution.
+fn spanning<T>(points: &[(Vec3, T)], normal: Vec3) -> Option<[usize; 3]> {
+    let farthest = |measure: &dyn Fn(Vec3) -> f64| -> Option<(usize, f64)> {
+        points
+            .iter()
+            .enumerate()
+            .map(|(i, (p, _))| (i, measure(*p)))
+            .max_by(|x, y| compare_exact(x.1, y.1, "measured distances, the farthest taken; a tie takes either"))
+    };
+    let a = points.first()?.0;
+    let (b, _) = farthest(&|p| (p - a).length())?;
+    let along = (points[b].0 - a).normalized()?;
+    let (c, off) = farthest(&|p| (p - a).cross(along).length())?;
+    match classify(off, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => return None,
+        Comparison::Greater => {}
+    }
+    let turned = (points[c].0 - a).cross(points[b].0 - a).normalized()?.dot(normal);
+    // The points lie in the plane of `normal`: the normal through them is `normal` or its opposite. One across it is a
+    // plane the points do not lie in.
+    match classify(turned, LINEAR_RESOLUTION) {
+        Comparison::Less => Some([0, c, b]),
+        Comparison::Greater => Some([0, b, c]),
+        Comparison::Within => None,
+    }
+}
+
+/// Whether the kernel's direction `kernel` runs against the old `old`; both are unit normals of the same plane.
+fn against(kernel: Vec3, old: Vec3) -> bool {
+    compare_exact(
+        kernel.dot(old),
+        0.0,
+        "two unit normals of one plane, parallel by the check of the sketch: their product is 1 or -1",
+    ) == Ordering::Less
+}
+
+/// The distance and the side (true: against the normal) of the offset `along` as the old file gives it, along the
+/// normal where it is positive.
+fn side(along: f64) -> (f64, bool) {
+    match compare_exact(along, 0.0, "a distance as the old file gives it: its sign the side") {
+        Ordering::Less => (-along, true),
+        Ordering::Equal | Ordering::Greater => (along, false),
+    }
+}
+
+/// A full turn in degrees, the angle of an old revolve or circular pattern that gives none.
+const FULL_TURN_DEGREES: f64 = 360.0;
+
+/// The angle of an old chamfer by a distance and an angle that gives none, in degrees: the old default, a symmetric
+/// chamfer.
+const DEFAULT_CHAMFER_DEGREES: f64 = 45.0;
+
+/// The place of the shoulder of an old conic fillet that gives no `rho`: the old default, the parabola.
+const DEFAULT_RHO: f64 = 0.5;
+
+impl Builder {
+    /// The kernel's sketch of the old sketch `id`.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if the old part has no such sketch.
+    fn old_sketch(&self, id: Option<&str>) -> Result<&OldSketch, TranslationError> {
+        id.and_then(|id| self.sketches.get(id))
+            .ok_or_else(|| TranslationError::Query(format!("no sketch {id:?}")))
+    }
+
+    /// The references to the regions of the profile of the old sketch: those the even-odd rule takes.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if the sketch has no region or one does not resolve.
+    fn regions(&self, sketch: &OldSketch) -> Result<Vec<Reference>, TranslationError> {
+        let entry = self
+            .state()
+            .sketch(&sketch.feature)
+            .ok_or_else(|| TranslationError::Query("a sketch that did not regenerate".into()))?;
+        let names: Vec<Name> = entry
+            .regions
+            .iter()
+            .filter(|r| r.in_sketch_profile())
+            .map(|r| r.name.clone())
+            .collect();
+        if names.is_empty() {
+            return Err(TranslationError::Query("a sketch without a closed profile".into()));
+        }
+        names.into_iter().map(|n| reference(self.state(), n)).collect()
+    }
+
+    /// The references to the curves of the old sketch, its entities but construction geometry and points, as an old
+    /// surface sweeps them; without `skip`.
+    pub(super) fn curves(&self, sketch: &OldSketch, skip: Option<&str>) -> Result<Vec<Reference>, TranslationError> {
+        let entry = self
+            .state()
+            .sketch(&sketch.feature)
+            .ok_or_else(|| TranslationError::Query("a sketch that did not regenerate".into()))?;
+        let mut out = Vec::new();
+        for (id, name) in &sketch.entities {
+            if Some(id.as_str()) == skip {
+                continue;
+            }
+            let Ok(pm_sketch::SketchObject::Entity(e)) = entry.sketch.object(name) else {
+                continue;
+            };
+            let entity = entry.sketch.entity(e);
+            if entity.construction || matches!(entity.geometry, EntityGeometry::Point(_)) {
+                continue;
+            }
+            out.push(reference(self.state(), name.clone())?);
+        }
+        if out.is_empty() {
+            return Err(TranslationError::Query("a sketch without curves".into()));
+        }
+        Ok(out)
+    }
+
+    /// The reference to an old point `{"kind": "sketchPoint", "sketch", "point"}` or `{"kind": "vertex", "at"}`.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if it does not resolve; [`TranslationError::Unsupported`] for another kind.
+    pub(super) fn point(&self, point: &Value) -> Result<Reference, TranslationError> {
+        match point.get("kind").and_then(Value::as_str) {
+            Some("sketchPoint") => {
+                let sketch = self.old_sketch(point.get("sketch").and_then(Value::as_str))?;
+                let id = point.get("point").and_then(Value::as_str).unwrap_or_default();
+                let name = sketch
+                    .points
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| TranslationError::Query(format!("no sketch point {id}")))?;
+                reference(self.state(), name)
+            }
+            Some("vertex") => {
+                let at = point
+                    .get("at")
+                    .and_then(vec3)
+                    .ok_or_else(|| TranslationError::Syntax("the point of a vertex".into()))?;
+                let state = self.state();
+                let world = state.world();
+                let vertex = state
+                    .bodies()
+                    .iter()
+                    .flat_map(|&b| world.body(b).vertices())
+                    .map(|v| ((v.point() - at).length(), v.id()))
+                    .filter(|(d, _)| match classify(*d, locate::reach(state)) {
+                        Comparison::Less | Comparison::Within => true,
+                        Comparison::Greater => false,
+                    })
+                    .min_by(|a, b| compare_exact(a.0, b.0, "measured distances, ordered to take the nearest"))
+                    .ok_or_else(|| TranslationError::Query(format!("no vertex at {at:?}")))?;
+                reference(state, state.name_of(Located::Vertex(vertex.1)))
+            }
+            other => Err(unsupported(format!("a point of the kind {other:?}"))),
+        }
+    }
+
+    /// The reference to the old edge `edge` in the current state ([`locate::edge_at`]): the faces it names that the
+    /// feature locates tell coincident edges apart.
+    pub(super) fn edge(
+        &self,
+        f: &OldFeature<'_>,
+        edge: &super::document::OldEdge,
+    ) -> Result<Reference, TranslationError> {
+        let state = self.state();
+        let mut named = Vec::new();
+        for face in &edge.faces {
+            if let Ok(points) = f.face_points(face) {
+                for p in points {
+                    if let Ok(found) = locate::face_at(state, p) {
+                        named.push(found);
+                    }
+                }
+            }
+        }
+        let found = locate::edge_at(state, edge.at, edge.faces.len(), &named)?;
+        reference(state, state.name_of(Located::Edge(found)))
+    }
+
+    /// The references to the faces of this kernel at the points of the old face `name` of `f`.
+    pub(super) fn faces(&self, f: &OldFeature<'_>, name: &str) -> Result<Vec<Reference>, TranslationError> {
+        let state = self.state();
+        locate::faces_at(state, &f.face_points(name)?)?
+            .into_iter()
+            .map(|face| reference(state, state.world().face(face).name().clone()))
+            .collect()
+    }
+
+    /// The plane choice of an old plane reference: a standard plane, a plane feature or a face, and whether its
+    /// normal runs against the old one (only the old top plane, whose normal is +Y where Front's is −Y).
+    pub(super) fn plane_choice(
+        &self,
+        f: &OldFeature<'_>,
+        plane: &Value,
+    ) -> Result<(PlaneChoice, bool), TranslationError> {
+        let id = plane.get("id").and_then(Value::as_str).unwrap_or_default();
+        match plane.get("kind").and_then(Value::as_str) {
+            Some("std") => match id {
+                "front" => Ok((PlaneChoice::Base(BasePlane::Top), false)),
+                "top" => Ok((PlaneChoice::Base(BasePlane::Front), true)),
+                "right" => Ok((PlaneChoice::Base(BasePlane::Right), false)),
+                other => Err(unsupported(format!("the standard plane {other}"))),
+            },
+            Some("feature") => {
+                let name = self
+                    .planes
+                    .get(id)
+                    .cloned()
+                    .ok_or_else(|| TranslationError::Query(format!("no plane {id}")))?;
+                Ok((PlaneChoice::On(reference(self.state(), name)?), false))
+            }
+            Some("face") => {
+                let faces = self.faces(f, id)?;
+                match <[Reference; 1]>::try_from(faces) {
+                    Ok([face]) => Ok((PlaneChoice::On(face), false)),
+                    Err(faces) => Err(TranslationError::Query(format!(
+                        "the face {id} is {} faces",
+                        faces.len()
+                    ))),
+                }
+            }
+            other => Err(unsupported(format!("a plane of the kind {other:?}"))),
+        }
+    }
+
+    /// An old `extrude` (solid, `op` add or cut) or `surfaceExtrude` (`surface`) as an Extrude.
+    pub(super) fn extrude(&mut self, f: &OldFeature<'_>, surface: bool) -> Step {
+        if f.get("thin").is_some_and(|t| t.as_bool() != Some(false)) {
+            return Err(unsupported("a thin extrude"));
+        }
+        for key in ["direction", "curves", "face"] {
+            if f.get(key).is_some() {
+                return Err(unsupported(format!("an extrude with {key}")));
+            }
+        }
+        let sketch = self.old_sketch(f.text("sketch"))?.clone();
+        let cut = !surface && f.text("op") == Some("cut");
+        let sign = if cut != f.flag("flip") { -1.0 } else { 1.0 };
+        let old_direction = sketch.old.z() * sign;
+        let kernel_flip = against(sketch.kernel.z(), old_direction);
+        let kernel_direction = sketch.kernel.z() * if kernel_flip { -1.0 } else { 1.0 };
+        let extent = match f.text("end").unwrap_or("blind") {
+            "mid" => ExtrudeExtent::Symmetric(f.number("depth", 0.0)?),
+            "throughBoth" => ExtrudeExtent::TwoSides {
+                first: EndCondition::ThroughAll,
+                second: EndCondition::ThroughAll,
+            },
+            _ => match f.get("dir2") {
+                Some(second) if second.as_bool() != Some(false) => ExtrudeExtent::TwoSides {
+                    first: end_condition(self, f.json())?,
+                    second: end_condition(self, second)?,
+                },
+                _ => ExtrudeExtent::OneSide(end_condition(self, f.json())?),
+            },
+        };
+        let start = match f.get("from") {
+            None => ExtrudeStart::Sketch,
+            Some(from) => match from.get("kind").and_then(Value::as_str) {
+                Some("offset") => {
+                    let offset = number(from.get("offset"), 0.0).map_err(|()| unsupported("an expression"))?;
+                    let reversed = from.get("flip").and_then(Value::as_bool) == Some(true);
+                    let along = sketch.old.z() * if reversed { -offset } else { offset };
+                    ExtrudeStart::Offset(along.dot(kernel_direction))
+                }
+                Some("sketchPlane") | None => ExtrudeStart::Sketch,
+                other => return Err(unsupported(format!("an extrude from {other:?}"))),
+            },
+        };
+        let first_draft = draft(f.json())?;
+        let second_draft = match (&extent, f.get("dir2")) {
+            (ExtrudeExtent::TwoSides { .. }, Some(second)) if second.is_object() => draft(second)?,
+            _ => None,
+        };
+        let profile = if surface {
+            self.curves(&sketch, None)?
+        } else {
+            self.regions(&sketch)?
+        };
+        let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
+            Feature::Extrude(
+                ExtrudeFeature::new(name, profile, extent.clone(), kernel_flip, result)
+                    .with_start(start)
+                    .with_drafts(first_draft, second_draft),
+            )
+        };
+        self.swept(f, Token::Extrude, surface, profile, &make)
+    }
+
+    /// An old `revolve` or `surfaceRevolve` (`surface`) about a line of its sketch as a Revolve.
+    pub(super) fn revolve(&mut self, f: &OldFeature<'_>, surface: bool) -> Step {
+        if f.get("thin").is_some_and(|t| t.as_bool() != Some(false)) {
+            return Err(unsupported("a thin revolve"));
+        }
+        let sketch = self.old_sketch(f.text("sketch"))?.clone();
+        let axis_id = f
+            .text("axis")
+            .ok_or_else(|| TranslationError::Syntax("the axis of a revolve".into()))?;
+        let axis = sketch
+            .entities
+            .get(axis_id)
+            .cloned()
+            .ok_or_else(|| TranslationError::Query(format!("no axis {axis_id}")))?;
+        let axis = reference(self.state(), axis)?;
+        let angle = f.number("angle", FULL_TURN_DEGREES)?.to_radians();
+        let extent = match (f.text("end"), f.get("dir2")) {
+            (Some("mid"), _) => RevolveExtent::Symmetric(angle),
+            (_, Some(second)) if second.is_object() => RevolveExtent::TwoSides {
+                first: angle,
+                second: number(second.get("angle"), 0.0)
+                    .map_err(|()| unsupported("an expression in an angle"))?
+                    .to_radians(),
+            },
+            _ => RevolveExtent::OneSide(angle),
+        };
+        let flip = f.flag("flip");
+        let profile = if surface {
+            self.curves(&sketch, Some(axis_id))?
+        } else {
+            self.regions(&sketch)?
+        };
+        let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
+            Feature::Revolve(RevolveFeature::new(
+                name,
+                profile,
+                axis.clone(),
+                extent.clone(),
+                flip,
+                result,
+            ))
+        };
+        self.swept(f, Token::Revolve, surface, profile, &make)
+    }
+
+    /// An old `sweep` of the profile of a sketch along the curves of another as a Sweep.
+    pub(super) fn sweep(&mut self, f: &OldFeature<'_>) -> Step {
+        let path = f
+            .get("path")
+            .ok_or_else(|| TranslationError::Syntax("the path of a sweep".into()))?;
+        if path.get("kind").and_then(Value::as_str) != Some("sketch") {
+            return Err(unsupported("a sweep along anything but a sketch"));
+        }
+        let path = self.old_sketch(path.get("id").and_then(Value::as_str))?.clone();
+        let path = self.curves(&path, None)?;
+        let sketch = self.old_sketch(f.text("sketch"))?.clone();
+        let twist = f.number("twist", 0.0)?.to_radians();
+        let surface = f.flag("surface");
+        let profile = if surface {
+            self.curves(&sketch, None)?
+        } else {
+            self.regions(&sketch)?
+        };
+        let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
+            Feature::Sweep(SweepFeature::new(name, profile, path.clone(), twist, result))
+        };
+        self.swept(f, Token::Sweep, surface, profile, &make)
+    }
+
+    /// An old `loft` through the profiles of sketches, without guides, as a Loft.
+    pub(super) fn loft(&mut self, f: &OldFeature<'_>) -> Step {
+        if !f.strings("guides").is_empty() || f.get("profiles").is_some() || f.get("centreLine").is_some() {
+            return Err(unsupported("a loft with guides, edge profiles or a centre line"));
+        }
+        let surface = f.flag("surface");
+        let mut profile = Vec::new();
+        for id in f.strings("sketches") {
+            let sketch = self.old_sketch(Some(id))?.clone();
+            profile.extend(if surface {
+                self.curves(&sketch, None)?
+            } else {
+                self.regions(&sketch)?
+            });
+        }
+        let make = |name: Name, profile: Vec<Reference>, result: ProfileResult| {
+            Feature::Loft(LoftFeature::new(
+                name,
+                profile,
+                None,
+                Vec::new(),
+                Vec::new(),
+                LoftPoints::NONE,
+                result,
+            ))
+        };
+        self.swept(f, Token::Loft, surface, profile, &make)
+    }
+
+    /// Inserts the feature `make` builds for the old feature `f` that sweeps `profile`: as a surface, its sheets the old
+    /// sheet of `f`; as a solid, a tool of the old operation on the solid ([`Builder::add_tool`]).
+    fn swept(
+        &mut self,
+        f: &OldFeature<'_>,
+        token: Token,
+        surface: bool,
+        profile: Vec<Reference>,
+        make: &dyn Fn(Name, Vec<Reference>, ProfileResult) -> Feature,
+    ) -> Step {
+        if surface {
+            let name = self.part.new_feature_name(token);
+            let before = self.body_names();
+            let result = self.add(make(name, profile, ProfileResult::Surface));
+            let made = self.left(&before, &[]);
+            self.surfaces.insert(f.id().to_string(), made);
+            return Ok(result);
+        }
+        let operation = self.operation(f.text("op").unwrap_or("add"))?;
+        let tool = |name: Name, profile: Vec<Reference>, operation: ToolOperation| {
+            make(name, profile, ProfileResult::Solid(operation))
+        };
+        Ok(self.add_tool(&tool, token, profile, operation))
+    }
+
+    /// An old `fillet` of edges with one radius, circular or conic, as a Fillet; tangent edges are taken along.
+    pub(super) fn fillet(&mut self, f: &OldFeature<'_>) -> Step {
+        if f.text("filletType").is_some_and(|t| t != "constant") {
+            return Err(unsupported(format!("a fillet of the type {:?}", f.text("filletType"))));
+        }
+        let targets = f
+            .edges("edges")?
+            .iter()
+            .map(|e| self.edge(f, e))
+            .collect::<Result<Vec<_>, _>>()?;
+        let cross_section = match f.text("profile") {
+            None | Some("circular") => FilletCrossSection::Circular,
+            Some("conic") => FilletCrossSection::Conic {
+                rho: f.number("rho", DEFAULT_RHO)?,
+            },
+            Some(other) => return Err(unsupported(format!("a fillet profile {other}"))),
+        };
+        let name = self.part.new_feature_name(Token::Fillet);
+        let set = FilletSet {
+            targets,
+            radius: f.number("radius", 0.0)?,
+        };
+        Ok(self.add(Feature::Fillet(
+            FilletFeature::new(name, vec![set], true).with_cross_section(cross_section),
+        )))
+    }
+
+    /// An old `chamfer` of edges (equal, two distances or distance and angle) as a Chamfer.
+    pub(super) fn chamfer(&mut self, f: &OldFeature<'_>) -> Step {
+        let targets = f
+            .edges("edges")?
+            .iter()
+            .map(|e| self.edge(f, e))
+            .collect::<Result<Vec<_>, _>>()?;
+        let width = f.number("distance", 0.0)?;
+        let flip = f.flag("flip");
+        let measure = match f.text("chamferType").unwrap_or("equal") {
+            "equal" => ChamferMeasure::Equal { width },
+            "distance" | "distances" => ChamferMeasure::TwoOffsets {
+                first: width,
+                second: f.number("distance2", width)?,
+                flip,
+            },
+            "angle" => ChamferMeasure::OffsetAngle {
+                width,
+                angle: f.number("angle", DEFAULT_CHAMFER_DEGREES)?.to_radians(),
+                flip,
+            },
+            other => return Err(unsupported(format!("a chamfer of the type {other}"))),
+        };
+        let name = self.part.new_feature_name(Token::Chamfer);
+        Ok(self.add(Feature::Chamfer(ChamferFeature::new(
+            name,
+            vec![ChamferSet { targets, measure }],
+            true,
+        ))))
+    }
+
+    /// An old `plane` offset from a plane (mode `offset`) as a Plane, its normal that of the old plane.
+    pub(super) fn plane(&mut self, f: &OldFeature<'_>) -> Step {
+        let mode = f.text("mode").unwrap_or("offset");
+        match mode {
+            "offset" => {}
+            "curve" => return self.plane_through(f, true),
+            "linePoint" => return self.plane_through(f, false),
+            other => return Err(unsupported(format!("a plane of the mode {other}"))),
+        }
+        let base = f
+            .get("base")
+            .ok_or_else(|| TranslationError::Syntax("the base of a plane".into()))?;
+        let (base, turned) = self.plane_choice(f, base)?;
+        let flip = f.flag("flip");
+        let offset = f.number("offset", 0.0)?;
+        // The old plane lies at the offset along the old normal of the base, reversed with `flip`, and its normal is
+        // that normal, reversed with `flip`.
+        let along = if flip != turned { -offset } else { offset };
+        let (distance, reverse) = side(along);
+        let name = self.part.new_feature_name(Token::Plane);
+        self.planes.insert(f.id().to_string(), name.clone());
+        let definition = PlaneDefinition::Offset {
+            base,
+            distance,
+            reverse,
+        };
+        Ok(self.add(Feature::Plane(PlaneFeature::new(name, definition, flip != turned))))
+    }
+
+    /// An old plane through objects (mode `curve`: the plane of planar edges, moved by `offset` along its normal;
+    /// `linePoint`: through a straight edge and a point) as a Plane through three of their points: the vertices of the
+    /// edges and the points named, the first of them, the one farthest from it and the one farthest from their line.
+    /// Its normal is turned to that of the old plane (as the earlier code base locates it after the feature, before
+    /// `flip`); an offset or a `flip` is a second Plane, offset from the first.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] where the objects give no three points that span a plane (a single circular
+    /// edge without vertices) or a curve is no edge; [`TranslationError::Query`] for a reference that does not resolve
+    /// or a plane the earlier code base did not locate.
+    fn plane_through(&mut self, f: &OldFeature<'_>, offsets: bool) -> Step {
+        let state = self.state();
+        let mut edges = Vec::new();
+        for curve in f.get("curves").and_then(Value::as_array).into_iter().flatten() {
+            if curve.get("kind").and_then(Value::as_str) != Some("edge") {
+                return Err(unsupported("a plane through a curve that is no edge"));
+            }
+            edges.push(self.edge(f, &super::document::old_edge(curve)?)?);
+        }
+        if let Some(axis) = f.get("axis") {
+            edges.push(self.edge(f, &super::document::old_edge(axis)?)?);
+        }
+        let mut points: Vec<(Vec3, Reference)> = Vec::new();
+        for e in &edges {
+            let Some(Located::Edge(edge)) = state.locate(e.name()) else {
+                return Err(TranslationError::Query("an edge of a plane that is not there".into()));
+            };
+            for v in state.world().edge(edge).vertices() {
+                points.push((v.point(), reference(state, state.name_of(Located::Vertex(v.id())))?));
+            }
+        }
+        for p in f.get("points").and_then(Value::as_array).into_iter().flatten() {
+            let r = self.point(p)?;
+            let Some(Located::Vertex(v)) = state.locate(r.name()) else {
+                return Err(unsupported("a plane through a point that is no vertex"));
+            };
+            points.push((state.world().vertex(v).point(), r));
+        }
+        let old = f
+            .located()
+            .and_then(|l| l.get("after"))
+            .and_then(|a| a.get("plane"))
+            .and_then(|p| p.get("z"))
+            .and_then(vec3)
+            .ok_or_else(|| TranslationError::Query(format!("the plane {} is not located", f.id())))?;
+        let flip = f.flag("flip");
+        // The old plane through the objects, before `flip` reversed its normal.
+        let normal = if flip { -old } else { old };
+        let [a, b, c] = spanning(&points, normal)
+            .ok_or_else(|| unsupported("a plane through objects without three points that span it"))?;
+        let points = [a, b, c].map(|i| PointChoice::On(points[i].1.clone()));
+        let name = self.part.new_feature_name(Token::Plane);
+        let offset = if offsets { f.number("offset", 0.0)? } else { 0.0 };
+        let moved = compare_exact(offset, 0.0, "a distance as the old file gives it: 0 is none") != Ordering::Equal;
+        self.planes.insert(f.id().to_string(), name.clone());
+        let through = Feature::Plane(PlaneFeature::new(
+            name.clone(),
+            PlaneDefinition::ThreePoints { points },
+            false,
+        ));
+        if !moved && !flip {
+            return Ok(self.add(through));
+        }
+        if let Err(failure) = self.add(through) {
+            return Ok(Err(failure));
+        }
+        let along = if flip { -offset } else { offset };
+        let (distance, reverse) = side(along);
+        let base = PlaneChoice::On(reference(self.state(), name)?);
+        let second = self.part.new_feature_name(Token::Plane);
+        self.planes.insert(f.id().to_string(), second.clone());
+        let definition = PlaneDefinition::Offset {
+            base,
+            distance,
+            reverse,
+        };
+        Ok(self.add(Feature::Plane(PlaneFeature::new(second, definition, flip))))
+    }
+
+    /// An old `shell`: the solid hollowed, open at the faces named, as a Hollow.
+    pub(super) fn shell(&mut self, f: &OldFeature<'_>) -> Step {
+        if f.get("walls").and_then(Value::as_array).is_some_and(|w| !w.is_empty()) {
+            return Err(unsupported("a shell with walls of their own thickness"));
+        }
+        let mut faces = Vec::new();
+        for name in f.strings("faces") {
+            faces.extend(self.faces(f, name)?);
+        }
+        let bodies = if faces.is_empty() { self.solids()? } else { Vec::new() };
+        let side = if f.flag("outward") {
+            HollowSide::Outside
+        } else {
+            HollowSide::Inside
+        };
+        let name = self.part.new_feature_name(Token::Hollow);
+        let thickness = f.number("thickness", 0.0)?;
+        Ok(self.add(Feature::Hollow(HollowFeature::new(
+            name, faces, bodies, thickness, side,
+        ))))
+    }
+
+    /// The references to the old bodies `{"face", "at"}` (the body of the face at the point) or `{"surface"}` (the
+    /// sheets of that key); none named: every body.
+    fn old_bodies(&self, f: &OldFeature<'_>) -> Result<Vec<Reference>, TranslationError> {
+        let list = f.get("bodies").and_then(Value::as_array).cloned().unwrap_or_default();
+        if list.is_empty() {
+            return self
+                .body_names()
+                .into_iter()
+                .map(|n| reference(self.state(), n))
+                .collect();
+        }
+        let mut out: Vec<Reference> = Vec::new();
+        for b in &list {
+            if let Some(key) = b.get("surface").and_then(Value::as_str) {
+                out.extend(self.surface(key)?);
+                continue;
+            }
+            let at = b
+                .get("at")
+                .and_then(vec3)
+                .ok_or_else(|| TranslationError::Syntax("a body reference".into()))?;
+            let body = locate::body_at(self.state(), at)?;
+            let name = self.state().world().body(body).name().clone();
+            if !out.iter().any(|r| r.name() == &name) {
+                out.push(reference(self.state(), name)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The old keys of sheets among `bodies`: the keys whose sheets are all among them.
+    pub(super) fn keys_of(&self, bodies: &[Reference]) -> Vec<String> {
+        self.surfaces
+            .iter()
+            .filter(|(_, names)| !names.is_empty() && names.iter().all(|n| bodies.iter().any(|r| r.name() == n)))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    /// An old `moveBody` by a translation as a Transform, in place or as copies.
+    pub(super) fn move_body(&mut self, f: &OldFeature<'_>) -> Step {
+        let angle = f.number("angle", 0.0)?;
+        let turned = compare_exact(angle, 0.0, "an angle as the old file gives it: 0 is no turn") != Ordering::Equal;
+        if f.get("axis").is_some() && turned {
+            return Err(unsupported("a move by a rotation"));
+        }
+        let bodies = self.old_bodies(f)?;
+        let keys = self.keys_of(&bodies);
+        let copy = f.flag("copy");
+        let motion = Motion::Translate(Vec3::new(
+            f.number("dx", 0.0)?,
+            f.number("dy", 0.0)?,
+            f.number("dz", 0.0)?,
+        ));
+        let name = self.part.new_feature_name(Token::Transform);
+        let before = self.body_names();
+        let result = self.add(Feature::Transform(TransformFeature::new(name, bodies, motion, copy)));
+        if copy {
+            // The copies of sheets are one sheet of the feature's own.
+            let made: Vec<Name> = self
+                .left(&before, &[])
+                .into_iter()
+                .filter(|n| {
+                    self.body_named(n)
+                        .is_some_and(|b| self.state().world().body(b).kind() == BodyKind::Sheet)
+                })
+                .collect();
+            if !keys.is_empty() {
+                self.surfaces.insert(f.id().to_string(), made);
+            }
+        }
+        Ok(result)
+    }
+
+    /// The seed of an old mirror or pattern: its sheets by their keys as bodies, its other features as features.
+    fn seed(&self, f: &OldFeature<'_>) -> Result<(Seed, Vec<String>), TranslationError> {
+        let seeds = f.strings("seeds");
+        let (sheets, features): (Vec<&str>, Vec<&str>) = seeds.iter().partition(|s| self.surfaces.contains_key(**s));
+        match (sheets.is_empty(), features.is_empty()) {
+            (false, true) => {
+                let mut bodies = Vec::new();
+                for key in &sheets {
+                    bodies.extend(self.surface(key)?);
+                }
+                Ok((
+                    Seed::Bodies {
+                        bodies,
+                        operation: ToolOperation::NewBody,
+                    },
+                    sheets.iter().map(|s| s.to_string()).collect(),
+                ))
+            }
+            (true, false) => {
+                let mut names = Vec::new();
+                for id in features {
+                    names.extend(
+                        self.features
+                            .get(id)
+                            .cloned()
+                            .ok_or_else(|| TranslationError::Query(format!("no feature {id}")))?,
+                    );
+                }
+                Ok((Seed::Features(names), Vec::new()))
+            }
+            (true, true) => Err(TranslationError::Query("a mirror or pattern of nothing".into())),
+            (false, false) => Err(unsupported("a seed of sheets and features together")),
+        }
+    }
+
+    /// An old `mirror` of features or sheets in a plane as a Mirror; the images of sheets knit to them with `merge`
+    /// (the default), a solid where that closes them.
+    pub(super) fn mirror(&mut self, f: &OldFeature<'_>) -> Step {
+        if f.flag("body") || f.get("bodies").and_then(Value::as_array).is_some_and(|b| !b.is_empty()) {
+            return Err(unsupported("a mirror of bodies"));
+        }
+        let plane = f
+            .get("plane")
+            .ok_or_else(|| TranslationError::Syntax("the plane of a mirror".into()))?;
+        let (plane, _) = self.plane_choice(f, plane)?;
+        let (seed, keys) = self.seed(f)?;
+        let on_image = f.located().and_then(|l| l.get("onImage")).and_then(Value::as_array);
+        if on_image.is_some_and(|list| {
+            list.iter()
+                .any(|k| k.as_str().is_some_and(|k| keys.iter().any(|s| s == k)))
+        }) {
+            // The old mirror trims such a sheet again with the mirrored tool of the trim that made it.
+            return Err(unsupported("a mirror of a sheet that lies on its own image"));
+        }
+        let name = self.part.new_feature_name(Token::Mirror);
+        let before = self.body_names();
+        let seeds: Vec<Name> = keys.iter().flat_map(|k| self.surfaces[k].clone()).collect();
+        if let Err(failure) = self.add(Feature::Mirror(MirrorFeature::new(name, plane, seed, false))) {
+            return Ok(Err(failure));
+        }
+        if keys.is_empty() {
+            return Ok(Ok(()));
+        }
+        let images = self.left(&before, &[]);
+        let merge = f.get("merge").and_then(Value::as_bool) != Some(false);
+        if !merge {
+            for k in &keys {
+                self.surfaces.remove(k);
+            }
+            let mut all = seeds;
+            all.extend(images);
+            self.surfaces.insert(f.id().to_string(), all);
+            return Ok(Ok(()));
+        }
+        let mut sheets = seeds;
+        sheets.extend(images);
+        for k in &keys {
+            self.surfaces.remove(k);
+        }
+        self.knit_closing(f.id(), sheets)
+    }
+
+    /// An old circular pattern `cpattern` about a base axis as a Circular Pattern.
+    pub(super) fn circular_pattern(&mut self, f: &OldFeature<'_>) -> Step {
+        let axis = self.axis(f.get("axis"))?;
+        let count = u32::try_from(f.get("count").and_then(Value::as_u64).unwrap_or(1))
+            .map_err(|_| TranslationError::Syntax("the count of a pattern".into()))?;
+        let angle = f.number("angle", FULL_TURN_DEGREES)?.to_radians();
+        let spacing = if f.get("equal").and_then(Value::as_bool) != Some(false) {
+            AngularSpacing::Equal(angle)
+        } else {
+            AngularSpacing::Instance(angle)
+        };
+        let layout = PatternLayout::Circular {
+            axis,
+            flip: f.flag("reverse"),
+            first: CircularDirection {
+                spacing,
+                count,
+                increment: 0.0,
+            },
+            second: None,
+        };
+        self.pattern(f, layout, Token::CircularPattern)
+    }
+
+    /// An old linear pattern `lpattern` along a base axis in one direction as a Linear Pattern.
+    pub(super) fn linear_pattern(&mut self, f: &OldFeature<'_>) -> Step {
+        if f.get("dir2").is_some() {
+            return Err(unsupported("a linear pattern in two directions"));
+        }
+        let direction = self.axis(f.get("dir"))?;
+        let count = u32::try_from(f.get("count").and_then(Value::as_u64).unwrap_or(1))
+            .map_err(|_| TranslationError::Syntax("the count of a pattern".into()))?;
+        let layout = PatternLayout::Linear {
+            first: LinearDirection {
+                direction,
+                flip: f.flag("reverse"),
+                spacing: f.number("spacing", 0.0)?,
+                count,
+                up_to: None,
+                increment: 0.0,
+                vary_sketch: false,
+            },
+            second: None,
+            seed_only: false,
+        };
+        self.pattern(f, layout, Token::LinearPattern)
+    }
+
+    /// Inserts the pattern of `layout` of the seed of `f`; the copies of sheets are sheets of the feature's own.
+    fn pattern(&mut self, f: &OldFeature<'_>, layout: PatternLayout, token: Token) -> Step {
+        if !f.strings("skip").is_empty() {
+            return Err(unsupported("a pattern with skipped instances"));
+        }
+        let (seed, keys) = self.seed(f)?;
+        let name = self.part.new_feature_name(token);
+        let before = self.body_names();
+        let result = self.add(Feature::Pattern(PatternFeature::new(
+            name,
+            layout,
+            seed,
+            Vec::new(),
+            false,
+        )));
+        if !keys.is_empty() {
+            let made = self.left(&before, &[]);
+            self.surfaces.insert(f.id().to_string(), made);
+        }
+        Ok(result)
+    }
+
+    /// The axis of an old reference `{"kind": "axis", "axis": "x" | "y" | "z"}`.
+    fn axis(&self, value: Option<&Value>) -> Result<AxisChoice, TranslationError> {
+        let value = value.ok_or_else(|| TranslationError::Syntax("an axis".into()))?;
+        match (
+            value.get("kind").and_then(Value::as_str),
+            value.get("axis").and_then(Value::as_str),
+        ) {
+            (Some("axis"), Some("x")) => Ok(AxisChoice::Base(BaseAxis::X)),
+            (Some("axis"), Some("y")) => Ok(AxisChoice::Base(BaseAxis::Y)),
+            (Some("axis"), Some("z")) => Ok(AxisChoice::Base(BaseAxis::Z)),
+            _ => Err(unsupported(format!("the axis {value}"))),
+        }
+    }
+
+    /// An old `deleteBody` as a Delete Body; the mode `keep` (delete the others) is unsupported.
+    pub(super) fn delete_body(&mut self, f: &OldFeature<'_>) -> Step {
+        if f.text("mode") == Some("keep") {
+            return Err(unsupported("a delete body that keeps the bodies named"));
+        }
+        let bodies = self.old_bodies(f)?;
+        for key in self.keys_of(&bodies) {
+            self.surfaces.remove(&key);
+        }
+        let name = self.part.new_feature_name(Token::DeleteBody);
+        Ok(self.add(Feature::DeleteBody(DeleteBodyFeature::new(name, bodies))))
+    }
+}
