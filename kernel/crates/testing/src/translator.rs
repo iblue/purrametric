@@ -238,6 +238,63 @@ impl ChamferSide {
     }
 }
 
+/// Settles the tool feature at `at` of `part`, whose regeneration gave `result`, as a system with one solid of many
+/// lumps builds it, and returns the result with the name of a second feature where one was made:
+///
+/// - **Apart:** an `Add` whose tools from the regions `apart` touch no body of its scope
+///   ([`ParameterError::NoContact`]): those tools become new bodies, the others are added. The feature keeps its name
+///   and the regions that touch; a second feature after it, named by `token`, makes the new bodies; with no region
+///   that touches, the feature makes them itself.
+/// - **Nothing removed** ([`ParameterError::NothingRemoved`]): the feature is suppressed, the parts stay as they are.
+/// - Any other result stays as it is.
+///
+/// `make` builds the feature from its name, its regions and the operation.
+///
+/// # Preconditions
+/// `at` is the feature `make` built of `regions` and `operation`, regenerated to `result`.
+///
+/// # Cost
+/// At most two more regenerations of the feature and one of a second feature.
+pub(crate) fn settle_tool(
+    part: &mut Part,
+    at: usize,
+    result: Result<(), FeatureFailure>,
+    make: &dyn Fn(Name, Vec<Reference>, ToolOperation) -> Feature,
+    token: Token,
+    regions: Vec<Reference>,
+    operation: ToolOperation,
+) -> (Result<(), FeatureFailure>, Option<Name>) {
+    match result {
+        Err(FeatureFailure {
+            error: FeatureError::Parameter(ParameterError::NoContact(apart)),
+            ..
+        }) => {
+            let name = part.features()[at].name().clone();
+            let (separate, joined): (Vec<Reference>, Vec<Reference>) =
+                regions.into_iter().partition(|r| apart.contains(r.name()));
+            if joined.is_empty() {
+                part.replace(at, make(name, separate, ToolOperation::NewBody));
+                return (part.regenerate(at), None);
+            }
+            part.replace(at, make(name, joined, operation));
+            if let Err(failure) = part.regenerate(at) {
+                return (Err(failure), None);
+            }
+            let second = part.new_feature_name(token);
+            let next = part.insert(make(second.clone(), separate, ToolOperation::NewBody));
+            (part.regenerate(next), Some(second))
+        }
+        Err(FeatureFailure {
+            error: FeatureError::Parameter(ParameterError::NothingRemoved),
+            ..
+        }) => {
+            part.suppress(at, true);
+            (part.regenerate(at), None)
+        }
+        other => (other, None),
+    }
+}
+
 /// The rank of a face without a sketch entity in the order of [`sketch_entity_order`]: after every kind of entity.
 const NO_SKETCH_ENTITY: u8 = 3;
 
@@ -3466,8 +3523,9 @@ impl Builder<'_> {
     }
 
     /// Inserts and regenerates a tool feature of the program `id` (its first or a further feature) named `name`, which
-    /// sweeps `regions` by `sweep`, as CADFS builds it: a tool that an `Add` cannot join stays a body of
-    /// its own ([`Builder::separate`]), and a feature that removes nothing does nothing.
+    /// sweeps `regions` by `sweep`, as CADFS builds it ([`settle_tool`]): a tool that an `Add` cannot join
+    /// stays a body of its own, and a feature that removes nothing does nothing. A query of the program names the faces
+    /// of the first feature.
     ///
     /// The regions of several sketches become one feature per sketch, in the order of the program: new bodies from
     /// each, added to or removed from all bodies by each. The new bodies of the regions of different sketches are not
@@ -3489,10 +3547,6 @@ impl Builder<'_> {
             .insert(sweep.feature(name, regions.clone(), operation.clone()));
         let result = self.part.regenerate(at);
         match result {
-            Err(FeatureFailure {
-                error: FeatureError::Parameter(ParameterError::NoContact(apart)),
-                ..
-            }) => self.separate(id, at, sweep, regions, operation, &apart),
             Err(FeatureFailure {
                 error: FeatureError::Parameter(ParameterError::StartNotOnSection),
                 ..
@@ -3521,48 +3575,17 @@ impl Builder<'_> {
                 };
                 self.insert_tool(id, name, regions, &unstarted, operation)
             }
-            Err(FeatureFailure {
-                error: FeatureError::Parameter(ParameterError::NothingRemoved),
-                ..
-            }) => {
-                // An extrude or a revolve that removes nothing leaves the parts as they are: the feature is
-                // suppressed.
-                self.part.suppress(at, true);
-                self.part.regenerate(at)
+            other => {
+                let make = |name: Name, regions: Vec<Reference>, operation: ToolOperation| {
+                    sweep.feature(name, regions, operation)
+                };
+                let (result, second) = settle_tool(&mut self.part, at, other, &make, sweep.token(), regions, operation);
+                if let Some(second) = second {
+                    self.further.entry(id.to_string()).or_default().push(second);
+                }
+                result
             }
-            other => other,
         }
-    }
-
-    /// Rebuilds the tool feature at `at` of `regions` swept by `sweep`, whose `operation` (an `Add`) failed because
-    /// the tools of the regions `apart` touch no body of its scope, as CADFS builds it: those tools as
-    /// new bodies, the others added. The feature keeps its name and the regions that touch; the new bodies come from a
-    /// second feature after it. A query of the program names the faces of the first.
-    fn separate(
-        &mut self,
-        id: &str,
-        at: usize,
-        sweep: &Sweep,
-        regions: Vec<Reference>,
-        operation: ToolOperation,
-        apart: &[Name],
-    ) -> Result<(), FeatureFailure> {
-        let name = self.part.features()[at].name().clone();
-        let (separate, joined): (Vec<Reference>, Vec<Reference>) =
-            regions.into_iter().partition(|r| apart.contains(r.name()));
-        if joined.is_empty() {
-            self.part
-                .replace(at, sweep.feature(name, separate, ToolOperation::NewBody));
-            return self.part.regenerate(at);
-        }
-        self.part.replace(at, sweep.feature(name, joined, operation));
-        self.part.regenerate(at)?;
-        let second = self.part.new_feature_name(sweep.token());
-        self.further.entry(id.to_string()).or_default().push(second.clone());
-        let at = self
-            .part
-            .insert(sweep.feature(second, separate, ToolOperation::NewBody));
-        self.part.regenerate(at)
     }
 
     /// The references to the regions an extrude or a revolve takes: `qUnion([…])` of region queries, grouped by the
@@ -6471,7 +6494,7 @@ fn describe(value: &Expr) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use pm_api::{BugFile, BugId};
 
     use super::*;
@@ -6479,7 +6502,7 @@ mod tests {
     use pm_numerics::{acos, sqrt};
 
     /// A sink for programs that cause no bug.
-    pub(super) struct NoBugs;
+    pub(crate) struct NoBugs;
 
     impl BugSink for NoBugs {
         fn write(&self, _file: BugFile) -> BugId {
@@ -6567,7 +6590,7 @@ mod tests {
         volumes
     }
 
-    pub(super) fn assert_volumes(translation: &Translation, expected: &[f64]) {
+    pub(crate) fn assert_volumes(translation: &Translation, expected: &[f64]) {
         let got = volumes(translation);
         assert_eq!(got.len(), expected.len(), "{got:?}");
         for (g, e) in got.iter().zip(expected) {
