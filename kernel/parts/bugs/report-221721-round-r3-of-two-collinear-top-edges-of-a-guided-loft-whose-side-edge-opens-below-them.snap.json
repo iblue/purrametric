@@ -1,0 +1,100 @@
+{
+  "test": "bugs/report-221721-round-r3-of-two-collinear-top-edges-of-a-guided-loft-whose-side-edge-opens-below-them",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 23,
+      "vertices": 15,
+      "genus": 0,
+      "volume": 259186.63559383567,
+      "area": 28128.254147938474,
+      "centroid": [
+        0.030475350925162438,
+        -0.002379178524512262,
+        14.585951898277795
+      ],
+      "min": [
+        -137.9520580803818,
+        -67.82487643646847,
+        -157.9138294708344
+      ],
+      "max": [
+        93.56749972656901,
+        70.24910939156072,
+        184.13351126167882
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))›))",
+        "Fillet 1 · Blend(Edge(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))›))",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))›",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))›",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 5
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 1236,
+        "Projections": 44,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 430
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 216,
+        "Classifications": 39,
+        "CurveEvaluations": 65261,
+        "CurveSurfaceIntersections": 16,
+        "Fits": 10,
+        "IsolationParts": 804,
+        "LeafCopies": 19,
+        "MarchingSteps": 434,
+        "NewtonSolves": 3640,
+        "NewtonSteps": 3577,
+        "Projections": 2256,
+        "QuadratureIntervals": 140,
+        "RootSteps": 1137,
+        "SurfaceEvaluations": 35731,
+        "SurfaceIntersections": 7
+      }
+    }
+  ]
+}

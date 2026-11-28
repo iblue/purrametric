@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-24-181705: Fillet 1 (r = 1) of the circle of a loft from a rectangle to a circle, a ring of four arcs, as in report 2026-11-17-104306 with other sizes. The round failed with Unsupported.Support at a joint."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 22
+vertices = 14
+genus = 0
+volume = 595389.5760788121
+area = 40758.83637509362
+centroid = [-0.000000000000021305383179014004, -43.31479964553284, -0.00000000000002937581964532164]

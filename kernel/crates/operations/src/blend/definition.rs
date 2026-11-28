@@ -22,8 +22,9 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{BlendSection, BlendSurfaceError, Coincidence, CurveEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, Roots, Vec3, classify, compare_exact, compare_with_tolerance,
-    cos, larger_exact, largest_exact, part_bounds, second_order_reach,
+    ANGULAR_RESOLUTION, Comparison, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Roots, Vec3, classify, compare_exact,
+    compare_with_tolerance, cos, larger_exact, largest_exact, part_bounds, same_parameter, second_order_reach,
+    smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, World};
@@ -824,18 +825,10 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
     // Both faces of `f` on the supports of `e`: the blend goes on along them, and what else ends at `v` parts the
     // supports there at most, as a hole does that crosses a contact curve (the rim of a hole touching the chain, a slot
     // across the rim of a plate, each cutting the edge in two).
-    let tol = world.vertex(v).tolerance();
-    let on_a_support = |face: FaceId| {
-        fe.iter().any(|&g| {
-            g == face
-                || world
-                    .face(g)
-                    .surface()
-                    .coincidence(world.face(face).surface(), tol, || radius)
-                    == Coincidence::Same
-        })
-    };
-    if ff.iter().all(|&g| on_a_support(g)) {
+    if ff
+        .iter()
+        .all(|&g| fe.iter().any(|&support| one_support(world, support, g, v, radius)))
+    {
         return true;
     }
     if !ff.iter().all(|&g| fe.contains(&g) || smooth_neighbours(g)) {
@@ -845,6 +838,128 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
         .vertex(v)
         .edges()
         .all(|x| x.id() == e || x.id() == f || smooth_at_joint(x))
+}
+
+/// Whether the faces `a` and `b` at the vertex `v` are one support of a ball of radius `radius` there: the same face, or
+/// two faces on the same surface within the tolerance of `v`, which something that ends at `v` parts (the rim of a
+/// hole touching an edge, a slot across the rim of a plate).
+///
+/// # Cost
+/// O(1) for the same face; otherwise the comparison of two surfaces.
+fn one_support(world: &World, a: FaceId, b: FaceId, v: VertexId, radius: f64) -> bool {
+    a == b
+        || world
+            .face(a)
+            .surface()
+            .coincidence(world.face(b).surface(), world.vertex(v).tolerance(), || radius)
+            == Coincidence::Same
+}
+
+/// Whether the blends along `e` and `f`, which continue each other at their common vertex `v` ([`continues`]), meet
+/// at the cross section through `v` and share it as a joint: on each side the balls of both stand there on the same
+/// support, or on supports that join smoothly where the ball passes from one to the other. Where they do not, the two
+/// blends are two rounds that end at `v` and meet in a mitre.
+///
+/// Per side of `e`: a face of `f` that is one support with that of `e` ([`one_support`]) carries both balls, whatever
+/// else ends at `v` between them. Otherwise the edges at `v` between the support of `e` and the face of `f` lie under
+/// the band, each smooth at `v` ([`continues`]). One that carries the smooth flag joins its faces along its whole
+/// length, and the support changes across it. One without the flag may open away from `v`; it is asked where the
+/// contact curve of the side crosses it, as far from `v` as the contact point lies from `e` there ([`clearances`])
+/// over the sine of the angle between both edges, at most at its far end. The two balls touch its two faces there,
+/// and their contact points lie apart by its opening times the radius: they meet where that stays within the largest
+/// local tolerance, which is what a cross curve shared by both blends may carry.
+///
+/// # Preconditions
+/// `f` continues `e` at `v` ([`continues`]).
+///
+/// # Cost
+/// The edges at `v`; where one without the smooth flag lies between different supports, the cross section of `e` at
+/// `v`, about a dozen Newton solves, and the opening of each such edge at one place.
+fn meet_at_the_cross_section(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f64) -> bool {
+    let (ea, fa) = (world.edge(e), world.edge(f));
+    let (te, de) = ea.leaving(v);
+    let convex = match ea.convexity(te) {
+        Convexity::Convex(_) => true,
+        Convexity::Concave(_) => false,
+        Convexity::Smooth => return true,
+    };
+    let Some(along) = de.normalized() else {
+        return true;
+    };
+    let supports = support_lanes(ea, convex).map(|lane| lane.face().id());
+    let other = faces(fa);
+    // The edges at `v` on one side of the chain: between the faces reached from the support of `e` there around `v`,
+    // without crossing `e` or `f`.
+    let between = |support: FaceId| {
+        let mut reached = vec![support];
+        let mut edges: Vec<EdgeRef<'_>> = Vec::new();
+        let mut next = 0;
+        while let Some(&g) = reached.get(next) {
+            next += 1;
+            for x in world.vertex(v).edges() {
+                if x.id() == e || x.id() == f || !x.faces().any(|h| h.id() == g) {
+                    continue;
+                }
+                if !edges.iter().any(|y| y.id() == x.id()) {
+                    edges.push(x);
+                }
+                for h in x.faces().map(|h| h.id()) {
+                    if !reached.contains(&h) {
+                        reached.push(h);
+                    }
+                }
+            }
+        }
+        edges
+    };
+    let mut clearance: Option<[f64; 2]> = None;
+    for (side, &support) in supports.iter().enumerate() {
+        if other.iter().any(|&g| one_support(world, support, g, v, radius)) {
+            continue;
+        }
+        for x in between(support) {
+            if x.is_smooth() || x.lanes().count() != 2 || x.is_slit() {
+                continue;
+            }
+            let reach = match clearance {
+                Some(found) => found,
+                // Without a ball at the vertex the blend runs out there, and no cross section is shared.
+                None => match clearances(ea, te, radius, convex) {
+                    Ok(found) => *clearance.insert(found),
+                    Err(_) => return true,
+                },
+            }[side];
+            let (tx, dx) = x.leaving(v);
+            let Some(across) = dx.normalized() else {
+                continue;
+            };
+            // An edge along the chain crosses no contact curve, and neither does one the contact point does not
+            // reach.
+            let sine = along.cross(across).length();
+            let length = match classify(reach * sine, x.tolerance()) {
+                Comparison::Greater => reach / sine,
+                Comparison::Less | Comparison::Within => continue,
+            };
+            let step = x.curve().parameter_reach(tx, length);
+            let far = if same_parameter(tx, x.t0()) { x.t1() } else { x.t0() };
+            let at = match compare_exact(far, tx, "the ends of the range of an edge, which differ") {
+                Ordering::Greater => smaller_exact(tx + step, far, "a place on an edge, kept within its range"),
+                Ordering::Less | Ordering::Equal => {
+                    larger_exact(tx - step, far, "a place on an edge, kept within its range")
+                }
+            };
+            let apart = match x.convexity(at) {
+                Convexity::Smooth => continue,
+                Convexity::Convex(angle) | Convexity::Concave(angle) => angle * radius,
+            };
+            match classify(apart, MAX_LOCAL_TOL) {
+                // An opening is not negative.
+                Comparison::Less | Comparison::Within => {}
+                Comparison::Greater => return false,
+            }
+        }
+    }
+    true
 }
 
 /// True if `e` goes on at `v` almost along itself in an edge with none of its faces, and the only other edges at `v` run
@@ -1080,9 +1195,11 @@ fn split_at(world: &mut World, edge: EdgeId, places: &[Place]) -> EdgePieces {
 /// An end of an edge: the edge and whether it is its end (t1) rather than its start (t0).
 pub(super) type End = (EdgeId, bool);
 
-/// The links between edges to blend that continue each other at a vertex: per end of an edge the end of the other
-/// edge it continues into. An end with more than one candidate is an end of a chain, and so is an end where the blend
-/// runs out: there the band has no cross section that two edges could share.
+/// The links between edges to blend that continue each other at a vertex and whose balls meet at the cross section
+/// through it ([`continues`], [`meet_at_the_cross_section`]): per end of an edge the end of the other edge it
+/// continues into. An end with more than one candidate is an end of a chain, and so is an end where the blend runs
+/// out: there the band has no cross section that two edges could share. Two edges that continue each other without a
+/// common cross section are two chains that end at the vertex.
 ///
 /// # Errors
 /// [`BlendError::ChainConflict`] for linked edges with different cross sections; a chord swapped along an edge that runs
@@ -1113,7 +1230,12 @@ fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End
             let partners: Vec<End> = ends
                 .iter()
                 .copied()
-                .filter(|&b| b != a && continues(world, a.0, b.0, v, edges[&a.0].radius))
+                .filter(|&b| {
+                    let radius = edges[&a.0].radius;
+                    b != a
+                        && continues(world, a.0, b.0, v, radius)
+                        && meet_at_the_cross_section(world, a.0, b.0, v, radius)
+                })
                 .collect();
             if let [b] = partners[..] {
                 // Two ends of the same kind: the edges run against each other through the vertex, and the side that is
@@ -1314,6 +1436,83 @@ mod tests {
         let mut splits = Vec::new();
         let chains = chains(world, body, &specs, |_| false, &mut splits);
         (chains, splits)
+    }
+
+    /// The loft of two pentagons whose fifth corner lies on the side x = 10 at the bottom and at x = 12 at the top,
+    /// with the two halves of its bottom edge at x = 10 and the vertex between them: the halves are collinear, and
+    /// the side edge from that vertex is smooth there and opens with the height, by 0.08 rad per unit near the bottom
+    /// (each of its faces turns by the rise of the corner, 0.2 per unit, over half the side, 5).
+    fn loft_whose_side_edge_is_smooth_at_the_bottom(world: &mut World) -> (BodyId, [EdgeId; 2], VertexId) {
+        let body = crate::blend_tests::pentagons_lofted(world, 10.0, 12.0, 0.0);
+        crate::boolean_tests::name_all(world);
+        let corner = Vec3::new(10.0, 5.0, 0.0);
+        let halves = [Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0)]
+            .map(|end| crate::blend_tests::edge_between(world, body, end, corner));
+        let vertex = world
+            .edge(halves[0])
+            .vertices()
+            .find(|v| v.point().dist(corner) < 1e-9)
+            .expect("the halves meet in a vertex")
+            .id();
+        (body, halves, vertex)
+    }
+
+    /// The chains of the round of radius `r` of `edges` of `body`, named together.
+    fn chains_of(world: &mut World, body: BodyId, edges: &[EdgeId], r: f64) -> Vec<Chain> {
+        let specs = [BlendChainSpec {
+            edges: edges.to_vec(),
+            section: Arc::new(BlendSection::Circular(Law::Constant(r))),
+            skip_unblendable: false,
+        }];
+        chains(world, body, &specs, |_| false, &mut Vec::new()).expect("the edges open")
+    }
+
+    #[test]
+    fn edges_whose_side_edge_opens_under_the_band_do_not_meet_at_their_cross_section_and_stay_two_chains() {
+        // At r = 1 the contact curve crosses the side edge about 1 above the bottom, where it opens by 0.08 rad: the
+        // contact points of the two balls lie 0.08 apart, far beyond the largest local tolerance.
+        let mut world = World::new();
+        let (body, halves, vertex) = loft_whose_side_edge_is_smooth_at_the_bottom(&mut world);
+        assert!(
+            continues(&world, halves[0], halves[1], vertex, 1.0),
+            "tangent at the vertex"
+        );
+        assert!(!meet_at_the_cross_section(&world, halves[0], halves[1], vertex, 1.0));
+        assert!(!meet_at_the_cross_section(&world, halves[1], halves[0], vertex, 1.0));
+        let chains = chains_of(&mut world, body, &halves, 1.0);
+        assert_eq!(chains.len(), 2, "two rounds that meet in a mitre");
+        assert!(chains.iter().all(|c| c.edges.len() == 1));
+    }
+
+    #[test]
+    fn edges_whose_side_edge_opens_within_the_tolerance_under_the_band_share_their_cross_section() {
+        // At r = 0.05 the side edge opens by 0.004 rad where the contact curve crosses it: the contact points lie
+        // 0.0002 apart, within the largest local tolerance, and the edges are one chain as across a smooth edge.
+        let mut world = World::new();
+        let (body, halves, vertex) = loft_whose_side_edge_is_smooth_at_the_bottom(&mut world);
+        assert!(meet_at_the_cross_section(&world, halves[0], halves[1], vertex, 0.05));
+        let chains = chains_of(&mut world, body, &halves, 0.05);
+        assert_eq!(chains.len(), 1, "one round over the joint");
+        assert_eq!(chains[0].edges.len(), 2);
+    }
+
+    #[test]
+    fn edges_on_the_same_supports_share_their_cross_section_whatever_ends_between_them() {
+        // The halves of an edge of a box split by a vertex stand on the same two faces: one ball.
+        let mut world = World::new();
+        let edge = box_edge(&mut world);
+        let place = {
+            let e = world.edge(edge);
+            let t = (e.t0() + e.t1()) / 2.0;
+            Place {
+                t,
+                point: e.curve().eval(t),
+            }
+        };
+        let pieces = split_at(&mut world, edge, &[place]).pieces;
+        let vertex = world.edge(pieces[0]).end().expect("a piece has vertices").id();
+        assert!(continues(&world, pieces[0], pieces[1], vertex, 1.0));
+        assert!(meet_at_the_cross_section(&world, pieces[0], pieces[1], vertex, 1.0));
     }
 
     /// Per end of the only edge of `chain` (start, end), whether it lies at `point`.

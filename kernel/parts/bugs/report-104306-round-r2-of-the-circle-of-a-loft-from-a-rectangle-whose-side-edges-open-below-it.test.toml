@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-17-104306: Fillet 1 (r = 2) of the circle of a loft from a rectangle to a circle, a ring of four arcs. The four side edges of the loft are smooth where they end on the circle and open away from it, by 0.0278 rad where the contact curve of the round crosses them: the contact points of the balls of two neighbouring arcs lie 0.058 apart there. The round failed with Unsupported.Support at a joint. Expected: four rounds that meet in mitres which end on the side edges."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 22
+vertices = 14
+genus = 0
+volume = 533733.7070641544
+area = 37516.043323589576
+centroid = [0.000000000000012137123201230014, 0.000000000000000743284501667781, 51.46457136500596]

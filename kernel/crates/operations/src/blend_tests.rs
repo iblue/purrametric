@@ -4683,6 +4683,63 @@ fn a_round_of_an_edge_whose_faces_cross_each_other_is_two_blends_that_meet_where
 }
 
 #[test]
+fn rounds_of_collinear_edges_whose_side_edge_opens_above_them_meet_in_a_mitre() {
+    // The fifth corner of the pentagon lies on the side x = 10 at the bottom and at x = 12 at the top: the two halves
+    // of the bottom edge at x = 10 are collinear, and the edge between their side faces is smooth at the bottom only.
+    let mut world = World::new();
+    let body = pentagons_lofted(&mut world, 10.0, 12.0, 0.0);
+    name_all(&mut world);
+    let corner = Vec3::new(10.0, 5.0, 0.0);
+    let halves =
+        [Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0)].map(|end| edge_between(&world, body, end, corner));
+    let faces = world.body(body).faces().count();
+    let volume = |w: &World| w.body(body).mass_properties(VOLUME_TARGET).expect("converges").volume;
+    let before = volume(&world);
+    let r = 1.0;
+    let blends = fillet(&mut world, body, &[(halves.to_vec(), r)])
+        .expect("two rounds")
+        .faces;
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    assert_eq!(blends.len(), 2, "a round per half");
+    assert_eq!(
+        world.body(body).faces().count(),
+        faces + 2,
+        "two rounds instead of the two halves"
+    );
+    // The body is symmetric about the plane y = 5 through the corner, and so is the mitre: each round ends there in
+    // an edge from the bottom to the side edge above the corner, which ends where the mitre meets it.
+    for &f in &blends {
+        let in_the_plane: Vec<Vec3> = world
+            .face(f)
+            .lanes()
+            .filter_map(|l| l.start_vertex().map(|v| v.point()))
+            .filter(|p| (p.y - 5.0).abs() < 1e-6)
+            .collect();
+        assert_eq!(
+            in_the_plane.len(),
+            2,
+            "the mitre of {f:?} in the plane of symmetry: {in_the_plane:?}"
+        );
+        assert!(
+            in_the_plane.iter().any(|p| p.z.abs() < 1e-6),
+            "the mitre starts on the bottom"
+        );
+        assert!(
+            in_the_plane.iter().any(|p| p.z > r / 2.0 && p.x > 10.0),
+            "the mitre ends on the side edge, which leans outwards: {in_the_plane:?}"
+        );
+    }
+    // The side faces lean outwards towards the corner: each round takes away less than the spandrel of a right angle.
+    let removed = before - volume(&world);
+    let right_angle = (1.0 - PI / 4.0) * r * r * 10.0;
+    assert!(
+        removed > right_angle / 2.0 && removed < right_angle,
+        "removed {removed}"
+    );
+}
+
+#[test]
 fn a_chamfer_below_the_minimum_size_is_too_small() {
     let mut world = World::new();
     let body = cube(&mut world);

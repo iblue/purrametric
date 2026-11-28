@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-09-150240: Fillet 5 (r = 1) of an edge between a plane and a cylinder that goes on, tangent at a vertex, in the edge between a guided loft and a loft. Both edges between the supports of the two, plane to guided loft and cylinder to loft, are smooth at that vertex only and open away from it (0.21 and 0.27 rad in their middles). The two edges were one chain with a joint at the vertex, and the round failed with Unsupported.Support: the balls of both pieces touch different faces at different points there. Expected: the balls do not meet at the cross section through the vertex, so the edges are two rounds that end there and meet in a mitre."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 17
+edges = 39
+vertices = 25
+genus = 0
+volume = 705578.1693684604
+area = 78946.1884500237
+centroid = [37.66823328503395, -1.8060508618901001, -0.28105584720767984]

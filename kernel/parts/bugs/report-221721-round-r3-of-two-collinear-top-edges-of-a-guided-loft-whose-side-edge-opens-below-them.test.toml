@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-221721: Fillet 1 (r = 3) of the two halves of a straight top edge of a guided loft from a circle to a square. The edge between the two side faces below the halves is smooth where it ends on the top and opens downwards. The halves were one chain, and the round failed with Overflow. Expected: two rounds that meet in a mitre in the plane of symmetry."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 23
+vertices = 15
+genus = 0
+volume = 259186.63559383567
+area = 28128.254147938474
+centroid = [0.030475350925162438, -0.002379178524512262, 14.585951898277795]

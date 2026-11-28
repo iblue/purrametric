@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-221810: Fillet 4 (r = 2) of the top rim of a guided loft from a circle to a square whose four corner edges are rounded with r = 4, a ring of ten edges. Two of the straight edges are split in the middle, where the edge between their side faces is smooth at the top only. The round failed with Overflow. Expected: the halves meet in mitres; the pieces along the sides and around the corners join smoothly."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 30
+edges = 70
+vertices = 42
+genus = 0
+volume = 258991.46369083348
+area = 27909.40577249571
+centroid = [-0.002095443524585179, -0.002423974650801769, 14.576932738765661]
