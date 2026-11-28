@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-221830: Fillet 4 (r = 2) of the lower circle (r = 55) of a guided loft from a circle to a square whose four corner edges are rounded, a ring of six edges. Four of its joints are mitres since the side edges of the loft open above the circle. By symmetry each of those mitres ends on the side edge, on the rims of both bands at once. The contact curve of each round grazes the other round there, at 2 to 4 degrees, so that its place along itself is known 30 times worse than the curve: the two places were found 0.00004 apart, one of them inside the other band by more than the tolerance of the curve, the larger round asked for a cap edge of that length, which no cut gives, and the round failed with TooBig and later with Unclosed. Expected: within what is known of them the two places are one vertex on both rims, and the mitre is the whole cap of both rounds."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 26
+edges = 62
+vertices = 38
+genus = 0
+volume = 258733.11277559306
+area = 27644.430382683036
+centroid = [-0.002154948337378007, -0.0024119789543678447, 14.621738389240424]

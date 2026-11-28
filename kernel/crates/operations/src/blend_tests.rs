@@ -4608,8 +4608,14 @@ pub(crate) fn pentagon_loft(world: &mut World, top: f64) -> (BodyId, EdgeId) {
 /// with the corner at x = `above` 10 higher. Lofts whose corners move along one line lie on the same ruled surfaces,
 /// so that two of them one on the other join smoothly. Its objects are not named.
 pub(crate) fn pentagons_lofted(world: &mut World, below: f64, above: f64, z: f64) -> BodyId {
+    pentagons_lofted_with_corners(world, (below, 5.0), (above, 5.0), z)
+}
+
+/// [`pentagons_lofted`] with the fifth corner of the lower pentagon at `below` and that of the upper one at `above`
+/// (x, y): off y = 5 the body is not symmetric about that plane.
+fn pentagons_lofted_with_corners(world: &mut World, below: (f64, f64), above: (f64, f64), z: f64) -> BodyId {
     use crate::loft::tests::{polygon, sheet};
-    let pentagon = |x: f64| [(0.0, 0.0), (10.0, 0.0), (x, 5.0), (10.0, 10.0), (0.0, 10.0)];
+    let pentagon = |corner: (f64, f64)| [(0.0, 0.0), (10.0, 0.0), corner, (10.0, 10.0), (0.0, 10.0)];
     let sections = [
         sheet(world, &[polygon(&pentagon(below), z)], z, false),
         sheet(world, &[polygon(&pentagon(above), z + 10.0)], z + 10.0, false),
@@ -4736,6 +4742,46 @@ fn rounds_of_collinear_edges_whose_side_edge_opens_above_them_meet_in_a_mitre() 
     assert!(
         removed > right_angle / 2.0 && removed < right_angle,
         "removed {removed}"
+    );
+}
+
+#[test]
+fn rounds_whose_mitre_ends_on_both_rims_as_far_as_their_grazing_contact_curves_tell_meet_like_symmetric_ones() {
+    // The loft of the test before with the upper corner moved off the plane of symmetry by `off`: the side edge leans
+    // sideways, and the mitre of the two rounds ends beside it. The contact curve of each round grazes the other
+    // round there, at the slight kink of the two side faces, and its place along itself is known that much worse than
+    // the curve. As long as the two places lie within that of each other, the mitre ends on the rims of both bands
+    // in one vertex, as for the symmetric loft; farther apart the band of one round reaches into that of the other,
+    // and the larger one gets a cap edge of its own.
+    let built = |off: f64| {
+        let mut world = World::new();
+        let body = pentagons_lofted_with_corners(&mut world, (10.0, 5.0), (12.0, 5.0 + off), 0.0);
+        name_all(&mut world);
+        let corner = Vec3::new(10.0, 5.0, 0.0);
+        let halves =
+            [Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0)].map(|end| edge_between(&world, body, end, corner));
+        let before = world.body(body).faces().count();
+        fillet(&mut world, body, &[(halves.to_vec(), 1.0)]).expect("two rounds");
+        name_all(&mut world);
+        assert_eq!(
+            world.deep_check(Some(body)),
+            vec![],
+            "the full check of the body at {off}"
+        );
+        let b = world.body(body);
+        (b.faces().count() - before, b.edges().count(), b.vertices().count())
+    };
+    let symmetric = built(0.0);
+    assert_eq!(symmetric.0, 2, "a round per half");
+    assert_eq!(
+        built(0.005),
+        symmetric,
+        "the mitre ends beside the side edge within what the grazing contact curves tell: one vertex"
+    );
+    assert_eq!(
+        built(0.05),
+        (symmetric.0, symmetric.1 + 1, symmetric.2 + 1),
+        "the mitre ends beside the side edge: a cap edge and a vertex more"
     );
 }
 

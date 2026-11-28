@@ -55,8 +55,9 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{BlendSection, Carrier, Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    Box2, Box3, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance,
-    floored_tolerance, is_sliver, larger_exact, larger_tolerance, same_parameter, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters,
+    compare_with_tolerance, exceeds_local_tolerance, floored_tolerance, is_sliver, larger_exact, larger_tolerance,
+    same_parameter, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, World};
@@ -1038,6 +1039,22 @@ fn way_over(faces: usize, turns: &[Turn]) -> Result<Vec<usize>, bool> {
     }
 }
 
+/// Where the contact curve of the other side of one round of a mitre meets the blend of the other round
+/// ([`PieceCap::mitred`]).
+#[derive(Clone, Copy, Debug)]
+struct MitreMeeting {
+    /// The place.
+    position: Vec3,
+    /// The tolerance of the contact curve there.
+    tol: f64,
+    /// How well the place is known along the contact curve: its tolerance over the sine of the angle at which the
+    /// curve pierces the other blend, at least `tol`.
+    reach: f64,
+    /// Whether it lies inside the band of the other round, farther from its rim than `reach`; otherwise on the rim of
+    /// its other side.
+    inside: bool,
+}
+
 /// A cap edge on one face of the way, with the parameter of its branch at each exit there, before its right end and
 /// after its left one ([`face_segment`]).
 type FaceCut = (CapSegment, [Option<f64>; 2]);
@@ -1679,8 +1696,11 @@ impl PieceCap {
     /// smaller blend p. The cap
     /// of p is the mitre alone, its contact curves end at X and Y. The cap of the larger blend q is the mitre and, from
     /// Y over the faces of the way of its other side (the first the other support of p, [`side_way`]), the cuts with
-    /// them up to its cap point there. Where Y lies on the rim of both bands, within their tolerances (equal blends
-    /// that meet symmetrically), it is the cap point of the other side of both, and both caps are the mitre alone.
+    /// them up to its cap point there. Where Y lies on the rim of both bands (equal blends that meet symmetrically),
+    /// it is the cap point of the other side of both, and both caps are the mitre alone. Along its contact curve a
+    /// place is known to the tolerance of the curve over the sine of the angle at which the curve pierces the other
+    /// blend: within that of the rim of the other band it lies on that rim, and the places of both blends within
+    /// that of each other are one Y, whose tolerance holds both.
     ///
     /// None where the contact curves meet the other band nowhere or more than once, none meets it inside but both
     /// meet it on its rim at different places, the first face of the way of q is not the other support of p, the
@@ -1714,9 +1734,9 @@ impl PieceCap {
             }
         };
         // Where the contact curve of the other side of p, on its support, meets the blend of q: inside the band of q
-        // (true), or on its rim on the other side of q (false). Beyond its support the contact curve is no rim of the
-        // band of p.
-        let meets_band = |p: &MitreEnd<'_>, q: &MitreEnd<'_>| -> Result<Vec<(Vec3, f64, bool)>, BlendError> {
+        // (true), or on its rim on the other side of q (false), with its tolerance and with how well its place along
+        // the curve is known. Beyond its support the contact curve is no rim of the band of p.
+        let meets_band = |p: &MitreEnd<'_>, q: &MitreEnd<'_>| -> Result<Vec<MitreMeeting>, BlendError> {
             let outer = 1 - p.common;
             let contact = p.piece.contact(outer);
             let support = world.face(p.piece.supports[outer]);
@@ -1733,22 +1753,69 @@ impl PieceCap {
             Ok(x.points
                 .iter()
                 .filter(|h| on_support(h.t))
-                .filter_map(|h| match q.piece.locate(h.uv, h.position, tol) {
-                    PiecePlace::Inside => Some((h.position, tol, true)),
-                    PiecePlace::OnRim(PieceRim::Contact(side)) if side != q.common => Some((h.position, tol, false)),
-                    PiecePlace::OnRim(_) | PiecePlace::Outside => None,
+                .filter_map(|h| {
+                    // The contact curve pierces the blend of q at an angle, and along the curve the place is known to
+                    // its tolerance over the sine of that angle: where the curve grazes the blend (two rounds whose
+                    // other supports meet in a slight kink), far less well than the curve itself. A curve that runs
+                    // in the blend there, or whose place would need more than the largest local tolerance, pierces
+                    // it nowhere that could be told.
+                    let tangent = contact.curve.derivative(h.t).normalized()?;
+                    let normal = q.piece.blended.surface.normal(h.uv.x, h.uv.y).normalized()?;
+                    let sine = tangent.dot(normal).abs();
+                    let reach = match classify(sine, ANGULAR_RESOLUTION) {
+                        Comparison::Greater => tol / sine,
+                        Comparison::Less | Comparison::Within => return None,
+                    };
+                    if exceeds_local_tolerance(reach) {
+                        return None;
+                    }
+                    let meeting = |inside: bool| MitreMeeting {
+                        position: h.position,
+                        tol,
+                        reach,
+                        inside,
+                    };
+                    // Within that reach of the rim of the other side of q, from either side of it, the place lies
+                    // on that rim: which side it was found on says nothing.
+                    let place = q
+                        .piece
+                        .blended
+                        .place_of(h.uv, (q.piece.range.0 + q.piece.range.1) / 2.0)
+                        .x;
+                    let on_far_rim = q
+                        .piece
+                        .beyond_contact(1 - q.common, place, h.position)
+                        .is_some_and(|d| match classify(d, reach) {
+                            Comparison::Less | Comparison::Within => true,
+                            Comparison::Greater => false,
+                        });
+                    match q.piece.locate(h.uv, h.position, tol) {
+                        PiecePlace::OnRim(PieceRim::Contact(side)) if side != q.common => Some(meeting(false)),
+                        PiecePlace::Inside | PiecePlace::Outside if on_far_rim => Some(meeting(false)),
+                        PiecePlace::Inside => Some(meeting(true)),
+                        PiecePlace::OnRim(_) | PiecePlace::Outside => None,
+                    }
                 })
                 .collect())
         };
         let [a, b] = &ends;
         let found = [meets_band(a, b)?, meets_band(b, a)?];
         let inside: Vec<(usize, Vec3, f64)> = (0..2)
-            .flat_map(|p| found[p].iter().filter(|h| h.2).map(move |h| (p, h.0, h.1)))
+            .flat_map(|p| {
+                found[p]
+                    .iter()
+                    .filter(|h| h.inside)
+                    .map(move |h| (p, h.position, h.tol))
+            })
             .collect();
-        // The smaller blend, none where Y lies on the rim of both bands.
+        // The smaller blend, none where Y lies on the rim of both bands: the places of both within how well each is
+        // known along its curve, one Y whose tolerance holds both.
         let (smaller, (y, y_tol)) = match (inside.as_slice(), found[0].as_slice(), found[1].as_slice()) {
             ([(p, y, tol)], _, _) => (Some(*p), (*y, *tol)),
-            ([], [(y, ty, _)], [(z, tz, _)]) if y.coincides(*z, ty + tz) => (None, (*y, larger_tolerance(*ty, *tz))),
+            ([], [y], [z]) if y.position.coincides(z.position, y.reach + z.reach) => (
+                None,
+                (y.position, larger_tolerance(y.tol, z.tol) + y.position.dist(z.position)),
+            ),
             _ => return Ok(None),
         };
         let (x, x_tol) = meeting;

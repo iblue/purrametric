@@ -562,6 +562,26 @@ pub(super) enum PiecePlace {
 }
 
 impl TracedPiece {
+    /// How far the point `x` of the blend at the place `u` along it lies from the contact curve `side` beyond the
+    /// tolerance of that curve: its distance in space from the point of the curve on the cross section at `u`, clamped
+    /// to the range of the curve, less that tolerance; negative within it. The nearest point of the curve to second
+    /// order, since the contact curves cross the cross sections at right angles up to the fit of the blend. None for a
+    /// side without a contact curve.
+    ///
+    /// # Cost
+    /// One evaluation of the contact curve.
+    pub fn beyond_contact(&self, side: usize, u: f64, x: Vec3) -> Option<f64> {
+        let c = self.contacts[side].as_ref()?;
+        let (lo, hi) = self.side_range(side);
+        let u = clamp_exact(
+            u,
+            lo,
+            hi,
+            "a place on the blend clamped to the range of a contact curve, whose ends are its corners",
+        );
+        Some(x.dist(c.curve.eval(u)) - c.tolerance())
+    }
+
     /// Where the point `x` of the blend surface at the parameters `uv` (of the surface), with the tolerance `tol`, lies
     /// relative to the piece: on a curve of its rim where its distance in space from that curve is at most the
     /// tolerance of the curve plus `tol`, the two objects falling together; otherwise inside where it lies between the
@@ -611,16 +631,8 @@ impl TracedPiece {
             "a place on the blend clamped to the range of the piece, whose ends are those of its curves",
         );
         for side in 0..2 {
-            if let Some(c) = &self.contacts[side] {
-                let curve_tol = c.tolerance();
-                let (lo, hi) = self.side_range(side);
-                let u = clamp_exact(
-                    u,
-                    lo,
-                    hi,
-                    "a place on the blend clamped to the range of a contact curve, whose ends are its corners",
-                );
-                near(x.dist(c.curve.eval(u)) - curve_tol, PieceRim::Contact(side));
+            if let Some(d) = self.beyond_contact(side, u, x) {
+                near(d, PieceRim::Contact(side));
             }
         }
         for (end, cap) in self.caps.iter().enumerate() {
@@ -11588,6 +11600,31 @@ mod tests {
         let (a, b) = piece.range;
         let (uv, x) = at(piece, (a + b) / 2.0, 0.0);
         assert_eq!(piece.locate(uv, x, TOL), PiecePlace::Inside);
+    }
+
+    #[test]
+    fn a_point_of_the_band_lies_its_chord_beyond_a_contact_curve_less_the_tolerance_of_the_curve() {
+        // The quarter cylinder of a straight edge: its contact curves are its two straight rims, an eighth of a turn
+        // to each side of the middle of the band. A point of a contact curve lies on it, the middle of the band the
+        // chord of an eighth of a turn from each.
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let (a, b) = piece.range;
+        let u = (a + b) / 2.0;
+        let (left, right) = piece.blended.contact_places();
+        let chord = 2.0 * RADIUS * pm_numerics::sin(std::f64::consts::FRAC_PI_8);
+        let (_, middle) = at(piece, u, (left + right) / 2.0);
+        for (side, v) in [(0, left), (1, right)] {
+            let tol = piece.contact(side).tolerance();
+            let (_, on) = at(piece, u, v);
+            let beyond = |x: Vec3| piece.beyond_contact(side, u, x).expect("the side has a contact curve");
+            assert!((beyond(on) + tol).abs() < 1e-9, "on the contact curve: {}", beyond(on));
+            assert!(
+                (beyond(middle) + tol - chord).abs() < 1e-9,
+                "in the middle: {}",
+                beyond(middle)
+            );
+        }
     }
 
     #[test]
