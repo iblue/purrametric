@@ -1,0 +1,24 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The fixture cut-circle-as-wide-as-the-part-175922 of the earlier code base, translated feature by feature (pm-testing translate-fwpart), every fill a meowNURBS. The earlier result: 6895.319 (volume of the solid where it had one)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 5
+vertices = 4
+genus = 0
+volume = 3446.9730631565812
+area = 4345.105658194312
+centroid = [0.00000028185029734287715, 7.3894075763993605, 39.38340061887031]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 2 / Arc 1) ‹Extrude 3: Twin, Rank 1›, Extrude 3 · Side(Sketch 5 / Circle 1) ‹Extrude 3: Twin, Rank 1›, MeowNurbs 1 · Face(Extrude 1 · StartEdge(Sketch 2 / Arc 1), Extrude 1 · EndEdge(Sketch 2 / Arc 1), Edge(Extrude 1 · Side(Sketch 2 / Arc 1)) ‹TrimSurface 1: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 2 / Arc 1)) ‹TrimSurface 1: Twin, Rank 2›) ‹Extrude 3: Piece, Rank 1›)›"
+shells = 1
+faces = 3
+edges = 5
+vertices = 4
+genus = 0
+volume = 3446.9730441577935
+area = 4345.105663859911
+centroid = [0.000000012450384911750709, 7.389407595230004, -39.383400595015516]

@@ -1,0 +1,2 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The fixture convert-fillet-rail-into-parallel-sketch of the earlier code base, translated feature by feature (pm-testing translate-fwpart), every fill a meowNURBS. The earlier result: no solid (volume of the solid where it had one)."

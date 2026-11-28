@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The fixture delete-fill-pentagon of the earlier code base, translated feature by feature (pm-testing translate-fwpart), every fill a meowNURBS. The earlier result: 52320.17 (volume of the solid where it had one)."
+
+[[bodies]]
+name = "MeowNurbs 4 · Body()"
+shells = 1
+faces = 12
+edges = 15
+vertices = 5
+genus = 0
+volume = 52100.91576404063
+area = 13228.581234497828
+centroid = [-0.5867772107806601, 5.311079715796505, 1.054965877583294]

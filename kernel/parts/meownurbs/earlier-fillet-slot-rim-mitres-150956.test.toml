@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The fixture fillet-slot-rim-mitres-150956 of the earlier code base, translated feature by feature (pm-testing translate-fwpart), every fill a meowNURBS. The earlier result: 226766.31 (volume of the solid where it had one)."
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 32
+edges = 74
+vertices = 44
+genus = 0
+volume = 226811.67592777737
+area = 25628.67880965877
+centroid = [2.650742806568661, 17.423458264518366, 0.0000000056544061459145435]
