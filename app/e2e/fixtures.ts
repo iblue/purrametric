@@ -98,6 +98,57 @@ export async function pointAtObject(
   return found;
 }
 
+/**
+ * How far beside a probe a scan for a marker probes again, in pixels: farther than an edge or a curve is hovered (5 and
+ * 6 pixels), within the reach of a tag (17 pixels), so that only the area of a marker, not the line of its object,
+ * hovers its object at all four probes beside.
+ */
+const MARKER_PROBE_PX = 10;
+
+/**
+ * Moves the pointer over the view, probe by probe every `step` pixels, until it lies on the marker of a page that
+ * stands for the object named `name` (e.g. the tag of a piece of a boundary at its middle): where the object is
+ * hovered also `MARKER_PROBE_PX` to the left, the right, above and below; resolves with where.
+ *
+ * # Preconditions
+ * The page runs a development build with a live viewport; the open page shows a marker for the object, whose area
+ * reaches `MARKER_PROBE_PX` beyond its point (a tag, not a knob).
+ */
+export async function pointAtMarker(
+  page: Page,
+  name: number,
+  step = CURVE_SCAN_STEP,
+): Promise<{ readonly x: number; readonly y: number }> {
+  const found = await page.evaluate(
+    ({ reach, pace, beside, target }) => {
+      const app = window.purrametric;
+      const overlay = document.querySelector('section.viewport canvas.overlay');
+      if (!app || !(overlay instanceof HTMLCanvasElement)) throw new Error('the live viewport');
+      const bounds = overlay.getBoundingClientRect();
+      const hovers = (x: number, y: number) => {
+        overlay.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: x, clientY: y }));
+        return app.store.getState().hover === target;
+      };
+      for (let dy = -reach; dy <= reach; dy += pace) {
+        for (let dx = -reach; dx <= reach; dx += pace) {
+          const at = { x: bounds.x + bounds.width / 2 + dx, y: bounds.y + bounds.height / 2 + dy };
+          const around = [
+            [beside, 0],
+            [-beside, 0],
+            [0, beside],
+            [0, -beside],
+          ] as const;
+          if (hovers(at.x, at.y) && around.every(([x, y]) => hovers(at.x + x, at.y + y))) return at;
+        }
+      }
+      return null;
+    },
+    { reach: SCAN_REACH, pace: step, beside: MARKER_PROBE_PX, target: name },
+  );
+  if (found === null) throw new Error(`the marker of the object ${name} in the view`);
+  return found;
+}
+
 /** Picks the object named `name` in the view by clicking where the pointer hovers it (see `pointAtObject`). */
 export async function clickObject(page: Page, name: number, step = AREA_SCAN_STEP): Promise<void> {
   const at = await pointAtObject(page, name, step);

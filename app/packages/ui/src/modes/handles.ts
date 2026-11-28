@@ -1,6 +1,8 @@
 // The handles a feature's page draws over the model and lets the user drag or click: the marks of its lengths and
-// angles, the connectors of a loft, the markers of the instances of a pattern. Each kind has a controller of its own;
-// the page's controller asks them in order, so that a handle in front takes the pointer before the model under it.
+// angles, the connectors of a loft, the markers a page shows to click (e.g. the instances of a pattern). Each kind has a
+// controller of its own; the page's controller asks them in order, so that a handle in front takes the pointer before
+// the model under it.
+import type { NameId } from '@purrametric/protocol';
 import type { App } from '@purrametric/store';
 import type { OverlayContext, Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
@@ -19,6 +21,11 @@ export interface HandlesController {
   paint(overlay: OverlayContext): void;
   /** Whether a handle of the kind is being dragged. */
   dragging(): boolean;
+  /**
+   * The object of the model the handle under the pointer stands for, which the view emphasizes as hovered while the
+   * handle has the pointer; none if no handle is under it or the one there stands for none.
+   */
+  hoveredObject(): NameId | null;
   dispose(): void;
 }
 
@@ -32,7 +39,8 @@ export interface HandlesDependencies {
 /**
  * The handles of several kinds as one, asked in the order of `controllers`: a press, a move and the wheel go to the first
  * that takes them, and while one drags, every move goes to it alone; the ones after the one that takes a move forget
- * what they hovered, so that one handle at most is emphasized. Each paints, the later on top.
+ * what they hovered, so that one handle at most is emphasized and stands for a hovered object. Each paints, the later on
+ * top.
  *
  * # Preconditions
  * None.
@@ -68,6 +76,8 @@ export function combinedHandles(controllers: readonly HandlesController[]): Hand
       }
     },
     dragging: () => controllers.some((controller) => controller.dragging()),
+    hoveredObject: () =>
+      controllers.reduce<NameId | null>((found, controller) => found ?? controller.hoveredObject(), null),
     dispose() {
       for (const controller of controllers) {
         controller.dispose();

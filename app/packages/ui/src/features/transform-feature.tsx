@@ -301,6 +301,7 @@ export const TRANSFORM_FEATURE: FeatureModule<'transform'> = {
   complete,
   Page: TransformPage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'transform',

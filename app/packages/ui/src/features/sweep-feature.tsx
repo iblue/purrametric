@@ -155,6 +155,7 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   complete,
   Page: SweepPage,
   measures: SWEEP_MEASURES,
+  markers: null,
   commands: [
     command({
       id: 'sweep',

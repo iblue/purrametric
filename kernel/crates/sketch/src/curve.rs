@@ -19,7 +19,8 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Circle, Curve, Ellipse, Frame, Line, NurbsCurve, centripetal_nodes, representative_from, representative_up_to,
+    Circle, Curve, CurveEval, Ellipse, Frame, Line, NurbsCurve, centripetal_nodes, representative_from,
+    representative_up_to,
 };
 use pm_naming::{Name, NameBody, Token};
 use pm_numerics::{
@@ -75,6 +76,17 @@ impl EntityCurve {
     /// O(1).
     pub fn fraction_at(&self, t: f64) -> f64 {
         (t - self.t0) / (self.t1 - self.t0)
+    }
+
+    /// The point of the curve in the middle of its range by parameter, in the coordinates of the sketch: a point that
+    /// lies on the entity away from its ends (on a closed entity opposite the start of its range), e.g. where a label
+    /// of the entity can stand. By parameter, not by length: on a line and an arc the same, on a spline or an arc of
+    /// an ellipse somewhat off the middle by length.
+    ///
+    /// # Cost
+    /// One evaluation of the curve.
+    pub fn middle(&self) -> Vec3 {
+        self.curve.eval((self.t0 + self.t1) / 2.0)
     }
 }
 
@@ -436,7 +448,6 @@ impl Sketch {
 mod tests {
     use std::f64::consts::PI;
 
-    use pm_geometry::CurveEval;
     use pm_numerics::SKETCH_RESOLUTION;
 
     use super::*;
@@ -482,6 +493,36 @@ mod tests {
         assert!((c.fraction_at(quarter + TAU) - 1.25).abs() < 1e-15);
         assert!(c.curve.eval(c.parameter_at(1.25)).dist(Vec3::new(0.0, 2.0, 0.0)) < 1e-12);
         assert_eq!(c.fraction_at(c.t1), 1.0, "the end of the range");
+    }
+
+    #[test]
+    fn the_middle_of_a_line_lies_halfway_between_its_ends_and_that_of_an_arc_halfway_along_it() {
+        let mut s = empty();
+        let a = point(&mut s, 1.0, 1.0);
+        let b = point(&mut s, 4.0, 5.0);
+        let l = line(&mut s, a, b);
+        let c = s.entity_curve(l).expect("valid").expect("a curve");
+        assert!(c.middle().dist(Vec3::new(2.5, 3.0, 0.0)) < 1e-12);
+        assert!(
+            c.middle().dist(c.curve.eval(c.parameter_at(0.5))) < 1e-12,
+            "the general case: the fraction 0.5"
+        );
+        let m = point(&mut s, 0.0, 0.0);
+        let start = point(&mut s, 1.0, 0.0);
+        let top = point(&mut s, 0.0, 1.0);
+        let end = point(&mut s, -1.0, 0.0);
+        let upper = arc(&mut s, m, start, top, end);
+        let c = s.entity_curve(upper).expect("valid").expect("a curve");
+        assert!(c.middle().dist(Vec3::new(0.0, 1.0, 0.0)) < 1e-12);
+    }
+
+    #[test]
+    fn the_middle_of_a_circle_lies_opposite_the_start_of_its_range() {
+        let mut s = empty();
+        let m = point(&mut s, 0.0, 0.0);
+        let k = circle(&mut s, m, 2.0);
+        let c = s.entity_curve(k).expect("valid").expect("a curve");
+        assert!(c.middle().dist(-c.curve.eval(c.t0)) < 1e-12);
     }
 
     #[test]

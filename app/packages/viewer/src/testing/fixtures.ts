@@ -25,7 +25,7 @@ import {
 } from '@purrametric/protocol';
 
 import type { DebugPlacement, ShownDebugValue, Vec3 } from '../api';
-import { cross, normalize, sub } from '../math/vec3';
+import { cross, lerp, normalize, sub } from '../math/vec3';
 
 /** The names of a quadrilateral face's edges and vertices, in the order of its corners. */
 export interface QuadNames {
@@ -62,6 +62,8 @@ export function quadFace(names: QuadNames, corners: readonly [Vec3, Vec3, Vec3, 
         indices: Uint32Array.from([i, (i + 1) % 4]),
         tangents: Float32Array.from([tangent, tangent].flat()),
         curvatures: new Float32Array(6),
+        // The middle of a straight side, halfway between its corners.
+        middle: lerp(corners[i] ?? a, corners[(i + 1) % 4] ?? a, 0.5),
       };
     }),
     vertices: names.vertices.map((vertex, index) => ({ vertex, index })),
@@ -136,6 +138,7 @@ export function squareSketch(
       entity,
       curve: 'line',
       polylines: [Float32Array.from([...(square[i] ?? []), ...(square[(i + 1) % 4] ?? [])])],
+      middle: lerp(square[i] ?? [0, 0, z], square[(i + 1) % 4] ?? [0, 0, z], 0.5),
     })),
     regions: [
       {

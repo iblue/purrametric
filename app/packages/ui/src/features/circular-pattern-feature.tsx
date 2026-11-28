@@ -15,7 +15,7 @@ import {
   openPage,
   type SpecOf,
 } from './feature-module';
-import { type Axis, AxisRow, axisChoiceField, MIN_INSTANCES, SkipList } from './pattern';
+import { type Axis, AxisRow, axisChoiceField, instanceMarkers, MIN_INSTANCES, SkipList } from './pattern';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 import { NO_VARY, VaryRows } from './vary';
 
@@ -222,6 +222,7 @@ export const CIRCULAR_PATTERN_FEATURE: FeatureModule<'circularPattern'> = {
   complete,
   Page: CircularPatternPage,
   measures: null,
+  markers: instanceMarkers,
   commands: [
     command({
       id: 'circularPattern',

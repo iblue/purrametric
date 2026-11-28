@@ -69,6 +69,8 @@ pub enum MeowFailure {
     Surface,
     /// The fill is not a valid face.
     Invalid,
+    /// The fill lies farther from its boundary than the largest tolerance an edge of the model may have.
+    OffEdges,
 }
 
 /// The continuity a piece asks for with the surface beside it.
@@ -723,6 +725,10 @@ fn foot(grid: &Grid, x: &[f64], o: Vec3, p: Vec3, start: Vec2) -> Vec2 {
     if d2 < best.0 { q } else { best.1 }
 }
 
+/// The step, as a share of a piece's range, of the difference that gives the direction of the piece over the
+/// domain at a sample.
+const DIRECTION_STEP: f64 = 1e-4;
+
 /// Points per chain piece for the plane and the domain's outline.
 const CHAIN_SAMPLES: usize = 32;
 
@@ -807,8 +813,10 @@ fn samples_of(
             let pt = src.curve(fe.edge).eval(t);
             let uv = uv_at(pi, t);
             // (along the chain, in the domain; inward: to its left)
-            let dt = (b - a) * 1e-4;
-            let tg = uv_at(pi, t + dt) - uv_at(pi, t - dt);
+            // (a central difference, one-sided at the piece's ends: the curve is not evaluated beyond its range)
+            let dt = (b - a) * DIRECTION_STEP;
+            let (lo, hi) = (a.min(b), a.max(b));
+            let tg = uv_at(pi, (t + dt).clamp(lo, hi)) - uv_at(pi, (t - dt).clamp(lo, hi));
             let tg = tg * (1.0 / tg.len().max(1e-300));
             let d = v2(-tg.y, tg.x);
             let nbx = nb.map(|bs| {

@@ -584,6 +584,7 @@ impl Coded for OperationFailure {
                     MeowError::Fill(MeowFailure::Folds) => "Folds",
                     MeowError::Fill(MeowFailure::Surface) => "Surface",
                     MeowError::Fill(MeowFailure::Invalid) => "Invalid",
+                    MeowError::Fill(MeowFailure::OffEdges) => "OffEdges",
                 });
             }
             OperationError::LineCrossings(error) => {

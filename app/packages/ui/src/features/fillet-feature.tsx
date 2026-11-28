@@ -213,6 +213,7 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   complete,
   Page: FilletPage,
   measures: FILLET_MEASURES,
+  markers: null,
   commands: [
     command({
       id: 'fillet',

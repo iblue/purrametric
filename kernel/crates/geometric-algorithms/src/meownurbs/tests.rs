@@ -1,8 +1,9 @@
 //! Tests of the meowNURBS solver.
 
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
-use pm_geometry::{Circle, Cylinder, Frame, Line, Line2};
+use pm_geometry::{Circle, Cylinder, Frame, KnotVector, Line, Line2, NurbsCurve};
 
 use super::spline_ls::Grid;
 use super::support::Loops2;
@@ -54,6 +55,37 @@ fn a_square_of_lines_held_in_position_is_filled_flat() {
     ];
     let src = MeowSource {
         edges: (0..4).map(|k| segment(p[k], p[(k + 1) % 4])).collect(),
+    };
+    let fill = meow_fill(&src, &[chain(4, MeowContinuity::G0)], &Guides::NONE).expect("a fill");
+    assert!(fill.deviation <= fill.tolerance, "off its edges by {}", fill.deviation);
+    for q in net(&fill.surface, 8) {
+        assert!(q.z.abs() < 1e-6, "the fill leaves the plane at {q:?}");
+    }
+}
+
+#[test]
+fn a_square_of_bounded_curves_is_filled_without_evaluating_them_beyond_their_ends() {
+    // Each side a NURBS line over [0, 1], which may not be evaluated beyond its ends: the direction of a piece at
+    // its ends comes from inside its range.
+    let p = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, 0.0),
+    ];
+    let side = |a: Vec3, b: Vec3| {
+        let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+        MeowEdge {
+            curve: Curve::Nurbs(Arc::new(
+                NurbsCurve::new(knots, vec![a, b], Vec::new()).expect("a segment"),
+            )),
+            t0: 0.0,
+            t1: 1.0,
+            beside: None,
+        }
+    };
+    let src = MeowSource {
+        edges: (0..4).map(|k| side(p[k], p[(k + 1) % 4])).collect(),
     };
     let fill = meow_fill(&src, &[chain(4, MeowContinuity::G0)], &Guides::NONE).expect("a fill");
     assert!(fill.deviation <= fill.tolerance, "off its edges by {}", fill.deviation);

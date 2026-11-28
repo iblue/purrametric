@@ -26,7 +26,7 @@ import {
   type SpecField,
   type SpecOf,
 } from './feature-module';
-import { type Axis, AxisRow, axisChoiceField, MIN_INSTANCES, SkipList } from './pattern';
+import { type Axis, AxisRow, axisChoiceField, instanceMarkers, MIN_INSTANCES, SkipList } from './pattern';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 import { NO_VARY, VaryRows } from './vary';
 
@@ -441,6 +441,7 @@ export const LINEAR_PATTERN_FEATURE: FeatureModule<'linearPattern'> = {
   complete,
   Page: LinearPatternPage,
   measures: null,
+  markers: instanceMarkers,
   commands: [
     command({
       id: 'linearPattern',

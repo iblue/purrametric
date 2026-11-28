@@ -71,7 +71,7 @@ function wireMesh(face: number, edge: number): FaceMesh {
     normals: f32,
     sideNormals: f32,
     triangles: u32,
-    edges: [{ edge, curve: 'line', indices: u32, tangents: f32, curvatures: f32 }],
+    edges: [{ edge, curve: 'line', indices: u32, tangents: f32, curvatures: f32, middle: [0, 0, 0] }],
     vertices: [],
   };
 }

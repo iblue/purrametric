@@ -297,6 +297,7 @@ export const CHAMFER_FEATURE: FeatureModule<'chamfer'> = {
   complete,
   Page: ChamferPage,
   measures: CHAMFER_MEASURES,
+  markers: null,
   commands: [
     command({
       id: 'chamfer',

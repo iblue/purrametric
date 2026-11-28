@@ -28,6 +28,7 @@ export function mesh(
       indices: new Uint32Array(0),
       tangents: empty,
       curvatures: empty,
+      middle: [0, 0, 0],
     })),
     vertices: vertices.map((vertex) => ({ vertex, index: 0 })),
   };

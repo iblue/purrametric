@@ -389,6 +389,7 @@ export function connectorsController({ app, ui, viewer }: HandlesDependencies): 
       }
     },
     dragging: () => drag !== null,
+    hoveredObject: () => null,
     dispose() {
       endDrag();
       unsubscribeApp();

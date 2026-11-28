@@ -87,6 +87,7 @@ export const MIRROR_FEATURE: FeatureModule<'mirror'> = {
   complete,
   Page: MirrorPage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'mirror',

@@ -1,8 +1,8 @@
 // The controllers of the model, of a feature's page and of a bug report: hovering emphasizes the object under the
 // pointer (or, for a drawn debug value, tells the UI which of its shapes is under it); a click selects it (in the
 // model), puts it into the page's active field, or marks it in the report. On a feature's page the marks of its lengths
-// and angles, the connectors of a loft and the markers of the instances of a pattern come first: their knobs are
-// dragged, those of the marks stepped by the wheel, the markers clicked.
+// and angles, the connectors of a loft and the markers of the page (e.g. of the instances of a pattern) come first:
+// their knobs are dragged, those of the marks stepped by the wheel, the markers clicked.
 import type { BugReporter } from '@purrametric/store';
 import type { PickKind } from '@purrametric/viewer/api';
 
@@ -10,7 +10,7 @@ import { pickableOnPage, pickIntoDraft } from '../features/pages';
 import { combinedHandles } from './handles';
 import { connectorsController } from './loft-connectors';
 import { marksController } from './parameter-marks';
-import { markersController } from './pattern-markers';
+import { markersController } from './page-markers';
 import {
   type ControllerDependencies,
   hitName,
@@ -87,8 +87,9 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
 /**
  * A feature's page: a press on the knob of a mark drags its value, the wheel over it steps it (see `marksController`);
  * a press on the knob of a connector of a loft slides it along its section (see `connectorsController`); a press on
- * the marker of an instance of a pattern skips it or brings it back (see `markersController`); elsewhere a
- * click puts the object under the pointer into the active selection field, or takes it out.
+ * a marker of the page changes the draft as the marker says, e.g. skips an instance of a pattern (see
+ * `markersController`); elsewhere a click puts the object under the pointer into the active selection field, or takes
+ * it out. While a handle has the pointer, the hovered object is the one it stands for, if any.
  *
  * # Preconditions
  * The mode is `editFeature`.
@@ -105,8 +106,9 @@ export function featureController(dependencies: ControllerDependencies): ModeCon
     ...hover,
     pointerMove(input) {
       if (marks.pointerMove(input)) {
-        // The knob is in front of the model: nothing of the model is under the pointer.
+        // The handle is in front of the model: nothing of the model is under the pointer, only what it stands for.
         hover.pointerLeave();
+        app.actions.setHover(marks.hoveredObject());
       } else {
         hover.pointerMove(input);
       }
