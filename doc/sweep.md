@@ -1,6 +1,6 @@
 # Sweep: das Profil entlang eines Pfads
 
-Dieses Dokument legt fest, wie der Sweep ein Profil entlang eines Pfads führt: welcher Rahmen das Profil trägt, wo der Pfad beginnt, was an einer Ecke des Pfads geschieht und woran der Sweep scheitert. Vorbild ist das Default von CADFS ([library-goal.md](library-goal.md)): Das Profil dreht sich mit dem Pfad und behält die Lage zum Pfad, in der es gezeichnet ist. Die Surfaces aus einem Sweep stehen in [surface-features.md](surface-features.md); wie der Code dokumentiert wird, in [doku-schreiben.md](doku-schreiben.md).
+Dieses Dokument legt fest, wie der Sweep ein Profil entlang eines Pfads führt: welcher Rahmen das Profil trägt, wo der Pfad beginnt, was an einer Ecke des Pfads geschieht und woran der Sweep scheitert. Vorbild ist das Default von CADFS ([library-goal.md](library-goal.md)): Das Profil dreht sich mit dem Pfad und behält die Lage zum Pfad, in der es gezeichnet ist. Die Surfaces aus einem Sweep stehen in [surface-features.md](surface-features.md); wie der Code dokumentiert wird, in [writing-docs.md](writing-docs.md).
 
 ## Ziel
 

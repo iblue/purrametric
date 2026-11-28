@@ -1,6 +1,6 @@
 # Surfaces aus Extrude, Revolve, Sweep und Loft
 
-Dieses Dokument legt fest, wie die vier Features, die das Profil eines Sketches bewegen, außer Solids auch Sheet Bodies bauen: aus geschlossenen und aus offenen Konturen, mit demselben Feature. Es nennt das Ziel, das Prinzip, die Tabellen der Fälle und die Stufen des Umbaus. Wie der Code dokumentiert wird, steht in [doku-schreiben.md](doku-schreiben.md).
+Dieses Dokument legt fest, wie die vier Features, die das Profil eines Sketches bewegen, außer Solids auch Sheet Bodies bauen: aus geschlossenen und aus offenen Konturen, mit demselben Feature. Es nennt das Ziel, das Prinzip, die Tabellen der Fälle und die Stufen des Umbaus. Wie der Code dokumentiert wird, steht in [writing-docs.md](writing-docs.md).
 
 ## Ziel
 

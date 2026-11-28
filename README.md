@@ -82,7 +82,7 @@ app/                    npm-Workspace der UI
   packages/protocol     aus Rust erzeugte Typen der Nachrichten und ihr Umschlag
   apps/web              die Web-App, die alles zusammensetzt; server/ enthält die Debug-Bridge, die Part-Tests und die Doku für Vite
   e2e                   End-to-End-Tests mit Playwright
-doc/doku-schreiben.md   wie der Code dokumentiert wird (Deutsch)
+doc/writing-docs.md   wie der Code dokumentiert wird (Deutsch)
 doc/ui                  Doku der UI (Deutsch), z. B. die Regeln der Icons
 tools/walkthroughs      baut die Doku des Kernels aus Code, Katalogen und Aufzeichnungen
 tools/float_comparisons.py zählt die Meldungen des Lints float_comparison pro Crate
@@ -291,7 +291,7 @@ Für die End-to-End-Tests braucht Playwright einmal seinen Browser: `npx playwri
 
 ## Doku
 
-Die Doku des Kernels entsteht aus dem Code: `npm run docs` in `app/` baut sie nach `kernel/target/walkthroughs`, der Befehl `Docs` im Tab `Debug` öffnet sie (siehe oben). Wie sie geschrieben wird, steht in [doc/doku-schreiben.md](doc/doku-schreiben.md). Wie die Icons der UI gezeichnet werden und wie ein neues entsteht, steht in [doc/ui/icons.md](doc/ui/icons.md).
+Die Doku des Kernels entsteht aus dem Code: `npm run docs` in `app/` baut sie nach `kernel/target/walkthroughs`, der Befehl `Docs` im Tab `Debug` öffnet sie (siehe oben). Wie sie geschrieben wird, steht in [doc/writing-docs.md](doc/writing-docs.md). Wie die Icons der UI gezeichnet werden und wie ein neues entsteht, steht in [doc/ui/icons.md](doc/ui/icons.md).
 
 ## Mitarbeit
 

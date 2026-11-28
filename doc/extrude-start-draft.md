@@ -1,6 +1,6 @@
 # Extrude: Start-Offset, Draft, Richtung und Offset am Ende
 
-Dieses Dokument legt fest, wie ein Extrude in einer Ebene parallel zum Sketch beginnt (Start-Offset), wie seine Seiten sich verjüngen oder weiten (Draft), in welche Richtung es geht (Richtung) und wie ein Ende an einem Objekt davor oder dahinter liegen kann (Offset am Ende). Es nennt Ziel, Prinzip, die Tabellen der Fälle, die Fehler, die Namen und die Übersetzung aus den Programmen der Library. Wie der Code dokumentiert wird, steht in [doku-schreiben.md](doku-schreiben.md); das übergeordnete Ziel der Library steht in [library-goal.md](library-goal.md).
+Dieses Dokument legt fest, wie ein Extrude in einer Ebene parallel zum Sketch beginnt (Start-Offset), wie seine Seiten sich verjüngen oder weiten (Draft), in welche Richtung es geht (Richtung) und wie ein Ende an einem Objekt davor oder dahinter liegen kann (Offset am Ende). Es nennt Ziel, Prinzip, die Tabellen der Fälle, die Fehler, die Namen und die Übersetzung aus den Programmen der Library. Wie der Code dokumentiert wird, steht in [writing-docs.md](writing-docs.md); das übergeordnete Ziel der Library steht in [library-goal.md](library-goal.md).
 
 ## Ziel
 

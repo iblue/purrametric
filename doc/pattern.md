@@ -1,6 +1,6 @@
 # Linear Pattern und Circular Pattern
 
-Dieses Dokument legt fest, wie Linear Pattern und Circular Pattern Kopien erzeugen: welche Instanzen es gibt, wo sie liegen, aus welchen Referenzen Richtung und Achse kommen, wie die Kopien heißen und woran ein Pattern scheitert. Wie der Code dokumentiert wird, steht in [doku-schreiben.md](doku-schreiben.md).
+Dieses Dokument legt fest, wie Linear Pattern und Circular Pattern Kopien erzeugen: welche Instanzen es gibt, wo sie liegen, aus welchen Referenzen Richtung und Achse kommen, wie die Kopien heißen und woran ein Pattern scheitert. Wie der Code dokumentiert wird, steht in [writing-docs.md](writing-docs.md).
 
 ## Ziel
 

@@ -1,6 +1,6 @@
 # Transform: Bodies verschieben, kopieren und skalieren
 
-Dieses Dokument legt fest, wie das Feature Transform Bodies bewegt: welche Bewegungen es gibt, woraus sie sich bestimmen, was mit den Namen eines verschobenen und eines kopierten Bodies geschieht, was mit dem Body mitgeht und woran das Feature scheitert. Wie der Code dokumentiert wird, steht in [doku-schreiben.md](doku-schreiben.md).
+Dieses Dokument legt fest, wie das Feature Transform Bodies bewegt: welche Bewegungen es gibt, woraus sie sich bestimmen, was mit den Namen eines verschobenen und eines kopierten Bodies geschieht, was mit dem Body mitgeht und woran das Feature scheitert. Wie der Code dokumentiert wird, steht in [writing-docs.md](writing-docs.md).
 
 ## Ziel
 

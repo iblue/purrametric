@@ -1,6 +1,6 @@
 # Offset-Fläche
 
-Dieses Dokument legt fest, wie der Kernel die Fläche im Abstand von einer anderen darstellt: das Ziel, das Prinzip, die Tabellen der Fälle, die Kosten, die Stufen und was offen ist. Die Regeln des Skins, der sie verwendet (Offset Surface, Thicken, Hollow), stehen in [surface-features.md](surface-features.md#offset-surface-und-thicken) und [hollow.md](hollow.md). Wie der Code dokumentiert wird, steht in [doku-schreiben.md](doku-schreiben.md).
+Dieses Dokument legt fest, wie der Kernel die Fläche im Abstand von einer anderen darstellt: das Ziel, das Prinzip, die Tabellen der Fälle, die Kosten, die Stufen und was offen ist. Die Regeln des Skins, der sie verwendet (Offset Surface, Thicken, Hollow), stehen in [surface-features.md](surface-features.md#offset-surface-und-thicken) und [hollow.md](hollow.md). Wie der Code dokumentiert wird, steht in [writing-docs.md](writing-docs.md).
 
 ## Ziel
 

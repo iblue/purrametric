@@ -18,7 +18,7 @@ Wir implementieren und verbessern. Wir prüfen Performance und Robustheit und ve
 
 **Keine weitere Sonderregel.** Prüfe vor jedem Fix, was er dem Code hinzufügen würde. Wäre es eine weitere Fallunterscheidung in einer bestehenden Entscheidung, eine weitere Regel in einer Kette von Regeln, deren Vorrang aus der Reihenfolge im Code kommt, oder ein Schwellwert oder eine Konstante, die mit einem einzelnen Teil, Test oder Bug Report begründet ist, dann fehlt das Prinzip. Bau den Fix nicht. Halte an und berichte: welche Entscheidung betroffen ist, welche Regeln es dort schon gibt, welche eine Regel sie ersetzen würde und was der Umbau kostet. Dieses Anhalten ist die erwartete Arbeit, kein Abbruch; es geht jeder Anweisung vor, weiterzumachen, auch einem Wakeup. Ein grüner Test ist kein Ziel: Ein Fix ist fertig, wenn er aus einer Regel folgt, die auch die Fälle erklärt, die es schon gab.
 
-**DRY:** Bevor eine Funktion geschrieben wird, wird die gesucht, die es schon tut. Reicht sie nicht, wird sie an ihrem Ort erweitert. Zwei Implementierungen desselben Algorithmus sind ein Fehler der Architektur. Eine Umwandlung findet an genau einer Stelle statt. Um schnell zu prüfen, welche Funktionen schon existieren und wie sie funktionieren, kannst du die Inline-Doku verwenden, sie sollte üblicherweise bereits gebaut sein. Siehe [doc/doku-schreiben.md](doc/doku-schreiben.md).
+**DRY:** Bevor eine Funktion geschrieben wird, wird die gesucht, die es schon tut. Reicht sie nicht, wird sie an ihrem Ort erweitert. Zwei Implementierungen desselben Algorithmus sind ein Fehler der Architektur. Eine Umwandlung findet an genau einer Stelle statt. Um schnell zu prüfen, welche Funktionen schon existieren und wie sie funktionieren, kannst du die Inline-Doku verwenden, sie sollte üblicherweise bereits gebaut sein. Siehe [doc/writing-docs.md](doc/writing-docs.md).
 
 **Ort einer Funktion:** Eine Operation auf einem Typ ist eine Methode dieses Typs (bzw. seiner Extension) in dessen Crate. Ein freier oder privater Helper ist nur zulässig, wenn er ein Konzept seines eigenen Moduls betrifft. Rechnet er nur mit Typen tieferer Crates (z. B. `Vec3` → `f64` für den Winkel zwischen zwei Richtungen), gehört er öffentlich in das tiefste Crate, das diese Typen kennt; vorher wird dort und im ganzen Kernel nach einer bestehenden Fassung gesucht.
 
@@ -26,7 +26,7 @@ Wir implementieren und verbessern. Wir prüfen Performance und Robustheit und ve
 
 **Keine Designentscheidungen im Code:** Kommentare sagen, was der Code tut, unter welchen Bedingungen und mit welchen Grenzen. Entscheidungen, verworfene Alternativen, Abweichungen von einem Plan, Messprotokolle und die Geschichte eines Falls (`Decision:`, `Deviation:`, `Rejected:`, `Why:`, Bug-Reports, Suite-Zahlen, Daten) gehören in die Commit-Message oder in ein Markdown unter `doc/`, nie in einen Kommentar.
 
-**Dokumentation**: Siehe [doc/doku-schreiben.md](doc/doku-schreiben.md). Doku für neue Funktionen ist Pflicht.
+**Dokumentation**: Siehe [doc/writing-docs.md](doc/writing-docs.md). Doku für neue Funktionen ist Pflicht.
 
 **Tests:** Jede öffentliche Funktion hat Unit Tests für den Normalfall und die Sonderfälle, die ihre Beschreibung nennt. Ein Spezialfall wird gegen den allgemeinen Fall getestet.
 
@@ -99,7 +99,7 @@ Jede Zahl, die im Code vorkommt, ist als benannte Konstante definiert und erklä
 
 # Doku
 
-Wie der Code dokumentiert wird (Doc-Kommentare, Beispiele, Testfälle, Schritte eines Algorithmus, die gebaute Doku), steht in [doc/doku-schreiben.md](doc/doku-schreiben.md).
+Wie der Code dokumentiert wird (Doc-Kommentare, Beispiele, Testfälle, Schritte eines Algorithmus, die gebaute Doku), steht in [doc/writing-docs.md](doc/writing-docs.md).
 
 Die README.md im Wurzelverzeichnis beschreibt das Projekt, seinen Aufbau und wie man es startet, prüft und die Doku liest; sie wird nachgezogen, wenn sich daran etwas ändert. Die Markdowns sind untereinander verlinkt.
 
