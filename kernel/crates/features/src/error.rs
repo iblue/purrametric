@@ -14,8 +14,8 @@ use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_operations::{
-    BlendError, BooleanError, ExtendError, KnitError, LoftError, PatchError, PlanarError, ProfileError, SkinError,
-    SweepError, ThickenError,
+    BlendError, BooleanError, ExtendError, KnitError, LoftError, MeowError, PatchError, PlanarError, ProfileError,
+    SkinError, SweepError, ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_topology::ImageError;
@@ -182,7 +182,7 @@ pub enum ParameterError {
         /// The index of the connection among the connections of the loft.
         connection: u32,
     },
-    /// Loft: this guide is a point of a sketch, which gives no curve to follow.
+    /// Loft or meowNURBS: this guide is a point of a sketch, which gives no curve to follow.
     GuideNotCurve {
         /// The name of the point.
         guide: Name,
@@ -226,6 +226,11 @@ pub enum ParameterError {
     ShareOutOfRange {
         /// The share, 0 at the start of the curve and 1 at its end.
         share: f64,
+    },
+    /// meowNURBS: the strength of the guides is below 0, above 1 or not a number.
+    StrengthOutOfRange {
+        /// The strength, 0 (the guides do not draw the fill) to 1.
+        strength: f64,
     },
     /// Construction point on a curve: the length of the curve does not converge to the resolution, so the place at a
     /// share of it is not known.
@@ -541,6 +546,8 @@ pub enum OperationKind {
     ExtendEdges,
     /// Planar faces bounded by curves.
     PlanarFaces,
+    /// A meowNURBS fill through a closed boundary.
+    MeowFill,
     /// Knitting sheets.
     Knit,
     /// The skin of faces: their offset by a distance.
@@ -577,6 +584,8 @@ pub enum OperationError {
     Patch(PatchError),
     /// Planar faces bounded by curves.
     Planar(PlanarError),
+    /// A meowNURBS fill.
+    Meow(MeowError),
     /// Knitting sheets; boxed, as the error of the boolean, whose failures of the arrangement it shares.
     Knit(Box<KnitError>),
     /// The skin of faces, or the offset of a solid.

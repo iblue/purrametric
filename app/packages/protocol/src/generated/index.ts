@@ -102,6 +102,7 @@ export * from './MassPropertiesView';
 export * from './MeasureItemView';
 export * from './MeasurePairView';
 export * from './MeasureView';
+export * from './MeowPieceSpec';
 export * from './MeshEdge';
 export * from './MeshQualityView';
 export * from './MeshVertex';

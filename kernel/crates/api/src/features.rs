@@ -12,9 +12,9 @@ use pm_features::{
     FilletCrossSection, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
     KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
-    LoftFeature, LoftPoints, MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion,
-    OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part,
-    PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
+    Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
+    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
     PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
     PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
     ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature, State,
@@ -34,16 +34,17 @@ use pm_protocol::feature::{
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, DeleteFaceOption, Draft, EndCondition,
     ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletCrossSection as WireCrossSection,
     FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView,
-    KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, ModifiedInstance, Motion,
-    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
-    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView,
-    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
+    ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView,
+    PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult,
+    RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
 
 use crate::errors::{Refusal, error_view, warning_view};
+use crate::evaluate::{kernel_level, level_view};
 use crate::names::NameTable;
 use crate::sketch::{frame_view, known};
 use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};
@@ -374,6 +375,18 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         },
         Feature::PlanarSurface(f) => FeatureSpec::PlanarSurface {
             boundary: f.boundary().iter().map(|r| names.id(r.name())).collect(),
+        },
+        Feature::MeowNurbs(f) => FeatureSpec::MeowNurbs {
+            boundary: f
+                .boundary()
+                .iter()
+                .map(|b| MeowPieceSpec {
+                    piece: names.id(b.piece.name()),
+                    continuity: level_view(b.continuity),
+                })
+                .collect(),
+            guides: f.guides().iter().map(|r| names.id(r.name())).collect(),
+            strength: f.strength(),
         },
         Feature::Knit(f) => FeatureSpec::Knit {
             bodies: f.sheets().iter().map(|r| names.id(r.name())).collect(),
@@ -855,6 +868,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::ExtendSurface { .. } => Token::ExtendSurface,
         FeatureSpec::OffsetSurface { .. } => Token::OffsetSurface,
         FeatureSpec::PlanarSurface { .. } => Token::PlanarSurface,
+        FeatureSpec::MeowNurbs { .. } => Token::MeowNurbs,
         FeatureSpec::Knit { .. } => Token::Knit,
         FeatureSpec::Thicken { .. } => Token::Thicken,
         FeatureSpec::Transform { .. } => Token::Transform,
@@ -1236,6 +1250,33 @@ pub fn build_feature(
                 names,
             )?;
             Ok(Feature::PlanarSurface(PlanarSurfaceFeature::new(name, boundary)))
+        }
+        FeatureSpec::MeowNurbs {
+            boundary,
+            guides,
+            strength,
+        } => {
+            if boundary.is_empty() {
+                return Err(Refusal::BadRequest(
+                    "a meowNURBS fill is bounded by at least one piece".to_string(),
+                ));
+            }
+            let boundary = boundary
+                .iter()
+                .map(|p| {
+                    Ok(MeowBoundary {
+                        piece: reference(p.piece, input, names)?,
+                        continuity: kernel_level(p.continuity),
+                    })
+                })
+                .collect::<Result<Vec<_>, Refusal>>()?;
+            let guides = guides
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Feature::MeowNurbs(MeowNurbsFeature::new(
+                name, boundary, guides, *strength,
+            )))
         }
         FeatureSpec::Knit { bodies, result } => {
             let sheets = references(bodies, "a knit feature joins at least one surface body", input, names)?;
@@ -1688,6 +1729,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::ExtendSurface { edges, .. }) => found.extend(edges),
         Some(FeatureSpec::OffsetSurface { faces, .. }) => found.extend(faces),
         Some(FeatureSpec::PlanarSurface { boundary }) => found.extend(boundary),
+        Some(FeatureSpec::MeowNurbs { boundary, guides, .. }) => {
+            found.extend(boundary.iter().map(|p| p.piece));
+            found.extend(guides);
+        }
         Some(FeatureSpec::Knit { bodies, .. }) | Some(FeatureSpec::Thicken { bodies, .. }) => found.extend(bodies),
         Some(FeatureSpec::Hollow { faces, bodies, .. }) => {
             found.extend(faces);
