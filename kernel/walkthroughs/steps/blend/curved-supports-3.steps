@@ -29,31 +29,12 @@ ssi.skip | start at [-498.01021837327386, -84.29432254946187, 7.408710145604302e
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 2 branches, points [Junction, Junction]
 blend.B2 | piece 0 side 0 on FaceId(20): [Entering, Leaving]; piece 0 side 1 on FaceId(4): [Entering, Leaving]
-blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(4), FaceId(20)]
-blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 8 curves became edges
-ssi.no-closed-form | blend along nurbs degree 5 with 117 points x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 117 points, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -4.9581490259469385, y: -1.2613157943829567 }, max: Vec2 { x: 162.58648325978072, y: 1.283953697481437 } }
-ssi.clean | 4 start points, 4 after merging those within the tolerance
-num.newton | 2 unknowns, target 1.00e-8
-0: |r| = 2.432e-9
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.331e-16, sin θ = 0.9999
-ssi.guide | ahead: 11 nodes, step width 0.991 .. 1.089, ended by Boundary { t: 10.756850564677777, bound: 10.756850564677777, limit: None }
-ssi.guide | behind: 16 nodes, step width 0.958 .. 1.090, ended by Boundary { t: -15.422402163335667, bound: -15.422402163335667, limit: None }
-ssi.branch | branch 0: nurbs degree 5 with 84 points over [-15.4224, 10.7569], closed: false, seed 0.00000000000000033306690738754696 from its start
-ssi.skip | start at [-375.33259495847796, -79.09918260503503, -3.703659601228537e-8] lies on a branch already traced
-num.newton | 2 unknowns, target 9.85e-9
-0: |r| = 7.418e-9
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.874e-9, sin θ = 0.9849
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.20694384009306496, bound: 0.20694384009306496, limit: None }
-ssi.guide | behind: 54 nodes, step width 0.353 .. 0.811, ended by Boundary { t: -26.61615978279057, bound: -26.61615978279057, limit: None }
-ssi.branch | branch 1: nurbs degree 5 with 168 points over [-26.6162, 0.2069], closed: false, seed 0.00000000787449612732736 from its start
-ssi.skip | start at [-498.0102183869805, -84.29432254902312, 5.923672663499246e-11] lies on a branch already traced
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 6 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-blend.C2 | 2 cuts: piece 0 x Face(FaceId(3)), piece 0 x Face(FaceId(3)); 11 points
-blend.C3 | 11 points in 8 groups
+blend.B6 | 1 pieces, 4 curves, 4 corners, supports [FaceId(4), FaceId(20)]
+blend.C1 | 4 corners became vertices, 4 edges of the body split at them, 4 curves became edges
+blend.C2 | 0 cuts: ; 4 points
+blend.C3 | 4 points in 4 groups
 blend.C4 | 2 strips: [FaceId(20), FaceId(25)]
 blend.C5 | rerouted {FaceId(3)}, lost {FaceId(20), FaceId(25)}
-blend.C6 | 3 regions, 1 kept
+blend.C6 | 1 regions, 1 kept
 blend.C7 | 1 new faces
 blend.D | check_topology: 0 errors

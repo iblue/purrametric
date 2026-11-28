@@ -1511,14 +1511,25 @@ pub(super) fn beyond_vertex(
     }
 }
 
-/// The index of the branch of the intersection `x` of two surfaces, sought with the two points of its hints, that runs
-/// between both, with whether it runs from the first to the second. None if no branch does.
+/// The index of the first branch of the intersection `x` of two surfaces, sought with the two points of its hints,
+/// that runs between both, with whether it runs from the first to the second ([`branches_between`]). None if no
+/// branch does.
 ///
 /// # Cost
 /// O(branches).
 pub(super) fn branch_between(x: &SurfaceIntersection) -> Option<(usize, bool)> {
+    branches_between(x).next()
+}
+
+/// The indices of the branches of the intersection `x` of two surfaces, sought with the two points of its hints, that
+/// run between both, each with whether it runs from the first to the second, in the order of the branches. A closed
+/// cut through both points has two, its two arcs between them.
+///
+/// # Cost
+/// O(branches).
+pub(super) fn branches_between(x: &SurfaceIntersection) -> impl Iterator<Item = (usize, bool)> + '_ {
     let points = &x.points;
-    x.branches.iter().enumerate().find_map(|(k, b)| {
+    x.branches.iter().enumerate().filter_map(|(k, b)| {
         let BranchEnds::Open(start, end) = b.ends else {
             return None;
         };
@@ -6800,6 +6811,19 @@ impl<'w> Builder<'w> {
                 && piece.passed.iter().all(Option::is_none)
                 && piece.apex.is_none()
         };
+        // Whether the place t of the contact curve `side` of the piece `p` lies beyond the place where a mitre of that
+        // piece begins on it, towards the end of that mitre: there the curve is cut away with the rest of the piece,
+        // and what it meets bounds nothing (the rounds of a ring of four arcs reach so far beyond their mitres at a
+        // large radius that the continuations of opposite ones touch).
+        let cut_away = |p: usize, side: usize, t: f64| {
+            meets.get(&(p, side)).is_some_and(|list| {
+                list.iter().any(|m| match m.mitre {
+                    Some(0) => compare_parameters(t, m.t) == Comparison::Less,
+                    Some(_) => compare_parameters(t, m.t) == Comparison::Greater,
+                    None => false,
+                })
+            })
+        };
         let mut found: BTreeMap<(usize, usize), PieceCap> = BTreeMap::new();
         for (i, piece) in traced.iter().enumerate() {
             for (k, &end_k) in ends[i].iter().enumerate() {
@@ -6818,9 +6842,11 @@ impl<'w> Builder<'w> {
                     })
                 });
                 let met_beyond = (0..2).any(|side| {
-                    meets.get(&(i, side)).is_some_and(|m| {
-                        m.iter().any(|m| {
-                            partner.is_none_or(|(j, _)| m.partner != j) && compare_parameters(m.t, end) != inwards
+                    meets.get(&(i, side)).is_some_and(|list| {
+                        list.iter().any(|m| {
+                            partner.is_none_or(|(j, _)| m.partner != j)
+                                && compare_parameters(m.t, end) != inwards
+                                && !cut_away(i, side, m.t)
                         })
                     })
                 });
@@ -6874,7 +6900,9 @@ impl<'w> Builder<'w> {
                     // another inside their support but at a mitre runs through the strip of the other, which goes on
                     // beyond it; bounded by both, the part of that strip beyond it would stay. The mitre is not built
                     // in such a sheet.
-                    let crossing = meets.values().flatten().any(|m| m.mitre.is_none());
+                    let crossing = meets
+                        .iter()
+                        .any(|(&(p, side), list)| list.iter().any(|m| m.mitre.is_none() && !cut_away(p, side, m.t)));
                     if !plain(&traced[j]) || crossing {
                         return Ok(());
                     }

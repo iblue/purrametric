@@ -53,7 +53,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     AtDistance, BranchEnds, Contact, CurveSurfacePoint, IntersectionError, LiftedCurve, LiftedPoint, SearchRegion,
 };
-use pm_geometry::{BlendSection, Carrier, Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{BlendSection, Carrier, Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, unroll};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters,
     compare_with_tolerance, exceeds_local_tolerance, floored_tolerance, is_sliver, larger_exact, larger_tolerance,
@@ -1064,10 +1064,10 @@ type WaySegments = (Vec<CapSegment>, Vec<CapJointPoint>);
 
 /// The cap edge on the face `face_id` of the blend surface `surface` of the blended `edge` (a band `band` in its
 /// parameters, of the width `width`) between the two points `a` and `b` of the way (each with its tolerance): the
-/// branch of the blend surface and the surface of the face between them
-/// ([`GeometricAlgorithmsSurface::intersect_through`], in the range about the chord), running from a to b where it is
-/// `forward`; with the parameter of the branch at each of the `exits` (before b, after a), where it leaves the face for
-/// a cap point outside the support, and beyond which it runs outside the body. None where no branch runs between them,
+/// branch of the blend surface and the surface of the face between them that runs across the band
+/// ([`GeometricAlgorithmsSurface::intersect_through`], in the range about the chord; its middle in `band`), running
+/// from a to b where it is `forward`; with the parameter of the branch at each of the `exits` (before b, after a), where it leaves the face for
+/// a cap point outside the support, and beyond which it runs outside the body. None where no branch runs between them across the band,
 /// the branch crosses the boundary of the face anywhere but at them and at the exits, misses an exit, or runs along
 /// the boundary. A branch inside the face shrinks it, one beside it lets it grow.
 ///
@@ -1100,7 +1100,19 @@ fn face_segment(
     let x = surface
         .intersect_through(face.surface(), &search, &hints, tol)
         .map_err(failed)?;
-    let Some((index, forward)) = super::trace::branch_between(&x) else {
+    // The cap edge runs across the band of the piece. A face that cuts the tube of the blend in a closed curve has two
+    // arcs between the two points, one across the band and one around the back of the tube: the one whose middle lies
+    // in the band.
+    let across_the_band = |index: usize| {
+        let branch = &x.branches[index];
+        let middle = branch.pcurve_a.eval((branch.t0 + branch.t1) / 2.0);
+        let (near, (pu, pv)) = (band.center(), surface.periods());
+        band.contains(Vec2::new(
+            pu.map_or(middle.x, |p| unroll(middle.x, near.x, p)),
+            pv.map_or(middle.y, |p| unroll(middle.y, near.y, p)),
+        ))
+    };
+    let Some((index, forward)) = super::trace::branches_between(&x).find(|&(index, _)| across_the_band(index)) else {
         return Ok(None);
     };
     let branch = &x.branches[index];
@@ -2257,6 +2269,23 @@ mod tests {
             .expect("the cut can be traced")
             .expect("the end face cuts the band from one cap point to the other")
         })
+    }
+
+    #[test]
+    fn a_cap_whose_face_cuts_the_tube_of_the_blend_all_around_runs_across_the_band() {
+        // Both end faces slant by 8 over the depth 10. Each cuts the cylinder of the round in a closed curve, an
+        // ellipse of the half axes r and 1.28 r, about 7.2 r around; the two cap points part it into the arc across the
+        // band, a quarter of the turn, and the arc around the back of the cylinder. The cap edge is the first: shorter
+        // than half the turn of the cylinder, which the other is longer than.
+        for cap in caps_of_a_short_edge(20.0, 8.0, -8.0) {
+            assert_eq!(cap.segments.len(), 1, "one face caps the end");
+            let segment = &cap.segments[0];
+            let length = segment
+                .curve
+                .length(segment.t0, segment.t1)
+                .expect("a cap edge has a length");
+            assert!(length < std::f64::consts::PI * RADIUS, "the cap edge is {length} long");
+        }
     }
 
     #[test]

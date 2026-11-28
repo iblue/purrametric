@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-14-200312 with its radius raised from 5 to 15: the lower circle of a loft from a circle to a square rounded, four rounds that meet in mitres. At this radius each round reaches so far beyond its mitres that the continuations of the contact curves of opposite rounds on the bottom touch each other, an eighth of a turn beyond the mitres. That meeting, on parts of the curves the mitres cut away, was taken for a crossing of two strips: no mitre was built, the rounds were cut against each other as whole surfaces, and that intersection did not converge (IntersectionFailed, from r = 13 to 25). Expected: what a contact curve meets beyond the place where its mitre begins bounds nothing; the same four rounds and mitres as at r = 5."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 312161.6662584044
+area = 24805.60081060869
+centroid = [0.0000000000018209528177689424, -0.000000000001756578421614103, 29.605571229606706]

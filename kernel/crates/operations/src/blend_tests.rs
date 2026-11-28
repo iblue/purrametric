@@ -4745,6 +4745,90 @@ fn rounds_of_collinear_edges_whose_side_edge_opens_above_them_meet_in_a_mitre() 
     );
 }
 
+/// The loft from the circle of radius 40 about the origin at z = 0 to the square of side 65 at z = 60, with the four
+/// arcs of its circle: its four side edges are smooth at the circle and open towards the corners of the square.
+fn circle_to_square_loft(world: &mut World) -> (BodyId, Vec<EdgeId>) {
+    use crate::loft::tests::{polygon, sheet};
+    let circle = ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve: Curve::Circle(Circle::new(
+                Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+                40.0,
+            )),
+            t0: 0.0,
+            t1: 2.0 * PI,
+            direction: Direction::Along,
+            name: Name::numbered(None, Token::Circle, 1),
+        }],
+        corners: vec![],
+    };
+    let h = 32.5;
+    let sections = [
+        sheet(world, &[circle], 0.0, false),
+        sheet(
+            world,
+            &[polygon(&[(-h, -h), (h, -h), (h, h), (-h, h)], 60.0)],
+            60.0,
+            false,
+        ),
+    ];
+    let body = world
+        .loft(
+            &sections,
+            crate::LoftEnds::NONE,
+            None,
+            &[],
+            &[],
+            Name::numbered(None, Token::Body, 2),
+            crate::loft::operation_tests::namer(),
+        )
+        .expect("a loft from a circle to a square");
+    for s in sections {
+        world.remove_body(s);
+    }
+    name_all(world);
+    let arcs: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| e.vertices().all(|v| v.point().z.abs() < 1e-9))
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(arcs.len(), 4, "the circle in four arcs");
+    (body, arcs)
+}
+
+#[test]
+fn the_rounds_of_the_circle_of_a_loft_to_a_square_meet_in_four_mitres_at_small_and_large_radii() {
+    // The side edges of the loft open above the circle, so that its four arcs are four rounds that meet in mitres
+    // in the planes of symmetry. Each round reaches beyond its mitres, at a large radius so far that the
+    // continuations of the contact curves of opposite rounds on the bottom touch each other, an eighth of a turn
+    // beyond the mitres: what a contact curve meets beyond the place where its mitre begins is cut away with it and
+    // bounds nothing. The same faces, edges and vertices at every radius.
+    let built = |r: f64| {
+        let mut world = World::new();
+        let (body, arcs) = circle_to_square_loft(&mut world);
+        let before = world.body(body).faces().count();
+        let blends = fillet(&mut world, body, &[(arcs, r)]).expect("four rounds").faces;
+        name_all(&mut world);
+        assert_eq!(
+            world.deep_check(Some(body)),
+            vec![],
+            "the full check of the body at r = {r}"
+        );
+        assert_eq!(blends.len(), 4, "a round per arc at r = {r}");
+        let b = world.body(body);
+        (b.faces().count() - before, b.edges().count(), b.vertices().count())
+    };
+    let small = built(5.0);
+    assert_eq!(
+        small,
+        (4, 20, 12),
+        "four rounds, each mitre from the bottom to its side edge"
+    );
+    assert_eq!(built(20.0), small);
+    assert_eq!(built(30.0), small);
+}
+
 #[test]
 fn rounds_whose_mitre_ends_on_both_rims_as_far_as_their_grazing_contact_curves_tell_meet_like_symmetric_ones() {
     // The loft of the test before with the upper corner moved off the plane of symmetry by `off`: the side edge leans

@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-17-174852: three lofts united; an edge between two loft faces rounded with r = 1 (Fillet 2). At each end of the edge one face caps the round. The surface of that face cuts the tube of the round in a closed curve, and the two cap points part it into the arc across the band and the arc around the back of the tube; the cut was traced from the first cap point, the first arc that reached the second was taken, the one around the back, and the round failed with NoCap because that cap left its band. Expected: the cap edge is the arc across the band."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 18
+edges = 42
+vertices = 26
+genus = 0
+volume = 347836.86498546397
+area = 38987.55574569772
+centroid = [17.31851880055156, 5.142506593845235, 43.42766751551389]
