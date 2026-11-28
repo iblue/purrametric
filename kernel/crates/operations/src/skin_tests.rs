@@ -350,7 +350,7 @@ fn a_wall_cut_away_from_both_sides_collapses() {
 
 /// A pyramid of four sides with its apex at (0, 0, 10) over the points `base` of the ground plane, without its
 /// bottom, as one sheet that faces outwards.
-fn pyramid(world: &mut World, base: [(f64, f64); 4]) -> BodyId {
+pub(crate) fn pyramid(world: &mut World, base: [(f64, f64); 4]) -> BodyId {
     triangles_around(
         world,
         Vec3::new(0.0, 0.0, 10.0),

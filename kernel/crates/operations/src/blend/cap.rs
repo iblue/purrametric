@@ -219,7 +219,9 @@ pub(super) struct SideWay {
 /// to its far end, the first place at the offset of the other support from it ([`LiftedCurve::first_reaching`]) is the
 /// centre of the ball there, and the point of x the cap point. Where x has none and the lifted curve comes nearer to
 /// the offset of the other support at its far end than where it was entered, by more than the tolerance of x, the
-/// walk goes on to the next edge of the loop; where it keeps its distance along x (a support narrower than the ball)
+/// walk goes on to the next edge of the loop, and the way passes the vertex between the two around it, over every face
+/// there on the side away from the support ([`around_between`]); where it keeps its distance along x (a support
+/// narrower than the ball)
 /// the cap point lies on the continuation of the edge walked before x beyond its far vertex, outside the support, and
 /// the way leaves its last face there ([`SideWay::exit`]); otherwise there is no cap point on this way. A place
 /// within the tolerances of a vertex of x is a cap point at that vertex, the vertex itself, and the way ends at the
@@ -311,19 +313,23 @@ pub(super) fn side_way<'a>(
             return None;
         }
         let beyond = x.partner()?.face().id();
-        if let Some(&last) = faces.last()
-            && last != beyond
-        {
-            joints.push(CapJoint {
-                edge: joint_between(world, at, last, beyond)?,
-                vertex: at,
-            });
-        }
-        if faces.last() != Some(&beyond) {
-            if faces.contains(&beyond) {
-                return None;
+        match previous {
+            // Past a vertex of the loop the way goes around it, over every face between the one beyond the edge
+            // walked and the one beyond this edge.
+            Some(walked) if faces.last() != Some(&beyond) => {
+                for (joint, face) in around_between(walked, x, forwards)? {
+                    if faces.contains(&face) {
+                        return None;
+                    }
+                    joints.push(CapJoint {
+                        edge: joint,
+                        vertex: at,
+                    });
+                    faces.push(face);
+                }
             }
-            faces.push(beyond);
+            Some(_) => {}
+            None => faces.push(beyond),
         }
         let (from, _) = x_edge.leaving(at);
         let to = if same_end(from, x_edge.t0()) {
@@ -354,7 +360,7 @@ pub(super) fn side_way<'a>(
             let (position, tol, on) = match at_vertex {
                 Some(w) if w.id() == v => return None,
                 Some(w) => {
-                    if w.id() == at && joints.last().is_some_and(|j| j.vertex == at) {
+                    while w.id() == at && joints.last().is_some_and(|j| j.vertex == at) {
                         joints.pop();
                         faces.pop();
                     }
@@ -407,6 +413,11 @@ pub(super) fn side_way<'a>(
                 let walked = previous?;
                 let exit = joints.pop().filter(|j| j.vertex == at)?;
                 faces.pop();
+                // The exit is the one edge between the last face of the way and the face beyond this edge: with more
+                // faces around the vertex there is no such edge.
+                if joints.last().is_some_and(|j| j.vertex == at) {
+                    return None;
+                }
                 let ball = (lifted.lift, side_at);
                 let reach = larger_exact(
                     offsets[0].abs(),
@@ -672,17 +683,34 @@ fn around(world: &World, v: VertexId, blend: &EdgeBlended) -> Option<(Vec<FaceId
     None
 }
 
-/// The edge at the vertex `w` between the faces `f` and `g`; none where no edge or more than one there has both.
+/// The way around a vertex of the loop of a support, on the side away from the support: from the face beyond the
+/// lane `walked`, which the walk along the loop reaches the vertex by, to the face beyond the lane `x`, by which it
+/// leaves it (`forwards`: the walk runs with the lanes of the loop). Per face entered the edge at the vertex crossed
+/// into it, the last face the one beyond `x`. At a vertex of three edges that is one edge and the face beyond `x`;
+/// at a vertex of more, the faces between come first (an older round that ends in the vertex). Empty where the same
+/// face lies beyond both lanes. None at a lane without a partner, and where the walk around the vertex does not come
+/// back to the support.
+///
+/// # Preconditions
+/// `walked` and `x` are consecutive lanes of one loop, in the order of the walk.
 ///
 /// # Cost
-/// O(edges at the vertex · their lanes).
-fn joint_between(world: &World, w: VertexId, f: FaceId, g: FaceId) -> Option<EdgeId> {
-    let mut shared = world.vertex(w).edges().filter(|e| {
-        let faces: Vec<FaceId> = e.faces().map(|x| x.id()).collect();
-        faces.len() == 2 && faces.contains(&f) && faces.contains(&g)
-    });
-    let edge = shared.next()?.id();
-    shared.next().is_none().then_some(edge)
+/// O(edges at the vertex).
+fn around_between<'a>(walked: LaneRef<'a>, x: LaneRef<'a>, forwards: bool) -> Option<Vec<(EdgeId, FaceId)>> {
+    let at = if forwards { x.start_vertex() } else { x.end_vertex() }?;
+    // From the face beyond `x` back to the one beyond `walked`: per step the edge crossed and the face left.
+    let mut back: Vec<(EdgeId, FaceId)> = Vec::new();
+    let mut lane = x.partner()?;
+    for _ in 0..at.edges().count() {
+        let crossed = if forwards { lane.next() } else { lane.previous() };
+        if crossed.edge().id() == walked.edge().id() {
+            back.reverse();
+            return Some(back);
+        }
+        back.push((crossed.edge().id(), lane.face().id()));
+        lane = crossed.partner()?;
+    }
+    None
 }
 
 /// Whether `t` is the end `end` of the range of an edge: the parameter of an edge at its vertex, read from the edge.
@@ -2194,11 +2222,54 @@ mod tests {
     use super::super::trace::{
         Continuations, PieceEnd, PiecePlace, Traced, TracedPiece, Tracing, blend_of_edge, trace,
     };
-    use super::cap_points;
+    use super::{around_between, cap_points};
     use crate::BlendChainSpec;
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains_of_whole_edges as chains;
     use crate::boolean_tests::{block, prism};
+
+    #[test]
+    fn the_way_around_a_vertex_of_a_loop_takes_every_face_between_those_beyond_its_two_lanes() {
+        // The apex of a pyramid of four sides: beyond the two lanes of one side at the apex lie its two neighbours, and
+        // between those, away from the side, the side opposite.
+        let mut world = World::new();
+        let body = crate::skin_tests::pyramid(&mut world, [(-5.0, -5.0), (5.0, -5.0), (5.0, 5.0), (-5.0, 5.0)]);
+        let side = world.body(body).faces().next().expect("a side");
+        let apex =
+            |v: Option<pm_topology::VertexRef<'_>>| v.is_some_and(|v| v.point().dist(Vec3::new(0.0, 0.0, 10.0)) < NEAR);
+        let walked = side.lanes().find(|l| apex(l.end_vertex())).expect("a lane to the apex");
+        let x = walked.next();
+        let (last, beyond) = (
+            walked.partner().expect("a neighbour"),
+            x.partner().expect("a neighbour"),
+        );
+        let way = around_between(walked, x, true).expect("a way around the apex");
+        assert_eq!(way.len(), 2, "{way:?}");
+        let (into_opposite, opposite) = way[0];
+        assert!(![side.id(), last.face().id(), beyond.face().id()].contains(&opposite));
+        let between = |e: EdgeId| world.edge(e).faces().map(|f| f.id()).collect::<Vec<_>>();
+        assert!(between(into_opposite).contains(&last.face().id()) && between(into_opposite).contains(&opposite));
+        assert_eq!(way[1].1, beyond.face().id());
+        assert!(between(way[1].0).contains(&opposite) && between(way[1].0).contains(&beyond.face().id()));
+        // Walked against the lanes the way is the same one, the other way round.
+        let back = around_between(x, walked, false).expect("the way back");
+        assert_eq!(back, vec![(way[1].0, opposite), (way[0].0, last.face().id())]);
+        // A corner of a block has three edges: one edge, into the face beyond the second lane.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));
+        let top = world.body(body).faces().next().expect("a face");
+        let walked = top.lanes().next().expect("a lane");
+        let x = walked.next();
+        let way = around_between(walked, x, true).expect("a way around the corner");
+        let (last, beyond) = (
+            walked.partner().expect("a neighbour"),
+            x.partner().expect("a neighbour"),
+        );
+        assert_eq!(way.len(), 1);
+        assert_eq!(way[0].1, beyond.face().id());
+        let third = world.edge(way[0].0).faces().map(|f| f.id()).collect::<Vec<_>>();
+        assert!(third.contains(&last.face().id()) && third.contains(&beyond.face().id()));
+    }
 
     /// The radius of the rounds.
     const RADIUS: f64 = 2.0;
