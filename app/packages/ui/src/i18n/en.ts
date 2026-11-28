@@ -197,6 +197,8 @@ export const en = {
   'tip.hollow': 'Turn a solid into walls of a thickness, open at the faces picked or closed around a cavity.',
   'tip.planarSurface':
     'Make planar surfaces from curves that close in one plane: regions and curves of sketches and edges of bodies.',
+  'tip.meowNurbs':
+    'Fill a closed boundary of edges and curves of sketches with the fairest NURBS surface, tangent or curvature continuous to the faces beside it.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
   'tip.finishSketch': 'Close the sketch; the part is rebuilt with it.',
   'tip.cancelSketch': 'Close the sketch and drop the changes made since it was opened.',
@@ -691,6 +693,23 @@ export const en = {
   'planarSurface.boundary': 'Boundary',
   'planarSurface.boundaryHint':
     'Pick regions or curves of sketches and edges of bodies that close in one plane. Curves of a sketch and edges may close a loop together.',
+  'meowNurbs.section': 'meowNURBS',
+  'meowNurbs.boundary': 'Boundary',
+  'meowNurbs.boundaryHint':
+    'Pick edges of bodies and curves of sketches that close into a loop around the hole to fill. Curves of a sketch and edges may close it together.',
+  'meowNurbs.continuity': 'Continuity',
+  'meowNurbs.allEdges': 'All edges',
+  'meowNurbs.mixed': 'Mixed',
+  'meowNurbs.cont.G0': 'G0 – position',
+  'meowNurbs.cont.G1': 'G1 – tangent',
+  'meowNurbs.cont.G2': 'G2 – curvature',
+  'meowNurbs.cont.G3': 'G3 – curvature rate',
+  'meowNurbs.continuityHint':
+    'G1 to G3 apply to the face at the edge; edges without a face beside them, edges between two faces and curves of sketches get G0.',
+  'meowNurbs.guides': 'Guide curves',
+  'meowNurbs.guidesHint':
+    'Optional: pick curves of sketches or edges inside the hole. The fill nestles to them but does not pass through them.',
+  'meowNurbs.strength': 'Strength',
   'trimSurface.section': 'Trim surface',
   'trimSurface.targets': 'Surfaces to trim',
   'trimSurface.targetsHint': 'Pick a face of each surface body to trim.',
@@ -1071,6 +1090,7 @@ export const en = {
   'token.ExtendSurface': 'Extend surface',
   'token.OffsetSurface': 'Offset surface',
   'token.PlanarSurface': 'Planar surface',
+  'token.MeowNurbs': 'meowNURBS',
   'token.TrimSurface': 'Trim surface',
   'token.LinearPattern': 'Linear pattern',
   'token.CircularPattern': 'Circular pattern',
@@ -1138,6 +1158,7 @@ export const en = {
   'error.Parameter.NoCurve': '{o0} is no curve. Choose an edge or a curve of a sketch.',
   'error.Parameter.ScaleNotPositive': 'The factor of the scaling must be above 0 (it is {n0}).',
   'error.Parameter.ShareOutOfRange': 'The share of the length must lie between 0 and 1 (it is {n0}).',
+  'error.Parameter.StrengthOutOfRange': 'The strength of the guides must lie between 0 and 1 (it is {n0}).',
   'error.Parameter.LengthUnmeasured': 'The length of {o0} could not be measured.',
   'error.Parameter.NoDirection':
     '{o0} gives no direction. Choose a straight or circular edge, a line or circle of a sketch, a planar or round face, or a plane.',
@@ -1176,7 +1197,7 @@ export const en = {
   'error.Parameter.ConnectionNotOnSection':
     'A connection has a point off the outer boundary of its section, or another number of points than the loft has ' +
     'sections. Reset the connections.',
-  'error.Parameter.GuideNotCurve': '{o0} is a point and gives no curve to guide the loft. Pick a curve or an edge.',
+  'error.Parameter.GuideNotCurve': '{o0} is a point and gives no curve to guide along. Pick a curve or an edge.',
   'error.Parameter.GuidesBranch':
     '{objects} meet at one point. Curves of guides that touch form one guide, which cannot branch.',
   'error.Parameter.PointWithGuides': 'A loft that begins or ends in a point follows no guides. Remove the guides.',
@@ -1421,6 +1442,20 @@ export const en = {
   'error.Operation.Planar.NoArea': 'The loop through {o0} encloses no area.',
   'error.Operation.Planar.NotPlanar': '{o0} does not lie in the plane of the boundary.',
   'error.Operation.Planar.NoPlane': 'The curves lie on one line: they span no plane.',
+  'error.Operation.Meow.NotClosed': 'The boundary stays open: an end of {o0} joins no other piece.',
+  'error.Operation.Meow.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
+  'error.Operation.Meow.TooManyChains':
+    'The pieces form more than two closed loops. A fill closes one loop, or the ring between two.',
+  'error.Operation.Meow.NoDomain': 'The boundary folds over every plane it could be filled over.',
+  'error.Operation.Meow.RingStands':
+    'The ring between the two boundaries stands on the plane it could be filled over, and no band can be built around it.',
+  'error.Operation.Meow.RingNarrow': 'The ring between the two boundaries is too narrow to be filled.',
+  'error.Operation.Meow.Singular': 'The fill could not be solved: its system is singular.',
+  'error.Operation.Meow.ContinuityNotMet':
+    'The fill cannot meet its boundary with the continuity chosen: it would fold, run far off its edges or miss the tangency. Try a lower continuity.',
+  'error.Operation.Meow.Folds': 'The fill folds over itself.',
+  'error.Operation.Meow.Surface': 'The surface of the fill or the curves of its boundary on it could not be built.',
+  'error.Operation.Meow.Invalid': 'The fill is not a valid face.',
   'error.Operation.Offset.SurfaceEnds':
     'The surface of {o0} has no offset at this distance: the distance reaches its centre of curvature, or the surface ends.',
   'error.Operation.Offset.Collapses': '{o0} would keep no length: the distance is too large for the faces beside it.',

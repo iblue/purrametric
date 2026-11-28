@@ -748,6 +748,12 @@ const BODIES = {
     `<path d="M12 9.6L15.6 11.7L12 13.8L8.4 11.7Z" fill="${GREY_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3 11.7L3 15.2M21 11.7L21 15.2M12 16.9L12 20.4" stroke="${INK}" stroke-width="${OUTLINE}"` +
     ` stroke-dasharray="1.4 1.2"/>`,
+  meowNurbs:
+    `<path d="M3 12.5C6.5 9.5 9 6 12 6.5C15 7 17.5 9.8 21 11.7C18 14.5 15 17.4 12 17C9 16.6 6 14.6 3 12.5Z"` +
+    ` fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.2 11.6C10 9.9 14 10 16.8 12.1" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3 12.5L3 16M21 11.7L21 15.2M12 17L12 20.5" stroke="${INK}" stroke-width="${OUTLINE}"` +
+    ` stroke-dasharray="1.4 1.2"/>`,
   sheetBody:
     `<path d="M10.7 6.25L11.05 5.75L2.39 10.75L2.04 11.25Z" fill="${ACCENT_MID}" stroke="${ACCENT_MID}"` +
     ` stroke-width="0.3"/>` +

@@ -11,12 +11,13 @@ use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
     CircularDirection, CircularSecond, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
     FeatureParameter, FeatureSpec, FilletCrossSection, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
-    InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, ModifiedInstance, Motion, OutlinePointView,
-    Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
-    PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide,
-    Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
+    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView,
+    ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
-use pm_protocol::measure::MassPropertiesView;
+use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
 use pm_protocol::name::NameBody;
 use pm_protocol::part::{
@@ -4486,6 +4487,89 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
     assert_eq!(reopened.features.len(), 3);
     assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
     assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
+#[test]
+fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
+    // The contour of the 20 × 10 rectangle as a sheet of four sides, 10 high: an open box.
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: surface(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    let edges = edges_of(&views[0]);
+    let rim: Vec<NameId> = edges
+        .iter()
+        .filter(|(edge, faces)| *faces == 1 && ui.text(*edge).contains("EndEdge("))
+        .map(|(edge, _)| *edge)
+        .collect();
+    assert_eq!(rim.len(), 4);
+    let upright = edges
+        .iter()
+        .find(|(_, faces)| *faces == 2)
+        .expect("an edge between two walls")
+        .0;
+    let levels = [
+        ContinuityLevel::G1,
+        ContinuityLevel::G2,
+        ContinuityLevel::G0,
+        ContinuityLevel::G3,
+    ];
+    let meow = |rim: &[NameId], strength: f64| FeatureSpec::MeowNurbs {
+        boundary: rim
+            .iter()
+            .zip(levels)
+            .map(|(&piece, continuity)| MeowPieceSpec { piece, continuity })
+            .collect(),
+        guides: vec![upright],
+        strength,
+    };
+
+    // Three edges of the rim do not close, and the operation says so; a strength above 1 fails before it.
+    let (open, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: meow(&rim[..3], 0.5),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &open.features[2].status else {
+        panic!("{:?}", open.features[2].status);
+    };
+    assert!(error.code.starts_with("Operation.Meow."), "{}", error.code);
+    let (strong, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert { spec: meow(&rim, 1.5) },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &strong.features[2].status else {
+        panic!("{:?}", strong.features[2].status);
+    };
+    assert_eq!(error.code, "Parameter.StrengthOutOfRange");
+    assert_eq!(error.numbers, vec![1.5]);
+    // The fill keeps its pieces with their continuities, its guide and its strength.
+    let spec = meow(&rim, 0.25);
+    let (built, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_eq!(built.features[2].spec, spec);
+    assert_eq!(ui.text(built.features[2].name), "MeowNurbs 1");
+
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: meow(&[], 0.5) },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"meowNurbs""#) && content.contains(r#""continuity":"G3""#));
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 3);
+    assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
 }
 
 /// The part of four walls over the 20 × 10 rectangle, 10 high, with a planar surface on the edges of their rim at the

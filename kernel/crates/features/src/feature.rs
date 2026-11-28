@@ -16,6 +16,7 @@ use crate::hole::HoleFeature;
 use crate::hollow::HollowFeature;
 use crate::knit::KnitFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
+use crate::meownurbs::MeowNurbsFeature;
 use crate::mirror::MirrorFeature;
 use crate::offset_surface::OffsetSurfaceFeature;
 use crate::parameter::{FeatureParameter, ParameterLocation};
@@ -114,6 +115,8 @@ pub enum Feature {
     OffsetSurface(OffsetSurfaceFeature),
     /// Planar faces bounded by curves that close in one plane.
     PlanarSurface(PlanarSurfaceFeature),
+    /// A sheet of one face on the fairest NURBS surface through a closed boundary of edges and curves.
+    MeowNurbs(MeowNurbsFeature),
     /// Sheets knit along their common boundary edges into one sheet or a solid.
     Knit(KnitFeature),
     /// Sheets thickened into solids.
@@ -147,6 +150,7 @@ impl Feature {
             Feature::ExtendSurface(f) => f.header(),
             Feature::OffsetSurface(f) => f.header(),
             Feature::PlanarSurface(f) => f.header(),
+            Feature::MeowNurbs(f) => f.header(),
             Feature::Knit(f) => f.header(),
             Feature::Thicken(f) => f.header(),
             Feature::Transform(f) => f.header(),
@@ -181,6 +185,7 @@ impl Feature {
             Feature::ExtendSurface(_) => Token::ExtendSurface,
             Feature::OffsetSurface(_) => Token::OffsetSurface,
             Feature::PlanarSurface(_) => Token::PlanarSurface,
+            Feature::MeowNurbs(_) => Token::MeowNurbs,
             Feature::Knit(_) => Token::Knit,
             Feature::Thicken(_) => Token::Thicken,
             Feature::Transform(_) => Token::Transform,
@@ -215,6 +220,7 @@ impl Feature {
             Feature::ExtendSurface(f) => f.header_mut(),
             Feature::OffsetSurface(f) => f.header_mut(),
             Feature::PlanarSurface(f) => f.header_mut(),
+            Feature::MeowNurbs(f) => f.header_mut(),
             Feature::Knit(f) => f.header_mut(),
             Feature::Thicken(f) => f.header_mut(),
             Feature::Transform(f) => f.header_mut(),
@@ -252,6 +258,7 @@ impl Feature {
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
+            | Feature::MeowNurbs(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
@@ -310,6 +317,7 @@ impl Feature {
             Feature::ExtendSurface(f) => f.references(),
             Feature::OffsetSurface(f) => f.references(),
             Feature::PlanarSurface(f) => f.references(),
+            Feature::MeowNurbs(f) => f.references(),
             Feature::Knit(f) => f.references(),
             Feature::Thicken(f) => f.references(),
             Feature::Transform(f) => f.references(),
@@ -343,6 +351,7 @@ impl Feature {
             Feature::ExtendSurface(f) => f.set_reference(index, reference),
             Feature::OffsetSurface(f) => f.set_reference(index, reference),
             Feature::PlanarSurface(f) => f.set_reference(index, reference),
+            Feature::MeowNurbs(f) => f.set_reference(index, reference),
             Feature::Knit(f) => f.set_reference(index, reference),
             Feature::Thicken(f) => f.set_reference(index, reference),
             Feature::Transform(f) => f.set_reference(index, reference),
@@ -431,6 +440,7 @@ impl Feature {
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
+            | Feature::MeowNurbs(_)
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Hollow(_) => None,
@@ -464,6 +474,7 @@ impl Feature {
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
+            | Feature::MeowNurbs(_)
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Hollow(_) => {}
@@ -494,6 +505,7 @@ impl Feature {
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
+            | Feature::MeowNurbs(_)
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
@@ -528,6 +540,7 @@ impl Feature {
     /// - A loft consumes the sketches of its sections and of the guides drawn in sketches.
     /// - A hole consumes the sketches of its points.
     /// - A planar surface consumes the sketches of the regions and curves of its boundary.
+    /// - A meowNURBS fill consumes the sketches of the curves of its boundary and of its guides.
     ///
     /// Nothing else consumes: a reference that says where or how far (the axis of a revolution, the end of an
     /// extrusion, the plane of a mirror, the base of a construction plane, the source of a derivation) leaves its
@@ -577,6 +590,7 @@ impl Feature {
             Feature::Loft(f) => f.profile().iter().chain(f.guides()).collect(),
             Feature::Hole(f) => f.locations().iter().collect(),
             Feature::PlanarSurface(f) => f.boundary().iter().collect(),
+            Feature::MeowNurbs(f) => f.references(),
             Feature::Boolean(_)
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
@@ -635,6 +649,7 @@ impl Feature {
             Feature::ExtendSurface(f) => f.regenerate(ctx),
             Feature::OffsetSurface(f) => f.regenerate(ctx),
             Feature::PlanarSurface(f) => f.regenerate(ctx),
+            Feature::MeowNurbs(f) => f.regenerate(ctx),
             Feature::Knit(f) => f.regenerate(ctx),
             Feature::Thicken(f) => f.regenerate(ctx),
             Feature::Transform(f) => f.regenerate(ctx),
@@ -680,6 +695,7 @@ impl Feature {
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
+            | Feature::MeowNurbs(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)

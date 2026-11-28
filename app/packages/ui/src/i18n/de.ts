@@ -208,6 +208,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Aus einem Volumenkörper Wände einer Dicke machen, offen an den gewählten Flächen oder geschlossen um einen Hohlraum.',
   'tip.planarSurface':
     'Ebene Flächen aus Kurven bauen, die sich in einer Ebene schließen: Regionen und Kurven von Skizzen und Kanten von Körpern.',
+  'tip.meowNurbs':
+    'Eine geschlossene Grenze aus Kanten und Skizzenkurven mit der glattesten NURBS-Fläche füllen, tangenten- oder krümmungsstetig zu den Nachbarflächen.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
   'tip.finishSketch': 'Die Skizze schließen; das Bauteil wird mit ihr neu aufgebaut.',
   'tip.cancelSketch': 'Die Skizze schließen und die Änderungen seit dem Öffnen verwerfen.',
@@ -706,6 +708,23 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
     'Regionen oder Kurven von Skizzen und Kanten von Körpern wählen, die sich in einer Ebene schließen. Kurven einer Skizze und Kanten dürfen eine Kette gemeinsam schließen.',
+  'meowNurbs.section': 'meowNURBS',
+  'meowNurbs.boundary': 'Grenze',
+  'meowNurbs.boundaryHint':
+    'Kanten von Körpern und Kurven von Skizzen wählen, die sich um das zu füllende Loch zu einer Schleife schließen. Kurven einer Skizze und Kanten dürfen sie gemeinsam schließen.',
+  'meowNurbs.continuity': 'Stetigkeit',
+  'meowNurbs.allEdges': 'Alle Kanten',
+  'meowNurbs.mixed': 'Gemischt',
+  'meowNurbs.cont.G0': 'G0 – Position',
+  'meowNurbs.cont.G1': 'G1 – Tangente',
+  'meowNurbs.cont.G2': 'G2 – Krümmung',
+  'meowNurbs.cont.G3': 'G3 – Krümmungsverlauf',
+  'meowNurbs.continuityHint':
+    'G1 bis G3 gelten zur Fläche an der Kante; Kanten ohne Fläche daneben, Kanten zwischen zwei Flächen und Skizzenkurven nur G0.',
+  'meowNurbs.guides': 'Leitkurven',
+  'meowNurbs.guidesHint':
+    'Optional: Skizzenkurven oder Kanten im Loch wählen. Die Füllung schmiegt sich an sie an, geht aber nicht durch sie hindurch.',
+  'meowNurbs.strength': 'Stärke',
   'extendSurface.section': 'Fläche verlängern',
   'extendSurface.edges': 'Zu verlängernde Kanten',
   'extendSurface.edgesHint': 'Randkanten von Flächenkörpern wählen. Jede wandert entlang ihrer Fläche nach außen.',
@@ -1112,6 +1131,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.ExtendSurface': 'Fläche verlängern',
   'token.OffsetSurface': 'Offset-Fläche',
   'token.PlanarSurface': 'Ebene Fläche',
+  'token.MeowNurbs': 'meowNURBS',
   'token.LinearPattern': 'Lineares Muster',
   'token.CircularPattern': 'Kreismuster',
   'token.Instance': 'Instanz',
@@ -1186,6 +1206,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NoCurve': '{o0} ist keine Kurve. Eine Kante oder eine Kurve eines Sketches wählen.',
   'error.Parameter.ScaleNotPositive': 'Der Faktor der Skalierung muss über 0 liegen (er ist {n0}).',
   'error.Parameter.ShareOutOfRange': 'Der Anteil der Länge muss zwischen 0 und 1 liegen (er ist {n0}).',
+  'error.Parameter.StrengthOutOfRange': 'Die Stärke der Leitkurven muss zwischen 0 und 1 liegen (sie ist {n0}).',
   'error.Parameter.LengthUnmeasured': 'Die Länge von {o0} konnte nicht gemessen werden.',
   'error.Parameter.NoDirection':
     '{o0} gibt keine Richtung. Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis eines Sketches, eine ebene oder runde Fläche oder eine Ebene wählen.',
@@ -1227,7 +1248,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Verbindung hat einen Punkt außerhalb des äußeren Rands ihres Querschnitts oder eine andere Zahl von Punkten, ' +
     'als die Ausformung Querschnitte hat. Die Verbindungen zurücksetzen.',
   'error.Parameter.GuideNotCurve':
-    '{o0} ist ein Punkt und gibt keine Kurve, der die Ausformung folgen kann. Eine Kurve oder eine Kante wählen.',
+    '{o0} ist ein Punkt und gibt keine Kurve, die führen kann. Eine Kurve oder eine Kante wählen.',
   'error.Parameter.GuidesBranch':
     '{objects} treffen sich in einem Punkt. Kurven von Leitkurven, die sich berühren, bilden eine Leitkurve, die sich ' +
     'nicht verzweigen kann.',
@@ -1498,6 +1519,21 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Planar.NoArea': 'Die Kette durch {o0} umschließt keine Fläche.',
   'error.Operation.Planar.NotPlanar': '{o0} liegt nicht in der Ebene der Grenze.',
   'error.Operation.Planar.NoPlane': 'Die Kurven liegen auf einer Geraden: Sie legen keine Ebene fest.',
+  'error.Operation.Meow.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an kein anderes Stück an.',
+  'error.Operation.Meow.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
+  'error.Operation.Meow.TooManyChains':
+    'Die Stücke bilden mehr als zwei geschlossene Schleifen. Eine Füllung schließt eine Schleife oder den Ring zwischen zweien.',
+  'error.Operation.Meow.NoDomain': 'Die Grenze faltet sich über jeder Ebene, über der sie gefüllt werden könnte.',
+  'error.Operation.Meow.RingStands':
+    'Der Ring zwischen den beiden Grenzen steht auf der Ebene, über der er gefüllt werden könnte, und kein Band lässt sich um ihn bauen.',
+  'error.Operation.Meow.RingNarrow': 'Der Ring zwischen den beiden Grenzen ist zu schmal, um gefüllt zu werden.',
+  'error.Operation.Meow.Singular': 'Die Füllung ließ sich nicht lösen: Ihr System ist singulär.',
+  'error.Operation.Meow.ContinuityNotMet':
+    'Die Füllung kann ihre Grenze nicht mit der gewählten Stetigkeit treffen: Sie würde sich falten, weit von ihren Kanten weglaufen oder die Tangente verfehlen. Eine niedrigere Stetigkeit versuchen.',
+  'error.Operation.Meow.Folds': 'Die Füllung faltet sich über sich selbst.',
+  'error.Operation.Meow.Surface':
+    'Die Fläche der Füllung oder die Kurven ihrer Grenze auf ihr ließen sich nicht bauen.',
+  'error.Operation.Meow.Invalid': 'Die Füllung ist keine gültige Fläche.',
   'error.Operation.Offset.SurfaceEnds':
     'Die Fläche von {o0} hat in diesem Abstand keinen Offset: Der Abstand erreicht ihren Krümmungsmittelpunkt, oder die Fläche endet.',
   'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Der Abstand ist zu groß für die Flächen daneben.',
