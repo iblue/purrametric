@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The fixture fill-lemon-slot-holes-020722 of the earlier code base, translated feature by feature (pm-testing translate-fwpart), every fill a meowNURBS. The earlier result: 110693.287 (volume of the solid where it had one)."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 7
+edges = 16
+vertices = 12
+genus = 0
+volume = 114423.50805692546
+area = 12709.268653182926
+centroid = [0.49450716352212387, 0.002607782873560782, -41.852647237744364]

@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The fixture delete-fill-round-on-cap-rim of the earlier code base, translated feature by feature (pm-testing translate-fwpart), every fill a meowNURBS. The earlier result: 172618.154 (volume of the solid where it had one)."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 38
+edges = 84
+vertices = 48
+genus = 0
+volume = 173007.14141509627
+area = 26549.77332712922
+centroid = [-2.7981044043444143, 104.48778761218708, -56.202644215289766]

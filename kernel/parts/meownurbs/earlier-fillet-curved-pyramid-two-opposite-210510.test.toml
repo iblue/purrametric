@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The fixture fillet-curved-pyramid-two-opposite-210510 of the earlier code base, translated feature by feature (pm-testing translate-fwpart), every fill a meowNURBS. The earlier result: 134688.715 (volume of the solid where it had one)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 15
+vertices = 10
+genus = 0
+volume = 134688.714088151
+area = 17625.483181742107
+centroid = [0.16300885318063726, 17.490876081888793, -2.4260492466401917]
