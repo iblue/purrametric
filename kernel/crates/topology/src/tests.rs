@@ -3941,3 +3941,35 @@ fn stripping_a_face_keeps_its_edges_and_vertices_for_a_face_on_the_same_loops() 
     world.add_face(shell, surface, facing, name, None, loops);
     assert_eq!(world.check_topology(CheckScope::Operation), Vec::new());
 }
+
+#[test]
+fn a_copy_of_an_edge_is_the_same_edge_and_a_changed_one_is_not() {
+    let mut world = World::new();
+    let line = |from: Vec3| Curve::Line(Line::new(from, Vec3::X));
+    let (a, b) = (Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0));
+    let mut edge = |curve: Curve, t0: f64, t1: f64, ends: Option<(Vec3, Vec3)>| {
+        let (start, end) = match ends {
+            Some((p, q)) => (
+                Some(world.add_vertex(p, None, None)),
+                Some(world.add_vertex(q, None, None)),
+            ),
+            None => (None, None),
+        };
+        world.add_edge(curve, t0, t1, start, end, None, None)
+    };
+    let original = edge(line(a), 0.0, 2.0, Some((a, b)));
+    let copy = edge(line(a), 0.0, 2.0, Some((a, b)));
+    // The same points, but another curve (shifted parameter), a shorter range, an end elsewhere.
+    let shifted = edge(line(a - Vec3::X), 1.0, 3.0, Some((a, b)));
+    let shorter = edge(line(a), 0.0, 1.0, Some((a, Vec3::new(1.0, 0.0, 0.0))));
+    let moved_end = edge(line(a), 0.0, 2.0, Some((a, b + Vec3::Y)));
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let ring = edge(Curve::Circle(Circle::new(frame, 1.0)), 0.0, TAU, None);
+    let ring_copy = edge(Curve::Circle(Circle::new(frame, 1.0)), 0.0, TAU, None);
+    let e = |id: EdgeId| world.edge(id);
+    assert!(e(original).is_same_edge_as(e(copy)) && e(copy).is_same_edge_as(e(original)));
+    assert!(e(ring).is_same_edge_as(e(ring_copy)));
+    for other in [shifted, shorter, moved_end, ring] {
+        assert!(!e(original).is_same_edge_as(e(other)), "{other:?}");
+    }
+}

@@ -1,0 +1,218 @@
+{
+  "test": "meownurbs/a-fill-of-two-edges-of-a-rim-closed-by-a-line-is-off-its-edges",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 11,
+    "name": "MeowNurbs 2",
+    "error": "Operation.Meow.OffEdges"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body() ‹DeleteFace 3: Piece, Around(Extrude 1 · Side(Sketch 3 / Circle 1), Extrude 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 19,
+      "edges": 50,
+      "vertices": 32,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 37194.011451845785,
+      "centroid": [
+        -4.973799150320701e-14,
+        -3.221108710591018,
+        46.75911606260081
+      ],
+      "min": [
+        -68.74906595321563,
+        -72.75871487368255,
+        -0.48925250651023644
+      ],
+      "max": [
+        68.74906595321553,
+        66.31649745250051,
+        94.00748463171186
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 3 / Circle 1)",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 3 / Circle 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))) ‹Fillet 3: Twin, Around(Extrude 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))›",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 3 / Circle 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))) ‹Fillet 3: Twin, Around(Extrude 1 · Side(Sketch 3 / Circle 1), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))))›",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 3 / Circle 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))) ‹Fillet 3: Twin, Around(Extrude 1 · Side(Sketch 3 / Circle 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)), Rank 1›",
+        "Fillet 3 · Blend(Edge(Extrude 1 · Side(Sketch 3 / Circle 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))) ‹Fillet 3: Twin, Around(Extrude 1 · Side(Sketch 3 / Circle 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)), Rank 2›",
+        "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body() ‹DeleteFace 3: Piece, Around(Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 3657.127829937642,
+      "centroid": [
+        0.0,
+        0.0,
+        106.0
+      ],
+      "min": [
+        -31.77830415704292,
+        -29.368513098088748,
+        106.0
+      ],
+      "max": [
+        31.77830415704292,
+        29.368513098088748,
+        106.0
+      ],
+      "faceNames": [
+        "Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 699,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 4790,
+        "Classifications": 355,
+        "CurveEvaluations": 951015,
+        "CurveSurfaceIntersections": 284,
+        "Fits": 58,
+        "IsolationParts": 4234,
+        "LeafCopies": 24,
+        "MarchingSteps": 4019,
+        "NewtonSolves": 49764,
+        "NewtonSteps": 58176,
+        "NotConverged": 859,
+        "Projections": 26368,
+        "QuadratureIntervals": 758,
+        "RootSteps": 48630,
+        "SurfaceEvaluations": 577836,
+        "SurfaceIntersections": 38
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 145,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Transform 1",
+      "counters": {
+        "CurveEvaluations": 132,
+        "LeafCopies": 3,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 4,
+        "CurveEvaluations": 26485,
+        "CurveSurfaceIntersections": 1,
+        "FaceIntersections": 2,
+        "LeafCopies": 19,
+        "MarchingSteps": 126,
+        "NewtonSolves": 244,
+        "NewtonSteps": 245,
+        "Projections": 119,
+        "QuadratureIntervals": 3438,
+        "RootSteps": 179,
+        "SubdivisionPairs": 111,
+        "SurfaceEvaluations": 39755,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BlendSections": 1479,
+        "Classifications": 37,
+        "CurveEvaluations": 95178,
+        "CurveSurfaceIntersections": 47,
+        "Fits": 35,
+        "IsolationParts": 240,
+        "LeafCopies": 32,
+        "MarchingSteps": 136,
+        "NewtonSolves": 4289,
+        "NewtonSteps": 3513,
+        "NotConverged": 2,
+        "Projections": 12150,
+        "QuadratureIntervals": 6560,
+        "RootSteps": 589,
+        "SurfaceEvaluations": 62392,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "DeleteFace 3",
+      "counters": {
+        "CurveEvaluations": 22860,
+        "LeafCopies": 24,
+        "QuadratureIntervals": 2136,
+        "SurfaceEvaluations": 41949
+      }
+    },
+    {
+      "feature": "MeowNurbs 2",
+      "counters": {
+        "CurveEvaluations": 17041,
+        "Fits": 3,
+        "NewtonSolves": 999,
+        "NewtonSteps": 1314,
+        "Projections": 22,
+        "QuadratureIntervals": 224,
+        "SurfaceEvaluations": 19751
+      }
+    }
+  ]
+}

@@ -67,7 +67,7 @@ use pm_trace::{Module, Span, Trace};
 
 use crate::arrangement::join::seal_tolerances;
 use crate::arrangement::stamp::{Stamped, Stamping};
-use crate::arrangement::table::Table;
+use crate::arrangement::table::{Neighbours, Table};
 use crate::arrangement::{
     ArrangementError, CandidatePair, Imprint, ParticipantId, ParticipantSpec, Participants, inconsistent,
 };
@@ -437,7 +437,7 @@ fn step(
         return Err(BooleanError::NotDividing(tool));
     }
     let operands = Operands::new(world, bodies, round.tools);
-    let table = Table::build(world, &operands.participants)?;
+    let table = Table::build(world, &operands.participants, Neighbours::Intersected)?;
     let stamping = Stamping::plan(world, &operands.participants, &table)?;
     // A chain of cut edges that ends in a face of the target, against a sheet tool: the rim of the sheet crosses the
     // target, solid or sheet, so the sheet does not divide it. Against a solid tool the chains close, and a loose end

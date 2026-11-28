@@ -950,6 +950,27 @@ impl<'w> EdgeRef<'w> {
         self.data().is_ring()
     }
 
+    /// True if `other` is the same edge as this one, as a copy of it is: the same curve (by value) over the same range
+    /// (within the resolution of the parameter), and both ring edges or both with ends that coincide within the sum of
+    /// their tolerances, start with start. Such edges lie on each other over their whole ranges, running the same way,
+    /// and nothing needs to be intersected to know it.
+    ///
+    /// # Cost
+    /// A comparison of the curves by value (O(poles) for a NURBS), O(1) besides.
+    pub fn is_same_edge_as(self, other: EdgeRef<'_>) -> bool {
+        let ends_meet = match (self.start(), self.end(), other.start(), other.end()) {
+            (None, None, None, None) => true,
+            (Some(a0), Some(a1), Some(b0), Some(b1)) => [(a0, b0), (a1, b1)]
+                .iter()
+                .all(|(a, b)| a.point().coincides(b.point(), a.tolerance() + b.tolerance())),
+            _ => false,
+        };
+        ends_meet
+            && same_parameter(self.t0(), other.t0())
+            && same_parameter(self.t1(), other.t1())
+            && self.curve() == other.curve()
+    }
+
     /// True if the curve and the curve of every lane in the parameter plane repeat after the length of the range,
     /// t1 − t0 ([`CurveEval::repeat`], [`PCurve::repeats_over`]): then they run on beyond either end without a seam,
     /// as a ring edge must, so that it can be cut at any parameter and closed over [t, t + (t1 − t0)]
