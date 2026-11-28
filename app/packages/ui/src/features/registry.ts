@@ -30,6 +30,7 @@ import { KNIT_FEATURE } from './knit-feature';
 import { THICKEN_FEATURE } from './thicken-feature';
 import { LINEAR_PATTERN_FEATURE } from './linear-pattern-feature';
 import { LOFT_FEATURE } from './loft-feature';
+import { MEOW_NURBS_FEATURE } from './meownurbs-feature';
 import { MIRROR_FEATURE } from './mirror-feature';
 import { PLANAR_SURFACE_FEATURE } from './planar-surface-feature';
 import { PLANE_FEATURE } from './plane-feature';
@@ -63,6 +64,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   extendSurface: EXTEND_SURFACE_FEATURE,
   offsetSurface: OFFSET_SURFACE_FEATURE,
   planarSurface: PLANAR_SURFACE_FEATURE,
+  meowNurbs: MEOW_NURBS_FEATURE,
   knit: KNIT_FEATURE,
   thicken: THICKEN_FEATURE,
   transform: TRANSFORM_FEATURE,
@@ -121,6 +123,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.offsetSurface, spec);
     case 'planarSurface':
       return apply(FEATURES.planarSurface, spec);
+    case 'meowNurbs':
+      return apply(FEATURES.meowNurbs, spec);
     case 'knit':
       return apply(FEATURES.knit, spec);
     case 'thicken':
@@ -172,6 +176,7 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.circularPattern,
   FEATURES.transform,
   FEATURES.planarSurface,
+  FEATURES.meowNurbs,
   FEATURES.trimSurface,
   FEATURES.extendSurface,
   FEATURES.offsetSurface,
