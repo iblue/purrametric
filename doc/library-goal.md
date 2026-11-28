@@ -20,7 +20,7 @@ Full run on `a94e1202e`: 8210 correct (one regression, 00247639, at the IMPRINT 
 | wrong volume (`Built`, volume 91, area 10) | 101 | groups in [library-volumes.md](library-volumes.md); most are imprint queries (line on an earlier line 37, first extrude 10), loft 10 | branch volume: an extrude has one direction (+18) |
 | wrong number of bodies (`Built`) | 74 | groups in [library-bodies.md](library-bodies.md); touching in an edge and copies that touch nothing, built (+10 in the samples); counter-evidence 00555008 open | branch bodies |
 | reference not readable (knots of multiplicity p − 1 across and in curves 53, area sensitivity 13 + 24 Invalid, fit) | ~140 | STEP reader, analysis | branch references |
-| fillet/chamfer (Unclosed 51, TooBig 35, NoCap 29, NotManifold 27, …) | ~200 | kernel, blend | open |
+| fillet/chamfer (Unclosed 51, TooBig 35, NoCap 29, NotManifold 27, …) | ~200 | kernel, blend | open (the design notes) |
 | hollow (SurfaceEnds 41, VertexSplits 12, Collapses 11) | ~64 | kernel: self-union of the raw offset | open ([hollow.md](hollow.md)) |
 | sweep (PathCorner, TooShort, UnsupportedPath) | ~50 | kernel | open ([sweep.md](sweep.md)) |
 | `SWEPT_EDGE` with entities the program does not have | 47 | not translatable without guessing | – |
