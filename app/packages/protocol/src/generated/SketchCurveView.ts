@@ -20,4 +20,9 @@ curve: CurveKind | null,
  * Points along its curves: `x, y, z` per point, one polyline per connected piece (the curve of most entities, a
  * contour of a text).
  */
-polylines: Array<F32Buffer>, };
+polylines: Array<F32Buffer>, 
+/**
+ * The point of its curve in the middle of its range by parameter, in world coordinates: a point on the entity
+ * away from its ends, where the UI can show a label of it; empty where `curve` is.
+ */
+middle: [number, number, number] | null, };

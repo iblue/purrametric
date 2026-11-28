@@ -1,6 +1,6 @@
 // What a feature consists of in the UI: its definition (icon, label, the parameters of a new one), the page of the
 // feature settings, the selection fields that take picks from the 3D view, the lengths and angles the 3D view shows as
-// marks to drag, when it can be previewed, its commands, how it is placed on an object of the model and how an existing
+// marks to drag, the markers it shows to click, when it can be previewed, its commands, how it is placed on an object of the model and how an existing
 // one opens. The frame knows no single feature, only the registry.
 import type { BasePlane, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
 import {
@@ -12,7 +12,7 @@ import {
   type Spec,
   toggled,
 } from '@purrametric/store';
-import type { ModelPickKind, PickKind } from '@purrametric/viewer/api';
+import type { ModelPickKind, PickKind, Vec3 } from '@purrametric/viewer/api';
 import type { ComponentType } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -96,6 +96,33 @@ export interface FeatureMeasures<S> {
   withValue(spec: S, parameter: Revived<FeatureParameter>, value: number): S;
 }
 
+/**
+ * How a marker of a page shows in the 3D view: a knob, a ring of the size of a knob (e.g. an instance of a pattern that
+ * is made, and one that is skipped), or a tag with a short text in a box (e.g. the continuity of a piece of a
+ * boundary).
+ */
+export type MarkerLook =
+  { readonly kind: 'knob' } | { readonly kind: 'ring' } | { readonly kind: 'tag'; readonly text: MessageKey };
+
+/**
+ * A marker a feature's page shows in the 3D view for the user to click, on parameters of type `S`: where it stands, as
+ * the kernel reports it, how it looks, and what a click on it makes of the parameters.
+ */
+export interface FeatureMarker<S> {
+  /** Tells the marker from the others of the page, the same while the parameters change (e.g. which one is hovered). */
+  readonly key: string;
+  /** Where it stands, in world coordinates. */
+  readonly position: Vec3;
+  readonly look: MarkerLook;
+  /**
+   * The object of the model the marker stands for, which the view emphasizes as hovered while the pointer is on the
+   * marker, and whose hover elsewhere (e.g. in a list of the page) emphasizes the marker; none if it stands for none.
+   */
+  readonly object: NameId | null;
+  /** The parameters after a click on the marker. */
+  readonly clicked: S;
+}
+
 /** A selection field of a page of features of kind `K`. */
 export type SelectionField<K extends FeatureKind> = SpecField<SpecOf<K>>;
 
@@ -145,6 +172,11 @@ export interface FeatureModule<K extends FeatureKind> {
   readonly Page: ComponentType<FeaturePageProps<K>>;
   /** Its lengths or angles that the 3D view shows as marks to drag, or none if it has no such numbers. */
   readonly measures: FeatureMeasures<SpecOf<K>> | null;
+  /**
+   * The markers its page shows in the 3D view for the parameters `spec` of the draft in `state`, or none if it shows
+   * none (see `FeatureMarker`).
+   */
+  readonly markers: ((state: AppState, spec: SpecOf<K>) => readonly FeatureMarker<SpecOf<K>>[]) | null;
   /** Its commands: those that create a feature of the kind, and those that act on one (e.g. hide a sketch). */
   readonly commands: readonly Command[];
   /**

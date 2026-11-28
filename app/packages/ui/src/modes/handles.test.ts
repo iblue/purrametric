@@ -1,3 +1,4 @@
+import type { NameId } from '@purrametric/protocol';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -5,7 +6,7 @@ import type { PointerInput } from './controller';
 import { combinedHandles, type HandlesController } from './handles';
 
 /** A controller of handles that takes what `takes` says and records what it was asked. */
-function recording(takes: { move: boolean; down: boolean }, dragging = false) {
+function recording(takes: { move: boolean; down: boolean }, dragging = false, hovered: NameId | null = null) {
   const calls: string[] = [];
   const controller: HandlesController = {
     pointerDown: () => {
@@ -28,6 +29,7 @@ function recording(takes: { move: boolean; down: boolean }, dragging = false) {
       calls.push('paint');
     },
     dragging: () => dragging,
+    hoveredObject: () => hovered,
     dispose: () => {
       calls.push('dispose');
     },
@@ -73,5 +75,13 @@ describe('combinedHandles', () => {
     handles.dispose();
     expect(first.calls).toEqual(['down', 'up', 'paint', 'leave', 'dispose']);
     expect(second.calls).toEqual(['up', 'paint', 'leave', 'dispose']);
+  });
+
+  it('stands for the object of the first whose handle under the pointer stands for one', () => {
+    const none = recording({ move: false, down: false });
+    const first = recording({ move: true, down: false }, false, 7);
+    const second = recording({ move: true, down: false }, false, 8);
+    expect(combinedHandles([none.controller, first.controller, second.controller]).hoveredObject()).toBe(7);
+    expect(combinedHandles([none.controller]).hoveredObject()).toBeNull();
   });
 });

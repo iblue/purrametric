@@ -704,6 +704,12 @@ export const en = {
   'meowNurbs.cont.G1': 'G1 – tangent',
   'meowNurbs.cont.G2': 'G2 – curvature',
   'meowNurbs.cont.G3': 'G3 – curvature rate',
+  'meowNurbs.tag.G0': 'G0',
+  'meowNurbs.tag.G1': 'G1',
+  'meowNurbs.tag.G2': 'G2',
+  'meowNurbs.tag.G3': 'G3',
+  'meowNurbs.tagsHint':
+    'Click the tag at the middle of an edge in the view to change its continuity: G0, G1, G2, G3, then G0 again.',
   'meowNurbs.continuityHint':
     'G1 to G3 apply to the face at the edge; edges without a face beside them, edges between two faces and curves of sketches get G0.',
   'meowNurbs.guides': 'Guide curves',

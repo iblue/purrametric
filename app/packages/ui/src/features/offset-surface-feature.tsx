@@ -78,6 +78,7 @@ export const OFFSET_SURFACE_FEATURE: FeatureModule<'offsetSurface'> = {
   complete,
   Page: OffsetSurfacePage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'offsetSurface',

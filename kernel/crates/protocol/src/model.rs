@@ -208,6 +208,9 @@ pub struct MeshEdge {
     /// The curvature vector of the edge's curve at each of these points: towards the centre of curvature, of length
     /// 1/r in 1/mm, zero on a line; `x, y, z` per point.
     pub curvatures: F32Buffer,
+    /// The point of the edge's curve in the middle of the edge's range by parameter, in world coordinates: a point
+    /// on the edge away from its ends, where the UI can show a label of the edge. The same on every face at the edge.
+    pub middle: [f64; 3],
 }
 
 /// A corner of a face.
@@ -285,6 +288,9 @@ pub struct SketchCurveView {
     /// Points along its curves: `x, y, z` per point, one polyline per connected piece (the curve of most entities, a
     /// contour of a text).
     pub polylines: Vec<F32Buffer>,
+    /// The point of its curve in the middle of its range by parameter, in world coordinates: a point on the entity
+    /// away from its ends, where the UI can show a label of it; empty where `curve` is.
+    pub middle: Option<[f64; 3]>,
 }
 
 #[cfg(test)]

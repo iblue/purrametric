@@ -1,5 +1,12 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import { composeView, EMPTY_VIEW, EMPTY_VIEWS, type Revived, type SketchView } from '@purrametric/protocol';
+import {
+  type ComposedView,
+  composeView,
+  EMPTY_VIEW,
+  EMPTY_VIEWS,
+  type Revived,
+  type SketchView,
+} from '@purrametric/protocol';
 import { change, mesh } from '@purrametric/protocol/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -9,7 +16,15 @@ import { memoryFonts } from './fonts';
 import { memoryLibrary } from './part-library';
 import { REGION_NAMES } from './held.fixture';
 import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchHolds, sketchStatus } from './selectors';
-import { bodyOfFace, isTopologyOf, sketchOfRegion, sketchProfile, viewObjects, viewPolylines } from './views';
+import {
+  bodyOfFace,
+  isTopologyOf,
+  sketchOfRegion,
+  sketchProfile,
+  viewMiddle,
+  viewObjects,
+  viewPolylines,
+} from './views';
 
 describe('the questions about a view', () => {
   it('finds the body of a face and the sketch of a region', () => {
@@ -77,7 +92,16 @@ describe('isTopologyOf', () => {
     const empty = new Float32Array(0);
     const face = {
       ...mesh(1, 9),
-      edges: [{ edge: 30, curve: 'line' as const, indices: new Uint32Array(0), tangents: empty, curvatures: empty }],
+      edges: [
+        {
+          edge: 30,
+          curve: 'line' as const,
+          indices: new Uint32Array(0),
+          tangents: empty,
+          curvatures: empty,
+          middle: [0, 0, 0] as [number, number, number],
+        },
+      ],
       vertices: [{ vertex: 40, index: 0 }],
     };
     const view = composeView(EMPTY_VIEW, change({ faces: [face] }));
@@ -92,14 +116,23 @@ describe('viewObjects', () => {
     const empty = new Float32Array(0);
     const face = {
       ...mesh(1, 9),
-      edges: [{ edge: 30, curve: 'circle' as const, indices: new Uint32Array(0), tangents: empty, curvatures: empty }],
+      edges: [
+        {
+          edge: 30,
+          curve: 'circle' as const,
+          indices: new Uint32Array(0),
+          tangents: empty,
+          curvatures: empty,
+          middle: [0, 0, 0] as [number, number, number],
+        },
+      ],
       vertices: [{ vertex: 40, index: 0 }],
     };
     const frame = { origin: [0, 0, 0] as const, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const };
     const sketch = {
       feature: 5,
       frame,
-      curves: [{ entity: 50, curve: null, polylines: [empty] }],
+      curves: [{ entity: 50, curve: null, polylines: [empty], middle: null }],
       points: [{ point: 60, position: [1, 2, 3] as const }],
       regions: [],
     };
@@ -113,30 +146,64 @@ describe('viewObjects', () => {
   });
 });
 
-describe('viewPolylines', () => {
+/** A view with the edge 30 and the vertex 40 of a face, the line 50, the text 51 and the point 60 of a sketch. */
+function shapes(): ComposedView {
+  const empty = new Float32Array(0);
+  const face = {
+    ...mesh(1, 9),
+    positions: new Float32Array([0, 0, 0, 1, 2, 3, 4, 5, 6]),
+    edges: [
+      {
+        edge: 30,
+        curve: 'line' as const,
+        indices: new Uint32Array([1, 2]),
+        tangents: empty,
+        curvatures: empty,
+        middle: [2.5, 3.5, 4.5] as [number, number, number],
+      },
+    ],
+    vertices: [{ vertex: 40, index: 2 }],
+  };
+  const sketch = {
+    feature: 20,
+    frame: { origin: [0, 0, 0] as const, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const },
+    curves: [
+      {
+        entity: 50,
+        curve: 'line' as const,
+        polylines: [new Float32Array([7, 8, 9, 9, 8, 7])],
+        middle: [8, 8, 8] as [number, number, number],
+      },
+      { entity: 51, curve: null, polylines: [new Float32Array([1, 1, 1])], middle: null },
+    ],
+    points: [{ point: 60, position: [10, 11, 12] as const }],
+    regions: [],
+  };
+  return composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] }));
+}
+
+describe('viewPolylines and viewMiddle', () => {
   it('gives the points of edges, vertices, sketch curves and points of sketches, and none for anything else', () => {
-    const empty = new Float32Array(0);
-    const face = {
-      ...mesh(1, 9),
-      positions: new Float32Array([0, 0, 0, 1, 2, 3, 4, 5, 6]),
-      edges: [
-        { edge: 30, curve: 'line' as const, indices: new Uint32Array([1, 2]), tangents: empty, curvatures: empty },
-      ],
-      vertices: [{ vertex: 40, index: 2 }],
-    };
-    const sketch = {
-      feature: 20,
-      frame: { origin: [0, 0, 0] as const, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const },
-      curves: [{ entity: 50, curve: 'line' as const, polylines: [new Float32Array([7, 8, 9])] }],
-      points: [{ point: 60, position: [10, 11, 12] as const }],
-      regions: [],
-    };
-    const view = composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] }));
+    const view = shapes();
     expect(viewPolylines(view, 30)).toEqual([[1, 2, 3, 4, 5, 6]]);
     expect(viewPolylines(view, 40)).toEqual([[4, 5, 6]]);
-    expect(viewPolylines(view, 50)).toEqual([[7, 8, 9]]);
+    expect(viewPolylines(view, 50)).toEqual([[7, 8, 9, 9, 8, 7]]);
     expect(viewPolylines(view, 60)).toEqual([[10, 11, 12]]);
     expect(viewPolylines(view, 1)).toBeNull();
+  });
+
+  it('gives the middle the kernel reports of an edge and a sketch curve, and a vertex or a point itself', () => {
+    const view = shapes();
+    expect(viewMiddle(view, 30)).toEqual([2.5, 3.5, 4.5]);
+    expect(viewMiddle(view, 50)).toEqual([8, 8, 8]);
+    expect(viewMiddle(view, 40)).toEqual(viewPolylines(view, 40)?.[0]);
+    expect(viewMiddle(view, 60)).toEqual(viewPolylines(view, 60)?.[0]);
+  });
+
+  it('gives no middle of a text, which has no curve, and of what the view does not have', () => {
+    const view = shapes();
+    expect(viewMiddle(view, 51)).toBeNull();
+    expect(viewMiddle(view, 1)).toBeNull();
   });
 });
 

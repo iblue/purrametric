@@ -80,6 +80,7 @@ export const DELETE_FACE_FEATURE: FeatureModule<'deleteFace'> = {
   complete,
   Page: DeleteFacePage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'deleteFace',

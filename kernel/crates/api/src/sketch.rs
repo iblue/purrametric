@@ -1378,7 +1378,7 @@ pub fn sketch_view(
 }
 
 /// A solved sketch of a state as a model view shows it, in world coordinates: the entities that are not
-/// construction geometry as polylines, and the regions, both at `quality`.
+/// construction geometry as polylines with the middle of each, and the regions, both at `quality`.
 ///
 /// # Cost
 /// The sampling of every entity and the triangulation of every region.
@@ -1393,13 +1393,17 @@ pub fn sketch_display(
     let curves = sketch
         .entities()
         .filter(|(_, e)| !e.construction)
-        .map(|(id, e)| SketchCurveView {
-            entity: names.id(&e.name),
-            curve: sketch.entity_curve(id).ok().flatten().map(|c| curve_kind(&c.curve)),
-            polylines: entity_polylines(sketch, id, quality)
-                .iter()
-                .map(|polyline| writer.push_f32(&flat(polyline, Some(frame))))
-                .collect(),
+        .map(|(id, e)| {
+            let curve = sketch.entity_curve(id).ok().flatten();
+            SketchCurveView {
+                entity: names.id(&e.name),
+                curve: curve.as_ref().map(|c| curve_kind(&c.curve)),
+                middle: curve.as_ref().map(|c| frame.global(c.middle()).into()),
+                polylines: entity_polylines(sketch, id, quality)
+                    .iter()
+                    .map(|polyline| writer.push_f32(&flat(polyline, Some(frame))))
+                    .collect(),
+            }
         })
         .collect();
     SketchDisplay {

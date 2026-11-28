@@ -534,6 +534,13 @@ button {
   align-items: center;
   gap: 8px;
 }
+/* A row whose object is hovered, in the model or by a marker of it in the 3D view. */
+.pm-row.hover > .pm-label {
+  background: var(--hover-soft);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--hover);
+  border-radius: 3px;
+}
 .pm-label {
   color: var(--text-2);
   flex: 0 0 96px;

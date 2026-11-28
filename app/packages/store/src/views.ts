@@ -1,6 +1,9 @@
 // Questions about the model views as the store holds them (composed by `composeView` of the protocol): the body of a
-// face, the sketch of a region, the profile of a sketch, and the objects of a view by name.
+// face, the sketch of a region, the profile of a sketch, the objects of a view by name, and where they lie.
 import type { ComposedView, CurveKind, NameId } from '@purrametric/protocol';
+
+/** A point in world coordinates, as the kernel sends it. */
+type Vec3 = readonly [number, number, number];
 
 /**
  * The body a face belongs to, or none if the view has no such face.
@@ -63,8 +66,55 @@ export type ViewObject =
   | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null }
   | { readonly kind: 'sketchPoint' };
 
-/** The polylines of the edges, sketch curves and points of every view asked for so far; a view never changes. */
-const POLYLINES_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, readonly (readonly number[])[]>>();
+/** Where an edge, a curve of a sketch, a vertex or a point of a sketch lies: its polylines and its middle. */
+interface ViewShape {
+  readonly polylines: readonly (readonly number[])[];
+  readonly middle: Vec3 | null;
+}
+
+/** The shapes of the edges, sketch curves and points of every view asked for so far; a view never changes. */
+const SHAPES_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, ViewShape>>();
+
+/**
+ * The shapes of the edges, sketch curves, vertices and points of sketches of a view by name.
+ *
+ * # Cost
+ * O(faces + points of their edges and vertices + sketch curves and points) the first time for a view, O(1) after.
+ */
+function viewShapes(view: ComposedView): ReadonlyMap<NameId, ViewShape> {
+  const known = SHAPES_OF_VIEWS.get(view);
+  if (known !== undefined) {
+    return known;
+  }
+  const found = new Map<NameId, ViewShape>();
+  for (const mesh of view.faces.values()) {
+    const at = (index: number): Vec3 => [
+      mesh.positions[3 * index] ?? 0,
+      mesh.positions[3 * index + 1] ?? 0,
+      mesh.positions[3 * index + 2] ?? 0,
+    ];
+    for (const edge of mesh.edges) {
+      found.set(edge.edge, { polylines: [Array.from(edge.indices).flatMap(at)], middle: edge.middle });
+    }
+    for (const vertex of mesh.vertices) {
+      const point = at(vertex.index);
+      found.set(vertex.vertex, { polylines: [point], middle: point });
+    }
+  }
+  for (const sketch of view.sketches) {
+    for (const curve of sketch.curves) {
+      found.set(curve.entity, {
+        polylines: curve.polylines.map((polyline) => Array.from(polyline)),
+        middle: curve.middle,
+      });
+    }
+    for (const { point, position } of sketch.points) {
+      found.set(point, { polylines: [position], middle: position });
+    }
+  }
+  SHAPES_OF_VIEWS.set(view, found);
+  return found;
+}
 
 /**
  * The polylines of an edge, a curve of a sketch, or a vertex or a point of a sketch (a single point each) of a view in
@@ -76,37 +126,19 @@ const POLYLINES_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, readonl
  * O(faces + points of their edges and vertices + sketch curves and points) the first time for a view, O(1) after.
  */
 export function viewPolylines(view: ComposedView, name: NameId): readonly (readonly number[])[] | null {
-  let polylines = POLYLINES_OF_VIEWS.get(view);
-  if (polylines === undefined) {
-    const found = new Map<NameId, readonly (readonly number[])[]>();
-    for (const mesh of view.faces.values()) {
-      const at = (index: number) => [
-        mesh.positions[3 * index] ?? 0,
-        mesh.positions[3 * index + 1] ?? 0,
-        mesh.positions[3 * index + 2] ?? 0,
-      ];
-      for (const edge of mesh.edges) {
-        found.set(edge.edge, [Array.from(edge.indices).flatMap(at)]);
-      }
-      for (const vertex of mesh.vertices) {
-        found.set(vertex.vertex, [at(vertex.index)]);
-      }
-    }
-    for (const sketch of view.sketches) {
-      for (const curve of sketch.curves) {
-        found.set(
-          curve.entity,
-          curve.polylines.map((polyline) => Array.from(polyline)),
-        );
-      }
-      for (const { point, position } of sketch.points) {
-        found.set(point, [position]);
-      }
-    }
-    POLYLINES_OF_VIEWS.set(view, found);
-    polylines = found;
-  }
-  return polylines.get(name) ?? null;
+  return viewShapes(view).get(name)?.polylines ?? null;
+}
+
+/**
+ * Where a label of an edge, a curve of a sketch, or a vertex or a point of a sketch of a view can stand, in world
+ * coordinates: the middle of an edge or a curve as the kernel reports it (a point on it away from its ends), a vertex
+ * or a point itself; none for a text, which has no curve of its own, and if the view has no such object.
+ *
+ * # Cost
+ * That of `viewPolylines`: O(1) once the view is indexed.
+ */
+export function viewMiddle(view: ComposedView, name: NameId): Vec3 | null {
+  return viewShapes(view).get(name)?.middle ?? null;
 }
 
 /** The objects of every view asked for so far; a view never changes (a change makes a new one), so they stay valid. */

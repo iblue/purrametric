@@ -2013,6 +2013,73 @@ fn meshes_carry_tangents_and_curvatures_per_edge_point() {
     assert_eq!(edge["tangents"]["$buffer"], "f32");
 }
 
+/// Asserts that `middles` are the middles of the sides of a box (or of a rectangle, whose box is flat along one
+/// axis): along every axis on which they spread, each lies at one end or in the centre of their spread, and on exactly
+/// one of these axes in the centre.
+fn assert_middles_of_sides(middles: &[[f64; 3]]) {
+    let spread: Vec<(f64, f64)> = (0..3)
+        .map(|axis| {
+            let along = middles.iter().map(|m| m[axis]);
+            (
+                along.clone().fold(f64::INFINITY, f64::min),
+                along.fold(f64::NEG_INFINITY, f64::max),
+            )
+        })
+        .collect();
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    for m in middles {
+        let mut centres = 0;
+        for (axis, &(low, high)) in spread.iter().enumerate() {
+            if near(low, high) {
+                continue;
+            }
+            let centre = (low + high) / 2.0;
+            assert!(
+                near(m[axis], low) || near(m[axis], high) || near(m[axis], centre),
+                "{m:?} lies at an end or in the centre along axis {axis}"
+            );
+            centres += usize::from(near(m[axis], centre));
+        }
+        assert_eq!(centres, 1, "{m:?} is the middle of one side");
+    }
+}
+
+#[test]
+fn edges_and_curves_of_sketches_carry_their_middle() {
+    let mut ui = Ui::new();
+    let (region, drawn) = rectangle_on_top(&mut ui);
+    // Opened and finished again, for the views of the finished sketch.
+    ui.send(RequestBody::OpenSketch {
+        feature: drawn.feature,
+        quality: None,
+    });
+    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let curves = &views[0].sketches[0].curves;
+    assert_eq!(curves.len(), 4);
+    let middles: Vec<[f64; 3]> = curves.iter().map(|c| c.middle.expect("a line has a curve")).collect();
+    assert_middles_of_sides(&middles);
+
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    let edges = || views[0].faces.iter().flat_map(|face| face.edges.iter());
+    let mut middles: Vec<[f64; 3]> = Vec::new();
+    for edge in edges() {
+        assert!(
+            edges().filter(|e| e.edge == edge.edge).all(|e| e.middle == edge.middle),
+            "the same middle on every face at the edge"
+        );
+        if !middles.contains(&edge.middle) {
+            middles.push(edge.middle);
+        }
+    }
+    assert_eq!(middles.len(), 12, "a block has twelve edges");
+    assert_middles_of_sides(&middles);
+}
+
 #[test]
 fn a_bug_file_carries_a_part_file_up_to_the_feature() {
     let mut ui = Ui::new();

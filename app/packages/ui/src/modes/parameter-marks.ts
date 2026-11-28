@@ -424,6 +424,7 @@ export function marksController({ app, ui, viewer }: HandlesDependencies): Handl
       }
     },
     dragging: () => drag !== null,
+    hoveredObject: () => null,
     dispose() {
       endDrag();
       unsubscribe();

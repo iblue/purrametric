@@ -75,6 +75,7 @@ export const PLANAR_SURFACE_FEATURE: FeatureModule<'planarSurface'> = {
   complete,
   Page: PlanarSurfacePage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'planarSurface',

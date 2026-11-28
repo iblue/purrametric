@@ -73,6 +73,7 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   complete: () => true,
   Page: SketchPage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'sketch',

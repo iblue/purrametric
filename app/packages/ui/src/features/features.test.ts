@@ -43,9 +43,11 @@ import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-f
 import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
 import {
   commonContinuity,
+  continuityTags,
   DEFAULT_CONTINUITY,
   DEFAULT_MEOW_STRENGTH,
   newMeowNurbs,
+  nextContinuity,
   withContinuity,
   withPieceContinuity,
 } from './meownurbs-feature';
@@ -576,10 +578,16 @@ function face(name: number, planar: boolean): Revived<FaceMesh> {
 /** The construction plane of the main view of `stateWithFaces`. */
 const PLANE = 30;
 
+/** The middle of the edge 5 of `stateWithFaces`, as the kernel reports it. */
+const EDGE_MIDDLE: [number, number, number] = [1, 2, 3];
+
+/** The middle of the line 7 of a sketch of `stateWithFaces`, as the kernel reports it. */
+const LINE_MIDDLE: [number, number, number] = [4, 5, 6];
+
 /**
  * The state of an app whose main view has a planar face 1 with a straight edge 5 and a curved face 2, both of the
- * solid 9, a sketch 20 with a region 6, a line 7, an arc 8 and an ellipse 10, and a construction plane 30, with a
- * selection; with `sheet` also the surface body 11 of the planar face 3.
+ * solid 9, a sketch 20 with a region 6, a line 7, an arc 8, an ellipse 10, a spline 11 and a text 12 (which has no
+ * middle), and a construction plane 30, with a selection; with `sheet` also the surface body 11 of the planar face 3.
  */
 function stateWithFaces(selection: readonly number[], sheet = false): AppState {
   const initial = createApp({
@@ -591,7 +599,14 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     specNames: SPEC_NAMES,
   }).store.getState();
   const empty = new Float32Array(0);
-  const edge = { edge: 5, curve: 'line' as const, indices: new Uint32Array(0), tangents: empty, curvatures: empty };
+  const edge = {
+    edge: 5,
+    curve: 'line' as const,
+    indices: new Uint32Array(0),
+    tangents: empty,
+    curvatures: empty,
+    middle: EDGE_MIDDLE,
+  };
   const frame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
   const region = { name: 6, positions: empty, triangles: new Uint32Array(0), inSketchProfile: true };
   const main = composeView(EMPTY_VIEW, {
@@ -610,10 +625,11 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
         frame,
         points: [],
         curves: [
-          { entity: 7, curve: 'line', polylines: [empty] },
-          { entity: 8, curve: 'circle', polylines: [empty] },
-          { entity: 10, curve: 'ellipse', polylines: [empty] },
-          { entity: 11, curve: 'nurbs', polylines: [empty] },
+          { entity: 7, curve: 'line', polylines: [empty], middle: LINE_MIDDLE },
+          { entity: 8, curve: 'circle', polylines: [empty], middle: [0, 0, 1] },
+          { entity: 10, curve: 'ellipse', polylines: [empty], middle: [0, 0, 2] },
+          { entity: 11, curve: 'nurbs', polylines: [empty], middle: [0, 0, 3] },
+          { entity: 12, curve: null, polylines: [empty], middle: null },
         ],
         regions: [region],
       },
@@ -2280,6 +2296,35 @@ describe('the meowNURBS feature', () => {
       { piece: 5, continuity: 'G3' },
     ]);
     expect(withPieceContinuity(all, 99, 'G3')).toEqual(all);
+  });
+
+  it('steps the continuity of a piece through the levels, after the highest the lowest again', () => {
+    const levels = ['G0', 'G1', 'G2', 'G3'] as const;
+    expect(levels.map((level) => nextContinuity(level))).toEqual(['G1', 'G2', 'G3', 'G0']);
+  });
+
+  it('tags every piece at its middle with its continuity, and a click on a tag steps the continuity of its piece', () => {
+    const tags = continuityTags(stateWithFaces([]), meow);
+    expect(tags.map(({ key, position, look, object }) => ({ key, position, look, object }))).toEqual([
+      { key: '7', position: LINE_MIDDLE, look: { kind: 'tag', text: 'meowNurbs.tag.G0' }, object: 7 },
+      { key: '5', position: EDGE_MIDDLE, look: { kind: 'tag', text: 'meowNurbs.tag.G2' }, object: 5 },
+    ]);
+    expect(tags.map((tag) => tag.clicked)).toEqual([
+      withPieceContinuity(meow, 7, 'G1'),
+      withPieceContinuity(meow, 5, 'G3'),
+    ]);
+    expect(FEATURES.meowNurbs.markers).toBe(continuityTags);
+  });
+
+  it('tags no piece the input does not show and no text of a sketch, which has no middle', () => {
+    const pieces = {
+      ...meow,
+      boundary: [
+        { piece: 99, continuity: 'G1' as const },
+        { piece: 12, continuity: 'G0' as const },
+      ],
+    };
+    expect(continuityTags(stateWithFaces([]), pieces)).toEqual([]);
   });
 
   it('holds its names in its fields and keeps the continuity of each piece when they are renamed', () => {
