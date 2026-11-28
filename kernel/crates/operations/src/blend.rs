@@ -114,7 +114,7 @@ use pm_geometry::{BlendSection, Coincidence, DomainLimit, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
 use pm_oriented_geometry::OrientedFaceRef;
-use pm_topology::{BodyId, CheckScope, EdgeId, FaceId, LaneRef, VertexId, World};
+use pm_topology::{BodyId, CheckScope, EdgeId, EdgeRef, FaceId, LaneRef, VertexId, World};
 
 use crate::EdgePieces;
 use definition::Chain;
@@ -428,7 +428,8 @@ pub enum BlendError {
     /// Two vertices of the body fall into one group of the sewing: the body has a detail below the minimum size.
     BelowMinimumSize(VertexId, VertexId),
     /// For a gap in the rim of a crossing face there is no single path along its cuts with the sheet, or the face
-    /// would be lost and rerouted at once.
+    /// would be lost and rerouted at once; or its cut with a face of the blend crosses the cut of another face of the
+    /// body with it, where the two would need a new edge between them.
     Unclosed(FaceId),
     /// The sheet passes through the face inside it, where both stay: the faces of the result would pass through each
     /// other. The blend breaks into a feature that does not border its strip: a bore just below the edge and parallel
@@ -1096,7 +1097,69 @@ fn run_rounds(
         faces = kept;
         splits.extend(sewn.splits);
     }
-    Ok(BlendResult { faces })
+    // A face of the blend whose sharp rims cross bounds no region: two faces of the body reach each other in its band
+    // without an edge between them. A property of the result once every round is sewn: a round may leave a rim
+    // that the next one takes away.
+    let first = rounds[0][0].edges[0];
+    match crossed_rims(world, &faces) {
+        Ok(None) => Ok(BlendResult { faces }),
+        Ok(Some(crossing)) => Err(BlendError::Unclosed(crossing)),
+        Err((beyond, why)) => Err(BlendError::IntersectionFailed(
+            BlendCell::Blend(first),
+            SewPartner::Face(beyond),
+            why,
+        )),
+    }
+}
+
+/// A face of the body beyond a sharp edge of the rim of one of `faces`, the faces of a blend in its result, where that
+/// edge crosses another sharp edge of the same rim away from the vertices of both: the rims of that face of the blend
+/// cross, and it bounds no region. The contact curves and the cross curves of a blend are laid out side by side and
+/// are smooth edges; the sharp edges of a face of the blend are its cuts with the faces that cap it or grow up to it.
+/// Two of those faces meet in an edge of the body between them, and where that edge pierces the blend the rim has a
+/// vertex. Faces without such an edge, which grew behind the overflows of both sides of a blend until they reached
+/// each other in its band, would need a new edge between them there, which the sewing does not build.
+///
+/// # Errors
+/// The face beyond the first of two edges whose intersection fails, with that failure.
+///
+/// # Cost
+/// Per pair of sharp edges of the rim of one face without a common vertex whose boxes meet, one intersection of two
+/// curves; for a face capped at both ends, the comparison of two boxes.
+fn crossed_rims(world: &World, faces: &[FaceId]) -> Result<Option<FaceId>, (FaceId, IntersectionError)> {
+    let share_a_vertex = |a: EdgeRef<'_>, b: EdgeRef<'_>| a.vertices().any(|v| b.vertices().any(|w| w.id() == v.id()));
+    let at_a_vertex =
+        |e: EdgeRef<'_>, x: Vec3, tol: f64| e.vertices().any(|v| x.coincides(v.point(), v.tolerance() + tol));
+    for &f in faces {
+        let mut sharp: Vec<EdgeRef<'_>> = Vec::new();
+        for edge in world.face(f).edges() {
+            if !edge.is_smooth() && !sharp.iter().any(|x| x.id() == edge.id()) {
+                sharp.push(edge);
+            }
+        }
+        for (k, &a) in sharp.iter().enumerate() {
+            let box_a = a.curve().bounding_box(a.t0(), a.t1());
+            for &b in &sharp[k + 1..] {
+                if share_a_vertex(a, b) || !b.curve().bounding_box(b.t0(), b.t1()).intersects(&box_a) {
+                    continue;
+                }
+                let beyond = a.faces().map(|g| g.id()).find(|&g| g != f).unwrap_or(f);
+                let tol = a.tolerance() + b.tolerance();
+                let x = a
+                    .curve()
+                    .intersect_curve(b.curve(), a.t0(), a.t1(), b.t0(), b.t1(), tol)
+                    .map_err(|why| (beyond, why))?;
+                let crosses = x.points.iter().any(|p| {
+                    let position = a.curve().eval(p.t);
+                    !at_a_vertex(a, position, tol) && !at_a_vertex(b, position, tol)
+                });
+                if crosses {
+                    return Ok(Some(beyond));
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The edges of the chains of `rounds`, in their order: what the call rounds after the round before them.

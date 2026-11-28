@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-26-164534: a plate of 194 by 168 by 51 with a round boss of r = 52.12 and height 145 on it; the edge at the foot of the boss rounded with r = 226 (Fillet 1), far wider than the plate and higher than the boss. Both contact curves lie beyond their supports all the way around: the sides of the plate grow up to the round, and so does the end of the boss; the wall of the boss and the top of the plate go."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 7
+edges = 13
+vertices = 8
+genus = 0
+volume = 5664673.7794106705
+area = 179927.74606134393
+centroid = [-37.75704227103286, 0.000000000271723190921313, -0.0000000006709181821624952]

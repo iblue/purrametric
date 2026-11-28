@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-26-164534 with its radius raised to 282, at which the kernel aborted: the part of the report, a plate of 194 by 168 by 51 with a round boss of r = 52.12 and height 145, the edge at the foot of the boss rounded (Fillet 1). At this radius the circle in which the round meets the end of the boss (r = 87.6) is wider than the plate (half its width 83.9): the end of the boss and two sides of the plate, which both grow up to the round, reach each other in its band. They would need a new edge between them; the kernel built the round with rims that cross, and checking the body aborted with the bug Inconsistent. Expected until that edge is built: the round fails with Unclosed."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 2898438.346153203
+area = 149527.09851755598
+centroid = [-16.346594760801818, -0.0000000000000019048948257438355, 0.0000000000000008127551256507032]
