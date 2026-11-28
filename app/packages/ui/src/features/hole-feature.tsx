@@ -640,6 +640,7 @@ export const HOLE_FEATURE: FeatureModule<'hole'> = {
   complete,
   Page: HolePage,
   measures: HOLE_MEASURES,
+  markers: null,
   commands: [
     command({
       id: 'hole',

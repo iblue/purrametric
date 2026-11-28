@@ -268,7 +268,8 @@ pub fn mesh_quality(quality: Option<MeshQualityView>) -> Result<MeshQuality, Ref
 /// Every edge and vertex of the mesh has a name in `world` (a state after a feature).
 ///
 /// # Cost
-/// The copy of the mesh into the envelope, one conversion to `f32` per coordinate.
+/// The copy of the mesh into the envelope, one conversion to `f32` per coordinate, one evaluation of the curve of each
+/// edge for its middle.
 fn face_mesh(
     mesh: &KernelMesh,
     world: &World,
@@ -298,6 +299,7 @@ fn face_mesh(
                 indices: writer.push_u32(&e.indices),
                 tangents: writer.push_f32(&flat(&e.tangents, None)),
                 curvatures: writer.push_f32(&flat(&e.curvatures, None)),
+                middle: world.edge(e.edge).middle().into(),
             })
             .collect(),
         vertices: mesh

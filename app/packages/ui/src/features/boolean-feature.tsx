@@ -150,6 +150,7 @@ export const BOOLEAN_FEATURE: FeatureModule<'boolean'> = {
   complete,
   Page: BooleanPage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'boolean',

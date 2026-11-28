@@ -719,6 +719,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'meowNurbs.cont.G1': 'G1 – Tangente',
   'meowNurbs.cont.G2': 'G2 – Krümmung',
   'meowNurbs.cont.G3': 'G3 – Krümmungsverlauf',
+  'meowNurbs.tag.G0': 'G0',
+  'meowNurbs.tag.G1': 'G1',
+  'meowNurbs.tag.G2': 'G2',
+  'meowNurbs.tag.G3': 'G3',
+  'meowNurbs.tagsHint':
+    'Klicke die Marke in der Mitte einer Kante in der Ansicht an, um ihre Stetigkeit zu ändern: G0, G1, G2, G3, dann wieder G0.',
   'meowNurbs.continuityHint':
     'G1 bis G3 gelten zur Fläche an der Kante; Kanten ohne Fläche daneben, Kanten zwischen zwei Flächen und Skizzenkurven nur G0.',
   'meowNurbs.guides': 'Leitkurven',

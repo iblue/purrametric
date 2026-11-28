@@ -171,6 +171,7 @@ export const TRIM_SURFACE_FEATURE: FeatureModule<'trimSurface'> = {
   complete,
   Page: TrimSurfacePage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'trimSurface',

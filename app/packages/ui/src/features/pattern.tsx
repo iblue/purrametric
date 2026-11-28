@@ -3,11 +3,12 @@
 // construction plane). Which direction or axis an object gives is the kernel's decision when the pattern regenerates.
 // Also the list of the instances to skip, which the user picks by the markers of the instances in the 3D view.
 import type { AxisChoice, BaseAxis, InstanceIndex, Revived } from '@purrametric/protocol';
+import { type AppState, shownAnswer } from '@purrametric/store';
 
 import { useAppState, useNameLabel, useTranslate } from '../context';
 import { ChoiceField, type ChoiceOption, type CodeOption, DirectionToggle, SelectionBox } from './fields';
 import { pageSeedParameters } from './vary';
-import type { PickedObject, SpecField } from './feature-module';
+import type { FeatureMarker, PickedObject, SpecField } from './feature-module';
 
 /** The least number of instances along a direction or in an arm: the bodies themselves, no copy. */
 export const MIN_INSTANCES = 1;
@@ -31,6 +32,33 @@ export function toggledSkip(skip: readonly Index[], index: Index): readonly Inde
   return skip.some((s) => sameInstance(s, index))
     ? skip.filter((s) => !sameInstance(s, index))
     : [...skip, { first: index.first, second: index.second }];
+}
+
+/**
+ * The markers of the instances of a pattern with the instances to skip of `spec`: every instance but the seed, skipped
+ * ones included, where the kernel placed it with the preview shown (or the one still in view while the next is
+ * pending), as a knob for one that is made and a ring for a skipped one. A click skips the instance or brings it back
+ * (see `toggledSkip`).
+ *
+ * # Preconditions
+ * None; without a page or a preview, none; a pattern whose instances cannot be placed has none.
+ */
+export function instanceMarkers<S extends { readonly skip: readonly Index[] }>(
+  state: Pick<AppState, 'mode'>,
+  spec: S,
+): readonly FeatureMarker<S>[] {
+  const { mode } = state;
+  const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
+  if (answer?.status !== 'shown') {
+    return [];
+  }
+  return answer.instances.map(({ index, position }) => ({
+    key: `${index.first}-${index.second}`,
+    position,
+    look: { kind: spec.skip.some((s) => sameInstance(s, index)) ? 'ring' : 'knob' },
+    object: null,
+    clicked: { ...spec, skip: toggledSkip(spec.skip, index) },
+  }));
 }
 
 /** A choice of a direction or an axis in the parameters of a pattern. */

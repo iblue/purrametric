@@ -215,6 +215,7 @@ export const LOFT_FEATURE: FeatureModule<'loft'> = {
   complete,
   Page: LoftPage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'loft',

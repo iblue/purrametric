@@ -62,6 +62,7 @@ export const DELETE_BODY_FEATURE: FeatureModule<'deleteBody'> = {
   complete,
   Page: DeleteBodyPage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'deleteBody',

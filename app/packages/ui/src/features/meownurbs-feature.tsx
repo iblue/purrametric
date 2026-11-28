@@ -1,18 +1,20 @@
 // The meowNURBS feature: a closed boundary of edges of bodies and curves of sketches filled with the fairest NURBS
 // surface, a surface body of its own. Each piece of the boundary has its own continuity with the face beside it (G0 to
-// G3), set in a list on the page, one row per piece, or for all pieces at once; optional guide curves draw the fill
-// toward them by a strength. Which pieces join into a loop, which face lies beside a piece and whether a continuity
-// can hold there the kernel decides.
+// G3), set in a list on the page, one row per piece, or for all pieces at once, or by a click on the tag with its
+// continuity at the middle of the piece in the 3D view; optional guide curves draw the fill toward them by a strength.
+// Which pieces join into a loop, which face lies beside a piece, whether a continuity can hold there and where the
+// middle of a piece lies the kernel decides.
 import type { ContinuityLevel, NameId } from '@purrametric/protocol';
-import { type AppState, inputView, viewObjects } from '@purrametric/store';
+import { type AppState, inputView, viewMiddle, viewObjects } from '@purrametric/store';
 import { useId } from 'react';
 
 import { command, inModel } from '../commands/command';
-import { useNameLabel, useTranslate } from '../context';
+import { useAppState, useNameLabel, useTranslate, useUiContext } from '../context';
 import { CONTINUITY_LEVELS } from '../evaluate/settings';
 import type { MessageKey } from '../i18n/i18n';
 import { ChoiceField, MeasureField, Section, SelectionBox } from './fields';
 import {
+  type FeatureMarker,
   type FeatureModule,
   type FeaturePageProps,
   fullPreview,
@@ -40,6 +42,14 @@ const LEVEL_LABELS: Readonly<Record<ContinuityLevel, MessageKey>> = {
   G1: 'meowNurbs.cont.G1',
   G2: 'meowNurbs.cont.G2',
   G3: 'meowNurbs.cont.G3',
+};
+
+/** The text of the tag of each level of continuity in the 3D view. */
+const TAG_TEXTS: Readonly<Record<ContinuityLevel, MessageKey>> = {
+  G0: 'meowNurbs.tag.G0',
+  G1: 'meowNurbs.tag.G1',
+  G2: 'meowNurbs.tag.G2',
+  G3: 'meowNurbs.tag.G3',
 };
 
 /** The options of a choice of a level of continuity. */
@@ -124,6 +134,51 @@ export function withPieceContinuity(spec: MeowSpec, piece: NameId, continuity: C
 }
 
 /**
+ * The level after `continuity` in the order of the levels, after the highest the lowest again: what a click on the tag
+ * of a piece makes of its continuity.
+ *
+ * # Preconditions
+ * None.
+ */
+export function nextContinuity(continuity: ContinuityLevel): ContinuityLevel {
+  const next = CONTINUITY_LEVELS[(CONTINUITY_LEVELS.indexOf(continuity) + 1) % CONTINUITY_LEVELS.length];
+  return next ?? DEFAULT_CONTINUITY;
+}
+
+/**
+ * The tags of the pieces of the boundary in the 3D view: each with the continuity of its piece, at the middle of the
+ * edge or the curve of a sketch in the input of the page as the kernel reports it, standing for the piece; a click on
+ * one steps the continuity of its piece to the next level (see `nextContinuity`). A piece the input does not show, or
+ * a text of a sketch, which has no middle, has no tag.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(pieces) lookups in the input view once it is indexed (see `viewMiddle`).
+ */
+export function continuityTags(
+  state: Pick<AppState, 'mode' | 'views'>,
+  spec: MeowSpec,
+): readonly FeatureMarker<MeowSpec>[] {
+  const view = inputView(state);
+  return spec.boundary.flatMap(({ piece, continuity }) => {
+    const middle = viewMiddle(view, piece);
+    return middle === null
+      ? []
+      : [
+          {
+            key: String(piece),
+            position: middle,
+            look: { kind: 'tag', text: TAG_TEXTS[continuity] },
+            object: piece,
+            clicked: withPieceContinuity(spec, piece, nextContinuity(continuity)),
+          },
+        ];
+  });
+}
+
+/**
  * The parameters of a new fill: what the selection holds of curves of sketches and edges as its boundary, in the order
  * selected, each at `DEFAULT_CONTINUITY`, no guides, `DEFAULT_MEOW_STRENGTH`.
  *
@@ -152,13 +207,23 @@ interface PieceRowProps {
   readonly change: (continuity: ContinuityLevel) => void;
 }
 
-/** A piece of the boundary by its label, with the choice of its continuity. */
+/**
+ * A piece of the boundary by its label, with the choice of its continuity. Hovering the row emphasizes the piece in the
+ * input of the page, and with it its tag in the 3D view; the row is emphasized while the piece is hovered, e.g. by its
+ * tag.
+ */
 function PieceRow({ piece, continuity, change }: PieceRowProps) {
   const t = useTranslate();
   const nameLabel = useNameLabel();
+  const { app } = useUiContext();
+  const hovered = useAppState((state) => state.hover === piece);
   const id = useId();
   return (
-    <div className="pm-row">
+    <div
+      className={`pm-row${hovered ? ' hover' : ''}`}
+      onPointerEnter={() => app.actions.setHover(piece, true)}
+      onPointerLeave={() => app.actions.setHover(null)}
+    >
       <label className="pm-label" htmlFor={id}>
         {nameLabel(piece)}
       </label>
@@ -213,6 +278,7 @@ function MeowNurbsPage({ spec, failure, change }: FeaturePageProps<'meowNurbs'>)
           />
         ))}
         <div className="pm-note">{t('meowNurbs.continuityHint')}</div>
+        <div className="pm-note">{t('meowNurbs.tagsHint')}</div>
       </Section>
       <Section title="meowNurbs.guides">
         <SelectionBox field={GUIDES} spec={spec} change={change} />
@@ -240,6 +306,7 @@ export const MEOW_NURBS_FEATURE: FeatureModule<'meowNurbs'> = {
   complete,
   Page: MeowNurbsPage,
   measures: null,
+  markers: continuityTags,
   commands: [
     command({
       id: 'meowNurbs',

@@ -23,6 +23,7 @@ function mesh(face: number, body: number): Revived<FaceMesh> {
         indices: Uint32Array.from([0, 1]),
         tangents: Float32Array.from([1, 0, 0, 1, 0, 0]),
         curvatures: new Float32Array(2),
+        middle: [0.5, 0, 0],
       },
     ],
     vertices: [{ vertex: 200 + face, index: 0 }],

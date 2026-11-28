@@ -76,6 +76,7 @@ export const EXTEND_SURFACE_FEATURE: FeatureModule<'extendSurface'> = {
   complete,
   Page: ExtendSurfacePage,
   measures: null,
+  markers: null,
   commands: [
     command({
       id: 'extendSurface',
