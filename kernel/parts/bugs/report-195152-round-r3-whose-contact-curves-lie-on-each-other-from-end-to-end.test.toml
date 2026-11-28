@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-07-195152: a loft with two older rounds; Fillet 7 rounds two edges with r = 3 and never came back (slow at r = 2). On one support the contact curves of two of its pieces lie on each other from end to end, 0.68 long, and are two curves of the sheet. The loop that splits a contact curve where another one ends on it took the end of the one curve for a place inside the other, because its foot lay beyond the parameter resolution from the end though the point is that end within its tolerance; the split changed nothing, and the loop asked again, without end. Expected: a corner at an end of a rim splits nothing, every round of the loop adds a split that was not there, and two rims on each other that neither share a curve nor end on each other fail with Unsupported.Strip."
+
+[fails]
+feature = "Fillet 7"
+error = "Operation.Blend.Unsupported.Strip"
+
+[[bodies]]
+name = "Loft 2 · Body()"
+shells = 1
+faces = 24
+edges = 58
+vertices = 36
+genus = 0
+volume = 399515.463714881
+area = 31682.60378930077
+centroid = [27.715129879786264, -0.16806468301858962, 1.1010975833894956]
