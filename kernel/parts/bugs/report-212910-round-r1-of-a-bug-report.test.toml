@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-27-212910 ("Fillet 1 does not build"): the last fillet of the part, r = 1 on 1 selected edge.'
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 17
+vertices = 10
+genus = 0
+volume = 144879.7801266975
+area = 30731.102529245018
+centroid = [-0.0000000000000021842333313981674, -6.492108072610225, 0.009088028204773899]

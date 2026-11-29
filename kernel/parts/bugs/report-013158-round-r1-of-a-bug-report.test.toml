@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-08-013158 ("Fillet not building"): the last fillet of the part, r = 1 on 2 selected edges.'
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 11
+edges = 25
+vertices = 16
+genus = 0
+volume = 1056977.87115549
+area = 66794.47175867314
+centroid = [0.1756673042835346, -37.94248290708367, 0.7203462565794734]

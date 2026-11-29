@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-14-100616 ("Kernel error when Fillet 3 ist at 36 mm"): the last fillet of the part, r = 35 on 1 selected edge, with KeepSurface.'
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 18
+vertices = 11
+genus = 0
+volume = 383388.5299898553
+area = 34388.21864084735
+centroid = [-0.000000000005859008363526535, -4.718526335659897, 27.70799469384493]

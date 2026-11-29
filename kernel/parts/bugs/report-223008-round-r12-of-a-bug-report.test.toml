@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-15-223008 ("Edge(Revolve 1 · Side(Sketch 1 / Arc 1), Fillet 1 · Blend(Edge(Revolve 1 · Side(… / Arc 1), Revolve 1 · Start(… ‹…: Twin, Bounded by(…, …, …, …, 2, 2, 2, 2)›)))) cannot be projected into the sketch ye"): the last fillet of the part, r = 12 on 2 selected edges.'
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 14
+edges = 28
+vertices = 16
+genus = 0
+volume = 649279.9476579697
+area = 66822.32298835811
+centroid = [-1.1179673534775325, -0.00975635328999073, 18.201511518090165]

@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-11-002734 ("Edge(Fillet 2 · Blend(Edge(Sweep 1 · Side(… / Arc 1, … / Line 1), Mirror 1 · Copy(… · Side(…, …)))), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketc"): the last fillet of the part, r = 10 on 1 selected edge.'
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 17
+edges = 43
+vertices = 26
+genus = 2
+volume = 8742.98805232373
+area = 7014.7312282360535
+centroid = [-0.00000000003122002929864973, 0.0, 16.671741296962193]

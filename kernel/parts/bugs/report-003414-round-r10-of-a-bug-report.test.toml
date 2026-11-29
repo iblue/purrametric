@@ -1,0 +1,12 @@
+description = """Bug report 2026-11-11-003414 ("Fillet on this edge gives 'The face {o0} could not be bounded again.'. Which face? Not filled in. Error message totally unclear. Nothing highlited. Also not a proper error message. And the fillet shou"): the last fillet of the part, r = 10 on 1 selected edge."""
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 16
+edges = 40
+vertices = 24
+genus = 2
+volume = 8773.156306776882
+area = 7023.981015644866
+centroid = [-0.00000000003227783268008912, 0.000000000001647063491548436, 16.78911412816362]
