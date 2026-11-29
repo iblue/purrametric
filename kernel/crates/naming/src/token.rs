@@ -176,10 +176,12 @@ pub enum Token {
     ConstructionPoint = 80,
     /// Feature: a meowNURBS fill, the fairest NURBS surface through a closed boundary of edges and curves.
     MeowNurbs = 81,
+    /// Feature: a sketch in the space of the part, whose points have three coordinates.
+    SpatialSketch = 82,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::MeowNurbs as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::SpatialSketch as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -265,6 +267,7 @@ impl Token {
         Token::Stroke,
         Token::ConstructionPoint,
         Token::MeowNurbs,
+        Token::SpatialSketch,
     ];
 
     /// The stored value.
@@ -371,6 +374,7 @@ impl Token {
             Token::Stroke => "Stroke",
             Token::ConstructionPoint => "ConstructionPoint",
             Token::MeowNurbs => "MeowNurbs",
+            Token::SpatialSketch => "SpatialSketch",
         }
     }
 }
@@ -446,7 +450,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 81] = [
+    const STORED: [(Token, u16); 82] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -528,6 +532,7 @@ mod tests {
         (Token::Stroke, 79),
         (Token::ConstructionPoint, 80),
         (Token::MeowNurbs, 81),
+        (Token::SpatialSketch, 82),
     ];
 
     #[test]

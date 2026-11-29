@@ -1,12 +1,13 @@
-//! The sketch feature: places a sketch in a plane, solves it and puts it with its regions into the state. Editing the
-//! sketch (entities, constraints, dragging) belongs to the sketch itself; the feature only decides where it lies and
-//! solves it when it regenerates.
+//! The sketch feature: places a sketch in a plane or in the space of the part, solves it and puts it with its regions
+//! into the state. Editing the sketch (entities, constraints, dragging) belongs to the sketch itself; the feature only
+//! decides where it lies and solves it when it regenerates.
 
 use std::sync::Arc;
 
 use pm_geometry::Frame;
 use pm_naming::{Name, Reference};
-use pm_sketch::{Derived, Sketch};
+use pm_numerics::Vec3;
+use pm_sketch::{Derived, Sketch, SketchSpace};
 
 use crate::error::FeatureError;
 use crate::feature::FeatureHeader;
@@ -15,9 +16,42 @@ use crate::reference::{Need, ReferenceError};
 use crate::regeneration::{Regeneration, resolve_parameter};
 use crate::state::{SketchEntry, State};
 
-/// A sketch in a plane.
+/// Where a sketch lies.
+#[derive(Clone, Debug)]
+pub enum SketchPlacement {
+    /// In the plane the choice gives; `flip` reverses its normal: the sketch looks at its plane from the other side.
+    Plane {
+        /// The plane.
+        choice: PlaneChoice,
+        /// Whether the normal is reversed.
+        flip: bool,
+    },
+    /// In the space of the part: the frame of the sketch is that of the world, the sketch is spatial.
+    Space,
+}
+
+impl SketchPlacement {
+    /// The face or construction plane of [`PlaneChoice::On`]; none for a base plane and the space.
+    pub fn reference(&self) -> Option<&Reference> {
+        match self {
+            SketchPlacement::Plane { choice, .. } => choice.reference(),
+            SketchPlacement::Space => None,
+        }
+    }
+
+    /// The reference to write, when it is refreshed.
+    fn reference_mut(&mut self) -> Option<&mut Reference> {
+        match self {
+            SketchPlacement::Plane { choice, .. } => choice.reference_mut(),
+            SketchPlacement::Space => None,
+        }
+    }
+}
+
+/// A sketch in a plane or in the space of the part.
 ///
-/// Invariant: the name of `sketch` is `name`. Established by [`SketchFeature::new`].
+/// Invariant: the name of `sketch` is `name`; the sketch is planar where the placement is a plane and spatial where it
+/// is the space. Established by [`SketchFeature::new`] and [`SketchFeature::spatial`].
 ///
 /// The frame of the stored sketch does not matter: the feature determines it from the plane at every regeneration,
 /// and the coordinates of the sketch are its own and do not change with it. The feature never writes the solved
@@ -31,8 +65,7 @@ use crate::state::{SketchEntry, State};
 pub struct SketchFeature {
     header: FeatureHeader,
     hidden: bool,
-    placement: PlaneChoice,
-    flip: bool,
+    placement: SketchPlacement,
     sketch: Arc<Sketch>,
 }
 
@@ -41,18 +74,51 @@ impl SketchFeature {
     /// and shown. `flip` reverses the normal: the sketch looks at its plane from the other side.
     ///
     /// # Preconditions
-    /// `sketch` is named `name`.
+    /// `sketch` is named `name` and planar.
     pub fn new(name: Name, placement: PlaneChoice, flip: bool, sketch: Sketch) -> SketchFeature {
+        SketchFeature::placed(
+            name,
+            SketchPlacement::Plane {
+                choice: placement,
+                flip,
+            },
+            sketch,
+        )
+    }
+
+    /// A sketch feature in the space of the part named `name` (e.g. 3D Sketch 1), not suppressed and shown.
+    ///
+    /// # Preconditions
+    /// `sketch` is named `name` and spatial.
+    pub fn spatial(name: Name, sketch: Sketch) -> SketchFeature {
+        SketchFeature::placed(name, SketchPlacement::Space, sketch)
+    }
+
+    /// A sketch feature named `name` with its placement, not suppressed and shown: [`SketchFeature::new`] or
+    /// [`SketchFeature::spatial`] by the placement. Fills a gap: a feature rebuilt with an edited sketch keeps where it
+    /// lies.
+    ///
+    /// # Preconditions
+    /// `sketch` is named `name`, planar for a plane and spatial for the space.
+    pub fn placed(name: Name, placement: SketchPlacement, sketch: Sketch) -> SketchFeature {
         assert!(
             *sketch.name() == name,
             "the sketch of {} carries the name of its feature",
             name.to_text()
         );
+        let space = match placement {
+            SketchPlacement::Plane { .. } => SketchSpace::Planar,
+            SketchPlacement::Space => SketchSpace::Spatial,
+        };
+        assert_eq!(
+            sketch.space(),
+            space,
+            "a sketch in a plane is planar, one in the space of the part spatial"
+        );
         SketchFeature {
             header: FeatureHeader::new(name),
             hidden: false,
             placement,
-            flip,
             sketch: Arc::new(sketch),
         }
     }
@@ -80,13 +146,8 @@ impl SketchFeature {
     }
 
     /// Where the sketch lies.
-    pub fn placement(&self) -> &PlaneChoice {
+    pub fn placement(&self) -> &SketchPlacement {
         &self.placement
-    }
-
-    /// True if the normal is reversed.
-    pub fn flip(&self) -> bool {
-        self.flip
     }
 
     /// The sketch as the application edited it: points, entities and constraints in its own coordinates.
@@ -94,7 +155,7 @@ impl SketchFeature {
         &self.sketch
     }
 
-    /// The references: the face or construction plane of [`PlaneChoice::On`], then the sources of the derivations
+    /// The references: the face or construction plane of [`PlaneChoice::On`] if it lies on one, then the sources of the derivations
     /// of the sketch ([`Sketch::sources`]).
     pub fn references(&self) -> Vec<&Reference> {
         self.placement
@@ -126,7 +187,8 @@ impl SketchFeature {
     ///    resolved with [`Need::One`]; a face whose surface is no plane is [`crate::ParameterError::NotPlanarFace`]) or
     ///    a construction plane.
     /// 2. **Frame** by the rule of the frame of a sketch ([`crate::ChosenPlane::frame`]), with the normal of the plane
-    ///    reversed with `flip`.
+    ///    reversed with `flip`; a sketch in the space of the part takes the frame of the world instead of steps 1 and
+    ///    2.
     /// 3. **Derivations** (a gap the plain steps leave): every source resolved with [`Need::Many`] in the input, and
     ///    what each derivation yields from its hits in the plane of the frame ([`State::derived`]).
     /// 4. **Solve** from the stored state, in that frame, with the derivations brought up to date
@@ -146,11 +208,15 @@ impl SketchFeature {
     /// The derivations (a resolution per source, a projection per curve), the solve, the regions, and for a face a box
     /// of it for the threshold of step 2, O(lanes of the face).
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let input = ctx.input();
-        let frame = self
-            .placement
-            .chosen(input, |_| ctx.resolve_among(0, &PlaneChoice::KINDS, Need::One))?
-            .frame(self.flip);
+        let frame = match &self.placement {
+            SketchPlacement::Plane { choice, flip } => {
+                let input = ctx.input();
+                choice
+                    .chosen(input, |_| ctx.resolve_among(0, &PlaneChoice::KINDS, Need::One))?
+                    .frame(*flip)
+            }
+            SketchPlacement::Space => world_frame(),
+        };
         let derived = self.derive(ctx, &frame)?;
         let solved = self
             .sketch
@@ -198,9 +264,19 @@ impl SketchFeature {
     /// For a face its resolution and a box of it, O(lanes of the face); for a construction plane its resolution; O(1)
     /// for a base plane.
     pub fn frame(&self, input: &State) -> Result<Frame, FeatureError> {
-        let chosen = self.placement.chosen(input, |reference| {
-            resolve_parameter(reference, 0, &PlaneChoice::KINDS, input, Need::One)
-        })?;
-        Ok(chosen.frame(self.flip))
+        match &self.placement {
+            SketchPlacement::Plane { choice, flip } => {
+                let chosen = choice.chosen(input, |reference| {
+                    resolve_parameter(reference, 0, &PlaneChoice::KINDS, input, Need::One)
+                })?;
+                Ok(chosen.frame(*flip))
+            }
+            SketchPlacement::Space => Ok(world_frame()),
+        }
     }
+}
+
+/// The frame of a sketch in the space of the part: that of the world.
+fn world_frame() -> Frame {
+    Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world are not parallel")
 }

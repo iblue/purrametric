@@ -110,7 +110,7 @@ pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution
 pub use regeneration::Regeneration;
 pub use revolve::{RevolveExtent, RevolveFeature};
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
-pub use sketch_feature::SketchFeature;
+pub use sketch_feature::{SketchFeature, SketchPlacement};
 pub use state::{PlaneEntry, PointEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};

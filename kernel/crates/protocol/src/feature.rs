@@ -23,6 +23,9 @@ pub enum FeatureSpec {
         /// Turn the normal: the sketch looks at its plane from the other side.
         flip: bool,
     },
+    /// A sketch in the space of the part: its points have three coordinates in the frame of the world, and it takes
+    /// points, lines, arcs and splines, no regions.
+    SpatialSketch,
     /// The profile of a planar sketch extruded along the normal of its plane or along the direction an object gives.
     Extrude {
         /// The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.

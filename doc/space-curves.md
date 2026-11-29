@@ -1,6 +1,6 @@
 # Curves in space: 3D sketch, helix, bridge curve and spline editing
 
-**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`) and 1.3 (arcs `083063c73`, the sketch fillet) of step 1. Next: increment 1.4.
+**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`), 1.3 (`083063c73`, `fe0233743`) and 1.4.1 of step 1. Next: the rule of the derivations in space (1.4.2).
 
 ## Goal
 
@@ -136,6 +136,23 @@ The same edit in the planar and in the spatial sketch (the planar sketch has no 
 
 **Not included:** a fillet between a line and an arc or between two arcs, a fillet of two entities picked instead of their corner, and the sketch chamfer. They come with the same rule of "tangent to both, the entities end where it touches them" once a case needs them.
 
+### 7. A spatial sketch takes the model as it is
+
+The planar sketch takes objects of the model by derivations: Convert projects them along its normal into its plane, Offset moves the projection sideways, Intersection takes the points where curves pierce the plane, Silhouette the outline of curved faces. **In a spatial sketch Convert is the identity: the sources stay where they are, in the frame of the sketch, and become the entity of their curve where the spatial sketch has its kind.** Everything else of Convert stays: the keys, the shared points of edges that meet at a vertex, a face standing for its edges, the sync at every regeneration. Offset, Intersection and Silhouette are projections onto the plane; a spatial sketch has none and refuses them with `PlanarOnly`.
+
+| Source | In the spatial sketch |
+|---|---|
+| a vertex, a point of an earlier sketch | a point at its place |
+| a straight edge, a line of a sketch | a line on the points of its ends |
+| an edge on a circle that is not closed, an arc of a sketch | an arc on its centre, its ends and its middle |
+| a face, a region of a sketch | its edges, as each of them |
+| a closed circle, an ellipse, a spline, a B-spline or intersection edge | open, see below |
+
+**Open:** the spatial sketch has no entity for a closed circle (a circle needs a plane, which the planar circle entity takes from its sketch) or for a curve that its points do not define (an ellipse in space, a B-spline edge, an intersection curve). The planar sketch has the same gap for B-spline edges (Convert of a B-spline edge is an open point of [sketch-spline.md](sketch-spline.md)). Two ways:
+
+1. **For now only what the table names**; the others are refused, as Convert refuses a B-spline edge today. The gap stays until a case needs it.
+2. **A fixed curve as an entity of its own:** a derived entity that carries the curve of its source instead of building it from points, with its ends as derived points. It takes `PointOnCurve` (the distance from its nearest point, by projection), tangency at its ends (its tangent there is given), serves as a piece of a path and as the partner of a bridge. It closes the gap in both kinds of sketch, but needs a residual by projection in the solver, which the solver has not yet.
+
 ## Order of the work
 
 Each step is usable on its own and leaves main green.
@@ -144,8 +161,10 @@ Each step is usable on its own and leaves main green.
    1. The quantities of the system in three components and the system in d dimensions; the planar sketch spatial-ready and unchanged (bit-identical results, all tests).
    2. The spatial sketch in `pm-sketch`: points, lines and splines through fit points, with the constraints of the table that need no arc (along x and y, parallel, perpendicular, collinear, equal length, midpoint, symmetric, point on a line, fix, the distances, the angle). What works in the plane is refused with `PlanarOnly`.
    3. Arcs in space with their implicit equations, tangent, G2, concentric, point on an arc, radius, opening angle (done, `083063c73`); the sketch fillet as an edit of both kinds of sketch (principle 6), with its operation in the protocol and a tool in the planar sketcher.
-   4. The spatial sketch feature: protocol, file, API, regeneration, derivations of the model taken as they are in space (points, edges), the constraints that are new kinds (along z, the distance in z, on a plane).
-   5. The UI: placing on the work planes of the frame, the axes through the last point, Tab for the work plane, as in the previous application.
+   4. The spatial sketch feature, in two parts:
+      1. The feature, the protocol, the file and the API: a sketch feature lies in a plane or in the space of the part (`SketchPlacement::Space`, the frame of the world, `FeatureSpec::SpatialSketch`, the token `SpatialSketch`), the file keeps the space of a sketch and the z of its points, and the constraints along z and the distance in z (`DepthLine`, `DepthPoints`, `DepthDistance`, refused with `SpatialOnly` in a planar sketch). Done.
+      2. Derivations of the model taken as they are in space (vertices, edges, curves and points of earlier sketches), and on a plane of the model: a decision with several cases (a straight edge, a circular one, a free-form curve), whose rule and table come first.
+   5. The UI: the command that creates a 3D sketch, placing on the work planes of the frame, the axes through the last point, Tab for the work plane, as in the previous application; the geometry of a dimension in space (the kernel measures the value in space, but its geometry is still that of the plane z = 0).
    6. Sweep and loft along it (principle 5, rows 3 and 4); the normals of a `SketchPath` of a spatial sketch, which are still z of the frame.
 2. **Helix** (principle 3) with the **sweep along it** (principle 5, rows 1 and 2).
 3. **Spline handles** (principle 2), in the planar and the spatial sketch: handle points, legs, the edit "show handle" at an end, dragging, G1 by `Parallel` on the leg, the change of the translator. UI: handles and legs drawn and draggable, the comb of the open sketch.

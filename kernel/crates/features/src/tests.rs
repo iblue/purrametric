@@ -626,10 +626,9 @@ fn a_replacement_adopts_suppression_and_hiding() {
     let Feature::Sketch(old) = &block.part.features()[0] else {
         panic!("the block starts with its sketch");
     };
-    let mut new = Feature::Sketch(SketchFeature::new(
+    let mut new = Feature::Sketch(SketchFeature::placed(
         old.header().name().clone(),
         old.placement().clone(),
-        old.flip(),
         old.sketch().clone(),
     ));
     new.adopt_settings(&block.part.features()[0]);

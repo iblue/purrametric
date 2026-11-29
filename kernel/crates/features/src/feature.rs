@@ -26,7 +26,7 @@ use crate::plane_feature::PlaneFeature;
 use crate::point_feature::PointFeature;
 use crate::regeneration::Regeneration;
 use crate::revolve::RevolveFeature;
-use crate::sketch_feature::SketchFeature;
+use crate::sketch_feature::{SketchFeature, SketchPlacement};
 use crate::state::State;
 use crate::sweep_feature::SweepFeature;
 use crate::thicken::ThickenFeature;
@@ -166,7 +166,10 @@ impl Feature {
     /// The kind of feature, the token of its name.
     pub fn kind(&self) -> Token {
         match self {
-            Feature::Sketch(_) => Token::Sketch,
+            Feature::Sketch(f) => match f.placement() {
+                SketchPlacement::Plane { .. } => Token::Sketch,
+                SketchPlacement::Space => Token::SpatialSketch,
+            },
             Feature::Extrude(_) => Token::Extrude,
             Feature::Revolve(_) => Token::Revolve,
             Feature::Sweep(_) => Token::Sweep,

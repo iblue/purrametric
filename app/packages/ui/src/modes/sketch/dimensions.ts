@@ -80,6 +80,7 @@ export function rangeOf(type: ValueConstraint['type']): ValueRange {
     case 'pointPointDistance':
     case 'horizontalDistance':
     case 'verticalDistance':
+    case 'depthDistance':
     case 'pointLineDistance':
     case 'lineLineDistance':
     case 'radius':
@@ -206,6 +207,7 @@ export function dimensionOnRefs(constraint: ValueConstraint): NewDimension {
     case 'pointPointDistance':
     case 'horizontalDistance':
     case 'verticalDistance':
+    case 'depthDistance':
       return { ...constraint, a: r(constraint.a), b: r(constraint.b) };
     case 'pointLineDistance':
       return { ...constraint, point: r(constraint.point), line: r(constraint.line) };

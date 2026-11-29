@@ -990,10 +990,9 @@ fn with_open_sketch(part: &Part, open: &OpenSketch) -> Part {
     let Feature::Sketch(old) = &part.features()[at] else {
         panic!("the feature of the open sketch is a sketch feature");
     };
-    let mut feature = Feature::Sketch(SketchFeature::new(
+    let mut feature = Feature::Sketch(SketchFeature::placed(
         old.header().name().clone(),
         old.placement().clone(),
-        old.flip(),
         open.history.current().clone(),
     ));
     feature.adopt_settings(&part.features()[at]);

@@ -18,6 +18,9 @@ export function constraintKindKey(constraint: ViewConstraint): MessageKey {
     case 'verticalLine':
     case 'verticalPoints':
       return 'constraint.vertical';
+    case 'depthLine':
+    case 'depthPoints':
+      return 'constraint.depth';
     case 'pointPointDistance':
     case 'pointLineDistance':
     case 'lineLineDistance':
@@ -35,6 +38,7 @@ export function constraintKindKey(constraint: ViewConstraint): MessageKey {
     case 'fix':
     case 'horizontalDistance':
     case 'verticalDistance':
+    case 'depthDistance':
     case 'angle':
     case 'radius':
     case 'diameter':
@@ -58,6 +62,7 @@ function dimensionKey(constraint: ValueConstraint): MessageKey {
     case 'lineLineDistance':
     case 'horizontalDistance':
     case 'verticalDistance':
+    case 'depthDistance':
       return 'dimension.length';
   }
 }

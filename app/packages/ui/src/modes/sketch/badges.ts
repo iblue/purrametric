@@ -13,6 +13,7 @@ import type { Inference } from './snap';
 export type BadgeSymbol =
   | 'horizontal'
   | 'vertical'
+  | 'depth'
   | 'parallel'
   | 'perpendicular'
   | 'collinear'
@@ -66,6 +67,12 @@ const MARK_DASH: readonly number[] = [2, 1.5];
 const SYMBOLS: Readonly<Record<BadgeSymbol, readonly Mark[]>> = {
   horizontal: [{ type: 'line', from: [-5, 0], to: [5, 0] }],
   vertical: [{ type: 'line', from: [0, -5], to: [0, 5] }],
+  // The z axis as an oblique view draws it, with the end of an arrow pointing to it.
+  depth: [
+    { type: 'line', from: [-4, 4], to: [4, -4] },
+    { type: 'line', from: [4, -4], to: [0, -4] },
+    { type: 'line', from: [4, -4], to: [4, 0] },
+  ],
   parallel: [
     { type: 'line', from: [-5, 4], to: [-1, -4] },
     { type: 'line', from: [1, 4], to: [5, -4] },
@@ -129,6 +136,9 @@ export function constraintSymbol(constraint: ViewConstraint): BadgeSymbol | null
     case 'verticalLine':
     case 'verticalPoints':
       return 'vertical';
+    case 'depthLine':
+    case 'depthPoints':
+      return 'depth';
     case 'equalLength':
     case 'equalRadius':
       return 'equal';
@@ -147,6 +157,7 @@ export function constraintSymbol(constraint: ViewConstraint): BadgeSymbol | null
     case 'lineLineDistance':
     case 'horizontalDistance':
     case 'verticalDistance':
+    case 'depthDistance':
     case 'angle':
     case 'radius':
     case 'diameter':

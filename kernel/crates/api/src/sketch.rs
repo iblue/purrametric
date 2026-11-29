@@ -1075,6 +1075,8 @@ fn constraint_of<R, Q: Clone, X>(
         S::HorizontalPoints { a, b } => Constraint::Geometric(G::HorizontalPoints { a: r(a)?, b: r(b)? }),
         S::VerticalLine { line } => Constraint::Geometric(G::VerticalLine { line: r(line)? }),
         S::VerticalPoints { a, b } => Constraint::Geometric(G::VerticalPoints { a: r(a)?, b: r(b)? }),
+        S::DepthLine { line } => Constraint::Geometric(G::DepthLine { line: r(line)? }),
+        S::DepthPoints { a, b } => Constraint::Geometric(G::DepthPoints { a: r(a)?, b: r(b)? }),
         S::Parallel { line_a, line_b } => Constraint::Geometric(G::Parallel {
             line_a: r(line_a)?,
             line_b: r(line_b)?,
@@ -1136,6 +1138,11 @@ fn constraint_of<R, Q: Clone, X>(
             b: r(b)?,
             value: *value,
         }),
+        S::DepthDistance { a, b, value } => Constraint::Value(V::DepthDistance {
+            a: r(a)?,
+            b: r(b)?,
+            value: *value,
+        }),
         S::Angle {
             line_a,
             line_b,
@@ -1172,6 +1179,8 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
             G::HorizontalPoints { a, b } => S::HorizontalPoints { a: r(a), b: r(b) },
             G::VerticalLine { line } => S::VerticalLine { line: r(line) },
             G::VerticalPoints { a, b } => S::VerticalPoints { a: r(a), b: r(b) },
+            G::DepthLine { line } => S::DepthLine { line: r(line) },
+            G::DepthPoints { a, b } => S::DepthPoints { a: r(a), b: r(b) },
             G::Parallel { line_a, line_b } => S::Parallel {
                 line_a: r(line_a),
                 line_b: r(line_b),
@@ -1232,6 +1241,11 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
                 value: *value,
             },
             V::VerticalDistance { a, b, value } => S::VerticalDistance {
+                a: r(a),
+                b: r(b),
+                value: *value,
+            },
+            V::DepthDistance { a, b, value } => S::DepthDistance {
                 a: r(a),
                 b: r(b),
                 value: *value,

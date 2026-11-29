@@ -80,7 +80,7 @@ impl Sketch {
     }
 
     /// An empty sketch in `space`, with its origin.
-    fn in_space(name: Name, frame: Frame, space: SketchSpace) -> Sketch {
+    pub(crate) fn in_space(name: Name, frame: Frame, space: SketchSpace) -> Sketch {
         assert!(!frame.is_mirrored(), "the frame of a sketch is right-handed");
         let mut points = Arena::new();
         let origin_name = Sketch::origin_name(&name);

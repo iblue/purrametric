@@ -13,7 +13,7 @@ use crate::constraint::Constraint;
 use crate::derivation::{Derivation, DerivationKind};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 
 /// A point of the content: its name and its solved position in the coordinates of the sketch.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +71,8 @@ pub struct ContentConstraint {
 /// references and kinds and requires the rest.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchContent {
+    /// The space the sketch lies in.
+    pub space: SketchSpace,
     /// The next number of every kind of object.
     pub counters: NameCounters,
     /// The next number of a piece after a split or trim.
@@ -93,6 +95,7 @@ impl Sketch {
     /// O(points + entities + constraints), one allocation per list.
     pub fn content(&self) -> SketchContent {
         SketchContent {
+            space: self.space(),
             counters: self.counters().clone(),
             next_piece: self.next_piece(),
             derivations: self
@@ -154,7 +157,7 @@ impl Sketch {
     /// # Cost
     /// O(objects) for building, then one solve and one analysis.
     pub fn from_content(name: Name, frame: Frame, content: SketchContent) -> Result<Sketch, SketchError> {
-        let mut sketch = Sketch::new(name, frame);
+        let mut sketch = Sketch::in_space(name, frame, content.space);
         sketch.restore_counters(content.counters, content.next_piece);
         for derivation in content.derivations {
             assert!(!derivation.sources.is_empty(), "a derivation has at least one source");

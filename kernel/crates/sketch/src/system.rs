@@ -991,6 +991,17 @@ impl Builder<'_> {
         }
     }
 
+    /// The distance of `b` from `a` along `axis`, in the direction they have where signs are taken from.
+    fn axis_distance(&self, a: SketchPointId, b: SketchPointId, axis: Axis, value: f64) -> Equation {
+        let (ca, cb) = (self.column(a) + axis.index(), self.column(b) + axis.index());
+        Equation::Coordinate {
+            a: ca,
+            b: cb,
+            sign: sign_of(self.signs[cb] - self.signs[ca]),
+            value,
+        }
+    }
+
     /// The signed distance of `point` from the straight line through `line` in the plane, where signs are taken from.
     fn side(&self, line: LineColumns, point: Vec3) -> f64 {
         let s = self.at(line.start);
@@ -1215,7 +1226,6 @@ impl Builder<'_> {
         use GeometricConstraint as G;
         use ValueConstraint as V;
         let owner = Some(id);
-        let coordinate = |a: usize, b: usize, sign: f64, value: f64| Equation::Coordinate { a, b, sign, value };
         let equation = match constraint {
             Constraint::Geometric(g) => match *g {
                 G::HorizontalLine { line } => {
@@ -1228,6 +1238,11 @@ impl Builder<'_> {
                     return self.along(id, l.start, l.end, Axis::Y);
                 }
                 G::VerticalPoints { a, b } => return self.along(id, self.column(a), self.column(b), Axis::Y),
+                G::DepthLine { line } => {
+                    let l = self.line(line);
+                    return self.along(id, l.start, l.end, Axis::Z);
+                }
+                G::DepthPoints { a, b } => return self.along(id, self.column(a), self.column(b), Axis::Z),
                 G::Parallel { line_a, line_b } => self.parallel(line_a, line_b),
                 G::Perpendicular { line_a, line_b } => Equation::Perpendicular {
                     a: self.line(line_a),
@@ -1358,14 +1373,9 @@ impl Builder<'_> {
                     }
                     return;
                 }
-                V::HorizontalDistance { a, b, value } => {
-                    let (ca, cb) = (self.column(a), self.column(b));
-                    coordinate(ca, cb, sign_of(self.signs[cb] - self.signs[ca]), value)
-                }
-                V::VerticalDistance { a, b, value } => {
-                    let (ca, cb) = (self.column(a) + 1, self.column(b) + 1);
-                    coordinate(ca, cb, sign_of(self.signs[cb] - self.signs[ca]), value)
-                }
+                V::HorizontalDistance { a, b, value } => self.axis_distance(a, b, Axis::X, value),
+                V::VerticalDistance { a, b, value } => self.axis_distance(a, b, Axis::Y, value),
+                V::DepthDistance { a, b, value } => self.axis_distance(a, b, Axis::Z, value),
                 V::Angle {
                     line_a,
                     line_b,

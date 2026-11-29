@@ -72,6 +72,9 @@ pub enum SketchError {
     /// a text, a shape, split, trim, extend, a derivation and the tangency of an arc anywhere but at an end it shares,
     /// which work in the plane. The entity or the one operated on, if there is one.
     PlanarOnly(Option<Name>),
+    /// The constraint exists only in a spatial sketch, and the sketch is planar: along the z axis and the distance in
+    /// z, which a planar sketch, whose points have z = 0, has not. The line or the first point it refers to.
+    SpatialOnly(Name),
     /// Objects a derivation no longer yields (its source changed, e.g. an edge left the face it was converted from)
     /// while constraints or entities of the user still use them. Sorted.
     Lost(Vec<Name>),

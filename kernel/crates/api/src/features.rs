@@ -17,8 +17,8 @@ use pm_features::{
     ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
     PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
     PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
-    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature, State,
-    SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
+    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature,
+    SketchPlacement, State, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
     ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
@@ -42,7 +42,7 @@ use pm_protocol::feature::{
     ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
-use pm_sketch::Sketch;
+use pm_sketch::{Sketch, SketchSpace};
 
 use crate::errors::{Refusal, error_view, warning_view};
 use crate::evaluate::{kernel_level, level_view};
@@ -233,9 +233,12 @@ fn kernel_draft(draft: Draft) -> KernelDraft {
 /// The parameters of a feature as the UI sets them.
 pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
     match feature {
-        Feature::Sketch(f) => FeatureSpec::Sketch {
-            placement: choice_view(f.placement(), names),
-            flip: f.flip(),
+        Feature::Sketch(f) => match f.placement() {
+            SketchPlacement::Plane { choice, flip } => FeatureSpec::Sketch {
+                placement: choice_view(choice, names),
+                flip: *flip,
+            },
+            SketchPlacement::Space => FeatureSpec::SpatialSketch,
         },
         Feature::Extrude(f) => FeatureSpec::Extrude {
             profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
@@ -870,6 +873,7 @@ fn end_view(end: &KernelEnd, names: &mut NameTable) -> EndCondition {
 fn kind_of(spec: &FeatureSpec) -> Token {
     match spec {
         FeatureSpec::Sketch { .. } => Token::Sketch,
+        FeatureSpec::SpatialSketch => Token::SpatialSketch,
         FeatureSpec::Extrude { .. } => Token::Extrude,
         FeatureSpec::Revolve { .. } => Token::Revolve,
         FeatureSpec::Sweep { .. } => Token::Sweep,
@@ -925,6 +929,15 @@ pub fn build_feature(
                 _ => Sketch::new(name.clone(), KernelPlane::Top.frame(false)),
             };
             Ok(Feature::Sketch(SketchFeature::new(name, placement, *flip, sketch)))
+        }
+        FeatureSpec::SpatialSketch => {
+            // The frame of the stored sketch does not matter, as for a sketch in a plane: the feature places it in the
+            // frame of the world.
+            let sketch = match previous {
+                Some(Feature::Sketch(f)) if f.sketch().space() == SketchSpace::Spatial => f.sketch().clone(),
+                _ => Sketch::new_spatial(name.clone(), KernelPlane::Top.frame(false)),
+            };
+            Ok(Feature::Sketch(SketchFeature::spatial(name, sketch)))
         }
         FeatureSpec::Extrude {
             profile,
@@ -1661,7 +1674,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             placement: PlaneChoice::On { reference },
             ..
         }) => found.push(*reference),
-        Some(FeatureSpec::Sketch { .. }) => {}
+        Some(FeatureSpec::Sketch { .. } | FeatureSpec::SpatialSketch) => {}
         Some(FeatureSpec::Plane { definition, .. }) => found.extend(definition_names(definition)),
         Some(FeatureSpec::Point { definition }) => found.extend(definition.references()),
         Some(FeatureSpec::Extrude {
