@@ -40,8 +40,6 @@ pub(super) trait V3: Sized + Copy {
     fn angle_to(self, other: Self) -> f64;
     /// A vector perpendicular to this one.
     fn any_perp(self) -> Self;
-    /// Coordinate c (0 to 2).
-    fn c(self, c: usize) -> f64;
 }
 
 impl V3 for Vec3 {
@@ -81,13 +79,6 @@ impl V3 for Vec3 {
             Vec3::Z
         };
         self.cross(other)
-    }
-    fn c(self, c: usize) -> f64 {
-        match c {
-            0 => self.x,
-            1 => self.y,
-            _ => self.z,
-        }
     }
 }
 
@@ -568,23 +559,6 @@ fn segments_meet(p: Vec2, q: Vec2, r: Vec2, s: Vec2) -> Option<bool> {
         .into_iter()
         .find(|&(d, c, a, b)| d == 0 && in_box(a, b, c))
         .map(|_| true)
-}
-
-/// The smallest eigenvector of the scatter of points about their centre, and the centre.
-pub(super) fn scatter_axes(pts: &[Vec3]) -> (Vec3, [f64; 3], [Vec3; 3]) {
-    let centre = pts.iter().fold(Vec3::ZERO, |s, &p| s + p) * (1.0 / pts.len().max(1) as f64);
-    let mut m = [[0.0; 3]; 3];
-    for &p in pts {
-        let q = p - centre;
-        for (i, row) in m.iter_mut().enumerate() {
-            for (j, v) in row.iter_mut().enumerate() {
-                *v += q.c(i) * q.c(j);
-            }
-        }
-    }
-    let row = |i: usize| Vec3::new(m[i][0], m[i][1], m[i][2]);
-    let (vals, vecs) = pm_numerics::Mat3::from_rows(row(0), row(1), row(2)).symmetric_eigen();
-    (centre, vals, vecs)
 }
 
 /// The square root (re-exported for the solver).

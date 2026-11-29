@@ -15,7 +15,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3, asin, cos, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, Facing, World};
 
-use super::tests::{angle_of, circle, connection, polygon, regular, ring, sheet, square, vertex_at};
+use super::tests::{angle_of, circle, connection, polygon, regular, ring, sheet, sheets, square, vertex_at};
 use super::{LoftCell, LoftEnds, LoftError, LoftPoint, SheetConnection, SheetGuide};
 use crate::prelude::*;
 use crate::tests::{assert_mesh_encloses, entity, name, name_edges_and_vertices, segment};
@@ -354,7 +354,15 @@ fn sheets_against_solid(sections: impl Fn(&mut World) -> Vec<BodyId>) -> (World,
     let mut world = World::new();
     let bodies = sections(&mut world);
     let sheets = world
-        .loft_sheets(&bodies, LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer())
+        .loft_surface(
+            &mut sheets(&bodies),
+            LoftEnds::NONE,
+            None,
+            &[],
+            &[],
+            name(Token::Body, 2),
+            namer(),
+        )
         .expect("the sheets of the sections");
     for &b in &bodies {
         world.remove_body(b);
@@ -428,8 +436,8 @@ fn a_loft_of_sheets_is_never_asked_for_a_cap_and_fails_as_the_solid() {
     let b = sheet(&mut world, &[square(4.0)], 4.0, false);
     let mut cells = Vec::new();
     world
-        .loft_sheets(
-            &[a, b],
+        .loft_surface(
+            &mut sheets(&[a, b]),
             LoftEnds::NONE,
             None,
             &[],
@@ -454,7 +462,15 @@ fn a_loft_of_sheets_is_never_asked_for_a_cap_and_fails_as_the_solid() {
     // Two sections in one plane are too short for sheets as for a solid.
     let c = sheet(&mut world, &[square(4.0)], 4.0, false);
     assert_eq!(
-        world.loft_sheets(&[b, c], LoftEnds::NONE, None, &[], &[], name(Token::Body, 3), namer()),
+        world.loft_surface(
+            &mut sheets(&[b, c]),
+            LoftEnds::NONE,
+            None,
+            &[],
+            &[],
+            name(Token::Body, 3),
+            namer()
+        ),
         Err(LoftError::TooShort(1))
     );
 }
@@ -1125,7 +1141,7 @@ fn the_side_edge_along_a_guide_is_planned_as_the_guide() {
     let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
     let guides = [meridian(Vec3::X), meridian(-Vec3::X)];
     let rails = world
-        .loft_rails(&[a, b], LoftEnds::NONE, None, &[], &guides)
+        .loft_rails(&sheets(&[a, b]), LoftEnds::NONE, None, &[], &guides)
         .expect("matches");
     assert_eq!(rails.len(), 2);
     let mut by_guide: Vec<(Option<usize>, Option<usize>)> = rails.iter().map(|r| (r.connection, r.guide)).collect();
@@ -1395,7 +1411,7 @@ fn the_sheets_of_a_loft_to_a_point_are_its_side_faces() {
         end: Some(point(Vec3::new(0.0, 0.0, 3.0))),
     };
     let sheets = world
-        .loft_sheets(&[a], top, None, &[], &[], name(Token::Body, 2), namer())
+        .loft_surface(&mut sheets(&[a]), top, None, &[], &[], name(Token::Body, 2), namer())
         .expect("a loft");
     world.remove_body(a);
     name_edges_and_vertices(&mut world);
@@ -1439,7 +1455,7 @@ fn the_rails_of_a_loft_to_a_point_run_through_the_corners_of_its_sheet() {
         start: None,
         end: Some(point(Vec3::new(0.0, 0.0, 3.0))),
     };
-    let rails = world.loft_rails(&[a], top, None, &[], &[]).expect("matches");
+    let rails = world.loft_rails(&sheets(&[a]), top, None, &[], &[]).expect("matches");
     assert_eq!(rails.len(), 4, "a side edge per corner");
     assert!(rails.iter().all(|r| r.points.len() == 1), "a point per sheet");
 }

@@ -166,6 +166,8 @@ describe('the codes of a loft', () => {
       'Operation.Loft.GuideReverses',
       'Operation.Loft.GuideCorner',
       'Parameter.GuidesBranch',
+      'Parameter.SectionBranches',
+      'Operation.Loft.SectionFolds',
     ];
     for (const locale of LOCALES) {
       for (const code of codes) {

@@ -1000,7 +1000,7 @@ describe('newLoft', () => {
     expect(connections?.remove(spec, { kind: 'name', name: 30 }).connections).toEqual([]);
   });
 
-  it('takes one point of a sketch as its start, which a new pick replaces and the same pick clears', () => {
+  it('takes one point of a sketch or a vertex as its start, which a new pick replaces and the same pick clears', () => {
     const state = stateWithFaces([]);
     const spec = newLoft(state, 'solid');
     const start = FEATURES.loft.fields(spec).find((field) => field.id === 'start');
@@ -1008,7 +1008,8 @@ describe('newLoft', () => {
     expect(picked?.start).toBe(12);
     expect(picked && start?.pick(picked, { kind: 'sketchPoint', name: 13 }, state)?.start).toBe(13);
     expect(picked && start?.pick(picked, { kind: 'sketchPoint', name: 12 }, state)?.start).toBeNull();
-    expect(start?.pick(spec, { kind: 'vertex', name: 3 }, state)).toBeNull();
+    expect(start?.pick(spec, { kind: 'vertex', name: 3 }, state)?.start).toBe(3);
+    expect(start?.pick(spec, { kind: 'edge', name: 3 }, state)).toBeNull();
     expect(picked && start?.remove(picked, { kind: 'name', name: 12 }).start).toBeNull();
     expect(picked && start?.items(picked)).toEqual([{ kind: 'name', name: 12 }]);
   });
@@ -1056,13 +1057,13 @@ describe('newLoft', () => {
     ]);
   });
 
-  it('builds sheets of sections of regions or curves, without an operation, and drops the curves for a solid', () => {
+  it('builds sheets of sections of regions, curves or edges, without an operation, and drops them for a solid', () => {
     const state = stateWithFaces([]);
     const solid = { ...newLoft(state, 'solid'), profile: [6] };
     const surface = withResultKind(solid, 'surface', state);
     expect(surface.result).toEqual({ type: 'surface' });
     const sections = FEATURES.loft.fields(surface).find((field) => field.id === 'regions');
-    expect(sections?.kinds).toEqual(['region', 'sketchCurve']);
+    expect(sections?.kinds).toEqual(['region', 'sketchCurve', 'edge']);
     expect(sections?.hint).toBe('loft.contourSectionsHint');
     expect(FEATURES.loft.fields(solid).find((field) => field.id === 'regions')?.kinds).toEqual(['region']);
     const withCurve = sections?.pick(surface, { kind: 'sketchCurve', name: 14 }, state);
@@ -1071,7 +1072,18 @@ describe('newLoft', () => {
     // A scope takes no pick while the loft builds sheets.
     const scope = FEATURES.loft.fields(surface).find((field) => field.id === 'scope');
     expect(scope?.pick(surface, { kind: 'face', name: 10 }, state)).toBeNull();
-    expect(withCurve && withResultKind(withCurve, 'solid', state)).toEqual(solid);
+    const withEdge = withCurve && sections?.pick(withCurve, { kind: 'edge', name: 15 }, state);
+    expect(withEdge?.profile).toEqual([6, 14, 15]);
+    expect(withEdge && withResultKind(withEdge, 'solid', state)).toEqual(solid);
+  });
+
+  it('takes the selected edges into the sections of new sheets, besides regions and curves', () => {
+    // 6 is a region, 7 and 8 are curves of a sketch, 5 is an edge, 1 is a face.
+    const state = stateWithFaces([7, 5, 1, 6, 8]);
+    expect(newLoft(state, 'surface').profile).toEqual([7, 5, 6, 8]);
+    expect(newLoft(state, 'solid').profile).toEqual([6]);
+    // Other features that build sheets take no edges into their profile.
+    expect(selectedProfile(state, 'surface')).toEqual([7, 6, 8]);
   });
 });
 

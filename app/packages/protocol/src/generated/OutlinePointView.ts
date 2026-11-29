@@ -2,16 +2,16 @@
 import type { NameId } from "./NameId";
 
 /**
- * A place on the outer loop of the profile of a section of a loft: the entity and the fraction of its range as a
- * connection names it ([`ProfilePointSpec`]), and the point in space.
+ * A place on the contour of a section of a loft: the entity or the edge and the fraction of its range as a connection
+ * names it ([`ProfilePointSpec`]), and the point in space.
  */
 export type OutlinePointView = { 
 /**
- * The entity.
+ * The entity or the edge.
  */
 entity: NameId, 
 /**
- * The fraction of the range of its curve.
+ * The fraction of the range of its curve or of the edge.
  */
 at: number, 
 /**

@@ -12,7 +12,6 @@
 
 use pm_numerics::{acos, cos, sin};
 
-use super::support::scatter_axes;
 use super::*;
 
 /// Samples of a piece's length table.
@@ -147,9 +146,9 @@ pub(super) fn fill_plane(
     pts: &[Vec3],
     four_sided: bool,
 ) -> (Option<Domain>, f64) {
-    let (centre, vals, vecs) = scatter_axes(pts);
-    let k = (0..3).min_by(|&a, &b| vals[a].total_cmp(&vals[b])).unwrap_or(0);
-    let mut dirs = vec![vecs[k]];
+    let scatter = pm_numerics::Scatter::of(pts.iter().map(|&p| (p, 1.0)));
+    let centre = scatter.centre;
+    let mut dirs = vec![scatter.axes[0]];
     let mut avg = Vec3::ZERO;
     for fe in chain {
         if let Some(b) = src.beside(fe.edge) {

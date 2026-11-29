@@ -157,6 +157,8 @@ mod hollow_tests;
 #[cfg(test)]
 mod knit_tests;
 #[cfg(test)]
+mod loft_edge_tests;
+#[cfg(test)]
 mod loft_tests;
 #[cfg(test)]
 mod meownurbs_tests;

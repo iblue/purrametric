@@ -143,7 +143,7 @@ A section is what the profile contains from one sketch: its regions, which form 
 | copy of an edge of the last section | `EndEdge(Entity)` |
 | side edges, vertices | implicit |
 
-The operation is `loft_sheets`: the loft of the solid without caps, then the splitting of the sheet into bodies by shells (`sheet_bodies`), because the chain of the outer contours and each chain of holes share no edge without caps. `LoftError::Reverses` stays: the side faces must leave the first and the last section toward one side, because from that follows where their front side lies (away from the enclosed area, as for the solid).
+The operation is `loft_surface` (built as `loft_sheets`, merged with `loft_curves` into one entry once sections of edges came, see below): the loft of the solid without caps, then the splitting of the sheet into bodies by shells (`sheet_bodies`), because the chain of the outer contours and each chain of holes share no edge without caps. `LoftError::Reverses` stays: the side faces must leave the first and the last section toward one side, because from that follows where their front side lies (away from the enclosed area, as for the solid).
 
 #### Open sections
 
@@ -163,16 +163,47 @@ The operation is `loft_sheets`: the loft of the solid without caps, then the spl
 | names of the boundary edges | `SideEdge(points…)` after the points of the sketch at the ends, one per section; where the joints of a guide split the boundary edge, plus the pieces of the guides as for the side face next to it | table of names in section 4 |
 | open and closed mixed | `ParameterError::SectionsOpenAndClosed` | table above |
 
-This is built in the matching and in the construction of the loft in `pm-operations`: a section is a sheet or a profile of curves (`CurveProfile`), a matched chain carries whether it is closed, and everything that counts around the loop (side edges, smooth transitions, the stretches of the guides between sharp side edges) counts from end to end for an open chain. The operation is `loft_curves`, the side edges for the connectors are delivered by `loft_curve_rails`. In the feature, sections of open chains become `CurveProfile` instead of sheets.
+This is built in the matching and in the construction of the loft in `pm-operations`: a section is a sheet or a profile of curves (`CurveProfile`), a matched chain carries whether it is closed, and everything that counts around the loop (side edges, smooth transitions, the stretches of the guides between sharp side edges) counts from end to end for an open chain. The operation is `loft_surface` (built as `loft_curves`), the side edges for the connectors are delivered by `loft_rails` (built as `loft_curve_rails`); a section is a `LoftProfile`, a sheet or a profile of curves. In the feature, sections of open chains become `CurveProfile` instead of sheets.
 
 A consequence of the rule for the start: two connections whose points lie on a section in reverse order do not cross but turn the section around; only from three connections on is there an order that admits no direction.
+
+#### Edges as sections (signed off on 2026-11-29)
+
+**Goal:** a surface loft takes as its sections not only curves of sketches but edges of bodies too, in a plane or not (bug report 2026-11-29-204710), e.g. to bridge the boundary edges of two sheets. Decided by the user on 2026-11-29: chains of edges that lie in no plane are sections too; a straight chain of edges takes the plane steepest to the course (D2 below).
+
+**Principle 1, what a section is:** one chain of the chosen curves, as a guide already is: the entities of one sketch (as today), or edges joined at their vertices (`World::edge_chains`, as for guides). Entities and edges, or edges of chains that only coincide in space, are not joined.
+
+**Principle 2, how the loft reads a section: over its plane.** Every section has a plane: that of its sketch; for a chain of edges the plane it lies in, and where it lies in none, its best-fit plane (the least squares of its points by length; the plane it lies in where it does). Everything the loft takes of a section it takes of the chain projected onto that plane: the normal and with it the course and whether the section is read backwards (step 2 of the matching), the distance from the plane of the section before (`TooShort`), the area and centroid of a closed loop, the centroid of an open chain, the front side of an open sheet. The side faces run through the chain itself, not through its projection. For a section in a plane the projection is the identity: every loft of sketches stays as it is.
+
+| Case | Plane | Result |
+|---|---|---|
+| sketch curves, regions | the plane of the sketch | as today |
+| a chain of edges in a plane, open or closed | that plane | as a section of sketch curves: a closed chain is read as the loop of the area it bounds (its area and centroid those a planar sheet of it would have), an open one as a profile of curves |
+| a chain of edges in no plane, open | its best-fit plane | a profile of curves, read over the plane |
+| a chain of edges in no plane, closed | its best-fit plane | a closed profile of curves without a face, its loop area and centroid those of its projection; the sheet of the loft has no cap (a surface loft has none) |
+| a straight chain of edges | the plane through the line whose normal is the course at the section (the direction between the centroids of its neighbours) without its part along the line: the plane the course leaves most steeply (D2) | as an open section; a course along the line: `LoftError::SectionAlongLoft` |
+| a closed chain that encloses no area over its plane (it folds back onto itself, e.g. a bowtie, or is straight) | | `LoftError::SectionFolds` (new) naming the section: the loop has no side to run around the loft by |
+| a closed chain whose projection crosses itself but encloses an area | its best-fit plane | read over the area it encloses; side faces that run through each other fail as every loft does (`LoftError::CrossesItself`) |
+| edges of several chains, or edges and entities of a sketch, picked as one section | | each chain is a section of its own, in the order of its first reference (the sections follow the order of the choice, as sketches do) |
+| a chain of edges that branches | | `ParameterError::SectionBranches` (new) with the edges at the vertex, as `GuidesBranch` names the curves of guides |
+| edges for a solid loft | | not offered: as today, only regions make a solid |
+| start | | a vertex at a corner of the chain (by identity, the vertex of one of its edges), besides a point of a sketch |
+| connection | | a point on an edge at a fraction of its range, as on an entity |
+| names | | `Side(…)`, `StartEdge(…)`, `EndEdge(…)`, `SideEdge(…)` after the names of the edges and vertices, as after the entities and points of a sketch |
+| UI | | the profile field of a surface loft takes edges besides curves and regions; the start takes vertices |
+
+**Layers:** the best-fit plane of points as `Scatter` in `pm-numerics`, the lowest crate that knows points and symmetric matrices (the scatter of weighted points; the meowNURBS solver dropped its private copy for it); the area and centroid of the projection of a loop onto a plane as `PlanarLoop::area_centroid` in `pm-geometric-algorithms`; in `pm-operations` a `CurveProfile` whose plane is given (a sketch) or read from its curves (`ProfilePlane::OfCurves`, `edge_profile`: copies of the edges of the chains, so that the loft splits the copies), and one entry `loft_surface` through `LoftProfile`s (sheets and profiles of curves, closed or open, mixed) in place of `loft_sheets` and `loft_curves`, `loft_rails` for all of them; the loft feature groups the profile into sections by principle 1 and builds the profile of each by principle 2, and addresses every section by its contour in space (start, connections, connectors); protocol and UI as in the table.
+
+**How the plane of a section of edges is read** (`read_curves`, `courses` in `loft.rs`): points along every edge (16 parts each, by their middle and chord) give the best-fit plane; where all of them lie within the tolerance of the line of the largest spread, the chain is straight and the course decides its plane. A closed chain faces so that it runs counterclockwise about the normal, as the outer loop of a sheet (so does a closed chain of a sketch; its facing does not matter, the side faces face away from the area); an open one faces along the course, which says where the front of the sheet lies when it is the first section (to the right of the chain seen from that normal).
+
+**Open, not part of this:** a loft through sections that are not chains of curves (faces); a cap on a closed non-planar section of a solid loft.
 
 ## Interfaces
 
 | Layer | Change |
 |---|---|
 | `pm-geometry` | `CurveEval::length_moment`: length and first moment of an arc, for the centroid of an open section |
-| `pm-operations` | `ProfileContour`, `CurveProfile`, `curve_profile`, `remove_curve_profile`; `extrude_curves`, `revolve_curves`, `sweep_curves` next to the three sweeps for faces, on the same `product`; `loft_sheets` and `loft_curves` next to `loft`, `loft_curve_rails` next to `loft_rails`, on the same matching and construction; `SweepError::TouchesAxis`, `LoftError::EndsAmbiguous`; the splitting of a sheet into bodies by shells, shared with the Boolean |
+| `pm-operations` | `ProfileContour`, `CurveProfile`, `curve_profile`, `edge_profile`, `remove_curve_profile`; `extrude_curves`, `revolve_curves`, `sweep_curves` next to the three sweeps for faces, on the same `product`; `loft_surface` through `LoftProfile`s next to `loft`, `loft_rails` for both, on the same matching and construction; `SweepError::TouchesAxis`, `LoftError::EndsAmbiguous`; the splitting of a sheet into bodies by shells, shared with the Boolean |
 | `pm-sketch` | `Sketch::contours`: the contours from regions and entities according to the table above |
 | `pm-features` | `ProfileResult` in `tool.rs`; Extrude, Revolve, Sweep, Loft build according to `result`; order of the references: the profile, those of the feature, scope |
 | `pm-protocol`, `pm-api` | `FeatureSpec`: `profile` instead of `regions`, `result` instead of `operation`; new error codes; the connectors of a loft report whether the outlines are closed (`closed`) and which connectors are fixed (`fixed`) |

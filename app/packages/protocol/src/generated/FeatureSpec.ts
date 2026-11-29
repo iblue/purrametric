@@ -122,14 +122,16 @@ twist: number,
  */
 result: ProfileResult, } | { "type": "loft", 
 /**
- * The profile, grouped by sketch into sections: per sketch its regions, which form one profile, or for a
- * surface its curves, entities of the sketch that form one closed chain. The sections follow the order in
- * which their sketches are first hit, the order of the choice.
+ * The profile, grouped into sections: per sketch its regions, which form one profile, or for a surface its
+ * curves, entities of the sketch that form one chain; for a surface also edges of bodies, a section per
+ * chain they form at their vertices. The sections follow the order in which their sketches and chains are
+ * first hit, the order of the choice.
  */
 profile: Array<NameId>, 
 /**
- * A point of a sketch of a section at a corner of the outer loop of its profile, where the matching of the
- * sections begins; none for the default, the start of the outer loop of the first section with corners.
+ * A point of a sketch of a section at a corner of the outer loop of its profile, or a vertex at a corner of a
+ * section of edges, where the matching of the sections begins; none for the default, the start of the outer
+ * loop of the first section with corners.
  * Without effect where there are connections.
  */
 start: NameId | null, 

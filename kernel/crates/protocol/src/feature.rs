@@ -76,12 +76,14 @@ pub enum FeatureSpec {
     },
     /// The profiles of planar sketches lofted through their sections, one section per sketch.
     Loft {
-        /// The profile, grouped by sketch into sections: per sketch its regions, which form one profile, or for a
-        /// surface its curves, entities of the sketch that form one closed chain. The sections follow the order in
-        /// which their sketches are first hit, the order of the choice.
+        /// The profile, grouped into sections: per sketch its regions, which form one profile, or for a surface its
+        /// curves, entities of the sketch that form one chain; for a surface also edges of bodies, a section per
+        /// chain they form at their vertices. The sections follow the order in which their sketches and chains are
+        /// first hit, the order of the choice.
         profile: Vec<NameId>,
-        /// A point of a sketch of a section at a corner of the outer loop of its profile, where the matching of the
-        /// sections begins; none for the default, the start of the outer loop of the first section with corners.
+        /// A point of a sketch of a section at a corner of the outer loop of its profile, or a vertex at a corner of a
+        /// section of edges, where the matching of the sections begins; none for the default, the start of the outer
+        /// loop of the first section with corners.
         /// Without effect where there are connections.
         start: Option<NameId>,
         /// The points of the sections the loft connects by side edges, whatever its matching would match them to;
@@ -1839,16 +1841,16 @@ pub enum ParameterGeometryView {
     },
 }
 
-/// A point on the profile of a section of a loft: on an entity of the sketch of the section, at a fraction of the
-/// parameter range of its curve: 0 at its start, 1 at its end, on a circle once around from where its curve begins
-/// (beyond 1 the same points once more).
+/// A point on the profile of a section of a loft: on an entity of the sketch of the section or an edge of a section of
+/// edges, at a fraction of the parameter range of its curve or of the edge: 0 at its start, 1 at its end, on a circle
+/// or a ring edge once around from where its range begins (beyond 1 the same points once more).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ProfilePointSpec {
-    /// The entity.
+    /// The entity or the edge.
     pub entity: NameId,
-    /// The fraction of the range of its curve.
+    /// The fraction of the range of its curve or of the edge.
     pub at: f64,
 }
 
@@ -1862,15 +1864,15 @@ pub struct LoftConnectionSpec {
     pub points: Vec<ProfilePointSpec>,
 }
 
-/// A place on the outer loop of the profile of a section of a loft: the entity and the fraction of its range as a
-/// connection names it ([`ProfilePointSpec`]), and the point in space.
+/// A place on the contour of a section of a loft: the entity or the edge and the fraction of its range as a connection
+/// names it ([`ProfilePointSpec`]), and the point in space.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct OutlinePointView {
-    /// The entity.
+    /// The entity or the edge.
     pub entity: NameId,
-    /// The fraction of the range of its curve.
+    /// The fraction of the range of its curve or of the edge.
     pub at: f64,
     /// The point in space.
     pub position: [f64; 3],

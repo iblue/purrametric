@@ -251,17 +251,20 @@ pub(crate) fn sheet_profile(world: &World, body: BodyId) -> Profile {
     p
 }
 
-/// The profile of the curves `curves`: its contours as they are, without a face.
+/// The profile of the curves `curves` on their given plane: its contours as they are, without a face.
 ///
 /// # Parameters
 /// - `world`: the world of the curves.
 /// - `curves`: the curves of the profile.
 ///
+/// # Preconditions
+/// The plane of `curves` is given ([`CurveProfile::given_plane`]).
+///
 /// # Cost
 /// O(steps · log vertices), a box per edge.
 pub(crate) fn curves_profile(world: &World, curves: &CurveProfile) -> Profile {
     let contours = curves.contours.iter().map(|c| c.steps.clone()).collect();
-    contours_profile(world, &curves.plane, contours)
+    contours_profile(world, curves.given_plane(), contours)
 }
 
 /// The profile of the contours `contours` on `plane`, without a face: e.g. the contours of a profile of curves, or

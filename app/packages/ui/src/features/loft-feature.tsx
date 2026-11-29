@@ -1,10 +1,11 @@
-// The loft feature: the profiles of several sketches, one section per sketch in the order they are picked, lofted
-// through the sections; optionally the corner point of a section where the matching of the sections begins; the
+// The loft feature: the profiles of several sketches, one section per sketch in the order they are picked, and for
+// sheets chains of edges of bodies, one section per chain, lofted through the sections; optionally the corner point or
+// vertex of a section where the matching of the sections begins; the
 // connections the user sets by dragging the connectors in the 3D view; optionally guides, curves of sketches or edges
 // the side of the loft follows; optionally a point it begins in and one it ends in, where it closes in an apex; and
 // what it builds: a solid from the regions of the sections, with what happens to it
 // (a new body, added to, removed from or intersected with bodies of a scope), or sheets from their contours, where a
-// section is its regions or a chain of its curves, all sections closed or all open.
+// section is its regions, a chain of its curves or a chain of edges, all sections closed or all open.
 import type { NameId } from '@purrametric/protocol';
 
 import { command, inModel } from '../commands/command';
@@ -31,6 +32,7 @@ import {
   ProfileSection,
   scopeField,
   profilePreview,
+  type CurvePickKind,
   type ResultKind,
   selectedProfile,
   tabResultKind,
@@ -46,20 +48,29 @@ type LoftSpec = SpecOf<'loft'>;
  */
 export const MIN_LOFT_SECTIONS = 2;
 
+/** The curves the sections of sheets take besides regions: curves of sketches, one chain per sketch, and edges. */
+const SECTION_CURVES: readonly CurvePickKind[] = ['sketchCurve', 'edge'];
+
 /**
  * The fields of the sections: the regions of sketches in the order the loft runs through them, and for sheets also
- * curves, which form one chain per sketch.
+ * curves, which form one chain per sketch, and edges of bodies, which form a section per chain.
  */
-const SECTIONS = profileFields<LoftSpec>({
-  solid: { label: 'loft.sections', hint: 'loft.sectionsHint' },
-  surface: { label: 'loft.sections', hint: 'loft.contourSectionsHint' },
-});
+const SECTIONS = profileFields<LoftSpec>(
+  {
+    solid: { label: 'loft.sections', hint: 'loft.sectionsHint' },
+    surface: { label: 'loft.sections', hint: 'loft.contourSectionsHint' },
+  },
+  SECTION_CURVES,
+);
 
 const SCOPE: SelectionField<'loft'> = scopeField<LoftSpec>();
 
-/** The field of the start: one point of a sketch, which a new pick replaces; none for the kernel's default. */
+/**
+ * The field of the start: one point of a sketch, or a vertex of a section of edges, which a new pick replaces; none
+ * for the kernel's default.
+ */
 const START: SelectionField<'loft'> = optionalNameField(
-  { id: 'start', label: 'loft.start', hint: 'loft.startHint', kinds: ['sketchPoint'] },
+  { id: 'start', label: 'loft.start', hint: 'loft.startHint', kinds: ['sketchPoint', 'vertex'] },
   (spec) => spec.start,
   (spec, start) => ({ ...spec, start }),
 );
@@ -129,7 +140,7 @@ function complete(spec: LoftSpec): boolean {
 export function newLoft(state: AppState, kind: ResultKind): LoftSpec {
   return {
     type: 'loft',
-    profile: selectedProfile(state, kind),
+    profile: selectedProfile(state, kind, [], SECTION_CURVES),
     start: null,
     connections: [],
     guides: [],

@@ -1,7 +1,7 @@
-//! The loft through planar sections: a solid from a stack of planar sheets, one per section, with two caps and one
-//! side face per matched piece through all sections ([`crate::OperationsWorld::loft`]), the side faces alone as
-//! sheets ([`crate::OperationsWorld::loft_sheets`]), or a sheet through a stack of open contours
-//! ([`crate::OperationsWorld::loft_curves`]). This module holds the matching
+//! The loft through sections: a solid from a stack of planar sheets, one per section, with two caps and one side face
+//! per matched piece through all sections ([`crate::OperationsWorld::loft`]), or the side faces alone as sheets through
+//! sheets and profiles of curves, closed or open ([`crate::OperationsWorld::loft_surface`]). This module holds the
+//! matching
 //! of the sections, steps 1 to 7 below: which piece of each section runs into which piece of the next, and where a
 //! section is split so that every section has as many pieces as the richest one. The surfaces, their checks and the
 //! cells of the result, steps 8 to 10, are built from it in [`build`].
@@ -36,7 +36,16 @@
 //! surfaces, as the centroid of a section does; it has one loop without area, so the sheets beside it have no holes,
 //! and every piece runs into it: nothing of it is matched or split (steps 3 to 7 act on the sheets alone).
 //!
-//! **Open contours** ([`Sections::Curves`]): a section of curves is one open chain, an arc between two connections it
+//! **The plane of a section:** every section is read over a plane: a sheet over the plane of its face, a profile of
+//! curves over the plane given with it (of its sketch) or, for curves of bodies ([`ProfilePlane::OfCurves`]), over the
+//! plane they lie in or fit best ([`Scatter`] of their points by length). Everything the matching takes of a section
+//! that needs a plane it takes over that plane: the normal (step 2), the distance from the section before, the area and
+//! the centroid of a closed contour (of its projection where it lies in no plane). The side faces run through the
+//! curves themselves. The plane of a closed contour faces so that the contour runs counterclockwise about it, as the
+//! outer loop of a sheet; a fitted plane of an open contour faces along the course; straight curves span no plane, and theirs
+//! is the plane through their line whose normal is the course without its part along the line (step 2).
+//!
+//! **Open contours** ([`LoftProfile::Curves`]): a section of curves is one open chain, an arc between two connections it
 //! has of its own, its ends. Its centroid is that of its curves by their length (step 1); its course is found as for
 //! a sheet, from the normal of its plane (step 2); which of its ends is its start follows from the ends of the section
 //! before and from the connections ([`match_open_chain`]), not from its normal; and the arcs between its ends and the
@@ -52,20 +61,23 @@
 //! unequal ones of a and b points (the order-preserving assignment of the fractions of the poorer loop to those of the
 //! richer one); per loop an area integral for its centroid; a `split_edge` per split point.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveChain, CurveEval, SurfaceEval, representative_from};
+use pm_geometric_algorithms::{PlanarLoop, PlanarPiece};
+use pm_geometry::{Curve, CurveChain, CurveEval, Frame, Plane, SurfaceEval, representative_from};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, TARGET_DIVISOR, Vec3, compare_exact,
-    compare_with_tolerance, first_of_least, larger_exact, least_ordered_assignment, part_bounds, smaller_exact,
+    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, Scatter, TARGET_DIVISOR, Vec3, classify,
+    compare_exact, compare_with_tolerance, first_of_least, larger_exact, least_ordered_assignment, part_bounds,
+    smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, VertexId, World};
 
 use crate::prelude::*;
-use crate::product::{Profile, Step, contours_profile, curves_profile, face_profile, tolerance};
-use crate::{CurveProfile, EdgeSplit, SweepEnd};
+use crate::product::{Profile, Step, contours_profile, face_profile, tolerance};
+use crate::{CurveProfile, EdgeSplit, ProfilePlane, SweepEnd};
 
 /// The accuracy of the integrals of the area of a loop for its centroid, relative to the square of the diagonal of
 /// the box of the loop: the linear resolution over the extent of the model space, [`TARGET_DIVISOR`] below it, as
@@ -74,7 +86,7 @@ use crate::{CurveProfile, EdgeSplit, SweepEnd};
 /// resolution. Depends on the linear resolution and the model space.
 const CENTROID_TARGET: f64 = LINEAR_RESOLUTION / MODEL_EXTENT / TARGET_DIVISOR;
 
-/// Why a loft fails. Sections that are no planar sheets, a start that lies on none of them and a face the callback
+/// Why a loft fails. Sheets that are no planar sheets, a start that lies on none of them and a face the callback
 /// leaves unnamed are violated preconditions, bugs of the caller, not failures. The numbers are indices of the sheets
 /// or curves of the sections in their order, without the points at the ends ([`LoftEnds`]), or of matched pieces.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,6 +156,9 @@ pub enum LoftError {
     PointTooNear(SweepEnd),
     /// The sections have holes, which cannot close in the point at this end: a point is a section of one loop.
     HolesToPoint(SweepEnd),
+    /// The closed contour of this section of curves encloses no area over its plane: seen from its normal it folds
+    /// back onto itself, and it has no side to run around the loft by.
+    SectionFolds(u32),
 }
 
 /// A section of a loft that is a point: where the side of the loft closes, at its start or its end, its apex.
@@ -290,33 +305,48 @@ pub enum LoftCell<'a> {
     Apex(SweepEnd),
 }
 
-/// What the sections of a loft are read from, one entry per section in the order of the loft.
-#[derive(Clone, Copy)]
-pub(crate) enum Sections<'a> {
-    /// Planar sheets: closed contours about the area of the face of each.
-    Sheets(&'a [BodyId]),
-    /// Profiles of curves, each of one open contour.
-    Curves(&'a [CurveProfile]),
+/// A section of a loft through sheets and curves ([`crate::OperationsWorld::loft_surface`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoftProfile {
+    /// A planar sheet of one face: its loops, about the area of the face.
+    Sheet(BodyId),
+    /// A profile of curves of one contour, closed or open.
+    Curves(CurveProfile),
 }
 
-impl Sections<'_> {
-    /// The number of sections.
-    fn len(&self) -> usize {
+impl LoftProfile {
+    /// Whether the section is a sheet, or curves of a closed contour.
+    fn closed(&self) -> bool {
         match self {
-            Sections::Sheets(bodies) => bodies.len(),
-            Sections::Curves(profiles) => profiles.len(),
+            LoftProfile::Sheet(_) => true,
+            LoftProfile::Curves(curves) => curves.contours.iter().all(|c| c.closed),
         }
     }
+}
+
+/// Where the plane a section is read over comes from ([`Section::plane`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SectionPlane {
+    /// The plane as read: of a sheet, given with its curves, or fitted to a closed contour of curves, which runs
+    /// counterclockwise about its normal.
+    Read,
+    /// The plane fitted to an open contour of curves, facing along the course (step 2).
+    AlongCourse,
+    /// None yet: the curves are straight along this unit direction; the plane through their line whose normal is the
+    /// course without its part along the line (step 2).
+    Straight(Vec3),
 }
 
 /// A section of a loft as the matching reads it.
 ///
 /// Invariant: `loop_centroids` has one entry per contour of the profile, in its order; `outer` is the place of the
-/// outer loop there, 0 for the one contour of a section of curves. Established by [`read_section`] and
-/// [`read_curves`].
+/// outer loop there, 0 for the one contour of a section of curves; the normal of the profile is that of the plane the
+/// section is read over, once [`courses`] resolved it (`plane`). Established by [`read_section`] and [`read_curves`].
 pub(crate) struct Section {
-    /// Its profile; read again after splitting.
+    /// Its profile; read again after splitting, over the same plane.
     pub(crate) profile: Profile,
+    /// Where the plane it is read over comes from.
+    pub(crate) plane: SectionPlane,
     /// The tolerance of the decisions about it ([`tolerance`]).
     pub(crate) tol: f64,
     /// The centroid of the area of its face, or of the length of its curves.
@@ -532,8 +562,8 @@ fn index(k: usize) -> u32 {
 /// The sections and the matched chains of loops; the course of the loft lives on in the direction of each piece.
 ///
 /// # Preconditions
-/// At least two sections with the points of `ends`, one of them a sheet of one face on a plane or a profile of curves
-/// of one open contour; points only with sheets and without guides; `start` lies on the outer loop of one of them;
+/// At least two sections with the points of `ends`, each a sheet of one face on a plane or a profile of curves of one
+/// contour, all closed (sheets and closed contours) or all open; points only with sheets and without guides; `start` lies on the outer loop of one of them;
 /// every connection has a point per sheet or profile, on its outer loop or its contour.
 ///
 /// # Errors
@@ -550,7 +580,7 @@ fn index(k: usize) -> u32 {
 /// `split_edge`.
 pub(crate) fn match_sections(
     world: &mut World,
-    sections: Sections<'_>,
+    sections: &[LoftProfile],
     ends: LoftEnds,
     start: Option<VertexId>,
     connections: &[SheetConnection],
@@ -558,19 +588,24 @@ pub(crate) fn match_sections(
 ) -> Result<Matching, LoftError> {
     let plan = plan_sections(world, sections, ends, start, connections, guides)?;
     let loops = split(world, &plan.chains);
-    let read =
-        plan.sections
-            .into_iter()
-            .enumerate()
-            .map(|(k, s)| Section {
-                profile: match sections {
-                    Sections::Sheets(bodies) => face_profile(world, bodies[k])
-                        .expect("a sheet split at points of its edges stays a planar sheet"),
-                    Sections::Curves(profiles) => contours_profile(world, &profiles[k].plane, vec![loops[0].steps(k)]),
-                },
-                ..s
-            })
-            .collect();
+    let read = plan
+        .sections
+        .into_iter()
+        .enumerate()
+        .map(|(k, s)| Section {
+            profile: match &sections[k] {
+                LoftProfile::Sheet(body) => {
+                    face_profile(world, *body).expect("a sheet split at points of its edges stays a planar sheet")
+                }
+                // Over the plane it was read over: the steps of its one contour as split and directed.
+                LoftProfile::Curves(_) => {
+                    let plane = plane_of(s.profile.origin, s.profile.normal);
+                    contours_profile(world, &plane, vec![loops[0].steps(k)])
+                }
+            },
+            ..s
+        })
+        .collect();
     Ok(Matching {
         sections: read,
         courses: plan.courses,
@@ -618,7 +653,7 @@ struct Plan {
 /// See the module, without the splits.
 fn plan_sections(
     world: &World,
-    sources: Sections<'_>,
+    sources: &[LoftProfile],
     ends: LoftEnds,
     start: Option<VertexId>,
     connections: &[SheetConnection],
@@ -626,13 +661,18 @@ fn plan_sections(
 ) -> Result<Plan, LoftError> {
     let points = usize::from(ends.start.is_some()) + usize::from(ends.end.is_some());
     assert!(
-        sources.len() >= 1 && sources.len() + points >= 2,
+        !sources.is_empty() && sources.len() + points >= 2,
         "a loft has at least two sections, one of them a sheet or curves, got {} and {points} points",
         sources.len()
     );
     assert!(
-        !ends.has_point() || (matches!(sources, Sections::Sheets(_)) && guides.is_empty()),
+        !ends.has_point() || (sources.iter().all(|s| matches!(s, LoftProfile::Sheet(_))) && guides.is_empty()),
         "a loft begins or ends in a point only through sheets and without guides"
+    );
+    let closed = sources[0].closed();
+    assert!(
+        sources.iter().all(|s| s.closed() == closed),
+        "the sections of a loft are all closed or all open"
     );
     for connection in connections {
         assert_eq!(
@@ -641,11 +681,15 @@ fn plan_sections(
             "a connection of a loft has a point on every section"
         );
     }
-    let sections: Vec<Section> = match sources {
-        Sections::Sheets(bodies) => bodies.iter().map(|&b| read_section(world, b)).collect(),
-        Sections::Curves(profiles) => profiles.iter().map(|p| read_curves(world, p)).collect(),
-    };
-    let courses = courses(&sections, ends)?;
+    let mut sections: Vec<Section> = sources
+        .iter()
+        .enumerate()
+        .map(|(k, source)| match source {
+            LoftProfile::Sheet(body) => Ok(read_section(world, *body)),
+            LoftProfile::Curves(curves) => read_curves(world, curves).ok_or(LoftError::SectionFolds(index(k))),
+        })
+        .collect::<Result<_, _>>()?;
+    let courses = courses(&mut sections, ends)?;
     if let Some(end) = [SweepEnd::Start, SweepEnd::End]
         .into_iter()
         .find(|&end| ends.at(end).is_some())
@@ -662,8 +706,8 @@ fn plan_sections(
             points: run.points.clone(),
         }))
         .collect();
-    let plans = match sources {
-        Sections::Sheets(_) => chains
+    let plans = match closed {
+        true => chains
             .iter()
             .enumerate()
             .map(|(c, chain)| {
@@ -671,7 +715,7 @@ fn plan_sections(
                 match_chain(world, &sections, &courses, chain, start, through)
             })
             .collect::<Result<Vec<_>, _>>()?,
-        Sections::Curves(_) => vec![match_open_chain(world, &sections, &courses, &through)?],
+        false => vec![match_open_chain(world, &sections, &courses, &through)?],
     };
     Ok(Plan {
         sections,
@@ -800,7 +844,7 @@ fn guide_runs(world: &World, sections: &[Section], guides: &[SheetGuide]) -> Res
 /// The matching (see the module), without the splits; O(pieces × sections) for the result.
 pub(crate) fn rails(
     world: &World,
-    sections: Sections<'_>,
+    sections: &[LoftProfile],
     ends: LoftEnds,
     start: Option<VertexId>,
     connections: &[SheetConnection],
@@ -876,6 +920,7 @@ fn read_section(world: &World, body: BodyId) -> Section {
     let tol = tolerance(world, &p);
     Section {
         tol,
+        plane: SectionPlane::Read,
         centroid: moment * (1.0 / area),
         loop_centroids,
         outer,
@@ -883,72 +928,228 @@ fn read_section(world: &World, body: BodyId) -> Section {
     }
 }
 
-/// The section of the curves `curves`: its profile, tolerance and the centroid of its contour by its length, the mean
-/// of its points weighted by arc length ([`CurveEval::length_moment`]), which takes the place of the centroid of an
-/// area where a contour encloses none.
+/// The section of the curves `curves`: its profile over its plane, tolerance and centroid.
+///
+/// - **Plane:** the plane given with the curves; for curves of bodies ([`ProfilePlane::OfCurves`]) the plane they fit
+///   best ([`Scatter`] of points along them weighted by the length each stands for: [`PLANE_FIT_PARTS`] parts per edge,
+///   each by its middle and its chord), the plane they lie in where they do. Curves all of whose points lie within
+///   their tolerance of the line of the largest spread are straight: their plane is decided by the course
+///   ([`courses`]).
+/// - **Centroid:** of an open contour, that of its curves by their length, the mean of its points weighted by arc length
+///   ([`CurveEval::length_moment`]), which takes the place of the centroid of an area where a contour encloses none;
+///   of a closed one, that of the area it encloses over its plane ([`PlanarLoop::area_centroid`]), of its projection
+///   where it lies in none. The plane of a closed contour, given or fitted, faces so that the area is positive: the
+///   contour runs counterclockwise about it, as the outer loop of a sheet.
 ///
 /// # Parameters
 /// - `world`: the world of the curves.
 /// - `curves`: the profile of the section.
 ///
+/// # Returns
+/// The section; empty where a closed contour encloses no area over its plane ([`LoftError::SectionFolds`]).
+///
 /// # Preconditions
-/// `curves` has one contour, which is open.
+/// `curves` has one contour.
 ///
 /// # Cost
-/// The profile ([`curves_profile`]); per edge the quadrature of its length and moment.
-fn read_curves(world: &World, curves: &CurveProfile) -> Section {
+/// The profile ([`curves_profile`]); per edge the quadrature of its length and moment; for a fitted plane
+/// [`PLANE_FIT_PARTS`] points per edge; for a closed contour the quadrature of its area.
+fn read_curves(world: &World, curves: &CurveProfile) -> Option<Section> {
     let [contour] = &curves.contours[..] else {
         panic!(
             "a section of curves of a loft is one contour, got {}",
             curves.contours.len()
         );
     };
-    assert!(!contour.closed, "a section of curves of a loft is an open contour");
-    let p = curves_profile(world, curves);
-    let (mut length, mut moment) = (0.0, Vec3::ZERO);
-    for step in &contour.steps {
-        let edge = world.edge(step.edge);
-        let (arc, of_arc) = edge
-            .curve()
-            .length_moment(edge.t0(), edge.t1())
-            .expect("the length of a line, an arc or a curve of a sketch converges");
-        length += arc;
-        moment = moment + of_arc;
-    }
-    let centroid = moment * (1.0 / length);
-    Section {
-        tol: tolerance(world, &p),
+    let steps = vec![contour.steps.clone()];
+    let (mut p, tol, plane) = match &curves.plane {
+        ProfilePlane::Given(given) => {
+            let p = contours_profile(world, given, steps);
+            let tol = tolerance(world, &p);
+            (p, tol, SectionPlane::Read)
+        }
+        ProfilePlane::OfCurves => {
+            let points = fit_points(world, &contour.steps);
+            let scatter = Scatter::of(points.iter().copied());
+            // Over the plane of the least spread; the tolerance of the decision is that of the curves.
+            let p = contours_profile(world, &plane_of(scatter.centre, scatter.axes[0]), steps);
+            let tol = tolerance(world, &p);
+            let along = scatter.axes[2];
+            let straight = points.iter().all(|&(q, _)| {
+                match classify((q - scatter.centre).perpendicular_to(along).length(), tol) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                }
+            });
+            let plane = match (straight, contour.closed) {
+                (true, false) => SectionPlane::Straight(along),
+                // A straight closed chain encloses no area over any plane.
+                (true, true) => return None,
+                (false, false) => SectionPlane::AlongCourse,
+                (false, true) => SectionPlane::Read,
+            };
+            (p, tol, plane)
+        }
+    };
+    let centroid = if contour.closed {
+        let pieces: Vec<(Curve, f64, f64, bool)> = contour
+            .steps
+            .iter()
+            .map(|step| {
+                let e = world.edge(step.edge);
+                (e.curve().clone(), e.t0(), e.t1(), step.direction == Direction::Against)
+            })
+            .collect();
+        let pieces: Vec<PlanarPiece<'_>> = pieces
+            .iter()
+            .map(|(curve, t0, t1, reversed)| PlanarPiece {
+                curve,
+                t0: *t0,
+                t1: *t1,
+                reversed: *reversed,
+            })
+            .collect();
+        let ring = PlanarLoop {
+            pieces: &pieces,
+            corners: &[],
+        };
+        let axes = {
+            let x = p.normal.any_perpendicular();
+            [x, p.normal.cross(x)]
+        };
+        let target = CENTROID_TARGET * p.size * p.size;
+        let (area, centroid) = ring
+            .area_centroid(p.origin, axes, p.size, target)
+            .expect("the area of a loop of lines, arcs and curves converges")?;
+        // The plane faces so that the contour runs counterclockwise about it, as the outer loop of a sheet: the side
+        // faces of a closed contour face away from its area whichever way its plane was given.
+        if compare_exact(area, 0.0, "the sign of an area surely other than 0 at its accuracy") == Ordering::Less {
+            p.normal = -p.normal;
+        }
+        centroid
+    } else {
+        let (mut length, mut moment) = (0.0, Vec3::ZERO);
+        for step in &contour.steps {
+            let edge = world.edge(step.edge);
+            let (arc, of_arc) = edge
+                .curve()
+                .length_moment(edge.t0(), edge.t1())
+                .expect("the length of a line, an arc or a curve converges");
+            length += arc;
+            moment = moment + of_arc;
+        }
+        moment * (1.0 / length)
+    };
+    Some(Section {
+        tol,
+        plane,
         centroid,
         loop_centroids: vec![centroid],
         outer: 0,
         profile: p,
-    }
+    })
 }
 
-/// The course of the loft through every section (see [`Course`]).
+/// How many parts of equal parameter length every edge of a section of curves is cut into for its fitted plane
+/// ([`read_curves`]), each standing for its chord at its middle. For curves in a plane the fit is that plane whatever
+/// the parts; for curves in none it only orders and directs (the course of the loft, the distance from a neighbour,
+/// the side of the sheet), the side faces running through the curves themselves. 16 parts cut a full turn (a ring edge)
+/// into parts of 22.5°, whose middles lie within 2 % of the radius off their chords.
+const PLANE_FIT_PARTS: usize = 16;
+
+/// The points along the steps `steps` for the fit of their plane, each with the length it stands for: per edge
+/// [`PLANE_FIT_PARTS`] parts of equal parameter length, each by its middle and its chord.
+fn fit_points(world: &World, steps: &[Step]) -> Vec<(Vec3, f64)> {
+    steps
+        .iter()
+        .flat_map(|step| {
+            let e = world.edge(step.edge);
+            let bounds: Vec<f64> = part_bounds(e.t0(), e.t1(), PLANE_FIT_PARTS).collect();
+            bounds
+                .windows(2)
+                .map(|w| {
+                    let (a, b) = (e.curve().eval(w[0]), e.curve().eval(w[1]));
+                    (e.curve().eval((w[0] + w[1]) / 2.0), a.dist(b))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The plane through `origin` with the unit normal `normal`, its x axis any perpendicular to it: a plane a section is
+/// read over, of which only the origin and the normal count.
+fn plane_of(origin: Vec3, normal: Vec3) -> Plane {
+    Plane::new(Frame::new(origin, normal, normal.any_perpendicular()).expect("a perpendicular is not parallel"))
+}
+
+/// The course of the loft through every section (see [`Course`]), and the planes of the sections that the course
+/// decides ([`SectionPlane`]).
 ///
-/// 1. Every section from the second on must lie surely beyond the minimum size from the plane of the section before:
+/// 1. The direction at a section is from the centroid of the section before to that of the section after it, a point
+///    at an end standing for a section there, at the ends to the only neighbour.
+/// 2. A section whose plane faces along the course ([`SectionPlane::AlongCourse`]) turns its normal to the side of the
+///    direction; a straight one ([`SectionPlane::Straight`]) takes the direction without its part along its line as
+///    its normal, the plane through the line that the course leaves most steeply. A straight section whose line runs
+///    along the direction, within its tolerance over its size, has no such plane.
+/// 3. Every section from the second on must lie surely beyond the minimum size from the plane of the section before:
 ///    the distance of its centroid from that plane against [`MIN_FEATURE_FACTOR`] times the sum of the tolerances of
 ///    both, with that sum as the tolerance; within it the distance fails as below it. So must a point at an end from
 ///    the plane of the section beside it.
-/// 2. The direction at a section is from the centroid of the section before to that of the section after it, a point
-///    at an end standing for a section there, at the ends to the only neighbour; its side against the normal of the
-///    section by [`Vec3::side_within`] over the size of the section with its tolerance: `Within` fails, `Less` reads
-///    the section backwards.
+/// 4. The side of the direction against the normal of the section by [`Vec3::side_within`] over the size of the
+///    section with its tolerance: `Within` fails, `Less` reads the section backwards (never for a plane that faces
+///    along the course).
 ///
 /// # Parameters
-/// - `sections`: the sheets or curves of the sections in the order of the loft, at least one.
+/// - `sections`: the sheets or curves of the sections in the order of the loft, at least one; the normals of their
+///   profiles are set where the course decides them.
 /// - `ends`: the points at the ends of the loft, at least two sections with `sections`.
 ///
 /// # Errors
-/// [`LoftError::TooShort`] for the first section too near the plane of the one before; [`LoftError::PointTooNear`] for
-/// a point too near the plane of the section beside it, the start first; [`LoftError::SectionAlongLoft`] for the
-/// first section whose plane contains the direction, or whose neighbours have the same centroid.
+/// [`LoftError::SectionAlongLoft`] for the first straight section along the direction; then [`LoftError::TooShort`]
+/// for the first section too near the plane of the one before; [`LoftError::PointTooNear`] for a point too near the
+/// plane of the section beside it, the start first; [`LoftError::SectionAlongLoft`] for the first section whose plane
+/// contains the direction, or whose neighbours have the same centroid.
 ///
 /// # Cost
 /// O(sections).
-fn courses(sections: &[Section], ends: LoftEnds) -> Result<Vec<Course>, LoftError> {
+fn courses(sections: &mut [Section], ends: LoftEnds) -> Result<Vec<Course>, LoftError> {
     let n = sections.len();
+    // The centroids along the loft, the points at its ends standing for sections there.
+    let before = |sections: &[Section], k: usize| match (k, ends.start) {
+        (0, Some(point)) => point.point,
+        (0, None) => sections[0].centroid,
+        _ => sections[k - 1].centroid,
+    };
+    let after = |sections: &[Section], k: usize| match (k + 1 == n, ends.end) {
+        (true, Some(point)) => point.point,
+        (true, None) => sections[n - 1].centroid,
+        (false, _) => sections[k + 1].centroid,
+    };
+    let directions: Vec<Option<Vec3>> = (0..n)
+        .map(|k| (after(sections, k) - before(sections, k)).normalized())
+        .collect();
+    for (k, s) in sections.iter_mut().enumerate() {
+        let Some(direction) = directions[k] else {
+            continue;
+        };
+        match s.plane {
+            SectionPlane::Read => {}
+            SectionPlane::AlongCourse => {
+                if s.profile.normal.side_within(direction, s.profile.size, s.tol) == Comparison::Less {
+                    s.profile.normal = -s.profile.normal;
+                }
+            }
+            SectionPlane::Straight(line) => {
+                let across = direction.perpendicular_to(line);
+                match classify(across.length() * s.profile.size, s.tol) {
+                    Comparison::Greater => {}
+                    Comparison::Less | Comparison::Within => return Err(LoftError::SectionAlongLoft(index(k))),
+                }
+                s.profile.normal = across.normalized().expect("a direction surely across the line");
+                s.plane = SectionPlane::AlongCourse;
+            }
+        }
+    }
     let too_near = |s: &Section, at: Vec3, tol: f64| {
         let height = (at - s.profile.origin).dot(s.profile.normal).abs();
         match compare_with_tolerance(height, MIN_FEATURE_FACTOR * tol, tol) {
@@ -969,21 +1170,10 @@ fn courses(sections: &[Section], ends: LoftEnds) -> Result<Vec<Course>, LoftErro
             return Err(LoftError::PointTooNear(end));
         }
     }
-    // The centroids along the loft, the points at its ends standing for sections there.
-    let before = |k: usize| match (k, ends.start) {
-        (0, Some(point)) => point.point,
-        (0, None) => sections[0].centroid,
-        _ => sections[k - 1].centroid,
-    };
-    let after = |k: usize| match (k + 1 == n, ends.end) {
-        (true, Some(point)) => point.point,
-        (true, None) => sections[n - 1].centroid,
-        (false, _) => sections[k + 1].centroid,
-    };
     (0..n)
         .map(|k| {
             let s = &sections[k];
-            let Some(direction) = (after(k) - before(k)).normalized() else {
+            let Some(direction) = directions[k] else {
                 return Err(LoftError::SectionAlongLoft(index(k)));
             };
             let reversed = match s.profile.normal.side_within(direction, s.profile.size, s.tol) {
@@ -2204,10 +2394,12 @@ fn split(world: &mut World, plans: &[ChainPlan]) -> Vec<MatchedLoop> {
 
 mod build;
 
-pub(crate) use build::{loft, loft_curves, loft_sheets};
+pub(crate) use build::{loft, loft_surface};
 
 #[cfg(test)]
 mod curve_tests;
+#[cfg(test)]
+mod edge_tests;
 #[cfg(test)]
 pub(crate) mod operation_tests;
 #[cfg(test)]

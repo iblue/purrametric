@@ -567,6 +567,43 @@ impl Range {
         m
     }
 
+    /// The number at the fraction `at` of the range: lo at 0, hi at 1, affine between and beyond, e.g. the parameter of
+    /// a point that names its place on a curve by the fraction of its range, which follows the curve as it moves or
+    /// grows where a parameter would not.
+    ///
+    /// # Preconditions
+    /// The ends are finite.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// let range = Range::new(2.0, 6.0);
+    /// assert_eq!((range.at_fraction(0.0), range.at_fraction(0.25), range.at_fraction(1.5)), (2.0, 3.0, 8.0));
+    /// assert_eq!(range.fraction_of(range.at_fraction(0.25)), 0.25);
+    /// ```
+    #[inline]
+    pub fn at_fraction(self, at: f64) -> f64 {
+        self.lo + at * (self.hi - self.lo)
+    }
+
+    /// The fraction of the range at `value`, the inverse of [`Range::at_fraction`]: 0 at lo, 1 at hi, below 0 and
+    /// beyond 1 outside the range, e.g. a parameter whole periods beyond the range of a closed curve gives a fraction
+    /// as many whole units beyond [0, 1].
+    ///
+    /// # Preconditions
+    /// The ends are finite and lo < hi.
+    ///
+    /// # Cost
+    /// O(1).
+    #[inline]
+    pub fn fraction_of(self, value: f64) -> f64 {
+        (value - self.lo) / (self.hi - self.lo)
+    }
+
     /// An upper bound of how far a point whose coordinates lie in `ranges` lies from `point`, rounded up: the length
     /// of the reaches of the coordinates from those of `point` ([`Range::reach_from`], [`UpperBound::length_over`]),
     /// e.g. how far a point computed on ranges lies from their middles ([`Range::middle`]), the number taken for it.
