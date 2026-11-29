@@ -84,7 +84,7 @@ use pm_topology::{
 use pm_trace::{Module, Span, Trace};
 
 use super::cap::{
-    CapAgainst, CapCut, CapEnd, CapPointOn, CapSeam, CreaseMeeting, MitreEnd, PieceCap, SideWay, cap_points, side_way,
+    CapAgainst, CapCut, CapEnd, CapPointOn, CapSeam, EdgeCrossing, MitreEnd, PieceCap, SideWay, cap_points, side_way,
 };
 use super::definition::{Chain, RunOut, ends_in_a_crease};
 use super::sheet::{
@@ -716,6 +716,52 @@ impl TracedPiece {
     pub fn side_range(&self, side: usize) -> (f64, f64) {
         let at = |k: usize, end: f64| self.caps[k].as_ref().map_or(end, |cap| cap.places[side]);
         (at(0, self.range.0), at(1, self.range.1))
+    }
+
+    /// The places where the contact curve of `side` crosses a single Edge of the boundary of its support, over its
+    /// range ([`TracedPiece::side_range`]), in the order of the curve: per place the Edge and its parameter there, the
+    /// parameter of the contact curve and its point, with the tolerance of both curves. A crossing at a Vertex of the
+    /// boundary, where the curve meets two Edges, is none; nor a stretch along an Edge. Empty where the side has no
+    /// contact curve.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] where the crossings of the contact curve with the boundary fail.
+    ///
+    /// # Cost
+    /// The crossings of the contact curve with the loops of its support, and one projection onto an Edge per crossing.
+    pub fn edge_crossings(&self, world: &World, side: usize) -> Result<Vec<EdgeCrossing>, BlendError> {
+        let Some(contact) = &self.contacts[side] else {
+            return Ok(Vec::new());
+        };
+        let support = self.supports[side];
+        let face = world.face(support);
+        let (lo, hi) = self.side_range(side);
+        let tol = contact.tolerance();
+        let crossings = face
+            .crossings(&contact.curve, &contact.on_support, lo, hi, tol)
+            .map_err(|why| {
+                BlendError::IntersectionFailed(BlendCell::Blend(self.edge), super::SewPartner::Face(support), why)
+            })?;
+        Ok(crossings
+            .iter()
+            .filter(|c| same_parameter(c.t0, c.t1))
+            .filter_map(|c| {
+                let mut edges = c.lanes.iter().map(|span| face.lane_at(span.lane).edge().id());
+                let edge = edges.next()?;
+                if edges.any(|other| other != edge) {
+                    return None;
+                }
+                let position = contact.curve.eval(c.t0);
+                let e = world.edge(edge);
+                let (t, _) = e.curve().project(position, e.t0(), e.t1());
+                Some(EdgeCrossing {
+                    edge,
+                    t,
+                    position,
+                    tol: larger_tolerance(floored_tolerance(tol), e.tolerance()),
+                })
+            })
+            .collect())
     }
 
     /// The direction of length 1 on the blend at the point `x` of the contact curve of `side` (at the parameters `uv`
@@ -11364,49 +11410,29 @@ fn change_place(crossing: &Crossing, from_end: Option<usize>, (a, b): (f64, f64)
     inside(a, b, t).then_some((t, lane_t))
 }
 
-/// Where the contact curve of the side `side` of `piece` crosses `crease`, an edge of its support: the meeting on the
-/// crease ([`CreaseMeeting`]); none where it crosses it nowhere or more than once.
+/// Where the contact curve of the side `side` of `piece` crosses `crease`, an edge of its support
+/// ([`TracedPiece::edge_crossings`]); none where it crosses it nowhere or more than once.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] where the crossings fail.
 ///
 /// # Cost
-/// The crossings of the contact curve with the loops of its support, and a projection onto the crease.
+/// That of [`TracedPiece::edge_crossings`].
 fn crease_meeting(
     world: &World,
     piece: &TracedPiece,
     side: usize,
     crease: EdgeId,
-) -> Result<Option<CreaseMeeting>, BlendError> {
-    let Some(contact) = &piece.contacts[side] else {
-        return Ok(None);
-    };
-    let support = piece.supports[side];
-    let face = world.face(support);
-    let (lo, hi) = piece.side_range(side);
-    let tol = contact.tolerance();
-    let crossings = face
-        .crossings(&contact.curve, &contact.on_support, lo, hi, tol)
-        .map_err(|why| {
-            BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
-        })?;
-    let on: Vec<f64> = crossings
-        .iter()
-        .filter(|c| c.lanes.iter().any(|span| face.lane_at(span.lane).edge().id() == crease))
-        .map(|c| c.t0)
+) -> Result<Option<EdgeCrossing>, BlendError> {
+    let on: Vec<EdgeCrossing> = piece
+        .edge_crossings(world, side)?
+        .into_iter()
+        .filter(|c| c.edge == crease)
         .collect();
-    let [t] = on[..] else {
+    let [meeting] = on[..] else {
         return Ok(None);
     };
-    let position = contact.curve.eval(t);
-    let e = world.edge(crease);
-    let (s, _) = e.curve().project(position, e.t0(), e.t1());
-    Ok(Some(CreaseMeeting {
-        crease,
-        t: s,
-        position,
-        tol: larger_tolerance(floored_tolerance(tol), e.tolerance()),
-    }))
+    Ok(Some(meeting))
 }
 
 /// The pairs of ends of two pieces (index of the end, 0 at t0, 1 at t1, of each) at a vertex where the chains of both
