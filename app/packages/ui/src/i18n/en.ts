@@ -305,6 +305,7 @@ export const en = {
 
   'constraint.horizontal': 'Horizontal',
   'constraint.vertical': 'Vertical',
+  'constraint.depth': 'Along Z',
   'constraint.parallel': 'Parallel',
   'constraint.perpendicular': 'Perpendicular',
   'constraint.tangent': 'Tangent',
@@ -321,6 +322,7 @@ export const en = {
   'constraint.distance': 'Distance',
   'constraint.horizontalDistance': 'Horizontal distance',
   'constraint.verticalDistance': 'Vertical distance',
+  'constraint.depthDistance': 'Distance in Z',
   'constraint.angle': 'Angle',
   'constraint.radius': 'Radius',
   'constraint.diameter': 'Diameter',
@@ -1025,6 +1027,7 @@ export const en = {
   'name.owned': '{part} of {whole}',
 
   'token.Sketch': 'Sketch',
+  'token.SpatialSketch': '3D Sketch',
   'token.Plane': 'Plane',
   'token.ConstructionPoint': 'Point',
   'token.Extrude': 'Extrude',

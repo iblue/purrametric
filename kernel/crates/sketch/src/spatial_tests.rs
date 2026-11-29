@@ -626,3 +626,58 @@ fn an_arc_in_space_is_tangent_only_at_an_end_it_shares() {
     }));
     assert!(matches!(spatial().edit(&edits), Err(SketchError::PlanarOnly(Some(_)))));
 }
+
+#[test]
+fn along_z_takes_the_two_coordinates_across_and_the_distance_in_z_one() {
+    for (constraint, rows) in [
+        (condition(G::DepthLine { line: FIRST }), 2),
+        (
+            condition(G::DepthPoints {
+                a: created(0, 0),
+                b: created(3, 0),
+            }),
+            2,
+        ),
+        (
+            dimension(V::DepthDistance {
+                a: created(0, 0),
+                b: created(1, 0),
+                value: 6.0,
+            }),
+            1,
+        ),
+    ] {
+        let mut edits = two_lines();
+        edits.push(constraint.clone());
+        let (s, c) = build(&edits);
+        assert_eq!(s.analysis().degrees_of_freedom, 12 - rows);
+        let (a, b, d) = (position(&s, &c[0][0]), position(&s, &c[3][0]), direction(&s, &c[2][0]));
+        match constraint {
+            SketchEdit::AddConstraint {
+                constraint: crate::constraint::Constraint::Geometric(G::DepthLine { .. }),
+            } => assert!(d.cross(Vec3::Z).length() < SOLVED),
+            SketchEdit::AddConstraint {
+                constraint: crate::constraint::Constraint::Geometric(G::DepthPoints { .. }),
+            } => assert!((a.x - b.x).abs() < SOLVED && (a.y - b.y).abs() < SOLVED),
+            _ => assert!((d.z.abs() - 6.0).abs() < SOLVED),
+        }
+    }
+}
+
+#[test]
+fn along_z_is_refused_in_a_planar_sketch() {
+    let mut edits = crate::test_support::line_edits(0, 1.0, 2.0, 4.0, 3.0);
+    edits.push(condition(G::DepthLine { line: created(2, 0) }));
+    assert!(matches!(
+        crate::test_support::empty().edit(&edits),
+        Err(SketchError::SpatialOnly(_))
+    ));
+}
+
+#[test]
+fn the_content_of_a_spatial_sketch_keeps_its_space_and_its_heights() {
+    let (s, c) = build(&two_lines());
+    let again = Sketch::from_content(sketch_name(), ground(), s.content()).expect("the content builds");
+    assert_eq!(again.space(), SketchSpace::Spatial);
+    assert!(position(&again, &c[1][0]).coincides(Vec3::new(4.0, 3.0, 7.0), SOLVED));
+}

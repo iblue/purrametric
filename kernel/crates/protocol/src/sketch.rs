@@ -554,6 +554,18 @@ pub enum ConstraintSpec<R> {
         /// The second point.
         b: R,
     },
+    /// A line parallel to the sketch's z axis, in a spatial sketch.
+    DepthLine {
+        /// The line.
+        line: R,
+    },
+    /// Two points on a line parallel to the z axis, in a spatial sketch.
+    DepthPoints {
+        /// The first point.
+        a: R,
+        /// The second point.
+        b: R,
+    },
     /// Two parallel lines.
     Parallel {
         /// The first line.
@@ -669,6 +681,15 @@ pub enum ConstraintSpec<R> {
     },
     /// The distance in y.
     VerticalDistance {
+        /// The first point.
+        a: R,
+        /// The second point.
+        b: R,
+        /// The distance in millimetres.
+        value: f64,
+    },
+    /// The distance in z, in a spatial sketch.
+    DepthDistance {
         /// The first point.
         a: R,
         /// The second point.

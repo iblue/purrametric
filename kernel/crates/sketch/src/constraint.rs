@@ -71,6 +71,18 @@ pub enum GeometricConstraint<P, E> {
         /// The second point.
         b: P,
     },
+    /// A line parallel to the z axis of the sketch, in a spatial sketch.
+    DepthLine {
+        /// The line.
+        line: E,
+    },
+    /// Two points on a parallel to the z axis, in a spatial sketch.
+    DepthPoints {
+        /// The first point.
+        a: P,
+        /// The second point.
+        b: P,
+    },
     /// Two parallel lines (in the same or in opposite directions).
     Parallel {
         /// The first line.
@@ -213,6 +225,15 @@ pub enum ValueConstraint<P, E> {
         /// The distance, ≥ 0.
         value: f64,
     },
+    /// The distance in z, in the direction from `a` to `b` the points have, in a spatial sketch.
+    DepthDistance {
+        /// The first point.
+        a: P,
+        /// The second point.
+        b: P,
+        /// The distance, ≥ 0.
+        value: f64,
+    },
     /// The angle between the directions of two lines, in the sense of rotation they have.
     Angle {
         /// The first line.
@@ -268,6 +289,11 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                 },
                 G::VerticalLine { line } => G::VerticalLine { line: entity(line)? },
                 G::VerticalPoints { a, b } => G::VerticalPoints {
+                    a: point(a)?,
+                    b: point(b)?,
+                },
+                G::DepthLine { line } => G::DepthLine { line: entity(line)? },
+                G::DepthPoints { a, b } => G::DepthPoints {
                     a: point(a)?,
                     b: point(b)?,
                 },
@@ -348,6 +374,11 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                     b: point(b)?,
                     value: *value,
                 },
+                V::DepthDistance { a, b, value } => V::DepthDistance {
+                    a: point(a)?,
+                    b: point(b)?,
+                    value: *value,
+                },
                 V::Angle {
                     line_a,
                     line_b,
@@ -421,6 +452,7 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                 | ValueConstraint::LineLineDistance { value, .. }
                 | ValueConstraint::HorizontalDistance { value, .. }
                 | ValueConstraint::VerticalDistance { value, .. }
+                | ValueConstraint::DepthDistance { value, .. }
                 | ValueConstraint::Angle { value, .. }
                 | ValueConstraint::Radius { value, .. }
                 | ValueConstraint::Diameter { value, .. }
@@ -442,6 +474,7 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
             | ValueConstraint::LineLineDistance { value: slot, .. }
             | ValueConstraint::HorizontalDistance { value: slot, .. }
             | ValueConstraint::VerticalDistance { value: slot, .. }
+            | ValueConstraint::DepthDistance { value: slot, .. }
             | ValueConstraint::Angle { value: slot, .. }
             | ValueConstraint::Radius { value: slot, .. }
             | ValueConstraint::Diameter { value: slot, .. }
@@ -460,7 +493,8 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
             | ValueConstraint::PointLineDistance { .. }
             | ValueConstraint::LineLineDistance { .. }
             | ValueConstraint::HorizontalDistance { .. }
-            | ValueConstraint::VerticalDistance { .. } => ValueRange::NonNegative,
+            | ValueConstraint::VerticalDistance { .. }
+            | ValueConstraint::DepthDistance { .. } => ValueRange::NonNegative,
             ValueConstraint::Radius { .. } | ValueConstraint::Diameter { .. } => ValueRange::Positive,
             ValueConstraint::Angle { .. } => ValueRange::HalfTurn,
             ValueConstraint::ArcAngle { .. } => ValueRange::BelowFullTurn,

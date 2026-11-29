@@ -1,6 +1,6 @@
 # Curves in space: 3D sketch, helix, bridge curve and spline editing
 
-**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`) and 1.3 (arcs `083063c73`, the sketch fillet) of step 1. Next: increment 1.4.
+**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`), 1.3 (`083063c73`, `fe0233743`) and 1.4.1 of step 1. Next: the rule of the derivations in space (1.4.2).
 
 ## Goal
 
@@ -144,8 +144,10 @@ Each step is usable on its own and leaves main green.
    1. The quantities of the system in three components and the system in d dimensions; the planar sketch spatial-ready and unchanged (bit-identical results, all tests).
    2. The spatial sketch in `pm-sketch`: points, lines and splines through fit points, with the constraints of the table that need no arc (along x and y, parallel, perpendicular, collinear, equal length, midpoint, symmetric, point on a line, fix, the distances, the angle). What works in the plane is refused with `PlanarOnly`.
    3. Arcs in space with their implicit equations, tangent, G2, concentric, point on an arc, radius, opening angle (done, `083063c73`); the sketch fillet as an edit of both kinds of sketch (principle 6), with its operation in the protocol and a tool in the planar sketcher.
-   4. The spatial sketch feature: protocol, file, API, regeneration, derivations of the model taken as they are in space (points, edges), the constraints that are new kinds (along z, the distance in z, on a plane).
-   5. The UI: placing on the work planes of the frame, the axes through the last point, Tab for the work plane, as in the previous application.
+   4. The spatial sketch feature, in two parts:
+      1. The feature, the protocol, the file and the API: a sketch feature lies in a plane or in the space of the part (`SketchPlacement::Space`, the frame of the world, `FeatureSpec::SpatialSketch`, the token `SpatialSketch`), the file keeps the space of a sketch and the z of its points, and the constraints along z and the distance in z (`DepthLine`, `DepthPoints`, `DepthDistance`, refused with `SpatialOnly` in a planar sketch). Done.
+      2. Derivations of the model taken as they are in space (vertices, edges, curves and points of earlier sketches), and on a plane of the model: a decision with several cases (a straight edge, a circular one, a free-form curve), whose rule and table come first.
+   5. The UI: the command that creates a 3D sketch, placing on the work planes of the frame, the axes through the last point, Tab for the work plane, as in the previous application; the geometry of a dimension in space (the kernel measures the value in space, but its geometry is still that of the plane z = 0).
    6. Sweep and loft along it (principle 5, rows 3 and 4); the normals of a `SketchPath` of a spatial sketch, which are still z of the frame.
 2. **Helix** (principle 3) with the **sweep along it** (principle 5, rows 1 and 2).
 3. **Spline handles** (principle 2), in the planar and the spatial sketch: handle points, legs, the edit "show handle" at an end, dragging, G1 by `Parallel` on the leg, the change of the translator. UI: handles and legs drawn and draggable, the comb of the open sketch.

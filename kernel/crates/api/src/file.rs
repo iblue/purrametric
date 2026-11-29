@@ -36,8 +36,8 @@ use pm_features::{
     LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
     ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout,
     PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition,
-    PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature,
-    ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SketchPlacement,
+    SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
     TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
@@ -51,7 +51,8 @@ use pm_operations::Propagation;
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
     DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, GeometricConstraint as G,
-    InterpolatingSplineEntity, LineEntity, PointEntity, Sketch, SketchContent, TextEntity, ValueConstraint as V,
+    InterpolatingSplineEntity, LineEntity, PointEntity, Sketch, SketchContent, SketchSpace, TextEntity,
+    ValueConstraint as V,
 };
 use serde::{Deserialize, Serialize};
 
@@ -342,6 +343,13 @@ enum FeatureFile {
         hidden: bool,
         placement: PlaneChoiceFile,
         flip: bool,
+        sketch: SketchFile,
+    },
+    /// A sketch in the space of the part, whose sketch is spatial.
+    SpatialSketch {
+        name: NameIndex,
+        suppressed: bool,
+        hidden: bool,
         sketch: SketchFile,
     },
     Extrude {
@@ -1489,6 +1497,9 @@ impl OperationFile {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SketchFile {
+    /// The space of the sketch; missing for a planar sketch, as in files written before sketches could be spatial.
+    #[serde(default, skip_serializing_if = "SpaceFile::is_planar")]
+    space: SpaceFile,
     counters: Vec<CounterFile>,
     next_piece: u32,
     /// The derivations; missing in files written before sketches had them.
@@ -1499,12 +1510,33 @@ struct SketchFile {
     constraints: Vec<ConstraintFile>,
 }
 
-/// A point of a sketch, at (x, y) in its plane.
+/// The space a sketch lies in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SpaceFile {
+    /// The plane z = 0 of its frame.
+    #[default]
+    Planar,
+    /// The space of its frame.
+    Spatial,
+}
+
+impl SpaceFile {
+    /// True for a planar sketch, whose file leaves its space out.
+    fn is_planar(&self) -> bool {
+        *self == SpaceFile::Planar
+    }
+}
+
+/// A point of a sketch, at (x, y) in its plane, or at (x, y, z) in its space.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PointFile {
     name: NameIndex,
     position: [f64; 2],
+    /// The z of a point of a spatial sketch; missing in a planar sketch, whose points have z = 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    z: Option<f64>,
     /// The derivation the point belongs to; missing for a point of the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     derivation: Option<NameIndex>,
@@ -1680,6 +1712,13 @@ enum ConditionFile {
         a: NameIndex,
         b: NameIndex,
     },
+    DepthLine {
+        line: NameIndex,
+    },
+    DepthPoints {
+        a: NameIndex,
+        b: NameIndex,
+    },
     Parallel {
         line_a: NameIndex,
         line_b: NameIndex,
@@ -1753,6 +1792,11 @@ enum ConditionFile {
         value: f64,
     },
     VerticalDistance {
+        a: NameIndex,
+        b: NameIndex,
+        value: f64,
+    },
+    DepthDistance {
         a: NameIndex,
         b: NameIndex,
         value: f64,
@@ -1998,13 +2042,21 @@ impl NameWriter {
 fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
     let reference = reference_file;
     match feature {
-        Feature::Sketch(f) => FeatureFile::Sketch {
-            name: table.name(f.header().name()),
-            suppressed: f.header().is_suppressed(),
-            hidden: f.is_hidden(),
-            placement: choice_file(f.placement(), table),
-            flip: f.flip(),
-            sketch: sketch_file(f.sketch(), table),
+        Feature::Sketch(f) => match f.placement() {
+            SketchPlacement::Plane { choice, flip } => FeatureFile::Sketch {
+                name: table.name(f.header().name()),
+                suppressed: f.header().is_suppressed(),
+                hidden: f.is_hidden(),
+                placement: choice_file(choice, table),
+                flip: *flip,
+                sketch: sketch_file(f.sketch(), table),
+            },
+            SketchPlacement::Space => FeatureFile::SpatialSketch {
+                name: table.name(f.header().name()),
+                suppressed: f.header().is_suppressed(),
+                hidden: f.is_hidden(),
+                sketch: sketch_file(f.sketch(), table),
+            },
         },
         Feature::Extrude(f) => {
             let end = |end: &EndCondition, table: &mut NameWriter| match end {
@@ -2636,6 +2688,10 @@ fn kind_file(kind: EntityKind) -> KindFile {
 fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
     let content = sketch.content();
     SketchFile {
+        space: match content.space {
+            SketchSpace::Planar => SpaceFile::Planar,
+            SketchSpace::Spatial => SpaceFile::Spatial,
+        },
         counters: counter_files(&content.counters),
         next_piece: content.next_piece,
         derivations: content
@@ -2659,6 +2715,10 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
             .map(|p| PointFile {
                 name: table.name(&p.name),
                 position: p.position.xy().into(),
+                z: match content.space {
+                    SketchSpace::Planar => None,
+                    SketchSpace::Spatial => Some(p.position.z),
+                },
                 derivation: p.derivation.as_ref().map(|d| table.name(d)),
             })
             .collect(),
@@ -2735,6 +2795,8 @@ fn condition_file(c: &Constraint<Name, Name>, r: &mut impl FnMut(&Name) -> NameI
             G::HorizontalPoints { a, b } => F::HorizontalPoints { a: r(a), b: r(b) },
             G::VerticalLine { line } => F::VerticalLine { line: r(line) },
             G::VerticalPoints { a, b } => F::VerticalPoints { a: r(a), b: r(b) },
+            G::DepthLine { line } => F::DepthLine { line: r(line) },
+            G::DepthPoints { a, b } => F::DepthPoints { a: r(a), b: r(b) },
             G::Parallel { line_a, line_b } => F::Parallel {
                 line_a: r(line_a),
                 line_b: r(line_b),
@@ -2802,6 +2864,11 @@ fn condition_file(c: &Constraint<Name, Name>, r: &mut impl FnMut(&Name) -> NameI
                 value: *value,
             },
             V::VerticalDistance { a, b, value } => F::VerticalDistance {
+                a: r(a),
+                b: r(b),
+                value: *value,
+            },
+            V::DepthDistance { a, b, value } => F::DepthDistance {
                 a: r(a),
                 b: r(b),
                 value: *value,
@@ -3382,8 +3449,17 @@ impl NameReader<'_> {
             } => {
                 let name = self.at(*name)?;
                 let placement = self.choice(placement)?;
-                let sketch = self.sketch(name.clone(), sketch)?;
+                let sketch = self.sketch(name.clone(), sketch, SketchSpace::Planar)?;
                 let mut feature = SketchFeature::new(name, placement, *flip, sketch);
+                feature.set_hidden(*hidden);
+                Feature::Sketch(feature)
+            }
+            FeatureFile::SpatialSketch {
+                name, hidden, sketch, ..
+            } => {
+                let name = self.at(*name)?;
+                let sketch = self.sketch(name.clone(), sketch, SketchSpace::Spatial)?;
+                let mut feature = SketchFeature::spatial(name, sketch);
                 feature.set_hidden(*hidden);
                 Feature::Sketch(feature)
             }
@@ -3959,6 +4035,7 @@ impl NameReader<'_> {
             }
         };
         let (FeatureFile::Sketch { suppressed, .. }
+        | FeatureFile::SpatialSketch { suppressed, .. }
         | FeatureFile::Extrude { suppressed, .. }
         | FeatureFile::Revolve { suppressed, .. }
         | FeatureFile::Sweep { suppressed, .. }
@@ -3986,9 +4063,19 @@ impl NameReader<'_> {
         Ok(built)
     }
 
-    /// The sketch of a sketch feature named `name`, solved from its content. Its frame does not matter: the feature
-    /// places the sketch at every regeneration.
-    fn sketch(&self, name: Name, file: &SketchFile) -> Result<Sketch, Refusal> {
+    /// The sketch of a sketch feature named `name`, solved from its content, which lies in `space` as its feature
+    /// needs. Its frame does not matter: the feature places the sketch at every regeneration.
+    fn sketch(&self, name: Name, file: &SketchFile, space: SketchSpace) -> Result<Sketch, Refusal> {
+        let found = match file.space {
+            SpaceFile::Planar => SketchSpace::Planar,
+            SpaceFile::Spatial => SketchSpace::Spatial,
+        };
+        if found != space {
+            return Err(Refusal::BadRequest(format!(
+                "the sketch of {} lies in the space {found:?}, its feature needs {space:?}",
+                name.to_text()
+            )));
+        }
         let mut seen = Vec::new();
         let mut unique = |n: Name| -> Result<Name, Refusal> {
             if seen.contains(&n) {
@@ -4006,7 +4093,7 @@ impl NameReader<'_> {
             .map(|p| {
                 Ok(ContentPoint {
                     name: unique(self.at(p.name)?)?,
-                    position: Vec2::from(p.position).with_z(0.0),
+                    position: Vec2::from(p.position).with_z(p.z.unwrap_or(0.0)),
                     derivation: p.derivation.map(|d| self.at(d)).transpose()?,
                 })
             })
@@ -4117,6 +4204,7 @@ impl NameReader<'_> {
             })
             .collect::<Result<_, Refusal>>()?;
         let content = SketchContent {
+            space,
             counters: counters(&file.counters)?,
             next_piece: file.next_piece.max(FIRST_NUMBER),
             derivations,
@@ -4137,6 +4225,8 @@ impl NameReader<'_> {
             F::HorizontalPoints { a, b } => Constraint::Geometric(G::HorizontalPoints { a: r(a)?, b: r(b)? }),
             F::VerticalLine { line } => Constraint::Geometric(G::VerticalLine { line: r(line)? }),
             F::VerticalPoints { a, b } => Constraint::Geometric(G::VerticalPoints { a: r(a)?, b: r(b)? }),
+            F::DepthLine { line } => Constraint::Geometric(G::DepthLine { line: r(line)? }),
+            F::DepthPoints { a, b } => Constraint::Geometric(G::DepthPoints { a: r(a)?, b: r(b)? }),
             F::Parallel { line_a, line_b } => Constraint::Geometric(G::Parallel {
                 line_a: r(line_a)?,
                 line_b: r(line_b)?,
@@ -4202,6 +4292,11 @@ impl NameReader<'_> {
                 value: *value,
             }),
             F::VerticalDistance { a, b, value } => Constraint::Value(V::VerticalDistance {
+                a: r(a)?,
+                b: r(b)?,
+                value: *value,
+            }),
+            F::DepthDistance { a, b, value } => Constraint::Value(V::DepthDistance {
                 a: r(a)?,
                 b: r(b)?,
                 value: *value,

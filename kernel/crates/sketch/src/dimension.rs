@@ -261,6 +261,19 @@ impl Sketch {
             V::PointPointDistance { a, b, .. } => linear(self.at(a), self.at(b), None),
             V::HorizontalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec2::X)),
             V::VerticalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec2::Y)),
+            V::DepthDistance { a, b, .. } => {
+                // The dimension lies along z, across the plane its geometry is drawn in: the value is the distance in
+                // z, the geometry that of the two points.
+                let (pa, pb) = (self.point(a).position, self.point(b).position);
+                MeasuredDimension {
+                    value: (pb.z - pa.z).abs(),
+                    geometry: DimensionGeometry::Linear {
+                        a: pa.xy(),
+                        b: pb.xy(),
+                        axis: None,
+                    },
+                }
+            }
             V::PointLineDistance { point, line, .. } => {
                 let p = self.at(point);
                 linear(p, self.foot(p, line), None)
@@ -390,6 +403,7 @@ mod tests {
                     Constraint::Value(ValueConstraint::PointPointDistance { .. }) => "aligned",
                     Constraint::Value(ValueConstraint::HorizontalDistance { .. }) => "horizontal",
                     Constraint::Value(ValueConstraint::VerticalDistance { .. }) => "vertical",
+                    Constraint::Value(ValueConstraint::DepthDistance { .. }) => "depth",
                     Constraint::Value(ValueConstraint::PointLineDistance { .. }) => "pointLine",
                     Constraint::Value(ValueConstraint::LineLineDistance { .. }) => "lineLine",
                     Constraint::Value(ValueConstraint::Angle {

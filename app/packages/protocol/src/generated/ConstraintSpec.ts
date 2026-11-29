@@ -28,6 +28,18 @@ a: R,
 /**
  * The second point.
  */
+b: R, } | { "type": "depthLine", 
+/**
+ * The line.
+ */
+line: R, } | { "type": "depthPoints", 
+/**
+ * The first point.
+ */
+a: R, 
+/**
+ * The second point.
+ */
 b: R, } | { "type": "parallel", 
 /**
  * The first line.
@@ -165,6 +177,18 @@ b: R,
  * The distance in millimetres.
  */
 value: number, } | { "type": "verticalDistance", 
+/**
+ * The first point.
+ */
+a: R, 
+/**
+ * The second point.
+ */
+b: R, 
+/**
+ * The distance in millimetres.
+ */
+value: number, } | { "type": "depthDistance", 
 /**
  * The first point.
  */

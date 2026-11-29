@@ -47,7 +47,7 @@ placement: PlaneChoice,
 /**
  * Turn the normal: the sketch looks at its plane from the other side.
  */
-flip: boolean, } | { "type": "extrude", 
+flip: boolean, } | { "type": "spatialSketch" } | { "type": "extrude", 
 /**
  * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
  */

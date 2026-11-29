@@ -273,14 +273,17 @@ export function constrainedNames(constraint: ViewConstraint): readonly NameId[] 
   switch (constraint.type) {
     case 'horizontalLine':
     case 'verticalLine':
+    case 'depthLine':
       return [constraint.line];
     case 'horizontalPoints':
     case 'verticalPoints':
+    case 'depthPoints':
     case 'concentric':
     case 'equalRadius':
     case 'pointPointDistance':
     case 'horizontalDistance':
     case 'verticalDistance':
+    case 'depthDistance':
       return [constraint.a, constraint.b];
     case 'parallel':
     case 'perpendicular':

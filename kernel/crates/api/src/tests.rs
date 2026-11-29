@@ -3215,6 +3215,110 @@ fn a_line_is_extended_to_an_edge_of_the_model() {
 }
 
 #[test]
+fn a_spatial_sketch_keeps_its_points_in_space_through_the_file() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::SpatialSketch,
+        },
+        quality: None,
+    }));
+    let feature = part_view.features[0].name;
+    assert_eq!(part_view.features[0].spec, FeatureSpec::SpatialSketch);
+    sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [10.0, 0.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [10.0, 0.0, 8.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Line {
+                    start: created(0),
+                    end: created(1),
+                },
+                construction: false,
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::DepthLine { line: created(2) },
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::DepthDistance {
+                    a: created(0),
+                    b: created(1),
+                    value: 12.0,
+                },
+            },
+        ],
+    }));
+    assert!(drawn.regions.is_empty(), "a spatial sketch bounds no regions");
+    let (bottom, top) = (drawn.created[0][0], drawn.created[1][0]);
+    let at = |view: &SketchView, point: NameId| view.points.iter().find(|p| p.name == point).expect("a point").position;
+    let (b, t) = (at(&drawn, bottom), at(&drawn, top));
+    assert!((t[2] - b[2] - 12.0).abs() < 1e-6, "{b:?} below {t:?}");
+    assert_eq!((t[0], t[1]), (b[0], b[1]), "along z");
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    assert!(matches!(finished.features[0].status, FeatureStatus::Ok));
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    fresh.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[0].spec, FeatureSpec::SpatialSketch);
+    let (reopened, _) = sketch(fresh.send(RequestBody::OpenSketch {
+        feature: opened.features[0].name,
+        quality: None,
+    }));
+    let mut heights: Vec<f64> = reopened.points.iter().map(|p| p.position[2]).collect();
+    heights.sort_by(f64::total_cmp);
+    assert_eq!(
+        heights,
+        vec![b[2], 0.0, t[2]],
+        "the origin and both points, at their heights"
+    );
+}
+
+#[test]
+fn a_constraint_along_z_is_refused_in_a_planar_sketch() {
+    let mut ui = Ui::new();
+    let (_, drawn) = rectangle_on_top(&mut ui);
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: drawn.feature,
+        quality: None,
+    }));
+    let refused = ui.refused(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [1.0, 1.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [2.0, 3.0, 0.0],
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::DepthPoints {
+                    a: created(0),
+                    b: created(1),
+                },
+            },
+        ],
+    });
+    let RequestError::Sketch { error } = refused else {
+        panic!("a sketch error, not {refused:?}");
+    };
+    assert_eq!(error.code, "Sketch.SpatialOnly", "{error:?}");
+}
+
+#[test]
 fn a_corner_of_a_profile_is_rounded_and_stays_one_region() {
     let mut ui = Ui::new();
     block(&mut ui, 10.0);

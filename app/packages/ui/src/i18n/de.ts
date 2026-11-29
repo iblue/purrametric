@@ -318,6 +318,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'constraint.horizontal': 'Waagerecht',
   'constraint.vertical': 'Senkrecht',
+  'constraint.depth': 'Entlang Z',
   'constraint.parallel': 'Parallel',
   'constraint.perpendicular': 'Rechtwinklig',
   'constraint.tangent': 'Tangential',
@@ -334,6 +335,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'constraint.distance': 'Abstand',
   'constraint.horizontalDistance': 'Waagerechter Abstand',
   'constraint.verticalDistance': 'Senkrechter Abstand',
+  'constraint.depthDistance': 'Abstand in Z',
   'constraint.angle': 'Winkel',
   'constraint.radius': 'Radius',
   'constraint.diameter': 'Durchmesser',
@@ -1068,6 +1070,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'name.owned': '{part} von {whole}',
 
   'token.Sketch': 'Skizze',
+  'token.SpatialSketch': '3D-Skizze',
   'token.Plane': 'Ebene',
   'token.ConstructionPoint': 'Punkt',
   'token.Extrude': 'Extrusion',

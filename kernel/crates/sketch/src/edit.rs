@@ -792,9 +792,16 @@ impl Sketch {
                 wrong(b)
             }
         };
+        // Along z and the distance in z: only in a spatial sketch.
+        let spatial = |name: Name| match self.space() {
+            SketchSpace::Spatial => Ok(()),
+            SketchSpace::Planar => Err(SketchError::SpatialOnly(name)),
+        };
         match constraint {
             Constraint::Geometric(g) => match *g {
                 G::HorizontalLine { line: l } | G::VerticalLine { line: l } => line(l),
+                G::DepthLine { line: l } => line(l).and_then(|()| spatial(self.entity(l).name.clone())),
+                G::DepthPoints { a, .. } => spatial(self.point(a).name.clone()),
                 G::HorizontalPoints { .. } | G::VerticalPoints { .. } | G::Fix { .. } => Ok(()),
                 G::Parallel { line_a, line_b }
                 | G::Perpendicular { line_a, line_b }
@@ -822,6 +829,7 @@ impl Sketch {
             },
             Constraint::Value(v) => match *v {
                 V::PointPointDistance { .. } | V::HorizontalDistance { .. } | V::VerticalDistance { .. } => Ok(()),
+                V::DepthDistance { a, .. } => spatial(self.point(a).name.clone()),
                 V::PointLineDistance { line: l, .. } => line(l),
                 V::LineLineDistance { line_a, line_b, .. } | V::Angle { line_a, line_b, .. } => {
                     line(line_a).and(line(line_b))
