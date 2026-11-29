@@ -18,7 +18,8 @@
 //! faces of the first as ordinary faces with smooth edges. The first round splits edges of the second and removes
 //! their parts in its strips; the second round builds its chains anew from the surviving pieces, which [`Lineage`]
 //! maps back to the edges of the call, and propagates them over the tangential edges the first round created (the
-//! arc in which the floor caps a convex round at the foot of a web). A single round whose sewing finds no closed faces
+//! arc in which the floor caps a convex round at the foot of a web) and, where the options ask for the body as the
+//! rounds leave it ([`Propagation`]), over every edge that continues them tangentially now. A single round whose sewing finds no closed faces
 //! may be run again in rounds of its own: chains of different convexity, or a chain on a surface it shares with another
 //! ([`plain_blend`]). Where it still fails on an older round in the way of its ball, that round is taken out and built
 //! again after the new one, as one more round ([`reblend`]).
@@ -157,11 +158,50 @@ pub struct BlendChainSpec {
     pub skip_unblendable: bool,
 }
 
+/// Along which tangentially adjoining edges the chains of a blend go on. A round is built on the body as it is when
+/// the round is built; the choice says which body the tangential edges are read from.
+///
+/// The two that propagate differ only where chains of different convexity run in two rounds: an edge of the body that
+/// continues a chain of the second round tangentially only over the rim of a round of the first (the line between a
+/// cap and a plate behind the rounded rim of the cap) is no tangential edge of the body as given, and one of the body
+/// as the first round leaves it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Propagation {
+    /// Along none: the edges given, and in a second round the edges the first round created, which the caller could
+    /// not name.
+    None,
+    /// Along the tangential edges of the body as it is given. A second round goes on over the edges the first round
+    /// created and no farther.
+    BodyAsGiven,
+    /// Along the tangential edges of the body as the rounds of the blend leave it: as [`Propagation::BodyAsGiven`],
+    /// and a second round goes on along every edge that continues its chains tangentially on the result of the first.
+    #[default]
+    BodyAsRounded,
+}
+
+impl Propagation {
+    /// Whether a chain goes on along the tangential edges of the body it is defined on.
+    pub fn follows_tangents(self) -> bool {
+        match self {
+            Propagation::None => false,
+            Propagation::BodyAsGiven | Propagation::BodyAsRounded => true,
+        }
+    }
+
+    /// Whether a chain of a second round goes on along a tangential edge that the first round did not create.
+    pub fn follows_tangents_of_the_result(self) -> bool {
+        match self {
+            Propagation::None | Propagation::BodyAsGiven => false,
+            Propagation::BodyAsRounded => true,
+        }
+    }
+}
+
 /// The options of a blend. Not covered: setbacks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlendOptions {
-    /// Continue chains along tangentially adjoining edges.
-    pub propagate: bool,
+    /// Along which tangentially adjoining edges the chains go on.
+    pub propagation: Propagation,
     /// The treatment of a corner where all edges are blended; empty: a smooth corner for a circular cross section.
     pub corner: Option<CornerStyle>,
     /// Which convexity goes first where chains of different convexity meet at a vertex or overlap.
@@ -196,11 +236,11 @@ pub enum OlderRounds {
 }
 
 impl Default for BlendOptions {
-    /// Propagation on, smooth corners, the minority first, cliff edges and notches allowed, no cliff edge named, older
+    /// Propagation along the body as the rounds leave it, smooth corners, the minority first, cliff edges and notches allowed, no cliff edge named, older
     /// rounds rebuilt where they are in the way: the defaults of the documentation.
     fn default() -> BlendOptions {
         BlendOptions {
-            propagate: true,
+            propagation: Propagation::BodyAsRounded,
             corner: None,
             order: MixedOrder::MinorityFirst,
             overflow: OverflowPolicy::default(),
@@ -618,7 +658,8 @@ fn blend_rounds(
         // whose pieces keep the names of their edges, and a failure names the edges of the input again.
         let mut splits = Vec::new();
         let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
-            definition::chains(world, body, specs, |_| options.propagate, &mut splits)
+            let follows = |_| options.propagation.follows_tangents();
+            definition::chains(world, body, specs, follows, &mut splits)
         });
         let lineage = Lineage::new(&input, world, &splits);
         let chains = chains.map_err(|error| {
@@ -792,7 +833,7 @@ fn plain_blend(
         body,
         specs,
         options,
-        rounds,
+        Rounds::of_the_call(rounds),
         input,
         name,
         &mut on_common_surface,
@@ -809,7 +850,7 @@ fn plain_blend(
                     body,
                     specs,
                     options,
-                    split,
+                    Rounds::of_the_call(split),
                     input,
                     name,
                     &mut None,
@@ -837,7 +878,7 @@ fn plain_blend(
                 body,
                 specs,
                 options,
-                rounds,
+                Rounds::of_the_call(rounds),
                 input,
                 name,
                 &mut None,
@@ -899,12 +940,20 @@ fn re_blend(
         })
         .collect();
     let mut splits = Vec::new();
-    let new = definition::chains(world, body, &alive, |_| options.propagate, &mut splits).ok()?;
+    let new = definition::chains(
+        world,
+        body,
+        &alive,
+        |_| options.propagation.follows_tangents(),
+        &mut splits,
+    )
+    .ok()?;
     if new.is_empty() {
         return None;
     }
     let alive = as_pieces(&alive, &splits);
     let mut order = definition::rounds(world, new, options.order);
+    let own = order.len();
     let mut sections: Vec<Arc<BlendSection>> = Vec::new();
     for spine in &unblended.spines {
         if !sections.contains(&spine.section) {
@@ -944,7 +993,7 @@ fn re_blend(
         body,
         &alive,
         options,
-        order,
+        Rounds { rounds: order, own },
         &bare,
         &mut named,
         &mut None,
@@ -1010,6 +1059,25 @@ fn on_one_surface(a: &trace::TracedPiece, b: &trace::TracedPiece) -> bool {
         })
 }
 
+/// The rounds of a blend in their order: those of the chains of the call first, `own` of them, then the older rounds
+/// that a rebuild takes out and builds again ([`re_blend`]).
+///
+/// Invariant: at least one round, and `own` is at most their number. Established by whoever arranges the rounds.
+struct Rounds {
+    /// The chains of every round.
+    rounds: Vec<Vec<Chain>>,
+    /// How many of them are rounds of the chains of the call.
+    own: usize,
+}
+
+impl Rounds {
+    /// Rounds that are all rounds of the chains of the call.
+    fn of_the_call(rounds: Vec<Vec<Chain>>) -> Rounds {
+        let own = rounds.len();
+        Rounds { rounds, own }
+    }
+}
+
 /// Phases B to D of the rounds of a blend, in their order. Where the sewing of the first round fails,
 /// `on_common_surface` receives [`chain_on_a_common_surface`] of its sheet; `met_opposite_round` becomes true where a
 /// pass of phase B meets an older round of the opposite convexity ([`phase_b`]).
@@ -1025,7 +1093,7 @@ fn run_rounds(
     body: BodyId,
     specs: &[BlendChainSpec],
     options: &BlendOptions,
-    mut rounds: Vec<Vec<Chain>>,
+    Rounds { mut rounds, own }: Rounds,
     input: &World,
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
     on_common_surface: &mut Option<usize>,
@@ -1078,12 +1146,15 @@ fn run_rounds(
             .into_iter()
             .flat_map(|e| lineage.pieces(world, e))
             .collect();
+        // An older round built again follows the edges it stood on and those the rounds before it created, whatever
+        // the call asks for its own chains.
+        let along_the_result = i < own && options.propagation.follows_tangents_of_the_result();
         let sewn = second_round(
             world,
             body,
             specs,
             options,
-            (round, &later),
+            (round, &later, along_the_result),
             &lineage,
             name,
             met_opposite_round,
@@ -1305,13 +1376,14 @@ pub(super) fn beyond_on_a_support(world: &World, supports: &[FaceId], lane: Lane
 }
 
 /// The second round on the result of the first: its chains built anew from the surviving pieces of their edges and
-/// propagated over the tangential edges of the body if the options ask for it, and in any case over those the first
-/// round created, which the caller could not name; then B, C and D, with `later` the pieces of the edges of the
-/// rounds after it ([`phase_b`]). Its errors name the objects of the call where the lineage knows them.
+/// propagated over the tangential edges the first round created, which the caller could not name, and with
+/// `along_the_result` over every tangential edge of the body as the first round left it
+/// ([`Propagation::BodyAsRounded`] for the chains of the call; never for an older round built again); then B, C and
+/// D, with `later` the pieces of the edges of the rounds after it ([`phase_b`]). Its errors name the objects of the
+/// call where the lineage knows them.
 ///
 /// The cross section of a chain is spread over its new chain: where it is not constant, over the arc length of the
-/// pieces and of the edges the propagation adds. The propagation of this round admits only edges the first round
-/// created, whatever the options say.
+/// pieces and of the edges the propagation adds.
 ///
 /// # Errors
 /// [`BlendError::Consumed`] for an edge given in a chain without `skip_unblendable` none of whose pieces survived the
@@ -1325,7 +1397,7 @@ fn second_round(
     body: BodyId,
     specs: &[BlendChainSpec],
     options: &BlendOptions,
-    (chains, later): (&[Chain], &[EdgeId]),
+    (chains, later, along_the_result): (&[Chain], &[EdgeId], bool),
     lineage: &Lineage,
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
     met_opposite_round: &Cell<bool>,
@@ -1358,7 +1430,13 @@ fn second_round(
     }
     let mut defined = Vec::new();
     let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
-        definition::chains(world, body, &pieces, |e| lineage.is_new(e), &mut defined)
+        definition::chains(
+            world,
+            body,
+            &pieces,
+            |e| along_the_result || lineage.is_new(e),
+            &mut defined,
+        )
     });
     // Phase A splits the edges where the blend runs out inside them: their pieces stand for the edges of the input too.
     let lineage = &lineage.extended(world, &defined);

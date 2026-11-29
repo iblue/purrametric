@@ -1430,7 +1430,8 @@ export const en = {
   'error.Operation.Knit.NonManifold': 'More than two surfaces meet along {objects}. An edge has two faces at most.',
   'error.Operation.Knit.NotOrientable':
     'The surfaces cannot be turned so that they all face the same way: they contradict each other at {o0}.',
-  'error.Operation.Knit.NotClosed': 'The surfaces do not close: {objects} stay open, so the result is no solid.',
+  'error.Operation.Knit.NotClosed':
+    'The surfaces do not close: {objects} stay open, so the result is no solid. Choose the result "Surface body" to join them as they are.',
   'error.Operation.Knit.ToleranceExceeded':
     'The surfaces would only meet with a tolerance of {n0} mm, more than the model allows.',
   'error.Operation.Knit.BelowMinimumSize': '{objects} lie closer together than the model resolves.',

@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-28-170000: a plate united with a disc tilted by 46 degrees that passes through it; Fillet 2 (r = 4, with propagation) rounds the rim of the cap of the disc that leans over the plate (convex) and the upper arc in which the side of the disc meets the plate (concave). The two meet in a vertex with the line between the cap and the plate, which nobody selected. The rim is rounded first; the plate cuts its torus in an arc, and the torus is tangent to the cap, so the line continues the concave chain tangentially since the rim is rounded. The round stopped where the arc ends and was closed by a tongue of 5 mm in the gap between cap and plate, the face the report marks. Expected: the fillet follows the tangential edges of the body as its rounds leave it, along the line, around the lower arc and on to the other cap of the disc."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 53
+vertices = 34
+genus = 0
+volume = 138118.1018848077
+area = 31264.46666981706
+centroid = [0.927515678357553, -5.8416967465107525, 0.2339101495005323]

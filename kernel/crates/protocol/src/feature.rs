@@ -105,6 +105,8 @@ pub enum FeatureSpec {
         sets: Vec<FilletSet>,
         /// Take along edges that continue a chosen edge tangentially.
         propagate: bool,
+        /// Which body those tangential edges are read from.
+        propagates_over: PropagatesOver,
         /// What happens where a round overflows a sharp edge of the opposite convexity.
         overflow: Overflow,
         /// The cross section of all rounds.
@@ -116,6 +118,8 @@ pub enum FeatureSpec {
         sets: Vec<ChamferSet>,
         /// Take along edges that continue a chosen edge tangentially.
         propagate: bool,
+        /// Which body those tangential edges are read from.
+        propagates_over: PropagatesOver,
     },
     /// Holes at points of sketches, cut into the bodies of the scope.
     Hole {
@@ -1219,6 +1223,20 @@ pub struct ChamferSet {
     pub measure: ChamferMeasure,
 }
 
+/// Which body the tangential edges of a fillet or chamfer with propagation are read from. The two differ where rounds
+/// of different convexity meet: an edge that continues a chosen edge tangentially only over the rim of another round
+/// of the same feature is a tangential edge of the body as the rounds leave it, and none of the body as given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PropagatesOver {
+    /// The body as the rounds or chamfers of the feature leave it; the default.
+    BodyAsRounded,
+    /// The body as it is given to the feature: what a translated program holds. The UI keeps it on such a part and
+    /// does not offer it.
+    BodyAsGiven,
+}
+
 /// What a fillet does where a round overflows a sharp edge of its support, e.g. the round of the foot of a boss
 /// standing nearer to the rim of the block than the radius, whose contact curve on the top runs past that rim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1460,11 +1478,18 @@ mod tests {
                     measure,
                 }],
                 propagate: true,
+                propagates_over: PropagatesOver::BodyAsRounded,
             };
             let json = serde_json::to_string(&spec).expect("a spec serializes");
             assert_eq!(
                 json,
-                format!(r#"{{"type":"chamfer","sets":[{{"targets":[2],"measure":{text}}}],"propagate":true}}"#)
+                format!(
+                    concat!(
+                        r#"{{"type":"chamfer","sets":[{{"targets":[2],"measure":{text}}}],"#,
+                        r#""propagate":true,"propagatesOver":"bodyAsRounded"}}"#
+                    ),
+                    text = text
+                )
             );
             let back: FeatureSpec = serde_json::from_str(&json).expect("the spec reads back");
             assert_eq!(back, spec);
@@ -1525,6 +1550,7 @@ mod tests {
                     radius: 1.5,
                 }],
                 propagate: true,
+                propagates_over: PropagatesOver::BodyAsRounded,
                 overflow,
                 cross_section: FilletCrossSection::Circular,
             };
@@ -1532,10 +1558,36 @@ mod tests {
             assert_eq!(
                 json,
                 format!(
-                    r#"{{"type":"fillet","sets":[{{"targets":[2],"radius":1.5}}],"propagate":true,"overflow":"{text}","crossSection":{{"type":"circular"}}}}"#
+                    concat!(
+                        r#"{{"type":"fillet","sets":[{{"targets":[2],"radius":1.5}}],"propagate":true,"#,
+                        r#""propagatesOver":"bodyAsRounded","overflow":"{text}","#,
+                        r#""crossSection":{{"type":"circular"}}}}"#
+                    ),
+                    text = text
                 )
             );
             assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
+        }
+    }
+
+    #[test]
+    fn a_blend_names_the_body_whose_tangents_it_follows_on_the_wire() {
+        for (over, wire) in [
+            (PropagatesOver::BodyAsRounded, "bodyAsRounded"),
+            (PropagatesOver::BodyAsGiven, "bodyAsGiven"),
+        ] {
+            let spec = FeatureSpec::Chamfer {
+                sets: vec![ChamferSet {
+                    targets: vec![NameId(2)],
+                    measure: ChamferMeasure::Equal { width: 1.0 },
+                }],
+                propagate: true,
+                propagates_over: over,
+            };
+            let json = serde_json::to_string(&spec).expect("a spec serializes");
+            assert!(json.contains(&format!(r#""propagatesOver":"{wire}""#)), "{json}");
+            let back: FeatureSpec = serde_json::from_str(&json).expect("a spec deserializes");
+            assert_eq!(back, spec);
         }
     }
 
@@ -1547,6 +1599,7 @@ mod tests {
                 radius: 1.5,
             }],
             propagate: false,
+            propagates_over: PropagatesOver::BodyAsRounded,
             overflow: Overflow::ByConvexity,
             cross_section: FilletCrossSection::Conic { rho: 0.5 },
         };

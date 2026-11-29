@@ -23,10 +23,10 @@ type KnitSpec = SpecOf<'knit'>;
 type Result = KnitSpec['result'];
 
 /**
- * What a new knit feature makes of its bodies: a solid, the reason to knit surfaces that close. Whoever only joins
- * surfaces chooses the surface body.
+ * What a new knit feature makes of its bodies: one surface body, which every set of surfaces that share boundary
+ * edges gives. A solid is the choice for surfaces that close, and fails where they do not.
  */
-export const DEFAULT_KNIT_RESULT: Result = 'solid';
+export const DEFAULT_KNIT_RESULT: Result = 'sheet';
 
 /**
  * The field of the surface bodies to knit, each picked by one of its faces, in the order picked; a pick toggles one.
@@ -40,8 +40,8 @@ const BODIES = nameListField<KnitSpec>(
 );
 
 const RESULTS: readonly ChoiceOption<Result>[] = [
-  { value: 'solid', label: 'knit.result.solid' },
   { value: 'sheet', label: 'knit.result.sheet' },
+  { value: 'solid', label: 'knit.result.solid' },
 ];
 
 /** Whether the feature has a surface body to knit. */

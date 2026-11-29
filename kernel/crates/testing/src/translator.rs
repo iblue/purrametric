@@ -91,6 +91,7 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec2, Vec3, atan2, classify,
     compare_exact, compare_with_tolerance, sin_cos,
 };
+use pm_operations::Propagation;
 use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity,
     PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchPointId, SketchRef, SketchSegment,
@@ -2463,6 +2464,11 @@ impl Builder<'_> {
     /// defaults of its system, which resolve it by the convexity of the
     /// overflowed edge as the blend does, [`Overflow::ByConvexity`].
     ///
+    /// `tangentPropagation` reads the tangential edges from the body before the feature
+    /// ([`Propagation::BodyAsGiven`]): the references of the library stop a round where an edge nobody chose continues
+    /// it only over the rim of another round of the same feature (library part 00843391, whose plate keeps 11087.93
+    /// mm³ where rounding on leaves 10650.34).
+    ///
     /// `tangentPropagation` propagates only when the program says `true`: a parameter the program leaves out is unset,
     /// which the language reads as false, and no program of the library writes `false`. Library part 00513087 shows it:
     /// its two rounds of radius 5 without the parameter are two cylinders in the reference, and propagated they run on
@@ -2523,6 +2529,7 @@ impl Builder<'_> {
             _ => FilletCrossSection::Circular,
         };
         let feature = FilletFeature::new(name, vec![FilletSet { targets, radius }], propagate)
+            .with_propagation(program_propagation(propagate))
             .with_overflow(overflow)
             .with_cross_section(cross_section);
         let at = self.part.insert(Feature::Fillet(feature));
@@ -2616,9 +2623,9 @@ impl Builder<'_> {
         };
         let name = self.part.new_feature_name(Token::Chamfer);
         self.features.insert(id.to_string(), name.clone());
-        let at = self
-            .part
-            .insert(Feature::Chamfer(ChamferFeature::new(name, sets, propagate)));
+        let at = self.part.insert(Feature::Chamfer(
+            ChamferFeature::new(name, sets, propagate).with_propagation(program_propagation(propagate)),
+        ));
         Ok(self.part.regenerate(at))
     }
 
@@ -6493,6 +6500,16 @@ fn describe(value: &Expr) -> String {
     }
 }
 
+/// The propagation of a fillet or chamfer of a program: its system reads the tangential edges from the body before the
+/// feature, where the program asks for them at all.
+fn program_propagation(propagate: bool) -> Propagation {
+    if propagate {
+        Propagation::BodyAsGiven
+    } else {
+        Propagation::None
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use pm_api::{BugFile, BugId};
@@ -9163,6 +9180,13 @@ pub(crate) mod tests {
                 panic!("the third feature is the fillet");
             };
             assert_eq!(fillet.propagate(), propagate, "{program}");
+            // The tangential edges of a program are those of the body before the feature.
+            let expected = if propagate {
+                Propagation::BodyAsGiven
+            } else {
+                Propagation::None
+            };
+            assert_eq!(fillet.propagation(), expected, "{program}");
         }
     }
 

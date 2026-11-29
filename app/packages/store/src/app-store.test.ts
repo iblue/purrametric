@@ -849,6 +849,7 @@ describe('createApp', () => {
       type: 'fillet' as const,
       sets: [{ targets: [3], radius: 1 }],
       propagate: true,
+      propagatesOver: 'bodyAsRounded' as const,
       overflow: 'byConvexity' as const,
       crossSection: { type: 'circular' as const },
     };
@@ -879,7 +880,14 @@ describe('createApp', () => {
   it('keeps the page open when the kernel refuses the edit', async () => {
     const { app } = await started();
     app.actions.beginFeature(
-      { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity', crossSection: { type: 'circular' } },
+      {
+        type: 'fillet',
+        sets: [],
+        propagate: true,
+        propagatesOver: 'bodyAsRounded',
+        overflow: 'byConvexity',
+        crossSection: { type: 'circular' },
+      },
       4,
       false,
     );

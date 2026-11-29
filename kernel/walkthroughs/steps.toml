@@ -265,7 +265,7 @@ key = "blend.A"
 title = "A · Definition"
 text = "Edges are checked, their opening is measured, they are split where the blend runs out inside them, and they are grouped into chains along tangential edges."
 file = "operations/src/blend.rs"
-anchor = "definition::chains(world, body, specs, |_| options.propagate, &mut splits)"
+anchor = "definition::chains(world, body, specs, follows, &mut splits)"
 before = 2
 after = 6
 

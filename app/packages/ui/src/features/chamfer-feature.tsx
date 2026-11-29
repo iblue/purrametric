@@ -164,6 +164,7 @@ export function newChamfer(state: AppState, on: PickedObject | null = null): Cha
     type: 'chamfer',
     sets: [{ targets: newTargets(state, on), measure: { type: 'equal', width: DEFAULT_CHAMFER_WIDTH } }],
     propagate: true,
+    propagatesOver: 'bodyAsRounded',
   };
 }
 

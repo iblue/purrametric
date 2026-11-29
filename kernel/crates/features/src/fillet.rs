@@ -8,7 +8,7 @@ use pm_geometry::{BlendSection, Law};
 use pm_naming::{Name, Reference};
 use pm_numerics::compare_exact;
 use pm_operations::prelude::*;
-use pm_operations::{BlendCell, BlendChainSpec, BlendFailure, BlendOptions, OlderRounds, OverflowPolicy};
+use pm_operations::{BlendCell, BlendChainSpec, BlendFailure, BlendOptions, OlderRounds, OverflowPolicy, Propagation};
 use pm_topology::World;
 
 use crate::blend_targets::{between_faces, blend_each_body, blend_failure, cell_name, collect, resolve_target};
@@ -155,14 +155,25 @@ impl FilletCrossSection {
 pub struct FilletFeature {
     header: FeatureHeader,
     sets: Vec<FilletSet>,
-    propagate: bool,
+    propagation: Propagation,
     overflow: Overflow,
     cross_section: FilletCrossSection,
 }
 
+/// The propagation of a feature whose flag says whether its chains go on along tangential edges: along the body as
+/// its rounds leave it, the choice of a fillet or chamfer made in the application, or none.
+pub(crate) fn propagation_of(propagate: bool) -> Propagation {
+    if propagate {
+        Propagation::BodyAsRounded
+    } else {
+        Propagation::None
+    }
+}
+
 impl FilletFeature {
     /// A fillet named `name` (e.g. Fillet 1), not suppressed, with `sets`; with `propagate`, edges that continue a
-    /// chosen edge tangentially are rounded with it.
+    /// chosen edge tangentially are rounded with it, on the body as the rounds of the fillet leave it
+    /// ([`Propagation::BodyAsRounded`]; [`FilletFeature::with_propagation`] for another choice).
     ///
     /// # Preconditions
     /// At least one set.
@@ -171,7 +182,7 @@ impl FilletFeature {
         FilletFeature {
             header: FeatureHeader::new(name),
             sets,
-            propagate,
+            propagation: propagation_of(propagate),
             overflow: Overflow::default(),
             cross_section: FilletCrossSection::default(),
         }
@@ -241,7 +252,20 @@ impl FilletFeature {
 
     /// True if edges that continue a chosen edge tangentially are rounded with it.
     pub fn propagate(&self) -> bool {
-        self.propagate
+        self.propagation.follows_tangents()
+    }
+
+    /// Along which tangential edges the rounds go on.
+    pub fn propagation(&self) -> Propagation {
+        self.propagation
+    }
+
+    /// The fillet with `propagation` as the tangential edges its rounds go on along:
+    /// [`Propagation::BodyAsGiven`] for a program whose system reads them from the body before the fillet.
+    #[must_use]
+    pub fn with_propagation(mut self, propagation: Propagation) -> FilletFeature {
+        self.propagation = propagation;
+        self
     }
 
     /// The targets of all sets, set by set.
@@ -334,7 +358,7 @@ impl FilletFeature {
             },
         )?;
         let options = BlendOptions {
-            propagate: self.propagate,
+            propagation: self.propagation,
             overflow: self.overflow.policy(),
             ..BlendOptions::default()
         };

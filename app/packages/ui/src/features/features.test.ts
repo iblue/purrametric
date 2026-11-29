@@ -407,6 +407,7 @@ describe('the feature modules', () => {
       type: 'fillet' as const,
       sets: [{ targets: [1], radius: 1 }],
       propagate: true,
+      propagatesOver: 'bodyAsRounded' as const,
       overflow: 'keepEdge' as const,
       crossSection: { type: 'circular' as const },
     };
@@ -424,6 +425,7 @@ describe('the feature modules', () => {
         { targets: [2], radius: 2 },
       ],
       propagate: true,
+      propagatesOver: 'bodyAsRounded' as const,
       overflow: 'byConvexity' as const,
       crossSection: { type: 'circular' as const },
     };
@@ -1075,7 +1077,7 @@ describe('newLoft', () => {
 
 /** A chamfer of one set. */
 const chamferOf = (targets: readonly number[], measure: SpecOf<'chamfer'>['sets'][number]['measure']) =>
-  ({ type: 'chamfer', sets: [{ targets, measure }], propagate: true }) as const;
+  ({ type: 'chamfer', sets: [{ targets, measure }], propagate: true, propagatesOver: 'bodyAsRounded' }) as const;
 
 describe('a chamfer', () => {
   const measures = {
@@ -1091,6 +1093,7 @@ describe('a chamfer', () => {
         { targets: newFillet(stateWithFaces([5, 1, 6, 9])).sets[0]?.targets, measure: { type: 'equal', width: 1 } },
       ],
       propagate: true,
+      propagatesOver: 'bodyAsRounded',
     });
     expect(newChamfer(stateWithFaces([1, 6]), { kind: 'edge', name: 5 }).sets[0]?.targets).toEqual([5]);
     expect(DEFAULT_CHAMFER_WIDTH).toBe(1);
@@ -1130,7 +1133,9 @@ describe('a chamfer', () => {
     expect(FEATURES.chamfer.complete(chamferOf([], measures.equal))).toBe(false);
     expect(FEATURES.chamfer.complete(chamferOf([1], zero))).toBe(false);
     expect(FEATURES.chamfer.complete(chamferOf([1], rightAngle))).toBe(false);
-    expect(FEATURES.chamfer.complete({ type: 'chamfer', sets: [], propagate: true })).toBe(false);
+    expect(
+      FEATURES.chamfer.complete({ type: 'chamfer', sets: [], propagate: true, propagatesOver: 'bodyAsRounded' }),
+    ).toBe(false);
     expect(FEATURES.chamfer.previewModes).toBe(true);
   });
 
@@ -1142,6 +1147,7 @@ describe('a chamfer', () => {
         { targets: [], measure: measures.twoOffsets },
       ],
       propagate: true,
+      propagatesOver: 'bodyAsRounded',
     } as const;
     expect(FEATURES.chamfer.fields(chamfer).map((field) => field.id)).toEqual(['set:0', 'set:1']);
     expect(SPEC_NAMES.names(chamfer)).toEqual([1]);
@@ -1165,6 +1171,7 @@ describe('newFillet', () => {
       type: 'fillet',
       sets: [{ targets: [5, 1], radius: DEFAULT_FILLET_RADIUS }],
       propagate: true,
+      propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
     });
@@ -1522,6 +1529,7 @@ describe('SPEC_NAMES', () => {
         { targets: [2, 3], radius: 2 },
       ],
       propagate: true,
+      propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
     } as const;
@@ -2166,8 +2174,9 @@ describe('the knit feature', () => {
   // 3 is the face of the surface body 11, 1 a face of the solid 9.
   const knit = { type: 'knit' as const, bodies: [11], result: 'solid' as const };
 
-  it('starts from the surface bodies of the selected faces, each once, knit into a solid', () => {
-    expect(newKnit(stateWithFaces([1, 3, 3], true))).toEqual({ ...knit, result: DEFAULT_KNIT_RESULT });
+  it('starts from the surface bodies of the selected faces, each once, knit into a surface body', () => {
+    expect(DEFAULT_KNIT_RESULT).toBe('sheet');
+    expect(newKnit(stateWithFaces([1, 3, 3], true))).toEqual({ ...knit, result: 'sheet' });
     expect(newKnit(stateWithFaces([1], true)).bodies).toEqual([]);
   });
 

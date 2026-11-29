@@ -210,7 +210,14 @@ describe('viewPolylines and viewMiddle', () => {
 describe('activeView', () => {
   const draft: FeatureDraft = {
     target: null,
-    spec: { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity', crossSection: { type: 'circular' } },
+    spec: {
+      type: 'fillet',
+      sets: [],
+      propagate: true,
+      propagatesOver: 'bodyAsRounded',
+      overflow: 'byConvexity',
+      crossSection: { type: 'circular' },
+    },
     awaiting: [],
     previewable: true,
     previewMode: 'full',
@@ -336,7 +343,14 @@ function page(reference: 'Base' | 'Main'): Mode {
     kind: 'editFeature',
     draft: {
       target: null,
-      spec: { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity', crossSection: { type: 'circular' } },
+      spec: {
+        type: 'fillet',
+        sets: [],
+        propagate: true,
+        propagatesOver: 'bodyAsRounded',
+        overflow: 'byConvexity',
+        crossSection: { type: 'circular' },
+      },
       awaiting: [],
       previewable: true,
       previewMode: 'ghost',

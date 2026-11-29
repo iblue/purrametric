@@ -52,7 +52,7 @@ use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, cos, sin};
 use pm_operations::prelude::*;
 use pm_operations::{
     BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, BoundaryEdge, BoundaryFace, BoundarySolid,
-    BoundarySpec, OverflowPolicy,
+    BoundarySpec, OverflowPolicy, Propagation,
 };
 use pm_testing::{BugFiles, IntersectionTest};
 use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
@@ -773,7 +773,7 @@ fn slit_block() -> Option<(World, EdgeId)> {
 fn blend_model(parts: &Path, model: &str, r: f64) -> Option<(World, Vec<BlendChainSpec>, BlendOptions)> {
     let plain = BlendOptions::default();
     let no_propagation = BlendOptions {
-        propagate: false,
+        propagation: Propagation::None,
         ..BlendOptions::default()
     };
     Some(match model {

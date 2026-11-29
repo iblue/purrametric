@@ -27,6 +27,7 @@ import type { PlaneDefinition } from "./PlaneDefinition";
 import type { PointChoice } from "./PointChoice";
 import type { PointDefinition } from "./PointDefinition";
 import type { ProfileResult } from "./ProfileResult";
+import type { PropagatesOver } from "./PropagatesOver";
 import type { RevolveExtent } from "./RevolveExtent";
 import type { Seed } from "./Seed";
 import type { ThickenSide } from "./ThickenSide";
@@ -167,6 +168,10 @@ sets: Array<FilletSet>,
  */
 propagate: boolean, 
 /**
+ * Which body those tangential edges are read from.
+ */
+propagatesOver: PropagatesOver, 
+/**
  * What happens where a round overflows a sharp edge of the opposite convexity.
  */
 overflow: Overflow, 
@@ -181,7 +186,11 @@ sets: Array<ChamferSet>,
 /**
  * Take along edges that continue a chosen edge tangentially.
  */
-propagate: boolean, } | { "type": "hole", 
+propagate: boolean, 
+/**
+ * Which body those tangential edges are read from.
+ */
+propagatesOver: PropagatesOver, } | { "type": "hole", 
 /**
  * Points of sketches; the axis of each hole runs against the normal of its sketch.
  */

@@ -2295,7 +2295,8 @@ mod tests {
             skip_unblendable: false,
         };
         let options = BlendOptions::default();
-        let found = chains(world, body, &[spec], |_| options.propagate).expect("the edge can be rounded");
+        let found =
+            chains(world, body, &[spec], |_| options.propagation.follows_tangents()).expect("the edge can be rounded");
         match trace(world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("one round overlaps nothing"),

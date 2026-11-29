@@ -362,6 +362,7 @@ describe('Shell', () => {
           type: 'fillet',
           sets: [{ targets: [16], radius: 1 }],
           propagate: true,
+          propagatesOver: 'bodyAsRounded',
           overflow: 'byConvexity',
           crossSection: { type: 'circular' },
         },
@@ -397,6 +398,7 @@ describe('Shell', () => {
           type: 'fillet',
           sets: [{ targets: [target], radius: 1 }],
           propagate: true,
+          propagatesOver: 'bodyAsRounded',
           overflow: 'byConvexity',
           crossSection: { type: 'circular' },
         },
@@ -1751,6 +1753,7 @@ describe('Viewport', () => {
       type: 'fillet',
       sets: [{ targets: [16], radius: DEFAULT_FILLET_RADIUS }],
       propagate: true,
+      propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
     });

@@ -11630,7 +11630,8 @@ mod tests {
             skip_unblendable: false,
         };
         let options = BlendOptions::default();
-        let found = chains(world, body, &[spec], |_| options.propagate).expect("the edge can be rounded");
+        let found =
+            chains(world, body, &[spec], |_| options.propagation.follows_tangents()).expect("the edge can be rounded");
         match trace(world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("one round overlaps nothing"),
@@ -11659,7 +11660,8 @@ mod tests {
             skip_unblendable: false,
         };
         let options = BlendOptions::default();
-        let found = chains(&world, body, &[spec], |_| options.propagate).expect("the arcs can be rounded");
+        let found =
+            chains(&world, body, &[spec], |_| options.propagation.follows_tangents()).expect("the arcs can be rounded");
         let traced = match trace(&world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("the rounds of one ring overlap nothing"),
@@ -12520,7 +12522,8 @@ mod tests {
             skip_unblendable: false,
         };
         let options = BlendOptions::default();
-        let found = chains(world, body, &[spec], |_| options.propagate).expect("the cap edge can be rounded");
+        let found = chains(world, body, &[spec], |_| options.propagation.follows_tangents())
+            .expect("the cap edge can be rounded");
         let front = world
             .edge(cap)
             .vertices()

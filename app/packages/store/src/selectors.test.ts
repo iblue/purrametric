@@ -33,7 +33,14 @@ function errorAt(object: number): Revived<ErrorView> {
 function fillet(name: number, error: Revived<ErrorView> | null): Revived<FeatureView> {
   return {
     name,
-    spec: { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity', crossSection: { type: 'circular' } },
+    spec: {
+      type: 'fillet',
+      sets: [],
+      propagate: true,
+      propagatesOver: 'bodyAsRounded',
+      overflow: 'byConvexity',
+      crossSection: { type: 'circular' },
+    },
     suppressed: false,
     hidden: false,
     consumedBy: null,
@@ -59,7 +66,14 @@ function editing(preview: PreviewState): Mode {
     kind: 'editFeature',
     draft: {
       target: 3,
-      spec: { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity', crossSection: { type: 'circular' } },
+      spec: {
+        type: 'fillet',
+        sets: [],
+        propagate: true,
+        propagatesOver: 'bodyAsRounded',
+        overflow: 'byConvexity',
+        crossSection: { type: 'circular' },
+      },
       awaiting: [],
       previewable: true,
       previewMode: 'ghost',

@@ -13,9 +13,9 @@ use pm_protocol::feature::{
     FeatureParameter, FeatureSpec, FilletCrossSection, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
     InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion,
     OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
-    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView,
-    ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
-    Vary,
+    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed,
+    SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven,
+    Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -1184,6 +1184,7 @@ fn unsupported_and_wrong_requests_are_refused() {
     let fillet = FeatureSpec::Fillet {
         sets: Vec::new(),
         propagate: false,
+        propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,
         cross_section: FilletCrossSection::Circular,
     };
@@ -1239,6 +1240,7 @@ fn a_fillet_rounds_the_lid_fails_visibly_and_is_saved() {
             radius,
         }],
         propagate: true,
+        propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,
         cross_section: FilletCrossSection::Circular,
     };
@@ -1313,6 +1315,7 @@ fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measur
                 spec: FeatureSpec::Chamfer {
                     sets: Vec::new(),
                     propagate: true,
+                    propagates_over: PropagatesOver::BodyAsRounded,
                 },
             },
             quality: None,
@@ -1325,6 +1328,7 @@ fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measur
             measure,
         }],
         propagate: true,
+        propagates_over: PropagatesOver::BodyAsRounded,
     };
     let bad = ChamferMeasure::OffsetAngle {
         width: 1.0,
@@ -1386,7 +1390,7 @@ fn a_chamfer_refuses_empty_sets_and_tells_where_its_numbers_lie_and_every_measur
         };
         let mut fresh = Ui::new();
         let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
-        let FeatureSpec::Chamfer { sets, propagate } = &opened.features[2].spec else {
+        let FeatureSpec::Chamfer { sets, propagate, .. } = &opened.features[2].spec else {
             panic!("a chamfer: {:?}", opened.features[2].spec)
         };
         assert!(*propagate);
@@ -1411,6 +1415,7 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
             radius: 2.0,
         }],
         propagate: true,
+        propagates_over: PropagatesOver::BodyAsRounded,
         overflow,
         cross_section: FilletCrossSection::Circular,
     };
@@ -1463,6 +1468,79 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
 }
 
 #[test]
+fn the_body_whose_tangents_a_blend_follows_survives_an_edit_and_the_file_which_writes_all_but_the_default() {
+    let fillet = |lid: NameId, propagates_over: PropagatesOver| FeatureSpec::Fillet {
+        sets: vec![FilletSet {
+            targets: vec![lid],
+            radius: 2.0,
+        }],
+        propagate: true,
+        propagates_over,
+        overflow: Overflow::ByConvexity,
+        cross_section: FilletCrossSection::Circular,
+    };
+    let chamfer = |lid: NameId, propagates_over: PropagatesOver| FeatureSpec::Chamfer {
+        sets: vec![ChamferSet {
+            targets: vec![lid],
+            measure: ChamferMeasure::Equal { width: 2.0 },
+        }],
+        propagate: true,
+        propagates_over,
+    };
+    let over = |spec: &FeatureSpec| match spec {
+        FeatureSpec::Fillet { propagates_over, .. } | FeatureSpec::Chamfer { propagates_over, .. } => *propagates_over,
+        other => panic!("a fillet or a chamfer: {other:?}"),
+    };
+    let specs: [&dyn Fn(NameId, PropagatesOver) -> FeatureSpec; 2] = [&fillet, &chamfer];
+    for spec in specs {
+        let mut ui = Ui::new();
+        let (_, _, views) = block(&mut ui, 10.0);
+        let lid = views[0]
+            .faces
+            .iter()
+            .map(|f| f.face)
+            .find(|&f| ui.text(f).contains("· End("))
+            .expect("the lid");
+        let (rounded, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec: spec(lid, PropagatesOver::BodyAsRounded),
+            },
+            quality: None,
+        }));
+        assert_eq!(rounded.features[2].status, FeatureStatus::Ok);
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(
+            !content.contains("propagatesOver"),
+            "the default is not written: {content}"
+        );
+        let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(
+            over(&opened.features[2].spec),
+            PropagatesOver::BodyAsRounded,
+            "a file without the field follows the body as the rounds leave it"
+        );
+        // The lid of a block has no edge that is tangential only since a round: both choices build the same body.
+        let (given, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Replace {
+                feature: rounded.features[2].name,
+                spec: spec(lid, PropagatesOver::BodyAsGiven),
+            },
+            quality: None,
+        }));
+        assert_eq!(given.features[2].status, FeatureStatus::Ok);
+        assert_eq!(given.features[2].spec, spec(lid, PropagatesOver::BodyAsGiven));
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file")
+        };
+        assert!(content.contains(r#""propagatesOver":"BodyAsGiven""#), "{content}");
+        let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(over(&opened.features[2].spec), PropagatesOver::BodyAsGiven);
+    }
+}
+
+#[test]
 fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_written() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);
@@ -1478,6 +1556,7 @@ fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_writt
             radius: 2.0,
         }],
         propagate: true,
+        propagates_over: PropagatesOver::BodyAsRounded,
         overflow: Overflow::ByConvexity,
         cross_section,
     };
@@ -1541,6 +1620,7 @@ fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is
             radius: 2.0,
         }],
         propagate: true,
+        propagates_over: PropagatesOver::BodyAsRounded,
         overflow,
         cross_section: FilletCrossSection::Circular,
     };
