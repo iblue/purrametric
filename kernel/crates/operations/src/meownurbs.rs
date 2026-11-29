@@ -38,6 +38,7 @@ use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
+use crate::chains::{Chained, Corners, PieceEnd};
 use crate::planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, planar_faces};
 
 /// The strength of the guides where none is given: about half of the way to a guide that runs along the middle of
@@ -130,13 +131,18 @@ struct End {
 }
 
 impl End {
-    /// Whether two ends are the same: one vertex, or points within the sum of their tolerances.
-    fn joins(&self, other: &End) -> bool {
-        match (self.vertex, other.vertex) {
-            (Some(a), Some(b)) => a == b,
-            _ => self.point.dist(other.point) <= self.tol + other.tol,
+    /// The end as the chains of a boundary take it.
+    fn piece_end(&self) -> PieceEnd {
+        PieceEnd {
+            point: self.point,
+            tol: self.tol,
         }
     }
+}
+
+/// The corners of the ends of `parts` ([`Corners::of`]).
+fn corners_of(parts: &[Part]) -> Corners {
+    Corners::of(&parts.iter().map(|p| p.ends.map(|e| e.piece_end())).collect::<Vec<_>>())
 }
 
 /// A piece of the boundary as the fill takes it.
@@ -307,20 +313,19 @@ fn edge_part(world: &World, edge: EdgeId, source: Name, continuity: MeowContinui
 }
 
 /// Takes in the gaps between the chosen edges that are too short to pick, closed along the boundary of their body:
-/// from each loose end (a vertex one of the parts ends at alone) the shortest way over boundary edges not among them
-/// to another loose end, within [`SLIVER_REL`] of the parts' length. An edge taken in asks for the lesser continuity
-/// of the two parts whose ends its way joins.
+/// from each loose end (an end of a part at a vertex that no end of another part meets, [`Corners::of`]) the shortest
+/// way over boundary edges not among them to a vertex at another loose end, within [`SLIVER_REL`] of the parts'
+/// length. An edge taken in asks for the lesser continuity of the two parts whose ends its way joins.
 fn with_slivers(world: &World, parts: &mut Vec<Part>) {
-    let count_at = |parts: &[Part], v: VertexId| -> (usize, Option<usize>) {
-        parts.iter().enumerate().fold((0, None), |(n, at), (i, p)| {
-            let k = p.ends.iter().filter(|e| e.vertex == Some(v)).count();
-            (n + k, if k > 0 { Some(i) } else { at })
+    let corners = corners_of(parts);
+    // per loose end: its vertex, its corner, its part
+    let loose: Vec<(VertexId, usize, usize)> = (0..parts.len())
+        .flat_map(|i| [(i, false), (i, true)])
+        .filter(|&(i, at_end)| corners.ends_at(i, at_end) == 1)
+        .filter_map(|(i, at_end)| {
+            let end = parts[i].ends[usize::from(at_end)];
+            end.vertex.map(|v| (v, corners.at(i, at_end), i))
         })
-    };
-    let loose: Vec<VertexId> = parts
-        .iter()
-        .flat_map(|p| p.ends.iter().filter_map(|e| e.vertex))
-        .filter(|&v| count_at(parts, v).0 == 1)
         .collect();
     if loose.is_empty() {
         return;
@@ -346,16 +351,21 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) {
             }
         }
     }
-    for v in loose {
-        let (1, Some(from)) = count_at(parts, v) else { continue };
+    for (v, start, from) in loose {
         // the ways from v, the shortest grown first
         let mut ways: Vec<(f64, VertexId, Vec<EdgeId>)> = vec![(0.0, v, Vec::new())];
         while let Some(i) = (0..ways.len()).min_by(|&a, &b| ways[a].0.total_cmp(&ways[b].0)) {
             let (len, at, way) = ways.swap_remove(i);
             if at != v {
-                match count_at(parts, at) {
-                    (0, _) => {}
-                    (1, Some(to)) => {
+                let vertex = world.vertex(at);
+                let here = corners.near(PieceEnd {
+                    point: vertex.point(),
+                    tol: vertex.tolerance(),
+                });
+                match here.map(|c| (c, corners.count(c))) {
+                    None => {}
+                    Some((c, 1)) if c != start => {
+                        let to = corners.first_end(c).0;
                         let continuity = parts[from].continuity.min(parts[to].continuity);
                         for &e in &way {
                             let source = world
@@ -367,8 +377,8 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) {
                         }
                         break;
                     }
-                    // (the chain passes there: no way on)
-                    _ => continue,
+                    // (back at its own end, or the chain passes there: no way on)
+                    Some(_) => continue,
                 }
             }
             for &(e, l) in &free {
@@ -386,85 +396,33 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) {
     }
 }
 
-/// The parts joined into chains at their ends; an open chain is closed by a line between its ends (a part of its
-/// own, in position only).
+/// The parts joined into chains at their ends ([`Corners::chains`]); an open chain is closed by a line between its ends
+/// (a part of its own, in position only).
 ///
 /// # Errors
 /// [`MeowError::NotAChain`] where more than two ends meet; [`MeowError::NotClosed`] where a chain stays open (two
-/// chains of which one is open, or ends that meet without a vertex in common).
+/// chains of which one is open).
 fn chains_of(parts: &mut Vec<Part>) -> Result<Vec<Chain>, MeowError> {
-    let n = parts.len();
-    // per end (2 i + side) the other ends it joins
-    let joined = |parts: &[Part], k: usize| -> Vec<usize> {
-        (0..2 * parts.len())
-            .filter(|&o| o / 2 != k / 2 || (o != k && parts[k / 2].ends.len() == 2 && o / 2 == k / 2))
-            .filter(|&o| o != k && parts[k / 2].ends[k % 2].joins(&parts[o / 2].ends[o % 2]))
-            .collect()
-    };
-    for k in 0..2 * n {
-        let others = joined(parts, k);
-        if others.len() > 1 {
-            let mut names: Vec<Name> = std::iter::once(k / 2)
-                .chain(others.iter().map(|o| o / 2))
-                .map(|i| parts[i].source.clone())
-                .collect();
-            names.sort();
-            names.dedup();
-            return Err(MeowError::NotAChain(names));
-        }
-    }
-    let mut used = vec![false; n];
-    let mut chains: Vec<(Chain, bool)> = Vec::new();
-    for first in 0..n {
-        if used[first] {
-            continue;
-        }
-        used[first] = true;
-        // grown at its end, then at its start
-        let mut chain: std::collections::VecDeque<(usize, bool)> = std::collections::VecDeque::from([(first, true)]);
-        let mut closed = false;
-        loop {
-            let &(last, forward) = chain.back().expect("a chain has its first part");
-            let tail = 2 * last + usize::from(forward);
-            match joined(parts, tail).first() {
-                Some(&o) if o / 2 == chain[0].0 && o % 2 == usize::from(!chain[0].1) => {
-                    closed = true;
-                    break;
-                }
-                Some(&o) if !used[o / 2] => {
-                    used[o / 2] = true;
-                    chain.push_back((o / 2, o % 2 == 0));
-                }
-                _ => break,
-            }
-        }
-        if !closed {
-            loop {
-                let (head, forward) = chain[0];
-                let start = 2 * head + usize::from(!forward);
-                match joined(parts, start).first() {
-                    Some(&o) if !used[o / 2] => {
-                        used[o / 2] = true;
-                        chain.push_front((o / 2, o % 2 == 1));
-                    }
-                    _ => break,
-                }
-            }
-        }
-        chains.push((chain.into_iter().collect(), closed));
-    }
-    let open: Vec<usize> = (0..chains.len()).filter(|&c| !chains[c].1).collect();
-    match (chains.len(), open.as_slice()) {
-        (_, []) => Ok(chains.into_iter().map(|c| c.0).collect()),
-        (1, [_]) => {
-            let chain = &chains[0].0;
-            let (&(a, fa), &(b, fb)) = (chain.last().expect("a part"), chain.first().expect("a part"));
-            let (p, q) = (parts[a].ends[usize::from(fa)], parts[b].ends[usize::from(!fb)]);
+    let chained = corners_of(parts).chains().map_err(|meeting| {
+        let mut names: Vec<Name> = meeting.into_iter().map(|i| parts[i].source.clone()).collect();
+        names.sort();
+        names.dedup();
+        MeowError::NotAChain(names)
+    })?;
+    let chain = |c: &Chained| -> Chain { c.steps.iter().map(|&(part, back)| (part, !back)).collect() };
+    match chained.iter().position(|c| !c.closed) {
+        None => Ok(chained.iter().map(chain).collect()),
+        Some(0) if chained.len() == 1 => {
+            let open = &chained[0];
+            let (&(a, back_a), &(b, back_b)) =
+                (open.steps.last().expect("a part"), open.steps.first().expect("a part"));
+            let (p, q) = (parts[a].ends[usize::from(!back_a)], parts[b].ends[usize::from(back_b)]);
             let len = p.point.dist(q.point);
             if len <= LINEAR_RESOLUTION || len.is_nan() {
                 return Err(MeowError::NotClosed(parts[a].source.clone()));
             }
             let source = parts[a].source.clone();
+            let mut closed = chain(open);
             parts.push(Part {
                 curve: Curve::Line(Line::new(p.point, (q.point - p.point) * (1.0 / len))),
                 t0: 0.0,
@@ -476,15 +434,10 @@ fn chains_of(parts: &mut Vec<Part>) -> Result<Vec<Chain>, MeowError> {
                 edge: None,
                 lane: None,
             });
-            let mut chain = chains.swap_remove(0).0;
-            chain.push((parts.len() - 1, true));
-            Ok(vec![chain])
+            closed.push((parts.len() - 1, true));
+            Ok(vec![closed])
         }
-        (_, &[c, ..]) => {
-            let (part, forward) = chains[c].0[0];
-            let _ = forward;
-            Err(MeowError::NotClosed(parts[part].source.clone()))
-        }
+        Some(c) => Err(MeowError::NotClosed(parts[chained[c].steps[0].0].source.clone())),
     }
 }
 

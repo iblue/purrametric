@@ -27,6 +27,7 @@ mod align;
 mod arrangement;
 mod blend;
 mod boolean;
+mod chains;
 mod delete;
 mod drafted;
 mod extend;
