@@ -1152,12 +1152,19 @@ fn closing_place(e: EdgeRef<'_>, blended: &Blended, k: usize, vertex: Vec3) -> R
     };
     let tol = e.tolerance();
     let at_end = ahead(end).0;
+    // A place not surely farther than the minimum size from the vertex lies in the vertex: the piece ends at the end
+    // of the edge.
+    let largest = e.largest_tolerance();
+    match compare_with_tolerance(at_end.abs(), MIN_FEATURE_FACTOR * largest, largest) {
+        Comparison::Less | Comparison::Within => return Ok(end),
+        Comparison::Greater => {}
+    }
     match classify(at_end, tol) {
         Comparison::Greater => {}
-        // Within the tolerance of the edge the plane at its end holds the vertex: the piece ends there.
-        Comparison::Within => return Ok(end),
-        // The plane at the end lies beyond the vertex: the cross section through it lies beyond the edge.
-        Comparison::Less => return Err(unsupported()),
+        Comparison::Less | Comparison::Within => {
+            // The plane at the end lies beyond the vertex: the cross section through it lies beyond the edge.
+            return Err(unsupported());
+        }
     }
     let half = (e.t1() - e.t0()) / 2.0;
     let mut length = MIN_FEATURE_FACTOR * tol;

@@ -117,3 +117,22 @@ fn the_fill_of_a_nose_leaves_the_apex_of_its_v_rim_outward() {
     }
     assert!(near_apex > 0, "the mesh has points near the apex");
 }
+
+/// A round of 1 along the crease where a meowNURBS fill meets its mirror image: the crease opens by about 30° at its
+/// top and closes at its bottom vertex, where both fills are tangent up to the accuracy of the fill (an opening of
+/// 3.5 · 10⁻⁵ rad). The cross section of the ball there is narrower than the minimum size, so the band closes in that
+/// vertex: the round runs out there in a point. The part is kept beside the tests, not among them: its knit leaves two
+/// pairs of faces side by side on one surface, which the part tests refuse.
+#[test]
+fn a_round_runs_out_where_a_fill_meets_its_mirror_tangentially() {
+    let content = include_str!("../testdata/a-round-running-out-where-a-fill-meets-its-mirror-tangentially.part.json");
+    let opened = read_part(content, &pm_font::NoFonts).expect("the part reads");
+    let sink = Arc::new(BugFiles::new(
+        std::env::temp_dir().join("pm-parts-test"),
+        "test".to_string(),
+    ));
+    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    let built = part.regenerate(0);
+    assert!(built.is_ok(), "the part builds: {:?}", built.err().map(|f| f.error));
+    assert_eq!(part.features().last().map(|f| f.name().to_text()), Some("Fillet 4".to_string()));
+}

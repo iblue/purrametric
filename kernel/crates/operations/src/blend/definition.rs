@@ -433,9 +433,14 @@ fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: 
     if openings.iter().all(|&(_, opens)| opens.is_none()) {
         return Err(BlendError::SmoothEdge(edge));
     }
+    let sides: Vec<Option<Side>> = openings
+        .iter()
+        .map(|&(t, opens)| opens.and_then(|o| side_at(e, t, radius, o)))
+        .collect();
     let samples: Vec<(f64, Option<bool>)> = openings
-        .into_iter()
-        .map(|(t, opens)| (t, opens.and_then(|o| side_at(e, t, radius, o))))
+        .iter()
+        .zip(&sides)
+        .map(|(&(t, _), side)| (t, side.map(|s| s.convex)))
         .collect();
     // A ring has no ends: a place on it would open it into an edge that runs out at both ends, which is not built.
     if e.is_ring() {
@@ -480,7 +485,15 @@ fn check(world: &World, edge: EdgeId, range: (f64, f64), radius: f64, smallest: 
     // to that end does not open.
     let mut alone: [Option<Place>; 2] = [None, None];
     for (k, (end, next)) in [(0, 1), (n - 1, n - 2)].into_iter().enumerate() {
-        let Some(convex) = samples[next].1.filter(|_| samples[end].1.is_none()) else {
+        // An end that opens, with a cross section not surely longer than the minimum size: that cross section is a
+        // point, the band closes in the vertex.
+        if let Some(side) = sides[end] {
+            if is_point(e, side.width) {
+                runs_out[k] = Some(RunOut::Point);
+            }
+            continue;
+        }
+        let Some(convex) = samples[next].1 else {
             continue;
         };
         match meeting_near_end(e, (samples[end].0, samples[next].0), radius, convex)? {
@@ -643,17 +656,29 @@ fn meeting_near_end(e: EdgeRef<'_>, (end, next): (f64, f64), radius: f64, convex
 /// # Cost
 /// O(1).
 fn closing(e: EdgeRef<'_>, clearance: [f64; 2], convex: bool) -> RunOut {
-    let (tol, largest) = (e.tolerance(), e.largest_tolerance());
+    let tol = e.tolerance();
     let on_the_edge = clearance.map(|c| classify(c, tol) == Comparison::Within);
     assert!(
         on_the_edge.contains(&true) && clearance.iter().all(|&c| classify(c, tol) != Comparison::Less),
         "a contact point where the blend runs out lies on the edge, none beyond it, got {clearance:?}"
     );
-    let width = clearance[0] + clearance[1];
+    if is_point(e, clearance[0] + clearance[1]) {
+        return RunOut::Point;
+    }
+    // Both on the edge within its tolerance, the width is no longer than twice it: so here one of them is not.
+    RunOut::Section(support_lanes(e, convex)[usize::from(on_the_edge[0])].face().id())
+}
+
+/// Whether a cross section of the width `width` on the edge `e` is a point: not surely longer than the minimum size
+/// ([`MIN_FEATURE_FACTOR`] times the largest tolerance of the edge and its vertices), it is no object of its own.
+///
+/// # Cost
+/// O(1).
+fn is_point(e: EdgeRef<'_>, width: f64) -> bool {
+    let largest = e.largest_tolerance();
     match compare_with_tolerance(width, MIN_FEATURE_FACTOR * largest, largest) {
-        Comparison::Less | Comparison::Within => RunOut::Point,
-        // Both on the edge within its tolerance, the width is no longer than twice it: so here one of them is not.
-        Comparison::Greater => RunOut::Section(support_lanes(e, convex)[usize::from(on_the_edge[0])].face().id()),
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
     }
 }
 
@@ -688,23 +713,36 @@ fn opening(e: EdgeRef<'_>, t: f64, radius: f64) -> Option<(bool, f64)> {
 /// its side of the edge; empty where it does not. `opening` is the opening of the edge there ([`opening`]). Where its
 /// band is wider than the band within which a contact curve can meet the edge ([`search_bound`]), the opening tells
 /// the side; within it the cross section of the ball does: each contact point farther than the tolerance of the edge on
-/// its side ([`clearances`]). Empty also where no ball touches both supports there.
+/// its side ([`clearances`]). Empty also where no ball touches both supports there. With the side, the width of the
+/// cross section ([`Side`]).
 ///
 /// # Cost
 /// The bound, the second derivatives of both supports; within it a cross section, about a dozen Newton solves.
-fn side_at(e: EdgeRef<'_>, t: f64, radius: f64, (convex, band): (bool, f64)) -> Option<bool> {
+fn side_at(e: EdgeRef<'_>, t: f64, radius: f64, (convex, band): (bool, f64)) -> Option<Side> {
     let tol = e.tolerance();
     // The band against its bound for the search, a bound and no decision: within the tolerance the cross section
     // decides as below it.
     match compare_with_tolerance(band, search_bound(e, t, radius, convex), tol) {
-        Comparison::Greater => return Some(convex),
+        Comparison::Greater => return Some(Side { convex, width: band }),
         Comparison::Less | Comparison::Within => {}
     }
     let clearance = clearances(e, t, radius, convex).ok()?;
     clearance
         .iter()
         .all(|&c| classify(c, tol) == Comparison::Greater)
-        .then_some(convex)
+        .then_some(Side {
+            convex,
+            width: clearance[0] + clearance[1],
+        })
+}
+
+/// The side the ball opens to at a sample of an edge ([`side_at`]), with the width of its cross section there: the sum
+/// of the distances of both contact points from the edge where the cross section was asked, else the band of the
+/// opening, which tells it as it tells the side.
+#[derive(Clone, Copy, Debug)]
+struct Side {
+    convex: bool,
+    width: f64,
 }
 
 /// The widest band of the ball of radius `radius` at t at which one of its contact curves can meet the edge `e`,
@@ -1887,7 +1925,7 @@ mod tests {
         // tells the side without a cross section, as the cross section does.
         let opening = opening(e, 5.0, r).expect("a right angle opens");
         assert!(opening.0, "convex");
-        assert_eq!(side_at(e, 5.0, r, opening), Some(true));
+        assert_eq!(side_at(e, 5.0, r, opening).map(|s| s.convex), Some(true));
     }
 
     #[test]
