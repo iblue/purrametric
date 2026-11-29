@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-230519: Fillet (r = 1) failed with Operation.Blend.ConsumesBody. Edges of the body that are smooth carried no flag, and the sewing of the round, which took them for sharp, found every face of the body lost. Expected: the edges are measured as smooth before the blend, and the round builds."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 48
+edges = 120
+vertices = 72
+genus = 1
+volume = 28840973.622473408
+area = 1088921.2107624616
+centroid = [-473.8632481317663, -0.000000000000461075367813562, 0.000000000011795802011317785]

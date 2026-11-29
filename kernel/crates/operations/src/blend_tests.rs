@@ -6265,12 +6265,11 @@ fn rounds_that_share_the_whole_face_between_them_pass_their_wall() {
     );
 }
 
-#[test]
-fn a_top_that_ends_along_the_support_before_the_contact_curve_is_no_wall_that_grows() {
-    // An L-shaped block 6 high with a concave edge, and on it beside that edge a pad 0.2 high for x < 0.6. The top
-    // meets the support y = 8 along an edge from the vertex towards the contact point at x = −3, so it does not reach
-    // across the round as a wall that grows would: its end is not decided before the search for a cap.
-    let (r, height, pad) = (6.0, 6.0, 0.2);
+/// An L-shaped block 6 high with a concave edge at (3, 8), and on it beside that edge a pad 0.2 high for x < 0.6, whose
+/// side lies in the plane of the wall y = 8; `merged`: with the faces of one plane merged, as a union of a part
+/// leaves them. The body and its concave edge.
+fn block_with_a_pad_beside_its_concave_edge(world: &mut World, merged: bool) -> (BodyId, EdgeId) {
+    let (height, pad) = (6.0, 0.2);
     let outline = [
         (-10.0, 0.0),
         (10.0, 0.0),
@@ -6279,22 +6278,48 @@ fn a_top_that_ends_along_the_support_before_the_contact_curve_is_no_wall_that_gr
         (3.0, 8.0),
         (-10.0, 8.0),
     ];
-    let mut world = World::new();
-    let body = prism_at(&mut world, 1, &outline, 0.0, height);
+    let body = prism_at(world, 1, &outline, 0.0, height);
     let on_top = block(
-        &mut world,
+        world,
         2,
         Vec3::new(-10.0, 0.0, height),
         Vec3::new(0.6, 8.0, height + pad),
     );
-    world.boolean(body, &[on_top], BoolOp::Unite).expect("the pad");
-    name_all(&mut world);
-    let area = 20.0 * 8.0 + 7.0 * 12.0;
-    let edge = edge_through(&world, body, Vec3::new(3.0, 8.0, height / 2.0));
+    let united = world.boolean(body, &[on_top], BoolOp::Unite).expect("the pad");
+    if merged {
+        world.merge_faces_along(&united.edges);
+    }
+    name_all(world);
+    (body, edge_through(world, body, Vec3::new(3.0, 8.0, height / 2.0)))
+}
+
+#[test]
+fn a_support_that_goes_on_past_the_end_of_the_chain_carries_the_round_as_far_as_it_reaches() {
+    // The round of r = 6 of the concave edge touches the wall y = 8 at x = −3. The edge ends with the top at z = 6, but
+    // beside the pad the wall goes on up to 6.2: there the round goes on with it, cut by the plane of the end of the
+    // pad at x = 0.6 and closed by the top of the pad, and the top of the block caps the rest at z = 6. Over the height
+    // of the pad that adds the part of the spandrel between the contact line and the end of the pad, a = 3.6 wide: r ·
+    // a − (a/2 · √(r² − a²) + r²/2 · asin(a / r)).
+    let (r, height, pad) = (6.0, 6.0, 0.2);
+    let mut world = World::new();
+    let (body, edge) = block_with_a_pad_beside_its_concave_edge(&mut world, true);
     fillet(&mut world, body, &[(vec![edge], r)]).expect("the round");
-    // The search for a cap ends it on the plane of the top: the pad and its side stay as they are.
-    let expected = area * height + 10.6 * 8.0 * pad + spandrel(r) * height;
+    let area = 20.0 * 8.0 + 7.0 * 12.0;
+    let a: f64 = 0.6 - (3.0 - r);
+    let beside_the_pad = r * a - (a / 2.0 * sqrt(r * r - a * a) + r * r / 2.0 * asin(a / r));
+    let expected = area * height + 10.6 * 8.0 * pad + spandrel(r) * height + beside_the_pad * pad;
     assert_valid_with_volume(&mut world, body, expected);
+}
+
+#[test]
+fn the_same_round_is_not_built_while_the_faces_of_the_wall_lie_apart() {
+    // With the side of the pad and the wall below it as two faces of one plane, the edge between them is smooth by
+    // measurement: the support goes on across it. The walk for the cap point stops at a smooth edge, the sheet is not
+    // capped, and the sewing closes nothing: a clean failure, where the round of the merged body is the answer.
+    let mut world = World::new();
+    let (body, edge) = block_with_a_pad_beside_its_concave_edge(&mut world, false);
+    let failed = fillet(&mut world, body, &[(vec![edge], 6.0)]);
+    assert!(matches!(failed, Err(BlendError::Unclosed(_))), "{failed:?}");
 }
 
 #[test]

@@ -1,0 +1,138 @@
+{
+  "test": "bugs/report-230519-round-r1-that-consumed-its-body-across-edges-smooth-without-the-flag",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 48,
+      "edges": 120,
+      "vertices": 72,
+      "genus": 1,
+      "volume": 28840973.622473408,
+      "area": 1088921.2107624616,
+      "centroid": [
+        -473.8632481317663,
+        -4.61075367813562e-13,
+        1.1795802011317785e-11
+      ],
+      "min": [
+        -1026.5479827989375,
+        -78.8214451240063,
+        -552.6847346475455
+      ],
+      "max": [
+        78.82148649615344,
+        78.82146583908091,
+        549.6130012780634
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)), Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›)), Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›, Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›)›",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Line 5, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / Line 6, Sketch 2 / Circle 1) ‹Sweep 1: Twin, Rank 2›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 102,
+        "Projections": 10
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CandidatePairs": 574,
+        "Classifications": 252,
+        "CurveEvaluations": 304969,
+        "CurveSurfaceIntersections": 251,
+        "FaceIntersections": 54,
+        "Fits": 12,
+        "IsolationParts": 2840,
+        "NewtonSolves": 16373,
+        "NewtonSteps": 27992,
+        "NotConverged": 565,
+        "Projections": 8748,
+        "QuadratureIntervals": 24,
+        "RootSteps": 138,
+        "SubdivisionPairs": 96,
+        "SurfaceEvaluations": 207569,
+        "SurfaceIntersections": 54
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 6038,
+        "Classifications": 372,
+        "CurveEvaluations": 1560669,
+        "CurveSurfaceIntersections": 564,
+        "Fits": 444,
+        "LeafCopies": 66,
+        "NewtonSolves": 64032,
+        "NewtonSteps": 118800,
+        "NotConverged": 3356,
+        "Projections": 57504,
+        "QuadratureIntervals": 4153,
+        "RootSteps": 2920,
+        "SurfaceEvaluations": 1166539
+      }
+    }
+  ]
+}

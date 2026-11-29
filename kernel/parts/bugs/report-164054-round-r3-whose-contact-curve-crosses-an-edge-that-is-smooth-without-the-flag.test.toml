@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-20-164054: Fillet (r = 3, keeping the edges it overflows) failed with Operation.Blend.Overflow. Its contact curve crosses the edge between the cylinder and the torus of a sweep along a line and a tangent arc, and the edge between that torus and an older round; both are smooth, but a union had cut them in pieces without carrying the flag over, and the round took them for sharp edges to keep. Expected: the edges are measured as smooth before the blend, and the contact curve changes its support across them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 22
+edges = 55
+vertices = 35
+genus = 0
+volume = 481157.8041039321
+area = 50368.311422596686
+centroid = [-37.47656502620731, 80.24809827767565, 7.412330441835465]

@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-202945: Fillet (r = 1) failed with Operation.Blend.Unsupported.Overflow. Its contact curve runs over the pieces of a chamfer of a chain and the cones between them; twenty edges between those faces are smooth within 0.00000003 rad and carried no flag, so the contact curve overflowed where it only changes its support. Expected: the edges are measured as smooth before the blend, and the round builds."
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 63
+edges = 158
+vertices = 96
+genus = 1
+volume = 10780.634671085167
+area = 4358.673138017082
+centroid = [0.003927671221957508, 0.0014835938995085547, 11.116918086166041]

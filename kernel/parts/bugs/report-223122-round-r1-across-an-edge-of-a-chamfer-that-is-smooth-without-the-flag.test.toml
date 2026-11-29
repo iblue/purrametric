@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-223122: Fillet (r = 1) failed with Operation.Blend.Unsupported.Crease. The chain passes an edge between a chamfer and a plane whose faces join tangentially (they open by 0.000000001 rad, the rounding of a fitted surface) but which carried no smooth flag: it stood as a crease across the chain. Expected: the edge is measured as smooth before the blend, within its tolerance over the extent of its faces, and the round passes it."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 18
+edges = 36
+vertices = 20
+genus = 0
+volume = 608316.1150783519
+area = 63075.6417616457
+centroid = [-5.530365509868197, -0.11473477428736899, 18.201511518008044]

@@ -1,37 +1,17 @@
-description = "Bug report 2026-11-08-224052: the part of report 223803 (Fillet 3, r = 25 on the free end of the cylinder), then the edge where the cylinder meets the side face of the loft along the arc of a guide rounded with r = 4 (Fillet 4). Reported: Fillet 4 does not build and is slow."
+description = "Bug report 2026-11-08-224052: the part of report 223803 (Fillet 3, r = 25 on the free end of the cylinder), then the edge where the cylinder meets the side face of the loft along the arc of a guide rounded with r = 4 (Fillet 4). Reported: Fillet 4 does not build and is slow. Since 2026-11-29 an edge whose faces join tangentially along its whole length within its tolerance over the extent of the faces is measured and stored as smooth before the blend: the contact curve changes its support across the edge between the two loft faces, which carried no flag, and the round builds."
 
-# Checked: the cylinder reaches up to the far side of the loft (two sides), 20 869 more than in report 223803;
-# the state is that after Fillet 3. Fillet 4 failed until the undecided regions of the intersection in the cut of its
-# blend with the face of the loft beside its support (Line 2, Line 4, across the smooth edge of the guide Line 4 they
-# share): over the box of that face, grown by the reach of the sheet, the continuation of its surface lies within
-# 6e-7 of the support, and the blend touches it along its contact curve, which does not cross the smooth edge. The
-# subdivision reached its limit of pairs (NotConverged) at a point inside the support, 4.0 mm from the rounded edge
-# and 7.9 mm from the smooth edge, outside the face that is cut; now an undecided region beside that face, which the
-# sewing drops. Then the blend fails in its topology: the chain of 10 edges ends at the merged top face (Unclosed),
-# the work on the blend, not on the intersection.
-
-[fails]
-feature = "Fillet 4"
-error = "Operation.Blend.Unclosed"
 
 [[bodies]]
 name = "Loft 1 · Body()"
 shells = 1
-faces = 16
-edges = 33
-vertices = 19
+faces = 35
+edges = 81
+vertices = 48
 genus = 0
-volume = 556422.4498914655
-area = 41343.81904297498
-centroid = [-11.44882264792881, -1.4156342413025953, 56.518605733712036]
+volume = 556599.6899480891
+area = 41261.20595067213
+centroid = [-11.439473177661853, -1.4160510969289266, 56.514756372944]
 
-# The result changed from one failure to another: the budgets are those of a new test, from its first measurement.
-# Marching steps: 1100 from 2026-11-11 while the blend surfaces of Fillet 4 continued about 40 ends of edges over the
-# blanket window of the sheet, the surface and the support at a cliff each through a chain of pieces of its own, and a
-# range that reached the end of a piece within the parameter resolution built the next one (Fillet 4: 416 -> 688
-# steps, the test 1016). Back to 1000 (2026-11-12): one chain of pieces for both, a range reaches past the data or a
-# piece only by more than the resolution, and a range that ends at the seed of a trace asks no part ahead of it; the
-# test 816, Fillet 4 488.
 [budget]
 surface_evaluations = 700000
 subdivision_pairs = 32000

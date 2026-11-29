@@ -69,23 +69,24 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 17,
-        "CurveEvaluations": 3736,
+        "CurveEvaluations": 3490,
         "FaceIntersections": 1,
         "IsolationParts": 32,
         "LeafCopies": 5,
-        "NewtonSolves": 243,
-        "NewtonSteps": 172,
-        "Projections": 471,
+        "NewtonSolves": 234,
+        "NewtonSteps": 154,
+        "Projections": 434,
         "QuadratureIntervals": 24,
-        "RootSteps": 133,
-        "SurfaceEvaluations": 2758,
+        "RootSteps": 98,
+        "SurfaceEvaluations": 2574,
         "SurfaceIntersections": 1
       }
     },
     {
       "feature": "Chamfer 1",
       "counters": {
-        "CurveEvaluations": 8
+        "CurveEvaluations": 34,
+        "SurfaceEvaluations": 12
       }
     }
   ]
