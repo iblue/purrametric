@@ -13,9 +13,19 @@ import {
   placementOps,
 } from './dimensions';
 import { norm, onPlane, sub } from './planar';
-import { entityPoints, hasTwoEnds, isExtendable, piecesThrough, type SketchLookup } from './sketch-model';
+import { entityPoints, hasTwoEnds, isCorner, isExtendable, piecesThrough, type SketchLookup } from './sketch-model';
 import type { SketchHit, Snap } from './snap';
-import { NO_PREVIEW, relate, send, type SketchTool, snapPoint, type ToolEffect, type ToolStep } from './tools';
+import {
+  NO_PREVIEW,
+  relate,
+  send,
+  type SketchTool,
+  snapPoint,
+  type ToolContext,
+  type ToolEffect,
+  type ToolInput,
+  type ToolStep,
+} from './tools';
 
 /**
  * What the selection tool pressed: a point or an entity, which a drag moves (from the position it was grabbed at), or
@@ -285,6 +295,52 @@ export const SPLIT_TOOL: SketchTool<SplitState> = {
   preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ splits }) => splits,
+};
+
+/** The batch that rounds the corner `point` with the radius of the context. */
+function filletBatch(point: NameId, context: ToolContext): SketchBatch {
+  const batch = new SketchBatch();
+  batch.add({ type: 'fillet', corner: named(point), radius: context.filletRadius });
+  return batch;
+}
+
+/** The corner under the pointer: the point it hits or snapped to, if that is a corner of two lines. */
+function cornerAt(input: ToolInput, lookup: SketchLookup): NameId | null {
+  const point =
+    input.hit?.kind === 'point' ? input.hit.name : input.snap?.target.kind === 'point' ? input.snap.target.point : null;
+  return point !== null && isCorner(point, lookup) ? point : null;
+}
+
+/** The state of the fillet tool: whether the pointer is on a corner it rounds. */
+export interface FilletState {
+  readonly corner: boolean;
+}
+
+/**
+ * Rounds the corner where two lines end, clicked, by an arc of the radius of the page; the kernel previews the arc at
+ * the corner under the pointer, as it defines it, and refuses a corner that takes no arc of that radius.
+ */
+export const FILLET_TOOL: SketchTool<FilletState> = {
+  id: 'fillet',
+  initial: () => ({ corner: false }),
+  handle(state, event, context): ToolStep<FilletState> {
+    if (event.type === 'escape') {
+      return { state, effects: [{ type: 'exitTool' }] };
+    }
+    if (event.type !== 'down' && event.type !== 'move') {
+      return { state, effects: [] };
+    }
+    const corner = cornerAt(event.input, context.lookup);
+    const effects = corner !== null && event.type === 'down' ? [send(filletBatch(corner, context))] : [];
+    return { state: { corner: corner !== null }, effects };
+  },
+  draft: (_, cursor, context) =>
+    cursor.target.kind === 'point' && isCorner(cursor.target.point, context.lookup)
+      ? filletBatch(cursor.target.point, context)
+      : null,
+  preview: () => NO_PREVIEW,
+  anchor: () => null,
+  marksSnap: ({ corner }) => corner,
 };
 
 /** An end of a line or an arc of the sketch. */

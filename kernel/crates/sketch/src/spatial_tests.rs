@@ -395,3 +395,234 @@ fn lines_of_a_spatial_sketch_chain_into_a_path_in_space() {
     let last = paths[0].chain.pieces().last().expect("a piece");
     assert!(last.end().coincides(Vec3::new(10.0, 0.0, 8.0), SOLVED));
 }
+
+/// A point on the circle of radius 5 about (1, 2, 3) in the plane with the normal (0, 1, 1) / √2, at the angle `phi`
+/// from its x axis (1, 0, 0).
+fn on_tilted_circle(phi: f64) -> Vec3 {
+    let center = Vec3::new(1.0, 2.0, 3.0);
+    let v = Vec3::new(0.0, 1.0, -1.0) * (1.0 / pm_numerics::sqrt(2.0));
+    center + (Vec3::X * pm_numerics::cos(phi) + v * pm_numerics::sin(phi)) * 5.0
+}
+
+/// The edits of an arc on the tilted circle from the angle `from` to `to` (its centre, start, middle and end, then
+/// the arc), offset by `first`; `start` an existing point to start at instead of a new one.
+fn tilted_arc_edits(first: usize, from: f64, to: f64, start: Option<SketchRef>) -> Vec<SketchEdit> {
+    let mut edits = vec![SketchEdit::AddPoint {
+        position: Vec3::new(1.0, 2.0, 3.0),
+    }];
+    let start = start.unwrap_or_else(|| {
+        edits.push(SketchEdit::AddPoint {
+            position: on_tilted_circle(from),
+        });
+        created(first + 1, 0)
+    });
+    let k = first + edits.len();
+    edits.push(SketchEdit::AddPoint {
+        position: on_tilted_circle((from + to) / 2.0),
+    });
+    edits.push(SketchEdit::AddPoint {
+        position: on_tilted_circle(to),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(crate::entity::ArcEntity {
+            center: created(first, 0),
+            start,
+            mid: created(k, 0),
+            end: created(k + 1, 0),
+        }),
+        construction: false,
+    });
+    edits
+}
+
+/// The centre, start, middle and end of an arc.
+fn arc_points(s: &Sketch, arc: &Name) -> [Vec3; 4] {
+    let EntityGeometry::Arc(a) = &s.entity(entity_id(s, arc)).geometry else {
+        panic!("{} is an arc", arc.to_text());
+    };
+    [a.center, a.start, a.mid, a.end].map(|p| s.point(p).position)
+}
+
+/// The unit normal of the plane of an arc, about which it runs counterclockwise.
+fn arc_normal(s: &Sketch, arc: &Name) -> Vec3 {
+    let [_, start, mid, end] = arc_points(s, arc);
+    let n = (mid - start).cross(end - start);
+    n * (1.0 / n.length())
+}
+
+/// The unit tangent of an arc at its point `p`, in its sense.
+fn arc_tangent(s: &Sketch, arc: &Name, p: Vec3) -> Vec3 {
+    let t = arc_normal(s, arc).cross(p - arc_points(s, arc)[0]);
+    t * (1.0 / t.length())
+}
+
+#[test]
+fn an_arc_in_space_has_eight_degrees_of_freedom_and_its_curve_in_its_plane() {
+    let (s, c) = build(&tilted_arc_edits(0, 0.0, 2.0, None));
+    assert_eq!(s.analysis().degrees_of_freedom, 4 * 3 - 4);
+    let curve = s
+        .entity_curve(entity_id(&s, &c[4][0]))
+        .expect("a valid curve")
+        .expect("an arc has a curve");
+    let [_, start, mid, end] = arc_points(&s, &c[4][0]);
+    assert!(curve.curve.eval(curve.t0).coincides(start, SOLVED));
+    assert!(curve.curve.eval((curve.t0 + curve.t1) / 2.0).coincides(mid, SOLVED));
+    assert!(curve.curve.eval(curve.t1).coincides(end, SOLVED));
+    assert!((curve.t1 - curve.t0 - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_centre_off_the_plane_of_its_arc_is_pulled_into_it() {
+    let mut edits = tilted_arc_edits(0, 0.0, 2.0, None);
+    edits[0] = SketchEdit::AddPoint {
+        position: Vec3::new(1.5, 2.6, 3.4),
+    };
+    let (s, c) = build(&edits);
+    let [center, start, mid, end] = arc_points(&s, &c[4][0]);
+    let n = arc_normal(&s, &c[4][0]);
+    assert!((center - start).dot(n).abs() < SOLVED);
+    for p in [mid, end] {
+        assert!(((p - center).length() - (start - center).length()).abs() < SOLVED);
+    }
+}
+
+#[test]
+fn a_line_tangent_to_an_arc_in_space_takes_two_rows_and_lies_in_its_plane() {
+    let mut edits = tilted_arc_edits(0, 0.0, 2.0, None);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(4.0, -6.0, 9.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(1, 0),
+            end: created(5, 0),
+        }),
+        construction: false,
+    });
+    edits.push(condition(G::Tangent {
+        curve_a: created(6, 0),
+        curve_b: created(4, 0),
+    }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 8 + 3 - 2);
+    let d = direction(&s, &c[6][0]);
+    let start = arc_points(&s, &c[4][0])[1];
+    assert!(d.cross(arc_tangent(&s, &c[4][0], start)).length() / d.length() < SOLVED);
+}
+
+#[test]
+fn arcs_tangent_in_space_take_two_rows_and_curvature_continuous_ones_four() {
+    // A second arc from the start (6, 2, 3) of the first, a quarter of the circle of radius 4 about (6, -2, 3) in the
+    // plane z = 3, which is not the plane of the first.
+    let mut edits = tilted_arc_edits(0, 0.0, 2.0, None);
+    let half = 4.0 / pm_numerics::sqrt(2.0);
+    edits.extend([
+        SketchEdit::AddPoint {
+            position: Vec3::new(6.0, -2.0, 3.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(6.0 + half, -2.0 + half, 3.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(10.0, -2.0, 3.0),
+        },
+    ]);
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(crate::entity::ArcEntity {
+            center: created(5, 0),
+            start: created(1, 0),
+            mid: created(6, 0),
+            end: created(7, 0),
+        }),
+        construction: false,
+    });
+    let first = spatial()
+        .edit(&edits)
+        .expect("two arcs")
+        .0
+        .analysis()
+        .degrees_of_freedom;
+    assert_eq!(first, 8 + 8 - 3);
+    for (constraint, rows) in [
+        (
+            G::Tangent {
+                curve_a: created(4, 0),
+                curve_b: created(8, 0),
+            },
+            2,
+        ),
+        (
+            G::CurvatureContinuous {
+                curve_a: created(4, 0),
+                curve_b: created(8, 0),
+            },
+            4,
+        ),
+    ] {
+        let mut with = edits.clone();
+        with.push(condition(constraint));
+        let (s, c) = build(&with);
+        assert_eq!(s.analysis().degrees_of_freedom, first - rows);
+        let common = arc_points(&s, &c[4][0])[1];
+        let (ta, tb) = (arc_tangent(&s, &c[4][0], common), arc_tangent(&s, &c[8][0], common));
+        assert!(ta.cross(tb).length() < 1e-6, "{ta:?} and {tb:?}");
+    }
+}
+
+#[test]
+fn a_point_on_an_arc_in_space_takes_two_rows() {
+    let mut edits = tilted_arc_edits(0, 0.0, 2.0, None);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(2.0, 9.0, 9.0),
+    });
+    edits.push(condition(G::PointOnCurve {
+        point: created(5, 0),
+        curve: created(4, 0),
+    }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 8 + 3 - 2);
+    let [center, start, ..] = arc_points(&s, &c[4][0]);
+    let p = position(&s, &c[5][0]);
+    assert!(((p - center).length() - (start - center).length()).abs() < SOLVED);
+    assert!((p - center).dot(arc_normal(&s, &c[4][0])).abs() < SOLVED);
+}
+
+#[test]
+fn the_radius_and_the_opening_of_an_arc_in_space_are_held() {
+    for opening in [2.0 * PI / 3.0, 4.0 * PI / 3.0] {
+        let mut edits = tilted_arc_edits(0, 0.0, 2.0, None);
+        edits.push(dimension(V::Radius {
+            circle: created(4, 0),
+            value: 4.0,
+        }));
+        edits.push(dimension(V::ArcAngle {
+            arc: created(4, 0),
+            value: opening,
+        }));
+        let (s, c) = build(&edits);
+        assert_eq!(s.analysis().degrees_of_freedom, 8 - 2);
+        let [center, start, _, end] = arc_points(&s, &c[4][0]);
+        assert!(((start - center).length() - 4.0).abs() < SOLVED);
+        let curve = s
+            .entity_curve(entity_id(&s, &c[4][0]))
+            .expect("a valid curve")
+            .expect("an arc has a curve");
+        assert!(
+            (curve.t1 - curve.t0 - opening).abs() < 1e-6,
+            "{} against {opening}",
+            curve.t1 - curve.t0
+        );
+        assert!(curve.curve.eval(curve.t1).coincides(end, SOLVED));
+    }
+}
+
+#[test]
+fn an_arc_in_space_is_tangent_only_at_an_end_it_shares() {
+    let mut edits = tilted_arc_edits(0, 0.0, 2.0, None);
+    edits.extend(line_edits(5, Vec3::new(4.0, -6.0, 9.0), Vec3::new(9.0, -6.0, 9.0)));
+    edits.push(condition(G::Tangent {
+        curve_a: created(7, 0),
+        curve_b: created(4, 0),
+    }));
+    assert!(matches!(spatial().edit(&edits), Err(SketchError::PlanarOnly(Some(_)))));
+}

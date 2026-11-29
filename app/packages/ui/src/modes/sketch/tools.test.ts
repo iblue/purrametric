@@ -18,13 +18,14 @@ import {
   TEXT_TOOL,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
-import { DIMENSION_TOOL, EXTEND_TOOL, SELECT_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
+import { DIMENSION_TOOL, EXTEND_TOOL, FILLET_TOOL, SELECT_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
 import { NO_OUTSIDE_CURVES } from './guides';
 import { type Candidate, OFFSET_PAGE } from './dimensions';
 import { lookupSketch } from './sketch-model';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import {
+  DEFAULT_FILLET_RADIUS,
   DEFAULT_POLYGON_SIDES,
   DEFAULT_TEXT_FONT,
   instantiate,
@@ -44,6 +45,7 @@ function context(construction = false): ToolContext {
     text: NEW_TEXT,
     selection: [],
     polygonSides: DEFAULT_POLYGON_SIDES,
+    filletRadius: DEFAULT_FILLET_RADIUS,
     lookup: TEST_LOOKUP,
     outside: NO_OUTSIDE_CURVES,
   };
@@ -56,6 +58,7 @@ function modelContext(): ToolContext {
     text: NEW_TEXT,
     selection: [],
     polygonSides: DEFAULT_POLYGON_SIDES,
+    filletRadius: DEFAULT_FILLET_RADIUS,
     lookup: MODEL_LOOKUP,
     outside: NO_OUTSIDE_CURVES,
   };
@@ -715,6 +718,52 @@ const onLine = (snap: Snap) => event('down', snap, curve(LINE_1));
 /** What a click on line 1000 sends, snapped to a target. */
 const splitSnappedTo = (target: SnapTarget) => batch(run(SPLIT_TOOL, [onLine(snapped(5, 0, target))]).effects);
 
+describe('FILLET_TOOL', () => {
+  /** The test sketch with a line 1001 from the end 2 of line 1000 to point 7: point 2 is a corner of two lines. */
+  const cornered = lookupSketch({
+    ...TEST_SKETCH,
+    entities: [
+      ...TEST_SKETCH.entities,
+      {
+        name: 1001,
+        geometry: { type: 'line', start: 2, end: 7 },
+        construction: false,
+        defined: false,
+        polylines: [],
+        derivation: null,
+      },
+    ],
+  });
+  const withCorner = (): ToolContext => ({ ...context(), lookup: cornered, filletRadius: 3 });
+  const fillet = { type: 'fillet', corner: name(2), radius: 3 };
+
+  it('rounds a clicked corner of two lines with the radius of its page', () => {
+    const { effects } = run(
+      FILLET_TOOL,
+      [event('down', snapped(10, 0, { kind: 'point', point: 2 }), point(2))],
+      withCorner(),
+    );
+    expect(batch(effects)).toEqual([fillet]);
+  });
+
+  it('takes no end of a single line and no point of a circle for a corner', () => {
+    const { effects, instance } = run(
+      FILLET_TOOL,
+      [event('down', snapped(0, 5, { kind: 'point', point: 3 }), point(3)), event('down', null, point(7))],
+      withCorner(),
+    );
+    expect(effects).toEqual([]);
+    expect(instance.draft(snapped(0, 5, { kind: 'point', point: 3 }), withCorner())).toBeNull();
+  });
+
+  it('drafts the fillet of the corner under the pointer for the kernel to preview, and leaves on escape', () => {
+    const instance = instantiate(FILLET_TOOL);
+    expect(instance.draft(snapped(10, 0, { kind: 'point', point: 2 }), withCorner())).toEqual([fillet]);
+    expect(instance.draft(free(4, 4), withCorner())).toBeNull();
+    expect(instance.handle({ type: 'escape' }, withCorner())).toEqual([{ type: 'exitTool' }]);
+  });
+});
+
 describe('SPLIT_TOOL', () => {
   it('splits a line where it is clicked, and an arc', () => {
     expect(batch(run(SPLIT_TOOL, [onLine(free(3, 0.2))]).effects)).toEqual([splitLine([3, 0.2, 0])]);
@@ -1043,6 +1092,7 @@ describe('SELECT_TOOL', () => {
         text: NEW_TEXT,
         selection: [],
         polygonSides: DEFAULT_POLYGON_SIDES,
+        filletRadius: DEFAULT_FILLET_RADIUS,
         lookup: offset,
         outside: NO_OUTSIDE_CURVES,
       }).effects,

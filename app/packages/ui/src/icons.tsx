@@ -432,6 +432,11 @@ const BODIES = {
     `<path d="M10 12h6.5" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<path d="M18.2 12L14.6 14.1L14.6 9.9Z" fill="${A}" stroke="none"/>` +
     `<circle cx="10" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  sketchFillet:
+    `<path d="M4 4V11M4 4H11" stroke="${REFERENCE}" stroke-width="1.3" stroke-dasharray="1.6 1.6"/>` +
+    `<path d="M4 20V11M11 4H20" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<path d="M4 11A7 7 0 0 1 11 4" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="4" cy="4" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   dimension:
     `<path d="M4 20V7M20 20V7" stroke="${REFERENCE}" stroke-width="1.3"/>` +
     `<path d="M6 11H18" stroke="${A}" stroke-width="1.5"/>` +

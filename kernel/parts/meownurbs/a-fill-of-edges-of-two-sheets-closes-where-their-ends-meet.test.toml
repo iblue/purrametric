@@ -1,0 +1,29 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Bug report 2026-11-29-204922: a G0 fill of four edges, two of a lofted sheet and two of a swept sheet beside it. The ends of the edges of the two sheets meet at points, not at shared vertices; the chain closes there, by the same rule as the boundary of a planar surface."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 4
+edges = 16
+vertices = 12
+genus = 0
+area = 44014.27851877326
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 1757.741566586571
+
+[[bodies]]
+name = "MeowNurbs 2 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 1961.4605860630138

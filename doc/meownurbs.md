@@ -8,7 +8,7 @@ This document specifies the feature meowNURBS: a filled surface that closes a cl
 
 A command **meowNURBS** in the tab "Surfaces". Its input:
 
-- **Boundary:** edges of bodies and curves of sketches that connect at shared end points into one closed chain.
+- **Boundary:** edges of bodies and curves of sketches that connect at their end points into one closed chain. Two ends meet where they lie within the sum of their tolerances (at most what a vertex holds), by the same rule as the boundary of a planar surface: edges of different sheets meet where their ends meet, without a vertex in common.
 - **Continuity per piece of the boundary:** G0 (position), G1 (tangent), G2 (curvature), G3 (rate of curvature). G1 and up need the face beside the piece: a boundary edge of a sheet (one face) has it. An edge of a solid (two faces) or a sketch curve has none, and only G0 is offered there.
 - **Guides** (optional): curves of sketches and edges inside the hole, with one **strength** from 0 to 1. The fill is drawn toward them, not through them.
 
@@ -29,6 +29,8 @@ E(S) = ∫∫_D (S_uuu² + 3 S_uuv² + 3 S_uvv² + S_vvv²) + (c / A) ∫∫_D (
 The unknowns are the control points of one tensor-product B-spline of degree p over a rectangle that contains D (all three coordinates, no height field). Outside D, inside the rectangle, the energy counts at a small share: the control points there stay determined, and they are the slack with which the fill meets its edges. The surface is trimmed by the boundary.
 
 **Domain.** The parameters (u, v) of the fill are the coordinates of the plane over which the boundary is projected; the projected chain bounds D. A boundary with exactly four corners (section 4) gets a rectangle as its domain instead: its four sides are the sides of the rectangle, each by length, and the surface is not trimmed.
+
+**The wedge at a corner.** At a corner of the chain the fill's tangent plane is the plane of the two pieces' tangents, and the fill lies in one of the two wedges between them: the one under the chain's turn (convex) or the rest of the plane (reflex). The plane of the domain decides which: the fill takes the wedge the projected chain shows inside the domain. **Rule: of the two wedges the fill takes the one in which it stands farthest from folding over the faces beside, the one whose smallest dihedral angle with the faces beside the two pieces is the larger; a plane keeps of a corner at most the share of that angle that the wedge it shows keeps.** A face beside both pieces, whose tangent plane they span (the apex of a V of lines on a planar face), meets the fill at 0 in one wedge and at π in the other: a plane that shows the fill folded back over that face keeps nothing of the corner. Where no piece at the corner has a face beside (curves of a sketch), both wedges are open and the plane decides by the chain alone. This is the side of the face (section 2) at a vertex, where the plane of the domain and not the solver chooses the side.
 
 **Grid.** The fill is solved on a grid of spans, which is refined until the fill meets its conditions within their tolerances (section 5) or until the grid reaches its largest size.
 
@@ -106,6 +108,7 @@ The grid is refined while it misses the tolerances and has not reached its large
 | a hole whose rim has corners where the faces beside do not agree | G1 | trimmed; G1 gives way at those corners over a relief, holds between them |
 | a closed chain of sketch curves | G0 | the fairest surface through the curves |
 | a chain with a sliver between two edges | G1 | the sliver holds position; the pieces either side meet across it |
+| a corner of two pieces on one planar face (the V of a rim cut by a plane) | G0 | the fill leaves the corner in the wedge away from the face, continuing it, not folded back over it |
 | any boundary with guides | as asked | drawn toward the guides by their strength |
 | a chain that is not closed, or branches | | `NotClosed`, `Branches`, naming the vertex |
 | a chain that folds over every plane it could be filled over | | `NoDomain` |
@@ -161,7 +164,7 @@ For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) c
 4. **Slivers.** The earlier implementation took a piece shorter than a quarter of a span for a sliver. Proposal: a piece whose samples cannot stand apart on the grid (shorter than one span) is of its vertex. A sliver then depends on the grid, which refines; to be checked that the result stays the same across refinements.
 5. **Rings.** The earlier implementation filled two closed chains (the ring between two rims) either as one face trimmed by both over a plane, or as a band whose grid has both rims as lines, with about 30 further thresholds of its own. Proposal: not in the first build; the feature rejects two chains with `Unsupported` until a principle for the ring is signed off.
 6. **Delete Face › Delete and Fill.** The earlier implementation offered a third option of Delete Face that closes every hole with a fill and knits the result back. Proposal: after stage 5, as an option of Delete Face built on the same operation; [delete-and-patch.md](delete-and-patch.md) excludes it so far.
-7. **The plane of the domain.** The earlier implementation took the best-fit plane of the chain and, where it scored badly, tried tilted planes in steps and directions with a cost per tilt (five thresholds). Proposal: the plane is the one over which the projected chain keeps the most of its length without folding, found by an optimization over the normal instead of steps; a chain that folds over every plane fails with `NoDomain`.
+7. **The plane of the domain.** The earlier implementation took the best-fit plane of the chain and, where it scored badly, tried tilted planes in steps and directions with a cost per tilt (five thresholds). Proposal: the plane is the one over which the projected chain keeps the most of its length without folding, found by an optimization over the normal instead of steps; a chain that folds over every plane fails with `NoDomain`. **Built (2026-11-29):** the score of a plane counts at every corner the wedge it shows (section 1, the wedge at a corner); the steps over the tilts are still those of the earlier implementation.
 8. **The share of the plate.** c is the one constant that shapes the fill. The earlier implementation took c = 60 (on a square of 60 mm: the variation of curvature measured on the surface lowest about there, its peaks less than half of those of the third derivatives alone). Proposal: keep it as a named constant of the energy with this meaning, not a setting of the feature.
 
 ## What the earlier implementation decided case by case

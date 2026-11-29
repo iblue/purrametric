@@ -14,7 +14,7 @@ import {
   TEXT_TOOL,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
-import { DIMENSION_TOOL, EXTEND_TOOL, SELECT_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
+import { DIMENSION_TOOL, EXTEND_TOOL, FILLET_TOOL, SELECT_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
 import { instantiate, type SketchToolId, type ToolInstance } from './tools';
 
 /** The tools that create geometry, whose entities can be construction geometry. */
@@ -78,5 +78,7 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(SPLIT_TOOL);
     case 'extend':
       return instantiate(EXTEND_TOOL);
+    case 'fillet':
+      return instantiate(FILLET_TOOL);
   }
 }

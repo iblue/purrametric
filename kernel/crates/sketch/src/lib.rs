@@ -19,9 +19,10 @@
 //! sketch feature brings the derivations up to date at every regeneration.
 //!
 //! A sketch is planar or spatial ([`SketchSpace`]). The points of a planar sketch lie in the plane z = 0 of its frame,
-//! and z is no unknown. A spatial sketch has x, y and z of every point as unknowns and takes points, lines and splines
-//! through fit points; what works in the plane (circles, arcs, ellipses, texts, shapes, split, trim, extend,
-//! derivations, regions) it refuses with [`SketchError::PlanarOnly`] or, for regions, has none. The constraints are
+//! and z is no unknown. A spatial sketch has x, y and z of every point as unknowns and takes points, lines, arcs (in
+//! the plane of their three points) and splines through fit points; what works in the plane (circles, ellipses,
+//! texts, shapes, split, trim, extend, derivations, tangency of an arc anywhere but at a shared end, regions) it
+//! refuses with [`SketchError::PlanarOnly`] or, for regions, has none. The constraints are
 //! the same in both; a condition at a point has a row per coordinate, a condition across a direction one row per
 //! component across it (one in the plane, two in space), and distances from lines and angles have no side or sense in
 //! space. Splines by control points do not exist yet; their entities, constraints and errors are absent, not half
@@ -54,6 +55,7 @@ mod dimension;
 mod edit;
 mod entity;
 mod error;
+mod fillet;
 mod graph;
 mod history;
 mod id;
@@ -102,6 +104,7 @@ pub use entity::{
     InterpolatingSplineEntity, LineEntity, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint,
 };
 pub use error::SketchError;
+pub use fillet::FILLET_CREATES;
 pub use graph::EntityIntersection;
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};

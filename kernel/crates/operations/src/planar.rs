@@ -28,11 +28,12 @@ use pm_geometric_algorithms::{PlanarLoop, PlanarPiece};
 use pm_geometry::{Curve, CurveEval, Frame, PCurve, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
-    Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, classify, compare_exact, compare_with_tolerance,
-    larger_tolerance, largest_tolerance, part_bounds, same_parameter, smaller_exact,
+    Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance, larger_tolerance,
+    largest_tolerance, part_bounds, same_parameter,
 };
 use pm_topology::{BodyId, BodyKind, Direction, Facing, LaneSpec, LoopSpec, VertexId, World};
 
+use crate::chains::{Corner, Corners, PieceEnd};
 use crate::profile::ProfileLoop;
 
 /// A curve of the boundary of planar faces that is still to be joined with others: a range of a curve in space.
@@ -142,13 +143,6 @@ impl Piece {
             },
         )
     }
-}
-
-/// A corner of a loop: where two of its pieces meet, with how far their ends lie from it at most.
-#[derive(Clone, Copy)]
-struct Corner {
-    point: Vec3,
-    tol: f64,
 }
 
 /// A closed loop of pieces.
@@ -261,114 +255,62 @@ fn plane_of(pieces: &[Piece], side: &PlanarSide) -> Result<(Plane, Option<Agains
     }
 }
 
-/// The loose pieces `loose` of `pieces` joined into closed loops at their ends: two ends are one corner where they
-/// lie within the sum of the tolerances of their pieces, at most [`MAX_LOCAL_TOL`], which a vertex can hold. A loop
-/// starts with its piece of the smallest index, run along its curve.
+/// The loose pieces `loose` of `pieces` joined into closed loops at their ends, by the rule of the corners of a
+/// boundary ([`Corners::of`], the ends of each piece within its tolerance). A loop starts with its piece of the
+/// smallest index, run along its curve.
 ///
 /// # Errors
-/// [`PlanarError::NotClosed`] for the first piece with an end that joins no other; [`PlanarError::NotAChain`] for the
-/// first corner at which more than two ends meet.
+/// [`PlanarError::NotAChain`] for the first corner at which more than two ends meet; [`PlanarError::NotClosed`] for the
+/// first piece with an end that joins no other.
 ///
 /// # Cost
 /// O(n²) comparisons of points for n loose pieces.
 fn chained(pieces: &[Piece], loose: std::ops::Range<usize>) -> Result<Vec<Ring>, PlanarError> {
-    // The ends of the pieces, each with the corner it belongs to: the corner of the first end within reach.
-    struct End {
-        piece: usize,
-        at_end: bool,
-        corner: usize,
+    let first = loose.start;
+    let ends: Vec<[PieceEnd; 2]> = pieces[loose]
+        .iter()
+        .map(|p| {
+            [p.t0, p.t1].map(|t| PieceEnd {
+                point: p.curve.eval(t),
+                tol: p.tol,
+            })
+        })
+        .collect();
+    let corners = Corners::of(&ends);
+    let chains = corners.chains().map_err(|meeting| {
+        let mut sources: Vec<Name> = meeting
+            .into_iter()
+            .map(|piece| pieces[first + piece].source.clone())
+            .collect();
+        sources.sort();
+        sources.dedup();
+        PlanarError::NotAChain(sources)
+    })?;
+    // the first end in the order of the pieces that is alone at its corner
+    let alone = (0..ends.len())
+        .flat_map(|piece| [(piece, false), (piece, true)])
+        .find(|&(piece, at_end)| corners.ends_at(piece, at_end) == 1);
+    if let Some((piece, _)) = alone {
+        return Err(PlanarError::NotClosed(pieces[first + piece].source.clone()));
     }
-    let mut ends: Vec<End> = Vec::with_capacity(2 * loose.len());
-    let mut corners: Vec<(Vec3, usize, f64)> = Vec::new();
-    for piece in loose.clone() {
-        for at_end in [false, true] {
-            let p = &pieces[piece];
-            let point = p.curve.eval(if at_end { p.t1 } else { p.t0 });
-            let found = corners.iter().position(|&(at, first, _)| {
-                let reach = smaller_exact(
-                    p.tol + pieces[first].tol,
-                    MAX_LOCAL_TOL,
-                    "the reach of two tolerances against the most a vertex holds, the smaller of which bounds it",
-                );
-                at.coincides(point, larger_tolerance(reach, LINEAR_RESOLUTION))
-            });
-            let corner = match found {
-                Some(corner) => {
-                    corners[corner].2 = larger_tolerance(corners[corner].2, corners[corner].0.dist(point));
-                    corner
-                }
-                None => {
-                    corners.push((point, piece, 0.0));
-                    corners.len() - 1
-                }
-            };
-            ends.push(End { piece, at_end, corner });
-        }
-    }
-    for (corner, _) in corners.iter().enumerate() {
-        let here: Vec<&End> = ends.iter().filter(|end| end.corner == corner).collect();
-        match here.len() {
-            2 => {}
-            1 => return Err(PlanarError::NotClosed(pieces[here[0].piece].source.clone())),
-            _ => {
-                let mut sources: Vec<Name> = here.iter().map(|end| pieces[end.piece].source.clone()).collect();
-                sources.sort();
-                sources.dedup();
-                return Err(PlanarError::NotAChain(sources));
+    Ok(chains
+        .into_iter()
+        .map(|chain| {
+            let steps: Vec<(usize, bool)> = chain.steps.iter().map(|&(piece, back)| (first + piece, back)).collect();
+            // One piece over a whole period of a closed curve is a ring without a corner.
+            let p = &pieces[steps[0].0];
+            let whole = steps.len() == 1
+                && p.curve
+                    .period()
+                    .is_some_and(|period| same_parameter(p.t1 - p.t0, period));
+            Ring {
+                steps,
+                corners: if whole { Vec::new() } else { chain.corners },
+                area: 0.0,
+                bounding_box: Box3::empty(),
             }
-        }
-    }
-    let end_of = |piece: usize, at_end: bool| {
-        ends.iter()
-            .find(|end| end.piece == piece && end.at_end == at_end)
-            .expect("every loose piece has both of its ends")
-    };
-    let corner_at = |corner: usize| Corner {
-        point: corners[corner].0,
-        tol: corners[corner].2,
-    };
-    let mut taken = vec![false; pieces.len()];
-    let mut rings = Vec::new();
-    for first in loose {
-        if taken[first] {
-            continue;
-        }
-        let (mut piece, mut back) = (first, false);
-        let (mut steps, mut ring_corners) = (Vec::new(), Vec::new());
-        loop {
-            taken[piece] = true;
-            steps.push((piece, back));
-            // A piece run against its curve starts at the end of its range.
-            ring_corners.push(corner_at(end_of(piece, back).corner));
-            // It is left at its other end, where the next one is entered.
-            let leaving = end_of(piece, !back);
-            let next = ends
-                .iter()
-                .find(|end| end.corner == leaving.corner && !(end.piece == piece && end.at_end == leaving.at_end))
-                .expect("a corner of a chain holds two ends");
-            // The loop closes where it enters its first piece at its start again.
-            if next.piece == first && !next.at_end {
-                break;
-            }
-            (piece, back) = (next.piece, next.at_end);
-        }
-        // One piece over a whole period of a closed curve is a ring without a corner.
-        let p = &pieces[first];
-        let whole = steps.len() == 1
-            && p.curve
-                .period()
-                .is_some_and(|period| same_parameter(p.t1 - p.t0, period));
-        if whole {
-            ring_corners.clear();
-        }
-        rings.push(Ring {
-            steps,
-            corners: ring_corners,
-            area: 0.0,
-            bounding_box: Box3::empty(),
-        });
-    }
-    Ok(rings)
+        })
+        .collect())
 }
 
 /// The first two pieces of `rings` that meet elsewhere than where they follow each other in a loop

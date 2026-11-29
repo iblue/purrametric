@@ -83,7 +83,15 @@ end: SketchRef,
 /**
  * The entity it extends to.
  */
-target: SketchRef, } | { "type": "setValue", 
+target: SketchRef, } | { "type": "fillet", 
+/**
+ * The corner point.
+ */
+corner: SketchRef, 
+/**
+ * The radius of the arc, in mm.
+ */
+radius: number, } | { "type": "setValue", 
 /**
  * The value constraint.
  */

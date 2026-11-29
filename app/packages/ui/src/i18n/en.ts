@@ -263,6 +263,7 @@ export const en = {
   'tip.tool.trim': 'Remove the piece of an entity between its intersections.',
   'tip.tool.split': 'Split a curve with two ends into two pieces.',
   'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
+  'tip.tool.fillet': 'Round the corner of two lines by an arc tangent to both.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
   'tip.constraint.parallel': 'Make lines parallel.',
@@ -300,6 +301,7 @@ export const en = {
   'tool.trim': 'Trim',
   'tool.split': 'Split',
   'tool.extend': 'Extend',
+  'tool.fillet': 'Sketch Fillet',
 
   'constraint.horizontal': 'Horizontal',
   'constraint.vertical': 'Vertical',
@@ -386,6 +388,7 @@ export const en = {
   'tip.angleRaster': 'Snap lines to steps of 15° from their start. Makes no relation.',
   'sketch.grid': 'Show the grid',
   'sketch.polygonSides': 'Sides',
+  'sketch.filletRadius': 'Radius',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Font',
   'sketch.textHeight': 'Height',
@@ -842,6 +845,7 @@ export const en = {
     'beside it.',
   'hint.tool.trim': 'Click the piece of an entity to remove.',
   'hint.tool.split': 'Click a line, an arc or an open spline where to split it, or a point to split what it lies on.',
+  'hint.tool.fillet': 'Click a corner where two lines end. The corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
 
   'status.coordinates': 'X {x}   Y {y}',

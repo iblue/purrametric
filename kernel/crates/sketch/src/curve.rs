@@ -199,10 +199,8 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
             if !beyond_resolution(radius) {
                 return Err(Degenerate);
             }
-            let z = match arc_sense(s.xy(), m.xy(), en.xy()) {
-                Comparison::Greater => Vec3::Z,
-                Comparison::Less => -Vec3::Z,
-                Comparison::Within => return Err(Degenerate),
+            let Some(z) = arc_normal(s, m, en) else {
+                return Err(Degenerate);
             };
             let frame = Frame::new(c, z, s - c).expect("the start of an arc lies off its centre");
             let phi = representative_up_to(frame.local(en).azimuth(), TAU, TAU);
@@ -289,18 +287,19 @@ pub(crate) fn beyond_resolution(length: f64) -> bool {
     }
 }
 
-/// The sense of an arc from `start` through `mid` to `end` as a curve: `Greater` if it runs counterclockwise, `Less`
-/// if clockwise, `Within` if the three points lie on a straight line within the sketch resolution, where the arc has
-/// no curve.
+/// The unit normal of the plane of an arc from `start` through `mid` to `end`, about which it runs counterclockwise:
+/// (mid − start) × (end − start) over its length; empty if the three points lie on a straight line within the sketch
+/// resolution, where the arc has no plane and no curve.
 ///
-/// The sign of [`Vec2::double_area`], the signed area of the parallelogram on two sides of the triangle of the points,
-/// by the rule for areas in the plane of the sketch ([`area_sense`]) over the longest side: its height over that side,
-/// the smallest height of the triangle, against the sketch resolution. A middle that close to the line through the ends
-/// (or ends that close to each other) does not tell the sense.
+/// The length of the cross product is the area of the parallelogram on two sides of the triangle of the points; by the
+/// rule for areas of the sketch ([`area_sense`]) over the longest side it is its height over that side, the smallest
+/// height of the triangle, against the sketch resolution. A middle that close to the line through the ends (or ends
+/// that close to each other) tells no plane. In the plane z = 0 the cross product is (0, 0, double area), so the
+/// normal is ±z exactly and the rule is that of the sign of the area ([`arc_sense`]).
 ///
 /// # Cost
-/// O(1), three square roots.
-pub(crate) fn arc_sense(start: Vec2, mid: Vec2, end: Vec2) -> Comparison {
+/// O(1), four square roots.
+pub(crate) fn arc_normal(start: Vec3, mid: Vec3, end: Vec3) -> Option<Vec3> {
     let longest = larger_exact(
         larger_exact(
             (mid - start).length(),
@@ -310,7 +309,30 @@ pub(crate) fn arc_sense(start: Vec2, mid: Vec2, end: Vec2) -> Comparison {
         (end - start).length(),
         "the longest side of a triangle as the lever of its smallest height: at a tie either is as long",
     );
-    area_sense(Vec2::double_area(start, mid, end), longest)
+    let n = (mid - start).cross(end - start);
+    let area = n.length();
+    match area_sense(area, longest) {
+        // Each component divided, so that in the plane z = 0 the normal is ±z bit for bit.
+        Comparison::Greater => Some(Vec3::new(n.x / area, n.y / area, n.z / area)),
+        // A length is never below 0: within the sketch resolution the points tell no plane.
+        Comparison::Less | Comparison::Within => None,
+    }
+}
+
+/// The sense of an arc in the plane from `start` through `mid` to `end` as a curve: `Greater` if it runs
+/// counterclockwise, `Less` if clockwise, `Within` if the three points lie on a straight line within the sketch
+/// resolution, where the arc has no curve: the sign of the z of its normal ([`arc_normal`]).
+///
+/// # Cost
+/// O(1), four square roots.
+pub(crate) fn arc_sense(start: Vec2, mid: Vec2, end: Vec2) -> Comparison {
+    match arc_normal(start.with_z(0.0), mid.with_z(0.0), end.with_z(0.0)) {
+        None => Comparison::Within,
+        Some(n) => match compare_exact(n.z, 0.0, "the normal of an arc in the plane z = 0 is ±z exactly") {
+            Ordering::Greater => Comparison::Greater,
+            Ordering::Less | Ordering::Equal => Comparison::Less,
+        },
+    }
 }
 
 impl Sketch {

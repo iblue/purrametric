@@ -18,8 +18,8 @@ use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointI
 pub enum SketchSpace {
     /// Every point lies in the plane z = 0, which is no unknown; the sketch bounds regions and profiles.
     Planar,
-    /// Points have three coordinates, all unknowns; the sketch takes points, lines and splines through fit points and
-    /// yields paths and curves, no regions.
+    /// Points have three coordinates, all unknowns; the sketch takes points, lines, arcs and splines through fit points
+    /// and yields paths and curves, no regions.
     Spatial,
 }
 
@@ -30,7 +30,7 @@ pub enum SketchSpace {
 /// or an error (see [`Sketch::edit`]). Cloning is O(1), because arenas and index share their unchanged parts.
 ///
 /// Invariants: in a planar sketch every point has z exactly 0, in a spatial one every entity is a point, a line or a
-/// spline through fit points; entities that meet share the same point; the point `origin` exists, named
+/// spline through fit points or an arc; entities that meet share the same point; the point `origin` exists, named
 /// [`Sketch::origin_name`], and is never removed (the solver holds it at (0, 0)); every name in `index` denotes a living
 /// object with this name, and every object is in `index`; the derivation of every point and entity exists; the stored coordinates and radii are the result of
 /// the last solve and the start values of the next; `analysis` belongs to the last structural change. Established by
@@ -320,8 +320,8 @@ impl Sketch {
         self.analysis = analysis;
     }
 
-    /// Appends a point at `position` (its z discarded: the plane of the sketch is z = 0) with the next number of
-    /// points.
+    /// Appends a point at `position` (in a planar sketch its z discarded: the plane of the sketch is z = 0) with the
+    /// next number of points.
     pub(crate) fn insert_point(&mut self, position: Vec3) -> (SketchPointId, Name) {
         let name = Name::numbered(
             Some(self.name.clone()),
@@ -331,7 +331,8 @@ impl Sketch {
         (self.insert_named_point(name.clone(), position), name)
     }
 
-    /// Appends a point with this name at `position` (its z discarded). Every point of a sketch comes from here.
+    /// Appends a point with this name at `position` (in a planar sketch its z discarded). Every point of a sketch comes
+    /// from here.
     ///
     /// # Preconditions
     /// The name is new in the sketch; `position` is finite.

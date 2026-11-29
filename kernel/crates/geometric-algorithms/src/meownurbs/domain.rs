@@ -171,16 +171,85 @@ pub(super) fn fill_plane(
         }
     }
     let polys_at = |dm: &Domain| polys_of(loops, &pts.iter().map(|&p| dm.at(p)).collect::<Vec<_>>());
-    let kept_at = |dm: &Domain| kept_over(chain, prev, next, pts, dm);
+    let wedges = wedges_at_corners(src, chain, prev);
+    let kept_at = |dm: &Domain, area: f64| kept_over(chain, prev, next, pts, &wedges, dm, area);
     let (domain, flat_best) = best_domain(cands, centre, &polys_at, &kept_at, four_sided);
     (domain.map(|d| d.0), flat_best)
+}
+
+/// The two wedges a fill can take at a corner of its chain, each by the smallest dihedral angle the fill makes in it
+/// with the faces beside the two pieces there. At a corner the fill's tangent plane
+/// is the plane of the two tangents; the fill lies either in the wedge between them under the chain's turn (`convex`)
+/// or in the rest of that plane (`reflex`). Each face beside meets the fill along its piece at the angle between the
+/// direction into the face and the fill's direction across the piece in the wedge: 0 where the fill folds back over
+/// the face, π where it continues it.
+#[derive(Clone, Copy, Debug)]
+struct Wedges {
+    convex: f64,
+    reflex: f64,
+}
+
+impl Wedges {
+    /// The share of the larger of the two angles that the wedge `convex` (or the other one) keeps: 1 for the wedge
+    /// farther from folding over a face beside, 0 for one that folds back over it; 1 for both where both fold.
+    fn kept(&self, convex: bool) -> f64 {
+        let best = self.convex.max(self.reflex);
+        let shown = if convex { self.convex } else { self.reflex };
+        if best > 0.0 { shown / best } else { 1.0 }
+    }
+}
+
+/// Per piece, at the vertex where it starts: the [`Wedges`] of the fill there, None where neither piece has a face
+/// beside or the chain does not turn. Read only where the chain turns as a corner.
+///
+/// # Cost
+/// Two normals and two tangents per piece.
+fn wedges_at_corners(src: &MeowSource, chain: &[FillEdge], prev: &[usize]) -> Vec<Option<Wedges>> {
+    let along = |fe: &FillEdge, t: f64| src.tangent(fe.edge, t) * if fe.forward { 1.0 } else { -1.0 };
+    (0..chain.len())
+        .map(|i| {
+            let (a, b) = (&chain[prev[i]], &chain[i]);
+            let (ta, tb) = (range(src, a).1, range(src, b).0);
+            let (t_in, t_out) = (along(a, ta).normalized()?, along(b, tb).normalized()?);
+            let m = t_in.cross(t_out).normalized()?;
+            // across each piece in the convex wedge: toward the other piece
+            [(a, ta, m.cross(t_in)), (b, tb, m.cross(t_out))]
+                .into_iter()
+                .filter(|(fe, _, _)| src.beside(fe.edge).is_some())
+                .map(|(fe, t, across)| {
+                    let c = src.toward_face(fe.edge, t).dot(across).clamp(-1.0, 1.0);
+                    Wedges {
+                        convex: acos(c),
+                        reflex: acos(-c),
+                    }
+                })
+                .reduce(|o, p| Wedges {
+                    convex: o.convex.min(p.convex),
+                    reflex: o.reflex.min(p.reflex),
+                })
+        })
+        .collect()
 }
 
 /// How much of the chain a plane keeps: the least share of a stretch's
 /// length left over it, and of its corners' turns and openings (0 for a
 /// cusp, and for a corner seen straight; small turns aside: parameter
 /// correction follows those).
-fn kept_over(chain: &[FillEdge], prev: &[usize], next: &[usize], pts: &[Vec3], dm: &Domain) -> f64 {
+///
+/// At a corner the plane decides which of the two wedges between the pieces' tangents the fill takes: the one it shows
+/// inside the domain. The corner keeps at most the share that this wedge keeps of its [`Wedges`]: a plane that shows
+/// the fill folded back over a face beside (as over a face beside both pieces, whose tangent plane they span) keeps
+/// nothing of the corner. `wedges` holds them per corner ([`wedges_at_corners`]); `area` is the signed area of the
+/// chain over the plane, positive where the fill lies to the left of the chain over it.
+fn kept_over(
+    chain: &[FillEdge],
+    prev: &[usize],
+    next: &[usize],
+    pts: &[Vec3],
+    wedges: &[Option<Wedges>],
+    dm: &Domain,
+    area: f64,
+) -> f64 {
     let pt_prev = |i: usize| {
         if i % CHAIN_SAMPLES == 0 {
             prev[i / CHAIN_SAMPLES] * CHAIN_SAMPLES + CHAIN_SAMPLES - 1
@@ -221,7 +290,15 @@ fn kept_over(chain: &[FillEdge], prev: &[usize], next: &[usize], pts: &[Vec3], d
             let turn_space = (q - p).angle_to(r - q);
             let (u_in, u_out) = (dm.at(q) - dm.at(p), dm.at(r) - dm.at(q));
             let turn_plane = acos((u_in.dot(u_out) / (u_in.len() * u_out.len()).max(1e-300)).clamp(-1.0, 1.0));
-            share(turn_plane, turn_space).min(share(pi - turn_plane, pi - turn_space))
+            let turn_kept = share(turn_plane, turn_space).min(share(pi - turn_plane, pi - turn_space));
+            if turn_space < Policy::DEFAULT.corner_turn {
+                return turn_kept;
+            }
+            match wedges[k] {
+                // (the wedge it shows: under the turn where the chain turns toward the fill over the plane)
+                Some(w) => turn_kept.min(w.kept(u_in.cross(u_out) * area > 0.0)),
+                None => turn_kept,
+            }
         })
         .fold(1.0f64, f64::min);
     kept.min(corners_kept)
@@ -281,7 +358,8 @@ pub(super) fn kinks_of(src: &MeowSource, chain: &[FillEdge], prev: &[usize], dm:
 }
 
 /// The plane a fill is made over, of the candidates (normal, tilt): the
-/// best by what of the chain it keeps (`kept_at`, less the tilt's cost)
+/// best by what of the chain it keeps (`kept_at`, of the plane and the
+/// chain's signed area over it, less the tilt's cost)
 /// without folding it (`polys_at`), tilted only where the untilted ones do
 /// not hold it well; with the best score of the untilted planes. A
 /// four-sided chain (`four_sided`) stops looking where the untilted planes
@@ -290,7 +368,7 @@ fn best_domain(
     cands: Vec<(Vec3, f64)>,
     centre: Vec3,
     polys_at: &dyn Fn(&Domain) -> Loops2,
-    kept_at: &dyn Fn(&Domain) -> f64,
+    kept_at: &dyn Fn(&Domain, f64) -> f64,
     four_sided: bool,
 ) -> (Option<(Domain, f64, f64)>, f64) {
     let mut domain: Option<(Domain, f64, f64)> = None;
@@ -302,7 +380,8 @@ fn best_domain(
         };
         let dm = Domain { o: centre, e1, e2 };
         let polys = polys_at(&dm);
-        let score = kept_at(&dm) - th * Policy::DEFAULT.tilt_cost;
+        let area = polys.area();
+        let score = kept_at(&dm, area) - th * Policy::DEFAULT.tilt_cost;
         if th == 0.0 && !tangled(&polys) {
             flat_best = flat_best.max(score);
         }
@@ -325,7 +404,6 @@ fn best_domain(
         }
         // (counter-clockwise, holes clockwise: the plane's normal the fill's
         // outward side)
-        let area = polys.area();
         domain = Some((
             if area >= 0.0 {
                 dm

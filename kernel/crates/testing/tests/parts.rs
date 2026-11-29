@@ -75,3 +75,45 @@ fn the_meshes_around_a_seam_through_windows_enclose_the_solid() {
         "the meshes enclose {enclosed}"
     );
 }
+
+/// The end of a lofted sheet whose rim is a V of two lines on the planar top at z = 35, apex (81.664, 0, 35), and an
+/// arc on the planar bottom, filled G0. At the apex the fill's tangent plane is the plane of the top: the fill leaves
+/// the apex outward, continuing the top, and no point of it near the top lies inside the V, where it would fold back
+/// over the top.
+#[test]
+fn the_fill_of_a_nose_leaves_the_apex_of_its_v_rim_outward() {
+    let file = repository_parts().join("meownurbs/a-g0-fill-of-a-nose-leaves-the-apex-of-its-v-rim-outward.part.json");
+    let content = std::fs::read_to_string(file).expect("the part file reads");
+    let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
+    let sink = Arc::new(BugFiles::new(
+        std::env::temp_dir().join("pm-parts-test"),
+        "test".to_string(),
+    ));
+    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    assert!(part.regenerate(0).is_ok(), "the part builds");
+    let world = part.current().world();
+    let fill = world
+        .bodies()
+        .iter()
+        .map(|(id, _)| world.body(id))
+        .find(|b| b.name().to_text() == "MeowNurbs 1 · Body()")
+        .expect("the fill is a body of its own");
+    // The V of the sketch at z = 35: from the apex to (65.890, ±60.141).
+    let (apex, end) = ((81.66387436578209, 0.0), (65.8896532803774, 60.14104674639612));
+    let inside_v = |x: f64, y: f64| x - apex.0 + y.abs() * (apex.0 - end.0) / end.1;
+    let chord = 0.002;
+    let tessellation = Tessellation::new(world, MeshQuality::new(chord, 0.1));
+    let mut near_apex = 0;
+    for face in fill.faces() {
+        let mesh = tessellation.face(face.id()).expect("a mesh per face");
+        for p in mesh.points.iter().filter(|p| p.z > 34.0 && p.y.abs() < 5.0) {
+            near_apex += 1;
+            assert!(
+                inside_v(p.x, p.y) > -chord,
+                "{p:?} lies inside the V, over the top, by {}",
+                -inside_v(p.x, p.y)
+            );
+        }
+    }
+    assert!(near_apex > 0, "the mesh has points near the apex");
+}

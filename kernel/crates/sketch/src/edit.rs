@@ -94,10 +94,11 @@ impl<P> SplitPlace<P> {
 /// the pieces in the order along the entity, then the new points, then the new constraints (of a split at the nearest
 /// point the first new point is the one between the [`SPLIT_PIECES`] pieces); `AddShape` its entities, then its new
 /// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one;
-/// the others nothing.
+/// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); the others
+/// nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
-    /// A new point; its z is discarded.
+    /// A new point; in a planar sketch its z is discarded.
     AddPoint {
         /// Where, in the coordinates of the sketch.
         position: Vec3,
@@ -171,6 +172,16 @@ pub enum SketchEdit {
         end: SketchRef,
         /// The entity it extends to.
         target: SketchRef,
+    },
+    /// Round the corner where two lines end by an arc of `radius` tangent to both; the lines end where it touches
+    /// them, and the corner stays on both straight lines. Creates the arc, its centre, its start (on the line with the
+    /// smaller ID), its middle and its end, then the two `Tangent`, the two `PointOnCurve` of the corner and the
+    /// `Radius`. The same in the planar and the spatial sketch.
+    Fillet {
+        /// The corner point.
+        corner: SketchRef,
+        /// The radius of the arc, in mm.
+        radius: f64,
     },
     /// Change the value of a dimension; the constraint keeps its name. Fills a gap: editing a dimension is the most
     /// frequent change of a sketch, and deleting and adding the constraint would give it a new name.
@@ -530,6 +541,10 @@ impl Sketch {
                 self.refuse_held(end)?;
                 self.extend_entity(e, end, target)
             }
+            SketchEdit::Fillet { corner, radius } => {
+                let corner = point(self, corner)?;
+                self.fillet_corner(corner, *radius)
+            }
             SketchEdit::SetValue { constraint, value } => {
                 let name = self.reference(constraint, created);
                 let id = self.constraint_id(&name)?;
@@ -605,7 +620,7 @@ impl Sketch {
     /// finite, in a planar sketch with z = 0.
     ///
     /// # Errors
-    /// [`SketchError::PlanarOnly`] with the name for a circle, an arc, an ellipse or a text in a spatial sketch;
+    /// [`SketchError::PlanarOnly`] with the name for a circle, an ellipse or a text in a spatial sketch;
     /// [`SketchError::Degenerate`] with the name if the entity is degenerate.
     pub(crate) fn insert_checked_entity(
         &mut self,
@@ -636,12 +651,14 @@ impl Sketch {
             (SketchSpace::Planar, _)
             | (
                 SketchSpace::Spatial,
-                EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::InterpolatingSpline(_),
+                EntityGeometry::Point(_)
+                | EntityGeometry::Line(_)
+                | EntityGeometry::Arc(_)
+                | EntityGeometry::InterpolatingSpline(_),
             ) => {}
             (
                 SketchSpace::Spatial,
                 EntityGeometry::Circle(_)
-                | EntityGeometry::Arc(_)
                 | EntityGeometry::Ellipse(_)
                 | EntityGeometry::EllipticalArc(_)
                 | EntityGeometry::Text(_),
@@ -783,7 +800,19 @@ impl Sketch {
                 | G::Perpendicular { line_a, line_b }
                 | G::Collinear { line_a, line_b }
                 | G::EqualLength { line_a, line_b } => line(line_a).and(line(line_b)),
-                G::Tangent { curve_a, curve_b } => curve(curve_a).and(curve(curve_b)),
+                G::Tangent { curve_a, curve_b } => {
+                    curve(curve_a)?;
+                    curve(curve_b)?;
+                    // In space an arc is tangent only at an end it shares: tangency anywhere is that of the plane.
+                    let arc_in_space = self.space() == SketchSpace::Spatial
+                        && [curve_a, curve_b]
+                            .iter()
+                            .any(|&e| matches!(kind(e), EntityGeometry::Arc(_)));
+                    if arc_in_space && kind(curve_a).shared_end(kind(curve_b)).is_none() {
+                        return Err(SketchError::PlanarOnly(Some(self.entity(curve_b).name.clone())));
+                    }
+                    Ok(())
+                }
                 G::CurvatureContinuous { curve_a, curve_b } | G::G3 { curve_a, curve_b } => {
                     continuous(curve_a, curve_b)
                 }

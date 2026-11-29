@@ -302,6 +302,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
   toolCommand('trim', 'trim', 'tool.trim', 'tip.tool.trim', key('t')),
   toolCommand('split', 'split', 'tool.split', 'tip.tool.split'),
   toolCommand('extend', 'extend', 'tool.extend', 'tip.tool.extend'),
+  toolCommand('fillet', 'sketchFillet', 'tool.fillet', 'tip.tool.fillet'),
   command({
     id: 'construction',
     icon: 'construction',
@@ -866,6 +867,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'tool.trim',
     'tool.split',
     'tool.extend',
+    'tool.fillet',
     'convertEntities',
     'offsetEntities',
     'silhouetteEntities',
