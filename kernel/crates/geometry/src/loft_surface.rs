@@ -30,13 +30,12 @@ use std::sync::Arc;
 
 use pm_numerics::{
     Box2, Box3, Comparison, Matrix, Range, Roots, Transform, UpperBound, Vec2, Vec3, Vector, compare_exact,
-    compare_parameters, composed, cross_of_ranges, is_sliver, larger_exact, parameter_resolution_at, same_parameter,
-    smaller_exact,
+    compare_parameters, composed, is_sliver, larger_exact, parameter_resolution_at, same_parameter, smaller_exact,
 };
 
-use crate::analytic_box::{box3, segment};
+use crate::analytic_box::{box3, ranges3, segment};
 use crate::approximation::{HigherDerivativeBounds, composed_bounds};
-use crate::bernstein::{cone_of, derivative_coefficient_ranges, magnitude_of};
+use crate::bernstein::{cone_of_ranges, derivative_coefficient_ranges, magnitude_of};
 use crate::curve::Curve;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide};
@@ -2031,11 +2030,6 @@ pub struct LoftSurface {
     blend: LoftBlend,
 }
 
-/// The ranges of the coordinates of a box.
-fn ranges_of(b: &Box3) -> [Range; 3] {
-    std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k)))
-}
-
 /// The middle of coordinate ranges, where all are finite; otherwise the origin. The reference about which the ranges of
 /// a loft are summed (see [`LoftSurface::bounding_box`]).
 fn middle_of(r: &[Range; 3]) -> Vec3 {
@@ -2227,11 +2221,7 @@ impl LoftSurface {
                 *slot = slot.plus(divided.times(ranges.slope[k]));
             }
         }
-        let normals = box3(cross_of_ranges(r.map(|x| x.scaled(sign)), sv));
-        if !normals.is_finite() || normals.contains(Vec3::ZERO) {
-            return NormalCone::all();
-        }
-        cone_of(normals.corners().into_iter())
+        cone_of_ranges(r.map(|x| x.scaled(sign)), sv)
     }
 
     /// The surface that is this one over the range `over` of u, and over its own, and runs straight on in u beyond: each
@@ -2549,7 +2539,7 @@ impl LoftSurface {
         self.sections
             .iter()
             .map(|s| SectionRanges {
-                value: ranges_of(&s.bounding_box(u0, u1)),
+                value: ranges3(&s.bounding_box(u0, u1)),
                 slope: s.derivative_ranges(u0, u1),
             })
             .collect()
@@ -2848,11 +2838,7 @@ impl SurfaceEval for LoftSurface {
     /// factor shrinks with the region.
     fn bounding_box(&self, region: Box2) -> Box3 {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
-        let boxes: Vec<[Range; 3]> = self
-            .sections
-            .iter()
-            .map(|s| ranges_of(&s.bounding_box(u0, u1)))
-            .collect();
+        let boxes: Vec<[Range; 3]> = self.sections.iter().map(|s| ranges3(&s.bounding_box(u0, u1))).collect();
         let reference = middle_of(&boxes[0]);
         let mut sum = <[f64; 3]>::from(reference).map(Range::point);
         for (ranges, weight) in boxes.iter().zip(self.blend.weights()) {
@@ -2902,19 +2888,14 @@ impl SurfaceEval for LoftSurface {
     }
 
     /// The cone about the box of S_u × S_v, from the ranges of S_u and S_v (summed about references as the box) by the
-    /// interval arithmetic of the cross product ([`cross_of_ranges`]): a box of normals that misses the origin lies in
-    /// the cone of its corners ([`cone_of`]). No statement where the box holds the origin or is unbounded. On a surface
+    /// interval arithmetic of the cross product ([`cone_of_ranges`]): a box of normals that misses the origin lies in
+    /// the cone of its corners. No statement where the box holds the origin or is unbounded. On a surface
     /// with poles, where S_u vanishes, every subset of the poles factored out of S_u gives a cone as well
     /// ([`LoftSurface::factored_normal_cone`]), each holding every normal: the narrowest of them all. Near one pole the
     /// factor of that pole alone keeps the cone narrow, far from it the plain one.
     fn normal_cone(&self, region: Box2) -> NormalCone {
         let (su, sv) = self.derivative_ranges(region);
-        let normals = box3(cross_of_ranges(su, sv));
-        let plain = if !normals.is_finite() || normals.contains(Vec3::ZERO) {
-            NormalCone::all()
-        } else {
-            cone_of(normals.corners().into_iter())
-        };
+        let plain = cone_of_ranges(su, sv);
         let mut poles = [0.0; 2];
         let mut count = 0;
         for a in self.pole_nodes() {

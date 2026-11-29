@@ -371,7 +371,8 @@ impl State {
                 | Surface::Sweep(_)
                 | Surface::Loft(_)
                 | Surface::GuidedLoft(_)
-                | Surface::Offset(_) => {
+                | Surface::Offset(_)
+                | Surface::Straight(_) => {
                     return Err(ParameterError::SilhouetteUnsupported { face: name });
                 }
             };

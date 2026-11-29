@@ -507,7 +507,8 @@ impl<'g> Job<'g> {
                 | Surface::Sweep(_)
                 | Surface::Loft(_)
                 | Surface::GuidedLoft(_)
-                | Surface::Offset(_),
+                | Surface::Offset(_)
+                | Surface::Straight(_),
             )
             | (Curve::Nurbs(_) | Curve::Surface(_), _) => None,
         }
@@ -539,7 +540,8 @@ impl<'g> Job<'g> {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Offset(_) => false,
+            | Surface::Offset(_)
+            | Surface::Straight(_) => false,
         }
     }
 
@@ -568,7 +570,8 @@ impl<'g> Job<'g> {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Offset(_) => false,
+            | Surface::Offset(_)
+            | Surface::Straight(_) => false,
         }
     }
 
@@ -1262,7 +1265,8 @@ impl<'g> Job<'g> {
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
             | Surface::Blend(_)
-            | Surface::Offset(_) => {
+            | Surface::Offset(_)
+            | Surface::Straight(_) => {
                 unreachable!("only a cone, a sphere and a torus are taken about their axis here")
             }
         };
@@ -1384,7 +1388,8 @@ impl<'g> Job<'g> {
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
             | Surface::Blend(_)
-            | Surface::Offset(_) => {
+            | Surface::Offset(_)
+            | Surface::Straight(_) => {
                 unreachable!("only a cone, a sphere and a torus are taken about their axis here")
             }
         };

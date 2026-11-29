@@ -180,6 +180,22 @@ pub fn cone_of(coefficients: impl Iterator<Item = Vec3> + Clone) -> NormalCone {
     cone_within(coefficients, 0.0)
 }
 
+/// The cone about a box of normals: the cone of its corners ([`cone_of`]), which holds every vector of a box that
+/// misses the origin, each a sum of the corners with non-negative weights; the whole sphere where the box holds the
+/// origin or is unbounded.
+pub(crate) fn cone_of_box(normals: Box3) -> NormalCone {
+    if !normals.is_finite() || normals.contains(Vec3::ZERO) {
+        return NormalCone::all();
+    }
+    cone_of(normals.corners().into_iter())
+}
+
+/// The cone about the box of the cross products of vectors in the coordinate ranges `su` and `sv`
+/// ([`pm_numerics::cross_of_ranges`], [`cone_of_box`]).
+pub(crate) fn cone_of_ranges(su: [Range; 3], sv: [Range; 3]) -> NormalCone {
+    cone_of_box(crate::analytic_box::box3(pm_numerics::cross_of_ranges(su, sv)))
+}
+
 /// [`coefficient_cone_within`] as a cone of directions in space: no statement where it is empty.
 fn cone_within(coefficients: impl Iterator<Item = Vec3> + Clone, noise: f64) -> NormalCone {
     match coefficient_cone_within(coefficients, noise) {

@@ -34,7 +34,8 @@ fn direction_of(surface: &Surface) -> Option<Vec3> {
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Offset(_) => None,
+        | Surface::Offset(_)
+        | Surface::Straight(_) => None,
     }
 }
 
@@ -92,7 +93,8 @@ pub(crate) fn parallel(
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Offset(_) => {
+        | Surface::Offset(_)
+        | Surface::Straight(_) => {
             unreachable!("only straight surfaces run along a direction")
         }
     }
@@ -190,7 +192,8 @@ fn section(
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Offset(_) => {
+        | Surface::Offset(_)
+        | Surface::Straight(_) => {
             unreachable!("only straight surfaces have a section along their direction")
         }
     }
@@ -254,7 +257,8 @@ fn lift(surface: &Surface, s: f64, x: Vec3, d: Vec3) -> PCurve {
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Offset(_) => {
+        | Surface::Offset(_)
+        | Surface::Straight(_) => {
             unreachable!("only straight surfaces have lines along their direction")
         }
     }

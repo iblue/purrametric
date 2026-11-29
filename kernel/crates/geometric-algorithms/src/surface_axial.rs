@@ -94,7 +94,8 @@ pub(crate) fn is_of_revolution(s: &Surface) -> bool {
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Offset(_) => false,
+        | Surface::Offset(_)
+        | Surface::Straight(_) => false,
     }
 }
 
@@ -112,7 +113,8 @@ fn fixed_axis(s: &Surface) -> Option<(Vec3, Vec3, Vec3)> {
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Offset(_) => {
+        | Surface::Offset(_)
+        | Surface::Straight(_) => {
             return None;
         }
     };
@@ -141,7 +143,8 @@ pub(crate) fn common_axis(a: &Surface, b: &Surface, space: &Box3, tol: f64) -> O
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Offset(_) => false,
+            | Surface::Offset(_)
+            | Surface::Straight(_) => false,
         };
         fits.then(|| Axis::new(o, z, x))
     };
@@ -299,7 +302,8 @@ fn profile(s: &Surface, axis: &Axis, uv: Box2, region: &SearchRegion) -> Option<
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Offset(_) => {
+        | Surface::Offset(_)
+        | Surface::Straight(_) => {
             unreachable!("only surfaces of revolution have a profile")
         }
     };
@@ -380,7 +384,8 @@ fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<(Lift, f64),
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Offset(_) => {
+        | Surface::Offset(_)
+        | Surface::Straight(_) => {
             unreachable!("only surfaces of revolution lift circles")
         }
     };

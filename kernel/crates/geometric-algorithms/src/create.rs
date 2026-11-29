@@ -1688,7 +1688,8 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
         | Surface::Blend(_)
-        | Surface::Offset(_) => {
+        | Surface::Offset(_)
+        | Surface::Straight(_) => {
             return None;
         }
     };
@@ -1781,7 +1782,8 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
             | Surface::Blend(_)
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
-            | Surface::Offset(_),
+            | Surface::Offset(_)
+            | Surface::Straight(_),
             None,
         ) => {
             let start = surface_distance::project(surface, p, region_to_invert(surface)).0;
@@ -1798,7 +1800,8 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
             | Surface::Blend(_)
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
-            | Surface::Offset(_),
+            | Surface::Offset(_)
+            | Surface::Straight(_),
             Some(near),
         ) => {
             match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {

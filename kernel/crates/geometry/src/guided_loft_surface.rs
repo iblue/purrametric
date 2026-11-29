@@ -50,13 +50,13 @@ use std::sync::Arc;
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
     Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
-    binomial, classify, compare_exact, compare_parameters, composed, cross_of_ranges, equal_exact, is_sliver,
-    larger_exact, same_parameter, smaller_exact, total_order_key,
+    binomial, classify, compare_exact, compare_parameters, composed, equal_exact, is_sliver, larger_exact,
+    same_parameter, smaller_exact, total_order_key,
 };
 
-use crate::analytic_box::box3;
+use crate::analytic_box::{box3, ranges3};
 use crate::approximation::{HigherDerivativeBounds, bounds_over_halves, composed_bounds};
-use crate::bernstein::{cone_of, magnitude_of};
+use crate::bernstein::{cone_of_ranges, magnitude_of};
 use crate::curve::Curve;
 use crate::curve_chain::CurveChain;
 use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
@@ -664,10 +664,10 @@ impl Deviation {
             [Vec3::ZERO; 4]
         };
         let along = std::array::from_fn(|k| match k {
-            0 => ranges_of(&self.chain.bounding_box(t.lo(), t.hi())),
+            0 => ranges3(&self.chain.bounding_box(t.lo(), t.hi())),
             1 => {
                 let speed = self.run.slope_range(v0, v1);
-                ranges_of(&self.chain.derivative_box(t.lo(), t.hi())).map(|r| r.times(speed))
+                ranges3(&self.chain.derivative_box(t.lo(), t.hi())).map(|r| r.times(speed))
             }
             2 | 3 if centred => Range::centred_coordinates(
                 Some(centre[k]),
@@ -861,21 +861,6 @@ fn weighted_ranges<const N: usize>(weights: &[[Range; N]], values: &[Vec3]) -> J
         }
     }
     Jet3::of_ranges(sum)
-}
-
-/// The ranges of the coordinates of a box.
-fn ranges_of(b: &Box3) -> [Range; 3] {
-    std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k)))
-}
-
-/// The cone about the box of the cross products of vectors in the coordinate ranges `su` and `sv`
-/// ([`cross_of_ranges`]); the whole sphere where that box holds the origin or is unbounded.
-fn cone_of_ranges(su: [Range; 3], sv: [Range; 3]) -> NormalCone {
-    let normals = box3(cross_of_ranges(su, sv));
-    if !normals.is_finite() || normals.contains(Vec3::ZERO) {
-        return NormalCone::all();
-    }
-    cone_of(normals.corners().into_iter())
 }
 
 /// `sorted` with `v` inserted in ascending order, left out where it lies within the parameter resolution of a value

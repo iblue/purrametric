@@ -88,6 +88,28 @@ pub(crate) fn union3(a: [Range; 3], b: [Range; 3]) -> [Range; 3] {
     std::array::from_fn(|k| a[k].union(b[k]))
 }
 
+/// The coordinate ranges of a box, the inverse of [`box3`].
+///
+/// # Preconditions
+/// The box is not empty.
+pub(crate) fn ranges3(b: &Box3) -> [Range; 3] {
+    std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k)))
+}
+
+/// The coordinate ranges of the products f · x for f in `factor` and x in `ranges`, rounded outward ([`Range::times`]).
+pub(crate) fn times3(factor: Range, ranges: [Range; 3]) -> [Range; 3] {
+    ranges.map(|r| factor.times(r))
+}
+
+/// The range of d · x for x in the coordinate ranges `ranges`, rounded outward: the sum of the coordinates scaled by
+/// those of `d`.
+pub(crate) fn dot3(d: Vec3, ranges: [Range; 3]) -> Range {
+    ranges[0]
+        .scaled(d.x)
+        .plus(ranges[1].scaled(d.y))
+        .plus(ranges[2].scaled(d.z))
+}
+
 #[cfg(test)]
 mod tests {
     use pm_numerics::sin_cos;

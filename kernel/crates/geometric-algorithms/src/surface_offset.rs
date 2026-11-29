@@ -176,19 +176,22 @@ pub(crate) fn offset(surface: &Surface, distance: f64, region: Box2) -> Result<S
                 }
             }
         },
-        Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => {
-            match offset_surface(surface, distance, region)? {
-                Some(exact) => unmoved(exact),
-                None => {
-                    let (fitted, deviation) = fitted_offset(surface, distance, region)?;
-                    SurfaceOffset {
-                        surface: Surface::Nurbs(Arc::new(fitted)),
-                        shift: Vec2::ZERO,
-                        deviation,
-                    }
+        Surface::Nurbs(_)
+        | Surface::Extrusion(_)
+        | Surface::Sweep(_)
+        | Surface::Loft(_)
+        | Surface::GuidedLoft(_)
+        | Surface::Straight(_) => match offset_surface(surface, distance, region)? {
+            Some(exact) => unmoved(exact),
+            None => {
+                let (fitted, deviation) = fitted_offset(surface, distance, region)?;
+                SurfaceOffset {
+                    surface: Surface::Nurbs(Arc::new(fitted)),
+                    shift: Vec2::ZERO,
+                    deviation,
                 }
             }
-        }
+        },
     };
     // The offset of a closed form may end where the base does not: the apex of a cone moves along its axis.
     whole_over(&found.surface, region.translated(found.shift))?;
@@ -400,7 +403,8 @@ pub(crate) fn inverted_by(surface: &Surface, distance: f64) -> bool {
         | Surface::Extrusion(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)
-        | Surface::GuidedLoft(_) => false,
+        | Surface::GuidedLoft(_)
+        | Surface::Straight(_) => false,
     }
 }
 
@@ -437,6 +441,7 @@ pub(crate) fn offset_with_room(
             }
         }
         Surface::Offset(_)
+        | Surface::Straight(_)
         | Surface::Nurbs(_)
         | Surface::Extrusion(_)
         | Surface::Blend(_)
