@@ -19,7 +19,7 @@ use pm_numerics::{
 use pm_trace::{Module, Tagged, Trace, TraceValue};
 
 use crate::blend_conic::ConicArc;
-use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError, CHORD_PLACE_REACH, CrossSection};
+use crate::blend_surface::{BlendGuide, BlendStart, BlendSurface, BlendSurfaceError, CHORD_PLACE_REACH, CrossSection};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
@@ -706,7 +706,12 @@ pub enum SectionThroughError {
 ///
 /// # Cost
 /// A few evaluations of `edge`.
-fn foot_on_edge(edge: impl Fn(f64) -> CurveDerivatives, q: Vec3, near_u: f64, reach: Range) -> Result<f64, SolveError> {
+pub(crate) fn foot_on_edge(
+    edge: impl Fn(f64) -> CurveDerivatives,
+    q: Vec3,
+    near_u: f64,
+    reach: Range,
+) -> Result<f64, SolveError> {
     let start = clamp_exact(
         near_u,
         reach.lo(),
@@ -3048,8 +3053,13 @@ impl Blended {
     /// not hold the centre. For a constant radius both give the same u, on the exact cross sections, and on the fit
     /// within its accuracy.
     ///
-    /// For a blend surface the foot of `centre` on the edge, by Newton from `near_u` to [`CORRECTOR_TARGET`] along
-    /// the edge, within the range of the blend grown by its length on both sides, on the course of the edge as the
+    /// For a blend surface guided by its spine ([`BlendGuide::Spine`]) the foot of `centre` on the spine, whose normal
+    /// planes hold the centres, within the range of the blend grown by its length on both sides; the spine is defined
+    /// there and has no data that end.
+    ///
+    /// For a blend surface along its edge the foot of `centre` on the edge, by Newton from `near_u` to
+    /// [`CORRECTOR_TARGET`] along the edge, within the range of the blend grown by its length on both sides, on the
+    /// course of the edge as the
     /// cross sections read it: its curve, and beyond the end of its data the continuation the surface holds
     /// ([`BlendSurface::edge_domain`]), as far as it goes. In closed form for a folded blend, where that plane is the
     /// plane or half plane of the symmetry, which is the plane of the cross section as well.
@@ -3079,6 +3089,10 @@ impl Blended {
             let q = b.placement().inverse().apply_point(centre);
             let (t0, t1) = b.range();
             let grown = (t0 - (t1 - t0), t1 + (t1 - t0));
+            if let BlendGuide::Spine(spine) = b.definition().guide() {
+                return foot_on_edge(|t| spine.derivatives(t, 2), q, near_u, Range::new(grown.0, grown.1))
+                    .map_err(SectionThroughError::Solve);
+            }
             let Some(data) = b.edge().domain(grown.0, grown.1).range else {
                 // The data of the edge do not reach the grown range: the surface lies on the continuation of its edge
                 // alone, a piece that runs on along the continued edge, and the course over the grown range is all

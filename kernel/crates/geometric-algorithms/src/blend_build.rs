@@ -25,6 +25,10 @@
 //! still open ([`RunOutEnd::Meets`](pm_geometry::RunOutEnd::Meets)), the system is regular there and the surface grows
 //! from inside the range as at a tangent end, without a limit; before the surface is built, the side test of
 //! [`GeometricAlgorithmsBlendSurface::contact_offsets`] tells where that happens.
+//!
+//! **Guide.** The fourth equation holds the centre in the normal plane of the curve that guides the cross sections
+//! ([`pm_geometry::BlendGuide`]): the edge, or, for a blend that runs out where its supports become tangent, its spine,
+//! the path of the centres marched on the supports first ([`guide`]); the build is the same over either.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -40,6 +44,7 @@ use pm_numerics::{
 mod blended;
 mod chunks;
 mod contact;
+mod guide;
 mod run_out;
 mod section;
 mod support;
@@ -62,6 +67,8 @@ mod contact_tests;
 mod course_tests;
 #[cfg(test)]
 mod folds_tests;
+#[cfg(test)]
+mod guide_tests;
 #[cfg(test)]
 mod nearest_tests;
 #[cfg(test)]
@@ -115,14 +122,54 @@ impl<'s> Build<'s> {
         }
     }
 
-    /// The edge as the cross sections read it: its curve, continued beyond the ends of its data where a continuation
-    /// is given.
+    /// The curve whose normal planes carry the cross sections ([`BlendCourse::guiding`]): the edge, continued beyond
+    /// the ends of its data where a continuation is given, or the spine.
     ///
     /// # Cost
     /// O(1).
     fn course(&self) -> BlendCourse<'s> {
+        BlendCourse::guiding(self.definition, self.data)
+    }
+
+    /// The edge itself, continued beyond the ends of its data where a continuation is given ([`BlendCourse::of`]),
+    /// whatever guides the cross sections: over its arc length the course of the radius runs, and the parameters of
+    /// the nodes of a spine are its own.
+    ///
+    /// # Cost
+    /// O(1).
+    fn edge_course(&self) -> BlendCourse<'s> {
         BlendCourse::of(self.definition, self.data)
     }
+}
+
+/// The surface of the build `build` from its first cross section on: where it runs out at an end where its supports
+/// become tangent the limit of the cross section there ([`Build::run_out_section`]), then the core of the fit over
+/// [t0, t1] ([`Build::core`]), whatever guides its cross sections ([`pm_geometry::BlendGuide`]).
+///
+/// # Errors
+/// [`BlendSurfaceError::NoSection`] at the start where it has no cross section, at an end where the limit there is
+/// not found, and where the core has no cross section.
+///
+/// # Cost
+/// That of the limits and of the fit of the core.
+fn built(mut build: BlendBuild) -> Result<BlendSurface, BlendSurfaceError> {
+    let (t0, t1) = (build.definition().t0(), build.definition().t1());
+    if let BlendStart::RunOuts(r) = *build.definition().start() {
+        let first = Build::of(&build)
+            .first()
+            .map_err(|_| BlendSurfaceError::NoSection(r.start.0))?;
+        for (k, end) in r.touches().iter().enumerate() {
+            if let Some(seeds) = end {
+                let limit = Build::of(&build).run_out_section(k, *seeds, first);
+                build.set_run_out(
+                    k,
+                    limit.map_err(|_| BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }))?,
+                );
+            }
+        }
+    }
+    let core = Build::of(&build).core().map_err(BlendSurfaceError::NoSection)?;
+    Ok(build.finished(core))
 }
 
 /// The extension of the geometric algorithms on [`BlendSurface`]: its build from a definition, the extension of its
@@ -195,7 +242,9 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// data of its curve (the data of an intersection, bounded where they end): the cross sections there, of the range
     /// or of an extension
     /// ([`BlendSurface::extended`]), lie along the pieces it gives, which the surface keeps with its data. The
-    /// definition holds the edge as built: the surface is the same (==, its hash) whatever it was extended to.
+    /// definition holds the edge as built: the surface is the same (==, its hash) whatever it was extended to. A
+    /// surface that runs out where its supports become tangent, a circle of constant radius between two surfaces along
+    /// an open edge, runs over its spine ([`pm_geometry::BlendGuide::Spine`]), every other one along its edge.
     ///
     /// # Preconditions
     /// As for [`BlendSurface::new`]; `continuation` continues `edge`, and its answers depend on the edge alone: two
@@ -377,7 +426,7 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         continuation: Option<Arc<dyn Continuation>>,
     ) -> Result<BlendSurface, BlendSurfaceError> {
         let definition = BlendDefinition::new(left, right, section, edge, (t0, t1), start)?;
-        let mut build = BlendBuild::new(definition, continuation)?;
+        let build = BlendBuild::new(definition, continuation.clone())?;
         if let BlendStart::RunOuts(r) = start {
             for (k, end) in r.touches().iter().enumerate() {
                 if let Some(seeds) = end
@@ -386,21 +435,12 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
                     return Err(BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }));
                 }
             }
-            let first = Build::of(&build)
-                .first()
-                .map_err(|_| BlendSurfaceError::NoSection(r.start.0))?;
-            for (k, end) in r.touches().iter().enumerate() {
-                if let Some(seeds) = end {
-                    let limit = Build::of(&build).run_out_section(k, *seeds, first);
-                    build.set_run_out(
-                        k,
-                        limit.map_err(|_| BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }))?,
-                    );
-                }
-            }
         }
-        let core = Build::of(&build).core().map_err(BlendSurfaceError::NoSection)?;
-        Ok(build.finished(core))
+        if !guide::spine_guides(build.definition()) {
+            return built(build);
+        }
+        let on_spine = Build::of(&build).spine_definition()?;
+        built(BlendBuild::new(on_spine, continuation)?)
     }
 
     fn contact_offsets(

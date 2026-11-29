@@ -81,17 +81,24 @@ impl Build<'_> {
             .find_map(|(&end, limit)| limit.as_ref().filter(|_| same_parameter(u, end)))
     }
 
-    /// Whether the cross section of the solution `s` beside a run-out resolves the motion of its circle: the opening of the supports at its contact points, the sine of the angle between their normals, at
-    /// least √[`RUN_OUT_CONDITIONED_OPENING_SQUARED`]. A support with a pole at a contact point gives no opening, and
-    /// the cross section counts as not conditioned.
+    /// Whether the cross section of the solution `s` beside a run-out resolves the motion of its circle
+    /// ([`Self::is_conditioned_at`] its unknowns).
     ///
     /// # Cost
     /// An evaluation of each support with its first derivatives.
     pub(super) fn is_conditioned(&self, s: &SectionSolution) -> bool {
-        let (Some(a), Some(b)) = (
-            self.support_point(0, s.x[0], s.x[1]),
-            self.support_point(1, s.x[2], s.x[3]),
-        ) else {
+        self.is_conditioned_at(&s.x)
+    }
+
+    /// Whether a cross section with the unknowns `x` (the parameters of its contact points on both supports) beside a
+    /// run-out resolves the motion of its circle: the opening of the supports at its contact points, the sine of the
+    /// angle between their normals, at least √[`RUN_OUT_CONDITIONED_OPENING_SQUARED`]. A support with a pole at a
+    /// contact point gives no opening, and the cross section counts as not conditioned.
+    ///
+    /// # Cost
+    /// An evaluation of each support with its first derivatives.
+    pub(super) fn is_conditioned_at(&self, x: &[f64; 4]) -> bool {
+        let (Some(a), Some(b)) = (self.support_point(0, x[0], x[1]), self.support_point(1, x[2], x[3])) else {
             return false;
         };
         // The opening is a sine measured from two normals, against a bound of conditioning: within the angular
