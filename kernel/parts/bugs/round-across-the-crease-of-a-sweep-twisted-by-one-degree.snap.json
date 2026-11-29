@@ -63,7 +63,7 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 1292,
+        "CurveEvaluations": 1276,
         "Projections": 2,
         "QuadratureIntervals": 8,
         "SurfaceEvaluations": 736
@@ -72,8 +72,17 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 579,
-        "SurfaceEvaluations": 74
+        "BlendSections": 195,
+        "Classifications": 8,
+        "CurveEvaluations": 12569,
+        "CurveSurfaceIntersections": 2,
+        "Fits": 5,
+        "NewtonSolves": 552,
+        "NewtonSteps": 264,
+        "NotConverged": 10,
+        "Projections": 171,
+        "RootSteps": 202,
+        "SurfaceEvaluations": 5534
       }
     }
   ]

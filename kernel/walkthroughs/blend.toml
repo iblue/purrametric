@@ -343,7 +343,7 @@ stops = [[2.5, "Built"]]
 id = "crease-across-a-chain"
 title = "Crease across a chain"
 group = "error"
-why = "A twisted sweep at the jump of the curvature of its path: the edge goes on, its faces end in a slight crease, and the balls of both sides leave a gap at a ridge."
+why = "A twisted sweep at the jump of the curvature of its path: the edge goes on, its faces end in a slight crease, and neither a cap nor a mitre closes the round there."
 part = "bugs/round-across-the-crease-of-a-sweep-twisted-by-half-a-turn"
 stops = [[3.0, "Operation.Blend.Unsupported.Crease"]]
 

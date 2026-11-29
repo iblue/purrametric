@@ -83,8 +83,10 @@ use pm_topology::{
 };
 use pm_trace::{Module, Span, Trace};
 
-use super::cap::{CapAgainst, CapCut, CapEnd, CapPointOn, CapSeam, MitreEnd, PieceCap, SideWay, cap_points, side_way};
-use super::definition::{Chain, RunOut};
+use super::cap::{
+    CapAgainst, CapCut, CapEnd, CapPointOn, CapSeam, CreaseMeeting, MitreEnd, PieceCap, SideWay, cap_points, side_way,
+};
+use super::definition::{Chain, RunOut, ends_in_a_crease};
 use super::sheet::{
     AcrossTheData, CornerOn, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse, align_uses,
     band_region, centre_side, inside, mitre_limit, reversed, tight_band_region, widened_band_region,
@@ -1018,8 +1020,33 @@ type Meets = BTreeMap<(usize, usize), Vec<Meeting>>;
 type CapEnds = BTreeMap<(EdgeId, VertexId), (usize, CapEnd)>;
 
 /// Per blended edge and vertex where its chain ends in a mitre with one other blend of the round, that end
-/// ([`MitreSide`]).
-type MitreEnds = BTreeMap<(EdgeId, VertexId), MitreSide>;
+/// ([`MitreWay`]).
+type MitreEnds = BTreeMap<(EdgeId, VertexId), MitreWay>;
+
+/// How the end of a blended edge meets one other blend of the round in a mitre at a vertex where the chains of both
+/// end.
+enum MitreWay {
+    /// At a vertex of three edges, from a support common with the other blend ([`PieceCap::mitred`]).
+    Common(MitreSide),
+    /// At a vertex of four edges whose two other edges are creases, each between a support of this blend and one of
+    /// the other: the mitre runs from crease to crease ([`PieceCap::mitred_across`]).
+    Across {
+        /// The end of the edge there, 0 at t0, 1 at t1.
+        k: usize,
+        /// Per side of this blend the crease from its support there into the support of the other blend.
+        creases: [EdgeId; 2],
+    },
+}
+
+impl MitreWay {
+    /// The end of the edge at the vertex, 0 at t0, 1 at t1.
+    fn k(&self) -> usize {
+        match self {
+            MitreWay::Common(side) => side.k,
+            MitreWay::Across { k, .. } => *k,
+        }
+    }
+}
 
 /// The end of a blended edge at a vertex where it meets one other blend of the round in a mitre ([`PieceCap::mitred`]).
 ///
@@ -1540,6 +1567,74 @@ pub(super) fn branches_between(x: &SurfaceIntersection) -> impl Iterator<Item = 
         };
         Some((k, forward))
     })
+}
+
+/// Per point of an intersection reached by [`chain_between`]: the number of branches to it, the number of chains of
+/// that many, and the branch it was reached by, with its direction and the point before.
+type Reached = BTreeMap<usize, (usize, usize, Option<(usize, bool, usize)>)>;
+
+/// The chain of branches of the intersection `x` of two surfaces, sought with the two points of its hints, that runs
+/// from the first to the second, each branch with whether it runs that way: a single branch between both
+/// ([`branches_between`]), or branches that meet at points of the intersection between them, where the two surfaces
+/// touch and their cut crosses itself: two rounds of one radius whose axes meet at a corner touch on top of it, and
+/// their mitre passes there. None where no chain runs between them or more than one of the fewest branches does.
+///
+/// # Cost
+/// O(points · branches), a search over the points of the intersection.
+pub(super) fn chain_between(x: &SurfaceIntersection) -> Option<Vec<(usize, bool)>> {
+    let open: Vec<(usize, usize, usize)> = x
+        .branches
+        .iter()
+        .enumerate()
+        .filter_map(|(k, b)| match b.ends {
+            BranchEnds::Open(start, end) => Some((k, start, end)),
+            BranchEnds::Closed => None,
+        })
+        .collect();
+    let hinted = |h: usize| (0..x.points.len()).filter(move |&p| x.points[p].hint == Some(h));
+    let mut reached: Reached = BTreeMap::new();
+    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    for p in hinted(0) {
+        reached.insert(p, (0, 1, None));
+        queue.push_back(p);
+    }
+    while let Some(p) = queue.pop_front() {
+        let (depth, ways, _) = reached[&p];
+        // A chain passes no other point of a hint: it ends at the second one.
+        if x.points[p].hint == Some(1) {
+            continue;
+        }
+        for &(k, start, end) in &open {
+            let next = match (start == p, end == p) {
+                (true, false) => (end, true),
+                (false, true) => (start, false),
+                (true, true) | (false, false) => continue,
+            };
+            match reached.get_mut(&next.0) {
+                None => {
+                    reached.insert(next.0, (depth + 1, ways, Some((k, next.1, p))));
+                    queue.push_back(next.0);
+                }
+                Some((d, w, _)) if *d == depth + 1 => *w += ways,
+                Some(_) => {}
+            }
+        }
+    }
+    let target = hinted(1)
+        .filter(|p| reached.contains_key(p))
+        .min_by_key(|p| reached[p].0)?;
+    let (_, ways, _) = reached[&target];
+    if ways != 1 {
+        return None;
+    }
+    let mut chain = Vec::new();
+    let mut at = target;
+    while let Some((_, _, Some((k, forward, before)))) = reached.get(&at).copied() {
+        chain.push((k, forward));
+        at = before;
+    }
+    chain.reverse();
+    Some(chain)
 }
 
 /// The range of a contact curve searched for the place where something beyond the end `k` (0 at the start, 1 at the
@@ -3457,12 +3552,41 @@ fn trace_reaching(
                 {
                     mitre_ends.insert(
                         (edge, v),
-                        MitreSide {
+                        MitreWay::Common(MitreSide {
                             k,
                             common: *common,
                             outer,
-                        },
+                        }),
                     );
+                }
+            }
+            // At a vertex of four edges where the other two edges are no edges of a round, each between a support of
+            // this blend and one of the other, which have no support in common: per side the crease across which the
+            // mitre reaches the other blend.
+            if let ([other], 4) = (at_v.as_slice(), world.vertex(v).edges().count())
+                && let Some(j) = edges.iter().position(|&(_, x)| x == *other)
+                && ends[j].iter().any(|e| matches!(e, PieceEnd::Open(w) if *w == v))
+                && chains[edges[j].0].convex == chains[c].convex
+                && section.constant_offsets().is_some()
+            {
+                let other_faces: Vec<FaceId> = world.edge(*other).faces().map(|f| f.id()).collect();
+                let crease = |s: usize| {
+                    let own = blends[i].faces[s];
+                    world
+                        .vertex(v)
+                        .edges()
+                        .filter(|x| x.id() != edge && x.id() != *other)
+                        .find(|x| {
+                            let faces: Vec<FaceId> = x.faces().map(|f| f.id()).collect();
+                            faces.contains(&own) && faces.iter().any(|f| *f != own && other_faces.contains(f))
+                        })
+                        .map(|x| x.id())
+                };
+                let apart = (0..2).all(|s| !other_faces.contains(&blends[i].faces[s]));
+                if let (true, Some(a), Some(b)) = (apart, crease(0), crease(1))
+                    && a != b
+                {
+                    mitre_ends.insert((edge, v), MitreWay::Across { k, creases: [a, b] });
                 }
             }
             if let Some(cap) = alone
@@ -3559,6 +3683,20 @@ fn trace_reaching(
     mitre_extensions(world, &mut traced, &ends, &crossed);
     let mut meets = builder.meets(&traced, &ends, &crossed, &stretch_ends);
     builder.capped_ends((&cap_ends, &mitre_ends), &meets, &mut traced, &mut ends)?;
+    // An end at a vertex where the chain would go on across slight creases of its supports, which neither a cap nor a
+    // mitre closes, is refused: neither the round that ends at such a crease nor the round between two rounds whose
+    // contact curves reach the creases at different places is built.
+    for (piece, piece_ends) in traced.iter().zip(&ends) {
+        let chain = &chains[piece.chain];
+        for end in piece_ends {
+            if let PieceEnd::Open(v) = *end
+                && !chain.section.is_chord()
+                && ends_in_a_crease(world, piece.edge, v, chain.radius)
+            {
+                return Err(BlendError::Unsupported(BlendUnsupported::Crease(v)));
+            }
+        }
+    }
     step_contacts(&traced, &builder.crossings);
     builder.beyond = beyond_mitres(&traced, &ends, &meets);
     builder.ends_of_extensions(&traced, &ends, &meets)?;
@@ -6076,9 +6214,9 @@ struct Builder<'w> {
     /// The pairs of pieces (the smaller first) whose contact curves on a common support are free beyond the meeting
     /// where their mitre begins ([`Builder::segments`]): [`Traced::mitres`].
     free_mitres: BTreeSet<[usize; 2]>,
-    /// Per pair of pieces (the smaller first) whose caps meet in a mitre, the curve of the sheet of the mitre
-    /// ([`Builder::cap_uses`]).
-    mitres: BTreeMap<[usize; 2], usize>,
+    /// Per pair of pieces (the smaller first) whose caps meet in a mitre and per pair of corners of a curve of it, the
+    /// curve of the sheet ([`Builder::cap_uses`]): a mitre through the point where both blends touch is two curves.
+    mitres: BTreeMap<([usize; 2], [usize; 2]), usize>,
     /// The corners at the far ends of the continuations of edges that end inside a piece, with that piece
     /// ([`Builder::grow_beyond`]): [`Traced::inner`].
     inner: BTreeSet<(usize, usize)>,
@@ -6986,7 +7124,7 @@ impl<'w> Builder<'w> {
                 let inwards = if k == 0 { Comparison::Greater } else { Comparison::Less };
                 // The other piece of a mitre at the vertex: its chain ends there as well, with the way of the other
                 // side of both known.
-                let mitre_end = |p: usize, l: usize| mitre_ends.get(&(traced[p].edge, v)).filter(|m| m.k == l);
+                let mitre_end = |p: usize, l: usize| mitre_ends.get(&(traced[p].edge, v)).filter(|m| m.k() == l);
                 let partner = mitre_end(i, k).and_then(|_| {
                     (0..traced.len()).flat_map(|j| [(j, 0), (j, 1)]).find(|&(j, l)| {
                         j != i && matches!(ends[j][l], PieceEnd::Open(w) if w == v) && mitre_end(j, l).is_some()
@@ -7057,6 +7195,47 @@ impl<'w> Builder<'w> {
                     if !plain(&traced[j]) || crossing {
                         return Ok(());
                     }
+                    let (own, other) = match (own, other) {
+                        (MitreWay::Common(own), MitreWay::Common(other)) => (own, other),
+                        (MitreWay::Across { creases, .. }, MitreWay::Across { .. }) => {
+                            // Per crease, where the contact curves of both meet on it; the side of the other piece
+                            // whose support the crease bounds.
+                            let side_of = |p: &TracedPiece, crease: EdgeId| {
+                                (0..2).find(|&s| world.edge(crease).faces().any(|f| f.id() == p.supports[s]))
+                            };
+                            let mut meetings = [[None; 2]; 2];
+                            for (s, &crease) in creases.iter().enumerate() {
+                                let Some(t) = side_of(&traced[j], crease) else {
+                                    return Ok(());
+                                };
+                                let (Some(a), Some(b)) = (
+                                    crease_meeting(world, piece, s, crease)?,
+                                    crease_meeting(world, &traced[j], t, crease)?,
+                                ) else {
+                                    return Ok(());
+                                };
+                                // The two contact curves reach the crease at one point, or a round lies between them.
+                                if !a.position.coincides(b.position, a.tol + b.tol) {
+                                    return Ok(());
+                                }
+                                meetings[0][s] = Some(a);
+                                meetings[1][t] = Some(b);
+                            }
+                            let [[Some(a0), Some(a1)], [Some(b0), Some(b1)]] = meetings else {
+                                return Ok(());
+                            };
+                            let pair = [(i, piece, k), (j, &traced[j], l)];
+                            let Some([at_i, at_j]) = PieceCap::mitred_across(world, pair, [[a0, a1], [b0, b1]], v)?
+                            else {
+                                return Ok(());
+                            };
+                            found.insert((i, k), at_i);
+                            found.insert((j, l), at_j);
+                            continue;
+                        }
+                        (MitreWay::Common(_), MitreWay::Across { .. })
+                        | (MitreWay::Across { .. }, MitreWay::Common(_)) => return Ok(()),
+                    };
                     // X: the one meeting of their contact curves on the common support, where the mitre begins (B6).
                     // Where they meet more than once, the blends cut each other between those meetings as well, and
                     // the mitre is not their only cut.
@@ -7286,16 +7465,9 @@ impl<'w> Builder<'w> {
                 CapAgainst::Edge(edge) => (SheetCurveKind::OnEdge(edge), None),
             };
             // The mitre is one curve of both pieces, made by the first of them, between the same corners.
-            let known = shared.and_then(|pair| self.mitres.get(&pair).copied());
+            let known = shared.and_then(|pair| self.mitres.get(&(pair, [start, end])).copied());
             let curve = match known {
-                Some(curve) => {
-                    let c = &self.curves[curve];
-                    assert!(
-                        c.start == Some(start) && c.end == Some(end),
-                        "both pieces of a mitre end their contact curves at its ends, one corner per place"
-                    );
-                    curve
-                }
+                Some(curve) => curve,
                 None => {
                     self.curves.push(SheetCurve {
                         curve: segment.curve.clone(),
@@ -7308,7 +7480,7 @@ impl<'w> Builder<'w> {
                         beyond_data: None,
                     });
                     if let Some(pair) = shared {
-                        self.mitres.insert(pair, self.curves.len() - 1);
+                        self.mitres.insert((pair, [start, end]), self.curves.len() - 1);
                     }
                     self.curves.len() - 1
                 }
@@ -11183,6 +11355,51 @@ fn change_place(crossing: &Crossing, from_end: Option<usize>, (a, b): (f64, f64)
         _ => return None,
     };
     inside(a, b, t).then_some((t, lane_t))
+}
+
+/// Where the contact curve of the side `side` of `piece` crosses `crease`, an edge of its support: the meeting on the
+/// crease ([`CreaseMeeting`]); none where it crosses it nowhere or more than once.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the crossings fail.
+///
+/// # Cost
+/// The crossings of the contact curve with the loops of its support, and a projection onto the crease.
+fn crease_meeting(
+    world: &World,
+    piece: &TracedPiece,
+    side: usize,
+    crease: EdgeId,
+) -> Result<Option<CreaseMeeting>, BlendError> {
+    let Some(contact) = &piece.contacts[side] else {
+        return Ok(None);
+    };
+    let support = piece.supports[side];
+    let face = world.face(support);
+    let (lo, hi) = piece.side_range(side);
+    let tol = contact.tolerance();
+    let crossings = face
+        .crossings(&contact.curve, &contact.on_support, lo, hi, tol)
+        .map_err(|why| {
+            BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
+        })?;
+    let on: Vec<f64> = crossings
+        .iter()
+        .filter(|c| c.lanes.iter().any(|span| face.lane_at(span.lane).edge().id() == crease))
+        .map(|c| c.t0)
+        .collect();
+    let [t] = on[..] else {
+        return Ok(None);
+    };
+    let position = contact.curve.eval(t);
+    let e = world.edge(crease);
+    let (s, _) = e.curve().project(position, e.t0(), e.t1());
+    Ok(Some(CreaseMeeting {
+        crease,
+        t: s,
+        position,
+        tol: larger_tolerance(floored_tolerance(tol), e.tolerance()),
+    }))
 }
 
 /// The pairs of ends of two pieces (index of the end, 0 at t0, 1 at t1, of each) at a vertex where the chains of both

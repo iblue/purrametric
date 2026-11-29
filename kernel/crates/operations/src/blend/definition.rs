@@ -309,13 +309,6 @@ pub(super) fn chains(
         }
     }
     let refused = grow(world, &mut edges, propagate, splits);
-    for (&edge, chosen) in &edges {
-        for v in world.edge(edge).vertices() {
-            if !chosen.section.is_chord() && ends_in_a_crease(world, edge, v.id(), chosen.radius) {
-                return Err(BlendError::Unsupported(BlendUnsupported::Crease(v.id())));
-            }
-        }
-    }
     let links = links(world, &edges)?;
     let mut chains = order(world, &edges, &links);
     for chain in &mut chains {
@@ -995,11 +988,12 @@ enum Across {
 /// over the crease, and its plane ends on the faces of the crease like on any others (e.g. a corner edge below two
 /// chamfers of 10 by 4 mm).
 ///
-/// Decided before the search for the sheet, which would fail at such a crease.
+/// Asked of an end of a piece that neither a cap nor a mitre closes, which would end in a face at its cross section
+/// there ([`super::trace`]).
 ///
 /// # Cost
 /// The tangents and openings of the edges at the vertex.
-fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId, radius: f64) -> bool {
+pub(super) fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId, radius: f64) -> bool {
     let edge = world.edge(e);
     let own = faces(edge);
     let slight = |angle: f64| compare_with_tolerance(angle, CREASE_ANGLE, ANGULAR_RESOLUTION) != Comparison::Greater;

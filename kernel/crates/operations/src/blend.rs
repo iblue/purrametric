@@ -447,7 +447,10 @@ pub enum BlendUnsupported {
     Fold(EdgeId),
     /// The edge goes on at the vertex almost along itself, but no face goes on with it: both of its faces end at the
     /// vertex in edges across the chain with a slight crease, as where a twisted sweep passes a jump of the curvature
-    /// of its path. The balls of both sides leave a gap at a ridge of such a crease, which needs a patch of its own.
+    /// of its path, and neither a cap nor a mitre closes the end there. Where the next edge is rounded too and the
+    /// contact curves of both rounds meet on each crease, the two meet in a mitre; the round that ends at such a
+    /// crease, and the round between two rounds whose contact curves reach the creases at different places, are not
+    /// built.
     Crease(VertexId),
 }
 

@@ -1710,6 +1710,20 @@ pub(super) struct CapCut {
     pub tol: f64,
 }
 
+/// Where the contact curve of a piece crosses a crease of its support at a vertex of four edges where the chains of
+/// two pieces end ([`PieceCap::mitred_across`]).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CreaseMeeting {
+    /// The crease, an edge of the support.
+    pub crease: EdgeId,
+    /// The parameter of the crease there.
+    pub t: f64,
+    /// The point.
+    pub position: Vec3,
+    /// The tolerance of the contact curve and of the crease there.
+    pub tol: f64,
+}
+
 /// One of the two pieces of a mitre at a vertex where both chains end ([`PieceCap::mitred`]).
 pub(super) struct MitreEnd<'p> {
     /// Its index among the traced pieces.
@@ -2135,6 +2149,133 @@ impl PieceCap {
                 ball,
                 (place, &p.piece.contact(0).curve),
                 p.k,
+            ) else {
+                return Ok(None);
+            };
+            caps.push(cap);
+        }
+        let [cap_a, cap_b]: [PieceCap; 2] = caps.try_into().expect("one cap per piece");
+        Ok(Some([cap_a, cap_b]))
+    }
+
+    /// The caps of the two pieces `ends` (index, piece, end of its range at the vertex: 0 at its start, 1 at its end)
+    /// whose chains end at the vertex `v` of four edges, where each of the two other edges is a crease between a
+    /// support of the one and a support of the other, and the contact curves of both meet on each crease, at
+    /// `meetings` (per piece, on its left and its right side): the mitre of both blends runs as the cut of their
+    /// surfaces from the meeting on the one crease to that on the other, and it is the cap of both, between their cap
+    /// points on the creases. A rectangle swept along a path with a corner, both faces beside its rim creased there:
+    /// the two rounds of the rim meet in the plane that halves the corner.
+    ///
+    /// None where the cut has no branch between the two meetings, or a cap does not follow from it
+    /// ([`PieceCap::assembled`]).
+    ///
+    /// # Preconditions
+    /// Both pieces have contact curves on both sides; the meetings of the second piece are those of the first on the
+    /// same creases.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] where the cut fails.
+    ///
+    /// # Cost
+    /// The tracing of the cut between two points.
+    pub fn mitred_across(
+        world: &World,
+        ends: [(usize, &TracedPiece, usize); 2],
+        meetings: [[CreaseMeeting; 2]; 2],
+        v: VertexId,
+    ) -> Result<Option<[PieceCap; 2]>, BlendError> {
+        let [(_, a, _), (_, b, _)] = ends;
+        let [x0, x1] = [meetings[0][0].position, meetings[0][1].position];
+        let tol = larger_tolerance(meetings[0][0].tol, meetings[0][1].tol);
+        let (sa, sb) = (&a.blended.surface, &b.blended.surface);
+        let search = SearchRegion {
+            uv_a: about_chord(sa, a.band(), [x0, x1]),
+            uv_b: about_chord(sb, b.band(), [x0, x1]),
+            space: Box3::from_points([x0, x1]).expanded(x0.dist(x1)),
+        };
+        let hints = pm_geometric_algorithms::Hints {
+            through: vec![x0, x1],
+            ..pm_geometric_algorithms::Hints::default()
+        };
+        let cut = sa.intersect_through(sb, &search, &hints, tol).map_err(|why| {
+            BlendError::IntersectionFailed(
+                BlendCell::Blend(a.edge),
+                SewPartner::Sheet(BlendCell::Blend(b.edge)),
+                why,
+            )
+        })?;
+        let Some(chain) = super::trace::chain_between(&cut) else {
+            return Ok(None);
+        };
+        let mitre_tol = chain.iter().fold(tol, |worst, &(index, _)| {
+            larger_tolerance(worst, cut.branches[index].tolerance())
+        });
+        // The points where the branches of the chain meet, from the first meeting to the second.
+        let joined: Vec<CapJointPoint> = chain
+            .windows(2)
+            .map(|pair| {
+                let (index, forward) = pair[0];
+                let branch = &cut.branches[index];
+                CapJointPoint {
+                    position: branch.curve.eval(if forward { branch.t1 } else { branch.t0 }),
+                    tol: mitre_tol,
+                    on_edge: None,
+                    seam: None,
+                }
+            })
+            .collect();
+        let mut caps: Vec<PieceCap> = Vec::with_capacity(2);
+        for (n, &(_, p, k)) in ends.iter().enumerate() {
+            let other = ends[1 - n].0;
+            let e = world.edge(p.edge);
+            let outwards = (-e.leaving(v).1).normalized();
+            let origin = world.vertex(v).point();
+            let beyond = |at: Vec3| outwards.map_or(0.0, |d| (at - origin).dot(d));
+            // The chain runs from the first meeting of the first piece to its second; the cap of each piece runs
+            // from its left cap point to its right one.
+            let left_first = meetings[n][0]
+                .position
+                .coincides(x0, meetings[n][0].tol + meetings[0][0].tol);
+            let mut segments: Vec<CapSegment> = chain
+                .iter()
+                .map(|&(index, forward)| {
+                    let branch = &cut.branches[index];
+                    let [on_p, on_q] = if n == 0 {
+                        [&branch.pcurve_a, &branch.pcurve_b]
+                    } else {
+                        [&branch.pcurve_b, &branch.pcurve_a]
+                    };
+                    CapSegment {
+                        against: CapAgainst::Piece(other),
+                        curve: branch.curve.clone(),
+                        t0: branch.t0,
+                        t1: branch.t1,
+                        forward: forward == left_first,
+                        on_blend: on_p.clone(),
+                        on_face: on_q.clone(),
+                        tol: mitre_tol,
+                    }
+                })
+                .collect();
+            let mut joints = joined.clone();
+            if !left_first {
+                segments.reverse();
+                joints.reverse();
+            }
+            let points = meetings[n].map(|m| CapPoint {
+                position: m.position,
+                tol: m.tol,
+                on: CapPointOn::Edge(m.crease, m.t),
+                beyond: beyond(m.position),
+            });
+            let end = if k == 0 { p.range.0 } else { p.range.1 };
+            let place = |uv: Vec2| p.blended.place_of(uv, end).x;
+            let Some(cap) = PieceCap::assembled(
+                (segments, joints),
+                points,
+                (&p.blended.surface, p.width),
+                (place, &p.contact(0).curve),
+                k,
             ) else {
                 return Ok(None);
             };

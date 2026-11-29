@@ -6404,6 +6404,61 @@ pub(crate) fn bent_bar(world: &mut World, bend: f64) -> (BodyId, EdgeId, pm_topo
 }
 
 #[test]
+fn two_rounds_whose_contact_curves_meet_on_the_creases_at_their_vertex_meet_in_a_mitre() {
+    // A square turned by 45° in the ground plane, swept up along z and on along a line turned about y by a slight
+    // corner: the two faces beside its corner (0, 5) crease at the corner of the path, one as a ridge and one as a
+    // valley, and the two edges of that corner meet at a vertex of four edges. Both rounded with r = 1: the contact
+    // curves of both rounds meet on each crease, in the plane that halves the corner, and the two rounds meet in a
+    // mitre between those two points. The rounds are cylinders cut by that plane, so the
+    // volume is that of the straight prism, 50 · 40, less the round of 40 along its rim.
+    let r = 1.0;
+    for degrees in [0.3_f64, 3.0] {
+        let corner = degrees.to_radians();
+        let mut world = World::new();
+        let square = [
+            Vec3::new(5.0, 0.0, 0.0),
+            Vec3::new(0.0, 5.0, 0.0),
+            Vec3::new(-5.0, 0.0, 0.0),
+            Vec3::new(0.0, -5.0, 0.0),
+        ];
+        let profile = sheet(&mut world, &[crate::sweep_tests::polygon(&square)]);
+        let bend = Vec3::new(0.0, 0.0, 20.0);
+        let on = bend + Vec3::new(sin(corner), 0.0, cos(corner)) * 20.0;
+        let path = crate::sweep_tests::in_xz(
+            vec![
+                crate::sweep_tests::straight(Vec3::ZERO, bend),
+                crate::sweep_tests::straight(bend, on),
+            ],
+            false,
+        );
+        let body = world
+            .sweep(
+                profile,
+                &path,
+                Name::numbered(None, Token::Body, 2),
+                crate::sweep_tests::by_cell,
+            )
+            .expect("a swept prism");
+        world.remove_body(profile);
+        name_all(&mut world);
+        let rim: Vec<EdgeId> = world
+            .body(body)
+            .edges()
+            .filter(|e| e.vertices().all(|v| (v.point().y - 5.0).abs() < 1e-9))
+            .map(|e| e.id())
+            .collect();
+        assert_eq!(rim.len(), 2, "the corner (0, 5) swept along both lines");
+        fillet(&mut world, body, &[(rim, r)]).expect("both rounds");
+        assert_eq!(
+            world.body(body).faces().count(),
+            12,
+            "the prism and two rounds, at {degrees}°"
+        );
+        assert_valid_with_volume(&mut world, body, 2000.0 - (1.0 - PI / 4.0) * r * r * 40.0);
+    }
+}
+
+#[test]
 fn a_ball_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edges_away() {
     // A cube of 10 made of slabs side by side, the first ones 0.3 thick, united and not merged: its top and its walls
     // at y = 0 and y = 10 are strips of one plane each, with smooth edges between them. The round of r = 1 of the top
