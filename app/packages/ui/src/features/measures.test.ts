@@ -136,6 +136,7 @@ describe('the numbers of a chamfer', () => {
       { targets: [3], measure: { type: 'offsetAngle', width: 4, angle: 0.5, flip: true } },
     ],
     propagate: true,
+    propagatesOver: 'bodyAsRounded',
   };
 
   it('are lengths, and an acute angle', () => {
@@ -181,6 +182,7 @@ describe('the radii of a fillet', () => {
         { targets: [2], radius: 2 },
       ],
       propagate: true,
+      propagatesOver: 'bodyAsRounded',
       overflow: 'byConvexity',
       crossSection: { type: 'circular' },
     };

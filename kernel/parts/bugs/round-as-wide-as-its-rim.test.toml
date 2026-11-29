@@ -1,15 +1,16 @@
-description = "Bug report 2026-10-30-123359: a round of a pocket with a radius of exactly the width of the rim beside it. Its contact curve lies on the outer edges of the rim along the straight and the arc stretches of the pocket, and inside the rim only at the corners. A contact curve on an edge of its support is that edge, so the face of the rim falls into its corners, and the round meets the outer walls along those edges. Only the two selected long rims with the arcs of the rounded corners are rounded: the rims behind them continue those arcs tangentially but were not selected in the input, and stay sharp, as the reference of library part 00843391 and three more shows for the same arrangement; the two rims left are about 180 long, of 21.46 each, which is the rise from 923403.85 for the whole outline to 927402.23. From r = 10.01 on the fillet fails with Operation.Blend.NotManifold: the round rolling over the outer edges of the rim into the outer walls is not resolved yet."
+description = "Bug report 2026-10-30-123359: a round of a pocket with a radius of exactly the width of the rim beside it. Its contact curve lies on the outer edges of the rim along the straight and the arc stretches of the pocket, and inside the rim only at the corners. A contact curve on an edge of its support is that edge, so the face of the rim falls into its corners, and the round meets the outer walls along those edges. A program of the library, which reads the tangential edges from the body as given, leaves those rims sharp (927402.23 mm^3, library part 00843391 and three more). From r = 10.01 on the fillet fails with Operation.Blend.NotManifold: the round rolling over the outer edges of the rim into the outer walls is not resolved yet."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 31
-edges = 65
+faces = 34
+edges = 68
 vertices = 36
 genus = 0
-volume = 927402.2305934711
-area = 79268.51824836074
-centroid = [47.222275285533584, -0.11090398173421687, -2.0464219022263803]
+volume = 923403.84720694
+area = 78512.5933210309
+centroid = [47.41696459888159, -0.000000000000013889084444477925, -1.8870435157935757]
+
 
 [budget.time_ms]
 "Fillet 2" = 50

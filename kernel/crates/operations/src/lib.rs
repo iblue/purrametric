@@ -52,7 +52,7 @@ pub use arrangement::CandidatePair;
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult,
     BlendUnsupported, CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy,
-    SewPartner,
+    Propagation, SewPartner,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use extend::{ExtendError, Extended};
@@ -2152,7 +2152,7 @@ pub trait OperationsWorld {
     /// Rounds the edges of `chains` on `body` with a rolling ball, all chains together; returns the new faces.
     ///
     /// 1. **Definition:** every edge is checked (two lanes in different faces, not smooth, a radius above the
-    ///    minimum size, the same convexity all along), and with `options.propagate` every chain grows along the edges
+    ///    minimum size, the same convexity all along), and with `options.propagation` every chain grows along the edges
     ///    that continue it tangentially at a vertex; chains that meet so are united.
     /// 2. **Geometry:** per edge the blend surface and its contact curves on both supports, per vertex the end of the
     ///    sheet (a cap, a mitre, a sphere corner or a joint), all before anything is written. A corner also includes

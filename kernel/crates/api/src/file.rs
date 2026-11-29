@@ -47,6 +47,7 @@ use pm_naming::{
     RegionSide, SplitGroup, Token,
 };
 use pm_numerics::{Box3, Vec2, Vec3, compare_exact};
+use pm_operations::Propagation;
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
     DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, GeometricConstraint as G,
@@ -427,6 +428,8 @@ enum FeatureFile {
         suppressed: bool,
         sets: Vec<FilletSetFile>,
         propagate: bool,
+        #[serde(default, skip_serializing_if = "PropagatesOverFile::is_default")]
+        propagates_over: PropagatesOverFile,
         /// Read from files written while keeping every overflowed edge was a flag beside the overflow, never written:
         /// with the defaults of the blend it is [`Overflow::KeepEdge`], with [`Overflow::KeepSurface`] it had no
         /// effect.
@@ -442,6 +445,8 @@ enum FeatureFile {
         suppressed: bool,
         sets: Vec<ChamferSetFile>,
         propagate: bool,
+        #[serde(default, skip_serializing_if = "PropagatesOverFile::is_default")]
+        propagates_over: PropagatesOverFile,
     },
     Plane {
         name: NameIndex,
@@ -724,6 +729,40 @@ enum ChamferMeasureFile {
     Equal { width: f64 },
     TwoOffsets { first: f64, second: f64, flip: bool },
     OffsetAngle { width: f64, angle: f64, flip: bool },
+}
+
+/// Which body the tangential edges of a fillet or chamfer with propagation are read from. The default, the body as
+/// the rounds of the feature leave it, is not written, so that files written before the choice existed read as the
+/// application means them, and files that keep the default stay as they were.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum PropagatesOverFile {
+    #[default]
+    BodyAsRounded,
+    BodyAsGiven,
+}
+
+impl PropagatesOverFile {
+    /// Whether this is the default, which is not written.
+    fn is_default(&self) -> bool {
+        *self == PropagatesOverFile::BodyAsRounded
+    }
+
+    /// The choice of a feature for the file; a feature without propagation names the default.
+    fn of(propagation: Propagation) -> PropagatesOverFile {
+        match propagation {
+            Propagation::BodyAsGiven => PropagatesOverFile::BodyAsGiven,
+            Propagation::None | Propagation::BodyAsRounded => PropagatesOverFile::BodyAsRounded,
+        }
+    }
+
+    /// The propagation of a feature with the flag `propagate` and this choice.
+    fn propagation(self, propagate: bool) -> Propagation {
+        match (propagate, self) {
+            (false, _) => Propagation::None,
+            (true, PropagatesOverFile::BodyAsGiven) => Propagation::BodyAsGiven,
+            (true, PropagatesOverFile::BodyAsRounded) => Propagation::BodyAsRounded,
+        }
+    }
 }
 
 /// What a fillet does where a round overflows a sharp edge. The default is not written, so
@@ -2091,6 +2130,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 })
                 .collect(),
             propagate: f.propagate(),
+            propagates_over: PropagatesOverFile::of(f.propagation()),
             keeps_edges: false,
             overflow: match f.overflow() {
                 Overflow::ByConvexity => OverflowFile::ByConvexity,
@@ -2123,6 +2163,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 })
                 .collect(),
             propagate: f.propagate(),
+            propagates_over: PropagatesOverFile::of(f.propagation()),
         },
         Feature::Plane(f) => FeatureFile::Plane {
             name: table.name(f.header().name()),
@@ -3489,6 +3530,7 @@ impl NameReader<'_> {
                 name,
                 sets,
                 propagate,
+                propagates_over,
                 keeps_edges,
                 overflow,
                 cross_section,
@@ -3509,6 +3551,7 @@ impl NameReader<'_> {
                     .collect::<Result<_, Refusal>>()?;
                 Feature::Fillet(
                     FilletFeature::new(self.at(*name)?, sets, *propagate)
+                        .with_propagation(propagates_over.propagation(*propagate))
                         .with_overflow(match overflow {
                             OverflowFile::ByConvexity if *keeps_edges => Overflow::KeepEdge,
                             OverflowFile::ByConvexity => Overflow::ByConvexity,
@@ -3523,7 +3566,11 @@ impl NameReader<'_> {
                 )
             }
             FeatureFile::Chamfer {
-                name, sets, propagate, ..
+                name,
+                sets,
+                propagate,
+                propagates_over,
+                ..
             } => {
                 if sets.is_empty() {
                     return Err(Refusal::BadRequest("a chamfer without sets".to_string()));
@@ -3546,7 +3593,10 @@ impl NameReader<'_> {
                         })
                     })
                     .collect::<Result<_, Refusal>>()?;
-                Feature::Chamfer(ChamferFeature::new(self.at(*name)?, sets, *propagate))
+                Feature::Chamfer(
+                    ChamferFeature::new(self.at(*name)?, sets, *propagate)
+                        .with_propagation(propagates_over.propagation(*propagate)),
+                )
             }
             FeatureFile::Plane {
                 name,

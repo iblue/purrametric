@@ -6811,7 +6811,8 @@ mod tests {
             skip_unblendable: false,
         };
         let options = BlendOptions::default();
-        let found = chains(world, body, &[spec], |_| options.propagate).expect("the edges can be rounded");
+        let found =
+            chains(world, body, &[spec], |_| options.propagation.follows_tangents()).expect("the edges can be rounded");
         let traced = match trace(world, &found, later, &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("rounds of one convexity overlap nothing"),

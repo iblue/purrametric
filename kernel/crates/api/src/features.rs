@@ -27,6 +27,7 @@ use pm_features::{
 };
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::Vec3;
+use pm_operations::Propagation;
 use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
@@ -37,8 +38,8 @@ use pm_protocol::feature::{
     KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
     ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView,
     PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult,
-    RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
-    ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    PropagatesOver, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -103,6 +104,24 @@ pub fn kernel_overflow(overflow: Overflow) -> KernelOverflow {
         Overflow::KeepEdge => KernelOverflow::KeepEdge,
         Overflow::KeepEdgeOrFallback => KernelOverflow::KeepEdgeOrFallback,
         Overflow::KeepSurface => KernelOverflow::KeepSurface,
+    }
+}
+
+/// The body the tangential edges of a feature are read from, for the protocol; a feature without propagation
+/// names the default.
+fn wire_propagates_over(propagation: Propagation) -> PropagatesOver {
+    match propagation {
+        Propagation::BodyAsGiven => PropagatesOver::BodyAsGiven,
+        Propagation::None | Propagation::BodyAsRounded => PropagatesOver::BodyAsRounded,
+    }
+}
+
+/// The propagation of a feature from its flag and the body its tangential edges are read from.
+fn kernel_propagation(propagate: bool, over: PropagatesOver) -> Propagation {
+    match (propagate, over) {
+        (false, _) => Propagation::None,
+        (true, PropagatesOver::BodyAsGiven) => Propagation::BodyAsGiven,
+        (true, PropagatesOver::BodyAsRounded) => Propagation::BodyAsRounded,
     }
 }
 
@@ -307,6 +326,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 })
                 .collect(),
             propagate: f.propagate(),
+            propagates_over: wire_propagates_over(f.propagation()),
             overflow: wire_overflow(f.overflow()),
             cross_section: wire_cross_section(f.cross_section()),
         },
@@ -320,6 +340,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 })
                 .collect(),
             propagate: f.propagate(),
+            propagates_over: wire_propagates_over(f.propagation()),
         },
         Feature::Plane(f) => FeatureSpec::Plane {
             definition: definition_view(f.definition(), names),
@@ -1068,6 +1089,7 @@ pub fn build_feature(
         FeatureSpec::Fillet {
             sets,
             propagate,
+            propagates_over,
             overflow,
             cross_section,
         } => {
@@ -1085,11 +1107,16 @@ pub fn build_feature(
                 .collect::<Result<_, Refusal>>()?;
             Ok(Feature::Fillet(
                 FilletFeature::new(name, sets, *propagate)
+                    .with_propagation(kernel_propagation(*propagate, *propagates_over))
                     .with_overflow(kernel_overflow(*overflow))
                     .with_cross_section(kernel_cross_section(*cross_section)),
             ))
         }
-        FeatureSpec::Chamfer { sets, propagate } => {
+        FeatureSpec::Chamfer {
+            sets,
+            propagate,
+            propagates_over,
+        } => {
             if sets.is_empty() {
                 return Err(Refusal::BadRequest("a chamfer has at least one set".to_string()));
             }
@@ -1102,7 +1129,10 @@ pub fn build_feature(
                     })
                 })
                 .collect::<Result<_, Refusal>>()?;
-            Ok(Feature::Chamfer(ChamferFeature::new(name, sets, *propagate)))
+            Ok(Feature::Chamfer(
+                ChamferFeature::new(name, sets, *propagate)
+                    .with_propagation(kernel_propagation(*propagate, *propagates_over)),
+            ))
         }
         FeatureSpec::Plane { definition, flip } => {
             let definition = kernel_definition(definition, input, names)?;

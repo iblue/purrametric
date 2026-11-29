@@ -22,6 +22,7 @@ use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
 
 use std::collections::BTreeMap;
 
+use crate::Propagation;
 use crate::blend::{blend, end_in_input};
 use crate::boolean_tests::{self, block, column, column_on, extruded, name_all, prism_at};
 use crate::prelude::*;
@@ -1329,7 +1330,7 @@ fn a_chain_ending_where_the_next_edge_continues_it_tangentially_is_capped_by_the
     let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
     let before = world.body(body).mass_properties(1e-3).expect("converges").volume;
     let options = BlendOptions {
-        propagate: false,
+        propagation: Propagation::None,
         ..BlendOptions::default()
     };
     fillet_with(&mut world, body, &[(vec![edge], 1.0)], options).expect("the corner caps the round");
@@ -1399,7 +1400,7 @@ fn a_chain_whose_continuation_fails_its_check_ends_there_capped_by_the_face_of_t
     fillet(&mut world, body, &[(vec![edge], BELOW_TOLERANCE_ROUND)]).expect("the corner caps the round");
     // Without propagation the arc is not asked, and the end is the same.
     let options = BlendOptions {
-        propagate: false,
+        propagation: Propagation::None,
         ..BlendOptions::default()
     };
     fillet_with(&mut without, body, &[(vec![edge], BELOW_TOLERANCE_ROUND)], options)
@@ -3578,6 +3579,66 @@ fn the_foot_of_a_web_is_rounded_in_two_rounds_its_convex_edge_first() {
 }
 
 #[test]
+fn a_round_goes_on_along_an_edge_that_is_tangential_only_since_the_round_before_it_where_the_options_say_so() {
+    // The corner edge of the web and one edge of its foot, r = 2: the corner round first, then the foot. The arc in
+    // which the floor caps the corner round joins the edge of the foot along x to the one along y, which nobody
+    // chose and which continues the chain tangentially only since the corner is rounded. Along the body as the rounds
+    // leave it the foot is rounded around the corner and on along y, the body of all three edges; along the body as
+    // given, and without propagation, the round ends where the arc ends, and the edge along y stays sharp.
+    let r = 2.0;
+    let build = |propagation: Propagation| {
+        let mut world = World::new();
+        let (body, [corner, along_x, _]) = web_foot(&mut world, -5.0);
+        let options = BlendOptions {
+            propagation,
+            ..BlendOptions::default()
+        };
+        let result = fillet_with(&mut world, body, &[(vec![corner], r), (vec![along_x], r)], options)
+            .expect("the corner and one edge of the foot");
+        (world, body, result.faces.len())
+    };
+    let whole = 2125.0 - spandrel(r) * 5.0
+        + spandrel(r) * 2.0 * (5.0 - r)
+        + PI / 2.0 * (r + r - spandrel_centroid(r)) * spandrel(r);
+    let (mut world, body, faces) = build(Propagation::BodyAsRounded);
+    assert_eq!(
+        faces, 4,
+        "the corner round, then the line, the torus and the line of the foot"
+    );
+    assert_valid_with_volume(&mut world, body, whole);
+    for propagation in [Propagation::BodyAsGiven, Propagation::None] {
+        let (mut world, body, faces) = build(propagation);
+        assert_eq!(
+            faces, 3,
+            "the corner round, the line and the torus with {propagation:?}"
+        );
+        name_all(&mut world);
+        assert_eq!(
+            world.deep_check(Some(body)),
+            vec![],
+            "the full check of the body with {propagation:?}"
+        );
+        let volume = world
+            .body(body)
+            .mass_properties(VOLUME_TARGET * 1000.0)
+            .expect("converges")
+            .volume;
+        // Without the line along y, whose spandrel over 5 − r the whole foot has; the end of the torus on the side
+        // of the web, a tongue that runs out along that edge, gives a part of it back.
+        let line = spandrel(r) * (5.0 - r);
+        assert!(
+            volume < whole - line / 3.0 && volume > whole - line,
+            "{propagation:?}: {volume} against {whole}"
+        );
+    }
+    assert!(Propagation::BodyAsRounded.follows_tangents() && Propagation::BodyAsGiven.follows_tangents());
+    assert!(!Propagation::None.follows_tangents());
+    assert!(Propagation::BodyAsRounded.follows_tangents_of_the_result());
+    assert!(!Propagation::BodyAsGiven.follows_tangents_of_the_result());
+    assert!(!Propagation::None.follows_tangents_of_the_result());
+}
+
+#[test]
 fn the_foot_of_a_web_rounded_convex_first_is_the_same_as_minority_first() {
     // At the foot of the web the minority is the convex edge, so the explicit order gives the same body.
     let build = |order: MixedOrder| {
@@ -5215,7 +5276,7 @@ fn a_chamfer_after_a_round_ends_on_it() {
     name_all(&mut world);
     let side = edge_between(&world, body, Vec3::new(0.0, 1.0, 10.0), Vec3::new(0.0, 10.0, 10.0));
     let alone = BlendOptions {
-        propagate: false,
+        propagation: Propagation::None,
         ..BlendOptions::default()
     };
     let mut only = world.clone();
@@ -5243,7 +5304,7 @@ fn a_chamfer_whose_contact_runs_onto_an_older_round_is_not_supported_yet() {
     // the smooth edge of the round and goes on there, on a chord between a plane and a cylinder off the edge.
     let far = edge_between(&world, body, Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 8.0));
     let alone = BlendOptions {
-        propagate: false,
+        propagation: Propagation::None,
         older_rounds: OlderRounds::Keep,
         ..BlendOptions::default()
     };
@@ -5272,7 +5333,7 @@ fn a_chamfer_whose_contact_line_crosses_onto_a_round_is_not_supported_yet() {
     name_all(&mut world);
     let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(8.0, 0.0, 10.0));
     let alone = BlendOptions {
-        propagate: false,
+        propagation: Propagation::None,
         older_rounds: OlderRounds::Keep,
         ..BlendOptions::default()
     };

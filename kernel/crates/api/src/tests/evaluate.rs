@@ -3,7 +3,7 @@
 //! edits, undo, the file and a regeneration.
 
 use pm_protocol::appearance::{AppearanceTarget, LookView};
-use pm_protocol::feature::{BasePlane, FeatureSpec, FilletCrossSection, FilletSet, Overflow};
+use pm_protocol::feature::{BasePlane, FeatureSpec, FilletCrossSection, FilletSet, Overflow, PropagatesOver};
 use pm_protocol::measure::{
     ContinuityLevel, ContinuityScope, ContinuityStatus, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
     DirectionTarget, DirectionView, EdgeContinuityKind, EdgeContinuityView, IsolineDirections, MeasureItemView,
@@ -52,6 +52,7 @@ fn rounded_block(ui: &mut Ui) -> Vec<ModelView> {
                     radius: 2.0,
                 }],
                 propagate: true,
+                propagates_over: PropagatesOver::BodyAsRounded,
                 overflow: Overflow::ByConvexity,
                 cross_section: FilletCrossSection::Circular,
             },

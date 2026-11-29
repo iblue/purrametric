@@ -15,7 +15,7 @@ use pm_numerics::{
     larger_exact, part_bounds, sin,
 };
 use pm_operations::prelude::*;
-use pm_operations::{BlendCell, BlendChainSpec, BlendOptions, CONVEXITY_SAMPLES};
+use pm_operations::{BlendCell, BlendChainSpec, BlendOptions, CONVEXITY_SAMPLES, Propagation};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, LaneRef, World};
 
@@ -328,7 +328,7 @@ pub struct ChamferSet {
 pub struct ChamferFeature {
     header: FeatureHeader,
     sets: Vec<ChamferSet>,
-    propagate: bool,
+    propagation: Propagation,
 }
 
 impl ChamferFeature {
@@ -337,7 +337,9 @@ impl ChamferFeature {
     /// # Parameters
     /// - `name`: the name of the feature.
     /// - `sets`: the sets; at least one.
-    /// - `propagate`: edges that continue a chosen edge tangentially are cut with it.
+    /// - `propagate`: edges that continue a chosen edge tangentially are cut with it, on the body as the chamfers of
+    ///   the feature leave it ([`Propagation::BodyAsRounded`]; [`ChamferFeature::with_propagation`] for another
+    ///   choice).
     ///
     /// # Returns
     /// The feature.
@@ -349,8 +351,21 @@ impl ChamferFeature {
         ChamferFeature {
             header: FeatureHeader::new(name),
             sets,
-            propagate,
+            propagation: crate::fillet::propagation_of(propagate),
         }
+    }
+
+    /// The chamfer with `propagation` as the tangential edges its chamfers go on along:
+    /// [`Propagation::BodyAsGiven`] for a program whose system reads them from the body before the chamfer.
+    #[must_use]
+    pub fn with_propagation(mut self, propagation: Propagation) -> ChamferFeature {
+        self.propagation = propagation;
+        self
+    }
+
+    /// Along which tangential edges the chamfers go on.
+    pub fn propagation(&self) -> Propagation {
+        self.propagation
     }
 
     /// The name and whether the feature is suppressed.
@@ -389,7 +404,7 @@ impl ChamferFeature {
 
     /// True if edges that continue a chosen edge tangentially are cut with it.
     pub fn propagate(&self) -> bool {
-        self.propagate
+        self.propagation.follows_tangents()
     }
 
     /// The targets of all sets, set by set.
@@ -476,7 +491,7 @@ impl ChamferFeature {
             |a, b| a == b,
         )?;
         let options = BlendOptions {
-            propagate: self.propagate,
+            propagation: self.propagation,
             overflow: Overflow::KeepSurface.policy(),
             ..BlendOptions::default()
         };

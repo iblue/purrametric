@@ -120,6 +120,7 @@ export function newFillet(state: AppState, on: PickedObject | null = null): Fill
     type: 'fillet',
     sets: [{ targets: newTargets(state, on), radius: DEFAULT_FILLET_RADIUS }],
     propagate: true,
+    propagatesOver: 'bodyAsRounded',
     overflow: DEFAULT_FILLET_OVERFLOW,
     crossSection: DEFAULT_FILLET_CROSS_SECTION,
   };
