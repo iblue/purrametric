@@ -1,0 +1,20 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Bug report 2026-11-29-204501: the end of a lofted sheet, its rim a V of two lines on the planar top and an arc on the planar bottom, filled G0 with a guide bulging out. At the apex of the V the fill's tangent plane is the top's: the fill leaves the apex outward, continuing the top, instead of folding back over it and dipping inward."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 4
+edges = 16
+vertices = 12
+genus = 0
+area = 44014.27851877326
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 1
+edges = 6
+vertices = 6
+genus = 0
+area = 4078.529813888
