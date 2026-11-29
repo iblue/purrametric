@@ -20,13 +20,13 @@
         48.660967593381265
       ],
       "min": [
-        -83.43205604647783,
-        -80.62790314296826,
+        -50.93900719418757,
+        -48.859224251381846,
         -0.5813911016727322
       ],
       "max": [
-        83.43205604648114,
-        80.6279031429683,
+        50.939007194181144,
+        48.859224251362775,
         113.53426574369249
       ],
       "faceNames": [
@@ -78,7 +78,7 @@
       "feature": "Hollow 1",
       "counters": {
         "Classifications": 34,
-        "CurveEvaluations": 178350,
+        "CurveEvaluations": 170286,
         "FaceIntersections": 8,
         "IsolationParts": 22850,
         "LeafCopies": 4,
@@ -90,7 +90,7 @@
         "QuadratureIntervals": 256,
         "RootSteps": 939,
         "SubdivisionPairs": 8,
-        "SurfaceEvaluations": 221556,
+        "SurfaceEvaluations": 213492,
         "SurfaceIntersections": 20
       }
     },

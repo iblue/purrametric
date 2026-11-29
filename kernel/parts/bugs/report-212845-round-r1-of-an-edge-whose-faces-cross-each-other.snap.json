@@ -12,22 +12,22 @@
       "edges": 23,
       "vertices": 15,
       "genus": 0,
-      "volume": 315120.3051745622,
+      "volume": 315120.30517456215,
       "area": 43945.45691870677,
       "centroid": [
         37.59215662798557,
-        3.511656214997604,
-        -5.85144421610829
+        3.511656214997602,
+        -5.851444216108289
       ],
       "min": [
-        -0.0015565959921834635,
-        -116.79583472087354,
-        -87.4738807570058
+        -0.0015565959356583791,
+        -78.43016369526482,
+        -59.541784346325095
       ],
       "max": [
         82.00081801555753,
-        127.14759129462739,
-        55.86419282142102
+        85.19070741360785,
+        55.86419282136142
       ],
       "faceNames": [
         "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2))) ‹Fillet 1: Twin, Around(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right, Sketch 2 / Line 5 Right, Sketch 2 / Line 6 Right)›))›",
@@ -76,21 +76,21 @@
       "counters": {
         "BandParts": 1,
         "BlendSections": 88,
-        "Classifications": 37,
-        "CurveEvaluations": 44330,
-        "CurveSurfaceIntersections": 20,
+        "Classifications": 28,
+        "CurveEvaluations": 38354,
+        "CurveSurfaceIntersections": 11,
         "Fits": 4,
-        "IsolationParts": 234,
+        "IsolationParts": 156,
         "LeafCopies": 37,
-        "MarchingSteps": 112,
-        "NewtonSolves": 3518,
-        "NewtonSteps": 2167,
+        "MarchingSteps": 80,
+        "NewtonSolves": 3096,
+        "NewtonSteps": 2048,
         "NotConverged": 17,
-        "Projections": 4532,
+        "Projections": 3942,
         "QuadratureIntervals": 222,
-        "RootSteps": 1335,
-        "SurfaceEvaluations": 14843,
-        "SurfaceIntersections": 4
+        "RootSteps": 1163,
+        "SurfaceEvaluations": 12020,
+        "SurfaceIntersections": 3
       }
     }
   ]

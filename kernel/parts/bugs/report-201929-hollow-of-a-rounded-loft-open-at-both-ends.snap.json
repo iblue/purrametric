@@ -20,13 +20,13 @@
         53.659661963595944
       ],
       "min": [
-        -82.04101133849676,
-        -79.28570656750861,
+        -49.59990148811081,
+        -49.59990148811081,
         -1.8467859408322453
       ],
       "max": [
-        82.03988239284526,
-        79.28520952001344,
+        49.59990148811081,
+        49.59990148811081,
         107.77793658222402
       ],
       "faceNames": [
@@ -77,7 +77,7 @@
         "BandParts": 1,
         "BlendSections": 88,
         "Classifications": 14,
-        "CurveEvaluations": 17122,
+        "CurveEvaluations": 17128,
         "CurveSurfaceIntersections": 3,
         "Fits": 3,
         "IsolationParts": 102,
@@ -88,7 +88,7 @@
         "Projections": 849,
         "QuadratureIntervals": 64,
         "RootSteps": 331,
-        "SurfaceEvaluations": 8081,
+        "SurfaceEvaluations": 8087,
         "SurfaceIntersections": 2
       }
     },
@@ -98,7 +98,7 @@
         "BandParts": 2,
         "BlendSections": 1,
         "Classifications": 28,
-        "CurveEvaluations": 259936,
+        "CurveEvaluations": 255172,
         "FaceIntersections": 11,
         "Fits": 1,
         "IsolationParts": 45018,
@@ -111,7 +111,7 @@
         "QuadratureIntervals": 1785,
         "RootSteps": 1018,
         "SubdivisionPairs": 523,
-        "SurfaceEvaluations": 369886,
+        "SurfaceEvaluations": 365078,
         "SurfaceIntersections": 24
       }
     }

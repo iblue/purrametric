@@ -1726,8 +1726,9 @@ impl NurbsCurve {
     }
 
     /// A range of the signed curvature about `normal` over [t0, t1] (see [`Curve::signed_curvature_range`]): per piece
-    /// in Bernstein form the boxes of the first and the second derivative, the hulls of its first and second
-    /// hodograph; (C′ × C″) · n from them by interval arithmetic, over |C′|³ between the cubes of the nearest and the
+    /// in Bernstein form the boxes of the first and the second derivative over its part in the range, the hulls of its
+    /// first and second hodograph cut to the part ([`Segment::derivative_boxes_over`]); (C′ × C″) · n from them by
+    /// interval arithmetic, over |C′|³ between the cubes of the nearest and the
     /// farthest point of the box of C′ from the origin. Empty for a rational curve and where the box of C′ of a piece
     /// holds the origin. A range within the parameter resolution is the curvature at its middle.
     ///
@@ -1771,10 +1772,9 @@ impl NurbsCurve {
             return curvature(Box3::from_point(d[1]), Box3::from_point(d[2]));
         }
         let mut range: Option<Option<Range>> = None;
-        self.pieces(t0, t1, |s, _| {
-            let first = s.hodograph();
-            let second = first.hodograph();
-            let piece = curvature(Box3::from_points(first.hull()), Box3::from_points(second.hull()));
+        self.whole_pieces(t0, t1, |s, part, _| {
+            let [_, first, second] = s.derivative_boxes_over::<3>(part);
+            let piece = curvature(first, second);
             range = Some(match (range, piece) {
                 (None, piece) => piece,
                 (Some(Some(r)), Some(p)) => Some(r.union(p)),
@@ -1804,17 +1804,25 @@ impl CurveEval for NurbsCurve {
         self.knots().period()
     }
 
-    /// The cones of the coefficients of the derivative of every piece, merged in their order.
+    /// The cones of the coefficients of the derivative of every piece, merged in their order: of a polynomial curve those
+    /// of the whole piece derived and cut to its part in the range ([`Segment::derivative_cone_over`]), of a rational one
+    /// those of the piece cut to its part.
     fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
         let mut cone: Option<NormalCone> = None;
-        self.pieces(t0, t1, |s, _| {
-            let (c, n) = s.derivative_coefficients();
-            let piece = cone_of(c[..n].iter().copied());
+        let mut merge = |piece: NormalCone| {
             cone = Some(match cone {
                 Some(k) => k.merged(&piece),
                 None => piece,
             });
-        });
+        };
+        if self.is_rational() {
+            self.pieces(t0, t1, |s, _| {
+                let (c, n) = s.derivative_coefficients();
+                merge(cone_of(c[..n].iter().copied()));
+            });
+        } else {
+            self.whole_pieces(t0, t1, |s, part, _| merge(s.derivative_cone_over(part)));
+        }
         cone.unwrap_or_else(NormalCone::all)
     }
 
@@ -1829,21 +1837,18 @@ impl CurveEval for NurbsCurve {
         Some(Nurbs::speed_bound(self, t0, t1, Vec3::length))
     }
 
-    /// Not rational: the hulls of the hodographs of the pieces ([`Segment::hodograph`]), united in their order; a ray
-    /// to infinity has a constant derivative, which its piece of length 1 carries. A piece within the parameter
-    /// resolution is one point: the derivative there, as for the derivative bound. Rational: the default from the
-    /// tangent cone and the derivative bound, a hodograph of a rational piece having no Bernstein form of its degree.
+    /// Not rational: the hulls of the hodographs of the whole pieces cut to their parts in the range
+    /// ([`Segment::derivative_boxes_over`]), united in their order; a ray to infinity has a constant derivative, which
+    /// its piece of length 1 carries. A part of no width or within the rounding of a knot is the derivative there, from
+    /// the whole piece. Rational: the default from the tangent cone and the derivative bound, a hodograph of a rational
+    /// piece having no Bernstein form of its degree.
     fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
         if self.is_rational() {
             return derivative_box_from(self.tangent_cone(t0, t1), self.derivative_bound(t0, t1));
         }
         let mut b = Box3::empty();
-        self.pieces(t0, t1, |s, _| {
-            let piece = if is_sliver(s.t0, s.t1) {
-                Box3::from_point(self.derivatives_at((s.t0 + s.t1) / 2.0, 1)[1])
-            } else {
-                Box3::from_points(s.hodograph().hull())
-            };
+        self.whole_pieces(t0, t1, |s, part, _| {
+            let [_, piece] = s.derivative_boxes_over::<2>(part);
             b = b.union(&piece);
         });
         b
@@ -2970,8 +2975,26 @@ mod tests {
             ray.diagonal() < 1e-9 && ray.center().dist(c.derivative(7.0)) < 1e-9,
             "{ray:?}"
         );
-        // Over a point the derivative there.
-        assert_eq!(c.derivative_box(1.7, 1.7), Box3::from_point(c.derivative(1.7)));
+        // Over a point the derivative there, rounded outward.
+        let point = c.derivative_box(1.7, 1.7);
+        assert!(
+            point.contains(c.derivative(1.7)) && point.diagonal() < 1e-12,
+            "{point:?}"
+        );
+        // Over a sliver beside a knot or the end of the knots the box is as narrow as the sliver, not its rounding over
+        // its width: the whole piece is derived before it is cut.
+        for (t0, t1) in [(1.0 - 1e-12, 1.0 + 1e-12), (4.0 - 1e-12, 4.0 + 1e-12)] {
+            let sliver = c.derivative_box(t0, t1);
+            let middle = c.derivative((t0 + t1) / 2.0);
+            assert!(
+                sliver.diagonal() < 1e-9 && sliver.expanded(1e-9).contains(middle),
+                "[{t0}, {t1}]: {sliver:?}"
+            );
+            let cone = c.tangent_cone(t0, t1).half_angle();
+            assert!(cone < 1e-6, "[{t0}, {t1}]: {cone}");
+            let curvature = c.curvature_range_about(t0, t1, Vec3::Z).expect("a range");
+            assert!(curvature.hi() - curvature.lo() < 1e-6, "[{t0}, {t1}]: {curvature:?}");
+        }
         // A rational arc takes the default from its cone and bound, which holds its derivatives too.
         check_curve_derivative_box(&quarter(), 0.0, 1.0);
     }

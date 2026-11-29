@@ -189,6 +189,40 @@ fn boxes_and_cones_hold_the_samples() {
 }
 
 #[test]
+fn between_the_nodes_of_two_sections_the_box_is_the_union_of_their_boxes() {
+    // Two upright segments side by side: each point between them is a convex combination of their points, so the box
+    // is the union of theirs, not the sum of the ranges of the weights taken apart (which reaches half their length
+    // beyond each end); beyond the nodes, where a weight is negative, the union widened by how far it is.
+    let up = |x: f64| {
+        LoftSection::new(
+            Curve::Line(Line::new(Vec3::new(x, 0.0, 0.0), Vec3::Z)),
+            SectionMap::Affine {
+                t_start: 0.0,
+                t_end: 106.0,
+            },
+        )
+    };
+    let s = LoftSurface::new(vec![up(0.0), up(2.0)], LoftBlend::new(&[0.0, 1.0]));
+    let between = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    let b = s.bounding_box(between);
+    assert!(
+        b.min.dist(Vec3::ZERO) < 1e-12 && b.max.dist(Vec3::new(2.0, 0.0, 106.0)) < 1e-12,
+        "{b:?}"
+    );
+    let (lo, hi) = s.extent_along(between, Vec3::Z);
+    assert!(lo.abs() < 1e-12 && (hi - 106.0).abs() < 1e-12, "{lo}, {hi}");
+    for region in [between, Box2::new(Vec2::new(0.2, -0.5), Vec2::new(0.7, 1.5))] {
+        check_surface_bounds(&s, region);
+    }
+    // A region that reaches a rounding below the node, as the box of a face on it does: the union, widened by as much.
+    let rounded = s.bounding_box(Box2::new(Vec2::new(0.0, -1e-10), Vec2::new(1.0, 1.0)));
+    assert!(rounded.min.z > -1e-6 && rounded.max.z < 106.0 + 1e-6, "{rounded:?}");
+    assert!(rounded.min.x <= -2e-10 && rounded.min.x > -1e-9, "{rounded:?}");
+    let beyond = s.bounding_box(Box2::new(Vec2::new(0.0, -0.5), Vec2::new(1.0, 1.5)));
+    assert!(beyond.min.x <= -1.0 && beyond.max.x >= 3.0, "{beyond:?}");
+}
+
+#[test]
 fn the_bounds_shrink_with_the_region() {
     for s in lofts() {
         let region = Box2::new(Vec2::new(0.2, 0.2), Vec2::new(0.8, 0.8 * top(&s)));
@@ -257,7 +291,7 @@ fn at_a_node_the_fourth_derivative_along_the_section_is_that_of_the_section() {
     for s in lofts() {
         for (section, &v) in s.sections().iter().zip(s.blend().nodes()) {
             let fourth = s.fourth_derivatives(0.37, v).expect("closed forms");
-            assert_eq!(fourth[NEXT_DERIVATIVE_ORDER], section.fourth_derivative(0.37));
+            assert_eq!(Some(fourth[NEXT_DERIVATIVE_ORDER]), section.fourth_derivative(0.37));
         }
     }
 }
@@ -265,7 +299,7 @@ fn at_a_node_the_fourth_derivative_along_the_section_is_that_of_the_section() {
 #[test]
 fn a_loft_to_a_point_has_fourth_derivatives() {
     let point = LoftSection::of_point(Vec3::new(0.0, 0.0, 3.0));
-    assert_eq!(point.fourth_derivative(0.5), Vec3::ZERO);
+    assert_eq!(point.fourth_derivative(0.5), Some(Vec3::ZERO));
     let cone = LoftSurface::new(vec![arc(), point], LoftBlend::new(&[0.0, 1.0]));
     check_fourth_derivatives(&cone, 0.4, 0.5);
 }
@@ -743,18 +777,54 @@ fn the_description_names_the_sections() {
 }
 
 #[test]
-#[should_panic(expected = "no rational NURBS curve")]
-fn a_rational_curve_is_no_section() {
+fn a_rational_curve_and_a_curve_on_a_surface_are_sections_without_fourth_derivatives() {
+    // A quarter circle as a rational quadratic, and the same quarter as the line along u at v = 1 on a cylinder of
+    // radius 1: the ruled loft between them is the lines between their points of equal share, its derivatives those
+    // of the general case, but neither curve has a fourth derivative in closed form, so neither has the loft.
     let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
     let points = vec![Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
-    let arc = NurbsCurve::new(Arc::new(knots), points, vec![1.0, 0.5, 1.0]).expect("regular");
-    LoftSection::new(
-        Curve::Nurbs(Arc::new(arc)),
+    let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
+    let rational = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, weights).expect("regular"),
+    ));
+    let cylinder = Surface::Cylinder(crate::Cylinder::new(level(0.0, Vec3::X), 1.0));
+    let on_cylinder = Curve::Surface(Arc::new(SurfaceCurve::new(
+        cylinder,
+        PCurve::Line2(Line2::new(Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0))),
+    )));
+    let a = LoftSection::new(
+        rational.clone(),
         SectionMap::Affine {
             t_start: 0.0,
             t_end: 1.0,
         },
     );
+    let b = LoftSection::new(
+        on_cylinder.clone(),
+        SectionMap::Affine {
+            t_start: FRAC_PI_4 * 2.0,
+            t_end: 0.0,
+        },
+    );
+    assert!(!a.has_fourth_derivative() && !b.has_fourth_derivative());
+    assert_eq!((a.fourth_derivative(0.5), b.fourth_derivative(0.5)), (None, None));
+    let s = LoftSurface::new(vec![a.clone(), b.clone()], LoftBlend::new(&[0.0, 1.0]));
+    assert!(!s.has_fourth_derivatives());
+    assert_eq!(s.fourth_derivatives(0.3, 0.5), None);
+    for u in [0.0, 0.3, 1.0] {
+        for v in [0.0, 0.4, 1.0] {
+            let expected = a.point(u) * (1.0 - v) + b.point(u) * v;
+            assert!(s.eval(u, v).dist(expected) < 1e-14, "{u}, {v}");
+        }
+    }
+    // Inside: the difference quotients at an end would reach onto the extensions of the curves, which are no C2.
+    for (u, v) in [(0.3, 0.4), (0.7, 0.9), (0.5, 0.0)] {
+        check_surface_derivatives(&s, u, v);
+    }
+    assert!(s.eval(1.0, 1.0).dist(on_cylinder.eval(0.0)) < 1e-14);
+    assert!(s.eval(0.0, 0.0).dist(rational.eval(0.0)) < 1e-14);
+    // A section that has its fourth derivative keeps it beside one that has none: a property of each section.
+    assert!(segment().has_fourth_derivative());
 }
 
 #[test]

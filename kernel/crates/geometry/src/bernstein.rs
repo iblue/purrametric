@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Comparison, InnerProductSpace, LowerBound, OrientedBox, Range,
+    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Box3, Comparison, InnerProductSpace, LowerBound, OrientedBox, Range,
     UpperBound, Vec2, Vec3, VectorSpace, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope,
     binomial, compare_exact, compare_with_tolerance, cos, larger_exact, largest_exact, same_parameter, smaller_exact,
     smallest_exact, sqrt,
@@ -770,6 +770,78 @@ impl<P: InnerProductSpace> Segment<P> {
         self.subdivided(self.t0, middle)
             .unproven_below(depth + 1)
             .or_else(|| self.subdivided(middle, self.t1).unproven_below(depth + 1))
+    }
+}
+
+impl Segment<Vec3> {
+    /// Boxes of C⁽ᵏ⁾ over the part [a, b] of a piece that is not rational, for k = 0 … K − 1 (entry k): the hulls of the
+    /// coefficients of its k-th hodograph cut to the part ([`derivative_coefficient_ranges`]), which hold the derivative
+    /// there as convex combinations, rounded outward. The whole piece is derived before it is cut: the hodograph of a
+    /// piece cut first to a narrow part divides the rounding of its cut by the width of the part once per order (the
+    /// part of a piece beside a knot that a range takes in by a few ulps), the cut of the derived coefficients by
+    /// nothing.
+    ///
+    /// # Preconditions
+    /// The piece is not rational; t0 < t1; t0 ≤ a ≤ b ≤ t1; K ≥ 1.
+    ///
+    /// # Cost
+    /// O(K · degree²) operations on ranges for the cuts, no allocation.
+    pub(crate) fn derivative_boxes_over<const K: usize>(&self, part: (f64, f64)) -> [Box3; K] {
+        assert!(
+            !self.rational,
+            "the boxes of the derivatives are those of a polynomial piece"
+        );
+        let n = self.degree;
+        let mut points = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
+        for (slot, &p) in points.iter_mut().zip(&self.points[..=n]) {
+            *slot = ranges_of(p);
+        }
+        let mut boxes = [Box3::empty(); K];
+        derivative_coefficient_ranges::<3, K>(&points[..=n], (self.t0, self.t1), part, |k, coefficients| {
+            boxes[k] = coefficients.iter().fold(Box3::empty(), |all, c| {
+                all.union(&Box3::new(
+                    Vec3::new(c[0].lo(), c[1].lo(), c[2].lo()),
+                    Vec3::new(c[0].hi(), c[1].hi(), c[2].hi()),
+                ))
+            });
+        });
+        boxes
+    }
+
+    /// The cone of the directions of C′ over the part [a, b] of a piece that is not rational: the cone of the corners
+    /// of the boxes of the coefficients of its hodograph cut to the part ([`derivative_coefficient_ranges`]), of which
+    /// the derivative there is a convex combination; no statement where they hold the origin. Derived before it is cut,
+    /// as [`Segment::derivative_boxes_over`].
+    ///
+    /// # Preconditions
+    /// The piece is not rational; t0 < t1; t0 ≤ a ≤ b ≤ t1.
+    ///
+    /// # Cost
+    /// O(degree²) operations on ranges for the cut and a cone of eight corners per coefficient, no allocation.
+    pub(crate) fn derivative_cone_over(&self, part: (f64, f64)) -> NormalCone {
+        assert!(
+            !self.rational,
+            "the cone of the derivative is that of a polynomial piece"
+        );
+        let n = self.degree;
+        let mut points = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
+        for (slot, &p) in points.iter_mut().zip(&self.points[..=n]) {
+            *slot = ranges_of(p);
+        }
+        let mut cone = NormalCone::all();
+        derivative_coefficient_ranges::<3, 2>(&points[..=n], (self.t0, self.t1), part, |k, coefficients| {
+            if k == 1 {
+                let corners = coefficients.iter().flat_map(|c| {
+                    Box3::new(
+                        Vec3::new(c[0].lo(), c[1].lo(), c[2].lo()),
+                        Vec3::new(c[0].hi(), c[1].hi(), c[2].hi()),
+                    )
+                    .corners()
+                });
+                cone = cone_of(corners);
+            }
+        });
+        cone
     }
 }
 

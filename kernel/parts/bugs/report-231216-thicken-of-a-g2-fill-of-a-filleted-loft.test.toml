@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-28-231216: the meowNURBS fill (G1 and G2) of the rim left by deleting a face of the filleted loft united with a tilted, filleted block, thickened by 2 in front (Thicken 1). Two edges of its rim are cross sections of a round, curves on the blend surface along its circle, which did not close on the surface: the extrusion tried as their side had the whole model as its range, and each projection onto it walked a span per quarter turn, 19 s each. The sides are now the ruled lofts between the images of the edges, with their boundary curves by construction. Took 67 s, then 0.55 s, now about 0.1 s."
+# The numbers are the kernel's, checked against the sheet: its area is 1259.04, and the volumes in front (2712.32) and behind (2324.46) sum to 4 · 1259.19, the area times twice the thickness up to the term of the curvature in t³; on both sides the volume is that sum.
+
+[[bodies]]
+name = "MeowNurbs 3 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 2712.31534987957
+area = 3051.1378865086863
+centroid = [-0.1876729379917053, -37.968674091071684, 102.31565076879052]
+
+[budget.time_ms]
+"Thicken 1" = 120

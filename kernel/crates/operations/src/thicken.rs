@@ -32,16 +32,15 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, KnotVector, Line2, NurbsCurve, NurbsSurface, PCurve, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{Box2, Vec2, Vec3, compare_exact, floored_tolerance, larger_tolerance};
+use pm_numerics::{Vec2, Vec3, compare_exact, floored_tolerance, larger_tolerance};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneRef, LaneSpec, LoopSpec, VertexId, World,
 };
 
-use crate::ruled::{SideImage, SideMiss, line_between, normal_along, ruled_side};
+use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, ruled_side};
 use crate::skin::{self, Plan, Skin, SkinCell, SkinError};
 
 /// Why a sheet has no solid of a thickness.
@@ -149,12 +148,12 @@ struct SidePlan {
 type Line = (VertexId, [usize; 2]);
 
 /// The side face at the boundary edge of `lane` between the two layers ([`SidePlan`]): the ruled side
-/// ([`ruled_side`]) on which the two images of the edge and the lines between the images of its vertices lie within
-/// the tolerance. Where a vertex splits in a skin, the line runs to the point at which the image of this edge ends.
+/// ([`ruled_side`]) between the two images of the edge, closed by the lines between the images of its vertices. Where
+/// a vertex splits in a skin, the line runs to the point at which the image of this edge ends.
 ///
 /// # Errors
-/// [`ThickenError::SidesDoNotClose`] where the images lie on a candidate but a line between the images of a vertex
-/// does not; [`ThickenError::SideFails`] where no candidate holds the images, or the edge starts and ends at one
+/// [`ThickenError::SidesDoNotClose`] where a line between the images of a vertex lies off the side by more than the
+/// tolerance; [`ThickenError::SideFails`] where the side faces no side of the sheet, or the edge starts and ends at one
 /// vertex.
 fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Result<SidePlan, ThickenError> {
     let edge = lane.edge();
@@ -166,22 +165,22 @@ fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Resul
     };
     let tol = floored_tolerance(edge.tolerance());
     let images = [layers[0].edge(edge), layers[1].edge(edge)];
-    // The lines between the images of the vertices, in the order the lane runs through them.
-    let mut lines: Vec<(Line, (Curve, f64))> = Vec::with_capacity(2);
+    // The lines between the images of the vertices, in the order the lane runs through them, each with the end of the
+    // edge it closes.
+    let mut lines: Vec<(Line, (Curve, f64), SideEnd)> = Vec::with_capacity(2);
     if let Some(ends) = ends {
         let ordered = match lane.direction() {
-            Direction::Along => ends,
-            Direction::Against => [ends[1], ends[0]],
+            Direction::Along => [(ends[0], SideEnd::Start), (ends[1], SideEnd::End)],
+            Direction::Against => [(ends[1], SideEnd::End), (ends[0], SideEnd::Start)],
         };
-        for vertex in ordered {
+        for (vertex, end) in ordered {
             let ((front, high), (back, low)) = (layers[0].end(world, vertex, edge), layers[1].end(world, vertex, edge));
             let line = line_between(low, high).ok_or(ThickenError::SidesDoNotClose(vertex))?;
-            lines.push(((vertex, [front, back]), line));
+            lines.push(((vertex, [front, back]), line, end));
         }
     }
     // The range of the edge the side has to hold: that of the edge and of both images, which share its parameter
     // where they are images of it.
-    let (behind, front) = (layers[1].distance, layers[0].distance);
     let range = (edge.t0(), edge.t1());
     // From the image behind to the one in front.
     let on_images = [1, 0].map(|k| SideImage {
@@ -190,12 +189,19 @@ fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Resul
         reversed: images[k].2,
         distance: layers[k].distance,
     });
-    let closing: Vec<(&Curve, (f64, f64))> = lines.iter().map(|(_, (line, length))| (line, (0.0, *length))).collect();
-    // The face faces away from the sheet: against the direction into the face of the edge.
-    let facing = |surface: &Surface, region: Box2| {
+    // Each from the image behind, the first, to the one in front.
+    let closing: Vec<SideClosing<'_>> = lines
+        .iter()
+        .map(|(_, (line, length), end)| SideClosing {
+            curve: line,
+            range: (0.0, *length),
+            end: *end,
+            from: 0,
+        })
+        .collect();
+    // The face faces away from the sheet: against the direction into the face of the edge, at the middle of the side.
+    let facing = |surface: &Surface, uv: Vec2| {
         let middle = (range.0 + range.1) / 2.0;
-        let at = edge.curve().eval(middle) + normal_along(lane, middle) * ((behind + front) / 2.0);
-        let (uv, _) = surface.project(at, region);
         let outwards = -lane.inward(middle);
         match compare_exact(
             surface.normal(uv.x, uv.y).dot(outwards),
@@ -208,7 +214,7 @@ fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Resul
         }
     };
     let side = ruled_side(lane, range, &on_images, &closing, tol, facing).map_err(|miss| match miss {
-        SideMiss::Images => fails,
+        SideMiss::Facing => fails,
         SideMiss::Closing(k) => ThickenError::SidesDoNotClose(lines[k].0.0),
     })?;
     let [at_back, in_front] = <[PCurve; 2]>::try_from(side.images).expect("two images");
@@ -219,7 +225,7 @@ fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Resul
         facing: side.facing,
         images: [in_front, at_back],
         lines: <[PCurve; 2]>::try_from(side.closing).ok(),
-        ends: <[Line; 2]>::try_from(lines.iter().map(|(line, _)| *line).collect::<Vec<_>>()).ok(),
+        ends: <[Line; 2]>::try_from(lines.iter().map(|(line, _, _)| *line).collect::<Vec<_>>()).ok(),
         deviation: side.deviation,
     })
 }

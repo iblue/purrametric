@@ -222,7 +222,9 @@ impl Axis<'_> {
     /// Visits the pieces over [t0, t1] in the order of t: periodic the knot intervals of each period the range
     /// meets; open the ray and the transition at the start, the knot intervals, the transition and the ray at the
     /// end, each where the end is continued. A sliver ([`is_sliver`]) is left out unless the range is that short itself:
-    /// its points lie within the resolution of the end of the piece next to it. Beyond an end that is not continued
+    /// its points lie within the resolution of the end of the piece next to it. Where every piece of the range is a
+    /// sliver (a range that takes in a knot by a rounding to either side), no piece next to them holds their points,
+    /// and the slivers are visited after all. Beyond an end that is not continued
     /// there is no piece: the range is held at that end first ([`Axis::held_part`]), so that a range whose part within
     /// the knots is a sliver, or that lies beyond such an end within the parameter resolution, is that short itself and
     /// visits its piece at the end, instead of none.
@@ -239,11 +241,29 @@ impl Axis<'_> {
         );
         let (t0, t1) = self.held_part(t0, t1);
         let short = is_sliver(t0, t1);
-        let mut visit = |p: Piece| {
+        // The slivers left out, at most one at each end of the range, in their order; visited where nothing else is.
+        let mut held: [Option<Piece>; 2] = [None, None];
+        let mut visited = false;
+        let mut visit_some = |p: Piece| {
             if short || !is_sliver(p.lo, p.hi) {
+                visited = true;
                 visit(p);
+            } else if held[0].is_none() {
+                held[0] = Some(p);
+            } else {
+                held[1] = Some(p);
             }
         };
+        self.visit_pieces(t0, t1, &mut visit_some);
+        if !visited {
+            for p in held.into_iter().flatten() {
+                visit(p);
+            }
+        }
+    }
+
+    /// The pieces of [`Axis::pieces`] over the held part [t0, t1], slivers included.
+    fn visit_pieces(&self, t0: f64, t1: f64, mut visit: impl FnMut(Piece)) {
         if let Some(period) = self.knots.period() {
             assert!(
                 t0.is_finite() && t1.is_finite(),
@@ -600,6 +620,34 @@ mod tests {
             vec![(Kind::Interval(6), 4.0, 4.0)]
         );
         assert_eq!(parts(-reach, -reach / 2.0), vec![(Kind::Interval(3), 0.0, 0.0)]);
+    }
+
+    #[test]
+    fn a_range_of_slivers_about_a_knot_visits_them_where_nothing_else_holds_their_points() {
+        // The general case: a sliver beside a wide part is left out, the part beside it holds its points. The special
+        // one: a range that takes in an inner knot by a sliver to each side, wider than a sliver itself, has no wide
+        // part, and visits both slivers instead of none.
+        let knots = open();
+        let axis = Axis {
+            knots: &knots,
+            transition: [None, None],
+        };
+        let parts = |t0: f64, t1: f64| {
+            let mut out = Vec::new();
+            axis.pieces(t0, t1, |p| out.push((p.kind, p.lo, p.hi)));
+            out
+        };
+        let sliver = pm_numerics::parameter_resolution_at(1.0) / 2.0;
+        assert_eq!(parts(1.0 - sliver, 2.0), vec![(Kind::Interval(4), 1.0, 2.0)]);
+        let about = 1.5 * sliver;
+        assert!(!is_sliver(1.0 - about, 1.0 + about) && is_sliver(1.0 - about, 1.0));
+        assert_eq!(
+            parts(1.0 - about, 1.0 + about),
+            vec![
+                (Kind::Interval(3), 1.0 - about, 1.0),
+                (Kind::Interval(4), 1.0, 1.0 + about)
+            ]
+        );
     }
 
     #[test]

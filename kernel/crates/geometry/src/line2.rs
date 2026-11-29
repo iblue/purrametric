@@ -1,6 +1,8 @@
 //! The line in the parameter plane: c(t) = origin + t·direction, with a direction of any length.
 
-use pm_numerics::{Box2, Range, Vec2, equal_exact};
+use std::cmp::Ordering;
+
+use pm_numerics::{Box2, Range, Vec2, compare_exact, equal_exact};
 
 use crate::analytic_box::{box2, segment};
 use crate::derivatives::PCurveDerivatives;
@@ -52,6 +54,43 @@ impl Line2 {
     /// `a` is not zero; both are finite.
     pub fn reparametrized(&self, a: f64, b: f64) -> Line2 {
         Line2::new(self.origin + self.direction * b, self.direction * a)
+    }
+
+    /// The parameter length after which the line comes back to the same point of a surface whose periods in u and v
+    /// are `periods`: on a parameter line of a periodic direction (the direction has exactly no component across it),
+    /// one period along it divided by the speed along it, the line staying on the one parameter line, which closes
+    /// on the surface after one period. Empty for every other line: an oblique one moves across as it runs along, and
+    /// a winding that comes out of a slope over a length is a whole number of periods only up to rounding. Where both
+    /// directions are periodic and the line runs along u, the period in u.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Line2;
+    /// use pm_numerics::Vec2;
+    /// use std::f64::consts::TAU;
+    ///
+    /// // Along v at a speed of 2 on a surface closed in v: around once over the length π.
+    /// let along_v = Line2::new(Vec2::new(0.5, 1.0), Vec2::new(0.0, 2.0));
+    /// assert_eq!(along_v.closes_after((None, Some(TAU))), Some(TAU / 2.0));
+    /// assert_eq!(along_v.closes_after((Some(TAU), None)), None);
+    /// ```
+    pub fn closes_after(&self, periods: (Option<f64>, Option<f64>)) -> Option<f64> {
+        let d = self.direction;
+        let none_across = |across: f64| {
+            compare_exact(
+                across,
+                0.0,
+                "a component of a direction as constructed: a parameter line has exactly none across",
+            ) == Ordering::Equal
+        };
+        match periods {
+            (Some(pu), _) if none_across(d.y) => Some(pu / d.x.abs()),
+            (_, Some(pv)) if none_across(d.x) => Some(pv / d.y.abs()),
+            _ => None,
+        }
     }
 }
 
@@ -132,6 +171,27 @@ mod tests {
         let b = l.bounding_box(f64::NEG_INFINITY, 0.0);
         assert_eq!(b.min, Vec2::new(1.0, f64::NEG_INFINITY));
         assert_eq!(b.max, Vec2::new(1.0, -2.0));
+    }
+
+    #[test]
+    fn a_parameter_line_of_a_periodic_direction_closes_after_one_period_over_its_speed() {
+        use std::f64::consts::TAU;
+        let along_u = Line2::new(Vec2::new(0.5, 1.0), Vec2::new(-4.0, 0.0));
+        let along_v = Line2::new(Vec2::new(0.5, 1.0), Vec2::new(0.0, 2.0));
+        let oblique = Line2::new(Vec2::new(0.5, 1.0), Vec2::new(1e-300, 2.0));
+        assert_eq!(along_u.closes_after((Some(TAU), None)), Some(TAU / 4.0));
+        assert_eq!(along_v.closes_after((None, Some(TAU))), Some(TAU / 2.0));
+        // Closed in both directions: each line closes by the period along it.
+        assert_eq!(along_u.closes_after((Some(TAU), Some(1.0))), Some(TAU / 4.0));
+        assert_eq!(along_v.closes_after((Some(1.0), Some(TAU))), Some(TAU / 2.0));
+        // Across the periodic direction only, oblique by however little, or on a surface without a period: none.
+        assert_eq!(along_u.closes_after((None, Some(TAU))), None);
+        assert_eq!(along_v.closes_after((Some(TAU), None)), None);
+        assert_eq!(oblique.closes_after((Some(TAU), Some(TAU))), None);
+        assert_eq!(along_v.closes_after((None, None)), None);
+        // The general case: after that length the line has moved by exactly one period along its direction.
+        let t = along_v.closes_after((None, Some(TAU))).expect("closes");
+        assert_eq!(along_v.eval(0.3 + t) - along_v.eval(0.3), Vec2::new(0.0, TAU));
     }
 
     #[test]

@@ -11,16 +11,17 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    Box2, Box3, Comparison, MODEL_EXTENT, Placement, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact,
+    Box2, Box3, Comparison, MODEL_EXTENT, Placement, Range, SolveError, Transform, UpperBound, Vec2, Vec3, clamp_exact,
     compare_exact, compare_parameters, compare_with_tolerance, is_finite_range, is_sliver, larger_exact, largest_exact,
     parameter_resolution_at, part_at, part_bound, same_parameter, smaller_exact, total_order_key,
 };
 
 use crate::approximation::{composed_surface_bounds, half_widths, second_derivative_bounds};
+use crate::bernstein::cone_of;
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::{CurveDomain, SurfaceSide};
-use crate::eval::{CurveEval, NoRegion, PCurveEval, SurfaceEval};
+use crate::eval::{CurveEval, NoRegion, PCurveEval, SurfaceEval, derivative_box_from};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::periodic::periods_between;
@@ -163,9 +164,10 @@ impl SurfaceCurve {
         }
     }
 
-    /// The curve of [`SurfaceCurve::new`], which closes on the surface with the period `period`: for a line in the
-    /// parameter plane that winds around a surface in a whole number of turns, which a line cannot say, as no winding
-    /// comes out exact from a slope of a turn over a length.
+    /// The curve of [`SurfaceCurve::new`], which closes on the surface with the period `period`: for an oblique line
+    /// in the parameter plane that winds around a surface in a whole number of turns, which a line cannot say, as no
+    /// winding comes out exact from a slope of a turn over a length. A parameter line of a periodic direction says it
+    /// itself ([`crate::Line2::closes_after`]).
     ///
     /// # Preconditions
     /// The curve repeats on the surface with the period `period`, which is positive.
@@ -191,6 +193,73 @@ impl SurfaceCurve {
     /// The curve in the parameter plane of the surface.
     pub fn pcurve(&self) -> &PCurve {
         &self.pcurve
+    }
+
+    /// The period the curve closes with on the surface where it does not follow from the curve in the parameter plane
+    /// alone: the one its creator gave ([`SurfaceCurve::closing`]), or that of a parameter line of a periodic direction
+    /// of the surface ([`crate::Line2::closes_after`]). Empty otherwise.
+    ///
+    /// # Cost
+    /// O(1).
+    fn closes_by_definition(&self) -> Option<f64> {
+        self.closes.or_else(|| match &self.pcurve {
+            PCurve::Line2(line) => line.closes_after(self.surface.periods()),
+            _ => None,
+        })
+    }
+
+    /// Bounds of |S_uu|, |S_uv| and |S_vv| of the surface over `region`: per span of the surface in it
+    /// ([`SurfaceEval::spans`]) from the values at its middle and the bounds of the third derivatives over it
+    /// ([`second_derivative_bounds`]), the largest over the spans. Within a span the second derivatives are Lipschitz
+    /// with the bounds of the third ones; across the line between two spans they may jump (where the extension of a
+    /// NURBS beyond its knots is C2, and one order lower on an offset of it), and are bounded on either side. A span
+    /// without width adds nothing: the spans beside it hold its line. Empty where the surface has no bounds of the third
+    /// derivatives over a span.
+    ///
+    /// # Preconditions
+    /// `region` is finite and not empty.
+    ///
+    /// # Cost
+    /// Per span in the region the second derivatives at its middle and the bounds of the third ones over it; two
+    /// allocations for the spans.
+    fn second_partial_bounds(&self, region: Box2) -> Option<[UpperBound; 3]> {
+        let (us, vs) = self.surface.spans(region);
+        let wide =
+            |w: &[f64]| compare_exact(w[0], w[1], "the bounds of a span as the surface gives them") == Ordering::Less;
+        let mut largest = [UpperBound::ZERO; 3];
+        for u in us.windows(2).filter(|w| wide(w)) {
+            for v in vs.windows(2).filter(|w| wide(w)) {
+                let span = Box2::new(Vec2::new(u[0], v[0]), Vec2::new(u[1], v[1]));
+                let higher = self.surface.higher_derivative_bounds(span)?;
+                let middle = span.center();
+                let (a, b) = half_widths(span, middle);
+                let at = self.surface.derivatives(middle.x, middle.y, 2);
+                let second = second_derivative_bounds(&at, higher.third, a, b).map(UpperBound::new);
+                largest = std::array::from_fn(|k| largest[k].larger(second[k]));
+            }
+        }
+        Some(largest)
+    }
+
+    /// A box of every C′(t) over [t0, t1] by the mean value theorem: C′(t) lies within B₂ · |t − m| of C′(m) at the
+    /// middle m, B₂ the bound of |C″| over the range ([`CurveEval::derivative_bounds_to_fourth`]), so in the cube about
+    /// C′(m) of half the width B₂ · (t1 − t0) / 2. It shrinks with the range, linearly about a derivative that does not
+    /// vanish, which a box from a cone of directions and a bound of the speed never does. Empty where the range is not
+    /// finite or the curve has no bound of C″ over it.
+    ///
+    /// # Cost
+    /// One evaluation of the first derivative and the bounds of the derivatives of the curve over the range.
+    fn mean_value_derivative_box(&self, t0: f64, t1: f64) -> Option<Box3> {
+        if !is_finite_range(t0, t1) {
+            return None;
+        }
+        let [_, second, _, _] = self.derivative_bounds_to_fourth(t0, t1)?;
+        let reach = (second * UpperBound::new((t1 - t0) / 2.0)).value();
+        if !reach.is_finite() {
+            return None;
+        }
+        let middle = self.derivatives((t0 + t1) / 2.0, 1).at(1);
+        Some(Box3::from_point(middle).expanded(reach))
     }
 
     /// The region of the parameter plane over which the surface bounds the curve over [t0, t1]: the box of the curve
@@ -537,12 +606,15 @@ impl CurveEval for SurfaceCurve {
         self.surface.derivatives(uv.x, uv.y, order).along_curve(&c)
     }
 
-    /// The period of the curve in the parameter plane if it is closed there; otherwise the repeat of a curve wound
-    /// by whole periods of the surface ([`PCurveEval::repeat_shift`]), which closes on it: the contact curve of a blend
-    /// around a closed edge, wound once along u on the blend surface. Exact: a winding that is a whole multiple of a
-    /// period only up to rounding is no closure.
+    /// The period the curve closes with by its construction ([`SurfaceCurve::closing`]) or by its definition: a
+    /// parameter line of a periodic direction of the surface (a line in the parameter plane with exactly no component
+    /// across it, [`crate::Line2::closes_after`]), such as the cross section of a blend along v, a circle; or the period of the
+    /// curve in the parameter plane if it is closed there; otherwise the repeat of a curve wound by whole periods of the
+    /// surface ([`PCurveEval::repeat_shift`]), which closes on it: the contact curve of a blend around a closed edge,
+    /// wound once along u on the blend surface. Exact: a winding that is a whole multiple of a period only up to
+    /// rounding is no closure.
     fn period(&self) -> Option<f64> {
-        if let Some(period) = self.closes.or(self.pcurve.period()) {
+        if let Some(period) = self.closes_by_definition().or(self.pcurve.period()) {
             return Some(period);
         }
         let repeat = self.pcurve.repeat()?;
@@ -564,16 +636,41 @@ impl CurveEval for SurfaceCurve {
         (whole(winding.x, pu) && whole(winding.y, pv)).then_some(repeat)
     }
 
-    /// That of the curve in the parameter plane: a wound one repeats on a periodic surface.
+    /// The period the curve closes with by its construction or as a parameter line of a periodic direction
+    /// ([`CurveEval::period`]); otherwise that of the curve in the parameter plane: a wound one repeats on a periodic
+    /// surface.
     fn repeat(&self) -> Option<f64> {
-        self.closes.or(self.pcurve.repeat())
+        self.closes_by_definition().or(self.pcurve.repeat())
     }
 
-    /// No statement: C′ mixes the directions of the surface with those of the curve in its parameter plane, and the
-    /// traits bound only the lengths of the derivatives of a surface over a region, not their directions. A curve on
-    /// a surface is therefore no profile of an extrusion.
-    fn tangent_cone(&self, _t0: f64, _t1: f64) -> NormalCone {
-        NormalCone::all()
+    /// The cone of the box of the derivatives by the mean value theorem ([`SurfaceCurve::mean_value_derivative_box`]),
+    /// where that box exists and holds no zero derivative; otherwise no statement: C′ mixes the directions of the
+    /// surface with those of the curve in its parameter plane, and over a long range the bound of C″ no longer keeps
+    /// them apart from the opposite ones.
+    fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
+        match self.mean_value_derivative_box(t0, t1) {
+            Some(derivatives) if !derivatives.contains(Vec3::ZERO) => cone_of(derivatives.corners().into_iter()),
+            _ => NormalCone::all(),
+        }
+    }
+
+    /// The box of the default ([`derivative_box_from`] of no direction and the bound of the speed), narrowed per
+    /// coordinate to that by the mean value theorem ([`SurfaceCurve::mean_value_derivative_box`]) where it exists:
+    /// both hold every C′ over the range, so their meet does; where rounding leaves them apart, the mean value box.
+    fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
+        let wide = derivative_box_from(NormalCone::all(), self.derivative_bound(t0, t1));
+        let Some(narrow) = self.mean_value_derivative_box(t0, t1) else {
+            return wide;
+        };
+        let meet = |k: usize| {
+            let (a, b) = (
+                Range::new(wide.min.component(k), wide.max.component(k)),
+                Range::new(narrow.min.component(k), narrow.max.component(k)),
+            );
+            a.meet_exact(b).unwrap_or(b)
+        };
+        let [x, y, z] = [meet(0), meet(1), meet(2)];
+        Box3::new(Vec3::new(x.lo(), y.lo(), z.lo()), Vec3::new(x.hi(), y.hi(), z.hi()))
     }
 
     /// The chain rule: C′ = S_u · u′ + S_v · v′, so |C′| ≤ L_u · U + L_v · V with the bounds L_u, L_v of the surface
@@ -590,9 +687,11 @@ impl CurveEval for SurfaceCurve {
 
     /// By the chain rule in two variables ([`composed_surface_bounds`]) from the bounds of the curve in the parameter
     /// plane per coordinate ([`PCurveEval::derivative_bounds_to_fourth`]) and those of the surface over the box of that
-    /// curve: of the first derivatives ([`SurfaceEval::derivative_bounds`]), of the second ones from their values at
-    /// the middle of the box and the bounds of the third ones ([`second_derivative_bounds`]), of the third and the
-    /// fourth ones ([`SurfaceEval::higher_derivative_bounds`]). A line in the parameter plane asks for the derivatives
+    /// curve: of the first derivatives ([`SurfaceEval::derivative_bounds`]), of the second ones span by span of the
+    /// surface ([`SurfaceCurve::second_partial_bounds`]), of the third and the fourth ones
+    /// ([`SurfaceEval::higher_derivative_bounds`]). Where the second derivatives of the surface jump in the box, its
+    /// bounds of the third ones are ∞, and so are those of C‴ and C⁗, while C″ keeps the bound of its values on either
+    /// side. A line in the parameter plane asks for the derivatives
     /// of the surface along its direction only. Empty where the curve in the parameter plane or the surface has no
     /// bounds over the box. A curve on a plane, a cylinder, a cone or a sphere has these bounds too; that the searches
     /// take it by no Taylor pieces is the property of the curve ([`crate::Curve::has_taylor_pieces`]), which those who
@@ -613,10 +712,7 @@ impl CurveEval for SurfaceCurve {
         };
         let first = self.surface.derivative_bounds(region)?;
         let higher = self.surface.higher_derivative_bounds(region)?;
-        let middle = region.center();
-        let (a, b) = half_widths(region, middle);
-        let second = second_derivative_bounds(&self.surface.derivatives(middle.x, middle.y, 2), higher.third, a, b);
-        let [uu, uv, vv] = second.map(UpperBound::new);
+        let [uu, uv, vv] = self.second_partial_bounds(region)?;
         let [t0, t1, t2, t3] = higher.third;
         let zero = UpperBound::ZERO;
         let partials = [
@@ -874,14 +970,14 @@ impl fmt::Display for SurfaceCurve {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::TAU;
+    use std::f64::consts::{PI, TAU};
 
     use pm_numerics::Vec2;
 
     use super::*;
     use crate::test_support::{
-        check_curve_bounds, check_curve_derivative_bound, check_curve_derivative_box, check_curve_derivatives,
-        check_curve_transform, motion,
+        check_curve_bounds, check_curve_bounds_to_fourth, check_curve_derivative_bound, check_curve_derivative_box,
+        check_curve_derivatives, check_curve_transform, motion,
     };
     use crate::{Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere, Torus};
 
@@ -982,7 +1078,6 @@ mod tests {
 
     #[test]
     fn the_bounds_of_the_higher_derivatives_hold_by_the_chain_rule_on_every_analytic_surface() {
-        use crate::test_support::check_curve_bounds_to_fourth;
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
         let surfaces = [
             Surface::Plane(Plane::new(frame)),
@@ -1009,7 +1104,6 @@ mod tests {
 
     #[test]
     fn the_bounds_of_a_curve_hold_at_the_pole_of_a_sphere_and_the_apex_of_a_cone_and_are_none_beyond_the_domain() {
-        use crate::test_support::check_curve_bounds_to_fourth;
         use std::f64::consts::FRAC_PI_2;
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
         let line = |origin: Vec2, direction: Vec2| PCurve::Line2(Line2::new(origin, direction));
@@ -1377,18 +1471,82 @@ mod tests {
     }
 
     #[test]
-    fn the_derivative_box_from_the_tangent_cone_and_the_bound_holds_the_derivatives() {
-        // The default of a type without a closed form: the directions of its tangent cone times the speeds up to its
-        // bound, which holds the origin.
+    fn the_derivative_box_by_the_mean_value_theorem_holds_the_derivatives_and_shrinks_with_the_range() {
+        // On the helix of speed √(1.2² + 0.8²) the derivative turns about the axis: over a short range its box lies
+        // about the derivative at the middle, away from the origin, and so does the tangent cone; over a long one the
+        // box of the speed alone, which holds the origin, bounds it, and the cone says nothing.
         let h = helix();
-        for (t0, t1) in [(-1.0, 4.0), (0.2, 0.9), (2.0, 2.0)] {
+        for (t0, t1) in [(-1.0, 4.0), (0.2, 0.9), (2.0, 2.1), (2.0, 2.0)] {
             check_curve_derivative_box(&h, t0, t1);
-            assert!(h.derivative_box(t0, t1).contains(Vec3::ZERO));
+            let cone = h.tangent_cone(t0, t1);
+            for t in [t0, (t0 + t1) / 2.0, t1] {
+                let d = h.derivative(t).normalized().expect("regular");
+                assert!(cone.contains(d), "the direction at {t} in the cone over [{t0}, {t1}]");
+            }
         }
+        assert!(h.derivative_box(-1.0, 4.0).contains(Vec3::ZERO));
+        assert!(h.tangent_cone(-1.0, 4.0).half_angle() >= std::f64::consts::PI);
+        for (t0, t1) in [(0.2, 0.9), (2.0, 2.1)] {
+            assert!(!h.derivative_box(t0, t1).contains(Vec3::ZERO), "over [{t0}, {t1}]");
+            assert!(h.tangent_cone(t0, t1).half_angle() < std::f64::consts::FRAC_PI_2);
+        }
+        let (long, short) = (h.derivative_box(2.0, 2.4), h.derivative_box(2.0, 2.1));
+        assert!(short.diagonal() < long.diagonal(), "the box shrinks with the range");
         let w = winding();
         for (t0, t1) in ranges() {
             check_curve_derivative_box(&w, t0, t1);
         }
+    }
+
+    /// The offset by 0.1 of a bicubic surface over [0, 1]² with a knot at v = 0.5 and a bump: a surface whose second
+    /// derivatives may jump across v = 0.5, where its base is C2.
+    fn offset_of_a_bump() -> Surface {
+        let ku =
+            Arc::new(crate::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+        let kv = Arc::new(
+            crate::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("knots"),
+        );
+        let points = (0..4)
+            .flat_map(|i| {
+                (0..5).map(move |j| {
+                    let height = [0.0, 0.3, -0.2, 0.4, 0.0][j] * if (1..=2).contains(&i) { 1.0 } else { 0.2 };
+                    Vec3::new(f64::from(i) / 3.0, f64::from(j as u8) / 4.0, height)
+                })
+            })
+            .collect();
+        let patch = crate::NurbsSurface::new(ku, kv, points, Vec::new()).expect("a regular patch");
+        let offset = crate::OffsetSurface::on(Surface::Nurbs(Arc::new(patch)), 0.1).expect("an offset");
+        Surface::Offset(Arc::new(offset))
+    }
+
+    #[test]
+    fn a_curve_across_a_knot_line_of_the_base_of_an_offset_keeps_the_bound_of_its_second_derivative() {
+        // Along the knot line v = 0.5, crossing it by 10⁻⁶ to each side, as the curve of an edge on a knot line or on
+        // the end of the knots does within the accuracy of its fit: the second derivatives of the offset may jump there,
+        // so C‴ has no bound, but C″ is bounded on either side and C′ stays in its box by the mean value theorem.
+        let surface = offset_of_a_bump();
+        let across = SurfaceCurve::new(
+            surface.clone(),
+            PCurve::Line2(Line2::new(Vec2::new(0.2, 0.5 - 1e-6), Vec2::new(0.5, 2e-6))),
+        );
+        let bounds = across.derivative_bounds_to_fourth(0.0, 1.0).expect("bounds");
+        assert!(bounds[1].is_finite() && !bounds[2].is_finite(), "{bounds:?}");
+        check_curve_bounds_to_fourth(&across, 0.0, 1.0);
+        for (t0, t1) in [(0.0, 1.0), (0.4, 0.45)] {
+            check_curve_derivative_box(&across, t0, t1);
+        }
+        assert!(!across.derivative_box(0.4, 0.45).contains(Vec3::ZERO));
+        // The general case within one span: span by span is the bound over the region itself.
+        let inside = Box2::new(Vec2::new(0.2, 0.3), Vec2::new(0.7, 0.4));
+        let middle = inside.center();
+        let (a, b) = half_widths(inside, middle);
+        let third = surface.higher_derivative_bounds(inside).expect("bounds").third;
+        let whole = second_derivative_bounds(&surface.derivatives(middle.x, middle.y, 2), third, a, b);
+        let by_span = across
+            .second_partial_bounds(inside)
+            .expect("bounds")
+            .map(UpperBound::value);
+        assert_eq!(by_span, whole);
     }
 
     #[test]
@@ -1423,6 +1581,45 @@ mod tests {
             cone,
             PCurve::Line2(Line2::new(Vec2::new(0.5, 3.0), Vec2::new(0.0, -direction))),
         )
+    }
+
+    #[test]
+    fn a_parameter_line_of_a_periodic_direction_closes_on_its_surface() {
+        // Along u at the speed 2 on a cylinder of radius 2 the line is the circle at v = 1, around once over π; along
+        // the axis, and oblique (a helix), it does not close.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        let on = |direction: Vec2| {
+            SurfaceCurve::new(
+                cylinder.clone(),
+                PCurve::Line2(Line2::new(Vec2::new(0.3, 1.0), direction)),
+            )
+        };
+        let around = on(Vec2::new(2.0, 0.0));
+        assert_eq!(around.period(), Some(PI));
+        assert_eq!(around.repeat(), Some(PI));
+        for t in [-1.0, 0.0, 1.3, 4.0] {
+            assert!(around.eval(t + PI).dist(around.eval(t)) < 1e-12, "closed at {t}");
+            let p = around.eval(t);
+            assert!(
+                (p.z - 1.0).abs() < 1e-12 && (Vec2::new(p.x, p.y).length() - 2.0).abs() < 1e-12,
+                "on the circle at {t}"
+            );
+        }
+        let range = around.domain(f64::NEG_INFINITY, f64::INFINITY);
+        assert_eq!(range.range, Some(Range::new(f64::NEG_INFINITY, f64::INFINITY)));
+        assert_eq!(on(Vec2::new(0.0, 1.0)).period(), None, "along the axis");
+        assert_eq!(on(Vec2::new(0.0, 1.0)).repeat(), None, "along the axis");
+        assert_eq!(on(Vec2::new(2.0, 1e-300)).period(), None, "oblique, if by little");
+        assert_eq!(helix().period(), None, "a helix");
+        // On a torus, closed in both directions, the line along v closes after the period of v over its speed.
+        let torus = Surface::Torus(Torus::new(frame, 5.0, 1.0));
+        let meridian = SurfaceCurve::new(
+            torus,
+            PCurve::Line2(Line2::new(Vec2::new(0.3, 1.0), Vec2::new(0.0, -0.5))),
+        );
+        assert_eq!(meridian.period(), Some(2.0 * TAU));
+        assert!(meridian.eval(0.7 + 2.0 * TAU).dist(meridian.eval(0.7)) < 1e-12);
     }
 
     #[test]

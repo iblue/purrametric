@@ -20,14 +20,14 @@
         54.6993663693119
       ],
       "min": [
-        -59.30387352029122,
-        -59.303873520228436,
+        -39.949624580497485,
+        -39.949624580497485,
         0.0
       ],
       "max": [
-        59.30387352029122,
-        76.45999080346606,
-        96.00000000030046
+        39.949624580497485,
+        39.949624580497485,
+        96.00000000029978
       ],
       "faceNames": [
         "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
@@ -78,22 +78,22 @@
       "counters": {
         "BandParts": 28,
         "CandidatePairs": 13,
-        "Classifications": 150,
-        "CurveEvaluations": 154841,
+        "Classifications": 137,
+        "CurveEvaluations": 151991,
         "CurveSurfaceIntersections": 22,
         "FaceIntersections": 5,
         "Fits": 14,
         "IsolationParts": 118,
         "LeafCopies": 13,
         "MarchingSteps": 97,
-        "NewtonSolves": 5075,
-        "NewtonSteps": 10709,
-        "NotConverged": 79,
-        "Projections": 2442,
+        "NewtonSolves": 5007,
+        "NewtonSteps": 10601,
+        "NotConverged": 71,
+        "Projections": 2395,
         "QuadratureIntervals": 101,
-        "RootSteps": 170,
+        "RootSteps": 71,
         "SubdivisionPairs": 1771,
-        "SurfaceEvaluations": 76004,
+        "SurfaceEvaluations": 74588,
         "SurfaceIntersections": 5
       }
     }

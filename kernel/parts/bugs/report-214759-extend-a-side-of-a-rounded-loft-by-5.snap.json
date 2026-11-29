@@ -15,19 +15,19 @@
       "volume": 0.0,
       "area": 25328.26314260529,
       "centroid": [
-        1.1158185754169665,
-        -2.750198711060243,
-        53.00000000308886
+        0.0,
+        1.412348736548303,
+        53.00000000308885
       ],
       "min": [
-        -78.05810473488695,
-        -83.52544996149719,
+        -49.59990148811081,
+        -46.775204015014204,
         0.0
       ],
       "max": [
-        80.28974188572089,
-        78.0250525393767,
-        106.00000000617771
+        49.59990148811081,
+        49.59990148811081,
+        106.0000000061777
       ],
       "faceNames": [
         "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
@@ -68,7 +68,7 @@
         "BandParts": 1,
         "BlendSections": 82,
         "Classifications": 14,
-        "CurveEvaluations": 16583,
+        "CurveEvaluations": 16589,
         "CurveSurfaceIntersections": 3,
         "Fits": 3,
         "IsolationParts": 90,
@@ -79,7 +79,7 @@
         "Projections": 875,
         "QuadratureIntervals": 60,
         "RootSteps": 350,
-        "SurfaceEvaluations": 7633,
+        "SurfaceEvaluations": 7639,
         "SurfaceIntersections": 2
       }
     },

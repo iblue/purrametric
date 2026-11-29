@@ -64,7 +64,7 @@ use pm_topology::{
 };
 use pm_trace::{Module, Span, Trace};
 
-use crate::ruled::{SideImage, SideMiss, line_between, normal_along, on_side, ruled_side};
+use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, normal_along, on_side, ruled_side};
 
 mod gap;
 mod split;
@@ -1802,17 +1802,28 @@ fn step_plan(
         // At the end of the image on a, then at the other end, where the image on b arrives.
         vec![corner_at(end_a, on_a)?, corner_at(1 - end_a, on_b)?]
     };
-    let closing: Vec<(&Curve, (f64, f64))> = corners
+    // The first corner closes the step where the image on a (the first image) arrives, the second where that on b
+    // does; a corner runs along its direction in the step from the image that arrives at it.
+    let closing: Vec<SideClosing<'_>> = corners
         .iter()
-        .map(|&(vertex, k, _)| {
+        .zip([(end_a, 0), (1 - end_a, 1)])
+        .map(|(&(vertex, k, direction), (end, arriving))| {
             let corner = &vertices[&vertex].corners[k];
-            (&corner.curve, corner.range)
+            SideClosing {
+                curve: &corner.curve,
+                range: corner.range,
+                end: if end == 0 { SideEnd::Start } else { SideEnd::End },
+                from: match direction {
+                    Direction::Along => arriving,
+                    Direction::Against => 1 - arriving,
+                },
+            }
         })
         .collect();
     let tol = floored_tolerance(larger_tolerance(on_a.1.tol, on_b.1.tol));
     let (curve_a, range_a) = (&on_a.1.curve, on_a.2);
     // The face lies left of its lanes: from the image on a towards that on b, along the normal by db − da.
-    let facing = |surface: &Surface, region: Box2| {
+    let facing = |surface: &Surface, uv: Vec2| {
         let middle = (range_a.0 + range_a.1) / 2.0;
         let tangent = curve_a.derivatives(middle, 1).at(1);
         let tangent = match dir_a {
@@ -1820,7 +1831,6 @@ fn step_plan(
             Direction::Against => -tangent,
         };
         let towards = normal_along(a, (edge.t0() + edge.t1()) / 2.0) * (db - da);
-        let (uv, _) = surface.project(curve_a.eval(middle), region);
         match compare_exact(
             surface.normal(uv.x, uv.y).cross(tangent).dot(towards),
             0.0,

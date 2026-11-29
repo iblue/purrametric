@@ -21,13 +21,13 @@
       ],
       "min": [
         -7.364143391770991,
-        -81.2788281614276,
-        -87.88764421126288
+        -56.91005389142834,
+        -54.03449558828964
       ],
       "max": [
         71.43627980186969,
-        100.38291681622043,
-        67.19008233346568
+        57.06095873473114,
+        44.1238359478382
       ],
       "faceNames": [
         "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1)))",
@@ -88,7 +88,7 @@
         "BandParts": 4,
         "BlendSections": 754,
         "Classifications": 64,
-        "CurveEvaluations": 103378,
+        "CurveEvaluations": 103397,
         "CurveSurfaceIntersections": 9,
         "Fits": 16,
         "IsolationParts": 523,
@@ -99,7 +99,7 @@
         "Projections": 2818,
         "QuadratureIntervals": 517,
         "RootSteps": 892,
-        "SurfaceEvaluations": 58531,
+        "SurfaceEvaluations": 58538,
         "SurfaceIntersections": 8
       }
     },
@@ -108,7 +108,7 @@
       "counters": {
         "BlendSections": 1120,
         "Classifications": 99,
-        "CurveEvaluations": 97408,
+        "CurveEvaluations": 96810,
         "CurveSurfaceIntersections": 55,
         "Fits": 96,
         "IsolationParts": 78,
@@ -120,7 +120,7 @@
         "Projections": 3837,
         "QuadratureIntervals": 5809,
         "RootSteps": 1010,
-        "SurfaceEvaluations": 85071,
+        "SurfaceEvaluations": 84749,
         "SurfaceIntersections": 1
       }
     }

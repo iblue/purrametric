@@ -2,7 +2,8 @@
 //! n + 1 pieces of curves, one per section. u runs along the pieces over [0, 1], v from section to section over the
 //! nodes v₀ < … < vₙ.
 //!
-//! - **The pieces** ([`LoftSection`]): per section a curve of a sketch and the map φⱼ from u to its parameter
+//! - **The pieces** ([`LoftSection`]): per section a curve (of a sketch, or an image of an edge between whose images
+//!   a side is ruled) and the map φⱼ from u to its parameter
 //!   ([`SectionMap`]), strictly monotone, affine or a monotone cubic. The map decides which point of a section belongs
 //!   to which point of the next, so it decides the shape; where every section is smooth at a matched vertex, a cubic
 //!   map gives both pieces beside it the same S_u there, and the side faces join tangentially.
@@ -724,9 +725,9 @@ impl SectionMap {
 /// on ([`LoftSurface::straight_beyond`]). The surface reads its sections only through the
 /// methods of this type.
 ///
-/// Invariant: the curve of a piece is a line, a circle, an ellipse or a NURBS curve that is not rational (the sections
-/// come from sketches), and its map is valid ([`SectionMap`]); a point is finite. Established by [`LoftSection::new`]
-/// and [`LoftSection::of_point`].
+/// Invariant: the map of a piece is valid ([`SectionMap`]); a point is finite. Established by [`LoftSection::new`]
+/// and [`LoftSection::of_point`]. The curve of a piece is any curve; it gives the fourth derivative of the piece where
+/// it has its own in closed form ([`Curve::has_higher_derivatives`]).
 ///
 /// # Cost
 /// The curve (cheap to clone) and the map, about 170 bytes.
@@ -781,13 +782,6 @@ impl LoftSection {
     /// assert_eq!(section.point(0.5), Vec3::new(1.0, 0.0, 0.0));
     /// ```
     pub fn new(curve: Curve, map: SectionMap) -> LoftSection {
-        match &curve {
-            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {}
-            Curve::Nurbs(n) => assert!(!n.is_rational(), "the curve of a section is no rational NURBS curve"),
-            Curve::Surface(_) => {
-                panic!("the curve of a section is a line, a circle, an ellipse or a NURBS curve, got {curve}")
-            }
-        }
         map.assert_valid();
         LoftSection {
             shape: SectionShape::Piece(CurvePiece { curve, map }),
@@ -916,9 +910,9 @@ impl LoftSection {
     /// - `u`: the parameter of the surface.
     ///
     /// # Returns
-    /// The fourth derivative, 0 for a point; every curve a section may have has it in closed form
-    /// ([`Curve::has_higher_derivatives`]). At a break of a cubic map, where its third derivative jumps, that of the
-    /// side [`SectionMap::derivatives`] takes there.
+    /// The fourth derivative, 0 for a point; empty where the curve has no fourth derivative in closed form (a rational
+    /// NURBS curve, a curve on a surface: [`LoftSection::has_fourth_derivative`]). At a break of a cubic map, where its
+    /// third derivative jumps, that of the side [`SectionMap::derivatives`] takes there.
     ///
     /// # Preconditions
     /// As for [`LoftSection::point`].
@@ -934,13 +928,37 @@ impl LoftSection {
     /// // A unit circle run through at twice its parameter: the radius vector, times 2⁴.
     /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 1.0));
     /// let section = LoftSection::new(circle, SectionMap::Affine { t_start: 0.0, t_end: 2.0 });
-    /// assert!(section.fourth_derivative(0.0).dist(Vec3::X * 16.0) < 1e-14);
+    /// assert!(section.fourth_derivative(0.0).expect("a closed form").dist(Vec3::X * 16.0) < 1e-14);
     /// ```
-    pub fn fourth_derivative(&self, u: f64) -> Vec3 {
+    pub fn fourth_derivative(&self, u: f64) -> Option<Vec3> {
         match &self.shape {
             SectionShape::Piece(p) => p.fourth_derivative(u),
             SectionShape::Straight(p) => p.fourth_derivative(u),
-            SectionShape::Point(_) => Vec3::ZERO,
+            SectionShape::Point(_) => Some(Vec3::ZERO),
+        }
+    }
+
+    /// Whether the section has its fourth derivative in closed form ([`LoftSection::fourth_derivative`]): a point
+    /// always, a piece where its curve has ([`Curve::has_higher_derivatives`]). A property of the definition, the same
+    /// for every u.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, LoftSection, SectionMap};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// assert!(LoftSection::new(line, SectionMap::Affine { t_start: 0.0, t_end: 1.0 }).has_fourth_derivative());
+    /// assert!(LoftSection::of_point(Vec3::ZERO).has_fourth_derivative());
+    /// ```
+    pub fn has_fourth_derivative(&self) -> bool {
+        match &self.shape {
+            SectionShape::Piece(p) => p.curve.has_higher_derivatives(),
+            SectionShape::Straight(p) => p.piece.curve.has_higher_derivatives(),
+            SectionShape::Point(_) => true,
         }
     }
 
@@ -1315,10 +1333,10 @@ impl StraightPiece {
     }
 
     /// See [`LoftSection::fourth_derivative`].
-    fn fourth_derivative(&self, u: f64) -> Vec3 {
+    fn fourth_derivative(&self, u: f64) -> Option<Vec3> {
         match self.ray_at(u) {
             None => self.piece.fourth_derivative(u),
-            Some(_) => Vec3::ZERO,
+            Some(_) => Some(Vec3::ZERO),
         }
     }
 
@@ -1481,15 +1499,12 @@ impl CurvePiece {
     }
 
     /// See [`LoftSection::fourth_derivative`].
-    fn fourth_derivative(&self, u: f64) -> Vec3 {
+    fn fourth_derivative(&self, u: f64) -> Option<Vec3> {
         let [f0, f1, f2, f3] = self.map.derivatives(u);
-        let fourth = self
-            .curve
-            .fourth_derivative(f0)
-            .expect("the curve of a section is no rational NURBS curve and no curve on a surface");
+        let fourth = self.curve.fourth_derivative(f0)?;
         let c = self.curve.derivatives(f0, MAX_DERIVATIVE_ORDER);
         let outer = [c.at(0), c.at(1), c.at(2), c.at(3), fourth];
-        composed(outer, [f0, f1, f2, f3, 0.0])[NEXT_DERIVATIVE_ORDER]
+        Some(composed(outer, [f0, f1, f2, f3, 0.0])[NEXT_DERIVATIVE_ORDER])
     }
 
     /// See [`LoftSection::bounding_box`].
@@ -2049,6 +2064,19 @@ pub(crate) struct SectionRanges {
     pub(crate) slope: [Range; 3],
 }
 
+/// `range` widened to each side by `share` times its width: where the weights of a loft reach below zero by `share`
+/// in all, the hull of the pieces so widened holds the surface (see [`LoftSurface::bounding_box`]). The range itself
+/// where `share` is 0, also an unbounded one.
+fn widened_by_share(range: Range, share: f64) -> Range {
+    match compare_exact(share, 0.0, "a share that is 0 exactly where no weight is negative") {
+        Ordering::Equal => range,
+        Ordering::Less | Ordering::Greater => {
+            let grow = share * (range.hi() - range.lo());
+            Range::new(range.lo() - grow, range.hi() + grow)
+        }
+    }
+}
+
 /// `sum` plus the ranges of `weight` times (`ranges` − `reference`), per coordinate by interval arithmetic.
 fn add_weighted(sum: &mut [Range; 3], weight: Range, ranges: &[Range; 3], reference: Vec3) {
     for (k, s) in sum.iter_mut().enumerate() {
@@ -2059,6 +2087,27 @@ fn add_weighted(sum: &mut [Range; 3], weight: Range, ranges: &[Range; 3], refere
 }
 
 impl LoftSurface {
+    /// The negative part of the weights over [v0, v1]: the sum over the weights of how far each reaches below zero
+    /// there (the lower end of the hull of its Bernstein coefficients, [`Nurbs::value_range`]), conservative. 0 between
+    /// the nodes of a loft of two sections, whose weights are the lines 1 − v and v; a rounding where a region reaches
+    /// a rounding beyond a node; the depth of the negative lobes of a cubic interpolation.
+    ///
+    /// # Cost
+    /// One range per weight.
+    fn negative_weight(&self, v0: f64, v1: f64) -> f64 {
+        self.blend
+            .weights()
+            .iter()
+            .map(|w| {
+                larger_exact(
+                    -w.value_range(v0, v1).lo(),
+                    0.0,
+                    "how far a bound of a weight reaches below zero, none where it does not",
+                )
+            })
+            .sum()
+    }
+
     /// The loft through `sections` with the weights of `blend`: S(u, vⱼ) is the piece of section j.
     ///
     /// # Parameters
@@ -2670,21 +2719,21 @@ impl SurfaceEval for LoftSurface {
         with(u, v)
     }
 
-    /// Every section has its fourth derivative in closed form ([`LoftSection::fourth_derivative`]).
+    /// Where every section has its fourth derivative in closed form ([`LoftSection::has_fourth_derivative`]).
     fn has_fourth_derivatives(&self) -> bool {
-        true
+        self.sections.iter().all(LoftSection::has_fourth_derivative)
     }
 
     /// ∂uⁱ ∂v⁴⁻ⁱ S = Σⱼ Lⱼ⁽⁴⁻ⁱ⁾(v) · Pⱼ⁽ⁱ⁾(u), as [`LoftSurface::derivatives`] one order higher; ∂v⁴ S = 0, the
-    /// weights being at most cubic piece by piece. Never empty.
+    /// weights being at most cubic piece by piece. Empty exactly where a section has no fourth derivative in closed
+    /// form ([`LoftSurface::has_fourth_derivatives`]).
     fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
         let node = self.blend.node_at(v);
-        let sum = self
-            .blend
+        self.blend
             .with_derivatives_at::<{ MAX_DERIVATIVE_ORDER + 1 }, _>(v, |weights| {
                 let mut sum = [Vec3::ZERO; FOURTH_DERIVATIVES];
                 for (j, (section, l)) in self.sections.iter().zip(weights).enumerate() {
-                    let fourth = section.fourth_derivative(u);
+                    let fourth = section.fourth_derivative(u)?;
                     match node {
                         Some(k) if k == j => sum[NEXT_DERIVATIVE_ORDER] = fourth,
                         Some(_) => {}
@@ -2695,9 +2744,8 @@ impl SurfaceEval for LoftSurface {
                         sum[i] = sum[i] + p[i] * l[NEXT_DERIVATIVE_ORDER - i];
                     }
                 }
-                sum
-            });
-        Some(sum)
+                Some(sum)
+            })
     }
 
     /// S_u × S_v normalized; on a pole, the node of a point within the parameter resolution, where S_u vanishes, the
@@ -2791,27 +2839,40 @@ impl SurfaceEval for LoftSurface {
 
     /// c + Σⱼ range(Lⱼ over [v0, v1]) · (box(Pⱼ over [u0, u1]) − c) per coordinate, with c the middle of the box of
     /// section 0: S = c + Σⱼ Lⱼ · (Pⱼ − c), because the weights sum to 1. The image of a range under a monotone map is
-    /// the range of the images of its ends, and the range of a weight the hull of its Bernstein coefficients.
-    /// Conservative up to the rounding of the sum of the weights, and every factor shrinks with the region.
+    /// the range of the images of its ends, and the range of a weight the hull of its Bernstein coefficients. The sum
+    /// takes the ranges of the weights apart, as if they did not sum to 1; so the box is its meet with the union of the
+    /// boxes of the pieces, widened per coordinate by M times its width, M the negative part of the weights over
+    /// [v0, v1] ([`LoftSurface::negative_weight`]): S = (1 + M) · A − M · B with A and B convex combinations of the
+    /// points of the pieces, the weights split into their positive and negative parts. Between the nodes of a loft of
+    /// two sections M is 0 and the box the union. Conservative up to the rounding of the sum of the weights, and every
+    /// factor shrinks with the region.
     fn bounding_box(&self, region: Box2) -> Box3 {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
-        let reference = middle_of(&ranges_of(&self.sections[0].bounding_box(u0, u1)));
+        let boxes: Vec<[Range; 3]> = self
+            .sections
+            .iter()
+            .map(|s| ranges_of(&s.bounding_box(u0, u1)))
+            .collect();
+        let reference = middle_of(&boxes[0]);
         let mut sum = <[f64; 3]>::from(reference).map(Range::point);
-        for (section, weight) in self.sections.iter().zip(self.blend.weights()) {
-            add_weighted(
-                &mut sum,
-                weight.value_range(v0, v1),
-                &ranges_of(&section.bounding_box(u0, u1)),
-                reference,
-            );
+        for (ranges, weight) in boxes.iter().zip(self.blend.weights()) {
+            add_weighted(&mut sum, weight.value_range(v0, v1), ranges, reference);
         }
+        let hull = boxes
+            .iter()
+            .skip(1)
+            .fold(boxes[0], |all, b| std::array::from_fn(|k| all[k].union(b[k])));
+        let negative = self.negative_weight(v0, v1);
+        let hull = hull.map(|r| widened_by_share(r, negative));
+        sum = std::array::from_fn(|k| sum[k].meet_exact(hull[k]).unwrap_or(hull[k]));
         box3(sum)
     }
 
     /// d · c + Σⱼ range(Lⱼ over [v0, v1]) · (range(d · Pⱼ over [u0, u1]) − d · c), with d · c the middle of the extent
     /// of section 0 along d, as [`SurfaceEval::bounding_box`] of this type sums its boxes about a reference: the extent
-    /// of each piece along d ([`LoftSection::extent_along`]) in place of its box. Conservative up to the rounding of
-    /// the sum of the weights.
+    /// of each piece along d ([`LoftSection::extent_along`]) in place of its box, met with the hull of the extents of
+    /// the pieces widened as the box is by the negative part of the weights; never wider than the extent of the box
+    /// ([`SurfaceEval::bounding_box`]), with which it meets. Conservative up to the rounding of the sum of the weights.
     ///
     /// A loft side by side with another surface parts from it along its normal long before their boxes do,
     /// which the extent of the box does not show along a direction that is no axis: an oblique cylinder and a loft
@@ -2826,12 +2887,18 @@ impl SurfaceEval for LoftSurface {
             0.0
         };
         let mut sum = Range::point(reference);
+        let mut hull = first;
         for (section, weight) in self.sections.iter().zip(self.blend.weights()) {
             let extent = section.extent_along(u0, u1, d);
             let about = Range::new(extent.lo() - reference, extent.hi() - reference);
             sum = sum.plus(weight.value_range(v0, v1).times(about));
+            hull = hull.union(extent);
         }
-        sum.ends()
+        let hull = widened_by_share(hull, self.negative_weight(v0, v1));
+        sum = sum.meet_exact(hull).unwrap_or(hull);
+        let (lo, hi) = self.bounding_box(region).extent_along(d);
+        let boxed = Range::new(lo, hi);
+        sum.meet_exact(boxed).unwrap_or(boxed).ends()
     }
 
     /// The cone about the box of S_u × S_v, from the ranges of S_u and S_v (summed about references as the box) by the

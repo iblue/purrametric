@@ -12,12 +12,12 @@
       "edges": 4,
       "vertices": 0,
       "genus": 0,
-      "volume": 35146.887764745974,
-      "area": 35328.58667269265,
+      "volume": 35146.88776778957,
+      "area": 35328.58667602659,
       "centroid": [
-        1.0112646846787776e-8,
-        0.9009737262789557,
-        12.965695512461826
+        1.0293753133280029e-8,
+        0.9009737229593213,
+        12.96569551286925
       ],
       "min": [
         -38.85770561876122,
@@ -87,58 +87,57 @@
     {
       "feature": "Chamfer 2",
       "counters": {
-        "BlendSections": 259,
+        "BlendSections": 227,
         "Classifications": 4,
-        "CurveEvaluations": 6315,
+        "CurveEvaluations": 5378,
         "Fits": 1,
         "LeafCopies": 9,
-        "NewtonSolves": 554,
-        "NewtonSteps": 341,
+        "NewtonSolves": 490,
+        "NewtonSteps": 334,
         "NotConverged": 1,
         "Projections": 57,
-        "QuadratureIntervals": 252,
+        "QuadratureIntervals": 188,
         "RootSteps": 25,
-        "SurfaceEvaluations": 16367
+        "SurfaceEvaluations": 13013
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "BlendSections": 511,
+        "BlendSections": 365,
         "Classifications": 6,
-        "CurveEvaluations": 14630,
+        "CurveEvaluations": 10769,
         "Fits": 1,
         "LeafCopies": 10,
-        "NewtonSolves": 1069,
-        "NewtonSteps": 644,
+        "NewtonSolves": 777,
+        "NewtonSteps": 495,
         "Projections": 84,
-        "QuadratureIntervals": 630,
+        "QuadratureIntervals": 434,
         "RootSteps": 36,
-        "SurfaceEvaluations": 43335
+        "SurfaceEvaluations": 30986
       }
     },
     {
       "feature": "DeleteFace 2",
       "counters": {
-        "CurveEvaluations": 2017,
+        "CurveEvaluations": 1361,
         "LeafCopies": 13,
-        "QuadratureIntervals": 252,
-        "SurfaceEvaluations": 8318
+        "QuadratureIntervals": 170,
+        "SurfaceEvaluations": 5612
       }
     },
     {
       "feature": "Thicken 2",
       "counters": {
-        "BlendSections": 2645,
-        "CurveEvaluations": 260955,
-        "Fits": 7,
+        "BlendSections": 2472,
+        "CurveEvaluations": 67388,
+        "Fits": 2,
         "LeafCopies": 7,
-        "NewtonSolves": 37183,
-        "NewtonSteps": 31052,
-        "NotConverged": 2,
-        "Projections": 46,
-        "QuadratureIntervals": 3656,
-        "SurfaceEvaluations": 551264
+        "NewtonSolves": 4952,
+        "NewtonSteps": 2625,
+        "Projections": 8,
+        "QuadratureIntervals": 3174,
+        "SurfaceEvaluations": 209224
       }
     }
   ]
