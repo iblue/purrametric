@@ -1,6 +1,6 @@
 # Curves in space: 3D sketch, helix, bridge curve and spline editing
 
-**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions. Built: the end of a spline on Escape (commit `48af06384`). Next: step 1 of the order of the work.
+**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions. Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`) and 1.2 (`bb317f90e`) of step 1. Next: increment 1.3.
 
 ## Goal
 
@@ -124,11 +124,11 @@ Each step is usable on its own and leaves main green.
 
 1. **Spatial sketch** (principle 1), in increments:
    1. The quantities of the system in three components and the system in d dimensions; the planar sketch spatial-ready and unchanged (bit-identical results, all tests).
-   2. The spatial sketch in `pm-sketch`: points, lines and splines through fit points, with the constraints of the table that need no arc (along x, y, z, parallel, perpendicular, collinear, equal length, midpoint, symmetric, point on a line, fix, the distances, the angle).
-   3. Arcs in space (the sketch fillet) with their implicit equations, tangent, G2, concentric, point on an arc, radius, opening angle.
-   4. The spatial sketch feature: protocol, file, API, regeneration, derivations of the model (points, edges), on a plane.
+   2. The spatial sketch in `pm-sketch`: points, lines and splines through fit points, with the constraints of the table that need no arc (along x and y, parallel, perpendicular, collinear, equal length, midpoint, symmetric, point on a line, fix, the distances, the angle). What works in the plane is refused with `PlanarOnly`.
+   3. Arcs in space with their implicit equations, tangent, G2, concentric, point on an arc, radius, opening angle; the sketch fillet as an edit of both kinds of sketch (the planar sketch has none either).
+   4. The spatial sketch feature: protocol, file, API, regeneration, derivations of the model taken as they are in space (points, edges), the constraints that are new kinds (along z, the distance in z, on a plane).
    5. The UI: placing on the work planes of the frame, the axes through the last point, Tab for the work plane, as in the previous application.
-   6. Sweep and loft along it (principle 5, rows 3 and 4).
+   6. Sweep and loft along it (principle 5, rows 3 and 4); the normals of a `SketchPath` of a spatial sketch, which are still z of the frame.
 2. **Helix** (principle 3) with the **sweep along it** (principle 5, rows 1 and 2).
 3. **Spline handles** (principle 2), in the planar and the spatial sketch: handle points, legs, the edit "show handle" at an end, dragging, G1 by `Parallel` on the leg, the change of the translator. UI: handles and legs drawn and draggable, the comb of the open sketch.
 4. **Splines by control points**: entity, tool, insert and delete a control point, raise the degree, convert between both kinds of spline. Insert and delete a fit point.
