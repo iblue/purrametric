@@ -44,7 +44,7 @@ pub(crate) enum Diagnosis {
 /// What a drag pulls towards a target: a point to a position, or the radius of a circle to a length.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DragPull {
-    /// A point to a position (its z discarded).
+    /// A point to a position (in a planar sketch its z discarded).
     Point {
         /// The point.
         point: SketchPointId,
@@ -90,10 +90,10 @@ pub(crate) fn solve(
             match *pull {
                 DragPull::Point { point, target } => {
                     let c = system.point_column(point);
-                    anchor[c] = target.x;
-                    anchor[c + 1] = target.y;
-                    weights[c] = DRAG_WEIGHT;
-                    weights[c + 1] = DRAG_WEIGHT;
+                    for k in 0..system.dimension() {
+                        anchor[c + k] = target[k];
+                        weights[c + k] = DRAG_WEIGHT;
+                    }
                 }
                 DragPull::Radius { circle, target } => {
                     let c = system
@@ -163,7 +163,11 @@ pub(crate) fn solve(
 fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
     let mut out = sketch.clone();
     for (id, c) in system.point_columns() {
-        let p = Vec3::new(x[c], x[c + 1], 0.0);
+        let z = match system.dimension() {
+            2 => 0.0,
+            _ => x[c + 2],
+        };
+        let p = Vec3::new(x[c], x[c + 1], z);
         if !equal_exact(
             &out.point(id).position,
             &p,

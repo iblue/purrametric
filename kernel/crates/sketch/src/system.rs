@@ -26,7 +26,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
-use pm_numerics::{Matrix, Vec2, Vector, compare_exact, larger_exact};
+use pm_numerics::{Matrix, Vec3, Vector, compare_exact, larger_exact};
 
 use pm_geometry::unroll;
 
@@ -34,10 +34,54 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{EntityGeometry, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{
-    Grad, Planar, Rows, Scalar, angle_between, arc_counterclockwise, cross_over_length, dot_over_length, on_ellipse,
-    opening,
+    Axis, Grad, Rows, Scalar, Spatial, angle_between, arc_counterclockwise, cross_over_length, dot_over_length,
+    on_ellipse, opening,
 };
 use crate::sketch::Sketch;
+
+/// The unknowns at which the equations are evaluated, with the number of coordinates of a point.
+///
+/// Invariant: `dimension` is 2 or 3.
+#[derive(Clone, Copy)]
+struct At<'a> {
+    x: &'a [f64],
+    dimension: usize,
+}
+
+impl At<'_> {
+    /// The point whose x coordinate is in `column`.
+    fn point(&self, column: usize) -> Spatial {
+        Spatial::point(self.x, column, self.dimension)
+    }
+
+    /// The unknown in `column` itself, e.g. the radius of a circle.
+    fn scalar(&self, column: usize) -> Scalar {
+        Scalar::column(self.x, column)
+    }
+}
+
+/// The components across a direction that a condition across it has: in the plane the one along z (the cross product
+/// of two vectors in the plane has only z), in space two of the three axes, chosen when the system is built.
+///
+/// Invariant: `count` is 1 or 2, and the first `count` axes differ.
+#[derive(Clone, Copy, Debug)]
+struct Across {
+    axes: [Axis; 2],
+    count: usize,
+}
+
+impl Across {
+    /// The one component of the plane.
+    const PLANE: Across = Across {
+        axes: [Axis::Z, Axis::Z],
+        count: 1,
+    };
+
+    /// The axes, `count` of them.
+    fn axes(&self) -> &[Axis] {
+        &self.axes[..self.count]
+    }
+}
 
 /// The columns of a line: its start and end points.
 #[derive(Clone, Copy, Debug)]
@@ -48,18 +92,18 @@ struct LineColumns {
 
 impl LineColumns {
     /// Stage 1 of a line: its start point.
-    fn start(&self, x: &[f64]) -> Planar {
-        Planar::point(x, self.start)
+    fn start(&self, at: At<'_>) -> Spatial {
+        at.point(self.start)
     }
 
     /// Stage 1 of a line: its end point.
-    fn end(&self, x: &[f64]) -> Planar {
-        Planar::point(x, self.end)
+    fn end(&self, at: At<'_>) -> Spatial {
+        at.point(self.end)
     }
 
     /// Stage 1 of a line: its direction, end − start.
-    fn direction(&self, x: &[f64]) -> Planar {
-        self.end(x).minus(&self.start(x))
+    fn direction(&self, at: At<'_>) -> Spatial {
+        self.end(at).minus(&self.start(at))
     }
 }
 
@@ -74,10 +118,8 @@ enum RoundColumns {
 
 impl RoundColumns {
     /// Stage 1 of a circle or an arc: its centre.
-    fn center(&self, x: &[f64]) -> Planar {
-        match *self {
-            RoundColumns::Circle { center, .. } | RoundColumns::Arc { center, .. } => Planar::point(x, center),
-        }
+    fn center(&self, at: At<'_>) -> Spatial {
+        at.point(self.center_column())
     }
 
     /// The column of the x coordinate of the centre.
@@ -88,10 +130,10 @@ impl RoundColumns {
     }
 
     /// Stage 1 of a circle or an arc: its radius, an unknown of a circle, |start − center| of an arc.
-    fn radius(&self, x: &[f64]) -> Scalar {
+    fn radius(&self, at: At<'_>) -> Scalar {
         match *self {
-            RoundColumns::Circle { radius, .. } => Scalar::column(x, radius),
-            RoundColumns::Arc { center, start } => Planar::point(x, start).minus(&Planar::point(x, center)).length(),
+            RoundColumns::Circle { radius, .. } => at.scalar(radius),
+            RoundColumns::Arc { center, start } => at.point(start).minus(&at.point(center)).length(),
         }
     }
 }
@@ -109,20 +151,31 @@ enum Equation {
     },
     /// sign · (x[b] − x[a]) − value, on single coordinates: horizontal, vertical, distances in x and y.
     Coordinate { a: usize, b: usize, sign: f64, value: f64 },
-    /// cross(da, db) / |db|: parallel lines.
-    Parallel { a: LineColumns, b: LineColumns },
+    /// The components of da × db / |db| across: parallel lines.
+    Parallel {
+        a: LineColumns,
+        b: LineColumns,
+        across: Across,
+    },
     /// dot(da, db) / |db|: perpendicular lines.
     Perpendicular { a: LineColumns, b: LineColumns },
-    /// sign · (signed distance of each point from the straight line through `line`) − value: a point on a line,
-    /// the distance of a point from a line, collinear lines and the distance of lines (both with two points).
-    FromLine {
+    /// The components across the line of the distance of the point from the straight line through `line`: a point
+    /// on a line, and with both points of another line collinear lines.
+    OnLine {
         line: LineColumns,
-        points: [usize; 2],
-        count: usize,
+        point: usize,
+        across: Across,
+    },
+    /// sign · (signed distance of the point from the straight line through `line`) − value, in the plane: the
+    /// distance of a point from a line, and with both points of another line the distance of lines.
+    LineDistance {
+        line: LineColumns,
+        point: usize,
         sign: f64,
         value: f64,
     },
-    /// sign · (signed distance of the centre from the line) − radius: a line tangent to a circle anywhere.
+    /// sign · (signed distance of the centre from the line) − radius, in the plane: a line tangent to a circle
+    /// anywhere.
     LineTouchesRound {
         line: LineColumns,
         round: RoundColumns,
@@ -134,42 +187,47 @@ enum Equation {
         center: usize,
         point: usize,
     },
-    /// |ca − cb| − (ra + rb) outside each other, |ca − cb| − sign · (ra − rb) one inside the other: circles tangent
-    /// anywhere.
+    /// |ca − cb| − (ra + rb) outside each other, |ca − cb| − sign · (ra − rb) one inside the other, in the plane:
+    /// circles tangent anywhere.
     RoundsTouch {
         a: RoundColumns,
         b: RoundColumns,
         internal: bool,
         sign: f64,
     },
-    /// cross(ca − p, cb − p) / |cb − p|: two arcs tangent at their common point p.
+    /// cross(ca − p, cb − p) / |cb − p|, in the plane: two arcs tangent at their common point p.
     CentersAligned { point: usize, a: usize, b: usize },
-    /// x[a] − x[b], y[a] − y[b]: the same centre, and two arcs curvature continuous at a common point.
+    /// The coordinates of a − b: the same centre, and two arcs curvature continuous at a common point.
     SameCenter { a: usize, b: usize },
     /// |da| − |db|.
     EqualLength { a: LineColumns, b: LineColumns },
     /// ra − rb.
     EqualRadius { a: RoundColumns, b: RoundColumns },
-    /// point − (start + end) / 2.
+    /// The coordinates of point − (start + end) / 2.
     Midpoint { point: usize, line: LineColumns },
-    /// The midpoint of a and b on the line, b − a perpendicular to it.
-    Symmetric { a: usize, b: usize, line: LineColumns },
+    /// The midpoint of a and b on the line (its components across), b − a perpendicular to it.
+    Symmetric {
+        a: usize,
+        b: usize,
+        line: LineColumns,
+        across: Across,
+    },
     /// |point − c| − r.
     OnRound { point: usize, round: RoundColumns },
     /// (major − c) · (minor − c) / |major − c|: the semi-axes of an ellipse perpendicular.
     EllipseAxes { center: usize, major: usize, minor: usize },
-    /// The point on the ellipse, by [`on_ellipse`].
+    /// The point on the ellipse, by [`on_ellipse`], in the plane.
     OnEllipse {
         point: usize,
         center: usize,
         major: usize,
         minor: usize,
     },
-    /// point − at.
-    Fix { point: usize, at: Vec2 },
+    /// The coordinates of point − at.
+    Fix { point: usize, at: Vec3 },
     /// |b − a| − value.
     Distance { a: usize, b: usize, value: f64 },
-    /// |da| · (angle from da to db − target), the angle difference wrapped into [−π, π].
+    /// |da| · (angle from da to db − target), the angle difference wrapped into [−π, π], in the plane.
     Angle {
         a: LineColumns,
         b: LineColumns,
@@ -182,7 +240,7 @@ enum Equation {
         value: f64,
     },
     /// |start − c| · (opening angle − value), the opening angle measured in the direction `sign` (1
-    /// counterclockwise) in [0, 2π).
+    /// counterclockwise) in [0, 2π), in the plane.
     ArcAngle {
         center: usize,
         start: usize,
@@ -193,18 +251,16 @@ enum Equation {
 }
 
 impl Equation {
-    /// The number of rows.
-    fn rows(&self) -> usize {
+    /// The number of rows in a sketch of `dimension` coordinates per point.
+    fn rows(&self, dimension: usize) -> usize {
         match self {
             Equation::Arc { .. } => 3,
-            Equation::FromLine { count, .. } => *count,
-            Equation::SameCenter { .. }
-            | Equation::Midpoint { .. }
-            | Equation::Symmetric { .. }
-            | Equation::Fix { .. } => 2,
+            Equation::Parallel { across, .. } | Equation::OnLine { across, .. } => across.count,
+            Equation::Symmetric { across, .. } => across.count + 1,
+            Equation::SameCenter { .. } | Equation::Midpoint { .. } | Equation::Fix { .. } => dimension,
             Equation::Coordinate { .. }
-            | Equation::Parallel { .. }
             | Equation::Perpendicular { .. }
+            | Equation::LineDistance { .. }
             | Equation::LineTouchesRound { .. }
             | Equation::RadiusPerpendicular { .. }
             | Equation::RoundsTouch { .. }
@@ -221,8 +277,8 @@ impl Equation {
         }
     }
 
-    /// Stage 2: writes the residuals and the rows of the Jacobian at `x`.
-    fn evaluate(&self, x: &[f64], rows: &mut Rows<'_>) {
+    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`.
+    fn evaluate(&self, at: At<'_>, rows: &mut Rows<'_>) {
         match *self {
             Equation::Arc {
                 center,
@@ -230,8 +286,8 @@ impl Equation {
                 mid,
                 end,
             } => {
-                let c = Planar::point(x, center);
-                let (s, m, e) = (Planar::point(x, start), Planar::point(x, mid), Planar::point(x, end));
+                let c = at.point(center);
+                let (s, m, e) = (at.point(start), at.point(mid), at.point(end));
                 let rs = s.minus(&c).length();
                 let rm = m.minus(&c).length();
                 let re = e.minus(&c).length();
@@ -242,53 +298,60 @@ impl Equation {
                 rows.row(ds.value - de.value).scalar(1.0, &ds).scalar(-1.0, &de);
             }
             Equation::Coordinate { a, b, sign, value } => {
-                rows.row(sign * (x[b] - x[a]) - value)
+                rows.row(sign * (at.x[b] - at.x[a]) - value)
                     .grad(sign, &Grad::unit(b))
                     .grad(-sign, &Grad::unit(a));
             }
-            Equation::Parallel { a, b } => {
-                let (da, db) = (a.direction(x), b.direction(x));
-                let (r, ga, gb) = cross_over_length(da.value, db.value);
-                rows.row(r).planar(ga, &da).planar(gb, &db);
+            Equation::Parallel { a, b, across } => {
+                let (da, db) = (a.direction(at), b.direction(at));
+                for &axis in across.axes() {
+                    let (r, ga, gb) = cross_over_length(da.value, db.value, axis);
+                    rows.row(r).spatial(ga, &da).spatial(gb, &db);
+                }
             }
             Equation::Perpendicular { a, b } => {
-                let (da, db) = (a.direction(x), b.direction(x));
+                let (da, db) = (a.direction(at), b.direction(at));
                 let (r, ga, gb) = dot_over_length(da.value, db.value);
-                rows.row(r).planar(ga, &da).planar(gb, &db);
+                rows.row(r).spatial(ga, &da).spatial(gb, &db);
             }
-            Equation::FromLine {
+            Equation::OnLine { line, point, across } => {
+                let (s, d) = (line.start(at), line.direction(at));
+                let q = at.point(point).minus(&s);
+                for &axis in across.axes() {
+                    let (r, gq, gd) = cross_over_length(q.value, d.value, axis);
+                    rows.row(r).spatial(gq, &q).spatial(gd, &d);
+                }
+            }
+            Equation::LineDistance {
                 line,
-                points,
-                count,
+                point,
                 sign,
                 value,
             } => {
-                let (s, d) = (line.start(x), line.direction(x));
-                for &p in &points[..count] {
-                    let q = Planar::point(x, p).minus(&s);
-                    let (r, gq, gd) = cross_over_length(q.value, d.value);
-                    rows.row(sign * r - value).planar(gq * sign, &q).planar(gd * sign, &d);
-                }
+                let (s, d) = (line.start(at), line.direction(at));
+                let q = at.point(point).minus(&s);
+                let (r, gq, gd) = cross_over_length(q.value, d.value, Axis::Z);
+                rows.row(sign * r - value).spatial(gq * sign, &q).spatial(gd * sign, &d);
             }
             Equation::LineTouchesRound { line, round, sign } => {
-                let (s, d) = (line.start(x), line.direction(x));
-                let q = round.center(x).minus(&s);
-                let radius = round.radius(x);
-                let (r, gq, gd) = cross_over_length(q.value, d.value);
+                let (s, d) = (line.start(at), line.direction(at));
+                let q = round.center(at).minus(&s);
+                let radius = round.radius(at);
+                let (r, gq, gd) = cross_over_length(q.value, d.value, Axis::Z);
                 rows.row(sign * r - radius.value)
-                    .planar(gq * sign, &q)
-                    .planar(gd * sign, &d)
+                    .spatial(gq * sign, &q)
+                    .spatial(gd * sign, &d)
                     .scalar(-1.0, &radius);
             }
             Equation::RadiusPerpendicular { line, center, point } => {
-                let d = line.direction(x);
-                let q = Planar::point(x, point).minus(&Planar::point(x, center));
+                let d = line.direction(at);
+                let q = at.point(point).minus(&at.point(center));
                 let (r, gq, gd) = dot_over_length(q.value, d.value);
-                rows.row(r).planar(gq, &q).planar(gd, &d);
+                rows.row(r).spatial(gq, &q).spatial(gd, &d);
             }
             Equation::RoundsTouch { a, b, internal, sign } => {
-                let distance = a.center(x).minus(&b.center(x)).length();
-                let (ra, rb) = (a.radius(x), b.radius(x));
+                let distance = a.center(at).minus(&b.center(at)).length();
+                let (ra, rb) = (a.radius(at), b.radius(at));
                 if internal {
                     rows.row(distance.value - sign * (ra.value - rb.value))
                         .scalar(1.0, &distance)
@@ -302,54 +365,60 @@ impl Equation {
                 }
             }
             Equation::CentersAligned { point, a, b } => {
-                let p = Planar::point(x, point);
-                let (qa, qb) = (Planar::point(x, a).minus(&p), Planar::point(x, b).minus(&p));
-                let (r, ga, gb) = cross_over_length(qa.value, qb.value);
-                rows.row(r).planar(ga, &qa).planar(gb, &qb);
+                let p = at.point(point);
+                let (qa, qb) = (at.point(a).minus(&p), at.point(b).minus(&p));
+                let (r, ga, gb) = cross_over_length(qa.value, qb.value, Axis::Z);
+                rows.row(r).spatial(ga, &qa).spatial(gb, &qb);
             }
             Equation::SameCenter { a, b } => {
-                for k in 0..2 {
-                    rows.row(x[a + k] - x[b + k])
+                for k in 0..at.dimension {
+                    rows.row(at.x[a + k] - at.x[b + k])
                         .grad(1.0, &Grad::unit(a + k))
                         .grad(-1.0, &Grad::unit(b + k));
                 }
             }
             Equation::EqualLength { a, b } => {
-                let (la, lb) = (a.direction(x).length(), b.direction(x).length());
+                let (la, lb) = (a.direction(at).length(), b.direction(at).length());
                 rows.row(la.value - lb.value).scalar(1.0, &la).scalar(-1.0, &lb);
             }
             Equation::EqualRadius { a, b } => {
-                let (ra, rb) = (a.radius(x), b.radius(x));
+                let (ra, rb) = (a.radius(at), b.radius(at));
                 rows.row(ra.value - rb.value).scalar(1.0, &ra).scalar(-1.0, &rb);
             }
             Equation::Midpoint { point, line } => {
-                let p = Planar::point(x, point);
-                let m = line.start(x).midpoint(&line.end(x));
-                rows.row(p.value.x - m.value.x).grad(1.0, &p.x).grad(-1.0, &m.x);
-                rows.row(p.value.y - m.value.y).grad(1.0, &p.y).grad(-1.0, &m.y);
+                let p = at.point(point);
+                let m = line.start(at).midpoint(&line.end(at));
+                for &axis in &Axis::ALL[..at.dimension] {
+                    let k = axis.index();
+                    rows.row(p.value[k] - m.value[k])
+                        .grad(1.0, p.grad(axis))
+                        .grad(-1.0, m.grad(axis));
+                }
             }
-            Equation::Symmetric { a, b, line } => {
-                let (pa, pb) = (Planar::point(x, a), Planar::point(x, b));
-                let (s, d) = (line.start(x), line.direction(x));
+            Equation::Symmetric { a, b, line, across } => {
+                let (pa, pb) = (at.point(a), at.point(b));
+                let (s, d) = (line.start(at), line.direction(at));
                 let q = pa.midpoint(&pb).minus(&s);
-                let (r, gq, gd) = cross_over_length(q.value, d.value);
-                rows.row(r).planar(gq, &q).planar(gd, &d);
+                for &axis in across.axes() {
+                    let (r, gq, gd) = cross_over_length(q.value, d.value, axis);
+                    rows.row(r).spatial(gq, &q).spatial(gd, &d);
+                }
                 let w = pb.minus(&pa);
                 let (r, gw, gd) = dot_over_length(w.value, d.value);
-                rows.row(r).planar(gw, &w).planar(gd, &d);
+                rows.row(r).spatial(gw, &w).spatial(gd, &d);
             }
             Equation::OnRound { point, round } => {
-                let distance = Planar::point(x, point).minus(&round.center(x)).length();
-                let radius = round.radius(x);
+                let distance = at.point(point).minus(&round.center(at)).length();
+                let radius = round.radius(at);
                 rows.row(distance.value - radius.value)
                     .scalar(1.0, &distance)
                     .scalar(-1.0, &radius);
             }
             Equation::EllipseAxes { center, major, minor } => {
-                let c = Planar::point(x, center);
-                let (u, w) = (Planar::point(x, major).minus(&c), Planar::point(x, minor).minus(&c));
+                let c = at.point(center);
+                let (u, w) = (at.point(major).minus(&c), at.point(minor).minus(&c));
                 let (r, gw, gu) = dot_over_length(w.value, u.value);
-                rows.row(r).planar(gw, &w).planar(gu, &u);
+                rows.row(r).spatial(gw, &w).spatial(gu, &u);
             }
             Equation::OnEllipse {
                 point,
@@ -357,25 +426,26 @@ impl Equation {
                 major,
                 minor,
             } => {
-                let c = Planar::point(x, center);
-                let p = Planar::point(x, point).minus(&c);
-                let u = Planar::point(x, major).minus(&c);
-                let b = Planar::point(x, minor).minus(&c).length();
-                let (r, gp, gu, gb) = on_ellipse(p.value, u.value, b.value);
+                let c = at.point(center);
+                let p = at.point(point).minus(&c);
+                let u = at.point(major).minus(&c);
+                let b = at.point(minor).minus(&c).length();
+                let (r, gp, gu, gb) = on_ellipse(p.value.xy(), u.value.xy(), b.value);
                 rows.row(r).planar(gp, &p).planar(gu, &u).scalar(gb, &b);
             }
-            Equation::Fix { point, at } => {
-                let q = Planar::point(x, point).minus(&Planar::constant(at));
-                rows.row(q.value.x).grad(1.0, &q.x);
-                rows.row(q.value.y).grad(1.0, &q.y);
+            Equation::Fix { point, at: target } => {
+                let q = at.point(point).minus(&Spatial::constant(target));
+                for &axis in &Axis::ALL[..at.dimension] {
+                    rows.row(q.value[axis.index()]).grad(1.0, q.grad(axis));
+                }
             }
             Equation::Distance { a, b, value } => {
-                let l = Planar::point(x, b).minus(&Planar::point(x, a)).length();
+                let l = at.point(b).minus(&at.point(a)).length();
                 rows.row(l.value - value).scalar(1.0, &l);
             }
             Equation::Angle { a, b, target } => {
-                let (da, db) = (a.direction(x), b.direction(x));
-                let (angle, ga, gb) = angle_between(da.value, db.value);
+                let (da, db) = (a.direction(at), b.direction(at));
+                let (angle, ga, gb) = angle_between(da.value.xy(), db.value.xy());
                 let w = unroll(angle - target, 0.0, TAU);
                 let la = da.length();
                 rows.row(la.value * w)
@@ -384,7 +454,7 @@ impl Equation {
                     .planar(gb * la.value, &db);
             }
             Equation::Radius { round, factor, value } => {
-                let radius = round.radius(x);
+                let radius = round.radius(at);
                 rows.row(factor * radius.value - value).scalar(factor, &radius);
             }
             Equation::ArcAngle {
@@ -394,9 +464,9 @@ impl Equation {
                 sign,
                 value,
             } => {
-                let c = Planar::point(x, center);
-                let (u, w) = (Planar::point(x, start).minus(&c), Planar::point(x, end).minus(&c));
-                let (beta, gu, gw) = angle_between(u.value, w.value);
+                let c = at.point(center);
+                let (u, w) = (at.point(start).minus(&c), at.point(end).minus(&c));
+                let (beta, gu, gw) = angle_between(u.value.xy(), w.value.xy());
                 let opening = opening(sign * beta);
                 let radius = u.length();
                 let lever = sign * radius.value;
@@ -433,6 +503,7 @@ fn sign_of(value: f64) -> f64 {
 /// # Cost
 /// 8 bytes per unknown for the start values, a map entry per point and circle, about 80 bytes per equation.
 pub(crate) struct System {
+    dimension: usize,
     start: Vec<f64>,
     points: BTreeMap<SketchPointId, usize>,
     radii: BTreeMap<EntityId, usize>,
@@ -452,12 +523,14 @@ impl System {
     /// # Cost
     /// O(points + entities + constraints · log points).
     pub(crate) fn new(sketch: &Sketch, before: &Sketch) -> System {
+        let dimension = sketch.dimension();
         let mut start = Vec::new();
         let mut points = BTreeMap::new();
         for (id, p) in sketch.points() {
             points.insert(id, start.len());
-            start.push(p.position.x);
-            start.push(p.position.y);
+            for k in 0..dimension {
+                start.push(p.position[k]);
+            }
         }
         let mut radii = BTreeMap::new();
         for (id, e) in sketch.entities() {
@@ -479,8 +552,9 @@ impl System {
         let mut signs = start.clone();
         for (&id, &c) in &points {
             if let Some(p) = before.try_point(id) {
-                signs[c] = p.position.x;
-                signs[c + 1] = p.position.y;
+                for k in 0..dimension {
+                    signs[c + k] = p.position[k];
+                }
             }
         }
         for (&id, &c) in &radii {
@@ -489,6 +563,7 @@ impl System {
             }
         }
         let mut builder = Builder {
+            dimension,
             sketch,
             before,
             points: &points,
@@ -531,7 +606,7 @@ impl System {
             None,
             Equation::Fix {
                 point: builder.column(sketch.origin()),
-                at: Vec2::ZERO,
+                at: Vec3::ZERO,
             },
         );
         // What derivations yield stays where they put it, owned by no constraint as the origin: a constraint that
@@ -542,7 +617,7 @@ impl System {
                     None,
                     Equation::Fix {
                         point: builder.column(id),
-                        at: p.position.xy(),
+                        at: p.position,
                     },
                 );
             }
@@ -564,12 +639,18 @@ impl System {
         }
         let (equations, owners) = (builder.equations, builder.owners);
         System {
+            dimension,
             start,
             points,
             radii,
             equations,
             owners,
         }
+    }
+
+    /// The number of coordinates of a point: 2 in a planar sketch, 3 in a spatial one.
+    pub(crate) fn dimension(&self) -> usize {
+        self.dimension
     }
 
     /// The number of unknowns.
@@ -592,7 +673,7 @@ impl System {
         self.owners[row]
     }
 
-    /// The column of the x coordinate of a point; y is the next.
+    /// The column of the x coordinate of a point; y and, in a spatial sketch, z are the next.
     ///
     /// # Preconditions
     /// The point belongs to the sketch of the system.
@@ -627,8 +708,12 @@ impl System {
         let mut residuals = Vector::zeros(self.rows());
         let mut jacobian = Matrix::zeros(self.rows(), self.unknowns());
         let mut rows = Rows::new(&mut residuals, &mut jacobian);
+        let at = At {
+            x: x.values(),
+            dimension: self.dimension,
+        };
         for e in &self.equations {
-            e.evaluate(x.values(), &mut rows);
+            e.evaluate(at, &mut rows);
         }
         assert_eq!(rows.written(), self.owners.len(), "every equation writes its rows");
         (residuals, jacobian)
@@ -637,6 +722,7 @@ impl System {
 
 /// Translates constraints into equations.
 struct Builder<'a> {
+    dimension: usize,
     sketch: &'a Sketch,
     before: &'a Sketch,
     points: &'a BTreeMap<SketchPointId, usize>,
@@ -653,7 +739,7 @@ struct Builder<'a> {
 
 impl Builder<'_> {
     fn push(&mut self, owner: Option<ConstraintId>, equation: Equation) {
-        for _ in 0..equation.rows() {
+        for _ in 0..equation.rows(self.dimension) {
             self.owners.push(owner);
         }
         self.equations.push(equation);
@@ -688,24 +774,32 @@ impl Builder<'_> {
         }
     }
 
-    /// The point whose x coordinate is in `column`, where signs are taken from.
-    fn at(&self, column: usize) -> Vec2 {
-        Vec2::new(self.signs[column], self.signs[column + 1])
+    /// The unknowns where signs are taken from.
+    fn signs(&self) -> At<'_> {
+        At {
+            x: self.signs,
+            dimension: self.dimension,
+        }
     }
 
-    /// The signed distance of `point` from the straight line through `line`, where signs are taken from.
-    fn side(&self, line: LineColumns, point: Vec2) -> f64 {
+    /// The point whose x coordinate is in `column`, where signs are taken from.
+    fn at(&self, column: usize) -> Vec3 {
+        self.signs().point(column).value
+    }
+
+    /// The signed distance of `point` from the straight line through `line` in the plane, where signs are taken from.
+    fn side(&self, line: LineColumns, point: Vec3) -> f64 {
         let s = self.at(line.start);
-        cross_over_length(point - s, self.at(line.end) - s).0
+        cross_over_length(point - s, self.at(line.end) - s, Axis::Z).0
     }
 
     /// Whether the arc runs counterclockwise: (mid − start) × (end − mid) has a positive z.
     fn counterclockwise(&self, e: EntityId) -> bool {
         let a = self.geometry(e).arc();
         arc_counterclockwise(
-            self.at(self.column(a.start)),
-            self.at(self.column(a.mid)),
-            self.at(self.column(a.end)),
+            self.at(self.column(a.start)).xy(),
+            self.at(self.column(a.mid)).xy(),
+            self.at(self.column(a.end)).xy(),
         )
     }
 
@@ -777,17 +871,9 @@ impl Builder<'_> {
                 Some(_) => Equation::Parallel {
                     a: self.line(a),
                     b: self.line(b),
+                    across: Across::PLANE,
                 },
-                None => {
-                    let lb = self.line(b);
-                    Equation::FromLine {
-                        line: self.line(a),
-                        points: [lb.start, lb.end],
-                        count: 2,
-                        sign: 1.0,
-                        value: 0.0,
-                    }
-                }
+                None => return self.collinear(owner, a, b),
             },
             (true, false) => self.line_round_tangent(a, b, common),
             (false, true) => self.line_round_tangent(b, a, common),
@@ -801,7 +887,7 @@ impl Builder<'_> {
                     },
                     None => {
                         let distance = (self.at(ra.center_column()) - self.at(rb.center_column())).length();
-                        let (va, vb) = (ra.radius(self.signs).value, rb.radius(self.signs).value);
+                        let (va, vb) = (ra.radius(self.signs()).value, rb.radius(self.signs()).value);
                         // Internal if the centre of the smaller round lies inside the larger one in the state the
                         // system is built from: a branch, chosen where the solve starts. At a tie both branches lie
                         // equally near (the touch internally or externally is as far as the smaller radius).
@@ -854,6 +940,7 @@ impl Builder<'_> {
             Equation::Parallel {
                 a: self.line(a),
                 b: self.line(b),
+                across: Across::PLANE,
             }
         } else {
             Equation::SameCenter {
@@ -862,6 +949,21 @@ impl Builder<'_> {
             }
         };
         self.push(Some(owner), equation);
+    }
+
+    /// Two lines on the same straight line: both points of `b` on the straight line through `a`.
+    fn collinear(&mut self, owner: ConstraintId, a: EntityId, b: EntityId) {
+        let (la, lb) = (self.line(a), self.line(b));
+        for point in [lb.start, lb.end] {
+            self.push(
+                Some(owner),
+                Equation::OnLine {
+                    line: la,
+                    point,
+                    across: Across::PLANE,
+                },
+            );
+        }
     }
 
     fn constraint(&mut self, id: ConstraintId, constraint: &Constraint<SketchPointId, EntityId>) {
@@ -884,21 +986,13 @@ impl Builder<'_> {
                 G::Parallel { line_a, line_b } => Equation::Parallel {
                     a: self.line(line_a),
                     b: self.line(line_b),
+                    across: Across::PLANE,
                 },
                 G::Perpendicular { line_a, line_b } => Equation::Perpendicular {
                     a: self.line(line_a),
                     b: self.line(line_b),
                 },
-                G::Collinear { line_a, line_b } => {
-                    let lb = self.line(line_b);
-                    Equation::FromLine {
-                        line: self.line(line_a),
-                        points: [lb.start, lb.end],
-                        count: 2,
-                        sign: 1.0,
-                        value: 0.0,
-                    }
-                }
+                G::Collinear { line_a, line_b } => return self.collinear(id, line_a, line_b),
                 G::Tangent { curve_a, curve_b } => return self.tangent(id, curve_a, curve_b),
                 G::CurvatureContinuous { curve_a, curve_b } | G::G3 { curve_a, curve_b } => {
                     return self.continuous(id, curve_a, curve_b);
@@ -923,14 +1017,13 @@ impl Builder<'_> {
                     a: self.column(a),
                     b: self.column(b),
                     line: self.line(line),
+                    across: Across::PLANE,
                 },
                 G::PointOnCurve { point, curve } => match self.geometry(curve) {
-                    EntityGeometry::Line(_) => Equation::FromLine {
+                    EntityGeometry::Line(_) => Equation::OnLine {
                         line: self.line(curve),
-                        points: [self.column(point); 2],
-                        count: 1,
-                        sign: 1.0,
-                        value: 0.0,
+                        point: self.column(point),
+                        across: Across::PLANE,
                     },
                     EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
                         self.on_ellipse(self.column(point), self.geometry(curve))
@@ -956,7 +1049,7 @@ impl Builder<'_> {
                     let p = source.point(point).position;
                     Equation::Fix {
                         point: self.column(point),
-                        at: p.xy(),
+                        at: p,
                     }
                 }
             },
@@ -969,10 +1062,9 @@ impl Builder<'_> {
                 V::PointLineDistance { point, line, value } => {
                     let l = self.line(line);
                     let p = self.column(point);
-                    Equation::FromLine {
+                    Equation::LineDistance {
                         line: l,
-                        points: [p; 2],
-                        count: 1,
+                        point: p,
                         sign: sign_of(self.side(l, self.at(p))),
                         value,
                     }
@@ -980,13 +1072,19 @@ impl Builder<'_> {
                 V::LineLineDistance { line_a, line_b, value } => {
                     let (la, lb) = (self.line(line_a), self.line(line_b));
                     let middle = (self.at(lb.start) + self.at(lb.end)) * 0.5;
-                    Equation::FromLine {
-                        line: la,
-                        points: [lb.start, lb.end],
-                        count: 2,
-                        sign: sign_of(self.side(la, middle)),
-                        value,
+                    let sign = sign_of(self.side(la, middle));
+                    for point in [lb.start, lb.end] {
+                        self.push(
+                            owner,
+                            Equation::LineDistance {
+                                line: la,
+                                point,
+                                sign,
+                                value,
+                            },
+                        );
                     }
+                    return;
                 }
                 V::HorizontalDistance { a, b, value } => {
                     let (ca, cb) = (self.column(a), self.column(b));
@@ -1017,7 +1115,7 @@ impl Builder<'_> {
                     Equation::Angle {
                         a: la,
                         b: lb,
-                        target: sign_of(da.cross(db)) * value,
+                        target: sign_of(da.xy().cross(db.xy())) * value,
                     }
                 }
                 V::Radius { circle, value } => Equation::Radius {

@@ -114,6 +114,11 @@ impl Sketch {
         &self.frame
     }
 
+    /// The number of coordinates of a point that the solver moves: 2, as every sketch is planar.
+    pub(crate) fn dimension(&self) -> usize {
+        PLANAR_DIMENSION
+    }
+
     /// The result of the last analysis.
     pub fn analysis(&self) -> &SketchAnalysis {
         &self.analysis
@@ -610,6 +615,9 @@ impl Sketch {
 }
 
 /// The point in the plane of the sketch: z discarded.
+/// The number of coordinates of a point of a planar sketch: x and y, as z is 0.
+const PLANAR_DIMENSION: usize = 2;
+
 pub(crate) fn in_plane(p: Vec3) -> Vec3 {
     p.xy().with_z(0.0)
 }

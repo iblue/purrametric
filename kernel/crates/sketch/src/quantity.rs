@@ -1,7 +1,9 @@
 //! The two stages of the derivatives of the solver.
 //!
 //! **Stage 1**, once per kind of entity: the quantities an equation uses (a point, the direction of a line, the
-//! centre and the radius of a circle or an arc) with their derivatives by the unknowns, as [`Scalar`] and [`Planar`].
+//! centre and the radius of a circle or an arc) with their derivatives by the unknowns, as [`Scalar`] and [`Spatial`].
+//! A vector quantity always has three components; in a planar sketch its z component is 0 and depends on no unknown,
+//! so the formulas of three components give the planar values bit for bit (a sum with z·z′ = 0 adds nothing).
 //! **Stage 2**, once per constraint: the residual as a function of these quantities with its partial derivatives by
 //! them, written by the formulas of this module and the equations of the system. The row of the Jacobian is the
 //! product of both, accumulated by [`RowRef`] at the columns of the unknowns. A new kind of entity costs a stage 1, a
@@ -13,15 +15,15 @@
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
-use pm_numerics::{Matrix, Vec2, Vector, compare_exact, sqrt};
+use pm_numerics::{Matrix, Vec2, Vec3, Vector, compare_exact, sqrt};
 
 use pm_geometry::representative_from;
 
 use crate::LENGTH_GUARD;
 
-/// Most unknowns a quantity of stage 1 depends on: the radius of an arc depends on its centre and its start, two
-/// coordinates each. Quantities live on the stack, so the capacity is fixed.
-const GRAD_CAPACITY: usize = 4;
+/// Most unknowns a quantity of stage 1 depends on: the radius of an arc depends on its centre and its start, three
+/// coordinates each in a spatial sketch. Quantities live on the stack, so the capacity is fixed.
+const GRAD_CAPACITY: usize = 6;
 
 /// The derivative of a quantity by the unknowns: a short sparse row, on the stack.
 ///
@@ -29,7 +31,7 @@ const GRAD_CAPACITY: usize = 4;
 /// [`Grad::add_scaled`].
 ///
 /// # Cost
-/// 72 bytes, `Copy`, no heap.
+/// 104 bytes, `Copy`, no heap.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Grad {
     len: usize,
@@ -71,7 +73,7 @@ impl Grad {
                 None => {
                     assert!(
                         self.len < GRAD_CAPACITY,
-                        "a quantity of an entity depends on at most four unknowns"
+                        "a quantity of an entity depends on at most six unknowns"
                     );
                     self.columns[self.len] = column;
                     self.values[self.len] = factor * other.values[k];
@@ -109,61 +111,109 @@ impl Scalar {
     }
 }
 
-/// A vector quantity in the plane of the sketch with the derivatives of both coordinates by the unknowns.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Planar {
-    /// The value.
-    pub(crate) value: Vec2,
-    /// The derivative of the x coordinate.
-    pub(crate) x: Grad,
-    /// The derivative of the y coordinate.
-    pub(crate) y: Grad,
+/// A coordinate axis of the frame of the sketch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Axis {
+    X,
+    Y,
+    Z,
 }
 
-impl Planar {
-    /// The point whose x coordinate is the unknown in `column` and whose y coordinate is the next.
-    pub(crate) fn point(x: &[f64], column: usize) -> Planar {
-        Planar {
-            value: Vec2::new(x[column], x[column + 1]),
+impl Axis {
+    /// The three axes in their order.
+    pub(crate) const ALL: [Axis; 3] = [Axis::X, Axis::Y, Axis::Z];
+
+    /// The index of the component of a vector along the axis: 0 for x, 1 for y, 2 for z.
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Axis::X => 0,
+            Axis::Y => 1,
+            Axis::Z => 2,
+        }
+    }
+}
+
+/// A vector quantity in the coordinates of the sketch with the derivatives of its three components by the unknowns.
+///
+/// Invariant: in a planar sketch the z component is 0 and `z` is empty. Established by the constructors, kept by the
+/// operations, which combine components only with the same component.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Spatial {
+    /// The value.
+    pub(crate) value: Vec3,
+    /// The derivative of the x component.
+    pub(crate) x: Grad,
+    /// The derivative of the y component.
+    pub(crate) y: Grad,
+    /// The derivative of the z component.
+    pub(crate) z: Grad,
+}
+
+impl Spatial {
+    /// The point whose coordinates are the `dimension` unknowns from `column` on, x first; in two dimensions its z is
+    /// 0 and no unknown.
+    ///
+    /// # Preconditions
+    /// `dimension` is 2 or 3.
+    pub(crate) fn point(x: &[f64], column: usize, dimension: usize) -> Spatial {
+        let (z, dz) = match dimension {
+            2 => (0.0, Grad::zero()),
+            3 => (x[column + 2], Grad::unit(column + 2)),
+            _ => panic!("a sketch has two or three dimensions, not {dimension}"),
+        };
+        Spatial {
+            value: Vec3::new(x[column], x[column + 1], z),
             x: Grad::unit(column),
             y: Grad::unit(column + 1),
+            z: dz,
         }
     }
 
     /// A constant vector, e.g. the position a fixed point stays at.
-    pub(crate) fn constant(value: Vec2) -> Planar {
-        Planar {
+    pub(crate) fn constant(value: Vec3) -> Spatial {
+        Spatial {
             value,
             x: Grad::zero(),
             y: Grad::zero(),
+            z: Grad::zero(),
+        }
+    }
+
+    /// The derivative of the component along `axis`.
+    pub(crate) fn grad(&self, axis: Axis) -> &Grad {
+        match axis {
+            Axis::X => &self.x,
+            Axis::Y => &self.y,
+            Axis::Z => &self.z,
         }
     }
 
     /// `self − other`.
-    pub(crate) fn minus(&self, other: &Planar) -> Planar {
-        Planar {
+    pub(crate) fn minus(&self, other: &Spatial) -> Spatial {
+        Spatial {
             value: self.value - other.value,
             x: Grad::combined(1.0, &self.x, -1.0, &other.x),
             y: Grad::combined(1.0, &self.y, -1.0, &other.y),
+            z: Grad::combined(1.0, &self.z, -1.0, &other.z),
         }
     }
 
     /// `(self + other) / 2`.
-    pub(crate) fn midpoint(&self, other: &Planar) -> Planar {
-        Planar {
+    pub(crate) fn midpoint(&self, other: &Spatial) -> Spatial {
+        Spatial {
             value: (self.value + other.value) * 0.5,
             x: Grad::combined(0.5, &self.x, 0.5, &other.x),
             y: Grad::combined(0.5, &self.y, 0.5, &other.y),
+            z: Grad::combined(0.5, &self.z, 0.5, &other.z),
         }
     }
 
     /// The length |v|, with the derivative v / (|v| + [`LENGTH_GUARD`]).
     pub(crate) fn length(&self) -> Scalar {
         let (n, dn) = length(self.value);
-        Scalar {
-            value: n,
-            grad: Grad::combined(dn.x, &self.x, dn.y, &self.y),
-        }
+        let mut grad = Grad::combined(dn.x, &self.x, dn.y, &self.y);
+        grad.add_scaled(dn.z, &self.z);
+        Scalar { value: n, grad }
     }
 }
 
@@ -229,9 +279,17 @@ impl RowRef<'_> {
         self.grad(factor, &q.grad)
     }
 
-    /// Adds the derivative of the residual by the vector `q` (`d`, one entry per coordinate) times the derivative of
+    /// Adds the derivative of the residual by the vector `q` (`d`, one entry per component) times the derivative of
     /// `q`.
-    pub(crate) fn planar(&mut self, d: Vec2, q: &Planar) -> &mut Self {
+    pub(crate) fn spatial(&mut self, d: Vec3, q: &Spatial) -> &mut Self {
+        self.grad(d.x, &q.x);
+        self.grad(d.y, &q.y);
+        self.grad(d.z, &q.z)
+    }
+
+    /// Adds the derivative of the residual by the x and y components of `q` (`d`) times their derivatives: for the
+    /// formulas that exist only in the plane, whose `q` has no z.
+    pub(crate) fn planar(&mut self, d: Vec2, q: &Spatial) -> &mut Self {
         self.grad(d.x, &q.x);
         self.grad(d.y, &q.y)
     }
@@ -243,24 +301,42 @@ pub(crate) fn guarded_inverse(length: f64) -> f64 {
 }
 
 /// |v| and its derivative v / (|v| + [`LENGTH_GUARD`]).
-pub(crate) fn length(v: Vec2) -> (f64, Vec2) {
+pub(crate) fn length(v: Vec3) -> (f64, Vec3) {
     let n = v.length();
     (n, v * guarded_inverse(n))
 }
 
-/// r = cross(a, b) / |b|: the signed distance of the tip of `a` from the straight line along `b`, in mm. Returns r
-/// and its derivatives by `a` and by `b`.
-pub(crate) fn cross_over_length(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
+/// r = (a × b) · e / |b| for the unit vector e of `axis`: a component of the distance of the tip of `a` from the
+/// straight line along `b`, in mm. For vectors in the plane z = 0 and the axis z it is the signed distance, positive
+/// where the tip lies to the right of `b`. Returns r and its derivatives by `a` and by `b`.
+pub(crate) fn cross_over_length(a: Vec3, b: Vec3, axis: Axis) -> (f64, Vec3, Vec3) {
     let (n, _) = length(b);
     let k = guarded_inverse(n);
-    let c = a.cross(b);
-    let da = -b.perpendicular() * k;
-    let db = a.perpendicular() * k - b * (c * k * k * k);
+    // The component of a × b and its derivatives by a and by b, written out per axis.
+    let (c, ca, cb) = match axis {
+        Axis::X => (
+            a.y * b.z - a.z * b.y,
+            Vec3::new(0.0, b.z, -b.y),
+            Vec3::new(0.0, -a.z, a.y),
+        ),
+        Axis::Y => (
+            a.z * b.x - a.x * b.z,
+            Vec3::new(-b.z, 0.0, b.x),
+            Vec3::new(a.z, 0.0, -a.x),
+        ),
+        Axis::Z => (
+            a.x * b.y - a.y * b.x,
+            Vec3::new(b.y, -b.x, 0.0),
+            Vec3::new(-a.y, a.x, 0.0),
+        ),
+    };
+    let da = ca * k;
+    let db = cb * k - b * (c * k * k * k);
     (c * k, da, db)
 }
 
 /// r = dot(a, b) / |b|: the length of `a` along `b`, in mm. Returns r and its derivatives by `a` and by `b`.
-pub(crate) fn dot_over_length(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
+pub(crate) fn dot_over_length(a: Vec3, b: Vec3) -> (f64, Vec3, Vec3) {
     let (n, _) = length(b);
     let k = guarded_inverse(n);
     let d = a.dot(b);
@@ -299,8 +375,8 @@ pub(crate) fn on_ellipse(p: Vec2, u: Vec2, b: f64) -> (f64, Vec2, Vec2, f64) {
 /// by `b`: (−a.y, a.x) / |a|² turns the angle of `a`, so the angle between them falls by it.
 pub(crate) fn angle_between(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
     let angle = a.angle(b);
-    let ka = guarded_inverse(length(a).0);
-    let kb = guarded_inverse(length(b).0);
+    let ka = guarded_inverse(a.length());
+    let kb = guarded_inverse(b.length());
     let da = -a.perpendicular() * (ka * ka);
     let db = b.perpendicular() * (kb * kb);
     (angle, da, db)
@@ -338,39 +414,80 @@ mod tests {
     }
 
     /// Central difference quotient of `f` by the coordinates of `v`.
-    fn numeric(f: impl Fn(Vec2) -> f64, v: Vec2) -> Vec2 {
+    fn numeric(f: impl Fn(Vec3) -> f64, v: Vec3) -> Vec3 {
         let h = 1e-6;
-        Vec2::new(
-            (f(Vec2::new(v.x + h, v.y)) - f(Vec2::new(v.x - h, v.y))) / (2.0 * h),
-            (f(Vec2::new(v.x, v.y + h)) - f(Vec2::new(v.x, v.y - h))) / (2.0 * h),
-        )
+        let step = |k: usize| {
+            let mut e = [0.0; 3];
+            e[k] = h;
+            let e = Vec3::new(e[0], e[1], e[2]);
+            (f(v + e) - f(v - e)) / (2.0 * h)
+        };
+        Vec3::new(step(0), step(1), step(2))
     }
 
-    fn close(a: Vec2, b: Vec2) -> bool {
+    fn close(a: Vec3, b: Vec3) -> bool {
         (a - b).length() <= 1e-7 * (1.0 + b.length())
+    }
+
+    /// The 2D formula of the signed distance from a line before the system had three components:
+    /// cross(a, b) / |b| with its derivatives.
+    fn planar_cross_over_length(a: Vec2, b: Vec2) -> (f64, Vec2, Vec2) {
+        let k = guarded_inverse(b.length());
+        let c = a.cross(b);
+        (
+            c * k,
+            -b.perpendicular() * k,
+            a.perpendicular() * k - b * (c * k * k * k),
+        )
     }
 
     #[test]
     fn the_formulas_of_stage_two_match_difference_quotients() {
-        let a = Vec2::new(1.3, -0.4);
-        let b = Vec2::new(-0.7, 2.1);
-        for f in [cross_over_length, dot_over_length, angle_between] {
+        let a = Vec3::new(1.3, -0.4, 0.8);
+        let b = Vec3::new(-0.7, 2.1, 0.5);
+        for axis in Axis::ALL {
+            let f = |a, b| cross_over_length(a, b, axis);
             let (_, da, db) = f(a, b);
             assert!(close(da, numeric(|v| f(v, b).0, a)));
             assert!(close(db, numeric(|v| f(a, v).0, b)));
         }
+        let (_, da, db) = dot_over_length(a, b);
+        assert!(close(da, numeric(|v| dot_over_length(v, b).0, a)));
+        assert!(close(db, numeric(|v| dot_over_length(a, v).0, b)));
+        let (a2, b2) = (a.xy(), b.xy());
+        let (_, da, db) = angle_between(a2, b2);
+        let planar = |f: &dyn Fn(Vec2) -> f64, v: Vec2| numeric(|w| f(w.xy()), v.with_z(0.0)).xy();
+        assert!(close(
+            da.with_z(0.0),
+            planar(&|v| angle_between(v, b2).0, a2).with_z(0.0)
+        ));
+        assert!(close(
+            db.with_z(0.0),
+            planar(&|v| angle_between(a2, v).0, b2).with_z(0.0)
+        ));
         let (n, dn) = length(a);
         assert!((n - a.length()).abs() < 1e-15);
         assert!(close(dn, numeric(|v| v.length(), a)));
     }
 
     #[test]
+    fn the_component_along_z_is_the_planar_signed_distance_bit_for_bit() {
+        let (a, b) = (Vec2::new(1.3, -0.4), Vec2::new(-0.7, 2.1));
+        let (r, da, db) = cross_over_length(a.with_z(0.0), b.with_z(0.0), Axis::Z);
+        let (r2, da2, db2) = planar_cross_over_length(a, b);
+        assert_eq!(r.to_bits(), r2.to_bits());
+        assert_eq!((da.x.to_bits(), da.y.to_bits()), (da2.x.to_bits(), da2.y.to_bits()));
+        assert_eq!((db.x.to_bits(), db.y.to_bits()), (db2.x.to_bits(), db2.y.to_bits()));
+    }
+
+    #[test]
     fn quantities_carry_their_derivatives() {
         let x = [1.0, 2.0, 4.0, 6.0];
-        let p = Planar::point(&x, 0);
-        let q = Planar::point(&x, 2);
+        let p = Spatial::point(&x, 0, 2);
+        let q = Spatial::point(&x, 2, 2);
         let d = q.minus(&p);
-        assert_eq!(d.value, Vec2::new(3.0, 4.0));
+        assert_eq!(d.value, Vec3::new(3.0, 4.0, 0.0));
+        assert_eq!(d.z.len, 0);
         let l = d.length();
         assert_eq!(l.value, 5.0);
         let mut r = Vector::zeros(1);
@@ -383,16 +500,26 @@ mod tests {
             assert!((j[(0, c)] - e).abs() < 1e-12);
         }
         let m = p.midpoint(&q);
-        assert_eq!(m.value, Vec2::new(2.5, 4.0));
-        assert_eq!(Planar::constant(Vec2::new(1.0, 1.0)).x.len, 0);
+        assert_eq!(m.value, Vec3::new(2.5, 4.0, 0.0));
+        assert_eq!(Spatial::constant(Vec3::new(1.0, 1.0, 1.0)).x.len, 0);
         assert_eq!(Scalar::column(&x, 3).value, 6.0);
     }
 
     #[test]
-    #[should_panic(expected = "at most four unknowns")]
-    fn a_quantity_of_more_than_four_unknowns_is_a_bug() {
+    fn a_point_of_a_spatial_sketch_has_three_unknowns() {
+        let x = [1.0, 2.0, 3.0, 4.0, 6.0, 3.0];
+        let (p, q) = (Spatial::point(&x, 0, 3), Spatial::point(&x, 3, 3));
+        let l = q.minus(&p).length();
+        assert_eq!(l.value, 5.0);
+        assert_eq!(l.grad.len, 2 * 3);
+        assert_eq!(p.grad(Axis::Z).columns[0], 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "at most six unknowns")]
+    fn a_quantity_of_more_than_six_unknowns_is_a_bug() {
         let mut g = Grad::zero();
-        for c in 0..5 {
+        for c in 0..=GRAD_CAPACITY {
             g.add_scaled(1.0, &Grad::unit(c));
         }
     }

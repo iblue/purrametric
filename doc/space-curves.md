@@ -1,6 +1,6 @@
 # Curves in space: 3D sketch, helix, bridge curve and spline editing
 
-**Status:** principles 1 and 2 and the order of the work signed off (2026-11-29); principles 3 to 5 not yet. Nothing of it is built except the end of a spline on Escape (commit `48af06384`).
+**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions. Built: the end of a spline on Escape (commit `48af06384`). Next: step 1 of the order of the work.
 
 ## Goal
 
@@ -45,7 +45,7 @@ Written naively in three components, the planar equations would not survive: a c
 | tangent, line and arc at a common point | 1 (radius ⊥ line) | 2: radius ⊥ line, and the line in the plane of the arc |
 | tangent, two arcs at a common point | 1 (centres and point on a line) | 2: the tangents at the point parallel |
 | tangent anywhere (line and circle, two circles) | as now | – (no circles in space) |
-| G2, G3 of lines and arcs at a common point | as now (lines straight on, arcs one centre) | lines straight on: 2; arcs one centre: 3 |
+| G2, G3 of lines and arcs at a common point | as now (lines straight on, arcs one centre) | lines straight on: 2; arcs one centre (3) and one plane (1: the normal of b across the tangent of a), because in space two arcs about one centre through one point are tangent only in one plane |
 | concentric | 2 | 3 (the same centre; arcs in different planes stay allowed) |
 | equal length, equal radius | 1 | 1 |
 | midpoint | 2 | 3 |
@@ -122,7 +122,13 @@ The rotation-minimizing frame of a curve that is not a helix has no closed form;
 
 Each step is usable on its own and leaves main green.
 
-1. **Spatial sketch** (principle 1): the rework of the system to vectors of three components with the planar case as z = 0 (planar results bit-identical), then the spatial sketch feature with its entities and constraints, its UI (placing on the work planes of the frame, the axes through the last point, Tab for the work plane, as in the previous application), the sweep and loft along it (principle 5, rows 3 and 4).
+1. **Spatial sketch** (principle 1), in increments:
+   1. The quantities of the system in three components and the system in d dimensions; the planar sketch spatial-ready and unchanged (bit-identical results, all tests).
+   2. The spatial sketch in `pm-sketch`: points, lines and splines through fit points, with the constraints of the table that need no arc (along x, y, z, parallel, perpendicular, collinear, equal length, midpoint, symmetric, point on a line, fix, the distances, the angle).
+   3. Arcs in space (the sketch fillet) with their implicit equations, tangent, G2, concentric, point on an arc, radius, opening angle.
+   4. The spatial sketch feature: protocol, file, API, regeneration, derivations of the model (points, edges), on a plane.
+   5. The UI: placing on the work planes of the frame, the axes through the last point, Tab for the work plane, as in the previous application.
+   6. Sweep and loft along it (principle 5, rows 3 and 4).
 2. **Helix** (principle 3) with the **sweep along it** (principle 5, rows 1 and 2).
 3. **Spline handles** (principle 2), in the planar and the spatial sketch: handle points, legs, the edit "show handle" at an end, dragging, G1 by `Parallel` on the leg, the change of the translator. UI: handles and legs drawn and draggable, the comb of the open sketch.
 4. **Splines by control points**: entity, tool, insert and delete a control point, raise the degree, convert between both kinds of spline. Insert and delete a fit point.
@@ -130,5 +136,4 @@ Each step is usable on its own and leaves main green.
 
 ## Open points
 
-- **Sign-off of principles 3 to 5**, and of the rows of a constraint in d dimensions with its table (principle 1), before the rework of the system starts.
 - Not in this plan: circles and ellipses in the spatial sketch, a spiral in a plane, variable pitch, projected curves and curves from intersections (Project Curve, Edit Curve of the previous application), which come later as curve features of their own.

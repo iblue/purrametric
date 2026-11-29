@@ -56,9 +56,10 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
     let free = free_unknowns(jacobian, n);
     let degrees_of_freedom = free.directions;
     let determined_column = |c: usize| !free.moves[c];
+    let determined_point = |c: usize| (c..c + system.dimension()).all(determined_column);
     let mut determined = Vec::new();
     for (id, column) in system.point_columns() {
-        if determined_column(column) && determined_column(column + 1) {
+        if determined_point(column) {
             determined.push(sketch.point(id).name.clone());
         }
     }
@@ -67,7 +68,7 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
             .geometry
             .points()
             .into_iter()
-            .all(|p| determined_column(system.point_column(p)) && determined_column(system.point_column(p) + 1));
+            .all(|p| determined_point(system.point_column(p)));
         let radius = match &entity.geometry {
             EntityGeometry::Circle(_) => system.radius_column(id).is_none_or(determined_column),
             EntityGeometry::Point(_)
