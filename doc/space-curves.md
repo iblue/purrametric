@@ -1,6 +1,6 @@
 # Curves in space: 3D sketch, helix, bridge curve and spline editing
 
-**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions. Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`) and 1.2 (`bb317f90e`) of step 1. Next: increment 1.3.
+**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions; principle 6 (the sketch fillet) not yet. Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`) and the arcs of 1.3 (`083063c73`) of step 1.
 
 ## Goal
 
@@ -118,6 +118,25 @@ Today a piece of the path carries the profile with the frame (N = B × T, B, T),
 
 The rotation-minimizing frame of a curve that is not a helix has no closed form; it is integrated along the curve (double reflection), and the sweep surface takes it as its law.
 
+### 6. The sketch fillet rounds a corner where two lines end
+
+The same edit in the planar and in the spatial sketch (the planar sketch has no sketch fillet yet either). **A fillet of radius r at a corner point C where exactly two lines end puts an arc of radius r tangent to both, on the inner side of their angle, and the lines end where the arc touches them.** Everything else follows from existing constraints: the arc's ends are new points T₁ and T₂, which become the ends of the lines in place of C; the arc gets `Tangent` with each line and a `Radius` of r. The corner point C stays where something besides the two lines uses it (a constraint, a dimension, another entity), as the virtual sharp: a point held on both straight lines by two `PointOnCurve`, so that what held the corner still holds it. Otherwise C goes. Constraints on the lines themselves stay on them (horizontal, parallel, equal length, which then measures the shortened line).
+
+| Corner | Result |
+|---|---|
+| two lines end at C, at an angle | arc tangent to both, the lines shortened to T₁ and T₂ |
+| C used by something besides the two lines | C stays, on both straight lines |
+| C used by nothing else | C goes |
+| more or fewer than two entities end at C, or one is no line | `WrongEntityKind` with the name of the entity, or of C if fewer than two |
+| the lines are parallel at C (angle times the length of the shorter line within the linear resolution) | `Degenerate` with the name of C: no arc touches both |
+| a tangent point lies at or beyond the far end of its line (r · cot(θ/2) ≥ the length of the line, θ the angle between the lines) | `Degenerate` with the name of the line: the radius is too large |
+| a line or C belongs to a derivation | `Derived` |
+| a radius not above the linear resolution, or not finite | `OutOfRange(Positive)` |
+
+**Degrees of freedom:** in the plane the fillet with its radius removes none (6 before and after for two lines from a corner, C kept or not). In space without C neither (9). In space with C kept, one row is redundant: the line through C and T₂ lies in the plane of the arc already when C and T₂ do, so "the second line in the plane of the arc" adds no condition. The analysis counts the rank, so the degrees of freedom are right, and a redundant row whose residual vanishes is no contradiction.
+
+**Not included:** a fillet between a line and an arc or between two arcs, a fillet of two entities picked instead of their corner, and the sketch chamfer. They come with the same rule of "tangent to both, the entities end where it touches them" once a case needs them.
+
 ## Order of the work
 
 Each step is usable on its own and leaves main green.
@@ -125,7 +144,7 @@ Each step is usable on its own and leaves main green.
 1. **Spatial sketch** (principle 1), in increments:
    1. The quantities of the system in three components and the system in d dimensions; the planar sketch spatial-ready and unchanged (bit-identical results, all tests).
    2. The spatial sketch in `pm-sketch`: points, lines and splines through fit points, with the constraints of the table that need no arc (along x and y, parallel, perpendicular, collinear, equal length, midpoint, symmetric, point on a line, fix, the distances, the angle). What works in the plane is refused with `PlanarOnly`.
-   3. Arcs in space with their implicit equations, tangent, G2, concentric, point on an arc, radius, opening angle; the sketch fillet as an edit of both kinds of sketch (the planar sketch has none either).
+   3. Arcs in space with their implicit equations, tangent, G2, concentric, point on an arc, radius, opening angle (done, `083063c73`); the sketch fillet as an edit of both kinds of sketch (principle 6), with its operation in the protocol and a tool in the planar sketcher.
    4. The spatial sketch feature: protocol, file, API, regeneration, derivations of the model taken as they are in space (points, edges), the constraints that are new kinds (along z, the distance in z, on a plane).
    5. The UI: placing on the work planes of the frame, the axes through the last point, Tab for the work plane, as in the previous application.
    6. Sweep and loft along it (principle 5, rows 3 and 4); the normals of a `SketchPath` of a spatial sketch, which are still z of the frame.
