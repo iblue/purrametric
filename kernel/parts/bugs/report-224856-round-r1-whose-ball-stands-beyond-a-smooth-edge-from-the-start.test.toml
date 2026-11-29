@@ -3,10 +3,10 @@ description = 'Bug report 2026-11-15-224856 ("Fillet 3 fails"): the last fillet 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 21
-edges = 52
-vertices = 33
+faces = 22
+edges = 54
+vertices = 34
 genus = 1
-volume = 1112106.187303348
-area = 89982.89701663832
-centroid = [-0.4160618563747221, -40.0, 20.625178211302586]
+volume = 1112106.1872929053
+area = 89982.8969956722
+centroid = [-0.4160618564125766, -40.0, 20.625178211027468]

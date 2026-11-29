@@ -1,12 +1,12 @@
-description = "Bug report 2026-11-14-151941: a loft from a circle to a sketch of lines and arcs 60 above it, mirrored and merged, then the edge between a side of the loft and its start face rounded with r = 1 (Fillet 4), propagated along smooth edges. The edges that continue the chain tangentially at both ends open convex near the chain and concave in their middle, with two zeros each: the chain goes on along each up to the zero nearest to it, where the blend runs out, and the edge is split there. Near the joint the contact curves lie beyond smooth edges of the loft from the start and stand on the faces beyond them."
+description = "Bug report 2026-11-14-151941: a loft from a circle to a sketch of lines and arcs 60 above it, mirrored and merged, then the edge between a side of the loft and its start face rounded with r = 1 (Fillet 4), propagated along smooth edges. The edges that continue the chain tangentially at both ends open convex near the chain and concave in their middle, with two zeros each: the chain goes on along each up to the zero nearest to it, where the blend runs out, and the edge is split there; beyond the zeros the edges are rounded as well, and the propagation goes on around the whole rim. Near the joint the contact curves lie beyond smooth edges of the loft from the start and stand on the faces beyond them."
 
 [[bodies]]
 name = "Loft 1 · Body()"
 shells = 1
-faces = 15
-edges = 33
-vertices = 20
+faces = 22
+edges = 48
+vertices = 28
 genus = 0
-volume = 444289.06893205905
-area = 32729.486985260348
-centroid = [-0.0010890533961405297, 0.43654335522232657, 0.000000000000001660718143935651]
+volume = 444287.8190203629
+area = 32726.943741480303
+centroid = [-0.0009801811279406868, 0.43654438750653113, -0.00000000000000025888287651438205]

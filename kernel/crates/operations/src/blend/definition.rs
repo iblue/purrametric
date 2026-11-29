@@ -216,8 +216,9 @@ struct Chosen {
 /// other.
 ///
 /// A given edge is split at every place where the blend runs out inside it, and each piece is blended as given. An
-/// edge that propagation admits is split only at the place nearest to the vertex where it continues the chain: the
-/// chain runs along it up to there and runs out; the rest of it continues no chain.
+/// edge that propagation admits is split there too: the chain runs along it up to the place nearest to the vertex
+/// where it continues the chain and runs out; the pieces beyond are rounded where a blend can be built on them, and
+/// the propagation goes on from the far end of the edge.
 ///
 /// # Parameters
 /// - `world`: the world of the body; the edges of the blend are split in it.
@@ -1059,9 +1060,11 @@ const CREASE_ANGLE: f64 = std::f64::consts::PI / 6.0;
 /// chain there is decided in phase B like every other end, and only where no face caps it and no end face closes it
 /// does the blend fail, with this failure.
 ///
-/// A run-out is no joint: from an end of an edge where the blend runs out the chain does not go on. Where the blend
-/// runs out inside an edge it admits, the chain goes on along it up to the place nearest to the vertex, and the edge is
-/// split there (into `splits`) once that part is admitted; the rest of it continues no chain.
+/// A run-out is no joint: the pieces on its two sides share no cross section, and from a vertex where the blend runs
+/// out no edge is taken up. Where the blend runs out inside an edge the propagation takes up, the chain runs along it
+/// up to the place nearest to the vertex, and the edge is split there (into `splits`) once that part is admitted. The
+/// rest of the edge is rounded wherever a blend can be built on it ([`open_pieces`]), as chains of its own, and the
+/// propagation goes on from its far end: it follows the edges that continue each other, not the round.
 fn grow(
     world: &mut World,
     edges: &mut BTreeMap<EdgeId, Chosen>,
@@ -1095,15 +1098,19 @@ fn grow(
             }
             match continuation(world, f, v, &blended) {
                 Ok(Some((opening, place))) => {
-                    let piece = match place {
-                        None => f,
+                    let (piece, rest) = match place {
+                        None => (f, None),
                         Some(place) => {
                             // The first piece keeps the start of the edge, the second its end.
                             let from_start = world.edge(f).start().is_some_and(|x| x.id() == v);
                             let pieces = split_at(world, f, &[place]);
-                            let piece = if from_start { pieces.pieces[0] } else { pieces.pieces[1] };
+                            let (piece, rest) = if from_start {
+                                (pieces.pieces[0], pieces.pieces[1])
+                            } else {
+                                (pieces.pieces[1], pieces.pieces[0])
+                            };
                             splits.push(pieces);
-                            piece
+                            (piece, Some(rest))
                         }
                     };
                     edges.insert(
@@ -1115,6 +1122,21 @@ fn grow(
                         },
                     );
                     queue.push(piece);
+                    // Beyond the place where the blend runs out the edge goes on, and with it the chain of edges: the
+                    // rest is rounded wherever it opens, and the chain goes on from its far end.
+                    for (piece, opening) in
+                        rest.map_or_else(Vec::new, |rest| open_pieces(world, rest, &blended, splits))
+                    {
+                        edges.insert(
+                            piece,
+                            Chosen {
+                                opening,
+                                given: None,
+                                ..blended.clone()
+                            },
+                        );
+                        queue.push(piece);
+                    }
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -1180,21 +1202,80 @@ fn continuation(
             }
         }
     };
-    if opening.run_outs.iter().any(Option::is_some)
-        && edge_blend(
-            world,
-            f,
-            range,
-            &blended.section,
-            blended.opening.convex,
-            opening.run_outs,
-            &Continuations::new(),
-        )
-        .map_or(true, |b| b.band_folds(range.0, range.1).is_some())
-    {
+    if !runs_out_cleanly(world, f, range, &blended.section, &opening) {
         return Err(BlendError::Unsupported(BlendUnsupported::RunOut(f)));
     }
     Ok((opening.convex == blended.opening.convex).then_some((opening, cut)))
+}
+
+/// Whether the blend of the cross section `section` along the edge `f` over `range`, which opens as `opening` says,
+/// has its ball and a band that does not fold where it runs out: true for a blend that runs out at no end.
+///
+/// # Cost
+/// The surface of the blend over the range where it runs out; nothing otherwise.
+fn runs_out_cleanly(
+    world: &World,
+    f: EdgeId,
+    range: (f64, f64),
+    section: &Arc<BlendSection>,
+    opening: &Opening,
+) -> bool {
+    opening.run_outs.iter().all(Option::is_none)
+        || edge_blend(
+            world,
+            f,
+            range,
+            section,
+            opening.convex,
+            opening.run_outs,
+            &Continuations::new(),
+        )
+        .is_ok_and(|b| b.band_folds(range.0, range.1).is_none())
+}
+
+/// The pieces of `edge` on which a blend of `blended` can be built, each with its opening: `edge` split at every place
+/// where the blend runs out inside it (the splits go into `splits`), each piece that opens checked again, as a given
+/// edge is ([`chains`]), and kept where its check passes and it runs out with its ball and without a fold
+/// ([`runs_out_cleanly`]). For the rest of an edge that the propagation took up beyond the place where the blend ran
+/// out: nobody named it, so a piece that cannot be rounded is left as it is.
+///
+/// # Cost
+/// That of [`check`] per piece, one split per place, and the surface of the blend over a piece that runs out.
+fn open_pieces(
+    world: &mut World,
+    edge: EdgeId,
+    blended: &Chosen,
+    splits: &mut Vec<EdgePieces>,
+) -> Vec<(EdgeId, Opening)> {
+    let mut found = Vec::new();
+    let mut pending = vec![edge];
+    while let Some(e) = pending.pop() {
+        let x = world.edge(e);
+        let range = (x.t0(), x.t1());
+        let smallest = blended.section.min_size();
+        match check_for(&blended.section, world, e, range, blended.radius, smallest) {
+            Ok(Checked::Opens(opening)) => {
+                if runs_out_cleanly(world, e, range, &blended.section, &opening) {
+                    found.push((e, opening));
+                }
+            }
+            Ok(Checked::RunsOutAt { places, open }) => {
+                let pieces = split_at(world, e, &places);
+                pending.extend(
+                    pieces
+                        .pieces
+                        .iter()
+                        .zip(&open)
+                        .rev()
+                        .filter(|&(_, &opens)| opens)
+                        .map(|(&piece, _)| piece),
+                );
+                splits.push(pieces);
+            }
+            Err(_) => {}
+        }
+    }
+    found
 }
 
 /// Splits `edge` at `places`, each at a new vertex on its curve with the tolerance of the edge: the pieces in the
@@ -1697,7 +1778,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_goes_on_along_an_edge_it_propagates_into_up_to_the_place_nearest_to_its_joint() {
+    fn an_edge_the_propagation_takes_up_is_rounded_on_both_sides_of_the_place_where_the_blend_runs_out() {
         // Two lofts one on the other, the corner at x = 12, 10.5 and 9 at z = 0, 10 and 20: the side edge is two edges
         // that continue each other at z = 10, and the faces of the upper one are tangent at z = 40/3, convex below and
         // concave above.
@@ -1717,8 +1798,8 @@ mod tests {
             skip_unblendable: false,
         }];
         let mut splits = Vec::new();
-        let chains =
-            chains(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut splits).expect("the lower edge and a piece");
+        let chains = chains(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut splits)
+            .expect("the lower edge and two pieces");
         assert_eq!(splits.len(), 1, "the upper edge splits once");
         assert_eq!(splits[0].edge, upper);
         let place = Vec3::new(10.0, 5.0, 40.0 / 3.0);
@@ -1728,16 +1809,22 @@ mod tests {
         };
         let (piece, rest) = if at(piece, joint) { (piece, rest) } else { (rest, piece) };
         assert!(at(piece, place) && at(rest, place), "the pieces meet at the place");
-        // The chain runs along the lower edge and the piece up to the place, where it runs out; the rest of the upper
-        // edge continues no chain.
-        assert_eq!(chains.len(), 1);
-        let chain = &chains[0];
-        assert!(chain.convex);
-        assert_eq!(chain.edges.len(), 2);
-        assert!(chain.edges.contains(&lower) && chain.edges.contains(&piece));
-        let p = world.edge(piece);
-        let ends = [p.start(), p.end()].map(|v| v.expect("a piece has vertices").point().dist(place) < 1e-6);
-        assert_eq!(chain.run_outs[&piece].map(|r| r.is_some()), ends);
+        // The chain runs along the lower edge and the piece up to the place, where it runs out. The rest of the upper
+        // edge, which opens the other way, is rounded as well, a chain of its own that runs out at the same place: the
+        // propagation follows the edge, not the round.
+        assert_eq!(chains.len(), 2);
+        let runs_out_at_the_place = |chain: &Chain, e: EdgeId| {
+            let x = world.edge(e);
+            let ends = [x.start(), x.end()].map(|v| v.expect("a piece has vertices").point().dist(place) < 1e-6);
+            chain.run_outs[&e].map(|r| r.is_some()) == ends
+        };
+        let convex = chains.iter().find(|c| c.convex).expect("the chain of the edge given");
+        assert_eq!(convex.edges.len(), 2);
+        assert!(convex.edges.contains(&lower) && convex.edges.contains(&piece));
+        assert!(runs_out_at_the_place(convex, piece));
+        let concave = chains.iter().find(|c| !c.convex).expect("the rest of the upper edge");
+        assert_eq!(concave.edges, vec![rest]);
+        assert!(runs_out_at_the_place(concave, rest));
     }
 
     #[test]
