@@ -10,9 +10,7 @@ use pm_geometry::{
     NurbsCurve, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{
-    Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MAX_STEP_TOL, Vec2, Vec3, parameter_resolution_at, same_parameter,
-};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, parameter_resolution_at, same_parameter};
 use pm_trace::TopologyKind;
 
 use crate::*;
@@ -1115,107 +1113,6 @@ fn a_world_holds_its_own_bound_of_the_tolerances() {
 }
 
 #[test]
-fn a_tolerance_that_is_a_step_of_the_construction_may_reach_the_bound_of_a_step() {
-    let mut world = World::new();
-    let v = world.add_vertex(Vec3::ZERO, None, None);
-    let e = world.add_edge(
-        Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
-        0.0,
-        1.0,
-        None,
-        None,
-        None,
-        None,
-    );
-    assert!(!world.vertex(v).is_stepped() && !world.edge(e).is_stepped());
-    world.vertex_mut(v).set_step_tol(MAX_STEP_TOL);
-    world.edge_mut(e).set_step_tol(MAX_STEP_TOL / 2.0);
-    assert!(world.vertex(v).is_stepped() && world.edge(e).is_stepped());
-    assert_eq!(world.vertex(v).tolerance(), MAX_STEP_TOL);
-    assert_eq!(world.edge(e).tolerance(), MAX_STEP_TOL / 2.0);
-    // A marked edge keeps its mark and its bound when its tolerance is set again, also below the bound of the world.
-    world.edge_mut(e).set_tol(MAX_STEP_TOL);
-    world.edge_mut(e).set_tol(MAX_LOCAL_TOL / 2.0);
-    assert!(world.edge(e).is_stepped());
-    world.vertex_mut(v).raise_tol(MAX_STEP_TOL);
-    assert_eq!(world.vertex(v).tolerance(), MAX_STEP_TOL);
-    // A world with a coarser bound than that of a step keeps its own for every tolerance.
-    let bound = 2.0 * MAX_STEP_TOL;
-    let mut coarse = World::with_tolerance_bound(bound);
-    let w = coarse.add_vertex(Vec3::ZERO, None, None);
-    coarse.vertex_mut(w).set_step_tol(bound);
-    assert_eq!(coarse.vertex(w).tolerance(), bound);
-}
-
-#[test]
-fn a_tolerance_that_is_no_step_stays_within_the_bound_of_the_world() {
-    let mut world = World::new();
-    let v = world.add_vertex(Vec3::ZERO, None, None);
-    let payload = Bug::guard(move || world.vertex_mut(v).set_tol(MAX_STEP_TOL)).expect_err("beyond the bound");
-    assert_eq!(payload.kind, BugKind::LocalInvariant);
-}
-
-#[test]
-fn the_copy_the_pieces_and_the_merges_of_an_edge_or_a_vertex_keep_the_mark_of_a_step() {
-    let mut world = World::new();
-    let body = cube(&mut world, 1);
-    let step = MAX_STEP_TOL / 2.0;
-    let edge = world.body(body).edges().next().expect("an edge").id();
-    let vertex = world.edge(edge).start().expect("a vertex").id();
-    world.edge_mut(edge).set_step_tol(step);
-    world.vertex_mut(vertex).set_step_tol(step);
-    let marked = |w: &World, b: BodyId| {
-        let edges = w
-            .body(b)
-            .edges()
-            .filter(|e| e.is_stepped())
-            .map(|e| e.tolerance())
-            .collect::<Vec<_>>();
-        let vertices = w
-            .body(b)
-            .vertices()
-            .filter(|v| v.is_stepped())
-            .map(|v| v.tolerance())
-            .collect::<Vec<_>>();
-        (edges, vertices)
-    };
-    let copy = world.copy_body(body);
-    assert_eq!(marked(&world, copy), (vec![step], vec![step]), "the copy");
-    // Split in the middle: both pieces are steps.
-    let (t0, t1) = (world.edge(edge).t0(), world.edge(edge).t1());
-    let middle = world.edge(edge).curve().eval((t0 + t1) / 2.0);
-    let at = world.add_vertex(middle, None, None);
-    let piece = world.split_edge(edge, (t0 + t1) / 2.0, at).expect("a piece");
-    assert!(
-        world.edge(edge).is_stepped() && world.edge(piece).is_stepped(),
-        "the pieces"
-    );
-    assert_eq!(world.edge(piece).tolerance(), step);
-    // The vertex between the pieces, merged with the marked vertex of another edge, takes the mark into the merge.
-    let other = world.add_vertex(middle, None, None);
-    world.vertex_mut(other).set_step_tol(step);
-    world.merge_vertices(at, other, MAX_STEP_TOL);
-    assert!(world.vertex(at).is_stepped(), "the merge");
-    assert_eq!(world.vertex(at).tolerance(), MAX_STEP_TOL);
-}
-
-#[test]
-fn a_scaling_bounds_a_tolerance_that_is_a_step_by_the_bound_of_a_step() {
-    let mut world = World::new();
-    let body = cube(&mut world, 1);
-    name_all(&mut world);
-    let edge = world.body(body).edges().next().expect("an edge").id();
-    world.edge_mut(edge).set_step_tol(MAX_STEP_TOL / 4.0);
-    world
-        .transform_body(body, &pm_numerics::Transform::from_scale(2.0))
-        .expect("a step of a quarter of its bound, doubled");
-    assert_eq!(world.edge(edge).tol(), Some(MAX_STEP_TOL / 2.0));
-    assert!(world.edge(edge).is_stepped());
-    let error = world.transform_body(body, &pm_numerics::Transform::from_scale(4.0));
-    assert_eq!(error, Err(ImageError::EdgeTolerance(edge)));
-}
-
-#[test]
 #[should_panic(expected = "at least the bound of the model")]
 fn a_bound_of_the_tolerances_is_not_finer_than_that_of_the_model() {
     let _ = World::with_tolerance_bound(MAX_LOCAL_TOL / 2.0);
@@ -1572,7 +1469,7 @@ fn the_objects_stay_within_their_estimated_sizes() {
     assert!(size_of::<Loop>() <= 48, "loop {}", size_of::<Loop>());
     assert!(size_of::<Lane>() <= 88, "lane {}", size_of::<Lane>());
     assert!(size_of::<Edge>() <= 192, "edge {}", size_of::<Edge>());
-    assert!(size_of::<Vertex>() <= 80, "vertex {}", size_of::<Vertex>());
+    assert!(size_of::<Vertex>() <= 72, "vertex {}", size_of::<Vertex>());
     assert!(size_of::<Body>() <= 48, "body {}", size_of::<Body>());
 }
 

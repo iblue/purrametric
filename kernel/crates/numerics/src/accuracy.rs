@@ -123,15 +123,6 @@ const MAX_LOCAL_TOL_FACTOR: f64 = 100.0;
 /// of mechanical parts.
 pub const MIN_FEATURE_FACTOR: f64 = 10.0;
 
-/// Upper bound of a local tolerance at a vertex or an edge that is a step of the construction, not an error of the
-/// computation, in mm: the minimum size at the full [`MAX_LOCAL_TOL`], [`MIN_FEATURE_FACTOR`] times it, 10⁻² mm.
-///
-/// Where an operation unifies two curves or points that its construction puts apart by a known distance, the result
-/// carries that distance: a ball rolling across a slight crease of its supports, of opening θ, changes there to a ball
-/// r·θ away. A face of that width would lie below the minimum size and cannot be built, so the joint carries the step
-/// instead. Only an edge or a vertex marked as such a step may carry more than the bound of its world (the topology).
-pub const MAX_STEP_TOL: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
-
 /// The larger of the tolerances `a` and `b`: the tolerance that bounds both. For two stored tolerances, or a tolerance
 /// and a deviation that a result has to carry. Exact, because a stored tolerance is a value, not a measurement, and
 /// the larger one holds wherever the smaller one does.
@@ -760,7 +751,6 @@ mod tests {
         const { assert!(SKETCH_TARGET < SKETCH_RESOLUTION) };
         assert_eq!(MAX_LOCAL_TOL, 1e-3);
         assert_eq!(MIN_FEATURE_FACTOR * MAX_LOCAL_TOL, 1e-2);
-        assert_eq!(MAX_STEP_TOL, 1e-2);
     }
 
     #[test]

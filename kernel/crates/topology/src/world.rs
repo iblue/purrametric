@@ -7,7 +7,7 @@ use pm_arena::{Arena, ArenaChange};
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{Curve, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, MAX_STEP_TOL, Vec3, compare_exact, larger_tolerance};
+use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_exact};
 use pm_trace::Module;
 
 use crate::handles::{
@@ -452,38 +452,15 @@ impl World {
     /// empty or small `tol` means the linear resolution.
     ///
     /// # Preconditions
-    /// `tol` is at most the bound of the world ([`World::tolerance_bound`]).
+    /// `tol` is at most `MAX_LOCAL_TOL`.
     pub fn add_vertex(&mut self, point: Vec3, tol: Option<f64>, name: Option<Name>) -> VertexId {
-        self.insert_vertex(point, (tol, false), name)
-    }
-
-    /// [`World::add_vertex`] with a tolerance that is a step of the construction where `stepped`, bounded by
-    /// [`World::bound_of`]: the copy of a vertex keeps its mark.
-    pub(crate) fn insert_vertex(
-        &mut self,
-        point: Vec3,
-        (tol, stepped): (Option<f64>, bool),
-        name: Option<Name>,
-    ) -> VertexId {
-        let tol = local_tol(tol, name.as_ref(), self.bound_of(stepped));
+        let tol = local_tol(tol, name.as_ref(), self.tolerance_bound());
         self.vertices.insert(Vertex {
             edges: SmallList::new(),
             point,
             tol,
-            stepped,
             name,
         })
-    }
-
-    /// The bound of the local tolerance of an edge or a vertex: that of the world, and for a tolerance that is a step
-    /// of the construction (`stepped`) at least [`MAX_STEP_TOL`].
-    pub(crate) fn bound_of(&self, stepped: bool) -> f64 {
-        let world = self.tolerance_bound();
-        if stepped {
-            larger_tolerance(world, MAX_STEP_TOL)
-        } else {
-            world
-        }
     }
 
     /// A new edge without lanes over [t0, t1] of `curve`, entered into the edges of `start` and `end` (once if both
@@ -491,8 +468,8 @@ impl World {
     /// a tangential join sets it.
     ///
     /// # Preconditions
-    /// t0 < t1; `start` and `end` both set and alive, or both empty; `tol` at most the bound of the world
-    /// ([`World::tolerance_bound`]). Otherwise [`BugKind::LocalInvariant`].
+    /// t0 < t1; `start` and `end` both set and alive, or both empty; `tol` at most `MAX_LOCAL_TOL`. Otherwise
+    /// [`BugKind::LocalInvariant`].
     #[allow(
         clippy::too_many_arguments,
         reason = "the attributes of an edge, as the topology names them"
@@ -505,19 +482,6 @@ impl World {
         start: Option<VertexId>,
         end: Option<VertexId>,
         tol: Option<f64>,
-        name: Option<Name>,
-    ) -> EdgeId {
-        self.insert_edge(curve, (t0, t1), (start, end), (tol, false), name)
-    }
-
-    /// [`World::add_edge`] with a tolerance that is a step of the construction where `stepped`, bounded by
-    /// [`World::bound_of`]: the copy and the pieces of an edge keep its mark.
-    pub(crate) fn insert_edge(
-        &mut self,
-        curve: Curve,
-        (t0, t1): (f64, f64),
-        (start, end): (Option<VertexId>, Option<VertexId>),
-        (tol, stepped): (Option<f64>, bool),
         name: Option<Name>,
     ) -> EdgeId {
         if t0.is_nan()
@@ -533,7 +497,7 @@ impl World {
         if start.is_some() != end.is_some() {
             local_invariant(&name, "an edge has two vertices or none".to_string());
         }
-        let tol = local_tol(tol, name.as_ref(), self.bound_of(stepped));
+        let tol = local_tol(tol, name.as_ref(), self.tolerance_bound());
         let edge = self.edges.insert(Edge {
             lanes: [None, None],
             start,
@@ -543,7 +507,6 @@ impl World {
             t1,
             tol,
             smooth: false,
-            stepped,
             name,
         });
         if let (Some(s), Some(e)) = (start, end) {

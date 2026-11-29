@@ -21,13 +21,12 @@ use crate::world::{World, local_invariant, local_tol};
 impl World {
     /// Replaces `remove` by `keep` in all its edges and removes it. An edge between the two becomes a closed edge at
     /// `keep`, listed there once; that its curve is closed is the caller's concern. `tol` is the new tolerance of
-    /// `keep`, enclosing both points, which the caller computes; `keep` keeps its name, and the mark of a tolerance
-    /// that is a step of the construction where either has it ([`crate::VertexMut::set_step_tol`]). Lanes do not
-    /// change: they reach vertices through their edges.
+    /// `keep`, enclosing both points, which the caller computes; `keep` keeps its name. Lanes do not change: they
+    /// reach vertices through their edges.
     ///
     /// # Preconditions
-    /// `keep` ≠ `remove`, both alive; `tol` at most the bound of the world, or that of a step where either is marked.
-    /// Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    /// `keep` ≠ `remove`, both alive; `tol` at most `MAX_LOCAL_TOL`. Otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`].
     ///
     /// # Cost
     /// O(edges of `remove` · edges of `keep`).
@@ -37,7 +36,6 @@ impl World {
             local_invariant(&name, "a vertex is merged with another one".to_string());
         }
         let edges = self.vertices.get(remove).edges.clone();
-        let stepped = self.vertices.get(keep).stepped || self.vertices.get(remove).stepped;
         for edge in edges.iter() {
             let e = self.edges.get_mut(edge);
             if e.start == Some(remove) {
@@ -53,10 +51,8 @@ impl World {
         }
         self.vertices.remove(remove);
         let v = self.vertices.get(keep);
-        let tol = local_tol(Some(tol), v.name.as_ref(), self.bound_of(stepped));
-        let v = self.vertices.get_mut(keep);
-        v.tol = tol;
-        v.stepped = stepped;
+        let tol = local_tol(Some(tol), v.name.as_ref(), self.tolerance_bound());
+        self.vertices.get_mut(keep).tol = tol;
     }
 
     /// Merges two edges that describe the same curve. The lanes of `remove` become lanes of `keep`, at the same place
@@ -65,13 +61,12 @@ impl World {
     /// have no direction from their vertices. `pcurves` are the new curves in the parameter plane of the moved lanes,
     /// in the order of the lanes of `remove`, in the parameter of the curve of `keep`; empty if both edges have the
     /// same curve over the same range and run the same way, then the curves stay. `tol` is the new tolerance of
-    /// `keep`, computed by the caller; `keep` is marked as a step of the construction where either edge was.
+    /// `keep`, computed by the caller.
     ///
     /// # Preconditions
     /// Both edges have the same vertices (swapped with `opposite`), merged before with [`World::merge_vertices`], or
     /// both are ring edges; together they have at most two lanes; `pcurves` is empty or has one curve per lane of
-    /// `remove`; `tol` at most the bound of the world, or that of a step where either is marked. Otherwise
-    /// [`pm_errors::BugKind::LocalInvariant`].
+    /// `remove`; `tol` at most `MAX_LOCAL_TOL`. Otherwise [`pm_errors::BugKind::LocalInvariant`].
     ///
     /// # Cost
     /// O(1) besides removing `remove` from the edges of its vertices.
@@ -92,8 +87,7 @@ impl World {
         if !pcurves.is_empty() && pcurves.len() != r.lane_count() {
             fail("a merge gives one curve in the parameter plane per moved lane, or none");
         }
-        let stepped = k.stepped || r.stepped;
-        let tol = local_tol(Some(tol), k.name.as_ref(), self.bound_of(stepped));
+        let tol = local_tol(Some(tol), k.name.as_ref(), self.tolerance_bound());
         let mut pcurves = pcurves.into_iter();
         for lane in r.lanes() {
             let l = self.lanes.get_mut(lane);
@@ -117,9 +111,7 @@ impl World {
             }
         }
         self.edges.remove(remove);
-        let e = self.edges.get_mut(keep);
-        e.tol = tol;
-        e.stepped = stepped;
+        self.edges.get_mut(keep).tol = tol;
     }
 
     /// Merges `remove` into `keep`, two faces on the same surface that share at least one edge, and returns the
@@ -306,8 +298,7 @@ impl World {
     /// the two pieces of a split edge, which share their curves. If the far vertex is the other end of `keep`, `keep`
     /// becomes a closed edge there.
     ///
-    /// `keep` gets the tolerance `tol`, which the caller computes, `smooth` only if both were smooth, the mark of a
-    /// tolerance that is a step of the construction where either has it, and
+    /// `keep` gets the tolerance `tol`, which the caller computes, `smooth` only if both were smooth, and
     /// [`Name::merged_or_single`] of the names of both, without the name of an edge new in the feature; the name of
     /// `vertex` goes with it.
     ///
@@ -317,9 +308,8 @@ impl World {
     /// `vertex` has exactly two edges, `keep` and another, each with `vertex` at one of its ends only (no closed
     /// edge); `t` lies beyond the range of `keep` at `vertex`, also beyond the parameter resolution; both edges have
     /// as many lanes, and every lane of the other edge follows or precedes a lane of `keep` in its loop; `pcurves` is
-    /// empty or has one curve per lane of `keep`; `tol` at most the bound of the world, or that of a step where either
-    /// is marked. Otherwise [`pm_errors::BugKind::LocalInvariant`]. That both edges lie on the curve of `keep` is the
-    /// caller's geometric
+    /// empty or has one curve per lane of `keep`; `tol` at most `MAX_LOCAL_TOL`. Otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`]. That both edges lie on the curve of `keep` is the caller's geometric
     /// decision, which the geometric check verifies.
     ///
     /// # Cost
@@ -403,8 +393,7 @@ impl World {
             fail("a merge gives one curve in the parameter plane per lane of the kept edge, or none");
         }
         let names: Vec<Name> = k.name.iter().chain(&o.name).cloned().collect();
-        let stepped = k.stepped || o.stepped;
-        let tol = local_tol(Some(tol), k.name.as_ref(), self.bound_of(stepped));
+        let tol = local_tol(Some(tol), k.name.as_ref(), self.tolerance_bound());
         for lane in o.lanes() {
             let l = self.lanes.get(lane).r#loop;
             let i = self.position(l, lane);
@@ -436,7 +425,6 @@ impl World {
         }
         e.tol = tol;
         e.smooth = k.smooth && o.smooth;
-        e.stepped = stepped;
         e.name = (!names.is_empty()).then(|| Name::merged_or_single(names));
         if let Some(curve) = curve {
             e.curve = curve;
