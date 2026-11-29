@@ -265,11 +265,12 @@ impl Lane {
 ///
 /// Invariants: at most two lanes, the first slot filled before the second; `start` and `end` both set or both empty
 /// (a ring edge); every vertex lists the edge; t0 < t1; `tol` is empty or above the linear resolution and at most
-/// `MAX_LOCAL_TOL`. Established by `World::add_edge` and kept by every method.
+/// the bound of the world, or [`pm_numerics::MAX_STEP_TOL`] where `stepped` and the world allows less. Established by
+/// `World::add_edge` and kept by every method.
 ///
 /// # Cost
 /// About 192 bytes: the curve 128, two lanes 8, two vertices 8, t0 and t1 16, the tolerance 16, the name 8 and
-/// `smooth` in the padding (the compiler orders the fields).
+/// `smooth` and `stepped` in the padding (the compiler orders the fields).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Edge {
     pub(crate) lanes: [Option<LaneId>; 2],
@@ -280,6 +281,8 @@ pub struct Edge {
     pub(crate) t1: f64,
     pub(crate) tol: Option<f64>,
     pub(crate) smooth: bool,
+    /// The tolerance is a step of the construction ([`crate::EdgeMut::set_step_tol`]).
+    pub(crate) stepped: bool,
     pub(crate) name: Option<Name>,
 }
 
@@ -345,6 +348,12 @@ impl Edge {
         self.smooth
     }
 
+    /// True if the tolerance is a step of the construction, which may reach [`pm_numerics::MAX_STEP_TOL`]
+    /// ([`crate::EdgeMut::set_step_tol`]).
+    pub fn is_stepped(&self) -> bool {
+        self.stepped
+    }
+
     /// The name; empty only inside the feature that creates the edge.
     pub fn name(&self) -> Option<&Name> {
         self.name.as_ref()
@@ -354,15 +363,17 @@ impl Edge {
 /// An end point of edges.
 ///
 /// Invariants: every edge in `edges` begins or ends here, each listed once (a closed edge, beginning and ending
-/// here, too); `tol` as at the edge. Established by `World::add_vertex` and `add_edge`.
+/// here, too); `tol` and `stepped` as at the edge. Established by `World::add_vertex` and `add_edge`.
 ///
 /// # Cost
-/// About 72 bytes: the point 24, four edges inline 24, the tolerance 16, the name 8.
+/// About 80 bytes: the point 24, four edges inline 24, the tolerance 16, the name 8, `stepped` with its padding.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Vertex {
     pub(crate) edges: SmallList<EdgeId, VERTEX_EDGES_INLINE>,
     pub(crate) point: Vec3,
     pub(crate) tol: Option<f64>,
+    /// The tolerance is a step of the construction ([`crate::VertexMut::set_step_tol`]).
+    pub(crate) stepped: bool,
     pub(crate) name: Option<Name>,
 }
 
@@ -380,6 +391,12 @@ impl Vertex {
     /// The local tolerance; empty means the linear resolution.
     pub fn tol(&self) -> Option<f64> {
         self.tol
+    }
+
+    /// True if the tolerance is a step of the construction, which may reach [`pm_numerics::MAX_STEP_TOL`]
+    /// ([`crate::VertexMut::set_step_tol`]).
+    pub fn is_stepped(&self) -> bool {
+        self.stepped
     }
 
     /// The name; empty only inside the feature that creates the vertex.

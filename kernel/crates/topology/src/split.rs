@@ -80,7 +80,13 @@ impl World {
         if vertex == start || vertex == end {
             local_invariant(&e.name, "an edge is split at a vertex that is not its own".to_string());
         }
-        let piece = self.add_edge(e.curve.clone(), t, e.t1, Some(vertex), Some(end), e.tol, e.name.clone());
+        let piece = self.insert_edge(
+            e.curve.clone(),
+            (t, e.t1),
+            (Some(vertex), Some(end)),
+            (e.tol, e.stepped),
+            e.name.clone(),
+        );
         self.edges.get_mut(piece).smooth = e.smooth;
         // add_edge listed the piece at the old end; the edge itself leaves it unless it also starts there (closed).
         if end != start {
@@ -135,7 +141,7 @@ impl World {
             local_invariant(&e.name, "a lane is detached from an edge with two lanes".to_string());
         }
         let other = e.lanes().find(|&l| l != lane);
-        let detached = self.add_edge(e.curve, e.t0, e.t1, e.start, e.end, e.tol, e.name);
+        let detached = self.insert_edge(e.curve, (e.t0, e.t1), (e.start, e.end), (e.tol, e.stepped), e.name);
         let d = self.edges.get_mut(detached);
         d.smooth = e.smooth;
         d.lanes = [Some(lane), None];

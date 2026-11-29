@@ -945,6 +945,11 @@ impl<'w> EdgeRef<'w> {
         self.data().smooth
     }
 
+    /// True if the tolerance is a step of the construction ([`EdgeMut::set_step_tol`]).
+    pub fn is_stepped(self) -> bool {
+        self.data().stepped
+    }
+
     /// True for an edge without vertices.
     pub fn is_ring(self) -> bool {
         self.data().is_ring()
@@ -1095,6 +1100,11 @@ impl<'w> VertexRef<'w> {
     /// The tolerance that applies: the local one, otherwise the linear resolution.
     pub fn tolerance(self) -> f64 {
         self.tol().unwrap_or(LINEAR_RESOLUTION)
+    }
+
+    /// True if the tolerance is a step of the construction ([`VertexMut::set_step_tol`]).
+    pub fn is_stepped(self) -> bool {
+        self.data().stepped
     }
 
     /// The name; empty only inside the feature that creates the vertex.
@@ -1302,15 +1312,32 @@ impl<'w> EdgeMut<'w> {
         EdgeRef::new(self.world, self.id)
     }
 
-    /// Sets the local tolerance; at or below the linear resolution it is stored empty.
+    /// Sets the local tolerance; at or below the linear resolution it is stored empty. An edge whose tolerance is a
+    /// step of the construction keeps that mark ([`EdgeMut::set_step_tol`]).
     ///
     /// # Preconditions
-    /// `tol` ≤ `MAX_LOCAL_TOL`; operations check beforehand and fail. Otherwise
+    /// `tol` is at most the bound of the world ([`World::tolerance_bound`]), for a marked edge at most
+    /// [`pm_numerics::MAX_STEP_TOL`] where that is larger; operations check beforehand and fail. Otherwise
     /// [`pm_errors::BugKind::LocalInvariant`].
     pub fn set_tol(&mut self, tol: f64) {
-        let bound = self.world.tolerance_bound();
+        let bound = self.world.bound_of(self.world.edges.get(self.id).stepped);
         let e = self.world.edges.get_mut(self.id);
         e.tol = local_tol(Some(tol), e.name.as_ref(), bound);
+    }
+
+    /// Sets the local tolerance as a step of the construction and marks the edge so: the distance of two curves that
+    /// the edge unifies and that the construction puts apart, a ball before and after a slight crease of its
+    /// supports, which a face of that width could not join below the minimum size. It may reach
+    /// [`pm_numerics::MAX_STEP_TOL`]; the copy, the pieces and the merges of the edge keep the mark.
+    ///
+    /// # Preconditions
+    /// `tol` is at most [`pm_numerics::MAX_STEP_TOL`], or the bound of the world where that is larger. Otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`].
+    pub fn set_step_tol(&mut self, tol: f64) {
+        let bound = self.world.bound_of(true);
+        let e = self.world.edges.get_mut(self.id);
+        e.tol = local_tol(Some(tol), e.name.as_ref(), bound);
+        e.stepped = true;
     }
 
     /// Replaces the curve by `curve`, the same curve with more of it: the curve of the edge extended across an end of
@@ -1360,15 +1387,27 @@ impl<'w> VertexMut<'w> {
         VertexRef::new(self.world, self.id)
     }
 
-    /// Sets the local tolerance; at or below the linear resolution it is stored empty.
+    /// Sets the local tolerance; at or below the linear resolution it is stored empty. A vertex whose tolerance is a
+    /// step of the construction keeps that mark ([`VertexMut::set_step_tol`]).
     ///
     /// # Preconditions
-    /// `tol` ≤ `MAX_LOCAL_TOL`; operations check beforehand and fail. Otherwise
-    /// [`pm_errors::BugKind::LocalInvariant`].
+    /// As [`EdgeMut::set_tol`].
     pub fn set_tol(&mut self, tol: f64) {
-        let bound = self.world.tolerance_bound();
+        let bound = self.world.bound_of(self.world.vertices.get(self.id).stepped);
         let v = self.world.vertices.get_mut(self.id);
         v.tol = local_tol(Some(tol), v.name.as_ref(), bound);
+    }
+
+    /// Sets the local tolerance as a step of the construction and marks the vertex so, as [`EdgeMut::set_step_tol`]
+    /// does for an edge: a corner of a joint whose balls lie that far apart.
+    ///
+    /// # Preconditions
+    /// As [`EdgeMut::set_step_tol`].
+    pub fn set_step_tol(&mut self, tol: f64) {
+        let bound = self.world.bound_of(true);
+        let v = self.world.vertices.get_mut(self.id);
+        v.tol = local_tol(Some(tol), v.name.as_ref(), bound);
+        v.stepped = true;
     }
 
     /// Raises the local tolerance to `tol` if that is coarser than the tolerance that applies; otherwise nothing is

@@ -54,14 +54,20 @@ impl World {
         let mut vertex_map = BTreeMap::new();
         for v in vertices {
             let data = self.vertices.get(v).clone();
-            vertex_map.insert(v, self.add_vertex(data.point, data.tol, data.name));
+            vertex_map.insert(v, self.insert_vertex(data.point, (data.tol, data.stepped), data.name));
         }
         let mut edge_map = BTreeMap::new();
         for e in edges {
             let data = self.edges.get(e).clone();
             let start = data.start.map(|v| vertex_map[&v]);
             let end = data.end.map(|v| vertex_map[&v]);
-            let new = self.add_edge(data.curve, data.t0, data.t1, start, end, data.tol, data.name);
+            let new = self.insert_edge(
+                data.curve,
+                (data.t0, data.t1),
+                (start, end),
+                (data.tol, data.stepped),
+                data.name,
+            );
             self.edges.get_mut(new).smooth = data.smooth;
             edge_map.insert(e, new);
         }

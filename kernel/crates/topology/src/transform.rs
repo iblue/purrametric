@@ -23,9 +23,10 @@ pub enum ImageError {
     Curve(EdgeId),
     /// The curve of the lane in the parameter plane of its face has none ([`PCurve::mapped`]).
     PCurve(LaneId),
-    /// The tolerance of the edge grows beyond the bound of the world ([`World::tolerance_bound`]).
+    /// The tolerance of the edge grows beyond the bound of the world ([`World::tolerance_bound`]), or beyond that of a
+    /// step of the construction where it is one ([`crate::EdgeMut::set_step_tol`]).
     EdgeTolerance(EdgeId),
-    /// The tolerance of the vertex grows beyond the bound of the world.
+    /// The tolerance of the vertex grows beyond the bound of the world, or beyond that of a step where it is one.
     VertexTolerance(VertexId),
 }
 
@@ -135,13 +136,13 @@ impl World {
                 ))
             })
             .collect::<Result<_, ImageError>>()?;
-        let bound = self.tolerance_bound();
         let curves: Vec<(Curve, f64, Option<f64>)> = edges
             .iter()
             .map(|&e| {
                 let edge = self.edges.get(e);
                 let image = edge.curve.similar(t).ok_or(ImageError::Curve(e))?;
-                let tol = scaled_tol(edge.tol, factor, bound).ok_or(ImageError::EdgeTolerance(e))?;
+                let tol =
+                    scaled_tol(edge.tol, factor, self.bound_of(edge.stepped)).ok_or(ImageError::EdgeTolerance(e))?;
                 Ok((image, edge.curve.parameter_factor(t), tol))
             })
             .collect::<Result<_, ImageError>>()?;
@@ -157,7 +158,10 @@ impl World {
         }
         let tolerances: Vec<Option<f64>> = vertices
             .iter()
-            .map(|&v| scaled_tol(self.vertices.get(v).tol, factor, bound).ok_or(ImageError::VertexTolerance(v)))
+            .map(|&v| {
+                let vertex = self.vertices.get(v);
+                scaled_tol(vertex.tol, factor, self.bound_of(vertex.stepped)).ok_or(ImageError::VertexTolerance(v))
+            })
             .collect::<Result<_, ImageError>>()?;
         for (v, tol) in vertices.into_iter().zip(tolerances) {
             let vertex = self.vertices.get_mut(v);
