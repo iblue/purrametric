@@ -60,7 +60,7 @@ use crate::error::SketchError;
 use crate::graph::Arrangement;
 use crate::loops::{SketchLoop, SketchSegment};
 use crate::order::{counterclockwise, departure};
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 
 /// The number of steps by which [`Region::interior_points`] shrinks its move into the region, each by a factor of 4:
 /// from a quarter of the diagonal of the box of the region down to 4⁻¹² ≈ 6·10⁻⁸ of it, which reaches into a region of
@@ -302,7 +302,7 @@ struct Cycle {
 
 impl Sketch {
     /// The regions of the solved sketch (see the module), sorted by name. Point entities and construction geometry
-    /// bound nothing.
+    /// bound nothing, and a spatial sketch bounds no regions at all.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve at its solved position;
@@ -313,6 +313,10 @@ impl Sketch {
     /// # Cost
     /// See the module.
     pub fn regions(&self) -> Result<Vec<Region>, SketchError> {
+        match self.space() {
+            SketchSpace::Planar => {}
+            SketchSpace::Spatial => return Ok(Vec::new()),
+        }
         let arrangement = self.arrangement()?;
         let cycles = cycles(&arrangement)?;
         let mut holes: Vec<Vec<usize>> = vec![Vec::new(); cycles.len()];

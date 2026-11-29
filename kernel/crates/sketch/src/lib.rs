@@ -18,9 +18,14 @@
 //! use like any other. The sketch holds references to the sources and what they yield, but resolves nothing; the
 //! sketch feature brings the derivations up to date at every regeneration.
 //!
-//! Every sketch is planar: its points lie in the plane z = 0 of its frame, and z is never an unknown. Spatial
-//! sketches and splines by control points do not exist yet; their entities, constraints and errors are absent, not
-//! half present. Ellipses, splines through fit points and texts exist, but take fewer constraints and edits than lines
+//! A sketch is planar or spatial ([`SketchSpace`]). The points of a planar sketch lie in the plane z = 0 of its frame,
+//! and z is no unknown. A spatial sketch has x, y and z of every point as unknowns and takes points, lines and splines
+//! through fit points; what works in the plane (circles, arcs, ellipses, texts, shapes, split, trim, extend,
+//! derivations, regions) it refuses with [`SketchError::PlanarOnly`] or, for regions, has none. The constraints are
+//! the same in both; a condition at a point has a row per coordinate, a condition across a direction one row per
+//! component across it (one in the plane, two in space), and distances from lines and angles have no side or sense in
+//! space. Splines by control points do not exist yet; their entities, constraints and errors are absent, not half
+//! present. Ellipses, splines through fit points and texts exist, but take fewer constraints and edits than lines
 //! and arcs: they are not split, trimmed, extended or offset, and a spline and a text take no constraint of their own.
 //! A text is one entity with many curves, the strokes of its outline, which the sketch names after the text.
 //!
@@ -76,6 +81,9 @@ mod sketch_tests;
 mod regions_tests;
 
 #[cfg(test)]
+mod spatial_tests;
+
+#[cfg(test)]
 mod spline_tests;
 
 #[cfg(test)]
@@ -102,7 +110,7 @@ pub use path::SketchPath;
 pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};
-pub use sketch::Sketch;
+pub use sketch::{Sketch, SketchSpace};
 pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, SourcePoints, snap_points};
 pub use solve::DragPull;
 pub use text::{TEXT_HEIGHT_EM, TextContent, TextEntity, stroke_index, stroke_name};

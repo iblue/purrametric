@@ -22,7 +22,7 @@ use crate::analysis::{conflicts, worst};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
-use crate::sketch::{Sketch, in_plane};
+use crate::sketch::Sketch;
 use crate::system::System;
 
 /// A solved sketch with its system and the Jacobian at the solution, for the analysis.
@@ -255,13 +255,13 @@ impl Sketch {
         let at = |p: SketchPointId| self.point(p).position;
         let pull = |point: SketchPointId, target: Vec3| DragPull::Point { point, target };
         Ok(match &self.entity(e).geometry {
-            EntityGeometry::Point(p) => vec![pull(p.point, in_plane(target))],
+            EntityGeometry::Point(p) => vec![pull(p.point, self.placed(target))],
             EntityGeometry::Line(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_) => {
-                let shift = in_plane(target - grab);
+                let shift = self.placed(target - grab);
                 let geometry = &self.entity(e).geometry;
                 geometry.points().into_iter().map(|p| pull(p, at(p) + shift)).collect()
             }
@@ -269,12 +269,12 @@ impl Sketch {
                 pull(c.center, at(c.center)),
                 DragPull::Radius {
                     circle: e,
-                    target: in_plane(target).dist(at(c.center)),
+                    target: self.placed(target).dist(at(c.center)),
                 },
             ],
             EntityGeometry::Arc(a) => {
                 let center = at(a.center);
-                let radius = in_plane(target).dist(center);
+                let radius = self.placed(target).dist(center);
                 // A point within the linear resolution of the centre has no direction to the radius: it stays.
                 let onto = |p: SketchPointId| {
                     let d = at(p) - center;

@@ -7,8 +7,7 @@ use crate::constraint::ValueRange;
 /// Why an edit, a solve, `regions` or `profiles` failed. A failure, not a bug: the application shows it and the
 /// sketch stays as it was.
 ///
-/// Only the variants of planar sketches with lines, circles and arcs are present; the errors of spatial sketches
-/// (`PlanarOnly`, `SpatialOnly`) and of splines (`InvalidSpline`) come with them.
+/// The error of splines (`InvalidSpline`) comes with the splines by control points.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchError {
     /// Redundant constraints whose residual does not vanish: they contradict the others. Sorted by name.
@@ -69,6 +68,10 @@ pub enum SketchError {
     NotOffsettable(Name),
     /// The operation would delete or move the origin of the sketch, which is held at (0, 0) and always stays.
     Origin,
+    /// The entity, shape or operation exists only in a planar sketch, and the sketch is spatial: a circle, an ellipse,
+    /// a text, a shape, split, trim, extend and offset, which work in the plane. The entity or the one operated on,
+    /// if there is one.
+    PlanarOnly(Option<Name>),
     /// Objects a derivation no longer yields (its source changed, e.g. an edge left the face it was converted from)
     /// while constraints or entities of the user still use them. Sorted.
     Lost(Vec<Name>),

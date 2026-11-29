@@ -1,0 +1,397 @@
+//! Tests of the spatial sketch: points with three unknowns, the rows of the constraints in space, and what exists
+//! only in the plane.
+
+use std::f64::consts::PI;
+
+use pm_geometry::{CubicEnds, CurveEval};
+use pm_naming::Name;
+use pm_numerics::Vec3;
+
+use crate::constraint::{GeometricConstraint as G, ValueConstraint as V};
+use crate::edit::{SketchEdit, SketchRef, SplitPlace};
+use crate::entity::{CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
+use crate::error::SketchError;
+use crate::shape::Shape;
+use crate::sketch::{Sketch, SketchSpace};
+use crate::test_support::{SOLVED, condition, created, dimension, entity_id, ground, position, sketch_name};
+
+/// An empty spatial Sketch 1 on the ground frame.
+fn spatial() -> Sketch {
+    Sketch::new_spatial(sketch_name(), ground())
+}
+
+/// The edits of a line from `a` to `b`, its points first, offset by `first`.
+fn line_edits(first: usize, a: Vec3, b: Vec3) -> Vec<SketchEdit> {
+    vec![
+        SketchEdit::AddPoint { position: a },
+        SketchEdit::AddPoint { position: b },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(first, 0),
+                end: created(first + 1, 0),
+            }),
+            construction: false,
+        },
+    ]
+}
+
+/// Two lines in space that meet nowhere: edits 0–2 from (1, 2, 3) to (4, 3, 7), edits 3–5 from (-2, 5, 1) to
+/// (2, 9, 2).
+fn two_lines() -> Vec<SketchEdit> {
+    let mut edits = line_edits(0, Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 3.0, 7.0));
+    edits.extend(line_edits(3, Vec3::new(-2.0, 5.0, 1.0), Vec3::new(2.0, 9.0, 2.0)));
+    edits
+}
+
+/// The lines of [`two_lines`] (edits 2 and 5).
+const FIRST: SketchRef = SketchRef::Created { edit: 2, index: 0 };
+const SECOND: SketchRef = SketchRef::Created { edit: 5, index: 0 };
+
+/// Applies `edits` to an empty spatial sketch.
+fn build(edits: &[SketchEdit]) -> (Sketch, Vec<Vec<Name>>) {
+    spatial().edit(edits).expect("the batch applies and solves")
+}
+
+/// The direction of a line, end − start.
+fn direction(s: &Sketch, line: &Name) -> Vec3 {
+    let EntityGeometry::Line(l) = &s.entity(entity_id(s, line)).geometry else {
+        panic!("{} is a line", line.to_text());
+    };
+    s.point(l.end).position - s.point(l.start).position
+}
+
+/// The start of a line.
+fn start(s: &Sketch, line: &Name) -> Vec3 {
+    let EntityGeometry::Line(l) = &s.entity(entity_id(s, line)).geometry else {
+        panic!("{} is a line", line.to_text());
+    };
+    s.point(l.start).position
+}
+
+/// The distance of `p` from the straight line through `line`.
+fn distance_from(s: &Sketch, p: Vec3, line: &Name) -> f64 {
+    let d = direction(s, line);
+    (p - start(s, line)).cross(d).length() / d.length()
+}
+
+#[test]
+fn a_point_of_a_spatial_sketch_has_three_degrees_of_freedom() {
+    let s = spatial();
+    assert_eq!(s.space(), SketchSpace::Spatial);
+    let (s, c) = s
+        .edit(&[SketchEdit::AddPoint {
+            position: Vec3::new(1.0, 2.0, 3.0),
+        }])
+        .expect("a point");
+    assert_eq!(s.analysis().degrees_of_freedom, 3);
+    assert!(position(&s, &c[0][0]).coincides(Vec3::new(1.0, 2.0, 3.0), SOLVED));
+    // The general case of a point in the plane: its z is no unknown and dropped.
+    let (p, c) = crate::test_support::empty()
+        .edit(&[SketchEdit::AddPoint {
+            position: Vec3::new(1.0, 2.0, 3.0),
+        }])
+        .expect("a point");
+    assert_eq!(p.analysis().degrees_of_freedom, 2);
+    assert_eq!(position(&p, &c[0][0]).z, 0.0);
+}
+
+#[test]
+fn a_line_along_an_axis_takes_two_rows_in_space() {
+    for (constraint, axis) in [
+        (G::HorizontalLine { line: FIRST }, Vec3::X),
+        (G::VerticalLine { line: FIRST }, Vec3::Y),
+    ] {
+        let mut edits = two_lines();
+        edits.push(condition(constraint));
+        let (s, c) = build(&edits);
+        assert_eq!(s.analysis().degrees_of_freedom, 12 - 2);
+        let d = direction(&s, &c[2][0]);
+        assert!(d.cross(axis).length() < SOLVED, "{d:?} along {axis:?}");
+    }
+}
+
+#[test]
+fn two_points_along_an_axis_share_the_other_coordinates() {
+    let mut edits = two_lines();
+    edits.push(condition(G::HorizontalPoints {
+        a: created(0, 0),
+        b: created(3, 0),
+    }));
+    let (s, c) = build(&edits);
+    let (a, b) = (position(&s, &c[0][0]), position(&s, &c[3][0]));
+    assert!((a.y - b.y).abs() < SOLVED && (a.z - b.z).abs() < SOLVED);
+    assert_eq!(s.analysis().degrees_of_freedom, 12 - 2);
+}
+
+#[test]
+fn parallel_lines_in_space_take_two_rows_and_collinear_four() {
+    let mut edits = two_lines();
+    edits.push(condition(G::Parallel {
+        line_a: FIRST,
+        line_b: SECOND,
+    }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 12 - 2);
+    let (a, b) = (direction(&s, &c[2][0]), direction(&s, &c[5][0]));
+    assert!(a.cross(b).length() / b.length() < SOLVED);
+
+    let mut edits = two_lines();
+    edits.push(condition(G::Collinear {
+        line_a: FIRST,
+        line_b: SECOND,
+    }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 12 - 4);
+    for end in [&c[3][0], &c[4][0]] {
+        assert!(distance_from(&s, position(&s, end), &c[2][0]) < SOLVED);
+    }
+}
+
+#[test]
+fn perpendicular_lines_in_space_take_one_row() {
+    let mut edits = two_lines();
+    edits.push(condition(G::Perpendicular {
+        line_a: FIRST,
+        line_b: SECOND,
+    }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 12 - 1);
+    let (a, b) = (direction(&s, &c[2][0]), direction(&s, &c[5][0]));
+    assert!(a.dot(b).abs() / b.length() < SOLVED);
+}
+
+#[test]
+fn a_point_on_a_line_in_space_takes_two_rows() {
+    let mut edits = two_lines();
+    edits.push(condition(G::PointOnCurve {
+        point: created(3, 0),
+        curve: FIRST,
+    }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 12 - 2);
+    assert!(distance_from(&s, position(&s, &c[3][0]), &c[2][0]) < SOLVED);
+}
+
+#[test]
+fn a_midpoint_and_a_mirror_image_in_space_take_three_rows() {
+    let mut edits = two_lines();
+    edits.push(condition(G::Midpoint {
+        point: created(3, 0),
+        line: FIRST,
+    }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 12 - 3);
+    let middle = (position(&s, &c[0][0]) + position(&s, &c[1][0])) * 0.5;
+    assert!(position(&s, &c[3][0]).coincides(middle, SOLVED));
+
+    let mut edits = two_lines();
+    edits.push(condition(G::Symmetric {
+        a: created(3, 0),
+        b: created(4, 0),
+        line: FIRST,
+    }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 12 - 3);
+    let (a, b) = (position(&s, &c[3][0]), position(&s, &c[4][0]));
+    // The turn by half a circle about the line: the midpoint on it, the segment perpendicular to it.
+    assert!(distance_from(&s, (a + b) * 0.5, &c[2][0]) < SOLVED);
+    assert!((b - a).dot(direction(&s, &c[2][0])).abs() < SOLVED);
+}
+
+#[test]
+fn a_fixed_point_in_space_is_determined() {
+    let mut edits = two_lines();
+    edits.push(condition(G::Fix { point: created(0, 0) }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 12 - 3);
+    assert!(s.analysis().is_determined(&c[0][0]));
+    assert!(!s.analysis().is_determined(&c[1][0]));
+}
+
+#[test]
+fn a_distance_from_a_line_in_space_has_no_side() {
+    for value in [2.5, 6.0] {
+        let mut edits = two_lines();
+        edits.push(dimension(V::PointLineDistance {
+            point: created(3, 0),
+            line: FIRST,
+            value,
+        }));
+        let (s, c) = build(&edits);
+        assert_eq!(s.analysis().degrees_of_freedom, 12 - 1);
+        assert!((distance_from(&s, position(&s, &c[3][0]), &c[2][0]) - value).abs() < SOLVED);
+    }
+}
+
+#[test]
+fn the_distance_of_lines_in_space_makes_them_parallel() {
+    let mut edits = two_lines();
+    edits.push(dimension(V::LineLineDistance {
+        line_a: FIRST,
+        line_b: SECOND,
+        value: 3.0,
+    }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 12 - 3);
+    let (a, b) = (direction(&s, &c[2][0]), direction(&s, &c[5][0]));
+    assert!(a.cross(b).length() / b.length() < SOLVED);
+    for end in [&c[3][0], &c[4][0]] {
+        assert!((distance_from(&s, position(&s, end), &c[2][0]) - 3.0).abs() < SOLVED);
+    }
+}
+
+#[test]
+fn an_angle_in_space_has_no_sense() {
+    for value in [PI / 3.0, 2.0 * PI / 3.0] {
+        let mut edits = two_lines();
+        edits.push(dimension(V::Angle {
+            line_a: FIRST,
+            line_b: SECOND,
+            value,
+            supplementary: false,
+        }));
+        let (s, c) = build(&edits);
+        assert_eq!(s.analysis().degrees_of_freedom, 12 - 1);
+        let (a, b) = (direction(&s, &c[2][0]), direction(&s, &c[5][0]));
+        let angle = pm_numerics::acos(a.dot(b) / (a.length() * b.length()));
+        assert!((angle - value).abs() < 1e-6, "{angle} against {value}");
+    }
+}
+
+#[test]
+fn distances_and_lengths_in_space_are_measured_in_space() {
+    let mut edits = two_lines();
+    edits.push(dimension(V::PointPointDistance {
+        a: created(0, 0),
+        b: created(1, 0),
+        value: 10.0,
+    }));
+    edits.push(condition(G::EqualLength {
+        line_a: FIRST,
+        line_b: SECOND,
+    }));
+    edits.push(dimension(V::VerticalDistance {
+        a: created(3, 0),
+        b: created(4, 0),
+        value: 2.0,
+    }));
+    let (s, c) = build(&edits);
+    assert_eq!(s.analysis().degrees_of_freedom, 12 - 3);
+    assert!((direction(&s, &c[2][0]).length() - 10.0).abs() < SOLVED);
+    assert!((direction(&s, &c[5][0]).length() - 10.0).abs() < SOLVED);
+    assert!((position(&s, &c[4][0]).y - position(&s, &c[3][0]).y - 2.0).abs() < SOLVED);
+}
+
+#[test]
+fn contradicting_constraints_in_space_are_reported() {
+    let mut edits = two_lines();
+    edits.push(dimension(V::PointPointDistance {
+        a: created(0, 0),
+        b: created(1, 0),
+        value: 10.0,
+    }));
+    edits.push(dimension(V::PointPointDistance {
+        a: created(0, 0),
+        b: created(1, 0),
+        value: 12.0,
+    }));
+    assert!(matches!(spatial().edit(&edits), Err(SketchError::Overconstrained(_))));
+}
+
+#[test]
+fn a_dragged_point_of_a_spatial_sketch_follows_in_z() {
+    let (s, c) = build(&two_lines());
+    let target = Vec3::new(1.0, 2.0, 9.0);
+    let dragged = s.drag(&c[0][0], target).expect("a free point follows");
+    assert!(position(&dragged, &c[0][0]).coincides(target, SOLVED));
+}
+
+#[test]
+fn a_spline_of_a_spatial_sketch_runs_through_its_points_in_space() {
+    let fit = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(5.0, 2.0, 4.0),
+        Vec3::new(9.0, -1.0, 7.0),
+    ];
+    let mut edits: Vec<SketchEdit> = fit.iter().map(|&position| SketchEdit::AddPoint { position }).collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: (0..fit.len()).map(|i| created(i, 0)).collect(),
+            ends: CubicEnds::Open([None, Some(Vec3::new(0.0, 0.0, 20.0))]),
+            nodes: None,
+        }),
+        construction: false,
+    });
+    let (s, c) = build(&edits);
+    let curve = s
+        .entity_curve(entity_id(&s, &c[3][0]))
+        .expect("a valid curve")
+        .expect("a spline has a curve");
+    let points: Vec<Vec3> = (0..=64)
+        .map(|k| curve.curve.eval(curve.t0 + (curve.t1 - curve.t0) * f64::from(k) / 64.0))
+        .collect();
+    for p in &fit[1..] {
+        assert!(
+            points.iter().any(|q| q.coincides(*p, 0.5)),
+            "the spline passes near {p:?}"
+        );
+    }
+    assert!(curve.curve.eval(curve.t1).coincides(fit[2], SOLVED));
+}
+
+#[test]
+fn what_lies_in_a_plane_is_refused_in_a_spatial_sketch() {
+    let (s, c) = build(&two_lines());
+    let circle = [SketchEdit::AddEntity {
+        geometry: EntityGeometry::Circle(CircleEntity {
+            center: created(0, 0),
+            radius: 3.0,
+        }),
+        construction: false,
+    }];
+    let mut with_point = vec![SketchEdit::AddPoint { position: Vec3::X }];
+    with_point.extend(circle);
+    assert!(matches!(
+        spatial().edit(&with_point),
+        Err(SketchError::PlanarOnly(Some(_)))
+    ));
+    let shape = SketchEdit::AddShape {
+        shape: Shape::Circle {
+            center: SketchRef::Name(c[0][0].clone()),
+            on: Vec3::new(5.0, 2.0, 3.0),
+        },
+        construction: false,
+    };
+    assert_eq!(s.edit(&[shape]).err(), Some(SketchError::PlanarOnly(None)));
+    let split = SketchEdit::Split {
+        entity: SketchRef::Name(c[2][0].clone()),
+        at: SplitPlace::Nearest(Vec3::new(2.5, 2.5, 5.0)),
+    };
+    assert_eq!(
+        s.edit(&[split]).err(),
+        Some(SketchError::PlanarOnly(Some(c[2][0].clone())))
+    );
+    assert_eq!(s.regions().map(|r| r.len()), Ok(0));
+}
+
+#[test]
+fn lines_of_a_spatial_sketch_chain_into_a_path_in_space() {
+    let mut edits = line_edits(0, Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0));
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(10.0, 0.0, 8.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(1, 0),
+            end: created(3, 0),
+        }),
+        construction: false,
+    });
+    let (s, c) = build(&edits);
+    let paths = s
+        .paths(&[entity_id(&s, &c[2][0]), entity_id(&s, &c[4][0])])
+        .expect("two lines at a common point are a chain");
+    assert_eq!(paths.len(), 1);
+    let last = paths[0].chain.pieces().last().expect("a piece");
+    assert!(last.end().coincides(Vec3::new(10.0, 0.0, 8.0), SOLVED));
+}

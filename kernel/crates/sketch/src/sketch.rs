@@ -13,18 +13,29 @@ use crate::entity::{Entity, EntityGeometry, SketchPoint};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 
-/// A planar sketch: points, entities and constraints in the plane z = 0 of a coordinate system.
+/// The space a sketch lies in: the plane z = 0 of its coordinate system, or the whole space of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SketchSpace {
+    /// Every point lies in the plane z = 0, which is no unknown; the sketch bounds regions and profiles.
+    Planar,
+    /// Points have three coordinates, all unknowns; the sketch takes points, lines and splines through fit points and
+    /// yields paths and curves, no regions.
+    Spatial,
+}
+
+/// A sketch: points, entities and constraints in the plane z = 0 of a coordinate system, or in its space
+/// ([`SketchSpace`]).
 ///
 /// A sketch is never changed: every editing method changes, solves and analyses in one step and returns a new sketch
 /// or an error (see [`Sketch::edit`]). Cloning is O(1), because arenas and index share their unchanged parts.
 ///
-/// Invariants: every point has z exactly 0; entities that meet share the same point; the point `origin` exists, named
+/// Invariants: in a planar sketch every point has z exactly 0, in a spatial one every entity is a point, a line or a
+/// spline through fit points; entities that meet share the same point; the point `origin` exists, named
 /// [`Sketch::origin_name`], and is never removed (the solver holds it at (0, 0)); every name in `index` denotes a living
 /// object with this name, and every object is in `index`; the derivation of every point and entity exists; the stored coordinates and radii are the result of
 /// the last solve and the start values of the next; `analysis` belongs to the last structural change. Established by
-/// [`Sketch::new`] and kept by the editing methods, which solve after every change and, except `drag`, analyse.
-///
-/// Every sketch is planar.
+/// [`Sketch::new`] and [`Sketch::new_spatial`] and kept by the editing methods, which solve after every change and,
+/// except `drag`, analyse.
 ///
 /// # Cost
 /// About 340 bytes inline; on the heap 40 bytes per point, about 110 per entity, 40 per constraint, about 60 per
@@ -34,6 +45,7 @@ pub struct Sketch {
     name: Name,
     counters: NameCounters,
     next_piece: u32,
+    space: SketchSpace,
     frame: Frame,
     origin: SketchPointId,
     points: Arena<SketchPointId, SketchPoint>,
@@ -55,6 +67,20 @@ impl Sketch {
     /// # Preconditions
     /// `frame` is right-handed: z is the normal of the plane, x and y the axes of the sketch.
     pub fn new(name: Name, frame: Frame) -> Sketch {
+        Sketch::in_space(name, frame, SketchSpace::Planar)
+    }
+
+    /// A spatial sketch with the name of its feature (e.g. 3D Sketch 1) and its coordinate system, empty but for its
+    /// origin, as [`Sketch::new`] makes a planar one. Its points have three coordinates in `frame`.
+    ///
+    /// # Preconditions
+    /// `frame` is right-handed.
+    pub fn new_spatial(name: Name, frame: Frame) -> Sketch {
+        Sketch::in_space(name, frame, SketchSpace::Spatial)
+    }
+
+    /// An empty sketch in `space`, with its origin.
+    fn in_space(name: Name, frame: Frame, space: SketchSpace) -> Sketch {
         assert!(!frame.is_mirrored(), "the frame of a sketch is right-handed");
         let mut points = Arena::new();
         let origin_name = Sketch::origin_name(&name);
@@ -69,6 +95,7 @@ impl Sketch {
             name,
             counters: NameCounters::new(),
             next_piece: FIRST_NUMBER,
+            space,
             frame,
             origin,
             points,
@@ -114,9 +141,25 @@ impl Sketch {
         &self.frame
     }
 
-    /// The number of coordinates of a point that the solver moves: 2, as every sketch is planar.
+    /// The space the sketch lies in.
+    pub fn space(&self) -> SketchSpace {
+        self.space
+    }
+
+    /// The number of coordinates of a point that the solver moves: 2 in a planar sketch, 3 in a spatial one.
     pub(crate) fn dimension(&self) -> usize {
-        PLANAR_DIMENSION
+        match self.space {
+            SketchSpace::Planar => PLANAR_DIMENSION,
+            SketchSpace::Spatial => SPATIAL_DIMENSION,
+        }
+    }
+
+    /// A position as a point of the sketch has it: in a planar sketch its z dropped, in a spatial one as it is.
+    pub(crate) fn placed(&self, position: Vec3) -> Vec3 {
+        match self.space {
+            SketchSpace::Planar => in_plane(position),
+            SketchSpace::Spatial => position,
+        }
     }
 
     /// The result of the last analysis.
@@ -318,7 +361,7 @@ impl Sketch {
         );
         let id = self.points.insert(SketchPoint {
             name: name.clone(),
-            position: in_plane(position),
+            position: self.placed(position),
             derivation,
         });
         self.index.set(name, SketchObject::Point(id));
@@ -468,7 +511,7 @@ impl Sketch {
 
     /// Moves a point (its z discarded).
     pub(crate) fn set_position(&mut self, id: SketchPointId, position: Vec3) {
-        self.points.get_mut(id).position = in_plane(position);
+        self.points.get_mut(id).position = self.placed(position);
     }
 
     /// Replaces the radius of a circle.
@@ -617,6 +660,9 @@ impl Sketch {
 /// The point in the plane of the sketch: z discarded.
 /// The number of coordinates of a point of a planar sketch: x and y, as z is 0.
 const PLANAR_DIMENSION: usize = 2;
+
+/// The number of coordinates of a point of a spatial sketch: x, y and z.
+const SPATIAL_DIMENSION: usize = 3;
 
 pub(crate) fn in_plane(p: Vec3) -> Vec3 {
     p.xy().with_z(0.0)

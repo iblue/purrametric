@@ -912,6 +912,9 @@ impl Coded for SketchError {
             SketchError::Origin => {
                 data.segment("Origin");
             }
+            SketchError::PlanarOnly(name) => {
+                data.segment("PlanarOnly").objects(name.iter());
+            }
             SketchError::Lost(names) => {
                 data.segment("Lost").objects(names);
             }

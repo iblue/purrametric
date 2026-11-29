@@ -1,8 +1,16 @@
 //! The system of equations of a sketch: unknowns in a fixed order, one equation per implicit condition of an entity
 //! and per constraint, with residuals in mm and the Jacobian from the two stages of [`crate::quantity`].
 //!
-//! **Unknowns**, in this order: x and y of every point ascending by ID, then the radius of every circle ascending by
-//! ID. An arc has no radius of its own; it follows from its points, and a spline follows from its fit points.
+//! **Unknowns**, in this order: x and y (in a spatial sketch also z) of every point ascending by ID, then the radius
+//! of every circle ascending by ID. An arc has no radius of its own; it follows from its points, and a spline follows
+//! from its fit points.
+//!
+//! **Dimensions:** a condition at a point (fix, midpoint, the same centre) has one row per coordinate; a condition
+//! across a direction (parallel, a point on a line, along an axis) one row per component across it: in the plane the
+//! one along z of the cross product, in space two components, those along the axes other than the one the direction is
+//! most aligned with where signs are taken from (see [`Builder::across`]); a scalar condition one row. In space a
+//! distance from a line and an angle have no side or sense, and the distance of two lines makes them parallel by its
+//! own rows. A planar sketch has no z column, so its rows are those of the plane exactly.
 //!
 //! **Rows**, in this order: the implicit equations of the entities ascending by ID (an arc keeps start, mid and end
 //! equally far from its centre and mid equally far from start and end; an ellipse keeps its semi-axes perpendicular,
@@ -34,8 +42,8 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{EntityGeometry, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{
-    Axis, Grad, Rows, Scalar, Spatial, angle_between, arc_counterclockwise, cross_over_length, dot_over_length,
-    on_ellipse, opening,
+    Axis, Grad, Rows, Scalar, Spatial, angle_between, angle_in_space, arc_counterclockwise, cross_over_length,
+    distance_from_line, dot_over_length, on_ellipse, opening,
 };
 use crate::sketch::Sketch;
 
@@ -174,6 +182,13 @@ enum Equation {
         sign: f64,
         value: f64,
     },
+    /// |distance of the point from the straight line through `line`| − value, in space: the distance of a point from
+    /// a line, and after `Parallel` the distance of lines.
+    GapFromLine {
+        line: LineColumns,
+        point: usize,
+        value: f64,
+    },
     /// sign · (signed distance of the centre from the line) − radius, in the plane: a line tangent to a circle
     /// anywhere.
     LineTouchesRound {
@@ -233,6 +248,8 @@ enum Equation {
         b: LineColumns,
         target: f64,
     },
+    /// |da| · (angle between da and db − value), the angle in [0, π] without a sense, in space.
+    AngleInSpace { a: LineColumns, b: LineColumns, value: f64 },
     /// factor · r − value: radius (factor 1) and diameter (factor 2).
     Radius {
         round: RoundColumns,
@@ -261,6 +278,7 @@ impl Equation {
             Equation::Coordinate { .. }
             | Equation::Perpendicular { .. }
             | Equation::LineDistance { .. }
+            | Equation::GapFromLine { .. }
             | Equation::LineTouchesRound { .. }
             | Equation::RadiusPerpendicular { .. }
             | Equation::RoundsTouch { .. }
@@ -272,6 +290,7 @@ impl Equation {
             | Equation::OnEllipse { .. }
             | Equation::Distance { .. }
             | Equation::Angle { .. }
+            | Equation::AngleInSpace { .. }
             | Equation::Radius { .. }
             | Equation::ArcAngle { .. } => 1,
         }
@@ -332,6 +351,12 @@ impl Equation {
                 let q = at.point(point).minus(&s);
                 let (r, gq, gd) = cross_over_length(q.value, d.value, Axis::Z);
                 rows.row(sign * r - value).spatial(gq * sign, &q).spatial(gd * sign, &d);
+            }
+            Equation::GapFromLine { line, point, value } => {
+                let (s, d) = (line.start(at), line.direction(at));
+                let q = at.point(point).minus(&s);
+                let (r, gq, gd) = distance_from_line(q.value, d.value);
+                rows.row(r - value).spatial(gq, &q).spatial(gd, &d);
             }
             Equation::LineTouchesRound { line, round, sign } => {
                 let (s, d) = (line.start(at), line.direction(at));
@@ -452,6 +477,16 @@ impl Equation {
                     .scalar(w, &la)
                     .planar(ga * la.value, &da)
                     .planar(gb * la.value, &db);
+            }
+            Equation::AngleInSpace { a, b, value } => {
+                let (da, db) = (a.direction(at), b.direction(at));
+                let (angle, ga, gb) = angle_in_space(da.value, db.value);
+                let w = angle - value;
+                let la = da.length();
+                rows.row(la.value * w)
+                    .scalar(w, &la)
+                    .spatial(ga * la.value, &da)
+                    .spatial(gb * la.value, &db);
             }
             Equation::Radius { round, factor, value } => {
                 let radius = round.radius(at);
@@ -787,6 +822,54 @@ impl Builder<'_> {
         self.signs().point(column).value
     }
 
+    /// The components a condition across `line` has (see [`Across`]): in space the two axes other than the one its
+    /// direction is most aligned with where signs are taken from, so that the cross product with the direction, which
+    /// is perpendicular to it, keeps its full length in them while the solve turns the line by less than about 45°.
+    fn across(&self, line: LineColumns) -> Across {
+        if self.dimension == 2 {
+            return Across::PLANE;
+        }
+        let d = self.at(line.end) - self.at(line.start);
+        let along = Axis::ALL
+            .into_iter()
+            .reduce(|a, b| {
+                match compare_exact(
+                    d[b.index()].abs(),
+                    d[a.index()].abs(),
+                    "the axis a stored direction is most aligned with, choosing the basis across it: at a tie either \
+                     keeps the cross product in the other two",
+                ) {
+                    Ordering::Greater => b,
+                    Ordering::Less | Ordering::Equal => a,
+                }
+            })
+            .expect("three axes");
+        let mut others = Axis::ALL.into_iter().filter(|&a| a != along);
+        let first = others.next().expect("two axes besides one of three");
+        let second = others.next().expect("two axes besides one of three");
+        Across {
+            axes: [first, second],
+            count: 2,
+        }
+    }
+
+    /// Two points, of which `a` and `b` are the columns of the x coordinate, on a parallel to `axis`: their other
+    /// coordinates equal, one row in the plane, two in space.
+    fn along(&mut self, owner: ConstraintId, a: usize, b: usize, axis: Axis) {
+        for other in Axis::ALL[..self.dimension].iter().filter(|&&k| k != axis) {
+            let k = other.index();
+            self.push(
+                Some(owner),
+                Equation::Coordinate {
+                    a: a + k,
+                    b: b + k,
+                    sign: 1.0,
+                    value: 0.0,
+                },
+            );
+        }
+    }
+
     /// The signed distance of `point` from the straight line through `line` in the plane, where signs are taken from.
     fn side(&self, line: LineColumns, point: Vec3) -> f64 {
         let s = self.at(line.start);
@@ -868,11 +951,7 @@ impl Builder<'_> {
         let common = self.common_point(a, b);
         let equation = match (self.is_line(a), self.is_line(b)) {
             (true, true) => match common {
-                Some(_) => Equation::Parallel {
-                    a: self.line(a),
-                    b: self.line(b),
-                    across: Across::PLANE,
-                },
+                Some(_) => self.parallel(a, b),
                 None => return self.collinear(owner, a, b),
             },
             (true, false) => self.line_round_tangent(a, b, common),
@@ -937,11 +1016,7 @@ impl Builder<'_> {
     /// arcs G3 is G2, because their curvature is constant.
     fn continuous(&mut self, owner: ConstraintId, a: EntityId, b: EntityId) {
         let equation = if self.is_line(a) {
-            Equation::Parallel {
-                a: self.line(a),
-                b: self.line(b),
-                across: Across::PLANE,
-            }
+            self.parallel(a, b)
         } else {
             Equation::SameCenter {
                 a: self.round(a).center_column(),
@@ -954,15 +1029,26 @@ impl Builder<'_> {
     /// Two lines on the same straight line: both points of `b` on the straight line through `a`.
     fn collinear(&mut self, owner: ConstraintId, a: EntityId, b: EntityId) {
         let (la, lb) = (self.line(a), self.line(b));
+        let across = self.across(la);
         for point in [lb.start, lb.end] {
             self.push(
                 Some(owner),
                 Equation::OnLine {
                     line: la,
                     point,
-                    across: Across::PLANE,
+                    across,
                 },
             );
+        }
+    }
+
+    /// Two parallel lines: the components of da × db / |db| across `b`.
+    fn parallel(&self, a: EntityId, b: EntityId) -> Equation {
+        let (la, lb) = (self.line(a), self.line(b));
+        Equation::Parallel {
+            a: la,
+            b: lb,
+            across: self.across(lb),
         }
     }
 
@@ -975,19 +1061,15 @@ impl Builder<'_> {
             Constraint::Geometric(g) => match *g {
                 G::HorizontalLine { line } => {
                     let l = self.line(line);
-                    coordinate(l.start + 1, l.end + 1, 1.0, 0.0)
+                    return self.along(id, l.start, l.end, Axis::X);
                 }
-                G::HorizontalPoints { a, b } => coordinate(self.column(a) + 1, self.column(b) + 1, 1.0, 0.0),
+                G::HorizontalPoints { a, b } => return self.along(id, self.column(a), self.column(b), Axis::X),
                 G::VerticalLine { line } => {
                     let l = self.line(line);
-                    coordinate(l.start, l.end, 1.0, 0.0)
+                    return self.along(id, l.start, l.end, Axis::Y);
                 }
-                G::VerticalPoints { a, b } => coordinate(self.column(a), self.column(b), 1.0, 0.0),
-                G::Parallel { line_a, line_b } => Equation::Parallel {
-                    a: self.line(line_a),
-                    b: self.line(line_b),
-                    across: Across::PLANE,
-                },
+                G::VerticalPoints { a, b } => return self.along(id, self.column(a), self.column(b), Axis::Y),
+                G::Parallel { line_a, line_b } => self.parallel(line_a, line_b),
                 G::Perpendicular { line_a, line_b } => Equation::Perpendicular {
                     a: self.line(line_a),
                     b: self.line(line_b),
@@ -1017,13 +1099,13 @@ impl Builder<'_> {
                     a: self.column(a),
                     b: self.column(b),
                     line: self.line(line),
-                    across: Across::PLANE,
+                    across: self.across(self.line(line)),
                 },
                 G::PointOnCurve { point, curve } => match self.geometry(curve) {
                     EntityGeometry::Line(_) => Equation::OnLine {
                         line: self.line(curve),
                         point: self.column(point),
-                        across: Across::PLANE,
+                        across: self.across(self.line(curve)),
                     },
                     EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
                         self.on_ellipse(self.column(point), self.geometry(curve))
@@ -1059,6 +1141,21 @@ impl Builder<'_> {
                     b: self.column(b),
                     value,
                 },
+                V::PointLineDistance { point, line, value } if self.dimension == 3 => Equation::GapFromLine {
+                    line: self.line(line),
+                    point: self.column(point),
+                    value,
+                },
+                V::LineLineDistance { line_a, line_b, value } if self.dimension == 3 => {
+                    let (la, lb) = (self.line(line_a), self.line(line_b));
+                    let parallel = self.parallel(line_b, line_a);
+                    self.push(owner, parallel);
+                    Equation::GapFromLine {
+                        line: la,
+                        point: lb.start,
+                        value,
+                    }
+                }
                 V::PointLineDistance { point, line, value } => {
                     let l = self.line(line);
                     let p = self.column(point);
@@ -1110,12 +1207,16 @@ impl Builder<'_> {
                     } else {
                         lb
                     };
-                    let da = self.at(la.end) - self.at(la.start);
-                    let db = self.at(lb.end) - self.at(lb.start);
-                    Equation::Angle {
-                        a: la,
-                        b: lb,
-                        target: sign_of(da.xy().cross(db.xy())) * value,
+                    if self.dimension == 3 {
+                        Equation::AngleInSpace { a: la, b: lb, value }
+                    } else {
+                        let da = self.at(la.end) - self.at(la.start);
+                        let db = self.at(lb.end) - self.at(lb.start);
+                        Equation::Angle {
+                            a: la,
+                            b: lb,
+                            target: sign_of(da.xy().cross(db.xy())) * value,
+                        }
                     }
                 }
                 V::Radius { circle, value } => Equation::Radius {

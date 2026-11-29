@@ -15,7 +15,7 @@
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
-use pm_numerics::{Matrix, Vec2, Vec3, Vector, compare_exact, sqrt};
+use pm_numerics::{Matrix, Vec2, Vec3, Vector, atan2, compare_exact, sqrt};
 
 use pm_geometry::representative_from;
 
@@ -335,6 +335,37 @@ pub(crate) fn cross_over_length(a: Vec3, b: Vec3, axis: Axis) -> (f64, Vec3, Vec
     (c * k, da, db)
 }
 
+/// r = |a × b| / |b|: the distance of the tip of `a` from the straight line along `b`, in mm, without a side. Returns
+/// r and its derivatives by `a` and by `b`; at r = 0 the derivatives vanish, so a distance of 0 is no dimension but a
+/// point on the line.
+pub(crate) fn distance_from_line(a: Vec3, b: Vec3) -> (f64, Vec3, Vec3) {
+    let (n, _) = length(b);
+    let k = guarded_inverse(n);
+    let c = a.cross(b);
+    let (m, dm) = length(c);
+    // d|c|/da = b × ĉ, d|c|/db = ĉ × a with ĉ = c / |c| (guarded), then the quotient by |b|.
+    let da = b.cross(dm) * k;
+    let db = dm.cross(a) * k - b * (m * k * k * k);
+    (m * k, da, db)
+}
+
+/// The angle between the directions of `a` and `b` in space, in [0, π], without a sense: atan2(|a × b|, a · b), with
+/// its derivatives by `a` and by `b`. With c = a × b, ĉ = c / |c| and w = |a|² |b|² = |c|² + (a · b)², they are
+/// ((a · b) (b × ĉ) − |c| b) / w and ((a · b) (ĉ × a) − |c| a) / w; at an angle of 0 or π they vanish, so those are
+/// no angles to hold but parallel lines.
+pub(crate) fn angle_in_space(a: Vec3, b: Vec3) -> (f64, Vec3, Vec3) {
+    let c = a.cross(b);
+    let d = a.dot(b);
+    let (s, unit) = length(c);
+    let angle = atan2(s, d);
+    let ka = guarded_inverse(a.length());
+    let kb = guarded_inverse(b.length());
+    let k = ka * ka * kb * kb;
+    let da = (b.cross(unit) * d - b * s) * k;
+    let db = (unit.cross(a) * d - a * s) * k;
+    (angle, da, db)
+}
+
 /// r = dot(a, b) / |b|: the length of `a` along `b`, in mm. Returns r and its derivatives by `a` and by `b`.
 pub(crate) fn dot_over_length(a: Vec3, b: Vec3) -> (f64, Vec3, Vec3) {
     let (n, _) = length(b);
@@ -451,9 +482,11 @@ mod tests {
             assert!(close(da, numeric(|v| f(v, b).0, a)));
             assert!(close(db, numeric(|v| f(a, v).0, b)));
         }
-        let (_, da, db) = dot_over_length(a, b);
-        assert!(close(da, numeric(|v| dot_over_length(v, b).0, a)));
-        assert!(close(db, numeric(|v| dot_over_length(a, v).0, b)));
+        for f in [dot_over_length, distance_from_line] {
+            let (_, da, db) = f(a, b);
+            assert!(close(da, numeric(|v| f(v, b).0, a)));
+            assert!(close(db, numeric(|v| f(a, v).0, b)));
+        }
         let (a2, b2) = (a.xy(), b.xy());
         let (_, da, db) = angle_between(a2, b2);
         let planar = |f: &dyn Fn(Vec2) -> f64, v: Vec2| numeric(|w| f(w.xy()), v.with_z(0.0)).xy();
@@ -478,6 +511,27 @@ mod tests {
         assert_eq!(r.to_bits(), r2.to_bits());
         assert_eq!((da.x.to_bits(), da.y.to_bits()), (da2.x.to_bits(), da2.y.to_bits()));
         assert_eq!((db.x.to_bits(), db.y.to_bits()), (db2.x.to_bits(), db2.y.to_bits()));
+    }
+
+    #[test]
+    fn the_distance_from_a_line_has_no_side() {
+        let b = Vec3::new(1.0, 0.0, 0.0);
+        let above = distance_from_line(Vec3::new(3.0, 2.0, 0.0), b).0;
+        let below = distance_from_line(Vec3::new(3.0, -2.0, 0.0), b).0;
+        assert!((above - below).abs() < 1e-12);
+        assert!((above - 2.0).abs() < 1e-6);
+        let (r, da, _) = distance_from_line(Vec3::new(3.0, 0.0, 0.0), b);
+        assert_eq!((r, da.length()), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_angle_in_space_has_no_sense_and_matches_difference_quotients() {
+        let (a, b) = (Vec3::new(1.3, -0.4, 0.8), Vec3::new(-0.7, 2.1, 0.5));
+        let (angle, da, db) = angle_in_space(a, b);
+        assert!((angle - angle_in_space(b, a).0).abs() < 1e-15);
+        assert!((angle - pm_numerics::acos(a.dot(b) / (a.length() * b.length()))).abs() < 1e-12);
+        assert!(close(da, numeric(|v| angle_in_space(v, b).0, a)));
+        assert!(close(db, numeric(|v| angle_in_space(a, v).0, b)));
     }
 
     #[test]

@@ -25,7 +25,7 @@ use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::shape::Shape;
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 use crate::solve::{Diagnosis, solve};
 use crate::text::{TextContent, TextEntity};
 
@@ -482,6 +482,7 @@ impl Sketch {
             }
             SketchEdit::AddShape { shape, construction } => {
                 let shape = shape.try_map(|r| point(self, r))?;
+                self.refuse_spatial(None)?;
                 self.insert_shape(&shape, *construction)
             }
             SketchEdit::AddConstraint { constraint } => {
@@ -512,16 +513,19 @@ impl Sketch {
             }
             SketchEdit::Split { entity: e, at } => {
                 let (e, at) = (entity(self, e)?, at.try_map(|p| point(self, p))?);
+                self.refuse_spatial(Some(e))?;
                 self.refuse_derived(e)?;
                 self.split_entity(e, at)
             }
             SketchEdit::Trim { entity: e, pick } => {
                 let e = entity(self, e)?;
+                self.refuse_spatial(Some(e))?;
                 self.refuse_derived(e)?;
                 self.trim_entity(e, *pick)
             }
             SketchEdit::Extend { entity: e, end, target } => {
                 let (e, end, target) = (entity(self, e)?, point(self, end)?, entity(self, target)?);
+                self.refuse_spatial(Some(e))?;
                 self.refuse_derived(e)?;
                 self.refuse_held(end)?;
                 self.extend_entity(e, end, target)
@@ -560,7 +564,10 @@ impl Sketch {
                 sources,
                 construction,
                 derived,
-            } => self.add_derivation(*kind, sources.clone(), *construction, derived),
+            } => {
+                self.refuse_spatial(None)?;
+                self.add_derivation(*kind, sources.clone(), *construction, derived)
+            }
             SketchEdit::RemoveDerivation { derivation } => {
                 let id = self.derivation_id(&self.reference(derivation, created))?;
                 self.remove_derivation(id);
@@ -595,9 +602,10 @@ impl Sketch {
     ///
     /// # Preconditions
     /// The name is new in the sketch; the radius of a circle is finite, the derivatives at the ends of a spline are
-    /// finite with z = 0.
+    /// finite, in a planar sketch with z = 0.
     ///
     /// # Errors
+    /// [`SketchError::PlanarOnly`] with the name for a circle, an arc, an ellipse or a text in a spatial sketch;
     /// [`SketchError::Degenerate`] with the name if the entity is degenerate.
     pub(crate) fn insert_checked_entity(
         &mut self,
@@ -613,20 +621,48 @@ impl Sketch {
             ..
         }) = &geometry
         {
-            let in_plane = |d: &Vec3| {
+            let in_space = |d: &Vec3| {
                 d.is_finite()
-                    && compare_exact(d.z, 0.0, "a coordinate as given, checked against the precondition")
-                        == Ordering::Equal
+                    && (self.space() == SketchSpace::Spatial
+                        || compare_exact(d.z, 0.0, "a coordinate as given, checked against the precondition")
+                            == Ordering::Equal)
             };
             assert!(
-                given.iter().flatten().all(in_plane),
-                "the derivatives at the ends of a spline are finite and lie in the plane of the sketch, got {given:?}"
+                given.iter().flatten().all(in_space),
+                "the derivatives at the ends of a spline are finite and lie in the space of the sketch, got {given:?}"
             );
+        }
+        match (self.space(), &geometry) {
+            (SketchSpace::Planar, _)
+            | (
+                SketchSpace::Spatial,
+                EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::InterpolatingSpline(_),
+            ) => {}
+            (
+                SketchSpace::Spatial,
+                EntityGeometry::Circle(_)
+                | EntityGeometry::Arc(_)
+                | EntityGeometry::Ellipse(_)
+                | EntityGeometry::EllipticalArc(_)
+                | EntityGeometry::Text(_),
+            ) => return Err(SketchError::PlanarOnly(Some(name))),
         }
         if geometry.is_degenerate() {
             return Err(SketchError::Degenerate(name));
         }
         Ok(self.insert_entity(name, geometry, construction))
+    }
+
+    /// Refuses an operation that exists only in the plane (a shape, split, trim, extend, a derivation, which projects
+    /// into the plane) in a spatial sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::PlanarOnly`] with the name of `entity`, if given, in a spatial sketch.
+    fn refuse_spatial(&self, entity: Option<EntityId>) -> Result<(), SketchError> {
+        match self.space() {
+            SketchSpace::Planar => Ok(()),
+            SketchSpace::Spatial => Err(SketchError::PlanarOnly(entity.map(|e| self.entity(e).name.clone()))),
+        }
     }
 
     /// Deletes an entity, its constraints and its points that nothing uses afterwards.

@@ -1517,10 +1517,10 @@ export const en = {
   'error.Sketch.NotAChain': '{objects} do not form one chain. Choose lines and arcs that follow each other.',
   'error.Sketch.NotOnEntity': '{o0} does not lie on {o1}.',
   'error.Sketch.NoIntersection': '{o0} meets nothing there to be trimmed at or extended to.',
-  'error.Sketch.PlanarOnly': 'Only a planar sketch has regions.',
   'error.Sketch.IntersectionFailed': 'The intersection of {o0} and {o1} failed.',
   'error.Sketch.Crowded': 'End and intersection points of {objects} lie too close together.',
   'error.Sketch.BelowMinimumSize': 'A piece of the boundary of {objects} is shorter than the minimum size.',
+  'error.Sketch.PlanarOnly': 'This exists only in a planar sketch, not in a 3D sketch.',
   'error.Sketch.Origin': 'The origin of the sketch cannot be deleted or moved.',
   'error.Sketch.Derived': '{o0} is taken from the model and follows it; change it through what it is taken from.',
   'error.Sketch.Lost':
