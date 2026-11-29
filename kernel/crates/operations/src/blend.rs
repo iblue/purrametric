@@ -107,6 +107,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
+use pm_face_algorithms::FaceAlgorithmsEdgeRef;
 use pm_face_algorithms::FaceAlgorithmsFaceRef;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
@@ -640,6 +641,26 @@ pub(crate) fn blend(
     result
 }
 
+/// Stores as smooth every edge of `body` that no operation flagged and whose faces join tangentially along the whole
+/// edge by measurement ([`FaceAlgorithmsEdgeRef::joins_smoothly_along`] at [`CONVEXITY_SAMPLES`] places). The phases
+/// of the blend read the flag alone; an edge that is smooth without it (between fitted surfaces, or cut in pieces by
+/// an operation that did not carry the flag over) would stand as a sharp edge in every question they ask.
+///
+/// # Cost
+/// Two normals per edge of the body without the flag, and fourteen more for one that joins smoothly, once: it carries
+/// the flag afterwards.
+fn flag_smooth_edges(world: &mut World, body: BodyId) {
+    let smooth: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| !e.is_smooth() && e.joins_smoothly_along(CONVEXITY_SAMPLES))
+        .map(|e| e.id())
+        .collect();
+    for edge in smooth {
+        world.edge_mut(edge).set_smooth(true);
+    }
+}
+
 fn blend_rounds(
     world: &mut World,
     body: BodyId,
@@ -648,6 +669,7 @@ fn blend_rounds(
     mut name: impl FnMut(&World, BlendCell) -> Option<Name>,
 ) -> Result<BlendResult, BlendFailure> {
     Trace::span(Span::Blend, Module::Operations, || {
+        flag_smooth_edges(world, body);
         // The body before the operation: the callback names every cell there, and the second round maps its pieces
         // back to it. A clone of a world is O(1).
         let input = world.clone();

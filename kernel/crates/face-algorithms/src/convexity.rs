@@ -1,8 +1,8 @@
 //! The opening of an edge between its two faces: convex, concave or smooth. Decided here and not in the oriented
 //! geometry, because it needs a tolerance.
 
-use pm_geometry::PCurveEval;
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, classify};
+use pm_geometry::{CurveEval, PCurveEval};
+use pm_numerics::{ANGULAR_RESOLUTION, Comparison, classify, floored_tolerance, larger_exact, part_bounds};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::EdgeRef;
 
@@ -11,6 +11,45 @@ use crate::Convexity;
 /// See [`crate::FaceAlgorithmsEdgeRef::joins_smoothly_at`].
 pub(crate) fn joins_smoothly_at(edge: EdgeRef<'_>, t: f64) -> bool {
     edge.is_smooth() || (edge.lanes().count() == 2 && !edge.is_slit() && convexity(edge, t) == Convexity::Smooth)
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::joins_smoothly_along`].
+pub(crate) fn joins_smoothly_along(edge: EdgeRef<'_>, samples: usize) -> bool {
+    assert!(
+        samples >= 2,
+        "the places along an edge include its two ends, got {samples}"
+    );
+    if edge.is_smooth() {
+        return true;
+    }
+    let mut lanes = edge.lanes();
+    let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
+        return false;
+    };
+    if edge.is_slit() {
+        return false;
+    }
+    let tol = floored_tolerance(edge.tolerance());
+    let joins_over = |t: f64, size: f64| {
+        let na = a.face().normal(a.pcurve().eval(t));
+        let nb = b.face().normal(b.pcurve().eval(t));
+        na.is_same_direction_within(nb, size, tol)
+    };
+    // Both faces hold the edge, so they extend at least as far as it does: normals that differ over the reach of the
+    // edge differ over the faces, and the boxes of the faces are asked only for an edge that passes here. A sharp
+    // edge costs two normals and three points of its curve.
+    let curve = edge.curve();
+    let (start, middle, end) = (curve.eval(edge.t0()), edge.middle(), curve.eval(edge.t1()));
+    let reach = larger_exact(
+        start.dist(middle),
+        middle.dist(end),
+        "the two halves of the chord of an edge, the longer of which the faces reach at least; a tie changes nothing",
+    );
+    if !joins_over(edge.t0(), reach) {
+        return false;
+    }
+    let size = a.face().space_box().union(&b.face().space_box()).diagonal();
+    part_bounds(edge.t0(), edge.t1(), samples - 1).all(|t| joins_over(t, size))
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::convexity`]. Smoothness along the whole edge is stored, not measured: a smooth
