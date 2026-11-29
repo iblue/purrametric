@@ -1,0 +1,98 @@
+# Curves in space: 3D sketch, helix, bridge curve and spline editing
+
+**Status:** principles 1 and 2 and the order of the work signed off (2026-11-29); principles 3 to 5 not yet. Nothing of it is built except the end of a spline on Escape (commit `48af06384`).
+
+## Goal
+
+The part can be built along curves that do not lie in a plane, and the user can shape a spline as well as in the previous application (`~/git/cad`):
+
+1. **Spline editing in the sketch:** handles for the tangents at the ends (direction and magnitude), splines by control points, inserting and deleting fit points, continuity (G1, G2, G3) between the end of a spline and another curve, the curvature comb in the sketch.
+2. **Bridge curve:** a curve that joins two curves with a chosen continuity and tension at each end, in the planar and in the 3D sketch; it follows its partners when they move.
+3. **3D sketch:** points, lines, arcs (from a sketch fillet), splines through points and by control points, bridges, in space, with relations and dimensions, as paths and guides of sweep and loft and as axes.
+4. **Helix:** a curve feature from a circle of a sketch (or a centre, a radius and an axis), by pitch and revolutions, height and revolutions or height and pitch, left- or right-handed, with a start angle, optionally tapered; a path of the sweep (threads, springs).
+5. **Sweep along a path that does not lie in a plane:** what 3 and 4 need. Today every piece of a path lies in a plane (`SweepPath::normals`).
+
+## Principle
+
+### 1. A sketch is planar or spatial by its unknowns, not by its model
+
+There is one sketch: points, entities that refer to points, constraints, names, derivations, edits, history, solver and diagnosis (`pm-sketch`). Points already have three coordinates in the frame of the sketch. A **planar** sketch holds z = 0 for every point (z is no unknown, as now); a **spatial** sketch has x, y and z of every point as unknowns. Entities and constraints are written once over vectors of three components; in the planar sketch the z column does not exist, so the planar system stays exactly what it is.
+
+What needs a plane exists only where there is one:
+
+| Concept | Planar sketch | Spatial sketch |
+|---|---|---|
+| horizontal, vertical | along the x or y axis of the sketch | along x, y or z of the frame (`alongX/Y/Z` of the previous application) |
+| the sign of a side, sense of rotation of an arc | taken from the plane, as now | an arc's plane is that of its three points; no side of a point relative to a line |
+| circle, ellipse, polygon, rectangle, slot, text | as now | not present (an arc only from the sketch fillet, as in the previous application); a circle in space needs a plane of its own and is a later step |
+| regions, profiles | as now | none; a spatial sketch yields paths and curves |
+| on a plane | – | point or line on a plane of the model or on x = 0, y = 0, z = 0 of the frame |
+| everything else (coincident, parallel, perpendicular, collinear, equal, midpoint, point on curve, tangent, distance, angle, radius, fix, G1–G3) | as now, z = 0 | the same equation over three components |
+
+The two stages of the derivatives (`quantity.rs`: quantities per entity, residuals per constraint) carry this: the quantities become vectors of three components, a planar point simply has no z gradient. The solver (`GaussNewton` in `pm-numerics`), the weights for dragging, the analysis of redundancy (QR) and the error enum stay one.
+
+**Cost:** the rework of `quantity.rs`, `system.rs` and `constraint.rs` (about 2000 lines) to vectors of three components with the planar case as z = 0; `GRAD_CAPACITY` goes from 4 to 6 (a quantity of an arc depends on two points of three coordinates each), 104 instead of 72 bytes per quantity, still on the stack. The planar sketch must give bit-identical solutions before and after (test against the parts of the library).
+
+### 2. Everything that shapes a curve is a point of the sketch
+
+An entity refers to points instead of storing coordinates; this extends to every handle of a spline:
+
+| Entity | Points | Curve |
+|---|---|---|
+| spline through fit points | the fit points; at each open end optionally a **handle point** H | interpolating cubic as now; the derivative at the start is D₀ = 3 · (H₀ − P₀), at the end D₁ = 3 · (P_n − H₁): H is where the second control point lies if the spline were one cubic Bézier span |
+| spline by control points | the control points | B-spline of a chosen degree, clamped (open) or periodic (closed), uniform knots; knot insertion and degree elevation keep the shape |
+| bridge | a spline by control points | see principle 4 |
+
+Consequences, all from the one rule:
+- Dragging a handle is dragging a point; the user changes direction and magnitude of the tangent at once.
+- Tangency of the spline's end to a line is a `Parallel` or `Collinear` of the construction line from the end to its handle (a **leg**), and the magnitude is a dimension on the leg; no constraint of the spline of its own is needed for G1. The control polygon of a spline by control points is made of such legs, as in the previous application, so that ordinary relations hold it.
+- G2 and G3 are constraints of their own (one equation per order in the plane, two in space: the components of the derivatives by arc length across the tangent, dimensionless), on the spline's end and another curve.
+- **Split and trim:** the pieces of a spline keep the parameters of the original as now, and at a cut each piece gets a handle point; the two pieces at a cut get a constraint that keeps them smooth (G2 at their common point), as two pieces of a line get `Collinear` and two of an arc the same centre: the pieces stay on the same carrier.
+- **Change from today:** the derivative at an end is no longer a stored vector that stays when the points move, but follows from the handle point, which stays where it is when the fit points move. The translator of the library converts once, at the import (H = P + D / 3). A file with stored derivatives is read the same way.
+
+### 3. A helix is a line in the parameter plane of a cylinder or a cone
+
+The geometry already has the exact helix: `Curve::Surface` of a straight `PCurve` on a `Surface::Cylinder` (the example in `pm-geometric-algorithms`). A tapered helix is the same line on a cone (radius linear in the height, constant pitch per turn). No new curve type; every algorithm that takes `Curve::Surface` takes the helix, and `fitted` gives its NURBS where one is needed.
+
+The helix feature yields a **construction curve**: an object of its own with a name, in the state and not in the world, as the construction point is. The sweep, the pierce point of a sketch and Convert take it like an edge.
+
+| Defined by | Given | Follows |
+|---|---|---|
+| pitch and revolutions | p, n | height = p · n |
+| height and revolutions | h, n | p = h / n |
+| height and pitch | h, p | n = h / p |
+| taper angle α (optional, all three) | α | the cone with the half angle α through the circle; the radius at the end r + h · tan α must stay above the linear resolution, otherwise an error |
+
+Left- or right-handed, the start angle from the x axis of the sketch, reversed (against the normal). A mirror flips the hand, as every motion with a negative determinant does.
+
+### 4. The bridge is a spline by control points with continuity at its ends
+
+The bridge is no feature and no curve of its own: it is a spline by control points with, at each end, a contact (the end on the partner, at an end of it or at a fraction of its range), a continuity G0 to G3, a tension, and the constraints that hold them (G1 by the leg, G2 and G3 by their constraints, the tension as the length of the first leg relative to the chord). An end of continuity Gk sets k + 1 control points (its point and k more along its derivatives), so the bridge has (k₀ + 1) + (k₁ + 1) control points and the degree k₀ + k₁ + 1, and the control points that the two ends set do not overlap: G0/G0 a line, G1/G1 a cubic, G2/G2 a quintic, G3/G3 degree 7. (The previous application raised G0 to G1 in this count, so that G0/G1 was a cubic instead of a quadratic.) The start values of the control points come from the formulas of the previous application (P1 = Q + a·T, P2 = Q + 2a·T + n·a²/(n − 1)·K, …); then the solver holds them. As constraints of the sketch, the bridge follows its partners on every regeneration, in the planar and in the spatial sketch, and partners from outside the sketch enter as derivations.
+
+### 5. The frame of the sweep is the tangent and a reference direction
+
+Today a piece of the path carries the profile with the frame (N = B × T, B, T), B the normal of the plane of the piece. The general rule: **B is a reference direction d made perpendicular to the tangent**, B = (d − (d · T) T) / |…|. Where the path has a direction of its own, d is it; otherwise the user chooses one or the frame is the rotation-minimizing one:
+
+| Path | d | Frame |
+|---|---|---|
+| a piece in a plane | the normal of the plane | as now (d ⊥ T, so B = d) |
+| a helix | its axis | the screw motion: the profile keeps its position relative to the axis, as a thread needs; the side surfaces are the exact screw surfaces |
+| a curve in space with a direction chosen | the direction | B as above; fails where T is parallel to d (error with the place) |
+| a curve in space without a direction | none | rotation-minimizing (does not turn about the tangent, the definition the planar case already fulfils) |
+
+The rotation-minimizing frame of a curve that is not a helix has no closed form; it is integrated along the curve (double reflection), and the sweep surface takes it as its law.
+
+## Order of the work
+
+Each step is usable on its own and leaves main green.
+
+1. **Spatial sketch** (principle 1): the rework of the system to vectors of three components with the planar case as z = 0 (planar results bit-identical), then the spatial sketch feature with its entities and constraints, its UI (placing on the work planes of the frame, the axes through the last point, Tab for the work plane, as in the previous application), the sweep and loft along it (principle 5, rows 3 and 4).
+2. **Helix** (principle 3) with the **sweep along it** (principle 5, rows 1 and 2).
+3. **Spline handles** (principle 2), in the planar and the spatial sketch: handle points, legs, the edit "show handle" at an end, dragging, G1 by `Parallel` on the leg, the change of the translator. UI: handles and legs drawn and draggable, the comb of the open sketch.
+4. **Splines by control points**: entity, tool, insert and delete a control point, raise the degree, convert between both kinds of spline. Insert and delete a fit point.
+5. **G2 and G3** as constraints; the **bridge** as a tool of the planar and the spatial sketch.
+
+## Open points
+
+- **Sign-off of principles 3 to 5.**
+- Not in this plan: circles and ellipses in the spatial sketch, a spiral in a plane, variable pitch, projected curves and curves from intersections (Project Curve, Edit Curve of the previous application), which come later as curve features of their own.

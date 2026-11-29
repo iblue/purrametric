@@ -106,7 +106,7 @@ The new first reasons of the parts that are not correct (last column): Unsupport
 - Two splines that lie almost on each other and only diverge toward one end (a spline and the same one without its last point): the general path without a sign does not decide the section (`Sketch.IntersectionFailed`). A signed distance from a spline would need the projection; open.
 - Projection of B-spline edges of the model into a sketch (`Convert`) as a spline.
 - A spline outside the sketch gives it its points and its pierce points, but no projection: [sketch-outside.md](sketch-outside.md).
-- Constraints on the spline (point on curve, tangent at the ends via the derivative) and derivatives as handles in the sketcher; the tool in the sketcher sets only fit points (natural ends).
+- Constraints on the spline (point on curve, tangent at the ends via the derivative) and derivatives as handles in the sketcher; the tool in the sketcher sets only fit points (natural ends). Planned in [space-curves.md](space-curves.md): handle points, splines by control points, G2 and G3, the bridge.
 - Bugs among the 542: projection onto a sweep surface with unbounded range (2, `Sweep Internal.Unspecified`), loft (1), classification in the mirror (1).
 
 ## Measurement of the pieces
