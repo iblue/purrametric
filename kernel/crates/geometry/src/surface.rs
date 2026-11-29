@@ -922,12 +922,12 @@ impl Surface {
     /// face that agrees with it to the first order at the rim, where the continuation a type is defined with (the
     /// spine of a sweep that turns on, the polynomials of a fit) is an accident of its construction.
     ///
-    /// A loft runs straight on in u from the ends of its definition and of the region, its own exact form
-    /// ([`crate::LoftSurface::straight_beyond`]), an offset surface as its base does. A sweep, an extrusion, a guided
-    /// loft, a blend surface and a straight surface become a [`StraightSurface`] beside the region cut to their
-    /// domain; one that has no such continuation (no fourth derivatives, a pole, or the region outside its domain) goes
-    /// on as it is defined. The analytic types go on as they are, since the faces beside one lie on it, and a NURBS
-    /// surface runs out into rays itself.
+    /// A sweep, an extrusion, a guided loft, a blend surface and a straight surface become a [`StraightSurface`]
+    /// beside the region cut to their domain; one that has no such continuation (no fourth derivatives, a pole, or the
+    /// region outside its domain) goes on as it is defined. A NURBS surface and a loft run out into rays themselves,
+    /// through a transition that keeps their second derivatives continuous, and stay as they are, as does an offset
+    /// surface, which goes on as its base does. The analytic types go on as they are, since the faces beside one lie
+    /// on it.
     ///
     /// # Parameters
     /// - `region`: the region of the parameter plane something lies on the surface over.
@@ -939,8 +939,7 @@ impl Surface {
     /// `region` is bounded, not empty and lies in the domain.
     ///
     /// # Cost
-    /// Two evaluations of each section of a loft; for a straight surface the domain and the held ends of its base
-    /// over `region`.
+    /// For a straight surface the domain and the held ends of its base over `region`; O(1) otherwise.
     ///
     /// # Examples
     /// ```
@@ -967,7 +966,6 @@ impl Surface {
     /// ```
     pub fn straight_beside(&self, region: Box2) -> Surface {
         match self {
-            Surface::Loft(_) | Surface::Offset(_) => self.straight_beyond(region),
             Surface::Sweep(_)
             | Surface::Extrusion(_)
             | Surface::GuidedLoft(_)
@@ -979,7 +977,9 @@ impl Surface {
             | Surface::Cone(_)
             | Surface::Sphere(_)
             | Surface::Torus(_)
-            | Surface::Nurbs(_) => self.clone(),
+            | Surface::Nurbs(_)
+            | Surface::Loft(_)
+            | Surface::Offset(_) => self.clone(),
         }
     }
 

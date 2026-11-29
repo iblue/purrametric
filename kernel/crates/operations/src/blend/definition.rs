@@ -310,7 +310,7 @@ pub(super) fn chains(
     let refused = grow(world, &mut edges, propagate, splits);
     for (&edge, chosen) in &edges {
         for v in world.edge(edge).vertices() {
-            if !chosen.section.is_chord() && ends_in_a_crease(world, edge, v.id()) {
+            if !chosen.section.is_chord() && ends_in_a_crease(world, edge, v.id(), chosen.radius) {
                 return Err(BlendError::Unsupported(BlendUnsupported::Crease(v.id())));
             }
         }
@@ -971,8 +971,24 @@ fn meet_at_the_cross_section(world: &World, e: EdgeId, f: EdgeId, v: VertexId, r
     true
 }
 
+/// How an edge that runs across a chain at a vertex joins its two faces there, for a ball of a given radius
+/// ([`ends_in_a_crease`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Across {
+    /// Smoothly: by its flag, or its opening moves the contact points of a ball by no more than the largest local
+    /// tolerance, which is none at the joint of a chain either ([`meet_at_the_cross_section`]).
+    Smooth,
+    /// In a slight crease, an opening up to [`CREASE_ANGLE`].
+    Creased,
+    /// In a sharp edge, which ends a blend as any face does.
+    Sharp,
+}
+
 /// True if `e` goes on at `v` almost along itself in an edge with none of its faces, and the only other edges at `v` run
-/// across it between their faces in slight creases, at least one of them not smooth ([`BlendUnsupported::Crease`]).
+/// across it between their faces smoothly or in slight creases, at least one of them in a crease
+/// ([`BlendUnsupported::Crease`]). An opening across the chain that moves the contact points of the ball of the
+/// radius `radius` by no more than the largest local tolerance is no crease: the supports join there as smoothly as
+/// at any joint of a chain.
 ///
 /// Only for a section whose contact points are the feet of a ball (a circle, a conic): a chord has no ball that reaches
 /// over the crease, and its plane ends on the faces of the crease like on any others (e.g. a corner edge below two
@@ -982,7 +998,7 @@ fn meet_at_the_cross_section(world: &World, e: EdgeId, f: EdgeId, v: VertexId, r
 ///
 /// # Cost
 /// The tangents and openings of the edges at the vertex.
-fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId) -> bool {
+fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId, radius: f64) -> bool {
     let edge = world.edge(e);
     let own = faces(edge);
     let slight = |angle: f64| compare_with_tolerance(angle, CREASE_ANGLE, ANGULAR_RESOLUTION) != Comparison::Greater;
@@ -1003,19 +1019,29 @@ fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId) -> bool {
     let Some(next) = vertex.edges().find(|&f| goes_on(f)) else {
         return false;
     };
-    let across: Vec<EdgeRef<'_>> = vertex.edges().filter(|x| x.id() != e && x.id() != next.id()).collect();
-    let creased = |x: &EdgeRef<'_>| {
-        let (t, _) = x.leaving(v);
-        match x.convexity(t) {
-            Convexity::Convex(a) | Convexity::Concave(a) => slight(a),
-            Convexity::Smooth => false,
-        }
-    };
-    !across.is_empty()
-        && across
-            .iter()
-            .all(|x| x.lanes().count() == 2 && (x.is_smooth() || creased(x)))
-        && across.iter().any(|x| !x.is_smooth() && creased(x))
+    let across: Vec<Across> = vertex
+        .edges()
+        .filter(|x| x.id() != e && x.id() != next.id())
+        .map(|x| {
+            if x.lanes().count() != 2 {
+                return Across::Sharp;
+            }
+            if x.is_smooth() {
+                return Across::Smooth;
+            }
+            let (t, _) = x.leaving(v);
+            match x.convexity(t) {
+                Convexity::Smooth => Across::Smooth,
+                Convexity::Convex(a) | Convexity::Concave(a) => match classify(a * radius, MAX_LOCAL_TOL) {
+                    // An opening is not negative.
+                    Comparison::Less | Comparison::Within => Across::Smooth,
+                    Comparison::Greater if slight(a) => Across::Creased,
+                    Comparison::Greater => Across::Sharp,
+                },
+            }
+        })
+        .collect();
+    !across.is_empty() && !across.contains(&Across::Sharp) && across.contains(&Across::Creased)
 }
 
 /// The largest angle at which an edge goes on and a crease lies across a chain for [`ends_in_a_crease`], in radians: 30
@@ -1556,6 +1582,34 @@ mod tests {
             1.0,
             Some(WIDE_KINK)
         ));
+    }
+
+    #[test]
+    fn a_chain_ends_in_a_crease_where_the_faces_across_it_open_beyond_the_tolerance_of_its_ball() {
+        // A square bar bent at a mitre, obliquely to its sides: each long edge goes on almost along itself, and all four
+        // sides crease across it, by the bend over the root of 2. At a bend of 3° a ball of r = 0.5 is moved by 0.016
+        // where it passes the crease; at a bend of 0.001 rad by 0.00035, less than the largest local tolerance, and
+        // the sides join there as at any joint of a chain. A ball of r = 20 is moved beyond it there too.
+        for (bend, radius, creased) in [
+            (3.0_f64.to_radians(), 0.5, true),
+            (1e-3, 0.5, false),
+            (1e-3, 20.0, true),
+        ] {
+            let mut world = World::new();
+            let (_, edge, vertex) = crate::blend_tests::bent_bar(&mut world, bend);
+            assert_eq!(
+                ends_in_a_crease(&world, edge, vertex, radius),
+                creased,
+                "a bend of {bend} and r = {radius}"
+            );
+        }
+        // An edge that ends at a corner of a block goes on in no edge.
+        let mut world = World::new();
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let (from, to) = (Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+        let edge = crate::blend_tests::edge_between(&world, body, from, to);
+        let corner = world.edge(edge).start().expect("a vertex").id();
+        assert!(!ends_in_a_crease(&world, edge, corner, 1.0));
     }
 
     #[test]

@@ -6348,6 +6348,61 @@ fn block_with_a_pad_beside_its_concave_edge(world: &mut World, merged: bool) -> 
     (body, edge_through(world, body, Vec3::new(3.0, 8.0, height / 2.0)))
 }
 
+/// A square bar of the side 2 about the z axis from z = −10 to 0 that goes on from the plane z = 0, the mitre, 10
+/// long along a direction bent from z by `bend` towards the diagonal (1, 1, 0): the body, its long edge through
+/// (1, 1, −10) and the vertex (1, 1, 0) where that edge meets the mitre. All four sides crease across the mitre.
+pub(crate) fn bent_bar(world: &mut World, bend: f64) -> (BodyId, EdgeId, pm_topology::VertexId) {
+    let straight = block(world, 1, Vec3::new(-1.0, -1.0, -10.0), Vec3::new(1.0, 1.0, 0.0));
+    let corners = [
+        Vec3::new(-1.0, -1.0, 0.0),
+        Vec3::new(1.0, -1.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(-1.0, 1.0, 0.0),
+    ];
+    let loops = [ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(corners[i], corners[(i + 1) % 4], i as u32 + 1))
+            .collect(),
+        corners: corners.to_vec(),
+    }];
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let (region, bar) = (
+        Name::numbered(None, Token::Region, 2),
+        Name::numbered(None, Token::Body, 2),
+    );
+    let sheet = world
+        .planar_sheet(Plane::new(frame), &loops, region, bar.clone())
+        .expect("a valid profile");
+    let sideways = sin(bend) * std::f64::consts::FRAC_1_SQRT_2;
+    let along = Vec3::new(sideways, sideways, cos(bend)) * 10.0;
+    let feature = Name::numbered(None, Token::Extrude, 2);
+    let leaning = world
+        .extrude(sheet, along, bar, |w, cell| {
+            let created = |role, sources| Some(Name::created(feature.clone(), role, sources));
+            match cell {
+                SweepCell::Side(e, _) => created(Token::Side, vec![w.edge(e).name().cloned().expect("named")]),
+                SweepCell::Cap(_, SweepEnd::Start) => created(Token::Start, vec![]),
+                SweepCell::Cap(_, SweepEnd::End) => created(Token::End, vec![]),
+                SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
+            }
+        })
+        .expect("a solid");
+    world.remove_body(sheet);
+    let united = world
+        .boolean(straight, &[leaning], BoolOp::Unite)
+        .expect("the two bars as one");
+    world.merge_faces_along(&united.edges);
+    name_all(world);
+    let edge = edge_between(world, straight, Vec3::new(1.0, 1.0, -10.0), Vec3::new(1.0, 1.0, 0.0));
+    let vertex = world
+        .edge(edge)
+        .vertices()
+        .find(|v| v.point().z.abs() < 1e-9)
+        .expect("on the mitre")
+        .id();
+    (straight, edge, vertex)
+}
+
 /// A plate 10 by 10 and 2 thick with a gable roof 6 long on it, a triangle of the width of the plate with its apex
 /// over the side y = 10 of the plate: the body and the ridge, from (0, 10, 2) to (0, 10, 8). The top of the plate
 /// shows as two triangles beside the roof, which meet in the point where the ridge ends.
