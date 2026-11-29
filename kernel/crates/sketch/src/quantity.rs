@@ -366,6 +366,55 @@ pub(crate) fn angle_in_space(a: Vec3, b: Vec3) -> (f64, Vec3, Vec3) {
     (angle, da, db)
 }
 
+/// The unit normal n̂ = (a × b) / |a × b| of the plane spanned by `a` and `b`, e.g. by two chords of an arc, with the
+/// backward step of its derivatives: the residuals in space that need the plane of an arc take it from here.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UnitNormal {
+    /// The value, unit up to the guard of the division.
+    pub(crate) value: Vec3,
+    a: Vec3,
+    b: Vec3,
+    /// 1 / (|a × b| + [`LENGTH_GUARD`]).
+    inverse: f64,
+}
+
+impl UnitNormal {
+    /// The normal of the plane of `a` and `b`.
+    pub(crate) fn new(a: Vec3, b: Vec3) -> UnitNormal {
+        let n = a.cross(b);
+        let inverse = guarded_inverse(n.length());
+        UnitNormal {
+            value: n * inverse,
+            a,
+            b,
+            inverse,
+        }
+    }
+
+    /// The derivatives of a residual by `a` and by `b`, given its derivative `g` by n̂: with dn̂ = (I − n̂ n̂ᵀ) dn / |n|
+    /// and dn = da × b + a × db they are b × g′ and g′ × a for g′ = (g − (g · n̂) n̂) / |n|.
+    pub(crate) fn back(&self, g: Vec3) -> (Vec3, Vec3) {
+        let along = (g - self.value * g.dot(self.value)) * self.inverse;
+        (self.b.cross(along), along.cross(self.a))
+    }
+}
+
+/// The angle from `u` to `w` counterclockwise about the unit normal `n`, in (−π, π]: atan2((u × w) · n, u · w), with
+/// its derivatives by `u`, by `w` and by `n`. With σ = (u × w) · n and κ = u · w they are (κ dσ − σ dκ) / (σ² + κ²),
+/// dσ/du = w × n, dσ/dw = n × u, dσ/dn = u × w, dκ/du = w, dκ/dw = u; the division by σ² + κ² (|u|² |w|² for u and w
+/// in the plane of n) is guarded as one by the square of a length.
+pub(crate) fn angle_about(u: Vec3, w: Vec3, n: Vec3) -> (f64, Vec3, Vec3, Vec3) {
+    let c = u.cross(w);
+    let (sigma, kappa) = (c.dot(n), u.dot(w));
+    let angle = atan2(sigma, kappa);
+    let g = guarded_inverse(sqrt(sigma * sigma + kappa * kappa));
+    let k = g * g;
+    let du = (w.cross(n) * kappa - w * sigma) * k;
+    let dw = (n.cross(u) * kappa - u * sigma) * k;
+    let dn = c * (kappa * k);
+    (angle, du, dw, dn)
+}
+
 /// r = dot(a, b) / |b|: the length of `a` along `b`, in mm. Returns r and its derivatives by `a` and by `b`.
 pub(crate) fn dot_over_length(a: Vec3, b: Vec3) -> (f64, Vec3, Vec3) {
     let (n, _) = length(b);
@@ -532,6 +581,31 @@ mod tests {
         assert!((angle - pm_numerics::acos(a.dot(b) / (a.length() * b.length()))).abs() < 1e-12);
         assert!(close(da, numeric(|v| angle_in_space(v, b).0, a)));
         assert!(close(db, numeric(|v| angle_in_space(a, v).0, b)));
+    }
+
+    #[test]
+    fn the_backward_step_of_a_unit_normal_matches_difference_quotients() {
+        let (a, b) = (Vec3::new(1.3, -0.4, 0.8), Vec3::new(-0.7, 2.1, 0.5));
+        let g = Vec3::new(0.3, -1.1, 0.6);
+        let f = |a, b| UnitNormal::new(a, b).value.dot(g);
+        let (da, db) = UnitNormal::new(a, b).back(g);
+        assert!(close(da, numeric(|v| f(v, b), a)));
+        assert!(close(db, numeric(|v| f(a, v), b)));
+        assert!((UnitNormal::new(a, b).value.length() - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_angle_about_a_normal_has_its_sense_and_matches_difference_quotients() {
+        let n = Vec3::new(0.0, 0.0, 1.0);
+        let (u, w) = (Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 3.0, 0.0));
+        assert!((angle_about(u, w, n).0 - std::f64::consts::FRAC_PI_2).abs() < 1e-15);
+        assert!((angle_about(u, w, -n).0 + std::f64::consts::FRAC_PI_2).abs() < 1e-15);
+        let (u, w) = (Vec3::new(1.3, -0.4, 0.2), Vec3::new(-0.7, 2.1, -0.1));
+        let n = Vec3::new(0.1, 0.2, 1.0) * (1.0 / Vec3::new(0.1, 0.2, 1.0).length());
+        let (_, du, dw, dn) = angle_about(u, w, n);
+        assert!(close(du, numeric(|v| angle_about(v, w, n).0, u)));
+        assert!(close(dw, numeric(|v| angle_about(u, v, n).0, w)));
+        assert!(close(dn, numeric(|m| angle_about(u, w, m).0, n)));
     }
 
     #[test]

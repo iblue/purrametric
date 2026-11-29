@@ -605,7 +605,7 @@ impl Sketch {
     /// finite, in a planar sketch with z = 0.
     ///
     /// # Errors
-    /// [`SketchError::PlanarOnly`] with the name for a circle, an arc, an ellipse or a text in a spatial sketch;
+    /// [`SketchError::PlanarOnly`] with the name for a circle, an ellipse or a text in a spatial sketch;
     /// [`SketchError::Degenerate`] with the name if the entity is degenerate.
     pub(crate) fn insert_checked_entity(
         &mut self,
@@ -636,12 +636,14 @@ impl Sketch {
             (SketchSpace::Planar, _)
             | (
                 SketchSpace::Spatial,
-                EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::InterpolatingSpline(_),
+                EntityGeometry::Point(_)
+                | EntityGeometry::Line(_)
+                | EntityGeometry::Arc(_)
+                | EntityGeometry::InterpolatingSpline(_),
             ) => {}
             (
                 SketchSpace::Spatial,
                 EntityGeometry::Circle(_)
-                | EntityGeometry::Arc(_)
                 | EntityGeometry::Ellipse(_)
                 | EntityGeometry::EllipticalArc(_)
                 | EntityGeometry::Text(_),
@@ -783,7 +785,19 @@ impl Sketch {
                 | G::Perpendicular { line_a, line_b }
                 | G::Collinear { line_a, line_b }
                 | G::EqualLength { line_a, line_b } => line(line_a).and(line(line_b)),
-                G::Tangent { curve_a, curve_b } => curve(curve_a).and(curve(curve_b)),
+                G::Tangent { curve_a, curve_b } => {
+                    curve(curve_a)?;
+                    curve(curve_b)?;
+                    // In space an arc is tangent only at an end it shares: tangency anywhere is that of the plane.
+                    let arc_in_space = self.space() == SketchSpace::Spatial
+                        && [curve_a, curve_b]
+                            .iter()
+                            .any(|&e| matches!(kind(e), EntityGeometry::Arc(_)));
+                    if arc_in_space && kind(curve_a).shared_end(kind(curve_b)).is_none() {
+                        return Err(SketchError::PlanarOnly(Some(self.entity(curve_b).name.clone())));
+                    }
+                    Ok(())
+                }
                 G::CurvatureContinuous { curve_a, curve_b } | G::G3 { curve_a, curve_b } => {
                     continuous(curve_a, curve_b)
                 }

@@ -42,8 +42,8 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{EntityGeometry, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{
-    Axis, Grad, Rows, Scalar, Spatial, angle_between, angle_in_space, arc_counterclockwise, cross_over_length,
-    distance_from_line, dot_over_length, on_ellipse, opening,
+    Axis, Grad, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space, arc_counterclockwise,
+    cross_over_length, distance_from_line, dot_over_length, on_ellipse, opening,
 };
 use crate::sketch::Sketch;
 
@@ -112,6 +112,26 @@ impl LineColumns {
     /// Stage 1 of a line: its direction, end − start.
     fn direction(&self, at: At<'_>) -> Spatial {
         self.end(at).minus(&self.start(at))
+    }
+}
+
+/// The columns of an arc: its centre, start, middle and end.
+#[derive(Clone, Copy, Debug)]
+struct ArcColumns {
+    center: usize,
+    start: usize,
+    mid: usize,
+    end: usize,
+}
+
+impl ArcColumns {
+    /// Stage 1 of an arc: its chords from the start to the middle and to the end, and the unit normal of their plane,
+    /// about which the arc runs counterclockwise.
+    fn plane(&self, at: At<'_>) -> (Spatial, Spatial, UnitNormal) {
+        let s = at.point(self.start);
+        let (a, b) = (at.point(self.mid).minus(&s), at.point(self.end).minus(&s));
+        let normal = UnitNormal::new(a.value, b.value);
+        (a, b, normal)
     }
 }
 
@@ -196,6 +216,18 @@ enum Equation {
         round: RoundColumns,
         sign: f64,
     },
+    /// (x[to] − x[from]) · n̂ for the unit normal n̂ of the plane of the arc, in space: the centre of an arc in the
+    /// plane of its other points (from its start), a point on an arc in its plane, a line tangent to an arc in it.
+    InPlaneOfArc { from: usize, to: usize, arc: ArcColumns },
+    /// For the tangent t = n̂a × (p − ca) of arc a at the common point p, in space: t · n̂b (the tangent in the plane of
+    /// b) and, `across_radius`, t · (p − cb) / |p − cb| (across the radius of b): two arcs tangent at p, and the first
+    /// row alone for two arcs about one centre curvature continuous there.
+    ArcsTangentInSpace {
+        point: usize,
+        a: ArcColumns,
+        b: ArcColumns,
+        across_radius: bool,
+    },
     /// dot(point − center, d) / |d|: a line and an arc tangent at their common point.
     RadiusPerpendicular {
         line: LineColumns,
@@ -231,6 +263,9 @@ enum Equation {
     OnRound { point: usize, round: RoundColumns },
     /// (major − c) · (minor − c) / |major − c|: the semi-axes of an ellipse perpendicular.
     EllipseAxes { center: usize, major: usize, minor: usize },
+    /// |start − c| · (opening angle − value), the opening angle about the normal of the plane of the arc in [0, 2π),
+    /// in space.
+    ArcAngleInSpace { arc: ArcColumns, value: f64 },
     /// The point on the ellipse, by [`on_ellipse`], in the plane.
     OnEllipse {
         point: usize,
@@ -274,6 +309,7 @@ impl Equation {
             Equation::Arc { .. } => 3,
             Equation::Parallel { across, .. } | Equation::OnLine { across, .. } => across.count,
             Equation::Symmetric { across, .. } => across.count + 1,
+            Equation::ArcsTangentInSpace { across_radius, .. } => 1 + usize::from(*across_radius),
             Equation::SameCenter { .. } | Equation::Midpoint { .. } | Equation::Fix { .. } => dimension,
             Equation::Coordinate { .. }
             | Equation::Perpendicular { .. }
@@ -281,6 +317,8 @@ impl Equation {
             | Equation::GapFromLine { .. }
             | Equation::LineTouchesRound { .. }
             | Equation::RadiusPerpendicular { .. }
+            | Equation::InPlaneOfArc { .. }
+            | Equation::ArcAngleInSpace { .. }
             | Equation::RoundsTouch { .. }
             | Equation::CentersAligned { .. }
             | Equation::EqualLength { .. }
@@ -368,6 +406,50 @@ impl Equation {
                     .spatial(gd * sign, &d)
                     .scalar(-1.0, &radius);
             }
+            Equation::InPlaneOfArc { from, to, arc } => {
+                let q = at.point(to).minus(&at.point(from));
+                let (a, b, normal) = arc.plane(at);
+                let (ga, gb) = normal.back(q.value);
+                rows.row(q.value.dot(normal.value))
+                    .spatial(normal.value, &q)
+                    .spatial(ga, &a)
+                    .spatial(gb, &b);
+            }
+            Equation::ArcsTangentInSpace {
+                point,
+                a,
+                b,
+                across_radius,
+            } => {
+                let p = at.point(point);
+                let ra = p.minus(&at.point(a.center));
+                let rb = p.minus(&at.point(b.center));
+                let (a1, a2, na) = a.plane(at);
+                let (b1, b2, nb) = b.plane(at);
+                let t = na.value.cross(ra.value);
+                // A row whose derivative by t is `gt`: through t to the normal of a and to its radius.
+                let through_t = |gt: Vec3| {
+                    let (ga1, ga2) = na.back(ra.value.cross(gt));
+                    (ga1, ga2, gt.cross(na.value))
+                };
+                let (ga1, ga2, gra) = through_t(nb.value);
+                let (gb1, gb2) = nb.back(t);
+                rows.row(t.dot(nb.value))
+                    .spatial(ga1, &a1)
+                    .spatial(ga2, &a2)
+                    .spatial(gra, &ra)
+                    .spatial(gb1, &b1)
+                    .spatial(gb2, &b2);
+                if across_radius {
+                    let (r, gt, grb) = dot_over_length(t, rb.value);
+                    let (ga1, ga2, gra) = through_t(gt);
+                    rows.row(r)
+                        .spatial(ga1, &a1)
+                        .spatial(ga2, &a2)
+                        .spatial(gra, &ra)
+                        .spatial(grb, &rb);
+                }
+            }
             Equation::RadiusPerpendicular { line, center, point } => {
                 let d = line.direction(at);
                 let q = at.point(point).minus(&at.point(center));
@@ -438,6 +520,22 @@ impl Equation {
                 rows.row(distance.value - radius.value)
                     .scalar(1.0, &distance)
                     .scalar(-1.0, &radius);
+            }
+            Equation::ArcAngleInSpace { arc, value } => {
+                let c = at.point(arc.center);
+                let (u, w) = (at.point(arc.start).minus(&c), at.point(arc.end).minus(&c));
+                let (a, b, normal) = arc.plane(at);
+                let (beta, gu, gw, gn) = angle_about(u.value, w.value, normal.value);
+                let (ga, gb) = normal.back(gn);
+                let opening = opening(beta);
+                let radius = u.length();
+                let lever = radius.value;
+                rows.row(radius.value * (opening - value))
+                    .scalar(opening - value, &radius)
+                    .spatial(gu * lever, &u)
+                    .spatial(gw * lever, &w)
+                    .spatial(ga * lever, &a)
+                    .spatial(gb * lever, &b);
             }
             Equation::EllipseAxes { center, major, minor } => {
                 let c = at.point(center);
@@ -608,17 +706,30 @@ impl System {
             equations: Vec::new(),
             owners: Vec::new(),
         };
-        for (_, e) in sketch.entities() {
+        for (id, e) in sketch.entities() {
             match &e.geometry {
-                EntityGeometry::Arc(a) => builder.push(
-                    None,
-                    Equation::Arc {
-                        center: builder.column(a.center),
-                        start: builder.column(a.start),
-                        mid: builder.column(a.mid),
-                        end: builder.column(a.end),
-                    },
-                ),
+                EntityGeometry::Arc(a) => {
+                    builder.push(
+                        None,
+                        Equation::Arc {
+                            center: builder.column(a.center),
+                            start: builder.column(a.start),
+                            mid: builder.column(a.mid),
+                            end: builder.column(a.end),
+                        },
+                    );
+                    if dimension == 3 {
+                        let arc = builder.arc(id);
+                        builder.push(
+                            None,
+                            Equation::InPlaneOfArc {
+                                from: arc.start,
+                                to: arc.center,
+                                arc,
+                            },
+                        );
+                    }
+                }
                 EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
                     let axes = builder.axes(&e.geometry);
                     builder.push(None, axes);
@@ -796,6 +907,16 @@ impl Builder<'_> {
         }
     }
 
+    fn arc(&self, e: EntityId) -> ArcColumns {
+        let a = self.geometry(e).arc();
+        ArcColumns {
+            center: self.column(a.center),
+            start: self.column(a.start),
+            mid: self.column(a.mid),
+            end: self.column(a.end),
+        }
+    }
+
     fn round(&self, e: EntityId) -> RoundColumns {
         match self.geometry(e).round() {
             RoundEntity::Circle(c) => RoundColumns::Circle {
@@ -954,11 +1075,17 @@ impl Builder<'_> {
                 Some(_) => self.parallel(a, b),
                 None => return self.collinear(owner, a, b),
             },
-            (true, false) => self.line_round_tangent(a, b, common),
-            (false, true) => self.line_round_tangent(b, a, common),
+            (true, false) => return self.line_round_tangent(owner, a, b, common),
+            (false, true) => return self.line_round_tangent(owner, b, a, common),
             (false, false) => {
                 let (ra, rb) = (self.round(a), self.round(b));
                 match common {
+                    Some(p) if self.dimension == 3 => Equation::ArcsTangentInSpace {
+                        point: self.column(p),
+                        a: self.arc(a),
+                        b: self.arc(b),
+                        across_radius: true,
+                    },
                     Some(p) => Equation::CentersAligned {
                         point: self.column(p),
                         a: ra.center_column(),
@@ -994,11 +1121,18 @@ impl Builder<'_> {
         self.push(Some(owner), equation);
     }
 
-    /// A line and a circle or an arc tangent: radius perpendicular to the line at their common point, otherwise the
-    /// centre at the distance of the radius from the line on the side it is on.
-    fn line_round_tangent(&self, line: EntityId, round: EntityId, common: Option<SketchPointId>) -> Equation {
+    /// A line and a circle or an arc tangent: radius perpendicular to the line at their common point, in space also
+    /// the line in the plane of the arc; otherwise the centre at the distance of the radius from the line on the side
+    /// it is on.
+    fn line_round_tangent(
+        &mut self,
+        owner: ConstraintId,
+        line: EntityId,
+        round: EntityId,
+        common: Option<SketchPointId>,
+    ) {
         let (l, r) = (self.line(line), self.round(round));
-        match common {
+        let equation = match common {
             Some(p) => Equation::RadiusPerpendicular {
                 line: l,
                 center: r.center_column(),
@@ -1009,11 +1143,24 @@ impl Builder<'_> {
                 round: r,
                 sign: sign_of(self.side(l, self.at(r.center_column()))),
             },
+        };
+        self.push(Some(owner), equation);
+        if self.dimension == 3 {
+            let arc = self.arc(round);
+            self.push(
+                Some(owner),
+                Equation::InPlaneOfArc {
+                    from: l.start,
+                    to: l.end,
+                    arc,
+                },
+            );
         }
     }
 
-    /// G2 and G3 at the common end point: two lines continue straight, two arcs share their centre. For lines and
-    /// arcs G3 is G2, because their curvature is constant.
+    /// G2 and G3 at the common end point: two lines continue straight, two arcs share their centre, in space also
+    /// their plane (the tangent of the one in the plane of the other). For lines and arcs G3 is G2, because their
+    /// curvature is constant.
     fn continuous(&mut self, owner: ConstraintId, a: EntityId, b: EntityId) {
         let equation = if self.is_line(a) {
             self.parallel(a, b)
@@ -1024,6 +1171,18 @@ impl Builder<'_> {
             }
         };
         self.push(Some(owner), equation);
+        if self.dimension == 3 && !self.is_line(a) {
+            let point = self
+                .common_point(a, b)
+                .expect("curvature continuous curves share an end, as the kinds of a constraint are checked");
+            let equation = Equation::ArcsTangentInSpace {
+                point: self.column(point),
+                a: self.arc(a),
+                b: self.arc(b),
+                across_radius: false,
+            };
+            self.push(Some(owner), equation);
+        }
     }
 
     /// Two lines on the same straight line: both points of `b` on the straight line through `a`.
@@ -1114,6 +1273,22 @@ impl Builder<'_> {
                         panic!(
                             "no point is held on a spline, as the kinds of a constraint are checked when it is added"
                         )
+                    }
+                    EntityGeometry::Arc(_) if self.dimension == 3 => {
+                        let arc = self.arc(curve);
+                        let p = self.column(point);
+                        self.push(
+                            owner,
+                            Equation::OnRound {
+                                point: p,
+                                round: self.round(curve),
+                            },
+                        );
+                        Equation::InPlaneOfArc {
+                            from: arc.start,
+                            to: p,
+                            arc,
+                        }
                     }
                     EntityGeometry::Circle(_) | EntityGeometry::Arc(_) | EntityGeometry::Point(_) => {
                         Equation::OnRound {
@@ -1227,6 +1402,10 @@ impl Builder<'_> {
                 V::Diameter { circle, value } => Equation::Radius {
                     round: self.round(circle),
                     factor: 2.0,
+                    value,
+                },
+                V::ArcAngle { arc, value } if self.dimension == 3 => Equation::ArcAngleInSpace {
+                    arc: self.arc(arc),
                     value,
                 },
                 V::ArcAngle { arc, value } => {

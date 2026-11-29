@@ -44,7 +44,7 @@ Written naively in three components, the planar equations would not survive: a c
 | collinear | 2 (both points of b on the line of a) | 4 |
 | tangent, line and arc at a common point | 1 (radius ⊥ line) | 2: radius ⊥ line, and the line in the plane of the arc |
 | tangent, two arcs at a common point | 1 (centres and point on a line) | 2: the tangents at the point parallel |
-| tangent anywhere (line and circle, two circles) | as now | – (no circles in space) |
+| tangent anywhere (line and circle, two circles) | as now | – (no circles in space; an arc is tangent in space only at an end it shares, otherwise `PlanarOnly`) |
 | G2, G3 of lines and arcs at a common point | as now (lines straight on, arcs one centre) | lines straight on: 2; arcs one centre (3) and one plane (1: the normal of b across the tangent of a), because in space two arcs about one centre through one point are tangent only in one plane |
 | concentric | 2 | 3 (the same centre; arcs in different planes stay allowed) |
 | equal length, equal radius | 1 | 1 |
@@ -60,7 +60,7 @@ Written naively in three components, the planar equations would not survive: a c
 | angle of two lines | 1, signed in the sense of rotation | 1, unsigned in [0, π] |
 | radius, diameter, opening angle of an arc | 1 | 1 (the sense of the arc from start through mid to end, which also gives its plane) |
 | on a plane (new) | – | 1 for a point, 2 for a line |
-| implicit equations of an arc | 2 | 3: also the centre in the plane of start, mid and end |
+| implicit equations of an arc | 3 (start, mid and end equally far from the centre, mid equally far from start and end) | 4: also the centre in the plane of start, mid and end; the normal of the arc is (mid − start) × (end − start), ±z in the plane |
 | held point of a derivation | 2 | 3 |
 
 The planar rows stay exactly today's, with no change of results. The spatial sketch has no ellipses, circles, polygons, rectangles, slots or texts, so their equations exist only at d = 2.

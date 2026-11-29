@@ -69,8 +69,8 @@ pub enum SketchError {
     /// The operation would delete or move the origin of the sketch, which is held at (0, 0) and always stays.
     Origin,
     /// The entity, shape or operation exists only in a planar sketch, and the sketch is spatial: a circle, an ellipse,
-    /// a text, a shape, split, trim, extend and offset, which work in the plane. The entity or the one operated on,
-    /// if there is one.
+    /// a text, a shape, split, trim, extend, a derivation and the tangency of an arc anywhere but at an end it shares,
+    /// which work in the plane. The entity or the one operated on, if there is one.
     PlanarOnly(Option<Name>),
     /// Objects a derivation no longer yields (its source changed, e.g. an edge left the face it was converted from)
     /// while constraints or entities of the user still use them. Sorted.
