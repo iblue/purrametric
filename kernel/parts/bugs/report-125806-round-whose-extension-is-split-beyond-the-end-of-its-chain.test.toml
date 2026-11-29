@@ -1,7 +1,12 @@
-description = "Bug report 2026-11-14-125806: an extruded and twice mirrored plate with a chamfer and rounds, cut by an extrusion, and two regions swept onto it along a line with a quarter turn; two edges where the sweep leaves the plate are rounded with r = 3 (Fillet 4). The extension of one chain beyond its end is split into parts at changes of support, and the outermost part lies wholly beyond the end of the chain. The side of its contact curve at the end of the chain was asked at the parameter of that end, where this part has no contact curve: a kernel bug since the contact curves end with their data. It is asked where the part begins towards the chain now. The round still fails: its strip crosses an edge between two faces of the line side of the sweep that lie on one surface, which is taken for an overflow instead of a change of support, and the sheet does not close. Expected: the failure without a bug, until that builds."
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows.
+description = 'Bug report 2026-11-14-125806 ("Fillet 4: That one edge builds, and so should the other"): an extruded and twice mirrored plate with a chamfer and rounds, cut by an extrusion, and two regions swept onto it along a line with a quarter turn; two edges where the sweep leaves the plate are rounded with r = 3 (Fillet 4). The second edge lies between the cylinder of the plate and a face of the sweep only 3.1 wide: the contact curve of the round never stands on that face, and the ball stands on the face of the sweep beyond its smooth edge from the start. At the end of the chain the contact curve on the cylinder runs over the smooth edge onto an older round, where the support changes.'
 
-[fails]
-feature = "Fillet 4"
-error = "Operation.Blend.Unclosed"
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 50
+vertices = 28
+genus = 0
+volume = 249444.79184949325
+area = 34977.032287800634
+centroid = [-23.833947174324045, -0.05031650182101521, 0.051025627550087445]

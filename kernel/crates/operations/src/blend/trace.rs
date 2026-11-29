@@ -4781,14 +4781,17 @@ fn cliff_from_start(
         // convexity, not where keeping it is a wish (a plate thinner than the convex round of its rim, whose reference
         // holds the notch).
         let second = piece.rolls_on[1 - side].is_some();
-        // Where edges are kept, over a smooth edge to an older round of the opposite convexity the ball that never
-        // stood on its support stands on that round from the start, as a contact curve that crosses the edge goes on
-        // there ([`rolls_onto_opposite_round`]).
-        let beyond = (edge.is_smooth()
-            && options.overflow.keep
-            && rolls_onto_opposite_round(world, options, piece.convex, edge, support, along))
-        .then(|| edge.faces().map(|f| f.id()).find(|&f| f != support))
-        .flatten();
+        // Over a smooth edge that a ball goes over ([`goes_over_smooth_edge`]) the ball that never stood on its support
+        // stands on the face beyond from the start, as a contact curve that crosses the edge goes on there.
+        let beyond = goes_over_smooth_edge(world, options, piece.convex, edge, support, along)
+            .then(|| edge.faces().map(|f| f.id()).find(|&f| f != support))
+            .flatten();
+        // A contact curve that crosses the boundary of its support anywhere in the range, on the edge or in the
+        // extension beyond the end of the chain, stood on it there, and over a smooth edge the support changes at that
+        // crossing ([`change_supports`]); only a ball that never stood on it stands beyond from the start.
+        if beyond.is_some() && crosses_its_support(world, piece, side)? {
+            continue;
+        }
         if second && beyond.is_none() && entry != Overflowed::Cliff && keeps_or_fails(options) {
             return Err(BlendError::Overflow(piece.edge, crossed));
         }
@@ -5206,8 +5209,7 @@ fn cliff_at(
         edge.vertices().any(|v| ends.contains(&v.id()))
     };
     let rounded = chains.iter().any(|c| c.edges.contains(&edge.id()));
-    if (edge.is_smooth()
-        && (!options.overflow.keep || rolls_onto_opposite_round(world, options, piece.convex, edge, support, along)))
+    if goes_over_smooth_edge(world, options, piece.convex, edge, support, along)
         || !in_a_point(crossing)
         || !on_blended_edge
         || at_chain_end
@@ -5275,6 +5277,54 @@ fn wedge_place(
         Comparison::Within | Comparison::Greater => turned,
     };
     Some([s, left, on_support.angle(on_beyond) - turned])
+}
+
+/// Whether the contact curve of `piece` on `side` passes into or out of its support somewhere inside the range of the
+/// piece (a crossing [`Transition::Entering`] or [`Transition::Leaving`] beyond the parameter resolution from both ends):
+/// where it stands on the support for a while. A touch of the boundary stays on one side and does not count.
+///
+/// # Preconditions
+/// The piece has a contact curve on `side`.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the crossings fail.
+///
+/// # Cost
+/// The crossings of the contact curve with the loops of its support.
+fn crosses_its_support(world: &World, piece: &TracedPiece, side: usize) -> Result<bool, BlendError> {
+    let contact = piece.contact(side);
+    let support = piece.supports[side];
+    let (a, b) = piece.range;
+    let crossings = world
+        .face(support)
+        .crossings(&contact.curve, &contact.on_support, a, b, contact.tolerance())
+        .map_err(|why| {
+            BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
+        })?;
+    Ok(crossings
+        .iter()
+        .any(|c| matches!(c.kind, Transition::Entering | Transition::Leaving) && inside(a, b, c.t0)))
+}
+
+/// Whether the ball of a blend of the convexity `convex` whose contact curve reaches the edge `edge` of `support` goes
+/// over it onto the face beyond: over a smooth edge, unless the options keep edges ([`super::OverflowPolicy::keep`]);
+/// then only onto an older round of the opposite convexity ([`rolls_onto_opposite_round`]), and the ball rolls along
+/// every other smooth edge as along a cliff edge. The one answer for a contact curve that crosses the edge, whose
+/// support changes there ([`cliff_at`] leaves the crossing to [`smooth_beyond`]), and for a ball that stands beyond the
+/// edge from the start ([`cliff_from_start`]).
+///
+/// # Cost
+/// The flag of the edge, and where edges are kept those of [`rolls_onto_opposite_round`].
+fn goes_over_smooth_edge(
+    world: &World,
+    options: &BlendOptions,
+    convex: bool,
+    edge: EdgeRef<'_>,
+    support: FaceId,
+    along: &Continuations,
+) -> bool {
+    edge.is_smooth()
+        && (!options.overflow.keep || rolls_onto_opposite_round(world, options, convex, edge, support, along))
 }
 
 /// The change of support of `piece` where the ball that rolls along `edge` on `side` leaves it, seen from its end

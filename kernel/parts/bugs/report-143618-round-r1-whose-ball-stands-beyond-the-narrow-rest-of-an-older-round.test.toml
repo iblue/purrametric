@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-07-143618 ("Fillet 5 fails"): the last fillet of the part, r = 1 on an edge between a plane and an older round of r = 4, 0.9 beside the smooth edge where that round runs into its other support. The contact curve of the new round lies beyond that smooth edge over the whole edge: the ball never stands on the older round and stands on the face beyond it from the start.'
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 95
+edges = 233
+vertices = 140
+genus = 0
+volume = 164374.5423560731
+area = 32499.00938747572
+centroid = [-2.271930568687311, -35.0018568107504, -24.699505652508442]

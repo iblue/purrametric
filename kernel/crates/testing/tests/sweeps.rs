@@ -719,59 +719,69 @@ const START_EDGE_SMALLEST: f64 = 2.75;
 /// Radii below [`START_EDGE_SMALLEST`] at which [`SECOND_BASE_FILLET`] fails cleanly, not as a bug.
 const START_EDGE_BELOW: [f64; 3] = [1.0, 2.0, 2.5];
 
-/// The radii between the steps of the sweeps of [`START_EDGE_FILLET`] at which [`SECOND_BASE_FILLET`] fails after it:
-/// from 41 to 42.5, where the round is about to take the whole start face of the second segment. Below the gap a strip
-/// of the start face is left, along which the chain of [`SECOND_BASE_FILLET`] continues; above it the round has taken
-/// the face (see [`START_EDGE_FACES`]). In the gap [`SECOND_BASE_FILLET`] fails with Operation.Blend.Unsupported.Support
-/// up to 42.25 and with Operation.Blend.TooBig at 42.5.
-const START_EDGE_GAP: (f64, f64) = (41.0, 42.5);
-
-/// Radii in [`START_EDGE_GAP`] at which [`SECOND_BASE_FILLET`] fails cleanly, not as a bug.
-const START_EDGE_IN_GAP: [f64; 2] = [41.0, 42.0];
+/// The radii of [`START_EDGE_FILLET`] between which the strip it leaves of the start face of the second segment is
+/// narrower than [`SECOND_BASE_FILLET`]: from 41 to 42.5. Below them a strip of the start face is left along which
+/// the chain of [`SECOND_BASE_FILLET`] continues; above them the round has taken the face. Between them the contact
+/// curve of [`SECOND_BASE_FILLET`] lies beyond the strip over its whole length, and its ball stands on the face beyond
+/// the smooth edge of the strip from the start (see [`START_EDGE_FACES`]).
+const START_EDGE_NARROW_STRIP: (f64, f64) = (41.0, 42.5);
 
 /// The largest radius of the sweeps of [`START_EDGE_FILLET`]: 100, well beyond the 64 of the report. Both rounds build
 /// up to 142.
 const START_EDGE_LARGEST: f64 = 100.0;
 
-/// The faces of the body with both rounds below [`START_EDGE_GAP`], with the strip of the start face and the pieces of
-/// [`SECOND_BASE_FILLET`] along it, and above it, once the start face is gone.
-const START_EDGE_FACES: (u32, u32) = (11, 8);
+/// The faces of the body with both rounds: below [`START_EDGE_NARROW_STRIP`], with the strip of the start face and
+/// the pieces of [`SECOND_BASE_FILLET`] along it; within it, where the strip is under the round; and above it, once the
+/// start face is gone.
+const START_EDGE_FACES: (u32, u32, u32) = (11, 9, 8);
 
-/// Sweeps [`START_EDGE_FILLET`] at [`START_EDGE_SMALLEST`] and in steps of `step` above it up to [`START_EDGE_LARGEST`]
-/// but [`START_EDGE_GAP`], with [`SECOND_BASE_FILLET`] after it: both build at every radius with a falling volume and the
-/// faces of [`START_EDGE_FACES`], and [`SECOND_BASE_FILLET`] fails cleanly at the radii of [`START_EDGE_BELOW`] and
-/// [`START_EDGE_IN_GAP`].
+/// Sweeps [`START_EDGE_FILLET`] at [`START_EDGE_SMALLEST`], in steps of `step` above it up to [`START_EDGE_LARGEST`]
+/// and at the two ends of [`START_EDGE_NARROW_STRIP`], with [`SECOND_BASE_FILLET`] after it: both build at every radius
+/// with a falling volume and the faces of [`START_EDGE_FACES`], and [`SECOND_BASE_FILLET`] fails cleanly at the radii of
+/// [`START_EDGE_BELOW`].
 fn sweep_start_edge(step: f64) {
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test(SECOND_BASE_TEST);
-    let (gap_start, gap_end) = START_EDGE_GAP;
+    let (narrow_from, narrow_to) = START_EDGE_NARROW_STRIP;
     // Half a fine step beyond the bounds, to which they are known, so that the rounding of k · step does not decide.
     let half = START_EDGE_STEP / 2.0;
+    let apart = |a: f64, b: f64| (a - b).abs() > half;
     let above = radii(step, START_EDGE_LARGEST)
         .into_iter()
-        .filter(|&r| r > START_EDGE_SMALLEST + half && (r < gap_start - half || r > gap_end + half));
-    let swept: Vec<f64> = std::iter::once(START_EDGE_SMALLEST).chain(above).collect();
+        .filter(|&r| r > START_EDGE_SMALLEST + half && apart(r, narrow_from) && apart(r, narrow_to));
+    let mut swept: Vec<f64> = [START_EDGE_SMALLEST, narrow_from, narrow_to]
+        .into_iter()
+        .chain(above)
+        .collect();
+    swept.sort_by(f64::total_cmp);
     let points = runner
         .sweep_fillet(&test, START_EDGE_FILLET, &swept)
         .expect("the part has the fillet");
     assert_builds_following(&points, 1, Volume::Falls);
-    let (below, above) = START_EDGE_FACES;
-    assert_faces(&points, |r| if r < gap_start { below } else { above });
-    let failing: Vec<f64> = START_EDGE_BELOW.iter().chain(&START_EDGE_IN_GAP).copied().collect();
+    let (below, within, above) = START_EDGE_FACES;
+    assert_faces(&points, |r| {
+        if r < narrow_from - half {
+            below
+        } else if r < narrow_to + half {
+            within
+        } else {
+            above
+        }
+    });
     let failed = runner
-        .sweep_fillet(&test, START_EDGE_FILLET, &failing)
+        .sweep_fillet(&test, START_EDGE_FILLET, &START_EDGE_BELOW)
         .expect("the part has the fillet");
     assert_fails_cleanly(&failed, 1, SECOND_BASE_FILLET);
 }
 
 #[test]
-fn the_second_base_edge_rounds_after_a_start_edge_round_of_every_two_millimetres_up_to_a_hundred_but_its_gap() {
+fn the_second_base_edge_rounds_after_a_start_edge_round_of_every_two_millimetres_up_to_a_hundred() {
     sweep_start_edge(START_EDGE_GATE_STEP);
 }
 
 #[test]
 #[ignore = "runs about 15 minutes; cargo test -p pm-testing --test sweeps -- --ignored"]
-fn the_second_base_edge_rounds_after_a_start_edge_round_of_every_quarter_millimetre_up_to_a_hundred_but_its_gap() {
+fn the_second_base_edge_rounds_after_a_start_edge_round_of_every_quarter_millimetre_up_to_a_hundred() {
     sweep_start_edge(START_EDGE_STEP);
 }
 

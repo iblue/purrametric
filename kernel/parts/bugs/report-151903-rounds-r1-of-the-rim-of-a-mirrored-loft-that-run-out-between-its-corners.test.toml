@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-14-151903 ("Fillet 3 fails"): a loft from a circle to a sketch of lines and arcs, mirrored and merged; the four arcs of the rim between the two halves rounded with r = 1. On two of the arcs the halves meet tangentially in the middle, and the round runs out from both corners towards it. Near the corners the contact curves lie beyond smooth edges of the loft from the start.'
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 22
+edges = 48
+vertices = 28
+genus = 0
+volume = 444293.00712652627
+area = 39189.62383386162
+centroid = [-0.0009801436123443173, 0.4365387067783296, 60.0]

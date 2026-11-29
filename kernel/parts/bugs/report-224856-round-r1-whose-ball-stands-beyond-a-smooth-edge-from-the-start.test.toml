@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-15-224856 ("Fillet 3 fails"): the last fillet of the part, r = 1 on one selected edge of a mirrored body with rounds of r = 20 and a revolved cut. Along a piece of the chain the contact curve lies beyond a smooth edge of the face of the edge over its whole length, and the ball stands on the face beyond it from the start.'
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 52
+vertices = 33
+genus = 1
+volume = 1112106.187303348
+area = 89982.89701663832
+centroid = [-0.4160618563747221, -40.0, 20.625178211302586]
