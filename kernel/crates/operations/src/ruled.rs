@@ -7,9 +7,11 @@
 //!
 //! The side is the ruled loft between the two images ([`ruled_loft`]): exact, with the images as its u lines at v = 0
 //! and v = 1 and the lines at the ends of the edge as its v lines at u = 0 and u = 1, so that the curves of all four in
-//! its parameter plane come from the construction. Special cases are analytic surfaces that are that loft within the
-//! tolerance, taken for the closed forms of what follows; each is taken only where the curves that bound the side lie
-//! on it and it meets the loft at [`SIDE_PLACES`] parts along and across:
+//! its parameter plane come from the construction. Beyond the ends of the edge it runs straight on, each image along
+//! its tangent at the end: the images are given over their ranges, and continued each by its own curve they would
+//! leave the rulings at different rates, which creases the surface beside the face. Special cases are analytic
+//! surfaces that are that loft within the tolerance, taken for the closed forms of what follows; each is taken only
+//! where the curves that bound the side lie on it and it meets the loft at [`SIDE_PLACES`] parts along and across:
 //!
 //! | Edge | Side surface |
 //! |---|---|
@@ -26,7 +28,8 @@ use pm_geometry::{
     Plane, SectionMap, Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact, larger_tolerance, part_bound,
+    Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan2, classify, compare_exact, larger_tolerance,
+    part_bound,
 };
 use pm_topology::{Facing, LaneRef};
 
@@ -125,11 +128,16 @@ pub(crate) struct SideClosing<'c> {
 /// at v = 1. S(u, v) = (1 − v) · I₀(u) + v · I₁(u), the line between the points of equal share u. A ring where both
 /// images are, with the period 1 in u.
 ///
+/// Beyond the shares 0 and 1 each image runs on along its tangent at that end, at its speed there
+/// ([`LoftSurface::straight_beyond`]): the surface is C1 across the lines that close the side, whatever the curves of
+/// the images do beyond their ranges. A ring has no ends and is the loft of its curves throughout.
+///
 /// # Preconditions
 /// The ranges of the images are not empty.
 ///
 /// # Cost
-/// The two curves cloned (cheap) and the blend of two nodes; no evaluation.
+/// The two curves cloned (cheap), the blend of two nodes, and the point and the tangent of each image at its two
+/// ends.
 pub(crate) fn ruled_loft(images: &[SideImage<'_>; 2]) -> LoftSurface {
     let sections = images
         .iter()
@@ -138,7 +146,7 @@ pub(crate) fn ruled_loft(images: &[SideImage<'_>; 2]) -> LoftSurface {
             LoftSection::new(image.curve.clone(), SectionMap::Affine { t_start, t_end })
         })
         .collect();
-    LoftSurface::new(sections, LoftBlend::new(&[0.0, 1.0]))
+    LoftSurface::new(sections, LoftBlend::new(&[0.0, 1.0])).straight_beyond(Range::new(0.0, 1.0))
 }
 
 /// The curve in the parameter plane of the ruled loft ([`ruled_loft`]) of image `k` of `images`, in the parameter of
@@ -404,6 +412,8 @@ fn special_side(
 
 #[cfg(test)]
 mod tests {
+    use pm_geometry::Circle;
+
     use super::*;
 
     /// The edge along x over [0, 10] on the ground, moved up by 2 along its normal: one image along it, one against
@@ -447,6 +457,54 @@ mod tests {
         assert!(leaning.eval(1.0, 1.0).dist(Vec3::new(12.0, 0.0, 2.0)) < 1e-12);
         assert!(leaning.eval(1.0, 0.0).dist(Vec3::new(10.0, 0.0, 0.0)) < 1e-12);
         assert!(leaning.eval(0.5, 1.0).dist(Vec3::new(6.0, 0.0, 2.0)) < 1e-12);
+    }
+
+    #[test]
+    fn the_ruled_loft_runs_straight_on_beyond_the_ends_of_its_images() {
+        // A quarter of a circle of radius 2 on the ground and the chord above its ends: within the shares the loft
+        // joins the points of equal share; beyond the share 1 the arc runs on along its tangent at (0, 2, 0), −x,
+        // at its speed there, where the circle itself would turn on towards −y.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes are not parallel");
+        let arc = Curve::Circle(Circle::new(frame, 2.0));
+        let chord = Curve::Line(Line::new(
+            Vec3::new(2.0, 0.0, 1.0),
+            Vec3::new(-1.0, 1.0, 0.0).normalized().expect("not zero"),
+        ));
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let images = [
+            SideImage {
+                curve: &arc,
+                range: (0.0, quarter),
+                reversed: false,
+                distance: 0.0,
+            },
+            SideImage {
+                curve: &chord,
+                range: (0.0, 2.0 * std::f64::consts::SQRT_2),
+                reversed: false,
+                distance: 1.0,
+            },
+        ];
+        let loft = ruled_loft(&images);
+        assert!(loft.eval(0.5, 0.0).dist(arc.eval(quarter / 2.0)) < 1e-12);
+        assert!(loft.eval(0.5, 1.0).dist(Vec3::new(1.0, 1.0, 1.0)) < 1e-12);
+        let beyond = 0.25;
+        let on_the_tangent = Vec3::new(-2.0 * quarter * beyond, 2.0, 0.0);
+        assert!(loft.eval(1.0 + beyond, 0.0).dist(on_the_tangent) < 1e-12);
+        assert!(arc.eval(quarter * (1.0 + beyond)).dist(on_the_tangent) > 0.1);
+        // Before the share 0 likewise, along +y reversed from (2, 0, 0).
+        assert!(
+            loft.eval(-beyond, 0.0)
+                .dist(Vec3::new(2.0, -2.0 * quarter * beyond, 0.0))
+                < 1e-12
+        );
+        // The chord is straight already and stays itself.
+        assert!(loft.eval(1.0 + beyond, 1.0).dist(Vec3::new(-0.5, 2.5, 1.0)) < 1e-12);
+        // Across the end the normal does not break: the derivative along u is the same from both sides.
+        for across in [0.0, 0.4, 1.0] {
+            let (before, behind) = (loft.normal(1.0 - 1e-9, across), loft.normal(1.0 + 1e-9, across));
+            assert!(before.dist(behind) < 1e-7, "{across}");
+        }
     }
 
     #[test]

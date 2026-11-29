@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-20-175426 ("Fillet 5 extremely slow (> 120 s)"): a loft face thickened by 30, the rim of the loft face along its arc rounded with r = 11 (Fillet 4), then the four edges of the face of that round with r = 1 (Fillet 5). The round of the rim rolls on the side of the thicken, the ruled loft between the arc and its image on the offset, and its contact curve leaves that side beside the end of the edge: the side runs straight on beyond its ends, so that the round has a support there.'
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 158784.89671330713
+area = 19631.448025398466
+centroid = [24.147283987746075, -0.7138956922529459, 46.22259453440569]
