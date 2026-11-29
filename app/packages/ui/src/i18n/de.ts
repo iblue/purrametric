@@ -1506,7 +1506,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Knit.NotOrientable':
     'Die Flächen lassen sich nicht so drehen, dass alle in dieselbe Richtung zeigen: An {o0} widersprechen sie sich.',
   'error.Operation.Knit.NotClosed':
-    'Die Flächen schließen sich nicht: {objects} bleiben offen, deshalb entsteht kein Volumenkörper.',
+    'Die Flächen schließen sich nicht: {objects} bleiben offen, deshalb entsteht kein Volumenkörper. Mit dem Ergebnis „Flächenkörper“ werden sie so verbunden, wie sie sind.',
   'error.Operation.Knit.ToleranceExceeded':
     'Die Flächen träfen sich erst mit einer Toleranz von {n0} mm, mehr als das Modell zulässt.',
   'error.Operation.Knit.BelowMinimumSize': '{objects} liegen enger zusammen, als das Modell auflöst.',

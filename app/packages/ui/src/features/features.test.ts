@@ -2174,8 +2174,9 @@ describe('the knit feature', () => {
   // 3 is the face of the surface body 11, 1 a face of the solid 9.
   const knit = { type: 'knit' as const, bodies: [11], result: 'solid' as const };
 
-  it('starts from the surface bodies of the selected faces, each once, knit into a solid', () => {
-    expect(newKnit(stateWithFaces([1, 3, 3], true))).toEqual({ ...knit, result: DEFAULT_KNIT_RESULT });
+  it('starts from the surface bodies of the selected faces, each once, knit into a surface body', () => {
+    expect(DEFAULT_KNIT_RESULT).toBe('sheet');
+    expect(newKnit(stateWithFaces([1, 3, 3], true))).toEqual({ ...knit, result: 'sheet' });
     expect(newKnit(stateWithFaces([1], true)).bodies).toEqual([]);
   });
 
