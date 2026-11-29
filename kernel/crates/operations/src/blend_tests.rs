@@ -3579,6 +3579,48 @@ fn the_foot_of_a_web_is_rounded_in_two_rounds_its_convex_edge_first() {
 }
 
 #[test]
+fn an_edge_that_is_smooth_without_the_flag_is_measured_and_flagged_by_the_blend() {
+    // The round of an edge of a cube meets its two faces along smooth edges, which carry the flag. Without the flag
+    // their faces still join smoothly by measurement, and no sharp edge of the cube does; the next blend of the body
+    // stores the flag again, on those two edges alone.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let front = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    fillet(&mut world, body, &[(vec![front], 2.0)]).expect("a round");
+    let smooth: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| e.is_smooth())
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(smooth.len(), 2, "the two contact curves of the round");
+    for &e in &smooth {
+        world.edge_mut(e).set_smooth(false);
+    }
+    for e in world.body(body).edges() {
+        assert_eq!(
+            e.joins_smoothly_along(crate::CONVEXITY_SAMPLES),
+            smooth.contains(&e.id()),
+            "the edge through {:?}",
+            e.middle()
+        );
+    }
+    let back = edge_between(&world, body, Vec3::new(0.0, 10.0, 0.0), Vec3::new(10.0, 10.0, 0.0));
+    fillet(&mut world, body, &[(vec![back], 1.0)]).expect("a second round");
+    let flagged: Vec<EdgeId> = world
+        .body(body)
+        .edges()
+        .filter(|e| e.is_smooth())
+        .map(|e| e.id())
+        .collect();
+    assert_eq!(flagged.len(), 4, "the contact curves of both rounds");
+    assert!(
+        smooth.iter().all(|e| flagged.contains(e)),
+        "the blend stored the flag again"
+    );
+}
+
+#[test]
 fn a_round_goes_on_along_an_edge_that_is_tangential_only_since_the_round_before_it_where_the_options_say_so() {
     // The corner edge of the web and one edge of its foot, r = 2: the corner round first, then the foot. The arc in
     // which the floor caps the corner round joins the edge of the foot along x to the one along y, which nobody

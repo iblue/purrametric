@@ -780,6 +780,29 @@ pub trait FaceAlgorithmsEdgeRef {
     /// O(1) for an edge stored as smooth; otherwise two normals.
     fn joins_smoothly_at(self, t: f64) -> bool;
 
+    /// Whether the faces of the edge join tangentially along the whole edge, measured: the edge is stored as smooth
+    /// ([`EdgeRef::is_smooth`]), or it has two lanes that form no slit, and at each of `samples` places at equal steps
+    /// of its parameter, its two ends among them, the normals of its faces point the same way within the tolerance of
+    /// the edge over the extent of both faces (angle times lever, [`pm_numerics::Vec3::is_same_direction_within`]).
+    /// False for an edge with one lane or more than two and for a slit.
+    ///
+    /// The lever is the diagonal of the box around the two faces: by that angle they deviate from one tangential
+    /// surface over their whole size. The answer is therefore a property of the body, the same for whoever asks, and
+    /// may be stored as the flag of the edge. Coarser than [`FaceAlgorithmsEdgeRef::joins_smoothly_at`], which asks
+    /// for the angular resolution at one place: the normals of fitted surfaces that join tangentially by their
+    /// construction differ by more than that.
+    ///
+    /// Faces that open between two of the places and close again are taken for smooth.
+    ///
+    /// # Preconditions
+    /// `samples` ≥ 2.
+    ///
+    /// # Cost
+    /// O(1) for an edge stored as smooth. Otherwise two normals and three points of the curve for an edge whose faces
+    /// open at its start over its own reach, which every sharp edge of a model does; for the others the boxes of
+    /// both faces and two normals per place up to the first where the faces open.
+    fn joins_smoothly_along(self, samples: usize) -> bool;
+
     /// Curve × curve over the ranges of both edges with the sum of their tolerances. Points at an end of either edge
     /// fall away (the vertex questions find them); sections stay whole, also where they end at a vertex.
     ///
@@ -1156,6 +1179,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn joins_smoothly_at(self, t: f64) -> bool {
         convexity::joins_smoothly_at(self, t)
+    }
+
+    fn joins_smoothly_along(self, samples: usize) -> bool {
+        convexity::joins_smoothly_along(self, samples)
     }
 
     fn intersect_edge(self, other: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError> {
