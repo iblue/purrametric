@@ -6,8 +6,9 @@
 
 use std::cmp::Ordering;
 use std::convert::Infallible;
+use std::sync::Arc;
 
-use pm_geometry::CubicEnds;
+use pm_geometry::{CubicEnds, Curve};
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec3, compare_exact, equal_exact};
 
@@ -17,8 +18,8 @@ use crate::text::TextEntity;
 
 /// A point of a sketch: its own object with coordinates. Entities refer to points instead of storing coordinates.
 ///
-/// Invariant: `position.z` is exactly 0 (every sketch is planar). Established by the sketch, which never writes a
-/// different z. A point of a derivation lies where the derivation puts it.
+/// Invariant: in a planar sketch `position.z` is exactly 0. Established by the sketch, which writes no other z there. A
+/// point of a derivation lies where the derivation puts it.
 ///
 /// # Cost
 /// 40 bytes.
@@ -72,6 +73,31 @@ pub enum EntityGeometry<P> {
     InterpolatingSpline(InterpolatingSplineEntity<P>),
     /// A text set in a font: its curves are the strokes of its outline.
     Text(TextEntity<P>),
+    /// A curve taken from outside the sketch as it is, which its points do not define.
+    FixedCurve(FixedCurveEntity<P>),
+}
+
+/// A curve taken from outside the sketch as it is: the curve of its source over a range, in the coordinates of the
+/// sketch, with the points at its ends (none for a closed curve). Its points do not define it, so the solver has no
+/// unknowns and no equations of it; the ends are points of its derivation, held where it puts them.
+///
+/// Invariant: it belongs to a derivation; its curve is a line, a circle, an ellipse or a NURBS curve, no curve on a
+/// surface (which the derivation fits); its range ascends; its ends lie at the ends of the curve over the range.
+/// Established by the derivation that yields it (Convert of a curve for which the sketch has no entity built from
+/// points).
+///
+/// # Cost
+/// 40 bytes inline and the curve, shared.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FixedCurveEntity<P> {
+    /// The curve, in the coordinates of the sketch.
+    pub curve: Arc<Curve>,
+    /// The start of the range of its parameter.
+    pub t0: f64,
+    /// The end of the range of its parameter.
+    pub t1: f64,
+    /// The points at its start and its end; none if the curve is closed over the range.
+    pub ends: Option<[P; 2]>,
 }
 
 /// A single point that means something on its own. Points that are only ends or centres of other entities need no
@@ -273,7 +299,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => {
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => {
                 panic!("the entity is a line, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -293,7 +320,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => {
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => {
                 panic!("the entity is an arc, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -313,7 +341,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => {
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => {
                 panic!("the entity is a circle or an arc, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -330,7 +359,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Arc(_)
             | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => None,
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => None,
         }
     }
 }
@@ -347,6 +377,7 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::EllipticalArc(_) => Token::EllipticalArc,
             EntityGeometry::InterpolatingSpline(_) => Token::InterpolatingSpline,
             EntityGeometry::Text(_) => Token::Text,
+            EntityGeometry::FixedCurve(_) => Token::FixedCurve,
         }
     }
 
@@ -372,6 +403,7 @@ impl<P: Clone> EntityGeometry<P> {
             ],
             EntityGeometry::InterpolatingSpline(s) => s.points.clone(),
             EntityGeometry::Text(t) => vec![t.origin.clone(), t.top.clone()],
+            EntityGeometry::FixedCurve(f) => f.ends.iter().flatten().cloned().collect(),
         }
     }
 
@@ -385,6 +417,7 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::InterpolatingSpline(s) if !s.is_closed() => {
                 Some((s.points.first()?.clone(), s.points.last()?.clone()))
             }
+            EntityGeometry::FixedCurve(f) => f.ends.as_ref().map(|[a, b]| (a.clone(), b.clone())),
             EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Point(_)
             | EntityGeometry::Circle(_)
@@ -414,6 +447,10 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::InterpolatingSpline(s) => match self.ends() {
                 Some((first, last)) => ([Some(first), Some(last), None], &s.points[1..s.points.len() - 1]),
                 None => ([None, None, None], &s.points[..]),
+            },
+            EntityGeometry::FixedCurve(f) => match &f.ends {
+                Some([a, b]) => ([Some(a.clone()), Some(b.clone()), None], none),
+                None => ([None, None, None], none),
             },
         };
         points.into_iter().flatten().chain(inner.iter().cloned())
@@ -471,6 +508,15 @@ impl<P: Clone> EntityGeometry<P> {
                 top: f(&t.top)?,
                 content: t.content.clone(),
             }),
+            EntityGeometry::FixedCurve(c) => EntityGeometry::FixedCurve(FixedCurveEntity {
+                curve: c.curve.clone(),
+                t0: c.t0,
+                t1: c.t1,
+                ends: match &c.ends {
+                    Some([a, b]) => Some([f(a)?, f(b)?]),
+                    None => None,
+                },
+            }),
         })
     }
 
@@ -500,6 +546,7 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
             EntityGeometry::Circle(c) => !beyond_resolution(c.radius),
             EntityGeometry::Line(l) => l.start == l.end,
             EntityGeometry::Text(t) => t.origin == t.top,
+            EntityGeometry::FixedCurve(f) => f.ends.as_ref().is_some_and(|[a, b]| a == b),
             EntityGeometry::Arc(a) => repeats(&[&a.center, &a.start, &a.mid, &a.end]),
             EntityGeometry::Ellipse(e) => repeats(&[&e.center, &e.major, &e.minor]),
             EntityGeometry::EllipticalArc(e) => {
@@ -583,7 +630,8 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::Text(_) => None,
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => None,
         }
     }
 }

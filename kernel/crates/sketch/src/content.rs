@@ -149,7 +149,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a reference to an object the content lacks; [`SketchError::WrongEntityKind`] for a
-    /// reference to an object of another class or a constraint on entities of the wrong kind;
+    /// reference to an object of another class, a constraint on entities of the wrong kind or a fixed curve that
+    /// belongs to no derivation;
     /// [`SketchError::OutOfRange`] for a value outside the range of its dimension;
     /// [`SketchError::Degenerate`] for an entity on coinciding points or a circle without a radius above the linear
     /// resolution; the errors of the solve (see [`Sketch::edit`]).
@@ -181,6 +182,9 @@ impl Sketch {
         }
         for entity in content.entities {
             let geometry = entity.geometry.try_map(|p| sketch.point_id(p))?;
+            if let (EntityGeometry::FixedCurve(_), None) = (&geometry, &entity.derivation) {
+                return Err(SketchError::WrongEntityKind(entity.name));
+            }
             let id = sketch.insert_checked_entity(entity.name, geometry, entity.construction)?;
             if let Some(d) = &entity.derivation {
                 let d = sketch.derivation_id(d)?;

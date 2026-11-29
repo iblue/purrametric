@@ -41,7 +41,7 @@ use pm_features::{
     TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
-use pm_geometry::CubicEnds;
+use pm_geometry::{Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve};
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
     RegionSide, SplitGroup, Token,
@@ -50,7 +50,7 @@ use pm_numerics::{Box3, Vec2, Vec3, compare_exact};
 use pm_operations::Propagation;
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
-    DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, GeometricConstraint as G,
+    DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity, GeometricConstraint as G,
     InterpolatingSplineEntity, LineEntity, PointEntity, Sketch, SketchContent, SketchSpace, TextEntity,
     ValueConstraint as V,
 };
@@ -1635,10 +1635,164 @@ enum GeometryFile {
         text: String,
         font: String,
     },
+    /// Added without a new version of the format, as the spline. The curve as the sketch holds it, its range and the
+    /// points at its ends (none for a closed curve).
+    FixedCurve {
+        curve: CurveFile,
+        t0: f64,
+        t1: f64,
+        ends: Option<[NameIndex; 2]>,
+    },
 }
 
-/// How the ends of a spline through fit points are fixed: open, with the derivative at each end in the plane of the
-/// sketch where one is given, or closed.
+/// A curve of the geometry as the file keeps it, exactly: a line, a circle or an ellipse by its frame (x and y; z is
+/// their cross product) and its sizes, a NURBS curve by its knots, control points, weights and winding.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum CurveFile {
+    Line {
+        origin: [f64; 3],
+        direction: [f64; 3],
+    },
+    Circle {
+        center: [f64; 3],
+        x: [f64; 3],
+        y: [f64; 3],
+        radius: f64,
+    },
+    Ellipse {
+        center: [f64; 3],
+        x: [f64; 3],
+        y: [f64; 3],
+        major: f64,
+        minor: f64,
+    },
+    Nurbs {
+        degree: usize,
+        knots: Vec<f64>,
+        periodic: bool,
+        points: Vec<[f64; 3]>,
+        /// Empty for a curve that is not rational.
+        weights: Vec<f64>,
+        winding: [f64; 3],
+    },
+}
+
+impl CurveFile {
+    /// The file form of a curve.
+    ///
+    /// # Preconditions
+    /// The curve is no curve on a surface: a fixed curve of a sketch holds a line, a circle, an ellipse or a NURBS
+    /// curve, its derivation fits a curve on a surface.
+    fn of(curve: &Curve) -> CurveFile {
+        match curve {
+            Curve::Line(l) => CurveFile::Line {
+                origin: l.origin().into(),
+                direction: l.direction().into(),
+            },
+            Curve::Circle(c) => CurveFile::Circle {
+                center: c.frame().origin().into(),
+                x: c.frame().x().into(),
+                y: c.frame().y().into(),
+                radius: c.radius(),
+            },
+            Curve::Ellipse(e) => CurveFile::Ellipse {
+                center: e.frame().origin().into(),
+                x: e.frame().x().into(),
+                y: e.frame().y().into(),
+                major: e.major(),
+                minor: e.minor(),
+            },
+            Curve::Nurbs(n) => CurveFile::Nurbs {
+                degree: n.knots().degree(),
+                knots: n.knots().knots().to_vec(),
+                periodic: n.knots().is_periodic(),
+                points: n.points().iter().map(|&p| p.into()).collect(),
+                weights: n.weights().to_vec(),
+                winding: n.winding().into(),
+            },
+            Curve::Surface(_) => {
+                panic!("a fixed curve holds no curve on a surface: its derivation fits one")
+            }
+        }
+    }
+
+    /// The curve of the file form.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for data that make no curve: a direction of a line that is no unit vector, axes of a
+    /// frame that are no unit vectors at a right angle, a radius or semi-axes that are not finite and positive (the major one not below the
+    /// minor one), knots, control points or weights that make no NURBS curve.
+    fn curve(&self) -> Result<Curve, Refusal> {
+        let bad = |what: &str| Refusal::BadRequest(format!("a fixed curve of the file is not valid: {what}"));
+        // Two unit vectors whose cross product is one are at a right angle.
+        let frame = |center: &[f64; 3], x: &[f64; 3], y: &[f64; 3]| {
+            let (x, y) = (Vec3::from(*x), Vec3::from(*y));
+            let z = x.cross(y);
+            if !(x.is_unit() && y.is_unit() && z.is_unit()) {
+                return Err(bad("the axes of its frame are no unit vectors at a right angle"));
+            }
+            Frame::new(Vec3::from(*center), z, x).ok_or_else(|| bad("the axes of its frame are parallel"))
+        };
+        let positive = |v: f64| {
+            v.is_finite()
+                && compare_exact(v, 0.0, "a size as read, checked against the precondition") == Ordering::Greater
+        };
+        Ok(match self {
+            CurveFile::Line { origin, direction } => {
+                let direction = Vec3::from(*direction);
+                if !direction.is_unit() {
+                    return Err(bad("the direction of a line is no unit vector"));
+                }
+                Curve::Line(Line::new(Vec3::from(*origin), direction))
+            }
+            CurveFile::Circle { center, x, y, radius } => {
+                if !positive(*radius) {
+                    return Err(bad("the radius of a circle is not positive"));
+                }
+                Curve::Circle(Circle::new(frame(center, x, y)?, *radius))
+            }
+            CurveFile::Ellipse {
+                center,
+                x,
+                y,
+                major,
+                minor,
+            } => {
+                let ordered = compare_exact(*major, *minor, "semi-axes as read, checked against the precondition")
+                    != Ordering::Less;
+                if !positive(*major) || !positive(*minor) || !ordered {
+                    return Err(bad(
+                        "the semi-axes of an ellipse are not positive with the major one first",
+                    ));
+                }
+                Curve::Ellipse(Ellipse::new(frame(center, x, y)?, *major, *minor))
+            }
+            CurveFile::Nurbs {
+                degree,
+                knots,
+                periodic,
+                points,
+                weights,
+                winding,
+            } => {
+                let knots = KnotVector::new(*degree, knots.clone(), *periodic).map_err(|e| bad(&format!("{e:?}")))?;
+                let points = points.iter().map(|&p| Vec3::from(p)).collect();
+                let curve = NurbsCurve::wound(Arc::new(knots), points, weights.clone(), Vec3::from(*winding))
+                    .map_err(|e| bad(&format!("{e:?}")))?;
+                Curve::Nurbs(Arc::new(curve))
+            }
+        })
+    }
+}
+
+/// How the ends of a spline through fit points are fixed: open, with the derivative at each end where one is given (x
+/// and y in a planar sketch, x, y and z in a spatial one), or closed.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -1648,32 +1802,50 @@ enum GeometryFile {
 )]
 enum SplineEndsFile {
     Open {
-        start: Option<[f64; 2]>,
-        end: Option<[f64; 2]>,
+        start: Option<Vec<f64>>,
+        end: Option<Vec<f64>>,
     },
     Closed,
 }
 
 impl SplineEndsFile {
-    /// The file form of the ends of a spline.
-    fn of(ends: CubicEnds<Vec3>) -> SplineEndsFile {
+    /// The file form of the ends of a spline of a sketch of `space`.
+    fn of(ends: CubicEnds<Vec3>, space: SketchSpace) -> SplineEndsFile {
+        let coordinates = |d: Vec3| match space {
+            SketchSpace::Planar => vec![d.x, d.y],
+            SketchSpace::Spatial => vec![d.x, d.y, d.z],
+        };
         match ends {
             CubicEnds::Open([start, end]) => SplineEndsFile::Open {
-                start: start.map(|d| d.xy().into()),
-                end: end.map(|d| d.xy().into()),
+                start: start.map(coordinates),
+                end: end.map(coordinates),
             },
             CubicEnds::Closed => SplineEndsFile::Closed,
         }
     }
 
-    /// The kernel's ends of a spline, the derivatives in the plane of the sketch (z = 0).
-    fn ends(&self) -> CubicEnds<Vec3> {
-        match self {
-            SplineEndsFile::Open { start, end } => {
-                CubicEnds::Open([*start, *end].map(|d| d.map(|d| Vec2::from(d).with_z(0.0))))
+    /// The kernel's ends of a spline of a sketch of `space`: in a planar sketch the derivatives in its plane (z = 0).
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for a derivative that has not two coordinates in a planar sketch and three in a
+    /// spatial one.
+    fn ends(&self, space: SketchSpace) -> Result<CubicEnds<Vec3>, Refusal> {
+        let derivative = |d: &Option<Vec<f64>>| -> Result<Option<Vec3>, Refusal> {
+            let Some(d) = d else {
+                return Ok(None);
+            };
+            match (space, d.as_slice()) {
+                (SketchSpace::Planar, &[x, y]) => Ok(Some(Vec3::new(x, y, 0.0))),
+                (SketchSpace::Spatial, &[x, y, z]) => Ok(Some(Vec3::new(x, y, z))),
+                _ => Err(Refusal::BadRequest(format!(
+                    "the derivative {d:?} at the end of a spline has not the coordinates of its sketch"
+                ))),
             }
+        };
+        Ok(match self {
+            SplineEndsFile::Open { start, end } => CubicEnds::Open([derivative(start)?, derivative(end)?]),
             SplineEndsFile::Closed => CubicEnds::Closed,
-        }
+        })
     }
 }
 
@@ -2760,7 +2932,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     },
                     EntityGeometry::InterpolatingSpline(s) => GeometryFile::InterpolatingSpline {
                         points: s.points.iter().map(|p| table.name(p)).collect(),
-                        ends: SplineEndsFile::of(s.ends),
+                        ends: SplineEndsFile::of(s.ends, content.space),
                         nodes: s.nodes.clone(),
                     },
                     EntityGeometry::Text(t) => GeometryFile::Text {
@@ -2768,6 +2940,12 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                         top: table.name(&t.top),
                         text: t.content.text().to_string(),
                         font: t.content.font().to_string(),
+                    },
+                    EntityGeometry::FixedCurve(f) => GeometryFile::FixedCurve {
+                        curve: CurveFile::of(&f.curve),
+                        t0: f.t0,
+                        t1: f.t1,
+                        ends: f.ends.as_ref().map(|[a, b]| [table.name(a), table.name(b)]),
                     },
                 },
                 construction: e.construction,
@@ -4149,7 +4327,7 @@ impl NameReader<'_> {
                         GeometryFile::InterpolatingSpline { points, ends, nodes } => {
                             EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
                                 points: points.iter().map(r).collect::<Result<_, _>>()?,
-                                ends: ends.ends(),
+                                ends: ends.ends(space)?,
                                 nodes: nodes.clone(),
                             })
                         }
@@ -4163,6 +4341,26 @@ impl NameReader<'_> {
                             top: r(top)?,
                             content: text_content(text, font, self.fonts)?,
                         }),
+                        GeometryFile::FixedCurve { curve, t0, t1, ends } => {
+                            let ascending = t0.is_finite()
+                                && t1.is_finite()
+                                && compare_exact(*t0, *t1, "the ends of a range as read, checked as its invariant")
+                                    == Ordering::Less;
+                            if !ascending {
+                                return Err(Refusal::BadRequest(format!(
+                                    "the range [{t0}, {t1}] of a fixed curve of the file is no range"
+                                )));
+                            }
+                            EntityGeometry::FixedCurve(FixedCurveEntity {
+                                curve: Arc::new(curve.curve()?),
+                                t0: *t0,
+                                t1: *t1,
+                                ends: match ends {
+                                    Some([a, b]) => Some([r(a)?, r(b)?]),
+                                    None => None,
+                                },
+                            })
+                        }
                     },
                     construction: e.construction,
                     derivation: e.derivation.map(|d| self.at(d)).transpose()?,
@@ -4325,5 +4523,82 @@ impl NameReader<'_> {
                 value: *value,
             }),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pm_geometry::CurveEval;
+
+    #[test]
+    fn the_ends_of_a_spline_keep_the_coordinates_of_their_sketch() {
+        let ends = CubicEnds::Open([Some(Vec3::new(1.0, 2.0, 3.0)), None]);
+        let spatial = SplineEndsFile::of(ends, SketchSpace::Spatial);
+        assert_eq!(spatial.ends(SketchSpace::Spatial).expect("three coordinates"), ends);
+        assert!(
+            spatial.ends(SketchSpace::Planar).is_err(),
+            "three coordinates in a plane"
+        );
+        let planar = SplineEndsFile::of(
+            CubicEnds::Open([Some(Vec3::new(1.0, 2.0, 0.0)), None]),
+            SketchSpace::Planar,
+        );
+        assert_eq!(
+            planar.ends(SketchSpace::Planar).expect("two coordinates"),
+            CubicEnds::Open([Some(Vec3::new(1.0, 2.0, 0.0)), None])
+        );
+        assert!(planar.ends(SketchSpace::Spatial).is_err(), "two coordinates in space");
+    }
+
+    #[test]
+    fn a_curve_of_a_fixed_curve_comes_back_from_the_file_as_it_was() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.2, -0.4, 1.0), Vec3::X).expect("a frame");
+        let points = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 2.0, 1.0),
+            Vec3::new(3.0, 1.0, -1.0),
+        ];
+        let spline =
+            NurbsCurve::interpolating(&[0.0, 0.4, 1.0], &points, CubicEnds::Open([None, None])).expect("a spline");
+        for curve in [
+            Curve::Line(Line::new(Vec3::new(1.0, 0.0, 2.0), Vec3::Y)),
+            Curve::Circle(Circle::new(frame, 2.5)),
+            Curve::Ellipse(Ellipse::new(frame, 3.0, 1.5)),
+            Curve::Nurbs(Arc::new(spline)),
+        ] {
+            let again = CurveFile::of(&curve).curve().expect("a valid curve");
+            for t in [0.0, 0.3, 0.9] {
+                assert!(
+                    again.eval(t).dist(curve.eval(t)) < 1e-12,
+                    "{} at {t}",
+                    curve.variant_name()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_curve_of_the_file_that_makes_no_curve_is_refused() {
+        let flat = CurveFile::Circle {
+            center: [0.0; 3],
+            x: [1.0, 0.0, 0.0],
+            y: [2.0, 0.0, 0.0],
+            radius: 1.0,
+        };
+        let shrunk = CurveFile::Ellipse {
+            center: [0.0; 3],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 1.0, 0.0],
+            major: 1.0,
+            minor: 2.0,
+        };
+        let slanted = CurveFile::Line {
+            origin: [0.0; 3],
+            direction: [1.0, 1.0, 0.0],
+        };
+        for bad in [flat, shrunk, slanted] {
+            assert!(matches!(bad.curve(), Err(Refusal::BadRequest(_))), "{bad:?}");
+        }
     }
 }

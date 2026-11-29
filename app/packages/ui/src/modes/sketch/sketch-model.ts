@@ -129,6 +129,8 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
       return geometry.points;
     case 'text':
       return [geometry.origin, geometry.top];
+    case 'fixedCurve':
+      return geometry.ends ?? [];
   }
 }
 
@@ -179,6 +181,7 @@ export function letsGoOf(points: ReadonlySet<NameId>, geometry: ViewGeometry): b
     case 'ellipse':
     case 'ellipticalArc':
     case 'text':
+    case 'fixedCurve':
       return left === own.length;
   }
 }
@@ -199,6 +202,8 @@ export function hasTwoEnds(geometry: ViewGeometry): boolean {
       return true;
     case 'interpolatingSpline':
       return geometry.ends.type === 'open';
+    case 'fixedCurve':
+      return geometry.ends !== null;
     case 'point':
     case 'circle':
     case 'ellipse':
@@ -220,6 +225,7 @@ function pointsBetweenEnds(geometry: ViewGeometry): readonly NameId[] {
     case 'circle':
     case 'ellipse':
     case 'text':
+    case 'fixedCurve':
       return [];
   }
 }

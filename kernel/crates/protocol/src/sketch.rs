@@ -389,6 +389,13 @@ pub enum EntitySpec<R> {
         /// The name of the font, e.g. `OpenSans-Regular.ttf`, one the kernel's fonts have.
         font: String,
     },
+    /// A curve taken from the model as it is, which its points do not define (e.g. a B-spline edge, or a closed
+    /// circle in a 3D sketch); its shape is in the polylines of its view. Only views carry it: a derivation takes it
+    /// from the model, and an operation that adds one is refused.
+    FixedCurve {
+        /// The points at its start and its end; none for a closed curve.
+        ends: Option<[R; 2]>,
+    },
 }
 
 /// How the ends of a spline through fit points are fixed.

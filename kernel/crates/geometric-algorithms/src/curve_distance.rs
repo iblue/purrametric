@@ -775,21 +775,77 @@ pub(crate) fn foot_accuracy(offset: Vec3, (tangent, acceleration): (Vec3, Vec3),
         compare_exact(target, 0.0, "a target as given, checked as the precondition") != Ordering::Less,
         "the target of a foot is not negative, got {target}"
     );
-    let speed = tangent.dot(tangent);
-    let denominator = speed - offset.dot(acceleration);
-    match convexity(denominator, acceleration) {
-        Comparison::Greater => Some(target * speed / denominator),
-        Comparison::Less | Comparison::Within => None,
-    }
+    foot_denominator(offset, (tangent, acceleration)).map(|denominator| target * tangent.dot(tangent) / denominator)
 }
 
 /// The coupling A′ · B′ and the denominator B′ · B′ − (A − B) · B″ of the motion of the foot ([`foot_motion`]),
 /// empty where the denominator is not positive beyond its resolution ([`convexity`]).
-fn foot_coupling(velocity: Vec3, offset: Vec3, (tangent, acceleration): (Vec3, Vec3)) -> Option<(f64, f64)> {
+fn foot_coupling(velocity: Vec3, offset: Vec3, foot: (Vec3, Vec3)) -> Option<(f64, f64)> {
+    foot_denominator(offset, foot).map(|denominator| (velocity.dot(foot.0), denominator))
+}
+
+/// The denominator B′ · B′ − (A − B) · B″ of the motion of the foot on a curve B of a point A, D″ of the projection
+/// onto B, with `offset` A − B and `foot` (B′, B″) at the foot; empty where it is not positive beyond its resolution
+/// ([`convexity`]), where the nearest point is no minimum of the distance along B.
+fn foot_denominator(offset: Vec3, (tangent, acceleration): (Vec3, Vec3)) -> Option<f64> {
     let denominator = tangent.dot(tangent) - offset.dot(acceleration);
     match convexity(denominator, acceleration) {
-        Comparison::Greater => Some((velocity.dot(tangent), denominator)),
+        Comparison::Greater => Some(denominator),
         Comparison::Less | Comparison::Within => None,
+    }
+}
+
+/// The foot of a point on a curve found near a known one, with what a solver needs of it: the parameter, the
+/// derivatives of the curve there and how the parameter moves with the point.
+///
+/// Invariant: `rate` is zero where the foot lies at an end of the range or where the distance along the curve is no
+/// minimum beyond its resolution. Established by [`foot_near`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurveFoot {
+    /// The parameter of the foot.
+    pub t: f64,
+    /// The point of the curve there.
+    pub at: Vec3,
+    /// The first derivative of the curve there.
+    pub tangent: Vec3,
+    /// The second derivative of the curve there.
+    pub acceleration: Vec3,
+    /// The gradient of the parameter of the foot with respect to the point: B′ / (B′ · B′ − (A − B) · B″), from
+    /// differentiating (A − B) · B′ = 0; zero at an end of the range, where the foot stays, and where the
+    /// denominator is not positive beyond its resolution.
+    pub rate: Vec3,
+}
+
+/// The foot of `point` on `curve` over [t0, t1] by Newton from `start` ([`project_from`]), with the derivatives of
+/// the curve there and the rate of the foot ([`CurveFoot`]).
+///
+/// # Preconditions
+/// t0 ≤ t1, finite; `start` lies in [t0, t1].
+///
+/// # Cost
+/// That of [`project_from`] and one evaluation of two derivatives.
+pub(crate) fn foot_near(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: f64) -> CurveFoot {
+    let (t, _) = project_from(curve, point, t0, t1, start);
+    let d = curve.derivatives(t, 2);
+    let (at, tangent, acceleration) = (d.at(0), d.at(1), d.at(2));
+    let at_end = |end: f64| {
+        compare_exact(
+            t,
+            end,
+            "the foot as the projection returns it, which is the end itself where it clamps",
+        ) == Ordering::Equal
+    };
+    let rate = match at_end(t0) || at_end(t1) {
+        true => Vec3::ZERO,
+        false => foot_denominator(point - at, (tangent, acceleration))
+            .map_or(Vec3::ZERO, |denominator| tangent * (1.0 / denominator)),
+    };
+    CurveFoot {
+        t,
+        at,
+        tangent,
+        acceleration,
+        rate,
     }
 }
 

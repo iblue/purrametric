@@ -4,11 +4,12 @@
 //! |---|---|---|
 //! | line | `Line` from `start` along (end − start) / \|end − start\| | [0, \|end − start\|] |
 //! | circle | `Circle` around `center`, frame with z and x those of the sketch | [0, 2π], counterclockwise: the inside lies to the left |
-//! | arc | `Circle` around `center` with radius \|start − center\|, x towards start, z = +z of the sketch if start → mid → end turns counterclockwise, otherwise −z | [0, φ], φ the angle from start to end about that z, in (0, 2π) |
+//! | arc | `Circle` around `center` with radius \|start − center\|, x towards start, z the normal (mid − start) × (end − start) over its length (in a planar sketch ±z of the sketch: +z if start → mid → end turns counterclockwise) | [0, φ], φ the angle from start to end about that z, in (0, 2π) |
 //! | ellipse | `Ellipse` around `center`, x along the longer of the semi-axes to `major` and `minor`, z that of the sketch | [0, 2π], counterclockwise |
 //! | arc of an ellipse | `Ellipse` as for the ellipse, z as for an arc | [t(start), t(end)] with t the parameter of a point, the end within a period after the start |
 //! | spline | `Nurbs`: the cubic B-spline through the fit points at their centripetal nodes ([`NurbsCurve::interpolating`]), its ends as given, or periodic | [0, 1], from the first fit point to the last (of a closed one back to the first) |
 //! | text | no single curve: one curve per stroke, a `Line` or a quadratic Bézier `Nurbs` (see the texts) | a line over its length, a quadratic piece over [0, 1], in the direction of the outline |
+//! | fixed curve | the curve of its source as it is | the range of its source, from its start to its end |
 //!
 //! A circle of a sketch always runs counterclockwise, however it was drawn, so the side of a region at a circle is
 //! unique. A spline runs in the order of its fit points.
@@ -118,8 +119,8 @@ pub(crate) struct PlacedCurve {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Degenerate;
 
-/// The curve of an entity whose points lie at the given positions (z = 0), by the table of the module. Empty for a
-/// point entity and a text, which has no single curve but its strokes ([`crate::text`]).
+/// The curve of an entity whose points lie at the given positions, by the table of the module. Empty for a point
+/// entity and a text, which has no single curve but its strokes ([`crate::text`]).
 ///
 /// # Errors
 /// [`Degenerate`] for a line or a radius not above the linear resolution, an arc whose start, mid and end lie on a
@@ -132,6 +133,12 @@ pub(crate) struct Degenerate;
 pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<PlacedCurve>, Degenerate> {
     match geometry {
         EntityGeometry::Point(_) | EntityGeometry::Text(_) => Ok(None),
+        EntityGeometry::FixedCurve(f) => Ok(Some(PlacedCurve {
+            curve: (*f.curve).clone(),
+            t0: f.t0,
+            t1: f.t1,
+            closed: f.ends.is_none(),
+        })),
         EntityGeometry::InterpolatingSpline(s) => spline_curve(s).map(Some),
         EntityGeometry::Line(l) => {
             if l.start.coincides(l.end, LINEAR_RESOLUTION) {

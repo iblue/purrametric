@@ -3288,6 +3288,134 @@ fn a_spatial_sketch_keeps_its_points_in_space_through_the_file() {
     );
 }
 
+/// A session with a cylinder of radius 5 around the origin of Top, 10 high, and an open 3D sketch after it; returns
+/// the edges of the cylinder with their middles and the sketch.
+fn spatial_sketch_after_a_cylinder(ui: &mut Ui) -> (Vec<(NameId, [f64; 3])>, SketchView) {
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: inserted.features[0].name,
+        quality: None,
+    }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddShape {
+            shape: ShapeSpec::Circle {
+                center: SketchRef::Name { name: opened.origin },
+                on: [5.0, 0.0, 0.0],
+            },
+            construction: false,
+        }],
+    }));
+    let region = drawn.regions[0].name;
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    ui.send(RequestBody::EndPreview);
+    let mut edges: Vec<(NameId, [f64; 3])> = Vec::new();
+    for edge in views[0].faces.iter().flat_map(|face| face.edges.iter()) {
+        if edges.iter().all(|(name, _)| *name != edge.edge) {
+            edges.push((edge.edge, edge.middle));
+        }
+    }
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::SpatialSketch,
+        },
+        quality: None,
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: inserted.features[2].name,
+        quality: None,
+    }));
+    (edges, opened)
+}
+
+#[test]
+fn a_3d_sketch_takes_the_edges_of_the_model_as_they_are_and_keeps_them_through_the_file() {
+    let mut ui = Ui::new();
+    let (edges, _) = spatial_sketch_after_a_cylinder(&mut ui);
+    // The circle at the top, closed: a fixed curve, as a 3D sketch has no circle.
+    let top = edges
+        .iter()
+        .find(|(_, m)| (m[2] - 10.0).abs() < 1e-9)
+        .expect("the top circle")
+        .0;
+    let (converted, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::Derive {
+                kind: pm_protocol::sketch::DerivationKindSpec::Convert,
+                sources: vec![top],
+                construction: false,
+            },
+            SketchOp::AddPoint {
+                position: [7.0, 1.0, 13.0],
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::PointOnCurve {
+                    point: created(1),
+                    curve: SketchRef::Created { op: 0, index: 1 },
+                },
+            },
+        ],
+    }));
+    assert_eq!(converted.entities.len(), 1);
+    assert!(
+        matches!(converted.entities[0].geometry, EntitySpec::FixedCurve { ends: None }),
+        "{:?}",
+        converted.entities[0].geometry
+    );
+    let on = converted.created[1][0];
+    let at = |view: &SketchView| view.points.iter().find(|p| p.name == on).expect("the point").position;
+    let p = at(&converted);
+    assert!(
+        (pm_numerics::sqrt(p[0] * p[0] + p[1] * p[1]) - 5.0).abs() < 1e-7 && (p[2] - 10.0).abs() < 1e-7,
+        "on the circle at the top: {p:?}"
+    );
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let (again, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: reopened.features[2].name,
+        quality: None,
+    }));
+    assert!(matches!(
+        again.entities[0].geometry,
+        EntitySpec::FixedCurve { ends: None }
+    ));
+    assert_eq!(at(&again), p, "the point where it was");
+}
+
+#[test]
+fn a_3d_sketch_refuses_the_derivations_that_project_into_a_plane() {
+    let mut ui = Ui::new();
+    let (edges, _) = spatial_sketch_after_a_cylinder(&mut ui);
+    let refused = ui.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::Derive {
+            kind: pm_protocol::sketch::DerivationKindSpec::Intersection,
+            sources: vec![edges[0].0],
+            construction: false,
+        }],
+    });
+    assert!(
+        matches!(refused, RequestError::Sketch { ref error } if error.code == "Sketch.PlanarOnly"),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn a_constraint_along_z_is_refused_in_a_planar_sketch() {
     let mut ui = Ui::new();

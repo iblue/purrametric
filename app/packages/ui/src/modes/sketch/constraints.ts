@@ -53,8 +53,8 @@ interface Parts {
   readonly rounds: readonly NameId[];
   /** Lines, circles and arcs. */
   readonly curves: readonly NameId[];
-  /** Ellipses and arcs of them, on which a point can lie. */
-  readonly ellipses: readonly NameId[];
+  /** The curves that take nothing but a point on them: ellipses, arcs of them and fixed curves. */
+  readonly pointOnly: readonly NameId[];
   /** Whether the selection holds anything else (constraints, point entities, faces of the model). */
   readonly other: boolean;
   /** The objects of the selection that lie outside the sketch, in the model before it. */
@@ -65,7 +65,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
   const points: NameId[] = [];
   const lines: NameId[] = [];
   const rounds: NameId[] = [];
-  const ellipses: NameId[] = [];
+  const pointOnly: NameId[] = [];
   const outside = new Set<NameId>();
   let other = false;
   for (const name of selection) {
@@ -81,13 +81,13 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
       lines.push(name);
     } else if ((geometry && isRound(geometry)) || kind === 'round') {
       rounds.push(name);
-    } else if ((geometry && isElliptical(geometry)) || kind === 'ellipse') {
-      ellipses.push(name);
+    } else if ((geometry && (isElliptical(geometry) || geometry.type === 'fixedCurve')) || kind === 'ellipse') {
+      pointOnly.push(name);
     } else {
       other = true;
     }
   }
-  return { points, lines, rounds, curves: [...lines, ...rounds], ellipses, other, outside };
+  return { points, lines, rounds, curves: [...lines, ...rounds], pointOnly, other, outside };
 }
 
 /**
@@ -102,8 +102,8 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * - perpendicular: two lines;
  * - tangent: two curves, at least one of them round;
  * - equal radius, concentric: two or more circles or arcs, each related to one of them;
- * - point on curve: one or more points and a curve, an ellipse among them (which takes no other constraint), each
- *   point on the curve;
+ * - point on curve: one or more points and a curve, an ellipse or a fixed curve among them (which take no other
+ *   constraint), each point on the curve;
  * - pierce: a point of the sketch and one curve outside it of any kind (an edge, a curve of an earlier sketch), which
  *   becomes the point where the curve pierces the plane of the sketch (the kernel takes the nearest, and refuses a curve
  *   that pierces it nowhere);
@@ -206,9 +206,9 @@ function conditions(
   selection: readonly NameId[],
   lookup: SketchLookup,
 ): readonly OpConstraint[] {
-  const { points, lines, rounds, curves, ellipses, other, outside } = parts(selection, lookup);
-  // An ellipse takes a point and nothing else.
-  if (other || selection.length === 0 || (ellipses.length > 0 && kind !== 'pointOnCurve')) {
+  const { points, lines, rounds, curves, pointOnly, other, outside } = parts(selection, lookup);
+  // An ellipse or a fixed curve takes a point and nothing else.
+  if (other || selection.length === 0 || (pointOnly.length > 0 && kind !== 'pointOnCurve')) {
     return [];
   }
   const [lineA, lineB] = lines;
@@ -241,7 +241,7 @@ function conditions(
     case 'concentric':
       return pairsOf(rounds).map(([a, b]) => ({ type: kind, a: named(a), b: named(b) }));
     case 'pointOnCurve': {
-      const onto = [...curves, ...ellipses];
+      const onto = [...curves, ...pointOnly];
       const [curve] = onto;
       // Each constraint involves an object of the sketch: the curve, or every point.
       return points.length > 0 &&

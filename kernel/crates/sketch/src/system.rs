@@ -33,13 +33,15 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 use pm_numerics::{Matrix, Vec3, Vector, compare_exact, larger_exact};
 
-use pm_geometry::unroll;
+use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
+use pm_geometry::{Curve, CurveEval, unroll};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::entity::{EntityGeometry, RoundEntity};
+use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{
     Axis, Grad, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space, arc_counterclockwise,
@@ -194,6 +196,18 @@ enum Equation {
         point: usize,
         across: Across,
     },
+    /// The components across the tangent of w × t, w the offset of the point from its foot on a fixed curve (index
+    /// `curve` into the curves of the system) and t the unit tangent there: a point on a fixed curve. The foot is
+    /// sought over [t0, t1] by Newton from `start`, the foot of the point where signs are taken from; beyond the ends
+    /// of the range the foot stays at the end, and the point is held on the tangent there.
+    OnFixedCurve {
+        point: usize,
+        curve: usize,
+        start: f64,
+        t0: f64,
+        t1: f64,
+        across: Across,
+    },
     /// sign · (signed distance of the point from the straight line through `line`) − value, in the plane: the
     /// distance of a point from a line, and with both points of another line the distance of lines.
     LineDistance {
@@ -307,7 +321,9 @@ impl Equation {
     fn rows(&self, dimension: usize) -> usize {
         match self {
             Equation::Arc { .. } => 3,
-            Equation::Parallel { across, .. } | Equation::OnLine { across, .. } => across.count,
+            Equation::Parallel { across, .. }
+            | Equation::OnLine { across, .. }
+            | Equation::OnFixedCurve { across, .. } => across.count,
             Equation::Symmetric { across, .. } => across.count + 1,
             Equation::ArcsTangentInSpace { across_radius, .. } => 1 + usize::from(*across_radius),
             Equation::SameCenter { .. } | Equation::Midpoint { .. } | Equation::Fix { .. } => dimension,
@@ -334,8 +350,9 @@ impl Equation {
         }
     }
 
-    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`.
-    fn evaluate(&self, at: At<'_>, rows: &mut Rows<'_>) {
+    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `curves` the fixed curves of the
+    /// system.
+    fn evaluate(&self, at: At<'_>, curves: &[Arc<Curve>], rows: &mut Rows<'_>) {
         match *self {
             Equation::Arc {
                 center,
@@ -377,6 +394,29 @@ impl Equation {
                 for &axis in across.axes() {
                     let (r, gq, gd) = cross_over_length(q.value, d.value, axis);
                     rows.row(r).spatial(gq, &q).spatial(gd, &d);
+                }
+            }
+            Equation::OnFixedCurve {
+                point,
+                curve,
+                start,
+                t0,
+                t1,
+                across,
+            } => {
+                // r = w × t with w = p − C(s(p)), t = C′ / |C′|: dr = dp × t + w × (dt/ds) (∇s · dp), as C′ × t = 0;
+                // dt/ds = (C″ − (C″ · t) t) / |C′|. In the plane w and dt/ds are both along the normal, and the
+                // second term vanishes.
+                let p = at.point(point);
+                let foot = curves[curve].foot_near(p.value, t0, t1, start);
+                let w = p.value - foot.at;
+                let speed = foot.tangent.length();
+                let t = foot.tangent * (1.0 / speed);
+                let turn = (foot.acceleration - t * foot.acceleration.dot(t)) * (1.0 / speed);
+                let (r, bend) = (w.cross(t), w.cross(turn));
+                for &axis in across.axes() {
+                    let i = axis.index();
+                    rows.row(r[i]).spatial(t.cross(axis.unit()) + foot.rate * bend[i], &p);
                 }
             }
             Equation::LineDistance {
@@ -642,6 +682,8 @@ pub(crate) struct System {
     radii: BTreeMap<EntityId, usize>,
     equations: Vec<Equation>,
     owners: Vec<Option<ConstraintId>>,
+    /// The fixed curves the equations hold points on, by the index in their equation.
+    curves: Vec<Arc<Curve>>,
 }
 
 impl System {
@@ -705,6 +747,7 @@ impl System {
             signs: &signs,
             equations: Vec::new(),
             owners: Vec::new(),
+            curves: Vec::new(),
         };
         for (id, e) in sketch.entities() {
             match &e.geometry {
@@ -744,7 +787,8 @@ impl System {
                 | EntityGeometry::Line(_)
                 | EntityGeometry::Circle(_)
                 | EntityGeometry::InterpolatingSpline(_)
-                | EntityGeometry::Text(_) => {}
+                | EntityGeometry::Text(_)
+                | EntityGeometry::FixedCurve(_) => {}
             }
         }
         // The origin stays at (0, 0), owned by no constraint: a constraint that pulls it away is the one in conflict.
@@ -783,7 +827,7 @@ impl System {
         for (id, c) in sketch.constraints() {
             builder.constraint(id, &c.constraint);
         }
-        let (equations, owners) = (builder.equations, builder.owners);
+        let (equations, owners, curves) = (builder.equations, builder.owners, builder.curves);
         System {
             dimension,
             start,
@@ -791,6 +835,7 @@ impl System {
             radii,
             equations,
             owners,
+            curves,
         }
     }
 
@@ -859,7 +904,7 @@ impl System {
             dimension: self.dimension,
         };
         for e in &self.equations {
-            e.evaluate(at, &mut rows);
+            e.evaluate(at, &self.curves, &mut rows);
         }
         assert_eq!(rows.written(), self.owners.len(), "every equation writes its rows");
         (residuals, jacobian)
@@ -881,6 +926,8 @@ struct Builder<'a> {
     signs: &'a [f64],
     equations: Vec<Equation>,
     owners: Vec<Option<ConstraintId>>,
+    /// The fixed curves of the equations so far.
+    curves: Vec<Arc<Curve>>,
 }
 
 impl Builder<'_> {
@@ -943,14 +990,49 @@ impl Builder<'_> {
         self.signs().point(column).value
     }
 
+    /// A point, of which `point` is the column of the x coordinate, on a fixed curve: on a periodic curve all around,
+    /// as a point on an arc lies on its circle; on another over the range of the entity, beyond its ends on the
+    /// tangent there, as a point on a line lies on its extension. Its foot where signs are taken from by the general
+    /// projection (over a period of a periodic curve), the range of the search a period around it on a periodic
+    /// curve, and the components across the tangent there.
+    ///
+    /// # Cost
+    /// One general projection (see [`GeometricAlgorithmsCurve::project`]).
+    fn on_fixed_curve(&mut self, point: usize, f: &FixedCurveEntity<SketchPointId>) -> Equation {
+        let curve = &f.curve;
+        let (start, t0, t1) = match curve.period() {
+            Some(period) => {
+                let (lo, hi) = curve.defined_range(curve.period_start());
+                let (start, _) = curve.project(self.at(point), lo, hi);
+                (start, start - period / 2.0, start + period / 2.0)
+            }
+            None => (curve.project(self.at(point), f.t0, f.t1).0, f.t0, f.t1),
+        };
+        let across = self.across_direction(curve.derivatives(start, 1).at(1));
+        self.curves.push(curve.clone());
+        Equation::OnFixedCurve {
+            point,
+            curve: self.curves.len() - 1,
+            start,
+            t0,
+            t1,
+            across,
+        }
+    }
+
     /// The components a condition across `line` has (see [`Across`]): in space the two axes other than the one its
     /// direction is most aligned with where signs are taken from, so that the cross product with the direction, which
     /// is perpendicular to it, keeps its full length in them while the solve turns the line by less than about 45°.
     fn across(&self, line: LineColumns) -> Across {
+        self.across_direction(self.at(line.end) - self.at(line.start))
+    }
+
+    /// The components a condition across the direction `d` has, `d` where signs are taken from (see
+    /// [`Builder::across`]).
+    fn across_direction(&self, d: Vec3) -> Across {
         if self.dimension == 2 {
             return Across::PLANE;
         }
-        let d = self.at(line.end) - self.at(line.start);
         let along = Axis::ALL
             .into_iter()
             .reduce(|a, b| {
@@ -1283,6 +1365,10 @@ impl Builder<'_> {
                     },
                     EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
                         self.on_ellipse(self.column(point), self.geometry(curve))
+                    }
+                    EntityGeometry::FixedCurve(f) => {
+                        let f = f.clone();
+                        self.on_fixed_curve(self.column(point), &f)
                     }
                     EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_) => {
                         panic!(

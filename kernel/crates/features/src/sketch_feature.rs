@@ -245,7 +245,10 @@ impl SketchFeature {
                 hits.extend(ctx.resolve(index, source.kind(), Need::Many)?.hits);
                 index += 1;
             }
-            derived.push(ctx.input().derived(derivation.kind, &hits, frame)?);
+            derived.push(
+                ctx.input()
+                    .derived(derivation.kind, &hits, frame, self.sketch.space())?,
+            );
         }
         Ok(derived)
     }

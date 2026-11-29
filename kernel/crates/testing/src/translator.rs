@@ -94,7 +94,7 @@ use pm_numerics::{
 use pm_operations::Propagation;
 use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity,
-    PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchPointId, SketchRef, SketchSegment,
+    PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchPointId, SketchRef, SketchSegment, SketchSpace,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 
@@ -801,7 +801,7 @@ impl Builder<'_> {
         if !matches!(resolution.hits[0], Located::Face(_)) {
             return Imprint::Unknown;
         }
-        let Ok(derived) = state.derived(DerivationKind::Convert, &resolution.hits, &frame) else {
+        let Ok(derived) = state.derived(DerivationKind::Convert, &resolution.hits, &frame, SketchSpace::Planar) else {
             return Imprint::Unknown;
         };
         let mut pieces = Vec::new();
@@ -876,7 +876,7 @@ impl Builder<'_> {
         let (Some(references), Some(hits)) = (references, hits) else {
             return Imprint::Unknown;
         };
-        let Ok(derived) = state.derived(DerivationKind::Convert, &hits, &frame) else {
+        let Ok(derived) = state.derived(DerivationKind::Convert, &hits, &frame, SketchSpace::Planar) else {
             return Imprint::Unknown;
         };
         let edit = SketchEdit::AddDerivation {

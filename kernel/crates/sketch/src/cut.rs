@@ -295,7 +295,8 @@ impl Sketch {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => unreachable!("only lines and arcs are extended"),
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => unreachable!("only lines and arcs are extended"),
         };
         let intersection = curve
             .curve
@@ -432,8 +433,10 @@ impl Sketch {
                 let fit = self.fit_points(geometry);
                 EntityGeometry::InterpolatingSpline(spline_piece(spline, &fit, curve, [from, to]))
             }
-            EntityGeometry::Point(_) | EntityGeometry::Text(_) => {
-                unreachable!("a point entity and a text have no curve to cut")
+            EntityGeometry::Point(_) | EntityGeometry::Text(_) | EntityGeometry::FixedCurve(_) => {
+                unreachable!(
+                    "a point entity and a text have no curve to cut, and a fixed curve is never cut on its own"
+                )
             }
         }
     }
@@ -587,7 +590,8 @@ impl Sketch {
                 | EntityGeometry::Ellipse(_)
                 | EntityGeometry::EllipticalArc(_)
                 | EntityGeometry::InterpolatingSpline(_)
-                | EntityGeometry::Text(_) => None,
+                | EntityGeometry::Text(_)
+                | EntityGeometry::FixedCurve(_) => None,
             };
             if let Some(tie) = tie {
                 let (_, name) = self.insert_constraint(Constraint::Geometric(tie));

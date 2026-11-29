@@ -121,6 +121,11 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
                 geometry: EntitySpec::Text { origin, top, .. },
                 ..
             } => nested.extend([*origin, *top]),
+            // A fixed curve is refused when its edit is made; its ends are what it refers to.
+            SketchOp::AddEntity {
+                geometry: EntitySpec::FixedCurve { ends },
+                ..
+            } => nested.extend(ends.iter().flatten()),
             SketchOp::AddEntity { geometry, .. } => {
                 let Ok(_) = entity_of(geometry, &mut collect, |_, _| {
                     unreachable!("a text is collected by its points above")
@@ -317,6 +322,14 @@ impl<'a> Translation<'a> {
             SketchOp::AddPoint { position } => SketchEdit::AddPoint {
                 position: Vec3::from(*position),
             },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::FixedCurve { .. },
+                ..
+            } => {
+                return Err(Refusal::BadRequest(
+                    "a fixed curve is taken from the model by a derivation; no operation adds one".to_string(),
+                ));
+            }
             SketchOp::AddEntity { geometry, construction } => SketchEdit::AddEntity {
                 geometry: entity_of(geometry, r, |text, font| text_content(text, font, self.scope.fonts))?,
                 construction: *construction,
@@ -594,7 +607,7 @@ fn yielded(kind: DerivationKind, sources: &[Reference], scope: SketchScope<'_>) 
     }
     scope
         .input
-        .derived(kind, &hits, scope.sketch.frame())
+        .derived(kind, &hits, scope.sketch.frame(), scope.sketch.space())
         .map_err(|error| match error {
             FeatureError::Parameter(e) => Refusal::Parameter(e),
             FeatureError::Sketch(e) => Refusal::Sketch(e),
@@ -853,6 +866,9 @@ pub(crate) fn text_content(text: &str, font: &str, fonts: &dyn FontSource) -> Re
 
 /// The kernel's geometry of an entity of the wire, with `r` translating each reference to a point and `content`
 /// setting the string of a text in its font.
+///
+/// # Preconditions
+/// The entity is no fixed curve, which only views carry and whose operations are refused before.
 fn entity_of<R, Q, X>(
     spec: &EntitySpec<R>,
     mut r: impl FnMut(&R) -> Result<Q, X>,
@@ -916,6 +932,9 @@ fn entity_of<R, Q, X>(
             top: r(top)?,
             content: content(text, font)?,
         }),
+        EntitySpec::FixedCurve { .. } => {
+            panic!("no fixed curve reaches the geometry of an operation: its operation is refused before")
+        }
     })
 }
 
@@ -1060,6 +1079,9 @@ fn entity_spec<Q, R>(geometry: &EntityGeometry<Q>, mut r: impl FnMut(&Q) -> R) -
             top: r(&t.top),
             text: t.content.text().to_string(),
             font: t.content.font().to_string(),
+        },
+        EntityGeometry::FixedCurve(f) => EntitySpec::FixedCurve {
+            ends: f.ends.as_ref().map(|[a, b]| [r(a), r(b)]),
         },
     }
 }

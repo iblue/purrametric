@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::CubicEnds;
-use pm_naming::Name;
+use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, compare_exact};
 
 use pm_naming::Reference;
@@ -282,6 +282,7 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] for a name that is no point of the sketch;
+    /// [`SketchError::WrongEntityKind`] with the name it would have for a fixed curve, which only a derivation yields;
     /// [`SketchError::Degenerate`] if points that must differ are the same or a radius is not above the linear
     /// resolution; those of the solve.
     pub fn add_entity(
@@ -489,6 +490,9 @@ impl Sketch {
             SketchEdit::AddPoint { position } => Ok(vec![self.insert_point(*position).1]),
             SketchEdit::AddEntity { geometry, construction } => {
                 let geometry = geometry.try_map(|r| point(self, r))?;
+                if let EntityGeometry::FixedCurve(_) = geometry {
+                    return Err(SketchError::WrongEntityKind(self.new_entity_name(Token::FixedCurve)));
+                }
                 self.add_checked_entity(geometry, *construction)
             }
             SketchEdit::AddShape { shape, construction } => {
@@ -580,7 +584,9 @@ impl Sketch {
                 construction,
                 derived,
             } => {
-                self.refuse_spatial(None)?;
+                if !matches!(kind, DerivationKind::Convert) {
+                    self.refuse_spatial(None)?;
+                }
                 self.add_derivation(*kind, sources.clone(), *construction, derived)
             }
             SketchEdit::RemoveDerivation { derivation } => {
@@ -654,7 +660,8 @@ impl Sketch {
                 EntityGeometry::Point(_)
                 | EntityGeometry::Line(_)
                 | EntityGeometry::Arc(_)
-                | EntityGeometry::InterpolatingSpline(_),
+                | EntityGeometry::InterpolatingSpline(_)
+                | EntityGeometry::FixedCurve(_),
             ) => {}
             (
                 SketchSpace::Spatial,
@@ -670,8 +677,8 @@ impl Sketch {
         Ok(self.insert_entity(name, geometry, construction))
     }
 
-    /// Refuses an operation that exists only in the plane (a shape, split, trim, extend, a derivation, which projects
-    /// into the plane) in a spatial sketch.
+    /// Refuses an operation that exists only in the plane (a shape, split, trim, extend, a derivation other than
+    /// Convert, which projects into the plane) in a spatial sketch.
     ///
     /// # Errors
     /// [`SketchError::PlanarOnly`] with the name of `entity`, if given, in a spatial sketch.
@@ -764,13 +771,14 @@ impl Sketch {
             EntityGeometry::Line(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => Ok(()),
             _ => wrong(e),
         };
-        // Every curve the solver holds a point on, ellipses among them; a spline is none of them.
+        // Every curve the solver holds a point on, ellipses and fixed curves among them; a spline is none of them.
         let any_curve = |e: EntityId| match kind(e) {
             EntityGeometry::Line(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_) => Ok(()),
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::FixedCurve(_) => Ok(()),
             EntityGeometry::Point(_) | EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_) => wrong(e),
         };
         let arc = |e: EntityId| match kind(e) {

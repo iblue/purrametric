@@ -14,9 +14,10 @@ use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 
 /// The space a sketch lies in: the plane z = 0 of its coordinate system, or the whole space of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SketchSpace {
     /// Every point lies in the plane z = 0, which is no unknown; the sketch bounds regions and profiles.
+    #[default]
     Planar,
     /// Points have three coordinates, all unknowns; the sketch takes points, lines, arcs and splines through fit points
     /// and yields paths and curves, no regions.
@@ -528,7 +529,8 @@ impl Sketch {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => {
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => {
                 panic!("only a circle has a radius of its own")
             }
         }
