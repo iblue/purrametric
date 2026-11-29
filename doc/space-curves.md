@@ -164,7 +164,7 @@ Chosen: 2 (2026-11-29). The fixed curve in detail:
 - **File:** the curve is kept with the entity, as NURBS (exact for lines, circles, ellipses and NURBS; for a curve on a surface, such as an intersection curve or a helix, a fit within the linear resolution). The file needs it only to solve the sketch when it is read; the first regeneration of the feature replaces it by the curve of its source.
 - **Protocol:** the view of the entity has its ends and its polylines; the UI never adds one.
 
-Open for sign-off: the file as above (instead of keeping only the source and solving the sketch only at the first regeneration), and tangency with a fixed curve only at a shared end.
+Signed off (2026-11-29): the file as above, tangency with a fixed curve only at a shared end.
 
 ## Order of the work
 
