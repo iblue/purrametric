@@ -57,19 +57,15 @@
 //!    it there: a surface's curvature along a direction cannot jump at a
 //!    point, so one through the chain lies in the plane the chain bends in
 //!    at the joint (square to the wall whose rim it is), and one tangent to
-//!    the wall leaves the chain. Held to both, the rows about the joint
-//!    contradict each other, the multipliers' rounds drive the contradiction
-//!    up, and it spreads as ripples a span long over the fill (over the
-//!    natural fill already, whose derivatives, the next orders' targets,
-//!    carry them on). The rows of every order within `Policy::joint_spans` of a
-//!    joint along the chain weigh `Policy::joint_weight` and take no part in the
-//!    multipliers' rounds: the fill rounds the joint off over that length
-//!    (rounds of 10 between planes, spans of 1.4: 0.007 off its edges there
-//!    and 1.2° off the faces) and meets the rest of its chain far closer
-//!    than with the joints held (within 6e-5 and 0.016° for 3e-3 and 0.3°).
-//!    Finer spans round a joint off less, by their square; where the finest
-//!    still leave the fill too far off its edges (`Policy::joint_far`) the joints
-//!    are held after all.
+//!    the wall leaves the chain. The joints are held like the rest of the
+//!    chain: a fill is a face of the model, and its edges hold within the
+//!    model's tolerance. What gives the fill room to bend about a joint is
+//!    the grid: a knot line of the highest multiplicity a NURBS of the
+//!    kernel takes with its curvature continuous runs through each joint,
+//!    across the chain (see `Setup::joint_lines`), and the fill turns about
+//!    it within a fraction of a span instead of over the whole fill. Within
+//!    the tolerance that is not a jump, and it meets its edges about the
+//!    joints within a tenth of what the uniform grid did.
 //!
 //! 5. Guides (curves inside the hole): the fill is drawn toward them, not
 //!    through them. Samples along a guide pull their nearest points of the
@@ -110,7 +106,7 @@ use super::spline_ls::{
     Assembler, Layout, Op, Region, Rows, Rule, Square, Squares, Sum, Targets, TensorGrid, alm, diag_mean,
     penalty_system,
 };
-use super::support::{Banded, MAX_DERS, MAX_ORDER, ders_basis_funs, find_span, powf, powi, root};
+use super::support::{Banded, MAX_DERS, MAX_ORDER, ders_basis_funs, find_span, powi, root};
 use super::*;
 
 /// Rounds of the positions' multipliers.
@@ -169,8 +165,7 @@ impl Smooth {
     }
 }
 
-/// The fill, and how many joints of its chain were eased (`ease_joints`:
-/// else none, all held).
+/// The fill on `grid`, its spans `hs` long (before the joints' knot lines).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_meow(
     src: &MeowSource,
@@ -185,8 +180,7 @@ pub(super) fn solve_meow(
     hs: f64,
     size: f64,
     over_plane: bool,
-    ease_joints: bool,
-) -> Result<(Solved, usize), MeowFailure> {
+) -> Result<Solved, MeowFailure> {
     let area = poly.area().abs().max(1e-300);
     // the energy: Gauss points per cell, inside the domain in full
     let k0 = meow_energy(grid, poly, Policy::DEFAULT.plate / area);
@@ -200,7 +194,7 @@ pub(super) fn solve_meow(
         hs,
         size,
     };
-    let mut m = Meow::new(f, chain, next, poly, &ts, kinks, k0, ease_joints);
+    let mut m = Meow::new(f, chain, next, poly, &ts, kinks, k0);
     // the targets per sample and order (relative to the domain's origin)
     let mut tg: Vec<[Vec3; 4]> = samples
         .iter()
@@ -226,8 +220,7 @@ pub(super) fn solve_meow(
     }
     let misfit = m.misfits();
     let mut z: Vec<(f64, f64)> = vec![(0.0, 0.0); samples.len()];
-    // (about a joint no continuity is asked: as within a relief)
-    let mut relieved: Vec<bool> = m.ease.iter().map(|&e| e < 1.0).collect();
+    let mut relieved: Vec<bool> = vec![false; samples.len()];
     let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(MeowContinuity::G0);
     for j in 1..=top.order() {
         let blend = m.reliefs(j, &misfit);
@@ -263,8 +256,7 @@ pub(super) fn solve_meow(
             }
         })
         .collect();
-    let joints = m.joints;
-    Ok((finish(src, chain, next, dm, grid, x, &measured, &ts), joints))
+    Ok(finish(src, chain, next, dm, grid, x, &measured, &ts))
 }
 
 /// A meowNURBS fill in the making: its chain and samples, per sample its
@@ -279,12 +271,10 @@ struct Meow<'a> {
     poly: &'a Loops2,
     ts: &'a [f64],
     /// Per piece its length and whether it is a sliver; per sample how far
-    /// along its piece (0 to 1) and its joints' easing (1: none).
+    /// along its piece (0 to 1).
     len: Vec<f64>,
     sliver: Vec<bool>,
     along: Vec<f64>,
-    ease: Vec<f64>,
-    joints: usize,
     rows: Rows,
     w: Vec<f64>,
     vertex: Vec<bool>,
@@ -303,7 +293,6 @@ impl<'a> Meow<'a> {
         ts: &'a [f64],
         kinks: &[Vec2],
         k0: Banded,
-        ease_joints: bool,
     ) -> Meow<'a> {
         let (src, samples, hs) = (f.src, f.samples, f.hs);
         let len: Vec<f64> = chain
@@ -339,11 +328,6 @@ impl<'a> Meow<'a> {
                 ((t - a) / (b - a)).clamp(0.0, 1.0)
             })
             .collect();
-        let (ease, joints) = if ease_joints {
-            joint_ease(&f, chain, next, &prev, &len, &along)
-        } else {
-            (vec![1.0; samples.len()], 0)
-        };
         let mut rows = Rows::new(f.grid.p);
         let (mut w, mut vertex) = (Vec::with_capacity(samples.len()), Vec::with_capacity(samples.len()));
         for (si, s) in samples.iter().enumerate() {
@@ -359,13 +343,11 @@ impl<'a> Meow<'a> {
             };
             vertex.push(along[si] == 0.0);
             w.push(
-                ease[si]
-                    * kink
-                    * if along[si] == 0.0 {
-                        hs
-                    } else {
-                        len[s.piece] / count[s.piece] as f64
-                    },
+                kink * if along[si] == 0.0 {
+                    hs
+                } else {
+                    len[s.piece] / count[s.piece] as f64
+                },
             );
         }
         let mu = std::array::from_fn(|o| {
@@ -383,8 +365,6 @@ impl<'a> Meow<'a> {
             len,
             sliver,
             along,
-            ease,
-            joints,
             rows,
             w,
             vertex,
@@ -477,7 +457,7 @@ impl<'a> Meow<'a> {
             ],
         );
         let goal = tol_of(self.f.size) * 0.05;
-        let (rows, ease) = (&self.rows, &self.ease);
+        let rows = &self.rows;
         let y = {
             alm(
                 &k,
@@ -492,7 +472,7 @@ impl<'a> Meow<'a> {
                         return false;
                     }
                     let mut worst: f64 = 0.0;
-                    for si in (0..n).filter(|&si| ease[si] == 1.0) {
+                    for si in 0..n {
                         let at = Vec3::new(
                             rows.value(grid, layout, 4 * si, &y[0]),
                             rows.value(grid, layout, 4 * si, &y[1]),
@@ -730,60 +710,6 @@ impl<'a> Meow<'a> {
 struct Laid {
     over_plane: bool,
     over: Vec<bool>,
-}
-
-/// The joints: the vertices where the chain runs on straight and its
-/// curvature jumps by more than a surface a span fine follows within the
-/// tolerance; the samples about them eased, each way along the chain (over
-/// as many pieces as that length reaches). Per sample its easing (1: none),
-/// and the joints' count.
-fn joint_ease(
-    f: &Fit,
-    chain: &[FillEdge],
-    next: &[usize],
-    prev: &[usize],
-    len: &[f64],
-    along: &[f64],
-) -> (Vec<f64>, usize) {
-    let (src, samples, hs) = (f.src, f.samples, f.hs);
-    let bend = |pi: usize, end: bool| -> Option<(Vec3, Vec3)> {
-        let (a, b) = range(src, &chain[pi]);
-        let d = src.curve(chain[pi].edge).derivatives(if end { b } else { a }, 2);
-        let (d1, d2) = (d.at(1), d.at(2));
-        let t = (d1 * if b >= a { 1.0 } else { -1.0 }).try_normalize()?;
-        Some((t, (d2 - t * d2.dot(t)) * (1.0 / d1.len2().max(1e-300))))
-    };
-    let mut ease = vec![1.0f64; samples.len()];
-    let zone = Policy::DEFAULT.joint_spans * hs;
-    let mut joints = 0;
-    for j in 0..chain.len() {
-        let (Some((t_in, k_in)), Some((t_out, k_out))) = (bend(prev[j], true), bend(j, false)) else {
-            continue;
-        };
-        if t_in.angle_to(t_out) > Policy::DEFAULT.joint_turn || !((k_out - k_in).len() * hs * hs > tol_of(f.size)) {
-            continue;
-        }
-        joints += 1;
-        for forward in [true, false] {
-            let (mut p, mut done) = (if forward { j } else { prev[j] }, 0.0);
-            loop {
-                for (si, _) in samples.iter().enumerate().filter(|(_, s)| s.piece == p) {
-                    let d = (done + len[p] * if forward { along[si] } else { 1.0 - along[si] }) / zone;
-                    let rise = ((d - Policy::DEFAULT.joint_core) / (1.0 - Policy::DEFAULT.joint_core)).clamp(0.0, 1.0);
-                    ease[si] = ease[si].min(powf(
-                        Policy::DEFAULT.joint_weight,
-                        1.0 - rise * rise * (3.0 - 2.0 * rise),
-                    ));
-                }
-                done += len[p];
-                p = if forward { next[p] } else { prev[p] };
-                if done >= zone || p == j {
-                    break;
-                }
-            }
-        }
-    }
-    (ease, joints)
 }
 
 /// The fill before's derivative across an edge, laid into the face's
