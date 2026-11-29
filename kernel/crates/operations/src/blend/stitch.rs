@@ -389,6 +389,15 @@ pub(super) struct Sewn {
 /// O(lanes) per crossing face and a search over its cuts; C6 O(regions + edges) for the choice.
 pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
     let sheet = &traced.sheet;
+    // Two faces on one surface that a cap runs over as one are one face from here on: its loop passes their common
+    // vertex twice until C5 reroutes it along the cap, past that vertex.
+    for piece in &traced.pieces {
+        for cap in piece.caps.iter().flatten() {
+            if let Some(united) = cap.unites {
+                world.unite_faces_at(united.keep, united.with, united.at);
+            }
+        }
+    }
     let body = world.face(sheet.supports[0]).body().id();
     let shells = world.body(body).shells().count();
     let body_faces: Vec<FaceId> = {

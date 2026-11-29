@@ -168,6 +168,23 @@ pub(super) struct CapEnd {
     /// Per side, left and right, where the cap leaves the face at its end of the way towards a cap point outside
     /// the support ([`SideWay::exit`]).
     pub exits: [Option<CapJoint>; 2],
+    /// The face that the one face of the way is united with at the vertex of the end ([`one_face_of_the_way`]): the
+    /// cap runs on the surface of both from the one to the other.
+    pub unites: Option<UnitedFaces>,
+}
+
+/// Two faces on one surface that a cap runs over as one face.
+///
+/// Invariant: the two differ, lie on the same surface with the same facing, and touch at the vertex without an edge
+/// of both there, each with one lane that ends at it. Established by [`one_face_of_the_way`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct UnitedFaces {
+    /// The face of the way, which stays.
+    pub keep: FaceId,
+    /// The face it is united with, which goes.
+    pub with: FaceId,
+    /// The vertex where the two touch.
+    pub at: VertexId,
 }
 
 impl CapEnd {
@@ -227,7 +244,9 @@ pub(super) struct SideWay {
 /// within the tolerances of a vertex of x is a cap point at that vertex, the vertex itself, and the way ends at the
 /// face beyond the edge walked up to that vertex; none where that vertex is the one where the chain ends (the contact
 /// curve meets the edge there: the blend runs out). Around the vertex the way goes from the face beyond the edge of
-/// the left support there over the faces around the vertex to that beyond the edge of the right one.
+/// the left support there over the faces around the vertex to that beyond the edge of the right one. Where the first
+/// face of the way and the last are one face of the wall, two faces on one surface that touch at the vertex
+/// ([`one_face_of_the_way`]), the way is the first alone, and the cap unites it with the last ([`CapEnd::unites`]).
 ///
 /// # Preconditions
 /// The end of the edge is an open end of its chain at a vertex; `blend` is the blend of the edge with `section`, of
@@ -262,11 +281,63 @@ pub(super) fn cap_points(
         joints.extend(part_joints.iter().copied());
     }
     let distinct = faces.iter().enumerate().all(|(j, f)| !faces[..j].contains(f));
+    let unites = distinct
+        .then(|| one_face_of_the_way(world, v, (&faces, &joints)))
+        .flatten();
+    if unites.is_some() {
+        faces.truncate(1);
+        joints.clear();
+    }
     distinct.then_some(CapEnd {
         faces,
         joints,
         exits: [left.exit, right.exit],
         points: [left.point, right.point],
+        unites,
+    })
+}
+
+/// The last face of the way over `faces` with the joints `joints` around the vertex `v` of an end, where the first
+/// face and the last are one face of the wall: both lie on one surface with the same facing and touch at `v` only (two
+/// parts of a plane that meet in a point, with other faces between them around the vertex). A cap over such a way
+/// does not turn: it runs on that surface from the cap point on the one to the cap point on the other, and the faces
+/// between them, which meet the two along edges through `v`, are no part of it. The sewing unites the two
+/// ([`pm_topology::World::unite_faces_at`]), the first into which the last goes. None for every other way.
+///
+/// The two are one face only where the topology can splice their loops at `v`: every joint of the way lies at `v`,
+/// each of the two has exactly one lane that ends there, no edge at `v` is an edge of both, and their curves in the
+/// parameter plane meet at the same place of it there (on a periodic surface they can lie a period apart).
+///
+/// # Cost
+/// O(lanes of the two faces + edges at the vertex).
+fn one_face_of_the_way(world: &World, v: VertexId, (faces, joints): (&[FaceId], &[CapJoint])) -> Option<UnitedFaces> {
+    let (&first, &last) = (faces.first()?, faces.last()?);
+    if faces.len() < 3 || joints.iter().any(|joint| joint.vertex != v) {
+        return None;
+    }
+    let (a, b) = (world.face(first), world.face(last));
+    if a.surface() != b.surface() || a.facing() != b.facing() {
+        return None;
+    }
+    let shares_an_edge = world
+        .vertex(v)
+        .edges()
+        .any(|e| e.faces().any(|f| f.id() == first) && e.faces().any(|f| f.id() == last));
+    if shares_an_edge {
+        return None;
+    }
+    // The place of the vertex in the parameter plane, by the one lane of the face that ends there.
+    let place = |face: FaceRef<'_>| {
+        let mut ending = face.lanes().filter(|l| l.end_vertex().is_some_and(|w| w.id() == v));
+        let lane = ending.next().filter(|_| ending.next().is_none())?;
+        let (t, _) = lane.edge().leaving(v);
+        Some(lane.pcurve().eval(t))
+    };
+    let (at_a, at_b) = (place(a)?, place(b)?);
+    (same_parameter(at_a.x, at_b.x) && same_parameter(at_a.y, at_b.y)).then_some(UnitedFaces {
+        keep: first,
+        with: last,
+        at: v,
     })
 }
 
@@ -1680,6 +1751,9 @@ pub(super) struct PieceCap {
     pub inner: f64,
     /// 1 or −1: the side of the cap edges on the blend away from the piece, as the factor of n × τ.
     outside: f64,
+    /// The face that the one face of its way is united with ([`CapEnd::unites`]): the sewing unites the two before it
+    /// reroutes their loop along the cap.
+    pub unites: Option<UnitedFaces>,
 }
 
 impl PieceCap {
@@ -1721,13 +1795,17 @@ impl PieceCap {
         let Some((segments, joints)) = wall_way(world, ball, (&end.faces, &end.joints), ends, exits, along)? else {
             return Ok(None);
         };
-        Ok(PieceCap::assembled(
+        let cap = PieceCap::assembled(
             (segments, joints),
             end.points.clone(),
             (surface, width),
             (place, left_contact),
             k,
-        ))
+        );
+        Ok(cap.map(|cap| PieceCap {
+            unites: end.unites,
+            ..cap
+        }))
     }
 
     /// The cap of the end `k` (0 at the start of its range, 1 at its end) of a piece from its cap edges from left to
@@ -1801,6 +1879,7 @@ impl PieceCap {
             reach: outwards * (far + step),
             inner: outwards * (near - step),
             outside,
+            unites: None,
         })
     }
 
@@ -2580,6 +2659,59 @@ mod tests {
         assert_eq!(cap.faces.len(), 1);
         assert!(cap.joints.is_empty());
         assert!(!blend.faces.contains(&cap.faces[0]));
+    }
+
+    #[test]
+    fn a_way_from_a_face_to_another_on_its_plane_that_touches_it_at_the_vertex_is_that_one_face() {
+        // The ridge of a gable on a plate ends where two triangles of the top of the plate meet in a point, the side
+        // of the plate between them: the cap runs over the one triangle, which it unites with the other. At the far
+        // end of the ridge one face caps the round, and nothing is united.
+        let mut world = World::new();
+        let (body, ridge) = crate::blend_tests::gable_on_a_plate(&mut world);
+        let found = chains(
+            &world,
+            body,
+            &[BlendChainSpec {
+                edges: vec![ridge],
+                section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
+                skip_unblendable: false,
+            }],
+            (|_| false, crate::blend::NARROW_KINK),
+        )
+        .expect("the ridge can be rounded");
+        let blend = blend_of_edge(&world, ridge, &found[0], &Continuations::new()).expect("a ball fits");
+        let section = found[0].section_along(ridge);
+        let e = world.edge(ridge);
+        let at_the_plate = usize::from(
+            e.end()
+                .is_some_and(|v| v.point().dist(Vec3::new(0.0, 10.0, 2.0)) < NEAR),
+        );
+        let cap_at = |k: usize| {
+            cap_points(
+                &world,
+                ridge,
+                k,
+                (&blend, &section, found[0].convex),
+                &Continuations::new(),
+            )
+            .expect("a face caps the round")
+        };
+        let cap = cap_at(at_the_plate);
+        assert_eq!(cap.faces.len(), 1);
+        assert!(cap.joints.is_empty());
+        let united = cap.unites.expect("the two triangles of the top");
+        assert_eq!(united.keep, cap.faces[0]);
+        assert_ne!(united.with, united.keep);
+        assert_eq!(world.vertex(united.at).point(), Vec3::new(0.0, 10.0, 2.0));
+        let (kept, other) = (world.face(united.keep), world.face(united.with));
+        assert!(kept.surface() == other.surface() && kept.facing() == other.facing());
+        // Both cap points lie in the plane of the top of the plate, one on an edge of each triangle.
+        for (point, face) in cap.points.iter().zip([united.keep, united.with]) {
+            assert!((point.position.z - 2.0).abs() < NEAR, "{:?}", point.position);
+            let edge = point.edge().expect("on an edge of a support");
+            assert!(world.edge(edge).faces().any(|f| f.id() == face));
+        }
+        assert_eq!(cap_at(1 - at_the_plate).unites, None);
     }
 
     #[test]

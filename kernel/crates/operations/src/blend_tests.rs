@@ -6348,6 +6348,54 @@ fn block_with_a_pad_beside_its_concave_edge(world: &mut World, merged: bool) -> 
     (body, edge_through(world, body, Vec3::new(3.0, 8.0, height / 2.0)))
 }
 
+/// A plate 10 by 10 and 2 thick with a gable roof 6 long on it, a triangle of the width of the plate with its apex
+/// over the side y = 10 of the plate: the body and the ridge, from (0, 10, 2) to (0, 10, 8). The top of the plate
+/// shows as two triangles beside the roof, which meet in the point where the ridge ends.
+pub(crate) fn gable_on_a_plate(world: &mut World) -> (BodyId, EdgeId) {
+    let plate = block(world, 1, Vec3::new(-5.0, 0.0, 0.0), Vec3::new(5.0, 10.0, 2.0));
+    let roof = prism_at(world, 2, &[(-5.0, 0.0), (5.0, 0.0), (0.0, 10.0)], 2.0, 6.0);
+    let united = world
+        .boolean(plate, &[roof], BoolOp::Unite)
+        .expect("the roof on the plate");
+    world.merge_faces_along(&united.edges);
+    name_all(world);
+    let ridge = edge_between(world, plate, Vec3::new(0.0, 10.0, 2.0), Vec3::new(0.0, 10.0, 8.0));
+    (plate, ridge)
+}
+
+#[test]
+fn two_faces_on_one_plane_that_meet_at_the_end_of_a_ridge_cap_its_round_as_one_face() {
+    // A plate 10 by 10 and 2 thick, and on it a gable roof 6 long: a triangle of the width of the plate with its apex
+    // over the far side of the plate. The top of the plate shows as two triangles beside the roof, which meet in the
+    // point where the ridge ends; the side of the plate lies between them around that point. The round of the ridge
+    // is capped there by the top of the plate, by both triangles as one face: they are united under its end.
+    //
+    // The roof planes stand at α = 2 · atan(1/2) to each other, and the round takes r² · (cot(α/2) − (π − α)/2) =
+    // r² · (2 − (π − α)/2) along the ridge, between two planes across it.
+    let r = 1.0;
+    let mut world = World::new();
+    let (plate, ridge) = gable_on_a_plate(&mut world);
+    let before = world.body(plate).faces().count();
+    let on_the_top = |world: &World| {
+        world
+            .body(plate)
+            .faces()
+            .filter(|f| {
+                f.lanes()
+                    .all(|l| l.start_vertex().is_some_and(|v| (v.point().z - 2.0).abs() < 1e-9))
+            })
+            .count()
+    };
+    assert_eq!(on_the_top(&world), 2, "two triangles of the top beside the roof");
+    let result = fillet(&mut world, plate, &[(vec![ridge], r)]).expect("the round of the ridge");
+    assert_eq!(result.faces.len(), 1);
+    assert_eq!(on_the_top(&world), 1, "one face of the top under the end of the round");
+    assert_eq!(world.body(plate).faces().count(), before, "one face more, one fewer");
+    let alpha = 2.0 * atan2(1.0, 2.0);
+    let lost = r * r * (2.0 - (PI - alpha) / 2.0) * 6.0;
+    assert_valid_with_volume(&mut world, plate, 200.0 + 300.0 - lost);
+}
+
 #[test]
 fn a_support_that_goes_on_past_the_end_of_the_chain_carries_the_round_as_far_as_it_reaches() {
     // The round of r = 6 of the concave edge touches the wall y = 8 at x = −3. The edge ends with the top at z = 6, but

@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-16-001123 ("Fillet 2 not building"): the ridge between two roof planes on the back of a fin, rounded with r = 5. At its end five faces meet, two of them triangles of the slanted back of the fin that touch only in that point, the top strip of the fin between them. Both triangles cap the round as one face: under its end they are united.'
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 31
+vertices = 21
+genus = 0
+volume = 488885.07618729695
+area = 61552.996343198036
+centroid = [30.62356030491514, 0.0000000000000005145550028527788, 23.49452589317355]
