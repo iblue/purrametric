@@ -862,8 +862,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.threePointArc': 'Anfang und Ende klicken, dann einen Punkt, durch den der Bogen läuft.',
   'hint.tool.text': 'Klicken, wo der Text beginnt, dann tippen. Der Punkt über dem Anfang dreht und skaliert den Text.',
   'hint.tool.spline':
-    'Die Punkte klicken, durch die die Kurve läuft; Doppelklick oder Enter beendet sie, ein Klick auf den ersten ' +
-    'Punkt schließt sie.',
+    'Die Punkte klicken, durch die die Kurve läuft; Doppelklick, Enter oder Esc beendet sie, ein Klick auf den ' +
+    'ersten Punkt schließt sie.',
   'hint.tool.point': 'Klicken, um einen Punkt zu setzen.',
   'hint.tool.dimension':
     'Kreis oder Bogen, zwei Punkte, Punkt und Linie oder zwei Linien klicken; für die Länge einer Linie sie und dann ' +

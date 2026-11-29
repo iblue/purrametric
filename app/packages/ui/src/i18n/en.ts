@@ -832,8 +832,8 @@ export const en = {
   'hint.tool.arc': 'Click the centre, the start and the end. The pointer’s motion sets the direction.',
   'hint.tool.tangentArc': 'Click the end of a line or an arc, or anywhere on a curve, then the end of the arc.',
   'hint.tool.spline':
-    'Click the points the curve runs through; double-click or press Enter to end it, click the first point to ' +
-    'close it.',
+    'Click the points the curve runs through; a double click, Enter or Esc ends it, a click on the first point ' +
+    'closes it.',
   'hint.tool.text': 'Click where the text begins, then type. The point above the start turns and scales the text.',
   'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',

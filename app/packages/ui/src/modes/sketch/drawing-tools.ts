@@ -633,25 +633,26 @@ function splineDraft(clicks: Clicks, cursor: Snap, context: ToolContext): Sketch
 }
 
 /**
- * A spline through fit points: every click adds a fit point; a double click or Enter ends it at the last one, a click on
- * the first fit point closes it. The kernel previews the spline that would end at the pointer, as the kernel defines the
- * curve; the tool draws nothing of its own. Its ends are natural: the kernel's spline takes end derivatives, which this
- * tool does not set.
+ * A spline through fit points: every click adds a fit point; a double click, Enter or Escape ends it at the last one, as
+ * they end a chain of lines, and a click on the first fit point closes it. What follows the pointer is never kept: with
+ * fewer clicks than an open spline has fit points, Escape drops them and Enter or a double click waits for more; Escape
+ * without clicks leaves the tool. The kernel previews the spline that would end at the pointer, as the kernel defines
+ * the curve; the tool draws nothing of its own. Its ends are natural: the kernel's spline takes end derivatives, which
+ * this tool does not set.
  */
 export const SPLINE_TOOL: SketchTool<Clicks> = {
   id: 'spline',
   initial: () => [],
   handle(state, event, context) {
+    const ends = state.length >= OPEN_SPLINE_POINTS;
     switch (event.type) {
       case 'escape':
-        return escape(state.length > 0, []);
+        return ends ? { state, effects: [send(splineBatch(state, false, context))] } : escape(state.length > 0, []);
       case 'applied':
         return stay([]);
       case 'enter':
       case 'doubleClick':
-        return state.length >= OPEN_SPLINE_POINTS
-          ? { state, effects: [send(splineBatch(state, false, context))] }
-          : stay(state);
+        return ends ? { state, effects: [send(splineBatch(state, false, context))] } : stay(state);
       case 'refused':
       case 'move':
       case 'up':

@@ -551,6 +551,23 @@ describe('SPLINE_TOOL', () => {
     ]);
   });
 
+  it('ends an open spline through its clicks on Escape, as Enter does, and drops what follows the pointer', () => {
+    const clicks = [event('down', free(0, 0)), event('down', free(4, 3)), event('move', free(9, 9))];
+    const escaped = run(SPLINE_TOOL, [...clicks, { type: 'escape' }]);
+    expect(batch(escaped.effects)).toEqual(batch(run(SPLINE_TOOL, [...clicks, { type: 'enter' }]).effects));
+    expect(batch(escaped.effects).at(-1)).toMatchObject({
+      geometry: { type: 'interpolatingSpline', points: [created(0), created(1)], ends: open },
+    });
+    escaped.instance.handle({ type: 'applied', created: [] }, context());
+    expect(escaped.instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
+  });
+
+  it('drops a single click on Escape, then leaves', () => {
+    const { effects, instance } = run(SPLINE_TOOL, [event('down', free(0, 0)), { type: 'escape' }]);
+    expect(effects).toEqual([]);
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
+  });
+
   it('closes on a click on its first point and shares a point it snapped to', () => {
     const { effects } = run(SPLINE_TOOL, [
       event('down', snapped(0, 0, { kind: 'point', point: 2 })),
