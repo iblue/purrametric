@@ -134,5 +134,8 @@ fn a_round_runs_out_where_a_fill_meets_its_mirror_tangentially() {
     let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
     let built = part.regenerate(0);
     assert!(built.is_ok(), "the part builds: {:?}", built.err().map(|f| f.error));
-    assert_eq!(part.features().last().map(|f| f.name().to_text()), Some("Fillet 4".to_string()));
+    assert_eq!(
+        part.features().last().map(|f| f.name().to_text()),
+        Some("Fillet 4".to_string())
+    );
 }
