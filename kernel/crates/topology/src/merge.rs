@@ -214,6 +214,81 @@ impl World {
         ends
     }
 
+    /// Unites `remove` with `keep` at `vertex`, where the two faces touch without sharing an edge there: the loop of
+    /// `remove` through the vertex is spliced into the loop of `keep` through it, so that the one loop passes the
+    /// vertex twice; the other loops of `remove` become loops of `keep`, and `remove` goes. E.g. two triangles of one
+    /// plane that meet in a point at the end of a round that both cap: rerouted past the vertex along the cap, the
+    /// loop bounds one connected face.
+    ///
+    /// The loop of `keep`, running X a b with a the lane that ends at the vertex, becomes X a Y b with Y the loop of
+    /// `remove` from the lane that leaves the vertex around to the lane that ends at it. `keep` keeps its ID, surface,
+    /// facing and blend, and gets [`Name::merged_or_single`] of both names. No edge and no vertex changes.
+    ///
+    /// The local invariants hold afterwards. The united face is two regions that meet in one point, which the formula
+    /// of Euler and Poincaré counts as two faces: it holds again once the caller has rerouted the loop past the
+    /// vertex ([`World::reroute_loop`]), which the caller does.
+    ///
+    /// # Preconditions
+    /// `keep` ≠ `remove`, both in the same shell, with the same surface and facing; each has exactly one lane that ends
+    /// at `vertex`, and no edge at the vertex has a lane in each. A violation is
+    /// [`pm_errors::BugKind::LocalInvariant`]. That the curves of both faces in the parameter plane meet at the same
+    /// place at the vertex (on a periodic surface they can lie a period apart) is the caller's geometric decision, since
+    /// the topology evaluates no curves.
+    ///
+    /// # Cost
+    /// O(lanes of both faces).
+    pub fn unite_faces_at(&mut self, keep: FaceId, remove: FaceId, vertex: VertexId) {
+        let (k, r) = (self.faces.get(keep), self.faces.get(remove));
+        let names = [k.name.clone(), r.name.clone()];
+        let fail = |detail: &str| -> ! { local_invariant(&names, detail.to_string()) };
+        if keep == remove {
+            fail("a face is united with another one");
+        }
+        if k.shell != r.shell {
+            fail("united faces lie in the same shell");
+        }
+        if k.surface != r.surface || k.facing != r.facing {
+            fail("united faces have the same surface and facing");
+        }
+        let ending_at = |world: &World, face: FaceId| -> Vec<LaneId> {
+            world
+                .face(face)
+                .lanes()
+                .filter(|l| l.end_vertex().is_some_and(|v| v.id() == vertex))
+                .map(|l| l.id())
+                .collect()
+        };
+        let (&[a], &[c]) = (ending_at(self, keep).as_slice(), ending_at(self, remove).as_slice()) else {
+            fail("each of two faces united at a vertex has exactly one lane that ends there");
+        };
+        let shares_an_edge = self
+            .vertex(vertex)
+            .edges()
+            .any(|e| e.faces().any(|f| f.id() == keep) && e.faces().any(|f| f.id() == remove));
+        if shares_an_edge {
+            fail("faces united at a vertex share no edge there");
+        }
+        let (into, round) = (self.lanes.get(a).r#loop, self.lanes.get(c).r#loop);
+        // The loop of `remove` from the lane after c, which leaves the vertex, around to c.
+        let (_, from_c) = self.arcs(round, c, c);
+        let leaving: Vec<LaneId> = from_c[1..].iter().copied().chain([c]).collect();
+        let (_, from_a) = self.arcs(into, a, a);
+        let mut lanes: SmallList<LaneId, LOOP_LANES_INLINE> = SmallList::from_slice(&[a]);
+        for &lane in &leaving {
+            lanes.push(lane);
+            self.lanes.get_mut(lane).r#loop = into;
+        }
+        for &lane in &from_a[1..] {
+            lanes.push(lane);
+        }
+        self.loops.get_mut(into).lanes = lanes;
+        self.drop_loop(round);
+        let rest = self.faces.get(remove).loops.clone();
+        self.move_loops(remove, keep, rest.as_slice());
+        self.faces.remove(remove);
+        self.faces.get_mut(keep).name = Name::merged_or_single(names.to_vec());
+    }
+
     /// Merges the two edges at `vertex`, which has no other edge, into `keep`, the inverse of [`World::split_edge`]:
     /// `keep` grows over the other edge to its far vertex, which it reaches at the parameter `t` of its own curve
     /// (t > t1 if `keep` ends at `vertex`, t < t0 if it starts there); the other edge, its lanes and `vertex` go. The

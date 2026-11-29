@@ -2796,6 +2796,133 @@ fn split_top(world: &mut World) -> (BodyId, FaceId, FaceId) {
     (body, top, new)
 }
 
+/// The top of a cube split into four triangles about its centre: the body, the centre, and the triangles in the
+/// order of the top edges they stand on, from corner 4 to 5, 5 to 7, 7 to 6 and 6 to 4. Opposite ones touch only
+/// at the centre.
+fn fanned_top(world: &mut World) -> (BodyId, VertexId, [FaceId; 4]) {
+    let (body, top, new) = split_top(world);
+    let centre = (corner(4) + corner(7)) * 0.5;
+    let middle = world.add_vertex(centre, None, None);
+    let diagonal = world
+        .face(top)
+        .lanes()
+        .map(|l| l.edge())
+        .find(|e| e.faces().any(|f| f.id() == new))
+        .expect("the two pieces share the diagonal")
+        .id();
+    world
+        .split_edge(diagonal, corner(4).dist(centre), middle)
+        .expect("an edge with vertices");
+    let spoke = |world: &mut World, from: Vec3, to: Vec3| {
+        let line = Curve::Line(Line::new(from, (to - from).normalized().expect("not zero")));
+        let (a, b) = (vertex_at(world, body, from), vertex_at(world, body, to));
+        LaneSpec {
+            edge: world.add_edge(line, 0.0, from.dist(to), Some(a), Some(b), None, None),
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        }
+    };
+    let holds = |world: &World, face: FaceId, p: Vec3| {
+        world
+            .face(face)
+            .lanes()
+            .any(|l| l.start_vertex().is_some_and(|v| v.point() == p))
+    };
+    let (with_5, with_6) = if holds(world, top, corner(5)) {
+        (top, new)
+    } else {
+        (new, top)
+    };
+    let path = vec![spoke(world, corner(5), centre)];
+    let (from, to) = (lane_from(world, with_5, corner(5)), lane_from(world, with_5, centre));
+    let beside_5 = world.split_face(with_5, from, to, path, &[]);
+    let path = vec![spoke(world, centre, corner(6))];
+    let (from, to) = (lane_from(world, with_6, centre), lane_from(world, with_6, corner(6)));
+    let beside_6 = world.split_face(with_6, from, to, path, &[]);
+    let on = |world: &World, a: Vec3, b: Vec3| {
+        [with_5, beside_5, with_6, beside_6]
+            .into_iter()
+            .find(|&f| holds(world, f, a) && holds(world, f, b))
+            .expect("a triangle on every edge of the top")
+    };
+    let triangles = [
+        on(world, corner(4), corner(5)),
+        on(world, corner(5), corner(7)),
+        on(world, corner(7), corner(6)),
+        on(world, corner(6), corner(4)),
+    ];
+    (body, middle, triangles)
+}
+
+#[test]
+fn uniting_two_faces_at_a_vertex_splices_their_loops_and_cutting_the_pinch_away_leaves_one_face() {
+    let mut world = World::new();
+    let (body, middle, [front, right, back, left]) = fanned_top(&mut world);
+    assert_valid(&world, body, 0);
+    let centre = world.vertex(middle).point();
+    world.unite_faces_at(front, back, middle);
+    // Two regions that meet in a point count as two faces: until the pinch is cut away the formula of the shell is
+    // off by that one, and nothing else is.
+    let findings = world.check_topology(CheckScope::Operation);
+    assert!(
+        matches!(
+            findings.as_slice(),
+            [CheckError::EulerPoincare { characteristic: 1, .. }]
+        ),
+        "{findings:?}"
+    );
+    assert!(world.faces().try_get(back).is_none());
+    // One loop through the centre twice: the loop of the front triangle, with that of the back one where it passes
+    // the centre.
+    let corners = |world: &World| -> Vec<Vec3> {
+        world
+            .face(front)
+            .lanes()
+            .map(|l| l.start_vertex().expect("a vertex").point())
+            .collect()
+    };
+    assert_eq!(world.face(front).loops().count(), 1);
+    let around = corners(&world);
+    let start = around.iter().position(|&p| p == corner(4)).expect("corner 4");
+    let from_4: Vec<Vec3> = (0..around.len()).map(|i| around[(start + i) % around.len()]).collect();
+    assert_eq!(from_4, vec![corner(4), corner(5), centre, corner(7), corner(6), centre]);
+    // The triangle on the right goes, and the loop is rerouted past the centre along the top edge it stood on: one
+    // connected face again, and the shell is closed.
+    let edge = world
+        .face(right)
+        .lanes()
+        .map(|l| l.edge())
+        .find(|e| e.vertices().all(|v| v.id() != middle))
+        .expect("the top edge of the triangle")
+        .id();
+    world.remove_face(right);
+    let from = lane_from(&world, front, corner(5));
+    let to = world.lane(from).next().id();
+    let direction = if world.edge(edge).start().expect("a vertex").point() == corner(5) {
+        Direction::Along
+    } else {
+        Direction::Against
+    };
+    let path = vec![LaneSpec {
+        edge,
+        direction,
+        pcurve: pcurve(),
+    }];
+    world.reroute_loop(front, from, to, path);
+    assert_valid(&world, body, 0);
+    assert!(world.faces().try_get(left).is_some());
+    assert_eq!(corners(&world).len(), 5);
+}
+
+#[test]
+fn uniting_faces_that_share_an_edge_at_the_vertex_or_are_the_same_is_a_bug() {
+    let mut world = World::new();
+    let (_, middle, [front, right, _, _]) = fanned_top(&mut world);
+    let mut same = world.clone();
+    Bug::guard(move || same.unite_faces_at(front, front, middle)).expect_err("the same face");
+    Bug::guard(move || world.unite_faces_at(front, right, middle)).expect_err("neighbours across an edge");
+}
+
 #[test]
 fn merging_the_two_pieces_of_a_split_face_restores_it() {
     let mut world = World::new();
