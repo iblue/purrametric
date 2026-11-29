@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use pm_numerics::{Vec2, Vec3};
 
-use super::{BlendDefinition, BlendStart, SectionCircle, SectionPoint, SectionShape, chunk_end_of};
-use crate::blend::{BlendSection, BlendSupport, ContactPoint};
+use super::{BlendDefinition, BlendGuide, BlendStart, SectionCircle, SectionPoint, SectionShape, chunk_end_of};
+use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law};
 use crate::curve::Curve;
-use crate::eval::SurfaceEval;
+use crate::eval::{CurveEval, SurfaceEval};
 
 impl BlendDefinition {
     /// The left support, at negative place on the cross section.
@@ -42,6 +42,41 @@ impl BlendDefinition {
     /// O(1).
     pub fn edge(&self) -> &Curve {
         &self.edge
+    }
+
+    /// The curve whose normal planes carry the balls ([`BlendGuide`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn guide(&self) -> &BlendGuide {
+        &self.guide
+    }
+
+    /// The same definition with the cross sections carried by the normal planes of `spine` instead of the edge
+    /// ([`BlendGuide::Spine`]); the start between the run-outs then holds the parameters of the contact points of the
+    /// cross section there, which is solved with the full radius.
+    ///
+    /// # Preconditions
+    /// The cross section is a circle of constant radius, both supports are surfaces, the edge is open and the start
+    /// lies between run-outs: a curve through the centres of balls of one radius that touch two surfaces, which
+    /// ends where the blend ends. `spine` passes through those centres and is defined over [t0, t1].
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn guided_by_spine(mut self, spine: Curve) -> BlendDefinition {
+        assert!(
+            matches!(self.section.as_ref(), BlendSection::Circular(Law::Constant(_)))
+                && matches!(self.left, BlendSupport::Surface(..))
+                && matches!(self.right, BlendSupport::Surface(..))
+                && self.edge.period().is_none()
+                && matches!(self.start, BlendStart::RunOuts(_)),
+            "a spine guides a ball of one radius between two surfaces along an open edge that runs out, got {:?} \
+             from {:?}",
+            self.section,
+            self.start
+        );
+        self.guide = BlendGuide::Spine(Arc::new(spine));
+        self
     }
 
     /// The start t0 of the range of the face on the edge.
@@ -191,7 +226,7 @@ mod tests {
 
     use super::*;
     use crate::blend::{Law, NormalSide, Sample};
-    use crate::blend_surface::BlendSurfaceError;
+    use crate::blend_surface::{BlendRunOuts, BlendSurfaceError, RunOutEnd};
     use crate::circle::Circle;
     use crate::frame::Frame;
     use crate::line::Line;
@@ -289,6 +324,45 @@ mod tests {
         };
         assert!(over(TAU).is_closed());
         assert!(!over(3.0).is_closed());
+    }
+
+    /// The box of [`box_definition`] with a start between run-outs at 5, at both ends a contact curve meeting the edge.
+    fn box_between_run_outs() -> BlendDefinition {
+        let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
+        BlendDefinition::new(
+            d.left().clone(),
+            d.right().clone(),
+            d.section().clone(),
+            d.edge().clone(),
+            (0.0, 10.0),
+            BlendStart::RunOuts(BlendRunOuts {
+                start: (5.0, [Vec2::ZERO; 2]),
+                ends: [Some(RunOutEnd::Meets), Some(RunOutEnd::Meets)],
+            }),
+        )
+        .expect("a circle")
+    }
+
+    #[test]
+    fn a_definition_guided_by_its_spine_keeps_its_edge_and_is_another_surface() {
+        let d = box_between_run_outs();
+        assert_eq!(d.guide(), &BlendGuide::Edge);
+        // The line of the centres of the ball of r = 2 in the corner of the box.
+        let spine = Curve::Line(Line::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X));
+        let guided = d.clone().guided_by_spine(spine.clone());
+        assert_eq!(guided.guide(), &BlendGuide::Spine(Arc::new(spine)));
+        assert_eq!(guided.edge(), d.edge());
+        assert_eq!((guided.t0(), guided.t1(), guided.start()), (d.t0(), d.t1(), d.start()));
+        assert!(guided != d, "the guide is part of what the surface is");
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "a spine guides a ball of one radius between two surfaces along an open edge that runs out"
+    )]
+    fn a_spine_of_a_blend_that_does_not_run_out_is_a_violated_precondition() {
+        let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
+        let _ = d.guided_by_spine(Curve::Line(Line::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X)));
     }
 
     #[test]

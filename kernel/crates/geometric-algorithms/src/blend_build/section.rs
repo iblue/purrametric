@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{
-    BlendStart, ContactPoint, CrossSection, DomainLimit, MIN_CHORD_WIDTH, SectionPoint, SectionSolution,
+    BlendGuide, BlendStart, ContactPoint, CrossSection, DomainLimit, MIN_CHORD_WIDTH, SectionPoint, SectionSolution,
 };
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, SolveError, Vec2, Vec3, atan2, classify,
@@ -119,7 +119,7 @@ impl Build<'_> {
         let centre_rate = s.ball_rate + a_rate * c + a * c_rate;
         let rho = sqrt(r * r - c * c);
         let rho_rate = (r * r1 - c * c_rate) / rho;
-        let ed = self.course().derivatives(s.u, 1);
+        let ed = self.edge_course().derivatives(s.u, 1);
         let (to_edge, to_edge_rate) = (ed.at(0) - centre, ed.at(1) - centre_rate);
         let along = a.dot(to_edge);
         let w = to_edge - a * along;
@@ -219,11 +219,14 @@ impl Build<'_> {
     }
 
     /// The cross section of a solution: the characteristic circle of the balls ([`Self::circle_of`]) with both contact
-    /// points on their sides of its shoulder.
+    /// points on their sides of its shoulder; where a spine guides the cross sections ([`BlendGuide::Spine`]), with the
+    /// contact points in their order around the circle, the left one first: the edge lies on its supports only within
+    /// its tolerance, and beside the run-out at which the spine ends the band is narrower than that, so the point of
+    /// the edge tells no side there.
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] where there is no circle ([`Self::circle_of`]), or the contact points lie on the
-    /// wrong sides of the shoulder.
+    /// wrong sides of the shoulder, on a spine in the wrong order.
     pub(super) fn cross_section(&self, s: &SectionSolution) -> Result<CrossSection, SolveError> {
         let circle = self.circle_of(s)?;
         let [vl, vr] = circle.places;
@@ -231,8 +234,19 @@ impl Build<'_> {
         // Each contact point on its side of the shoulder by more than the linear resolution along the circle (the
         // place times the radius); within it the point lies at the shoulder, and the sides are not decided, unless the
         // surface runs out, where both contact points come up to the shoulder.
-        let left = classify(vl * rho, LINEAR_RESOLUTION);
-        let right = classify(vr * rho, LINEAR_RESOLUTION);
+        let (left, right) = match self.definition.guide() {
+            BlendGuide::Edge => (
+                classify(vl * rho, LINEAR_RESOLUTION),
+                classify(vr * rho, LINEAR_RESOLUTION),
+            ),
+            // The width of the band along the circle, against the resolution as each side is: the left contact point
+            // lies before the right one as it lies before the shoulder on the edge.
+            BlendGuide::Spine(_) => match classify((vr - vl) * rho, LINEAR_RESOLUTION) {
+                Comparison::Greater => (Comparison::Less, Comparison::Greater),
+                Comparison::Within => (Comparison::Within, Comparison::Within),
+                Comparison::Less => (Comparison::Greater, Comparison::Less),
+            },
+        };
         // Only over the range of the surface, where its ends are known: a continuation beyond the far end of a surface
         // that runs out at its other end, where the supports become tangent once more, has no section there, like any
         // other surface. No limit section holds the fit at such a place, and the plane of the circle turns freely there
@@ -297,8 +311,11 @@ impl Build<'_> {
     /// The characteristic circle of the balls at the solution `s`, before its contact points are checked against the
     /// shoulder ([`Self::cross_section`]): with a the direction of the motion of the ball, it lies in the plane
     /// perpendicular to a at the offset c = −r·r′ / |M′| from the ball, with radius ρ = √(r² − c²); for a constant
-    /// radius c = 0. The shoulder direction e is the part of edge(u) − centre perpendicular to a, and the place of a
-    /// contact point is its angle about the centre from e, growing towards e × a.
+    /// radius c = 0. The shoulder direction e is the part of edge(u) − centre perpendicular to a, also where a spine
+    /// guides the cross sections ([`BlendGuide::Spine`]), so that the cross sections of a blend that runs over its
+    /// spine have the places v of those of the blend along the edge, at a joint as anywhere; the place of a contact
+    /// point is its angle about the centre from e, growing towards e × a. The ball moves forward along the curve that
+    /// guides the cross sections.
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] where there is no circle: the ball does not move forward along the edge (the edge
@@ -331,7 +348,7 @@ impl Build<'_> {
         }
         let rho = sqrt(s.radius * s.radius - c * c);
         let centre = s.ball + a * c;
-        let to_edge = self.course().eval(s.u) - centre;
+        let to_edge = self.edge_course().eval(s.u) - centre;
         let e = (to_edge - a * a.dot(to_edge))
             .normalized()
             .ok_or(SolveError::NotConverged)?;

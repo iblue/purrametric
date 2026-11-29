@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_geometry::{BlendSection, BlendStart, BlendSupport, DRAWN_CHORDS, Law, SectionSolution};
+use pm_geometry::{BlendGuide, BlendSection, BlendStart, BlendSupport, DRAWN_CHORDS, Law, SectionSolution};
 use pm_numerics::{
     Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Newton, SolveError, TracedPoints, TracedPolyline, Vec2,
     Vec3, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, same_parameter, smaller_exact,
@@ -46,6 +46,40 @@ enum Refused {
     Failed(SolveError),
 }
 
+/// The centres of the balls on both supports at the unknowns of a cross section, and the derivatives of their
+/// difference by the unknowns ([`Build::offsets`]): the first three equations of every system of a cross section.
+///
+/// Invariant: `centres` and `columns` are those of `a` and `b` at the radius they were made for. Established by
+/// [`Build::offsets`].
+pub(super) struct Offsets {
+    /// The left support at its contact point.
+    pub(super) a: SupportPoint,
+    /// The right support at its contact point.
+    pub(super) b: SupportPoint,
+    /// The centre of the ball from the left support and from the right one.
+    pub(super) centres: [Vec3; 2],
+    /// The derivatives of the difference of both centres by (u, v) of the left and of the right support.
+    pub(super) columns: [Vec3; 4],
+}
+
+impl Offsets {
+    /// The values and the Jacobian of the system of a cross section whose fourth equation holds the centre from the
+    /// left support in the plane through `point` perpendicular to the unit vector `normal`: both centres agree, and
+    /// (C_A − point) · normal = 0.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(super) fn equations(&self, point: Vec3, normal: Vec3) -> ([f64; 4], [[f64; 4]; 4]) {
+        let d = self.centres[0] - self.centres[1];
+        let mut jacobian = [[0.0; 4]; 4];
+        for (k, row) in jacobian.iter_mut().take(3).enumerate() {
+            *row = self.columns.map(|c| c.component(k));
+        }
+        jacobian[3] = [self.columns[0].dot(normal), self.columns[1].dot(normal), 0.0, 0.0];
+        ([d.x, d.y, d.z, (self.centres[0] - point).dot(normal)], jacobian)
+    }
+}
+
 impl Build<'_> {
     /// The radius at u and its first two derivatives by u: the course at the fraction f = s(u) / L of the arc length
     /// of the edge from t0, r′ = law′(f) · |E′| / L and r″ = law′(f) · (T · E″) / L, the change of the speed of the
@@ -76,7 +110,7 @@ impl Build<'_> {
         {
             return Ok([law.at(0.0), 0.0, 0.0]);
         }
-        let [s, speed, speed_rate, _] = self.course().arc_length_from(self.definition.t0(), u, 2)?;
+        let [s, speed, speed_rate, _] = self.edge_course().arc_length_from(self.definition.t0(), u, 2)?;
         let f = s / self.data.length();
         let slope = law.derivative(f);
         Ok([
@@ -84,6 +118,26 @@ impl Build<'_> {
             slope * speed / self.data.length(),
             slope * speed_rate / self.data.length(),
         ])
+    }
+
+    /// The centres of the balls of radius `r` on both supports at the unknowns x, with the derivatives of their
+    /// difference by x: the centre on support A is C_A = S_A + σ_A·r·n_A, and the columns of C_A − C_B by (u_A, v_A,
+    /// u_B, v_B) are S_u + σr·n_u, S_v + σr·n_v of A and the negated ones of B. Empty at a pole of a support.
+    ///
+    /// # Cost
+    /// The derivatives of both supports up to the second order.
+    pub(super) fn offsets(&self, x: &[f64; 4], r: f64) -> Option<Offsets> {
+        let a = self.support_point(0, x[0], x[1])?;
+        let b = self.support_point(1, x[2], x[3])?;
+        let (sa, sb) = (self.sigma(0) * r, self.sigma(1) * r);
+        let centres = [a.point + a.normal * sa, b.point + b.normal * sb];
+        let columns = [
+            a.su + a.nu * sa,
+            a.sv + a.nv * sa,
+            -(b.su + b.nu * sb),
+            -(b.sv + b.nv * sb),
+        ];
+        Some(Offsets { a, b, centres, columns })
     }
 
     /// The system of the cross section at u for the unknowns x: values and Jacobian, and with them the centre of the
@@ -98,26 +152,15 @@ impl Build<'_> {
         x: &[f64; 4],
         r: [f64; 3],
     ) -> Option<([f64; 4], [[f64; 4]; 4], [f64; 4], Vec3)> {
-        let a = self.support_point(0, x[0], x[1])?;
-        let b = self.support_point(1, x[2], x[3])?;
-        let (sa, sb) = (self.sigma(0) * r[0], self.sigma(1) * r[0]);
-        let ca = a.point + a.normal * sa;
-        let cb = b.point + b.normal * sb;
+        let o = self.offsets(x, r[0])?;
         let ed = self.course().derivatives(u, 2);
         let speed = ed.at(1).length();
         let t = ed.at(1) * (1.0 / speed);
         let t_rate = (ed.at(2) - t * t.dot(ed.at(2))) * (1.0 / speed);
-        let d = ca - cb;
-        let value = [d.x, d.y, d.z, (ca - ed.at(0)).dot(t)];
-        let (au, av) = (a.su + a.nu * sa, a.sv + a.nv * sa);
-        let (bu, bv) = (b.su + b.nu * sb, b.sv + b.nv * sb);
-        let mut jacobian = [[0.0; 4]; 4];
-        for (k, row) in jacobian.iter_mut().take(3).enumerate() {
-            *row = [au.component(k), av.component(k), -bu.component(k), -bv.component(k)];
-        }
-        jacobian[3] = [au.dot(t), av.dot(t), 0.0, 0.0];
-        let ball_by_u = a.normal * (self.sigma(0) * r[1]);
-        let du = ball_by_u - b.normal * (self.sigma(1) * r[1]);
+        let (value, jacobian) = o.equations(ed.at(0), t);
+        let ca = o.centres[0];
+        let ball_by_u = o.a.normal * (self.sigma(0) * r[1]);
+        let du = ball_by_u - o.b.normal * (self.sigma(1) * r[1]);
         let partial = [
             du.x,
             du.y,
@@ -125,6 +168,58 @@ impl Build<'_> {
             ball_by_u.dot(t) - ed.at(1).dot(t) + (ca - ed.at(0)).dot(t_rate),
         ];
         Some((value, jacobian, partial, ca))
+    }
+
+    /// Newton on the four unknowns from `x0` to the residual `target`, for the equations `equations` (empty at a pole
+    /// of a support): the start clamped into `bounds`, the bounds about it ([`Self::bounds`]), within which Newton
+    /// stays. The solution as Newton leaves it, its parameters on a periodic support not yet unrolled
+    /// ([`Self::on_sheet`]), and the clamped start.
+    ///
+    /// # Preconditions
+    /// `bounds` are the lower and the upper bounds of the unknowns about `x0`, lower ≤ upper.
+    ///
+    /// # Errors
+    /// That of Newton.
+    ///
+    /// # Cost
+    /// One evaluation of `equations` per iteration of Newton.
+    pub(super) fn newton(
+        &self,
+        x0: [f64; 4],
+        (lower, upper): ([f64; 4], [f64; 4]),
+        equations: impl Fn(&[f64; 4]) -> Option<([f64; 4], [[f64; 4]; 4])>,
+        target: f64,
+    ) -> Result<([f64; 4], [f64; 4]), SolveError> {
+        let start = std::array::from_fn(|i| {
+            clamp_exact(
+                x0[i],
+                lower[i],
+                upper[i],
+                "a start value clamped into the bounds of Newton, whose ends are the bounds",
+            )
+        });
+        let x = Newton::solve(
+            |x: &[f64; 4]| equations(x).unwrap_or(([f64::NAN; 4], [[0.0; 4]; 4])),
+            start,
+            lower,
+            upper,
+            target,
+        )?;
+        Ok((x, start))
+    }
+
+    /// The unknowns `x` with the parameters on each support as the representatives next to those of `near`
+    /// ([`Self::support_unrolled`]): a solution on the sheet of its start.
+    ///
+    /// # Cost
+    /// The representative of a parameter per periodic support.
+    pub(super) fn on_sheet(&self, x: [f64; 4], near: [f64; 4]) -> [f64; 4] {
+        let unrolled = |side: usize| {
+            let at = |x: &[f64; 4]| Vec2::new(x[2 * side], x[2 * side + 1]);
+            self.support_unrolled(side, at(&x), at(&near))
+        };
+        let (a, b) = (unrolled(0), unrolled(1));
+        [a.x, a.y, b.x, b.y]
     }
 
     /// The bounds of the unknowns for a Newton from x: where each support by a surface ends near its contact point
@@ -167,22 +262,10 @@ impl Build<'_> {
         Trace::count(Counter::BlendSections, 1);
         let r = self.radius(u)?;
         let (lower, upper) = self.bounds(&x0);
-        let start = std::array::from_fn(|i| {
-            clamp_exact(
-                x0[i],
-                lower[i],
-                upper[i],
-                "a start value clamped into the bounds of Newton, whose ends are the bounds",
-            )
-        });
-        let x = Newton::solve(
-            |x: &[f64; 4]| match self.system(u, x, r) {
-                Some((value, jacobian, _, _)) => (value, jacobian),
-                None => ([f64::NAN; 4], [[0.0; 4]; 4]),
-            },
-            start,
-            lower,
-            upper,
+        let (x, start) = self.newton(
+            x0,
+            (lower, upper),
+            |x: &[f64; 4]| self.system(u, x, r).map(|(value, jacobian, _, _)| (value, jacobian)),
             CORRECTOR_TARGET,
         )?;
         // A residual of the target leaves the solution off by the target times the amplification of the system:
@@ -217,12 +300,7 @@ impl Build<'_> {
             target,
         )
         .unwrap_or(x);
-        let on_sheet = |side: usize| {
-            let near = Vec2::new(start[2 * side], start[2 * side + 1]);
-            self.support_unrolled(side, Vec2::new(corrected[2 * side], corrected[2 * side + 1]), near)
-        };
-        let (ua, ub) = (on_sheet(0), on_sheet(1));
-        let solved = [ua.x, ua.y, ub.x, ub.y];
+        let solved = self.on_sheet(corrected, start);
         // The supports evaluated above serve where the solution kept their place.
         let same = solved.iter().zip(&x).all(|(p, q)| p.to_bits() == q.to_bits());
         let (a, b) = if same {
@@ -538,6 +616,8 @@ impl Build<'_> {
     /// The first cross section, at the start ([`BlendStart`]): at a known cross section solved there with the full
     /// radius; at the edge by continuation in the radius: at radius 0 both contact points are edge(t0), at the seeds;
     /// the radius grows in [`BLEND_MARCH_HALVINGS`] doubling steps from 2⁻ᴷ·r to r, each solved from the one before.
+    /// On a spine ([`BlendGuide::Spine`]) the start between the run-outs holds the contact points of a cross section,
+    /// solved there with the full radius.
     pub(crate) fn first(&self) -> Result<SectionSolution, SolveError> {
         let mut grown = Vec::new();
         let first = self.first_of(&mut grown)?;
@@ -554,10 +634,15 @@ impl Build<'_> {
 
     /// The solution of [`Self::first`]; while a recording runs, `grown` receives the centre at each radius on the way.
     fn first_of(&self, grown: &mut Vec<Vec3>) -> Result<SectionSolution, SolveError> {
-        let (at, seeds) = match *self.definition.start() {
-            BlendStart::Section(u, [a, b]) => return self.solve(u, [a.x, a.y, b.x, b.y]),
-            BlendStart::Edge(seeds) => (self.definition.t0(), seeds),
-            BlendStart::RunOuts(r) => r.start,
+        let (at, seeds) = match (*self.definition.start(), self.definition.guide()) {
+            (BlendStart::Section(u, [a, b]), _) => return self.solve(u, [a.x, a.y, b.x, b.y]),
+            (BlendStart::Edge(seeds), _) => (self.definition.t0(), seeds),
+            // The point of a spine is the centre, from which no ball grows: the start holds the contact points.
+            (BlendStart::RunOuts(r), BlendGuide::Spine(_)) => {
+                let (u, [a, b]) = r.start;
+                return self.solve(u, [a.x, a.y, b.x, b.y]);
+            }
+            (BlendStart::RunOuts(r), BlendGuide::Edge) => r.start,
         };
         self.grown_at(at, seeds, grown)
     }

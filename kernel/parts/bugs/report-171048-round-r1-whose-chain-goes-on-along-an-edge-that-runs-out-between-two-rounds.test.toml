@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-13-171048: Fillet 8 (r = 1) failed with Operation.Blend.Unsupported.RunOut. Its chain goes on by propagation into an edge between two older rounds whose opening falls to nothing at its far end, where the two rounds become tangent. The blend surface along that edge found no cross section close before the tangent end: there the breaks of the edge crowd, and the edge, which lies on its supports only within its tolerance, no longer tells on which side of it the contact points lie. Expected: the surface runs over its spine, the path of the centres of the balls, up to the centre of the limit, and the round runs out in a point."
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 53
+edges = 133
+vertices = 83
+genus = 0
+volume = 7195137.9870897895
+area = 353280.8432365426
+centroid = [-6.242583651568184, -0.11570445449868566, 0.6634205663711227]

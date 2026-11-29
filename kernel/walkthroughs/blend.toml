@@ -295,9 +295,9 @@ stops = [[1.0, "Built"], [0.5, "Operation.Blend.Unsupported.Support"]]
 id = "unsupported-runout"
 title = "Runout"
 group = "error"
-why = "The opening of the edge becomes smooth inside it: the edge would have to be split at that point."
-part = "bugs/partly-revolved-region-rounded-r29-and-r11-then-an-edge-r1"
-stops = [[1.0, "Operation.Blend.Unsupported.RunOut"]]
+why = "The edge that continues the chain tangentially runs out between two rounds that bend away from the ball: the chain cannot go on along it, and nothing caps its end."
+part = "bugs/a-later-round-whose-pieces-changed-their-convexity"
+stops = [[1.5, "Operation.Blend.Unsupported.RunOut"]]
 
 [[case]]
 id = "no-cap"

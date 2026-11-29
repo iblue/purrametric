@@ -1,12 +1,14 @@
 //! The course of the edge of a blend surface ([`BlendCourse`]): its curve as built, and beyond an end of the data of
-//! that curve the pieces that continue it ([`ContinuedPieces`]), read as one curve by the cross sections. The pieces
-//! end where the chunks of the fit do ([`ChunkEnds`]), so that they follow from the definition alone.
+//! that curve the pieces that continue it ([`ContinuedPieces`]), read as one curve. The pieces end where the chunks of
+//! the fit do ([`ChunkEnds`]), so that they follow from the definition alone. The cross sections read the course of
+//! their guide ([`BlendCourse::guiding`]): that of the edge, or the spine in its place over the domain of the edge.
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, SolveError, Vec3, compare_exact, compare_parameters};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Range, SolveError, Vec3, compare_exact, compare_parameters};
 
-use super::{BlendData, BlendDefinition, chunk_end_of};
+use super::{BlendData, BlendDefinition, BlendGuide, chunk_end_of};
+use crate::blend::foot_on_edge;
 use crate::continued::{ContinuedPieces, Holder, PieceEnds};
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
@@ -42,18 +44,24 @@ impl PieceEnds for ChunkEnds {
     }
 }
 
-/// The edge of a blend surface as the cross sections read it: the curve as built within the data of its curve, the
-/// pieces of its continuation beyond them, where its creator gave one. A view of a definition and its data, which the
-/// evaluation and the build of the data read alike.
+/// The edge of a blend surface as it is read along u: the curve as built within the data of its curve, the pieces of
+/// its continuation beyond them, where its creator gave one ([`BlendCourse::of`]); for the cross sections the curve
+/// that guides them ([`BlendCourse::guiding`]), which a spine is in place of the edge: its points, derivatives and
+/// spans are those of the spine, its domain and its length those of the edge, since the shoulder of every cross
+/// section lies towards the edge. A view of a definition and its data, which the evaluation and the build of the data
+/// read alike.
 ///
-/// Invariant: the pieces are those of the data of the definition of the edge. Established by [`BlendCourse::of`].
+/// Invariant: the pieces are those of the data of the definition of the edge, and the spine is that of the definition.
+/// Established by [`BlendCourse::of`] and [`BlendCourse::guiding`].
 ///
 /// # Cost
-/// Two pointers, `Copy`; the pieces of the continuation are built on first use and kept with the data.
+/// Three pointers, `Copy`; the pieces of the continuation are built on first use and kept with the data.
 #[derive(Clone, Copy)]
 pub struct BlendCourse<'s> {
     edge: &'s Curve,
     beyond: Option<&'s ContinuedPieces<ChunkEnds>>,
+    /// The spine read in place of the edge, where it guides the cross sections.
+    spine: Option<&'s Curve>,
 }
 
 impl<'s> BlendCourse<'s> {
@@ -68,6 +76,27 @@ impl<'s> BlendCourse<'s> {
         BlendCourse {
             edge: &definition.edge,
             beyond: data.beyond.as_deref(),
+            spine: None,
+        }
+    }
+
+    /// The course whose normal planes carry the cross sections of `definition` ([`BlendGuide`]): that of the edge
+    /// ([`BlendCourse::of`]), or the spine read in its place over the domain of the edge; the spine is defined wherever
+    /// the edge is.
+    ///
+    /// # Preconditions
+    /// `data` are those of `definition`.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn guiding(definition: &'s BlendDefinition, data: &'s BlendData) -> BlendCourse<'s> {
+        let edge = BlendCourse::of(definition, data);
+        match &definition.guide {
+            BlendGuide::Edge => edge,
+            BlendGuide::Spine(spine) => BlendCourse {
+                spine: Some(spine),
+                ..edge
+            },
         }
     }
 
@@ -83,11 +112,20 @@ impl<'s> BlendCourse<'s> {
             .filter(|_| ContinuedPieces::<ChunkEnds>::needed(self.edge(), t0, t1))
     }
 
-    /// The curve that holds `t`: the edge or a piece of its continuation.
+    /// The curve read at `t`: the spine where it is read in place of the edge, otherwise the curve of the edge that
+    /// holds `t` ([`Self::on_edge`]).
     ///
     /// # Preconditions
     /// t lies in the domain of the course ([`BlendCourse::domain`]).
     fn at(&self, t: f64) -> &'s Curve {
+        self.spine.unwrap_or_else(|| self.on_edge(t))
+    }
+
+    /// The curve of the edge that holds `t`: the edge or a piece of its continuation.
+    ///
+    /// # Preconditions
+    /// t lies in the domain of the course ([`BlendCourse::domain`]).
+    fn on_edge(&self, t: f64) -> &'s Curve {
         let Some(pieces) = self.beyond else {
             return self.edge();
         };
@@ -122,14 +160,31 @@ impl<'s> BlendCourse<'s> {
         self.at(t).derivatives(t, order)
     }
 
+    /// The foot of `q` on the course over `reach`: the parameter where the plane perpendicular to the course holds
+    /// `q` and the distance of `q` has a minimum, by Newton from `near` ([`crate::blend::foot_on_edge`]). On the course
+    /// of the edge, the parameter of the cross section whose ball has its centre at `q`.
+    ///
+    /// # Preconditions
+    /// The course is defined over `reach`.
+    ///
+    /// # Errors
+    /// As for [`crate::blend::foot_on_edge`]: [`SolveError::Beyond`] where the foot lies beyond an end of `reach`,
+    /// [`SolveError::NotConverged`] or [`SolveError::Singular`] where Newton finds none.
+    ///
+    /// # Cost
+    /// A few evaluations of the second derivatives of the course.
+    pub fn foot(&self, q: Vec3, near: f64, reach: Range) -> Result<f64, SolveError> {
+        foot_on_edge(|t| self.derivatives(t, 2), q, near, reach)
+    }
+
     /// The period of the edge; a closed edge has no ends, and no continuation.
     pub fn period(&self) -> Option<f64> {
         self.edge().period()
     }
 
-    /// The domain of the course over [t0, t1]: that of the edge, continued by the pieces where the data of the edge
-    /// end ([`crate::DomainLimit::EndOfData`]), the request reaches past them by more than the parameter resolution
-    /// and a continuation is given, up to where it ends with its reason.
+    /// The domain of the course over [t0, t1], also where a spine is read: that of the edge, continued by the pieces
+    /// where the data of the edge end ([`crate::DomainLimit::EndOfData`]), the request reaches past them by more than
+    /// the parameter resolution and a continuation is given, up to where it ends with its reason.
     pub fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
         match self.continued(t0, t1) {
             Some(pieces) => pieces.domain(self.edge(), t0, t1),
@@ -137,8 +192,9 @@ impl<'s> BlendCourse<'s> {
         }
     }
 
-    /// The ends of the spans of the course over [t0, t1], with t0 and t1: those of the edge and of each piece over
-    /// its part, the joints between them once, as far as they lie apart in space.
+    /// The ends of the spans of the course over [t0, t1], with t0 and t1: those of the spine where it is read, otherwise
+    /// those of the edge and of each piece over its part, the joints between them once, as far as they lie apart in
+    /// space.
     ///
     /// An end whose point lies within the linear resolution of the end before it, or of the point at t1, is none:
     /// closer than that two points are one, and the span between them is no span of its own. The ends of a range are
@@ -155,9 +211,10 @@ impl<'s> BlendCourse<'s> {
     /// # Cost
     /// The spans of the edge and of the pieces over [t0, t1], and one point per end.
     pub fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
-        let ends = match self.continued(t0, t1) {
-            None => self.edge().spans(t0, t1),
-            Some(pieces) => {
+        let ends = match (self.spine, self.continued(t0, t1)) {
+            (Some(spine), _) => spine.spans(t0, t1),
+            (None, None) => self.edge().spans(t0, t1),
+            (None, Some(pieces)) => {
                 let mut ends: Vec<f64> = Vec::new();
                 for (lo, hi, curve) in pieces.parts(self.edge(), t0, t1) {
                     let skip = usize::from(!ends.is_empty());
@@ -190,7 +247,7 @@ impl<'s> BlendCourse<'s> {
         out
     }
 
-    /// The length of the course over [t0, t1], the sum over its parts.
+    /// The length of the course of the edge over [t0, t1], the sum over its parts.
     ///
     /// # Errors
     /// As for [`CurveEval::length`].
@@ -205,8 +262,8 @@ impl<'s> BlendCourse<'s> {
             .sum()
     }
 
-    /// The arc length from t0 to t and its derivatives by t up to `order` ([`Curve::arc_length_from`]), over the
-    /// parts of the course.
+    /// The arc length of the edge from t0 to t and its derivatives by t up to `order` ([`Curve::arc_length_from`]),
+    /// over the parts of the course of the edge.
     ///
     /// # Errors
     /// As for [`Curve::arc_length_from`].
@@ -216,7 +273,7 @@ impl<'s> BlendCourse<'s> {
         t: f64,
         order: usize,
     ) -> Result<[f64; MAX_DERIVATIVE_ORDER + 1], SolveError> {
-        let curve = self.at(t);
+        let curve = self.on_edge(t);
         let (lo, hi) =
             if compare_exact(t, t0, "a parameter against the start, ordered for the range between") == Ordering::Less {
                 (t, t0)
@@ -244,9 +301,15 @@ impl<'s> BlendCourse<'s> {
 #[cfg(test)]
 mod tests {
 
+    use pm_numerics::{Range, SolveError, Vec3};
+
     use super::super::tests::{circular, seeds};
-    use super::super::{BlendBuild, BlendDefinition, BlendStart};
+    use super::super::{BlendBuild, BlendDefinition, BlendRunOuts, BlendStart, RunOutEnd};
+    use super::BlendCourse;
     use crate::blend::{BlendSupport, Law, NormalSide};
+    use crate::curve::Curve;
+    use crate::line::Line;
+    use crate::test_support::plane;
 
     use crate::test_support::blend_fixtures::box_edge_as_data;
 
@@ -266,5 +329,68 @@ mod tests {
         let alone = BlendBuild::new(definition, None).expect("a hull");
         assert!(continued.data().continues());
         assert!(!alone.data().continues());
+    }
+
+    /// The round of r = 2 of the front y = 0 and the top z = 10 of a box along their edge on x over [0, 10], with a
+    /// start between run-outs, and the line of its centres.
+    fn box_round_and_spine() -> (BlendDefinition, Curve) {
+        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+        let definition = BlendDefinition::new(
+            BlendSupport::Surface(front.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(2.0)),
+            edge.clone(),
+            (0.0, 10.0),
+            BlendStart::RunOuts(BlendRunOuts {
+                start: (5.0, seeds(&front, &top, &edge, 5.0)),
+                ends: [Some(RunOutEnd::Meets), None],
+            }),
+        )
+        .expect("a circle");
+        (definition, Curve::Line(Line::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X)))
+    }
+
+    #[test]
+    fn the_cross_sections_read_the_course_of_their_guide() {
+        let (definition, spine) = box_round_and_spine();
+        let build = BlendBuild::new(definition.clone(), None).expect("a hull");
+        let edge = BlendCourse::guiding(build.definition(), build.data());
+        assert_eq!(edge.eval(3.0), Vec3::new(3.0, 0.0, 10.0), "along the edge, the edge");
+        let guided = BlendBuild::new(definition.guided_by_spine(spine), None).expect("a hull");
+        let on_spine = BlendCourse::guiding(guided.definition(), guided.data());
+        assert_eq!(
+            on_spine.eval(3.0),
+            Vec3::new(3.0, 2.0, 8.0),
+            "over the spine, the spine"
+        );
+        let of_edge = BlendCourse::of(guided.definition(), guided.data());
+        assert_eq!(
+            on_spine.domain(-5.0, 15.0),
+            of_edge.domain(-5.0, 15.0),
+            "over the domain of the edge"
+        );
+        assert_eq!(
+            of_edge.eval(3.0),
+            Vec3::new(3.0, 0.0, 10.0),
+            "the course of the edge stays the edge"
+        );
+    }
+
+    #[test]
+    fn the_foot_of_a_point_is_where_the_normal_plane_of_the_course_holds_it() {
+        let (definition, _) = box_round_and_spine();
+        let build = BlendBuild::new(definition, None).expect("a hull");
+        let course = BlendCourse::of(build.definition(), build.data());
+        let reach = Range::new(0.0, 10.0);
+        // The centre of the ball at 4 lies in the plane of the edge at 4.
+        let foot = course.foot(Vec3::new(4.0, 2.0, 8.0), 5.0, reach).expect("a foot");
+        assert!((foot - 4.0).abs() < 1e-12, "{foot}");
+        // A point beyond the end of the reach has its foot beyond it.
+        assert_eq!(
+            course.foot(Vec3::new(12.0, 2.0, 8.0), 5.0, reach),
+            Err(SolveError::Beyond)
+        );
     }
 }

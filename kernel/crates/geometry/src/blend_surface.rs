@@ -776,21 +776,42 @@ struct BlendFits {
     ends: [Option<DomainLimit>; 2],
 }
 
+/// The curve whose normal planes carry the balls of a blend surface: the cross section at u is the ball whose centre
+/// lies in the plane through the point of this curve at u perpendicular to its tangent there (the fourth equation of
+/// the system of the cross section). The shoulder of its circle, the place 0 of v, lies towards the point of the edge
+/// at u whatever the guide, so that two blends that share a cross section give its points the same places.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BlendGuide {
+    /// The blended edge itself: the plane of the cross section at u is perpendicular to the edge at edge(u), and a
+    /// cross section has each contact point on its side of the shoulder.
+    Edge,
+    /// The spine, a curve through the centres of the balls: the plane of the cross section at u is perpendicular to the
+    /// spine at spine(u), and a cross section has its contact points in their order around the circle. Its creator
+    /// parametrizes it so that its nodes lie at the parameters of the edge whose planes hold the same centres, so that
+    /// u stays the parameter of the edge at the nodes and close to it between them; the surface is the same set of
+    /// circles, only the ball at a u between the nodes moves along the spine. The spine is read over the domain of the
+    /// edge ([`BlendCourse::guiding`]).
+    Spine(Arc<Curve>),
+}
+
 /// What a blend surface is, in the space of its definition: the supports, the cross section, the edge, the range
-/// [t0, t1] of its face and where its first cross section is found, and what follows from these without solving a
-/// cross section. Two surfaces of one definition (and placement) are the same surface ([`PartialEq`] of
-/// [`BlendSurface`]), whatever data they hold.
+/// [t0, t1] of its face, where its first cross section is found and the curve that guides its cross sections
+/// ([`BlendGuide`]), and what follows from these without solving a cross section. Two surfaces of one definition (and
+/// placement) are the same surface ([`PartialEq`] of [`BlendSurface`]), whatever data they hold.
 ///
 /// Invariant: t0 < t1; a start at a cross section lies at t0 or t1, a start between run-outs strictly inside; a chord
 /// ([`BlendSection::Chamfer`]) has constant offsets, lies on no curve and does not run out; the section is no conic
 /// ([`BlendSection::Conic`]), which the procedural surface does not have; `closed` is true exactly
 /// where the edge is periodic and t1 lies one period on from t0 or beyond, within the parameter resolution;
 /// `offset_scale` is [1, 1] for a circle and the two offsets over the larger one for a chord. These derived values
-/// follow from the others alone, without data and without a continuation. Established by [`BlendDefinition::new`].
+/// follow from the others alone, without data and without a continuation. Established by [`BlendDefinition::new`]; a
+/// spine guides only a circle of constant radius between two surfaces along an open edge, with a start between
+/// run-outs, established by [`BlendDefinition::guided_by_spine`].
 ///
 /// # Cost
-/// 560 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), half of it the two
-/// supports by value (136 bytes each: a support surface is held, not shared); the cross section is shared.
+/// 568 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), half of it the two
+/// supports by value (136 bytes each: a support surface is held, not shared); the cross section and the spine are
+/// shared.
 #[derive(Clone)]
 pub struct BlendDefinition {
     left: BlendSupport,
@@ -800,6 +821,8 @@ pub struct BlendDefinition {
     t0: f64,
     t1: f64,
     start: BlendStart,
+    /// The curve whose normal planes carry the balls.
+    guide: BlendGuide,
     /// Whether u is periodic ([`BlendSurface::is_closed`]), derived from the edge and [t0, t1]: every evaluation asks.
     closed: bool,
     /// Per side the distance of the centre from that support as a fraction of the larger one: 1 on both for a circle,
@@ -810,7 +833,7 @@ pub struct BlendDefinition {
 impl BlendDefinition {
     /// The definition of the blend between `left` and `right` along `edge` over [t0, t1] with the cross section
     /// `section`, its first cross section found at `start`, with what follows from these alone: whether u is periodic
-    /// and the scale of the offsets.
+    /// and the scale of the offsets. The edge guides the cross sections ([`BlendGuide::Edge`]).
     ///
     /// # Preconditions
     /// t0 < t1; a start at a cross section lies at t0 or t1; a start between run-outs strictly between them.
@@ -885,6 +908,7 @@ impl BlendDefinition {
             t0,
             t1,
             start,
+            guide: BlendGuide::Edge,
             closed,
             offset_scale,
         })
@@ -937,7 +961,7 @@ pub struct BlendData {
 /// [`BlendSurface::with_chunks`].
 ///
 /// # Cost
-/// 1920 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`): the definition and the
+/// 1928 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`): the definition and the
 /// data by value, the placement and a pointer to the values in place. The fit, built with the surface and shared by
 /// its extensions, holds per span of a chunk the six points of a quintic of the 13 coordinates of the fit (104 bytes
 /// each) and of the 9 of the shape (72 bytes each) and a break of each, 1072 bytes, so about 37 KB for a chunk of 35
@@ -1058,7 +1082,9 @@ pub enum BlendStart {
     Section(f64, [Vec2; 2]),
     /// Inside the range by continuation in the radius as for [`BlendStart::Edge`], since the blend runs out at an end
     /// of the range: the edge has no cross section to grow from there where the supports are tangent, and a contact
-    /// point lies at the shoulder there where a contact curve meets the edge.
+    /// point lies at the shoulder there where a contact curve meets the edge. On a spine ([`BlendGuide::Spine`]),
+    /// whose point is the centre and no point of the supports, the parameters of the start are those of the contact
+    /// points of the cross section there, solved with the full radius.
     RunOuts(BlendRunOuts),
 }
 
@@ -1086,7 +1112,7 @@ pub enum BlendSurfaceError {
 /// 240 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), `Copy`.
 #[derive(Clone, Copy, Debug)]
 pub struct SectionSolution {
-    /// The parameter of the edge.
+    /// The parameter of the cross section, that of its guide ([`BlendGuide`]).
     pub u: f64,
     /// (u, v) on the left support, then on the right one.
     pub x: [f64; 4],
@@ -3365,7 +3391,7 @@ impl SurfaceEval for BlendSurface {
 }
 
 impl PartialEq for BlendDefinition {
-    /// The same supports, cross section, edge, range and start; the derived values follow from these.
+    /// The same supports, cross section, edge, range, start and guide; the derived values follow from these.
     fn eq(&self, o: &BlendDefinition) -> bool {
         self.left == o.left
             && self.right == o.right
@@ -3382,6 +3408,7 @@ impl PartialEq for BlendDefinition {
                 "the definition as stored: the same range is the same surface",
             ) == Ordering::Equal
             && self.start == o.start
+            && self.guide == o.guide
     }
 }
 
@@ -3406,6 +3433,7 @@ impl fmt::Debug for BlendSurface {
             .field("right", &d.right)
             .field("section", &d.section)
             .field("edge", &d.edge)
+            .field("guide", &d.guide)
             .field("t0", &d.t0)
             .field("t1", &d.t1)
             .field("placement", &self.placement)
@@ -3679,7 +3707,7 @@ mod tests {
                 size_of::<[Option<RunOutSection>; 2]>(),
                 size_of::<BlendSurface>()
             ),
-            (560, 136, 1256, 1232, 1920)
+            (568, 136, 1256, 1232, 1928)
         );
         assert_eq!(
             (
@@ -3687,7 +3715,7 @@ mod tests {
                 size_of::<RunOutSection>(),
                 size_of::<SectionSolution>()
             ),
-            (1816, 608, 240)
+            (1824, 608, 240)
         );
         assert_eq!((size_of::<SectionPoint>(), size_of::<SectionShape>()), (104, 72));
     }

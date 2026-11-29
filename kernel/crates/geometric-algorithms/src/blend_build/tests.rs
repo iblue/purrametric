@@ -395,7 +395,7 @@ fn the_ends_where_a_blend_runs_out_name_where_its_supports_touch() {
 /// The quarter of the ellipse of [`tubes_in_a_t`] from its middle to its end below, as a rational cubic NURBS over
 /// [0, 1] (the rational quadratic arc raised by one degree), with the knots `extra` inserted: the same curve with
 /// the same parameter and more spans.
-fn quarter_ellipse_with_knots(tube: f64, extra: &[f64]) -> Curve {
+pub(crate) fn quarter_ellipse_with_knots(tube: f64, extra: &[f64]) -> Curve {
     let corner = std::f64::consts::FRAC_1_SQRT_2;
     // The quadratic arc in homogeneous points (w · P, w), raised: Q₁ = (P₀ + 2 P₁) / 3, Q₂ = (2 P₁ + P₂) / 3.
     let quadratic = [
@@ -419,27 +419,40 @@ fn quarter_ellipse_with_knots(tube: f64, extra: &[f64]) -> Curve {
     Curve::Nurbs(Arc::new(Nurbs::new(knots, points, weights).expect("a regular arc")))
 }
 
-/// The blend of r = `r` between two tubes of radius `tube` in a T along `edge`, a quarter of their ellipse
-/// ([`quarter_ellipse_with_knots`]), which runs out at its end 1, where the tubes touch.
-fn tubes_in_a_t_along(tube: f64, edge: Curve, r: f64) -> BlendSurface {
+/// The definition of the blend of r = `r` between two tubes of radius `tube` in a T along `edge`, a quarter of their
+/// ellipse ([`quarter_ellipse_with_knots`]), which runs out at its end 1, where the tubes touch.
+pub(crate) fn tubes_in_a_t_definition(tube: f64, edge: Curve, r: f64) -> BlendDefinition {
     let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
     let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
     let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));
     let start = (0.5, seeds(&along_y, &along_x, &edge, 0.5));
     let last = seeds(&along_y, &along_x, &edge, 1.0);
-    BlendSurface::new(
+    BlendDefinition::new(
         BlendSupport::Surface(along_y, NormalSide::Positive),
         BlendSupport::Surface(along_x, NormalSide::Positive),
         circular(Law::Constant(r)),
         edge,
-        0.0,
-        1.0,
+        (0.0, 1.0),
         BlendStart::RunOuts(BlendRunOuts {
             start,
             ends: [None, Some(RunOutEnd::Tangent(last))],
         }),
     )
-    .expect("a ball fits along the whole edge")
+    .expect("a circle between two surfaces")
+}
+
+/// The surface of `definition` built along its edge, whatever guides its cross sections by the rule of the build
+/// ([`super::guide::spine_guides`]): the build of the run-out along the edge, which a blend of a radius that varies
+/// takes, on a fixture of constant radius.
+pub(crate) fn along_the_edge(definition: BlendDefinition) -> BlendSurface {
+    super::built(BlendBuild::new(definition, None).expect("a build")).expect("a ball fits along the whole edge")
+}
+
+/// The blend of r = `r` between two tubes of radius `tube` in a T along `edge`, a quarter of their ellipse
+/// ([`quarter_ellipse_with_knots`]), which runs out at its end 1, where the tubes touch, built along the edge: the
+/// fixture of the breaks of the edge beside a run-out.
+fn tubes_in_a_t_along(tube: f64, edge: Curve, r: f64) -> BlendSurface {
+    along_the_edge(tubes_in_a_t_definition(tube, edge, r))
 }
 
 #[test]

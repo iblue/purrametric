@@ -1,11 +1,16 @@
-description = "Bug report 2026-10-30-130238: a region revolved by 2.077 rad, three edges rounded with r = 29 (Fillet 1), one with r = 11 (Fillet 2), then edge 82 between the plane of the profile and the torus of the first round with r = 1 (Fillet 3). Fillet 3 aborted: phase A sampled the opening of edge 89 at t0 + (t1 − t0) · 1, two ulp beyond its end t1 = 94.48670006787317, and its intersection curve took the station for a parameter beyond its reach. The stations are taken with part_bounds now, the last one exactly t1. Fillet 3 then failed with Operation.Blend.NoCap at vertex 43: edge 89 (the round of r = 11 against the torus) continues edge 82 tangentially there, both convex 90°, but its opening falls from 1.5708 at t0 = 47.157 to 2.48e-7 at t1, a run-out, which phase A does not support, so the chain ends at vertex 43. There edge 89 lies along the extension of the chain and caps nothing; the contact curve on the torus stays on it beyond the vertex, and the other one changes its support onto the round of r = 11 just before the end (t = 2.6617 of 2.6623), so that no end face closes the blend. The end now names the reason why the chain does not go on, the refused edge 89. Expected: the failure, until run-outs are supported."
+description = "Bug report 2026-10-30-130238: a region revolved by 2.077 rad, three edges rounded with r = 29 (Fillet 1), one with r = 11 (Fillet 2), then edge 82 between the plane of the profile and the torus of the first round with r = 1 (Fillet 3). Fillet 3 aborted: phase A sampled the opening of edge 89 at t0 + (t1 − t0) · 1, two ulp beyond its end t1 = 94.48670006787317, and its intersection curve took the station for a parameter beyond its reach. The stations are taken with part_bounds now, the last one exactly t1. Fillet 3 then failed with Operation.Blend.NoCap at vertex 43: edge 89 (the round of r = 11 against the torus) continues edge 82 tangentially there, both convex 90°, but its opening falls from 1.5708 at t0 = 47.157 to 2.48e-7 at t1, a run-out, which phase A does not support, so the chain ends at vertex 43. There edge 89 lies along the extension of the chain and caps nothing; the contact curve on the torus stays on it beyond the vertex, and the other one changes its support onto the round of r = 11 just before the end (t = 2.6617 of 2.6623), so that no end face closes the blend. The end now names the reason why the chain does not go on, the refused edge 89. Since 2026-11-29 the blend surface runs over its spine where the supports become tangent, the chain goes on along edge 89 to the run-out, and Fillet 3 builds."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows.
 
-[fails]
-feature = "Fillet 3"
-error = "Operation.Blend.Unsupported.RunOut"
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 32
+edges = 76
+vertices = 46
+genus = 0
+volume = 2213336.15398924
+area = 107297.17533697827
+centroid = [-104.14095804725497, 40.577677572544445, -1.3625668708980445]
 
 [budget.time_ms]
 "Fillet 1" = 440
