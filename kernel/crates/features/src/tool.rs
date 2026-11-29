@@ -817,8 +817,8 @@ fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result
 }
 
 /// `Add` of sheets: the sheets of the scope and the tools knit along the boundary edges they share
-/// ([`OperationsWorld::knit`]), into the body of the first sheet of the scope, and the faces that lie side by side on
-/// one surface across a joined edge merged ([`OperationsWorld::merge_faces_along`]), as a union merges them.
+/// into the body of the first sheet of the scope, the faces that lie side by side on one surface across a joined edge
+/// merged ([`crate::knit::knit_merged`]).
 ///
 /// # Errors
 /// [`ParameterError::NoContact`] with the regions of a tool that shares no boundary edge with the others; the other
@@ -832,11 +832,8 @@ fn add_sheets(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) ->
         .map(|b| (world.body(b).name().clone(), b))
         .collect();
     let bodies: Vec<BodyId> = sheets.iter().map(|&(_, b)| b).collect();
-    // As a union merges the faces of its operands that lie side by side on one surface, so does the knitting.
     let knitted = ctx.operation(OperationKind::Knit, |world| {
-        world
-            .knit(&bodies, false)
-            .inspect(|knitted| world.merge_faces_along(&knitted.joined))
+        crate::knit::knit_merged(world, &bodies, false)
     });
     match knitted {
         Ok(_) => Ok(()),

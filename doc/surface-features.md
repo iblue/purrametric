@@ -425,7 +425,7 @@ Curves from sketch and body may be mixed: a chain may consist of edges of a body
 
 A feature of its own, only on the tab "Surfaces": sheets are sewn into one sheet along their common boundary edges; if the result is closed, it can become a solid.
 
-**Rule:** Knit sews what lies on each other. No face is lost and none arises: two boundary edges on the same curve become one edge with two faces. The result is one body: each selected sheet is afterwards connected with the others. A shell without a boundary edge encloses a volume and can become a solid; its normals then point outward.
+**Rule:** Knit sews what lies on each other. No face arises: two boundary edges on the same curve become one edge with two faces. Two faces that then lie side by side on one surface across a sewn edge become one face named after both, and two edges left alone on one curve at a vertex between them become one edge, as after a union (`OperationsWorld::merge_faces_along` along the sewn edges): a face of the kernel never borders a face on its own surface. The result is one body: each selected sheet is afterwards connected with the others. A shell without a boundary edge encloses a volume and can become a solid; its normals then point outward.
 
 | Position of two boundary edges | Result |
 |---|---|
@@ -438,6 +438,7 @@ A feature of its own, only on the tab "Surfaces": sheets are sewn into one sheet
 | Position of the sheets | Result |
 |---|---|
 | all are connected via common boundary edges | one sheet: the body of the first selected, with its name; the others merge into it |
+| two faces side by side on one surface across a sewn edge (two halves of a planar face, one mirrored) | one face, named after both |
 | one shares a boundary edge with no other | error `Apart` with this sheet; nothing is sewn |
 | one crosses another in the interior of a face, or a boundary ends in the interior of a face | error `Crosses`: that is Trim, not Knit |
 | the faces at a sewn edge are oriented oppositely | the sheet selected later is turned around, the first keeps its side; if the shell cannot be oriented consistently (a Möbius strip), error `NotOrientable` |
@@ -449,7 +450,7 @@ A feature of its own, only on the tab "Surfaces": sheets are sewn into one sheet
 
 **The tolerance** is the sum of the tolerances of the two edges, as everywhere in the kernel. What this kernel builds itself (Planar Surface at the edges of a body, Trim, Extend) lies on each other by construction.
 
-**In the kernel:** `OperationsWorld::knit(sheets, solid)` runs on the arrangement (`arrangement`) that the Boolean also takes: its table of the pairs of objects of two participants, the stamping that splits edges at the vertices of the others and names the pairs of counterparts, and the joining of the pairs (`join`). Each sheet is a participant; between stamping and joining there is no selection, because every face stays. The Boolean still does not admit the union with a sheet (`SheetOperands`): sewing is not a Boolean, because nothing is classified and nothing discarded.
+**In the kernel:** `OperationsWorld::knit(sheets, solid)` runs on the arrangement (`arrangement`) that the Boolean also takes: its table of the pairs of objects of two participants, the stamping that splits edges at the vertices of the others and names the pairs of counterparts, and the joining of the pairs (`join`). Each sheet is a participant; between stamping and joining there is no selection, because every face stays; the feature merges the faces across the sewn edges afterwards, as the union of solids does. The Boolean still does not admit the union with a sheet (`SheetOperands`): sewing is not a Boolean, because nothing is classified and nothing discarded.
 
 | Step | What |
 |---|---|

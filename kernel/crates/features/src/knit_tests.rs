@@ -1,12 +1,12 @@
 //! Tests of the knit feature over the part: walls, a bottom and a lid knit into a solid; an open result as a sheet;
-//! the names that stay; and the failures a user can cause.
+//! the names that stay; faces side by side on one surface merged; and the failures a user can cause.
 
 use pm_analysis::prelude::*;
 use pm_naming::{Name, Reference, Token};
 use pm_operations::KnitError;
 use pm_topology::BodyKind;
 
-use crate::planar_tests::{at_height, box_walls, edges_where, last, planar};
+use crate::planar_tests::{at_height, box_walls, edges_where, last, new_part, planar};
 use crate::tests::rectangle;
 use crate::tool_tests::{reference, region, sketch_on};
 use crate::{
@@ -83,6 +83,40 @@ fn walls_a_bottom_and_a_lid_become_a_solid_under_the_name_of_the_first() {
     faces.sort();
     assert_eq!(faces, faces_before, "every face is the face it was, by its name");
     assert!(body.edges().all(|e| e.name().is_some()) && body.vertices().all(|v| v.name().is_some()));
+}
+
+#[test]
+fn two_planar_surfaces_side_by_side_on_one_plane_become_one_face_with_both_names() {
+    // The squares 10 by 10 at x 0 and 10 on Top, each a planar surface of the region of its own sketch: they share the
+    // edge at x = 10.
+    let mut part = new_part();
+    let mut faces = Vec::new();
+    for x in [0.0, 10.0] {
+        sketch_on(&mut part, BasePlane::Top, &rectangle(x, 0.0, 10.0, 10.0));
+        let boundary = vec![region(&part, 0)];
+        planar(&mut part, boundary).expect("a region bounds a face");
+        let state = last(&part);
+        let world = state.world();
+        let body = world.body(*state.bodies().last().expect("a sheet"));
+        faces.extend(body.faces().map(|f| f.name().clone()));
+    }
+    let sheets = bodies(last(&part));
+    assert_eq!(sheets.len(), 2);
+    let at = knit(&mut part, &sheets, KnitResult::Sheet).expect("the sheets share an edge");
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    assert_eq!(bodies(state), vec![sheets[0].clone()]);
+    let body = world.body(state.bodies()[0]);
+    // One face over both squares, its rim four edges: the two pieces of each long side join at the vertex between
+    // them, which stays alone on one line.
+    assert_eq!(
+        (body.faces().count(), body.edges().count(), body.vertices().count()),
+        (1, 4, 4)
+    );
+    let area = body.area(1e-9).expect("converges");
+    assert!((area - 200.0).abs() < 1e-6, "{area}");
+    let face = body.faces().next().expect("a face");
+    assert_eq!(face.name(), &Name::merged(faces), "the face is named after both");
 }
 
 #[test]
