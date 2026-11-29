@@ -2295,8 +2295,13 @@ mod tests {
             skip_unblendable: false,
         };
         let options = BlendOptions::default();
-        let found =
-            chains(world, body, &[spec], |_| options.propagation.follows_tangents()).expect("the edge can be rounded");
+        let found = chains(
+            world,
+            body,
+            &[spec],
+            (|_| options.propagation.follows_tangents(), options.propagation.kink()),
+        )
+        .expect("the edge can be rounded");
         match trace(world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("one round overlaps nothing"),
@@ -2329,7 +2334,13 @@ mod tests {
             skip_unblendable: false,
         };
         let options = BlendOptions::default();
-        let found = chains(&world, body, &[spec(a, ra), spec(b, rb)], |_| false).expect("the edges can be rounded");
+        let found = chains(
+            &world,
+            body,
+            &[spec(a, ra), spec(b, rb)],
+            (|_| false, crate::blend::NARROW_KINK),
+        )
+        .expect("the edges can be rounded");
         let Tracing::Traced(traced) =
             trace(&world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds")
         else {
@@ -2400,7 +2411,8 @@ mod tests {
             section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
             skip_unblendable: false,
         };
-        let found = chains(&world, body, &[spec], |_| false).expect("the edge can be rounded");
+        let found =
+            chains(&world, body, &[spec], (|_| false, crate::blend::NARROW_KINK)).expect("the edge can be rounded");
         let along = Continuations::new();
         let blend = blend_of_edge(&world, edge, &found[0], &along).expect("a ball fits");
         let traced = traced(&world, body, edge);
@@ -2538,7 +2550,7 @@ mod tests {
                 section: Arc::new(BlendSection::Circular(Law::Constant(RADIUS))),
                 skip_unblendable: false,
             }],
-            |_| false,
+            (|_| false, crate::blend::NARROW_KINK),
         )
         .expect("the edge can be rounded");
         let blend = blend_of_edge(&world, edge, &found[0], &Continuations::new()).expect("a ball fits");
@@ -2587,7 +2599,7 @@ mod tests {
                 section: Arc::new(BlendSection::Circular(Law::Constant(radius))),
                 skip_unblendable: false,
             }],
-            |_| false,
+            (|_| false, crate::blend::NARROW_KINK),
         )
         .expect("the edge can be rounded");
         let blend = blend_of_edge(&world, edge, &found[0], &Continuations::new()).expect("a ball fits");
@@ -2639,7 +2651,7 @@ mod tests {
                 section: Arc::new(BlendSection::Circular(Law::Constant(6.0))),
                 skip_unblendable: false,
             }],
-            |_| false,
+            (|_| false, crate::blend::NARROW_KINK),
         )
         .expect("the edge can be rounded");
         let Tracing::Traced(traced) =

@@ -776,6 +776,7 @@ mod tests {
     use pm_topology::BodyId;
 
     use super::*;
+    use crate::blend::NARROW_KINK;
     use crate::blend::{BlendCell, BlendChainSpec, BlendOptions, blend, definition};
     use crate::boolean_tests::{block, name_all};
 
@@ -910,13 +911,15 @@ mod tests {
                 skip_unblendable: false,
             }]
         };
-        let chains = definition::chains_of_whole_edges(&world, body, &spec(3.0), |_| false).expect("the chain");
+        let chains =
+            definition::chains_of_whole_edges(&world, body, &spec(3.0), (|_| false, NARROW_KINK)).expect("the chain");
         assert_eq!(
             older_rounds(&world, &chains).len(),
             4,
             "the rim goes as a whole, around its mitres"
         );
-        let chains = definition::chains_of_whole_edges(&world, body, &spec(0.5), |_| false).expect("the chain");
+        let chains =
+            definition::chains_of_whole_edges(&world, body, &spec(0.5), (|_| false, NARROW_KINK)).expect("the chain");
         assert!(
             older_rounds(&world, &chains).is_empty(),
             "a smaller ball rolls onto the rim"

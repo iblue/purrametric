@@ -5264,19 +5264,74 @@ fn a_rim_chamfered_with_the_radius_of_its_arcs_ends_in_apices_on_the_top() {
     assert!(matches!(error, BlendError::TooBig(..)), "{error:?}");
 }
 
+/// A prism 10 high whose top rim runs from (0, 0) to (10, 0) and goes on from there at the angle `phi`, 10 long: the
+/// body, the first of the two edges, and the area of its outline.
+fn prism_with_a_kinked_rim(world: &mut World, phi: f64) -> (BodyId, EdgeId, f64) {
+    let far = (10.0 + 10.0 * cos(phi), 10.0 * sin(phi));
+    let body = prism(world, &[(0.0, 0.0), (10.0, 0.0), far, (far.0, 20.0), (0.0, 20.0)]);
+    let edge = edge_between(world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    (body, edge, (far.0 * 20.0) - 10.0 * cos(phi) * far.1 / 2.0)
+}
+
+#[test]
+fn a_chain_goes_on_over_a_kink_as_far_as_its_propagation_takes_it_for_tangential() {
+    // The rim kinks by 3°, between the narrow kink and the wide one. The wedge a round takes has the area
+    // w = (1 − π/4) r² and, about the side of the first edge, the moment M = (5/6 − π/4) r³.
+    //
+    // Read as given, the chain goes on along the second edge and the rounds meet in a mitre: each is shorter by
+    // y · tan(φ/2) at the depth y, and the second longer by y · tan φ at the far wall, which stands at φ to it.
+    // Read as rounded, the chain ends at the kink: the round runs on straight and the side beyond the kink caps it,
+    // at the depth y after y / tan φ, r / tan φ = 9.54 at most, before the far wall.
+    // At half of the narrow kink the chain goes on either way.
+    let r = 0.5;
+    let (wedge, moment) = ((1.0 - PI / 4.0) * r * r, (5.0 / 6.0 - PI / 4.0) * r * r * r);
+    let over_the_kink = |phi: f64| 20.0 * wedge + (tan(phi) - 2.0 * tan(phi / 2.0)) * moment;
+    let up_to_the_kink = |phi: f64| 10.0 * wedge + moment / tan(phi);
+    for (degrees, propagation, goes_on) in [
+        (3.0, Propagation::BodyAsGiven, true),
+        (3.0, Propagation::BodyAsRounded, false),
+        (0.05, Propagation::BodyAsGiven, true),
+        (0.05, Propagation::BodyAsRounded, true),
+    ] {
+        let phi = degrees * PI / 180.0;
+        let mut world = World::new();
+        let (body, edge, area) = prism_with_a_kinked_rim(&mut world, phi);
+        let options = BlendOptions {
+            propagation,
+            ..BlendOptions::default()
+        };
+        let result = fillet_with(&mut world, body, &[(vec![edge], r)], options).expect("the round");
+        let rounds = result
+            .faces
+            .iter()
+            .filter(|&&f| world.face(f).blend().is_some())
+            .count();
+        let lost = if goes_on {
+            over_the_kink(phi)
+        } else {
+            up_to_the_kink(phi)
+        };
+        assert_eq!(rounds, if goes_on { 2 } else { 1 }, "{degrees}°, {propagation:?}");
+        assert_valid_with_volume(&mut world, body, area * 10.0 - lost);
+    }
+}
+
 #[test]
 fn a_slight_kink_in_a_chain_of_chamfers_is_a_sharp_mitre() {
-    // A top rim of two lines with a kink of 3° at (10, 0): within the angle of propagation one chain. The planes meet
-    // in a mitre: the prism at the distance s from the edge is shorter by s · tan(φ/2) at the kink, on each side, so
-    // the triangle with its centroid at s = w/3 loses 2 · (w/3) · tan(φ/2) of the length of both.
+    // A top rim of two lines with a kink of 3° at (10, 0): one chain where the body is read as given, whose wide kink
+    // it lies within. The planes meet in a mitre: the prism at the distance s from the edge is shorter by
+    // s · tan(φ/2) at the kink, on each side, so the triangle with its centroid at s = w/3 loses
+    // 2 · (w/3) · tan(φ/2) of the length of both.
     let phi = 3.0 * PI / 180.0;
     let w = 1.0;
-    let far = (10.0 + 10.0 * cos(phi), 10.0 * sin(phi));
     let mut world = World::new();
-    let body = prism(&mut world, &[(0.0, 0.0), (10.0, 0.0), far, (far.0, 20.0), (0.0, 20.0)]);
-    let area = (far.0 * 20.0) - 10.0 * cos(phi) * far.1 / 2.0;
-    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
-    let result = chamfer(&mut world, body, vec![edge], w, w).expect("the chain over the kink");
+    let (body, edge, area) = prism_with_a_kinked_rim(&mut world, phi);
+    let section = Arc::new(BlendSection::Chamfer(Law::Constant(w), Law::Constant(w)));
+    let options = BlendOptions {
+        propagation: Propagation::BodyAsGiven,
+        ..BlendOptions::default()
+    };
+    let result = blend_sections(&mut world, body, &[(vec![edge], section)], options).expect("the chain over the kink");
     assert_eq!(result.faces.len(), 2, "both edges by propagation");
     let ridge = world
         .face(result.faces[0])

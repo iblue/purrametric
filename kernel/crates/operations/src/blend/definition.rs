@@ -224,7 +224,8 @@ struct Chosen {
 /// - `body`: the body whose edges are blended.
 /// - `specs`: the chains as the caller gives them: their edges, cross sections and whether unblendable edges are
 ///   passed over.
-/// - `propagate`: whether a chain continues along the given tangential edge.
+/// - `propagate`: whether a chain continues along the given tangential edge, and the largest kink at a vertex over
+///   which an edge is tangential, in radians ([`crate::blend::Propagation::kink`]).
 /// - `splits`: receives the splits of edges in the order they happened, also where phase A fails afterwards; the
 ///   errors and the chains name the pieces.
 ///
@@ -245,7 +246,7 @@ pub(super) fn chains(
     world: &mut World,
     body: BodyId,
     specs: &[BlendChainSpec],
-    propagate: impl Fn(EdgeId) -> bool,
+    propagate: (impl Fn(EdgeId) -> bool, f64),
     splits: &mut Vec<EdgePieces>,
 ) -> Result<Vec<Chain>, BlendError> {
     let mut edges: BTreeMap<EdgeId, Chosen> = BTreeMap::new();
@@ -336,7 +337,7 @@ pub(super) fn chains_of_whole_edges(
     world: &World,
     body: BodyId,
     specs: &[BlendChainSpec],
-    propagate: impl Fn(EdgeId) -> bool,
+    propagate: (impl Fn(EdgeId) -> bool, f64),
 ) -> Result<Vec<Chain>, BlendError> {
     let mut splits = Vec::new();
     let chains = chains(&mut world.clone(), body, specs, propagate, &mut splits);
@@ -1023,15 +1024,11 @@ fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId) -> bool {
 /// both sides up to this angle. A round value above it, far from the sharp edges that cap a blend.
 const CREASE_ANGLE: f64 = std::f64::consts::PI / 6.0;
 
-/// The largest kink at a vertex over which a blend with propagation goes on along the next edge, in radians: 5 degrees,
-/// between the tangents of both edges and across the edge between their side faces. The rounds of edges that meet at
-/// such a kink stay two rounds that meet in a mitre ([`links`] and [`continues`] stay exact), but the second edge is
-/// rounded although it was not named. The value lies just above the kinks along which CADFS propagates
-/// and well below those at which it stops.
-const PROPAGATION_ANGLE: f64 = std::f64::consts::PI / 36.0;
-
 /// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,
-/// until none is added. An edge whose own check fails ends the chain there; per end of an edge where that happens,
+/// until none is added. An edge continues a chain also over a kink of the tangents at the vertex up to `kink`, in
+/// radians, and across an edge between the side faces that opens by as much ([`continues_within`]): the rounds of edges
+/// that meet at such a kink stay two rounds that meet in a mitre ([`links`] and [`continues`] stay exact), but the
+/// second edge is rounded although it was not named. An edge whose own check fails ends the chain there; per end of an edge where that happens,
 /// the failure of the check is returned (see [`Chain::refused`]). The failure is kept, not raised: the end of the
 /// chain there is decided in phase B like every other end, and only where no face caps it and no end face closes it
 /// does the blend fail, with this failure.
@@ -1042,7 +1039,7 @@ const PROPAGATION_ANGLE: f64 = std::f64::consts::PI / 36.0;
 fn grow(
     world: &mut World,
     edges: &mut BTreeMap<EdgeId, Chosen>,
-    admit: impl Fn(EdgeId) -> bool,
+    (admit, kink): (impl Fn(EdgeId) -> bool, f64),
     splits: &mut Vec<EdgePieces>,
 ) -> BTreeMap<End, BlendError> {
     let mut refused = BTreeMap::new();
@@ -1061,9 +1058,7 @@ fn grow(
                 .edges()
                 .map(|f| f.id())
                 .filter(|&f| {
-                    f != e
-                        && !edges.contains_key(&f)
-                        && continues_within(world, e, f, v, blended.radius, Some(PROPAGATION_ANGLE))
+                    f != e && !edges.contains_key(&f) && continues_within(world, e, f, v, blended.radius, Some(kink))
                 })
                 .collect();
             let [f] = candidates[..] else {
@@ -1427,6 +1422,7 @@ mod tests {
 
     use super::*;
     use crate::OperationsWorld;
+    use crate::blend::{NARROW_KINK, WIDE_KINK};
     use crate::blend_tests::pentagon_loft;
 
     /// Phase A of the round of radius `r` of `edge` of `body`, and the splits it made.
@@ -1442,7 +1438,7 @@ mod tests {
             skip_unblendable: false,
         }];
         let mut splits = Vec::new();
-        let chains = chains(world, body, &specs, |_| false, &mut splits);
+        let chains = chains(world, body, &specs, (|_| false, NARROW_KINK), &mut splits);
         (chains, splits)
     }
 
@@ -1479,7 +1475,7 @@ mod tests {
             section: Arc::new(BlendSection::Circular(Law::Constant(r))),
             skip_unblendable: false,
         }];
-        chains(world, body, &specs, |_| false, &mut Vec::new()).expect("the edges open")
+        chains(world, body, &specs, (|_| false, NARROW_KINK), &mut Vec::new()).expect("the edges open")
     }
 
     #[test]
@@ -1558,7 +1554,7 @@ mod tests {
             halves[1],
             vertex,
             1.0,
-            Some(PROPAGATION_ANGLE)
+            Some(WIDE_KINK)
         ));
     }
 
@@ -1667,7 +1663,8 @@ mod tests {
             skip_unblendable: false,
         }];
         let mut splits = Vec::new();
-        let chains = chains(&mut world, body, &specs, |_| true, &mut splits).expect("the lower edge and a piece");
+        let chains =
+            chains(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut splits).expect("the lower edge and a piece");
         assert_eq!(splits.len(), 1, "the upper edge splits once");
         assert_eq!(splits[0].edge, upper);
         let place = Vec3::new(10.0, 5.0, 40.0 / 3.0);

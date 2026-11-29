@@ -160,25 +160,37 @@ pub struct BlendChainSpec {
 }
 
 /// Along which tangentially adjoining edges the chains of a blend go on. A round is built on the body as it is when
-/// the round is built; the choice says which body the tangential edges are read from.
+/// the round is built; the choice says which body the tangential edges are read from, and what a tangential edge is
+/// where a chain kinks ([`Propagation::kink`]).
 ///
-/// The two that propagate differ only where chains of different convexity run in two rounds: an edge of the body that
-/// continues a chain of the second round tangentially only over the rim of a round of the first (the line between a
-/// cap and a plate behind the rounded rim of the cap) is no tangential edge of the body as given, and one of the body
-/// as the first round leaves it.
+/// The two that propagate differ in two respects. Where chains of different convexity run in two rounds, an edge of
+/// the body that continues a chain of the second round tangentially only over the rim of a round of the first (the
+/// line between a cap and a plate behind the rounded rim of the cap) is no tangential edge of the body as given, and
+/// one of the body as the first round leaves it. And the body as given is read with the wide kink, the body as rounded
+/// with the narrow one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Propagation {
     /// Along none: the edges given, and in a second round the edges the first round created, which the caller could
     /// not name.
     None,
-    /// Along the tangential edges of the body as it is given. A second round goes on over the edges the first round
-    /// created and no farther.
+    /// Along the tangential edges of the body as it is given, over kinks up to [`WIDE_KINK`]. A second round goes on
+    /// over the edges the first round created and no farther.
     BodyAsGiven,
-    /// Along the tangential edges of the body as the rounds of the blend leave it: as [`Propagation::BodyAsGiven`],
-    /// and a second round goes on along every edge that continues its chains tangentially on the result of the first.
+    /// Along the tangential edges of the body as the rounds of the blend leave it, over kinks up to [`NARROW_KINK`]: a
+    /// second round goes on along every edge that continues its chains tangentially on the result of the first.
     #[default]
     BodyAsRounded,
 }
+
+/// The largest kink of a chain at a vertex over which a blend that reads the body as given goes on along the next edge,
+/// in radians: 5 degrees, between the tangents of both edges and across the edge between their side faces. The rounds
+/// of edges that meet at such a kink stay two rounds that meet in a mitre, but the second edge is rounded although it
+/// was not named.
+pub const WIDE_KINK: f64 = std::f64::consts::PI / 36.0;
+
+/// The largest kink of a chain at a vertex over which every other blend goes on along the next edge, in radians: a
+/// tenth of a degree.
+pub const NARROW_KINK: f64 = std::f64::consts::PI / 1800.0;
 
 impl Propagation {
     /// Whether a chain goes on along the tangential edges of the body it is defined on.
@@ -194,6 +206,16 @@ impl Propagation {
         match self {
             Propagation::None | Propagation::BodyAsGiven => false,
             Propagation::BodyAsRounded => true,
+        }
+    }
+
+    /// The largest kink of a chain at a vertex over which it goes on along the next edge, in radians: what the choice
+    /// takes for tangential. Without propagation it holds for the edges the first round created, which a second round
+    /// goes on over.
+    pub fn kink(self) -> f64 {
+        match self {
+            Propagation::BodyAsGiven => WIDE_KINK,
+            Propagation::None | Propagation::BodyAsRounded => NARROW_KINK,
         }
     }
 }
@@ -681,7 +703,7 @@ fn blend_rounds(
         let mut splits = Vec::new();
         let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
             let follows = |_| options.propagation.follows_tangents();
-            definition::chains(world, body, specs, follows, &mut splits)
+            definition::chains(world, body, specs, (follows, options.propagation.kink()), &mut splits)
         });
         let lineage = Lineage::new(&input, world, &splits);
         let chains = chains.map_err(|error| {
@@ -962,14 +984,8 @@ fn re_blend(
         })
         .collect();
     let mut splits = Vec::new();
-    let new = definition::chains(
-        world,
-        body,
-        &alive,
-        |_| options.propagation.follows_tangents(),
-        &mut splits,
-    )
-    .ok()?;
+    let follows = |_| options.propagation.follows_tangents();
+    let new = definition::chains(world, body, &alive, (follows, options.propagation.kink()), &mut splits).ok()?;
     if new.is_empty() {
         return None;
     }
@@ -993,7 +1009,8 @@ fn re_blend(
                 skip_unblendable: true,
             })
             .collect();
-        order.push(definition::chains(world, body, &spec, |_| false, &mut splits).ok()?);
+        let alone = (|_| false, options.propagation.kink());
+        order.push(definition::chains(world, body, &spec, alone, &mut splits).ok()?);
     }
     let bare = world.clone();
     let mut named = |at: &World, cell: BlendCell| match cell {
@@ -1452,11 +1469,12 @@ fn second_round(
     }
     let mut defined = Vec::new();
     let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
+        let follows = |e| along_the_result || lineage.is_new(e);
         definition::chains(
             world,
             body,
             &pieces,
-            |e| along_the_result || lineage.is_new(e),
+            (follows, options.propagation.kink()),
             &mut defined,
         )
     });
@@ -1735,7 +1753,8 @@ mod tests {
         assert!(!BlendError::ToleranceExceeded(Vec3::ZERO, 0.0).is_unsewn());
     }
 
-    /// The chains of phase A for `edges` of `body`, each with radius `r`.
+    /// The chains of phase A for `edges` of `body`, each with radius `r`, going on along every tangential edge as the
+    /// default of the options reads them.
     fn chains_of(world: &World, body: BodyId, edges: &[EdgeId], r: f64) -> Vec<Chain> {
         let specs: Vec<BlendChainSpec> = edges
             .iter()
@@ -1745,7 +1764,8 @@ mod tests {
                 skip_unblendable: false,
             })
             .collect();
-        definition::chains_of_whole_edges(world, body, &specs, |_| true).expect("blendable edges")
+        let along_all = (|_| true, Propagation::default().kink());
+        definition::chains_of_whole_edges(world, body, &specs, along_all).expect("blendable edges")
     }
 
     #[test]

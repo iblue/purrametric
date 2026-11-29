@@ -1,0 +1,12 @@
+description = "A prism 10 high whose upper side kinks by 3 degrees in the middle, the upper rim of its left half rounded with r = 2 and propagation, the body read as rounded: the kink is wider than the tenth of a degree over which such a chain goes on, so the round ends at the kink. It runs on straight beyond the vertex, and the side of the right half caps it. The same part read as given rounds both halves (round-propagates-over-a-kink-of-three-degrees)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 30604.385657079176
+area = 8676.487665559112
+centroid = [50.033331348949176, 15.305092447777369, 4.992477715984784]
