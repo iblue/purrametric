@@ -1,0 +1,116 @@
+{
+  "test": "bugs/report-135322-round-r1-of-a-sweep-across-four-crease-vertices-with-rounds-between",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 31,
+      "edges": 71,
+      "vertices": 42,
+      "genus": 0,
+      "volume": 60723.02671708019,
+      "area": 16872.55564766512,
+      "centroid": [
+        -0.11977511653391965,
+        40.385229280611064,
+        -7.1236722121659035
+      ],
+      "min": [
+        -15.249906532993396,
+        -15.421317944667514,
+        -76.13630838622768
+      ],
+      "max": [
+        15.951548893932504,
+        100.49670749422111,
+        58.066654671507514
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 3), Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 3))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 3))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 3), Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 3))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3))))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3))) ‹Fillet 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))›",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3)))",
+        "Sweep 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4)",
+        "Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 4)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4)",
+        "Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36,
+        "Projections": 16
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 4344,
+        "QuadratureIntervals": 36,
+        "SurfaceEvaluations": 2575
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 21,
+        "BlendSections": 1237,
+        "Classifications": 252,
+        "CurveEvaluations": 285164,
+        "CurveSurfaceIntersections": 89,
+        "Fits": 108,
+        "IsolationParts": 3070,
+        "LeafCopies": 49,
+        "MarchingSteps": 1912,
+        "NewtonSolves": 20611,
+        "NewtonSteps": 20300,
+        "NotConverged": 214,
+        "Projections": 12962,
+        "QuadratureIntervals": 1113,
+        "RootSteps": 9274,
+        "SurfaceEvaluations": 224379,
+        "SurfaceIntersections": 35
+      }
+    }
+  ]
+}

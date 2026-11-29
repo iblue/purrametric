@@ -158,6 +158,27 @@ pub fn exceeds_local_tolerance(tol: f64) -> bool {
     ) == Ordering::Greater
 }
 
+/// `tol`, at most [`MAX_LOCAL_TOL`], the bound of a stored tolerance: what a vertex or an edge can hold of a reach.
+/// Two places within a reach of each other are one place only as far as a tolerance holds their distance, e.g. where
+/// a curve pierces a surface at a small angle and its place is known along it far worse than the curve.
+///
+/// # Preconditions
+/// `tol` is not NaN.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn capped_tolerance(tol: f64) -> f64 {
+    match compare_exact(
+        tol,
+        MAX_LOCAL_TOL,
+        "a tolerance against the bound of the model: the bound is the contract, a tolerance at it is kept",
+    ) {
+        Ordering::Greater => MAX_LOCAL_TOL,
+        Ordering::Less | Ordering::Equal => tol,
+    }
+}
+
 /// `tol`, at least [`LINEAR_RESOLUTION`], the lower bound of every tolerance: an empty tolerance means this value. Only
 /// for tolerances; a measured deviation reported as such keeps its value.
 ///
@@ -527,6 +548,15 @@ mod tests {
         assert!(!exceeds_local_tolerance(MAX_LOCAL_TOL));
         assert!(!exceeds_local_tolerance(LINEAR_RESOLUTION));
         assert!(exceeds_local_tolerance(MAX_LOCAL_TOL * (1.0 + f64::EPSILON)));
+    }
+
+    #[test]
+    fn a_tolerance_holds_a_reach_up_to_the_bound() {
+        assert_eq!(capped_tolerance(LINEAR_RESOLUTION), LINEAR_RESOLUTION);
+        assert_eq!(capped_tolerance(MAX_LOCAL_TOL), MAX_LOCAL_TOL);
+        // A reach beyond the bound, as the place where a curve grazes a surface has it: the bound.
+        assert_eq!(capped_tolerance(MAX_LOCAL_TOL * 2.5), MAX_LOCAL_TOL);
+        assert_eq!(capped_tolerance(f64::INFINITY), MAX_LOCAL_TOL);
     }
 
     #[test]

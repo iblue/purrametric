@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-16-135322: a sweep whose rim edges meet at four vertices of four edges, the other two slight creases of the side faces, rounded with r = 1. The report said the round did not build. At each vertex the contact curves of the two rounds reach the creases at different places: a round between them joins both across the creases."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 31
+edges = 71
+vertices = 42
+genus = 0
+volume = 60723.02671708019
+area = 16872.55564766512
+centroid = [-0.11977511653391965, 40.385229280611064, -7.1236722121659035]

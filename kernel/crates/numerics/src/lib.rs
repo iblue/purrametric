@@ -74,10 +74,11 @@ mod vector;
 pub use accuracy::{
     ANGULAR_RESOLUTION, CORRECTOR_TARGET, DISPLACEMENT_FACTOR, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL,
     MEASURE_ACCURACY, MIN_FEATURE_FACTOR, MODEL_EXTENT, MODEL_SPACING, NORMAL_ROUNDING, PARAMETER_RESOLUTION,
-    SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, UMBILIC_RESOLUTION, ball_half_angle, compare_parameters,
-    exceeds_local_tolerance, first_order_reach, floored_tolerance, is_regular_within, is_same_curvature_within,
-    is_same_normal_within, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, parameter_resolution_at,
-    parameter_step, same_parameter, second_order_angle, second_order_reach, total_order_key, touch_zone,
+    SKETCH_RESOLUTION, SKETCH_TARGET, TARGET_DIVISOR, TENTH, UMBILIC_RESOLUTION, ball_half_angle, capped_tolerance,
+    compare_parameters, exceeds_local_tolerance, first_order_reach, floored_tolerance, is_regular_within,
+    is_same_curvature_within, is_same_normal_within, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance,
+    parameter_resolution_at, parameter_step, same_parameter, second_order_angle, second_order_reach, total_order_key,
+    touch_zone,
 };
 pub use antiderivative::Antiderivative;
 pub use band::{BAND_MAX_PARTS, Band, BandBounds, BandError, BandPart, Verdict};
