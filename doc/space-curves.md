@@ -16,7 +16,7 @@ The part can be built along curves that do not lie in a plane, and the user can 
 
 ### 1. A sketch is planar or spatial by its unknowns, not by its model
 
-There is one sketch: points, entities that refer to points, constraints, names, derivations, edits, history, solver and diagnosis (`pm-sketch`). Points already have three coordinates in the frame of the sketch. A **planar** sketch holds z = 0 for every point (z is no unknown, as now); a **spatial** sketch has x, y and z of every point as unknowns. Entities and constraints are written once over vectors of three components; in the planar sketch the z column does not exist, so the planar system stays exactly what it is.
+There is one sketch: points, entities that refer to points, constraints, names, derivations, edits, history, solver and diagnosis (`pm-sketch`). Points already have three coordinates in the frame of the sketch. A **planar** sketch holds z = 0 for every point (z is no unknown, as now); a **spatial** sketch has x, y and z of every point as unknowns. Entities and constraints are written once, as conditions on vectors of d components (d = 2 or 3); in the planar sketch the z column does not exist, so the planar system stays exactly what it is.
 
 What needs a plane exists only where there is one:
 
@@ -27,9 +27,45 @@ What needs a plane exists only where there is one:
 | circle, ellipse, polygon, rectangle, slot, text | as now | not present (an arc only from the sketch fillet, as in the previous application); a circle in space needs a plane of its own and is a later step |
 | regions, profiles | as now | none; a spatial sketch yields paths and curves |
 | on a plane | – | point or line on a plane of the model or on x = 0, y = 0, z = 0 of the frame |
-| everything else (coincident, parallel, perpendicular, collinear, equal, midpoint, point on curve, tangent, distance, angle, radius, fix, G1–G3) | as now, z = 0 | the same equation over three components |
+| everything else (coincident, parallel, perpendicular, collinear, equal, midpoint, point on curve, tangent, distance, angle, radius, fix, G1–G3) | as now | the same condition, with the rows of the table below |
 
-The two stages of the derivatives (`quantity.rs`: quantities per entity, residuals per constraint) carry this: the quantities become vectors of three components, a planar point simply has no z gradient. The solver (`GaussNewton` in `pm-numerics`), the weights for dragging, the analysis of redundancy (QR) and the error enum stay one.
+#### The rows of a constraint in d dimensions
+
+Written naively in three components, the planar equations would not survive: a cross product of two directions in the plane has only a z component, so a 3D "parallel" would add two rows that vanish identically in the planar sketch, and the analysis of redundancy would report them. **A constraint's rows are the components of its condition in the space the sketch spans, d = 2 or 3:** a condition at a point (coincident, midpoint, fix, same centre) has d rows; a condition across a direction (parallel, a point on a line, along an axis, tangents parallel) has d − 1 rows, the components across the direction; a scalar condition (a distance, a length, a radius, perpendicular, an angle) has one. At d = 2 the one component across b is cross(a, b) / |b|, exactly today's formula, so the planar rows are today's.
+
+**The basis across a direction is taken when the system is built**, as the signs are today: from the direction of the stored state, the two coordinate axes of the frame other than the one most aligned with it; the rows are those two components of a × b / |b|. It stays fixed during a solve, so the derivatives are exact and the tests against difference quotients hold. It holds as long as a solve does not turn the direction by more than about 45° toward the dropped axis; beyond that the solve fails as `NotConverged` instead of returning a wrong solution, and the next solve (from the moved state) takes the new basis.
+
+| Constraint | Rows in the plane (now) | Rows in space |
+|---|---|---|
+| horizontal / vertical line | 1 (the coordinate across) | 2: along x / along y / along z of the frame, the two coordinates across |
+| horizontal / vertical points | 1 | 2, as for the line |
+| parallel | 1 | 2 |
+| perpendicular | 1 | 1 |
+| collinear | 2 (both points of b on the line of a) | 4 |
+| tangent, line and arc at a common point | 1 (radius ⊥ line) | 2: radius ⊥ line, and the line in the plane of the arc |
+| tangent, two arcs at a common point | 1 (centres and point on a line) | 2: the tangents at the point parallel |
+| tangent anywhere (line and circle, two circles) | as now | – (no circles in space) |
+| G2, G3 of lines and arcs at a common point | as now (lines straight on, arcs one centre) | lines straight on: 2; arcs one centre: 3 |
+| concentric | 2 | 3 (the same centre; arcs in different planes stay allowed) |
+| equal length, equal radius | 1 | 1 |
+| midpoint | 2 | 3 |
+| symmetric about a line | 2 (midpoint on the line, a − b ⊥ line) | 3 (midpoint on the line: 2, ⊥: 1); the mirror in a line of space is the turn by 180° about it, the same as the mirror in the plane |
+| point on a line | 1 | 2 |
+| point on a circle or an arc | 1 (distance from the centre) | 2 (distance, and in the plane of the arc) |
+| fix | 2 | 3 |
+| distance of two points | 1 | 1 |
+| distance of a point from a line | 1, signed, on its side | 1, unsigned: the length across the line; no side in space |
+| distance of two lines | 2 (both ends of b at the distance, on one side) | 3: parallel (2) and one end of b at the unsigned distance (1) |
+| distance in x / in y | 1 | 1, also in z |
+| angle of two lines | 1, signed in the sense of rotation | 1, unsigned in [0, π] |
+| radius, diameter, opening angle of an arc | 1 | 1 (the sense of the arc from start through mid to end, which also gives its plane) |
+| on a plane (new) | – | 1 for a point, 2 for a line |
+| implicit equations of an arc | 2 | 3: also the centre in the plane of start, mid and end |
+| held point of a derivation | 2 | 3 |
+
+The planar rows stay exactly today's, with no change of results. The spatial sketch has no ellipses, circles, polygons, rectangles, slots or texts, so their equations exist only at d = 2.
+
+The two stages of the derivatives (`quantity.rs`: quantities per entity, residuals per constraint) carry this: the quantities become vectors of d components, a planar point has no z gradient. The solver (`GaussNewton` in `pm-numerics`), the weights for dragging, the analysis of redundancy (QR) and the error enum stay one.
 
 **Cost:** the rework of `quantity.rs`, `system.rs` and `constraint.rs` (about 2000 lines) to vectors of three components with the planar case as z = 0; `GRAD_CAPACITY` goes from 4 to 6 (a quantity of an arc depends on two points of three coordinates each), 104 instead of 72 bytes per quantity, still on the stack. The planar sketch must give bit-identical solutions before and after (test against the parts of the library).
 
@@ -94,5 +130,5 @@ Each step is usable on its own and leaves main green.
 
 ## Open points
 
-- **Sign-off of principles 3 to 5.**
+- **Sign-off of principles 3 to 5**, and of the rows of a constraint in d dimensions with its table (principle 1), before the rework of the system starts.
 - Not in this plan: circles and ellipses in the spatial sketch, a spiral in a plane, variable pitch, projected curves and curves from intersections (Project Curve, Edit Curve of the previous application), which come later as curve features of their own.
