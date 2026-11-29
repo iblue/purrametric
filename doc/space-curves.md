@@ -153,6 +153,19 @@ The planar sketch takes objects of the model by derivations: Convert projects th
 1. **For now only what the table names**; the others are refused, as Convert refuses a B-spline edge today. The gap stays until a case needs it.
 2. **A fixed curve as an entity of its own:** a derived entity that carries the curve of its source instead of building it from points, with its ends as derived points. It takes `PointOnCurve` (the distance from its nearest point, by projection), tangency at its ends (its tangent there is given), serves as a piece of a path and as the partner of a bridge. It closes the gap in both kinds of sketch, but needs a residual by projection in the solver, which the solver has not yet.
 
+Chosen: 2 (2026-11-29). The fixed curve in detail:
+
+- **Data:** `FixedCurve { curve, t0, t1, start, end }`: the curve of the source in the coordinates of the sketch over its range, the derived points at its ends (none for a closed curve). It exists only as what Convert yields, in both kinds of sketch: in the planar sketch for a curve whose projection is no line, circle or ellipse (a B-spline edge, an intersection curve: its projection along the normal), in the spatial sketch for a closed circle and every curve that is no line or arc. Every sync replaces its curve with that of the source.
+- **Solver:** no unknowns and no implicit rows; its ends are held as every derived point is.
+- **A point on it** (`PointOnCurve`): the components of p − q(p) across the tangent at q, q(p) its nearest point. In the plane one row, the signed distance along the normal; in space two, across in the basis taken when the system is built from the tangent at the foot of the stored point. q is found by Newton from the parameter of the stored foot, without allocation; the derivative is exact: dq/dp = t tᵀ / (1 − κ (p − q) · n), with t, κ and n of the curve at q.
+- **Tangency** at an end it shares with a line or an arc: the tangent of the other at the common point parallel to the given tangent of the fixed curve there (a line: the components of its direction across it; an arc: its radius perpendicular to it and, in space, the tangent in the plane of the arc). Tangency elsewhere and G2, G3 with a fixed curve are refused (`WrongEntityKind`).
+- **Regions, paths, snapping:** it is a curve like any other (its ends and its points are snap points).
+- **Edits:** as every derived entity, not deleted, split, trimmed or moved on its own (`Derived`).
+- **File:** the curve is kept with the entity, as NURBS (exact for lines, circles, ellipses and NURBS; for a curve on a surface, such as an intersection curve or a helix, a fit within the linear resolution). The file needs it only to solve the sketch when it is read; the first regeneration of the feature replaces it by the curve of its source.
+- **Protocol:** the view of the entity has its ends and its polylines; the UI never adds one.
+
+Open for sign-off: the file as above (instead of keeping only the source and solving the sketch only at the first regeneration), and tangency with a fixed curve only at a shared end.
+
 ## Order of the work
 
 Each step is usable on its own and leaves main green.
