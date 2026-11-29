@@ -25,7 +25,7 @@ use pm_geometry::{
 };
 use pm_naming::{Name, NameBody, Token};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact, larger_exact, same_parameter,
+    Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan2, classify, compare_exact, larger_exact, same_parameter,
 };
 
 use crate::area_sense;
@@ -66,7 +66,7 @@ impl EntityCurve {
     /// # Cost
     /// O(1).
     pub fn parameter_at(&self, at: f64) -> f64 {
-        self.t0 + at * (self.t1 - self.t0)
+        Range::new(self.t0, self.t1).at_fraction(at)
     }
 
     /// The fraction of the range of the curve at the parameter `t`, the inverse of [`EntityCurve::parameter_at`]. On a
@@ -76,7 +76,7 @@ impl EntityCurve {
     /// # Cost
     /// O(1).
     pub fn fraction_at(&self, t: f64) -> f64 {
-        (t - self.t0) / (self.t1 - self.t0)
+        Range::new(self.t0, self.t1).fraction_of(t)
     }
 
     /// The point of the curve in the middle of its range by parameter, in the coordinates of the sketch: a point that

@@ -64,6 +64,7 @@ mod predicates;
 mod quadrature;
 mod range;
 mod roots;
+mod scatter;
 mod sets;
 mod solve;
 mod traced;
@@ -113,6 +114,7 @@ pub use predicates::{in_circle, orient};
 pub use quadrature::{Integrand, KRONROD_EXACT_DEGREE, QUADRATURE_MAX_INTERVALS, Quadrature, QuadratureTarget};
 pub use range::{Meeting, Placement, Range, consecutive_stops, cross_of_ranges, product_of_bounds};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
+pub use scatter::Scatter;
 pub use sets::DisjointSets;
 pub use solve::{
     GN_DAMPING, GN_MAX_SHRINKS, GN_MAX_STEPS, GN_SHRINK, GN_SLIDE_RATIO, GaussNewton, GaussNewtonResult, LeastSquares,

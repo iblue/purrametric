@@ -479,10 +479,12 @@ export const en = {
   'loft.sectionsHint':
     'Pick regions of two or more sketches, in the order the loft runs through them: one section per sketch.',
   'loft.contourSectionsHint':
-    'Pick regions or curves of two or more sketches, in the order the loft runs through them: one section per ' +
-    'sketch, its regions or curves that form one chain. The sections are all closed or all open.',
+    'Pick regions or curves of two or more sketches, or edges, in the order the loft runs through them: one section ' +
+    'per sketch, its regions or curves that form one chain, and one per chain of edges. The sections are all closed ' +
+    'or all open.',
   'loft.start': 'Start',
-  'loft.startHint': 'Optional: pick a corner point of a section where the matching of the sections begins.',
+  'loft.startHint':
+    'Optional: pick a corner point or a vertex at a corner of a section where the matching of the sections begins.',
   'loft.connections': 'Connections',
   'loft.connectionsHint':
     'Drag a handle of a connector along its section to connect points of the sections: the loft runs a side edge ' +
@@ -1199,7 +1201,11 @@ export const en = {
   'error.Image': 'Mirror image, {o0}: {error}',
   'error.Parameter.AngleNotPositive': 'The angle must be greater than 0.',
   'error.Parameter.AngleAboveFullTurn': 'The angle must be at most a full turn (360°).',
-  'error.Parameter.TooFewSections': 'A loft needs regions or curves of at least two sketches, one section per sketch.',
+  'error.Parameter.TooFewSections':
+    'A loft needs at least two sections: regions or curves of two sketches or chains of edges, one section per ' +
+    'sketch or chain.',
+  'error.Parameter.SectionBranches':
+    '{objects} meet at one vertex. The edges of a section form one chain, which cannot branch.',
   'error.Parameter.SectionNotConnected':
     'What is chosen in {o0} forms more than one profile or chain, or holds both regions and curves. A section is ' +
     'one connected profile or one chain of curves.',
@@ -1319,6 +1325,8 @@ export const en = {
   'error.Operation.Loft.TooShort': '{o0} lies too close to the plane of the section before it.',
   'error.Operation.Loft.PieceTooShort':
     'Matching {o0} to its neighbour splits it into a piece shorter than the minimum size.',
+  'error.Operation.Loft.SectionFolds':
+    '{o0} encloses no area seen across the loft: it folds back onto itself. Pick edges that run around once.',
   'error.Operation.Loft.EndsAmbiguous':
     'The open chain of {o0} fits the section before either way round: its ends lie as far from those of that ' +
     'section both ways. Add a guide through the ends of the sections.',

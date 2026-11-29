@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Inserts a sketch on `placement` from `edits` and regenerates it; its index and the names each edit created.
-fn sketch_on(part: &mut Part, placement: PlaneChoice, edits: &[SketchEdit]) -> (usize, Vec<Vec<Name>>) {
+pub(crate) fn sketch_on(part: &mut Part, placement: PlaneChoice, edits: &[SketchEdit]) -> (usize, Vec<Vec<Name>>) {
     sketch_of_batches(part, placement, &[edits.to_vec()])
 }
 
@@ -43,7 +43,7 @@ fn sketch_of_batches(part: &mut Part, placement: PlaneChoice, batches: &[Vec<Ske
 }
 
 /// Inserts a construction plane `distance` above Top and regenerates it; the choice of it for a sketch.
-fn above_top(part: &mut Part, distance: f64) -> PlaneChoice {
+pub(crate) fn above_top(part: &mut Part, distance: f64) -> PlaneChoice {
     let name = part.new_feature_name(Token::Plane);
     let definition = PlaneDefinition::Offset {
         base: PlaneChoice::Base(BasePlane::Top),
@@ -77,7 +77,7 @@ fn loft(
 }
 
 /// Inserts the loft of `profile` from `start` that builds `result` and regenerates from it; its index or the failure.
-fn loft_as(
+pub(crate) fn loft_as(
     part: &mut Part,
     profile: Vec<Reference>,
     start: Option<Reference>,
@@ -97,7 +97,7 @@ fn loft_as(
 }
 
 /// A reference to the object named `name` in the state after the feature at `at`.
-fn reference(part: &Part, at: usize, name: &Name) -> Reference {
+pub(crate) fn reference(part: &Part, at: usize, name: &Name) -> Reference {
     let state = part.state_after(at).expect("computed");
     Reference::new(state, name.clone()).expect("the object exists")
 }
@@ -113,7 +113,7 @@ fn volumes(part: &Part, at: usize) -> Vec<f64> {
 }
 
 /// The names of the faces after the feature at `at` that it created in the role `role`, sorted.
-fn faces_with_role(part: &Part, at: usize, role: Token) -> Vec<Name> {
+pub(crate) fn faces_with_role(part: &Part, at: usize, role: Token) -> Vec<Name> {
     let state = part.state_after(at).expect("computed");
     let feature = part.features()[at].name();
     let mut names: Vec<Name> = state
@@ -132,7 +132,7 @@ fn frustum(h: f64, a: f64, b: f64) -> f64 {
     h / 3.0 * (a + b + sqrt(a * b))
 }
 
-fn assert_close(value: f64, exact: f64) {
+pub(crate) fn assert_close(value: f64, exact: f64) {
     assert!((value - exact).abs() <= 1e-8 * exact, "{value} against {exact}");
 }
 
@@ -206,7 +206,7 @@ fn from_lines(feature: &Name, role: Token, names: &[Vec<Name>]) -> Vec<Name> {
 
 /// The areas of the sheets after the feature at `at`, in the order of the bodies; asserts that every body is an open
 /// sheet.
-fn sheet_areas(part: &Part, at: usize) -> Vec<f64> {
+pub(crate) fn sheet_areas(part: &Part, at: usize) -> Vec<f64> {
     let state = part.state_after(at).expect("computed");
     let world = state.world();
     state
@@ -813,7 +813,7 @@ fn a_failed_loft_names_the_sketch_of_its_section() {
 }
 
 /// The point of the entity named `entity` of the sketch at `sketch` at the fraction `at` of its range.
-fn profile_point(part: &Part, sketch: usize, entity: &Name, at: f64) -> ProfilePoint {
+pub(crate) fn profile_point(part: &Part, sketch: usize, entity: &Name, at: f64) -> ProfilePoint {
     ProfilePoint {
         entity: reference(part, sketch, entity),
         at,
@@ -972,7 +972,7 @@ const OUTLINE_CHORD: f64 = 0.01;
 const OUTLINE_ANGLE: f64 = 0.2;
 
 /// The connectors of the loft at `at` of `part`.
-fn connectors_of(part: &Part, at: usize) -> LoftConnectors {
+pub(crate) fn connectors_of(part: &Part, at: usize) -> LoftConnectors {
     let input = part.state_before(at).expect("computed");
     part.features()[at]
         .loft_connectors(input, OUTLINE_CHORD, OUTLINE_ANGLE)

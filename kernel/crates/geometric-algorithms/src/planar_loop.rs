@@ -4,13 +4,14 @@
 //!
 //! A loop is given in space, not in the coordinates of its plane: the plane enters as its normal and, for the winding,
 //! as the direction of the ray in it. So the curves of a sketch (in its plane z = 0) and the edges of a body (anywhere)
-//! are asked alike.
+//! are asked alike. The area and its centroid are defined for a loop in no plane as well: they are those of its
+//! projection onto the plane of the normal asked with, e.g. its best-fit plane.
 
 use std::cmp::Ordering;
 
 use pm_geometry::{Curve, CurveEval, Line};
 use pm_numerics::{
-    Box3, Comparison, LINEAR_RESOLUTION, Quadrature, SolveError, Vec3, compare_exact, compare_with_tolerance,
+    Box3, Comparison, LINEAR_RESOLUTION, Quadrature, SolveError, Vec3, classify, compare_exact, compare_with_tolerance,
     part_bound,
 };
 
@@ -54,7 +55,8 @@ pub struct PlanarPiece<'a> {
 
 /// A closed loop of pieces of curves in one plane, in the direction of travel.
 ///
-/// Invariant: the pieces lie in one plane and follow each other, the last one returning to the start of the first;
+/// Invariant: the pieces follow each other, the last one returning to the start of the first, and lie in one plane
+/// where the winding is asked (the area and its centroid take the projection of a loop that lies in none);
 /// `corners` holds the points where two pieces meet, in any order, and is empty for a loop of one piece on a closed
 /// curve. Established by the creator.
 #[derive(Clone, Copy, Debug)]
@@ -159,6 +161,95 @@ impl<'a> PlanarLoop<'a> {
             area += if piece.reversed { -forward } else { forward };
         }
         Ok(area)
+    }
+
+    /// The area the loop encloses seen against `normal`, as [`PlanarLoop::signed_area`], with the centroid of that
+    /// area in the plane through `origin` normal to `normal`: of the loop itself where it lies in that plane, of its
+    /// projection onto it otherwise. By Green's theorem in the coordinates (u, v) of that plane along the axes `axes`,
+    /// relative to `origin` and in units of `size`, so that area and moments are of one size and a loop far from the
+    /// origin keeps its digits: the area ∮ u dv and the moments ∬ u dA = ∮ u²/2 dv and ∬ v dA = −∮ v²/2 du, per piece
+    /// and span of its curve by quadrature.
+    ///
+    /// # Parameters
+    /// - `origin`: a point of the plane, best near the loop (e.g. the centre of its points).
+    /// - `axes`: two unit vectors perpendicular to each other and to the normal, the normal their cross product.
+    /// - `size`: the size of the loop, e.g. the diagonal of its box, greater than 0.
+    /// - `target`: the accuracy of the area in mm², shared among the pieces.
+    ///
+    /// # Returns
+    /// The signed area in mm² and the centroid; empty where the area is not surely other than 0 at the accuracy
+    /// reached: no centroid then.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] where the quadrature of a span does not converge.
+    ///
+    /// # Cost
+    /// An adaptive quadrature of three integrands per span of every piece.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::{PI, TAU};
+    ///
+    /// use pm_geometric_algorithms::{PlanarLoop, PlanarPiece};
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A circle of radius 2 about (5, 5, 3) in the plane z = 3, seen from +z down onto the plane z = 0.
+    /// let frame = Frame::new(Vec3::new(5.0, 5.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let pieces = [PlanarPiece { curve: &circle, t0: 0.0, t1: TAU, reversed: false }];
+    /// let ring = PlanarLoop { pieces: &pieces, corners: &[] };
+    /// let (area, centroid) = ring
+    ///     .area_centroid(Vec3::ZERO, [Vec3::X, Vec3::Y], 4.0, 1e-9)
+    ///     .expect("converges")
+    ///     .expect("an area");
+    /// assert!((area - 4.0 * PI).abs() < 1e-7);
+    /// assert!(centroid.dist(Vec3::new(5.0, 5.0, 0.0)) < 1e-7);
+    /// ```
+    pub fn area_centroid(
+        &self,
+        origin: Vec3,
+        axes: [Vec3; 2],
+        size: f64,
+        target: f64,
+    ) -> Result<Option<(f64, Vec3)>, SolveError> {
+        assert!(
+            size.is_finite()
+                && compare_exact(size, 0.0, "the size as given, a precondition checked as given") == Ordering::Greater,
+            "the size of a loop whose area is asked is finite and positive, got {size}"
+        );
+        let scale = 1.0 / size;
+        // The accuracy of the area in units of the size, per piece.
+        let share = target * scale * scale / self.pieces.len() as f64;
+        let mut sum = [0.0; 3];
+        for piece in self.pieces {
+            let curve = piece.curve;
+            let local = |t: f64| {
+                let q = (curve.eval(t) - origin) * scale;
+                let d = curve.derivative(t) * scale;
+                (q.dot(axes[0]), q.dot(axes[1]), d.dot(axes[0]), d.dot(axes[1]))
+            };
+            let integrand = |t: f64| {
+                let (u, v, du, dv) = local(t);
+                [u * dv, u * u / 2.0 * dv, -(v * v) / 2.0 * du]
+            };
+            let spans = curve.spans(piece.t0, piece.t1);
+            let per_span = share / (spans.len().saturating_sub(1).max(1)) as f64;
+            for w in spans.windows(2) {
+                let part = Quadrature::integrate(integrand, w[0], w[1], per_span)?;
+                for (total, value) in sum.iter_mut().zip(part) {
+                    *total += if piece.reversed { -value } else { value };
+                }
+            }
+        }
+        let [area, mu, mv] = sum;
+        // Within the accuracy reached the loop encloses no area to divide by.
+        match classify(area, share * self.pieces.len() as f64) {
+            Comparison::Within => return Ok(None),
+            Comparison::Less | Comparison::Greater => {}
+        }
+        let centroid = origin + (axes[0] * (mu / area) + axes[1] * (mv / area)) * size;
+        Ok(Some((area * size * size, centroid)))
     }
 
     /// How often the loop winds around the point `p` of its plane, counterclockwise seen from the side `normal`
@@ -327,6 +418,97 @@ mod tests {
             corners: &corners,
         };
         assert!((ring.signed_area(Vec3::Z, 1e-9).expect("closed forms") + 16.0).abs() < 1e-12);
+    }
+
+    /// The pieces of a loop through `corners` by lines, each run along its curve.
+    fn polygon(corners: &[Vec3]) -> Vec<(Curve, f64)> {
+        (0..corners.len())
+            .map(|i| line(corners[i], corners[(i + 1) % corners.len()]))
+            .collect()
+    }
+
+    fn pieces_of(sides: &[(Curve, f64)]) -> Vec<PlanarPiece<'_>> {
+        sides
+            .iter()
+            .map(|(curve, length)| PlanarPiece {
+                curve,
+                t0: 0.0,
+                t1: *length,
+                reversed: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_centroid_of_a_loop_in_its_plane_is_that_of_its_area_and_has_its_sign() {
+        // An L of the squares [0, 2] × [0, 2], [2, 4] × [0, 2] and [0, 2] × [2, 4] in the plane z = 1: area 12, the
+        // centroid at the mean of the three centres (1, 1), (3, 1), (1, 3).
+        let corners: Vec<Vec3> = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (2.0, 2.0), (2.0, 4.0), (0.0, 4.0)]
+            .iter()
+            .map(|&(x, y)| Vec3::new(x, y, 1.0))
+            .collect();
+        let sides = polygon(&corners);
+        let pieces = pieces_of(&sides);
+        let ring = PlanarLoop {
+            pieces: &pieces,
+            corners: &corners,
+        };
+        let origin = Vec3::new(2.0, 2.0, 1.0);
+        let (area, centroid) = ring
+            .area_centroid(origin, [Vec3::X, Vec3::Y], 6.0, 1e-9)
+            .expect("converges")
+            .expect("an area");
+        assert!((area - 12.0).abs() < 1e-9, "{area}");
+        assert!(
+            centroid.dist(Vec3::new(5.0 / 3.0, 5.0 / 3.0, 1.0)) < 1e-9,
+            "{centroid:?}"
+        );
+        // Seen from the other side: the area changes its sign, the centroid stays.
+        let (back, again) = ring
+            .area_centroid(origin, [Vec3::Y, Vec3::X], 6.0, 1e-9)
+            .expect("converges")
+            .expect("an area");
+        assert!((back + 12.0).abs() < 1e-9 && again.dist(centroid) < 1e-9);
+        // The area is the one of the general way.
+        assert!((ring.signed_area(Vec3::Z, 1e-9).expect("closed forms") - area).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_loop_in_no_plane_has_the_area_and_centroid_of_its_projection() {
+        // The square [0, 4]² with its corners up and down by 1 in turn: seen from +z, the square of area 16 about
+        // (2, 2), in the plane z = 0 through the origin.
+        let corners: Vec<Vec3> = [(0.0, 0.0, 1.0), (4.0, 0.0, -1.0), (4.0, 4.0, 1.0), (0.0, 4.0, -1.0)]
+            .iter()
+            .map(|&(x, y, z)| Vec3::new(x, y, z))
+            .collect();
+        let sides = polygon(&corners);
+        let pieces = pieces_of(&sides);
+        let ring = PlanarLoop {
+            pieces: &pieces,
+            corners: &corners,
+        };
+        let (area, centroid) = ring
+            .area_centroid(Vec3::ZERO, [Vec3::X, Vec3::Y], 6.0, 1e-9)
+            .expect("converges")
+            .expect("an area");
+        assert!((area - 16.0).abs() < 1e-9, "{area}");
+        assert!(centroid.dist(Vec3::new(2.0, 2.0, 0.0)) < 1e-9, "{centroid:?}");
+        assert!((ring.signed_area(Vec3::Z, 1e-9).expect("closed forms") - area).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_loop_seen_edge_on_has_no_area_and_no_centroid() {
+        // The square in the plane z = 1, seen from x: its projection is a segment.
+        let (sides, corners) = square();
+        let pieces = pieces_of(&sides);
+        let ring = PlanarLoop {
+            pieces: &pieces,
+            corners: &corners,
+        };
+        let edge_on = ring
+            .area_centroid(Vec3::ZERO, [Vec3::Y, Vec3::Z], 6.0, 1e-9)
+            .expect("converges");
+        assert_eq!(edge_on, None);
     }
 
     #[test]

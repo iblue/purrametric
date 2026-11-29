@@ -9,10 +9,10 @@
 //! 9. **Cells:** the copies of the vertices and edges of the first and the last section, a side edge per matched vertex
 //!    (smooth where every section is smooth there, no guide runs and the map of its stretch misses no anchor, along the
 //!    guide where one does), the caps from the faces of the first and the last section, a side face per piece, all
-//!    through the rules of the product ([`add_cap`], [`add_side`]). A loft of the contours of its sections
-//!    ([`loft_sheets`]) has the same cells without the caps, and is a sheet per chain of loops; a loft of open
-//!    contours ([`loft_curves`]) has one side edge more than pieces, the last one at the u = 1 of its last piece, and
-//!    its side faces face as those of a loop that runs as the contour of the first section does.
+//!    through the rules of the product ([`add_cap`], [`add_side`]). A loft of the side alone ([`loft_surface`]) has
+//!    the same cells without the caps, and is a sheet per chain of loops; through open contours it has one side edge
+//!    more than pieces, the last one at the u = 1 of its last piece, and its side faces face as those of a loop that
+//!    runs as the contour of the first section does.
 //! 10. **Penetration:** a result that runs through itself fails.
 //!
 //! The orientation follows the rules of the sweep with the derivative S_v of the loft surface at the first sheet in
@@ -48,12 +48,12 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, LaneSpec, ShellId, Vertex
 use pm_trace::{Module, Span, Trace};
 
 use super::{
-    LoftCell, LoftEnds, LoftError, MatchedLoop, MatchedPiece, Matching, Section, Sections, SheetConnection, SheetGuide,
-    index, match_sections,
+    LoftCell, LoftEnds, LoftError, LoftProfile, MatchedLoop, MatchedPiece, Matching, Section, SheetConnection,
+    SheetGuide, index, match_sections,
 };
+use crate::SweepEnd;
 use crate::product::{SideLoops, SidePiece, Swept, add_cap, add_side, is_smooth, sheet_bodies, side_facing};
 use crate::unnamed;
-use crate::{CurveProfile, SweepEnd};
 
 /// The largest slope of the map of a section at a smooth vertex relative to the secant of its piece: 2, the most the
 /// harmonic mean of the lengths of two pieces reaches against either of them on lines and arcs (Fritsch and Butland),
@@ -667,7 +667,8 @@ pub(crate) fn loft(
     name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
     Trace::span(Span::Loft, Module::Operations, || {
-        let matching = match_sections(world, Sections::Sheets(bodies), ends, start, connections, guides)?;
+        let sections: Vec<LoftProfile> = bodies.iter().map(|&b| LoftProfile::Sheet(b)).collect();
+        let matching = match_sections(world, &sections, ends, start, connections, guides)?;
         let target = Target {
             kind: BodyKind::Solid,
             name: body,
@@ -676,14 +677,14 @@ pub(crate) fn loft(
     })
 }
 
-/// See [`crate::OperationsWorld::loft_sheets`].
+/// See [`crate::OperationsWorld::loft_surface`].
 #[allow(
     clippy::too_many_arguments,
     reason = "the sections, the points at their ends, the start, the connections and the guides of a loft"
 )]
-pub(crate) fn loft_sheets(
+pub(crate) fn loft_surface(
     world: &mut World,
-    bodies: &[BodyId],
+    sections: &mut [LoftProfile],
     ends: LoftEnds,
     start: Option<VertexId>,
     connections: &[SheetConnection],
@@ -692,43 +693,19 @@ pub(crate) fn loft_sheets(
     name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<Vec<BodyId>, LoftError> {
     Trace::span(Span::Loft, Module::Operations, || {
-        let matching = match_sections(world, Sections::Sheets(bodies), ends, start, connections, guides)?;
+        let matching = match_sections(world, &*sections, ends, start, connections, guides)?;
+        // The profiles of curves follow the split and the direction of the matching, whatever becomes of the loft.
+        for (k, section) in sections.iter_mut().enumerate() {
+            if let LoftProfile::Curves(curves) = section {
+                curves.contours[0].steps = matching.loops[0].steps(k);
+            }
+        }
         let target = Target {
             kind: BodyKind::Sheet,
             name: body,
         };
         let sheet = lofted(world, &matching, guides, target, name)?;
         Ok(sheet_bodies(world, sheet))
-    })
-}
-
-/// See [`crate::OperationsWorld::loft_curves`].
-pub(crate) fn loft_curves(
-    world: &mut World,
-    sections: &mut [CurveProfile],
-    connections: &[SheetConnection],
-    guides: &[SheetGuide],
-    body: Name,
-    name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
-) -> Result<BodyId, LoftError> {
-    Trace::span(Span::Loft, Module::Operations, || {
-        let matching = match_sections(
-            world,
-            Sections::Curves(sections),
-            LoftEnds::NONE,
-            None,
-            connections,
-            guides,
-        )?;
-        // The profiles follow the split and the direction of the matching, whatever becomes of the loft.
-        for (k, section) in sections.iter_mut().enumerate() {
-            section.contours[0].steps = matching.loops[0].steps(k);
-        }
-        let target = Target {
-            kind: BodyKind::Sheet,
-            name: body,
-        };
-        lofted(world, &matching, guides, target, name)
     })
 }
 

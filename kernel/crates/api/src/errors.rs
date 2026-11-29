@@ -198,6 +198,9 @@ impl Coded for ParameterError {
             ParameterError::SectionNotConnected { sketch } => {
                 data.segment("SectionNotConnected").objects([sketch]);
             }
+            ParameterError::SectionBranches(edges) => {
+                data.segment("SectionBranches").objects(edges);
+            }
             ParameterError::SectionsOpenAndClosed => {
                 data.segment("SectionsOpenAndClosed");
             }
@@ -679,6 +682,9 @@ impl Coded for LoftError {
             }
             LoftError::EndsAmbiguous(section) => {
                 data.segment("EndsAmbiguous").number(f64::from(*section));
+            }
+            LoftError::SectionFolds(section) => {
+                data.segment("SectionFolds").number(f64::from(*section));
             }
             LoftError::ConnectionsCross { section, .. } => {
                 data.segment("ConnectionsCross").number(f64::from(*section));

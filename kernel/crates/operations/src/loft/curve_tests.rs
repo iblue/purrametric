@@ -1,4 +1,4 @@
-//! Tests of the loft through open contours ([`crate::OperationsWorld::loft_curves`]): every result checked (topology,
+//! Tests of the loft through open contours ([`crate::OperationsWorld::loft_surface`]): every result checked (topology,
 //! names, the deep check, an open sheet of one shell) and measured; the open loft against the loft of the loops it is
 //! cut from, the front of the sheet, which end of a contour is its start, unequal counts, connections, a guide through
 //! the ends, the cells with their names, the side edges an application shows, and every failure of its own.
@@ -12,7 +12,7 @@ use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, World};
 
 use super::operation_tests::{line_and_arc_from, namer, square_of};
 use super::tests::sheet;
-use super::{LoftCell, LoftEnds, LoftError, SectionPoint, SheetConnection, SheetGuide};
+use super::{LoftCell, LoftEnds, LoftError, LoftProfile, LoftRail, SectionPoint, SheetConnection, SheetGuide};
 use crate::prelude::*;
 use crate::tests::{name, name_edges_and_vertices, segment};
 use crate::{CurveProfile, ProfileContour, SweepEnd};
@@ -38,6 +38,41 @@ fn chain(world: &mut World, k: u32, corners: &[(f64, f64)], z: f64) -> CurveProf
     world.curve_profile(plane, &[contour]).expect("a valid profile")
 }
 
+/// Lofts the open contours `sections` into one sheet ([`crate::OperationsWorld::loft_surface`]) and puts the
+/// contours back as the loft leaves them, split and directed, also where it fails.
+fn loft_curves(
+    world: &mut World,
+    sections: &mut [CurveProfile],
+    connections: &[SheetConnection],
+    guides: &[SheetGuide],
+    body: Name,
+    name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+) -> Result<BodyId, LoftError> {
+    let mut of_curves: Vec<LoftProfile> = sections.iter().cloned().map(LoftProfile::Curves).collect();
+    let lofted = world.loft_surface(&mut of_curves, LoftEnds::NONE, None, connections, guides, body, name);
+    for (section, lofted) in sections.iter_mut().zip(of_curves) {
+        let LoftProfile::Curves(curves) = lofted else {
+            unreachable!("the sections stay curves");
+        };
+        *section = curves;
+    }
+    lofted.map(|bodies| {
+        assert_eq!(bodies.len(), 1, "a loft of open contours is one sheet");
+        bodies[0]
+    })
+}
+
+/// The side edges of the loft through the open contours `sections` ([`crate::OperationsWorld::loft_rails`]).
+fn curve_rails(
+    world: &World,
+    sections: &[CurveProfile],
+    connections: &[SheetConnection],
+    guides: &[SheetGuide],
+) -> Result<Vec<LoftRail>, LoftError> {
+    let of_curves: Vec<LoftProfile> = sections.iter().cloned().map(LoftProfile::Curves).collect();
+    world.loft_rails(&of_curves, LoftEnds::NONE, None, connections, guides)
+}
+
 /// Removes the sections, checks the topology, names and deep-checks the world and asserts that `body` is an open
 /// sheet of one shell.
 fn checked(world: &mut World, sections: Vec<CurveProfile>, body: BodyId) {
@@ -60,8 +95,7 @@ fn lofted_along(
     connections: &[SheetConnection],
     guides: &[SheetGuide],
 ) -> BodyId {
-    let body = world
-        .loft_curves(&mut sections, connections, guides, name(Token::Body, 2), namer())
+    let body = loft_curves(world, &mut sections, connections, guides, name(Token::Body, 2), namer())
         .expect("a loft of curves");
     checked(world, sections, body);
     body
@@ -110,7 +144,15 @@ fn an_open_loft_is_the_loft_of_the_loops_it_is_cut_from_without_the_face_of_the_
         sheet(&mut of_loops, &[square_of(2.0, 3.0)], 3.0, false),
     ];
     let walls = of_loops
-        .loft_sheets(&sheets, LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer())
+        .loft_surface(
+            &mut super::tests::sheets(&sheets),
+            LoftEnds::NONE,
+            None,
+            &[],
+            &[],
+            name(Token::Body, 2),
+            namer(),
+        )
         .expect("the walls of a frustum");
     // Three sides of each square as an open chain, from the lower left corner counterclockwise.
     let open = |side: f64| {
@@ -233,9 +275,13 @@ fn a_connection_cuts_the_contours_and_its_side_edge_runs_through_its_points() {
     let connection = SheetConnection {
         points: vec![on(&below, 0, 1.0), on(&above, 0, 1.5)],
     };
-    let rails = world
-        .loft_curve_rails(&[below.clone(), above.clone()], std::slice::from_ref(&connection), &[])
-        .expect("the side edges");
+    let rails = curve_rails(
+        &world,
+        &[below.clone(), above.clone()],
+        std::slice::from_ref(&connection),
+        &[],
+    )
+    .expect("the side edges");
     let through: Vec<(Option<usize>, bool)> = rails.iter().map(|r| (r.connection, r.fixed)).collect();
     assert_eq!(through, vec![(None, true), (Some(0), false), (None, true)]);
     let body = lofted_along(&mut world, vec![below, above], &[connection], &[]);
@@ -265,7 +311,7 @@ fn crossed(world: &mut World) -> Vec<CurveProfile> {
 fn ends_as_far_either_way_are_ambiguous_and_a_connection_through_ends_decides() {
     let mut world = World::new();
     let mut sections = crossed(&mut world);
-    let ambiguous = world.loft_curves(&mut sections, &[], &[], name(Token::Body, 2), namer());
+    let ambiguous = loft_curves(&mut world, &mut sections, &[], &[], name(Token::Body, 2), namer());
     assert_eq!(ambiguous, Err(LoftError::EndsAmbiguous(1)));
     // The end (1, 0, 0) of the first line to either end of the second: the second runs as drawn, or backwards.
     for (t, to) in [(2.0, Vec3::new(0.0, 1.0, 3.0)), (0.0, Vec3::new(0.0, -1.0, 3.0))] {
@@ -274,9 +320,7 @@ fn ends_as_far_either_way_are_ambiguous_and_a_connection_through_ends_decides() 
         let connection = SheetConnection {
             points: vec![on(&sections[0], 0, 2.0), on(&sections[1], 0, t)],
         };
-        let rails = world
-            .loft_curve_rails(&sections, std::slice::from_ref(&connection), &[])
-            .expect("the side edges");
+        let rails = curve_rails(&world, &sections, std::slice::from_ref(&connection), &[]).expect("the side edges");
         assert_eq!(
             rails.len(),
             2,
@@ -307,7 +351,14 @@ fn connections_that_neither_direction_of_a_contour_admits_cross() {
         points: vec![on(&sections[0], 0, 0.0), on(&sections[1], 0, 1.0)],
     };
     assert_eq!(
-        world.loft_curves(&mut sections, &[at_an_end], &[], name(Token::Body, 2), namer()),
+        loft_curves(
+            &mut world,
+            &mut sections,
+            &[at_an_end],
+            &[],
+            name(Token::Body, 2),
+            namer()
+        ),
         Err(LoftError::ConnectionsCross {
             section: 1,
             at: Vec3::new(2.0, 0.0, 3.0)
@@ -320,7 +371,14 @@ fn connections_that_neither_direction_of_a_contour_admits_cross() {
     };
     let connections = [through(1.0, 0.5), through(2.0, 1.5), through(3.0, 1.0)];
     assert_eq!(
-        world.loft_curves(&mut sections, &connections, &[], name(Token::Body, 2), namer()),
+        loft_curves(
+            &mut world,
+            &mut sections,
+            &connections,
+            &[],
+            name(Token::Body, 2),
+            namer()
+        ),
         Err(LoftError::ConnectionsCross {
             section: 1,
             at: Vec3::new(2.0, 0.0, 3.0)
@@ -353,9 +411,7 @@ fn a_guide_through_the_ends_of_the_sections_leads_the_boundary_edge() {
         chain(&mut world, 1, &[(0.0, 0.0), (2.0, 0.0)], 2.0),
     ];
     let guide = bulge();
-    let rails = world
-        .loft_curve_rails(&sections, &[], std::slice::from_ref(&guide))
-        .expect("the side edges");
+    let rails = curve_rails(&world, &sections, &[], std::slice::from_ref(&guide)).expect("the side edges");
     let along: Vec<(Option<usize>, bool)> = rails.iter().map(|r| (r.guide, r.fixed)).collect();
     assert_eq!(along, vec![(Some(0), true), (None, true)]);
     let body = lofted_along(&mut world, sections, &[], &[guide]);
@@ -398,14 +454,20 @@ fn the_joint_of_a_guide_through_the_ends_cuts_the_face_and_both_boundary_edges()
     // Per edge of a side edge its place along it and the pieces of the guide beside it.
     let mut rails: Vec<(u32, Vec<(u32, u32)>)> = Vec::new();
     let mut named = namer();
-    let body = world
-        .loft_curves(&mut sections, &[], &[guide], name(Token::Body, 2), |w, cell| {
+    let body = loft_curves(
+        &mut world,
+        &mut sections,
+        &[],
+        &[guide],
+        name(Token::Body, 2),
+        |w, cell| {
             if let LoftCell::Rail(_, place, pieces) = cell {
                 rails.push((place, pieces.to_vec()));
             }
             named(w, cell)
-        })
-        .expect("a loft of curves along a guide of two pieces");
+        },
+    )
+    .expect("a loft of curves along a guide of two pieces");
     checked(&mut world, sections, body);
     // The part beside the line and the part beside the arc: two faces, an edge across between them, and each
     // boundary edge beside the contours cut where the pieces of the guide join.
@@ -433,34 +495,33 @@ fn every_cell_of_an_open_loft_is_named_once_and_its_side_edges_know_their_ends()
     let mut cells = Vec::new();
     // The names of the vertices a side edge runs through, where every one carries a name.
     let mut ends: Vec<Vec<Name>> = Vec::new();
-    world
-        .loft_curves(&mut sections, &[], &[], name(Token::Body, 2), |w, cell| {
-            cells.push(format!("{cell:?}"));
-            match cell {
-                LoftCell::Side(edges, pieces) => {
-                    assert!(pieces.is_empty() && edges.len() == 2);
-                    Some(name(Token::Side, cells.len() as u32))
-                }
-                LoftCell::Cap(..) => panic!("a sheet has no caps"),
-                LoftCell::Rail(vertices, part, pieces) => {
-                    assert!(part == 0 && pieces.is_empty(), "no guides, no joints");
-                    let names: Option<Vec<Name>> = vertices.iter().map(|&v| w.vertex(v).name().cloned()).collect();
-                    ends.extend(names);
-                    None
-                }
-                LoftCell::JointVertex(..) | LoftCell::Joint(..) => panic!("no guides, no joints"),
-                LoftCell::EdgeCopy(_, end) => {
-                    let role = if end == SweepEnd::Start {
-                        Token::StartEdge
-                    } else {
-                        Token::EndEdge
-                    };
-                    Some(name(role, cells.len() as u32))
-                }
-                LoftCell::VertexCopy(..) | LoftCell::Apex(_) => None,
+    loft_curves(&mut world, &mut sections, &[], &[], name(Token::Body, 2), |w, cell| {
+        cells.push(format!("{cell:?}"));
+        match cell {
+            LoftCell::Side(edges, pieces) => {
+                assert!(pieces.is_empty() && edges.len() == 2);
+                Some(name(Token::Side, cells.len() as u32))
             }
-        })
-        .expect("a loft");
+            LoftCell::Cap(..) => panic!("a sheet has no caps"),
+            LoftCell::Rail(vertices, part, pieces) => {
+                assert!(part == 0 && pieces.is_empty(), "no guides, no joints");
+                let names: Option<Vec<Name>> = vertices.iter().map(|&v| w.vertex(v).name().cloned()).collect();
+                ends.extend(names);
+                None
+            }
+            LoftCell::JointVertex(..) | LoftCell::Joint(..) => panic!("no guides, no joints"),
+            LoftCell::EdgeCopy(_, end) => {
+                let role = if end == SweepEnd::Start {
+                    Token::StartEdge
+                } else {
+                    Token::EndEdge
+                };
+                Some(name(role, cells.len() as u32))
+            }
+            LoftCell::VertexCopy(..) | LoftCell::Apex(_) => None,
+        }
+    })
+    .expect("a loft");
     let count = |kind: &str| cells.iter().filter(|c| c.starts_with(kind)).count();
     assert_eq!(
         (count("Side"), count("Rail"), count("EdgeCopy"), count("VertexCopy")),
@@ -488,7 +549,7 @@ fn a_failed_loft_leaves_its_sections_to_remove_also_after_the_split() {
         chain(&mut world, 1, &[(0.0, 5.0), (4.0, 5.0)], 0.0),
     ];
     assert_eq!(
-        world.loft_curves(&mut flat, &[], &[], name(Token::Body, 2), namer()),
+        loft_curves(&mut world, &mut flat, &[], &[], name(Token::Body, 2), namer()),
         Err(LoftError::TooShort(1))
     );
     assert_eq!(flat[1].edges().count(), 1, "nothing is split");
@@ -506,7 +567,14 @@ fn a_failed_loft_leaves_its_sections_to_remove_also_after_the_split() {
         points: vec![on(&folded[0], 1, 1.0), on(&folded[1], 0, 2.0)],
     };
     assert_eq!(
-        world.loft_curves(&mut folded, &[end_to_end], &[], name(Token::Body, 2), namer()),
+        loft_curves(
+            &mut world,
+            &mut folded,
+            &[end_to_end],
+            &[],
+            name(Token::Body, 2),
+            namer()
+        ),
         Err(LoftError::Folds(0))
     );
     assert_eq!(

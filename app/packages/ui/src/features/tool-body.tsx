@@ -148,21 +148,34 @@ export function withResultKind<S extends ProfileSpec>(spec: S, kind: ResultKind,
   return { ...spec, profile: regions, result: newResult(state, 'solid') };
 }
 
+/** The curves the profile of a feature that builds sheets takes besides regions, unless it says otherwise. */
+const SURFACE_CURVES: readonly CurvePickKind[] = ['sketchCurve'];
+
+/** The kinds of curves a profile of sheets may take: the curves of sketches, and for some features edges of bodies. */
+export type CurvePickKind = 'sketchCurve' | 'edge';
+
 /**
  * What a new feature that builds `kind` takes of the selection as its profile, in the order selected: the regions, and
- * for sheets also the curves of sketches that no other field of the feature takes (`taken`, e.g. the axis of a
- * revolution or the path of a sweep).
+ * for sheets also the curves of the kinds `curves` (by default the curves of sketches) that no other field of the
+ * feature takes (`taken`, e.g. the axis of a revolution or the path of a sweep).
  *
  * # Preconditions
  * None.
  */
-export function selectedProfile(state: AppState, kind: ResultKind, taken: readonly NameId[] = []): readonly NameId[] {
+export function selectedProfile(
+  state: AppState,
+  kind: ResultKind,
+  taken: readonly NameId[] = [],
+  curves: readonly CurvePickKind[] = SURFACE_CURVES,
+): readonly NameId[] {
   const view = inputView(state);
   const objects = viewObjects(view);
+  const isCurve = (name: NameId): boolean => {
+    const object = objects.get(name);
+    return object !== undefined && curves.some((curve) => curve === object.kind);
+  };
   return state.selection.filter(
-    (name) =>
-      sketchOfRegion(view, name) !== null ||
-      (kind === 'surface' && objects.get(name)?.kind === 'sketchCurve' && !taken.includes(name)),
+    (name) => sketchOfRegion(view, name) !== null || (kind === 'surface' && isCurve(name) && !taken.includes(name)),
   );
 }
 
@@ -215,21 +228,21 @@ export interface ProfileFields<S> {
 
 /**
  * The fields of the profile of a feature that builds solids or sheets, labelled by `texts`: by default one profile; a
- * feature that reads the profile otherwise says so (e.g. the sections of a loft, one per sketch).
+ * feature that reads the profile otherwise says so (e.g. the sections of a loft, one per sketch or chain of edges).
+ * For sheets the field takes regions and the curves of the kinds `curves`, by default the curves of sketches.
  *
  * # Preconditions
  * None.
  */
-export function profileFields<S extends ProfileSpec>(texts: ProfileTexts = PROFILE_TEXTS): ProfileFields<S> {
+export function profileFields<S extends ProfileSpec>(
+  texts: ProfileTexts = PROFILE_TEXTS,
+  curves: readonly CurvePickKind[] = SURFACE_CURVES,
+): ProfileFields<S> {
   const profile = (spec: S): readonly NameId[] => spec.profile;
   const withProfile = (spec: S, names: readonly NameId[]): S => ({ ...spec, profile: names });
   return {
     solid: nameListField({ id: PROFILE_FIELD, ...texts.solid, kinds: ['region'] }, profile, withProfile),
-    surface: nameListField(
-      { id: PROFILE_FIELD, ...texts.surface, kinds: ['region', 'sketchCurve'] },
-      profile,
-      withProfile,
-    ),
+    surface: nameListField({ id: PROFILE_FIELD, ...texts.surface, kinds: ['region', ...curves] }, profile, withProfile),
   };
 }
 

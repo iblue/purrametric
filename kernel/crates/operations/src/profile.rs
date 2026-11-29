@@ -6,17 +6,19 @@
 //! |---|---|---|
 //! | loops that bound an area | a sheet of one face ([`planar_sheet`]) | a solid |
 //! | contours, closed or open | vertices and edges in no body ([`curve_profile`]) | sheets |
+//! | chains of edges of bodies, closed or open | copies of their vertices and edges in no body ([`edge_profile`]) | the sheets of a loft |
 //!
 //! Both are made of the same chains: a vertex per corner and an edge per segment between the vertices of its corners
 //! ([`chain`]).
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, same_parameter};
-use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeChain, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::product::Step;
@@ -79,10 +81,22 @@ pub struct ProfileContour {
 /// the world is checked, as the sheet of a profile is removed after its sweep.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveProfile {
-    /// The plane of the contours.
-    pub(crate) plane: Plane,
+    /// Where the plane of the contours comes from.
+    pub(crate) plane: ProfilePlane,
     /// The contours in the order given.
     pub(crate) contours: Vec<CurveContour>,
+}
+
+/// Where the plane of a [`CurveProfile`] comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProfilePlane {
+    /// Given with the curves, e.g. the plane of their sketch, which they lie in: its normal says where the front of
+    /// what they sweep lies.
+    Given(Plane),
+    /// Taken from the curves where they are read: the plane they lie in, or fit best where they lie in none, facing
+    /// along the course of a loft, the plane steepest to that course where they are straight (the loft reads its
+    /// sections so, see `loft`). A profile of the edges of bodies ([`edge_profile`]).
+    OfCurves,
 }
 
 /// A contour of a [`CurveProfile`].
@@ -137,6 +151,37 @@ impl CurveProfile {
     /// ```
     pub fn edges(&self) -> impl Iterator<Item = EdgeId> + '_ {
         self.contours.iter().flat_map(|c| c.steps.iter().map(|s| s.edge))
+    }
+
+    /// The vertex where step `step` of contour `contour` begins in its direction of travel, e.g. the corner of a closed
+    /// contour where the matching of a loft begins ([`crate::OperationsWorld::loft_surface`]); the steps in the order
+    /// of the segments or of the pieces of the chain the profile was built from. Empty for a ring edge, which has no
+    /// vertex.
+    ///
+    /// # Preconditions
+    /// The profile lives in `world` and has a contour `contour` with a step `step`.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn step_start(&self, world: &World, contour: usize, step: usize) -> Option<VertexId> {
+        let s = &self.contours[contour].steps[step];
+        let edge = world.edge(s.edge);
+        let vertex = match s.direction {
+            Direction::Along => edge.start(),
+            Direction::Against => edge.end(),
+        };
+        vertex.map(|v| v.id())
+    }
+
+    /// The plane given with the curves, which a sweep of them needs.
+    ///
+    /// # Preconditions
+    /// The plane is given ([`ProfilePlane::Given`]): the profile comes from [`curve_profile`], e.g. of a sketch.
+    pub(crate) fn given_plane(&self) -> &Plane {
+        match &self.plane {
+            ProfilePlane::Given(plane) => plane,
+            ProfilePlane::OfCurves => panic!("a profile of curves swept along a path or an axis has a given plane"),
+        }
     }
 }
 
@@ -314,7 +359,58 @@ pub(crate) fn curve_profile(
             }
         })
         .collect();
-    Ok(CurveProfile { plane, contours })
+    Ok(CurveProfile {
+        plane: ProfilePlane::Given(plane),
+        contours,
+    })
+}
+
+/// See [`crate::OperationsWorld::edge_profile`].
+pub(crate) fn edge_profile(world: &mut World, chains: &[EdgeChain]) -> CurveProfile {
+    assert!(!chains.is_empty(), "a profile of edges has a chain");
+    let contours = chains
+        .iter()
+        .map(|chain| {
+            // The copy of every vertex of the chain, once, so that a closed chain returns to its first copy.
+            let mut copies: BTreeMap<VertexId, VertexId> = BTreeMap::new();
+            let mut copy = |world: &mut World, vertex: Option<VertexId>| {
+                vertex.map(|v| {
+                    *copies.entry(v).or_insert_with(|| {
+                        let original = world.vertex(v);
+                        let (point, tol, name) = (original.point(), original.tol(), original.name().cloned());
+                        world.add_vertex(point, tol, name)
+                    })
+                })
+            };
+            let steps = chain
+                .edges
+                .iter()
+                .zip(chain.chain.pieces())
+                .map(|(&edge, piece)| {
+                    let e = world.edge(edge);
+                    let (curve, t0, t1, tol, name) = (e.curve().clone(), e.t0(), e.t1(), e.tol(), e.name().cloned());
+                    let (start, end) = (e.start().map(|v| v.id()), e.end().map(|v| v.id()));
+                    let (start, end) = (copy(world, start), copy(world, end));
+                    Step {
+                        edge: world.add_edge(curve, t0, t1, start, end, tol, name),
+                        direction: if piece.reversed {
+                            Direction::Against
+                        } else {
+                            Direction::Along
+                        },
+                    }
+                })
+                .collect();
+            CurveContour {
+                steps,
+                closed: chain.chain.is_closed(),
+            }
+        })
+        .collect();
+    CurveProfile {
+        plane: ProfilePlane::OfCurves,
+        contours,
+    }
 }
 
 /// See [`crate::OperationsWorld::remove_curve_profile`].

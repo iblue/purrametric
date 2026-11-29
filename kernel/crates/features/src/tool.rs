@@ -21,7 +21,7 @@ use pm_operations::{
     BoolOp, KnitError, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
 };
 use pm_sketch::{EntityId, SketchContour, SketchLoop, SketchProfile, SketchSegment};
-use pm_topology::{BodyId, BodyKind, Direction, FaceRef, World};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceRef, World};
 
 use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -177,6 +177,15 @@ impl ProfileResult {
         match self {
             ProfileResult::Solid(_) => &[EntityKind::Region],
             ProfileResult::Surface => &[EntityKind::Region, EntityKind::SketchEntity],
+        }
+    }
+
+    /// The kinds of objects the references of the profile of a loft may name: as for a profile that is swept
+    /// ([`ProfileResult::profile_kinds`]), and edges of bodies for a surface, each chain of them a section.
+    pub(crate) fn section_kinds(&self) -> &'static [EntityKind] {
+        match self {
+            ProfileResult::Solid(_) => &[EntityKind::Region],
+            ProfileResult::Surface => &[EntityKind::Region, EntityKind::SketchEntity, EntityKind::Edge],
         }
     }
 
@@ -476,11 +485,14 @@ pub(crate) fn marker(ctx: &Regeneration<'_>, solid: BodyId, regions: &[Name]) ->
 /// What the profile of a feature holds of one sketch, as its references resolve: the regions and the curves.
 ///
 /// Invariant: at least one region or curve; `curves` and `entities` hold the same entities, in the same order; a
-/// profile of a solid has no curves. Established by [`resolve_profiles`].
+/// profile of a solid has no curves; `first` is the index of the first reference that hits the sketch. Established by
+/// [`resolve_profiles`].
 #[derive(Clone, Debug)]
 pub(crate) struct ProfileNames {
     /// The index of the sketch in the state.
     pub(crate) sketch: u32,
+    /// The index of the first reference that hits the sketch, among the references of the feature.
+    pub(crate) first: usize,
     /// The names of the regions.
     pub(crate) regions: Vec<Name>,
     /// The names of the curves.
@@ -496,34 +508,57 @@ impl ProfileNames {
     }
 }
 
-/// The profile of a feature that builds `result`, per sketch: the references at `indices`, each resolved with
-/// [`Need::Many`] to regions or, for a surface, to regions or entities of a sketch
-/// ([`ProfileResult::profile_kinds`]), grouped by sketch in the order the sketches are first hit, which is the order
-/// of the choice. One group for a profile that is swept; one group per section for a loft.
+/// The profile of a feature as its references resolve ([`resolve_profiles`]): what it holds of each sketch, and the
+/// edges of the state it holds.
+///
+/// Invariant: every edge once. Established by [`resolve_profiles`].
+#[derive(Clone, Debug)]
+pub(crate) struct ChosenProfile {
+    /// Per sketch hit what the profile holds of it, in the order the sketches are first hit.
+    pub(crate) sketches: Vec<ProfileNames>,
+    /// The edges hit, in the order first hit, each with the index of the first reference that hits it.
+    pub(crate) edges: Vec<(EdgeId, usize)>,
+}
+
+/// The profile of a feature: the references at `indices`, each resolved with [`Need::Many`] to objects of the kinds
+/// `kinds` (regions, entities of a sketch, edges; [`ProfileResult::profile_kinds`] for a profile that is swept), the
+/// objects of sketches grouped by sketch in the order the sketches are first hit, which is the order of the choice,
+/// the edges apart. One group for a profile that is swept; one section per group, or per chain of edges, for a loft.
+///
+/// # Preconditions
+/// `kinds` holds regions, entities of a sketch or edges only.
 ///
 /// # Errors
-/// [`FeatureError::Reference`] for a reference that does not resolve, with [`crate::ReferenceError::WrongKind`] for a
-/// curve in the profile of a solid.
+/// [`FeatureError::Reference`] for a reference that does not resolve, with [`crate::ReferenceError::WrongKind`] for an
+/// object of a kind not in `kinds`, e.g. a curve in the profile of a solid.
 ///
 /// # Cost
-/// The resolutions, plus O(hits × sketches) to group them.
+/// The resolutions, plus O(hits × (sketches + edges)) to group them.
 pub(crate) fn resolve_profiles(
     ctx: &mut Regeneration<'_>,
     indices: std::ops::Range<usize>,
-    result: &ProfileResult,
-) -> Result<Vec<ProfileNames>, FeatureError> {
+    kinds: &[EntityKind],
+) -> Result<ChosenProfile, FeatureError> {
     let mut groups: Vec<ProfileNames> = Vec::new();
+    let mut edges: Vec<(EdgeId, usize)> = Vec::new();
     for index in indices {
-        for hit in ctx.resolve_among(index, result.profile_kinds(), Need::Many)?.hits {
+        for hit in ctx.resolve_among(index, kinds, Need::Many)?.hits {
             let sketch = match hit {
                 Located::Region(sketch, _) | Located::SketchEntity(sketch, _) => sketch,
-                _ => panic!("a reference to a region or an entity resolves to objects of a sketch"),
+                Located::Edge(edge) => {
+                    if !edges.iter().any(|&(e, _)| e == edge) {
+                        edges.push((edge, index));
+                    }
+                    continue;
+                }
+                _ => panic!("a reference of a profile resolves to regions, entities of a sketch or edges"),
             };
             let at = match groups.iter().position(|group| group.sketch == sketch) {
                 Some(at) => at,
                 None => {
                     groups.push(ProfileNames {
                         sketch,
+                        first: index,
                         regions: Vec::new(),
                         curves: Vec::new(),
                         entities: Vec::new(),
@@ -542,7 +577,10 @@ pub(crate) fn resolve_profiles(
             }
         }
     }
-    Ok(groups)
+    Ok(ChosenProfile {
+        sketches: groups,
+        edges,
+    })
 }
 
 /// The profile of a feature that sweeps it and builds `result`: the references at `indices`
@@ -562,7 +600,12 @@ pub(crate) fn resolve_profile(
     indices: std::ops::Range<usize>,
     result: &ProfileResult,
 ) -> Result<ProfileNames, FeatureError> {
-    let mut groups = resolve_profiles(ctx, indices, result)?;
+    let chosen = resolve_profiles(ctx, indices, result.profile_kinds())?;
+    assert!(
+        chosen.edges.is_empty(),
+        "the profile of a sweep holds regions and curves of sketches only"
+    );
+    let mut groups = chosen.sketches;
     if groups.len() == 1 {
         return Ok(groups.remove(0));
     }

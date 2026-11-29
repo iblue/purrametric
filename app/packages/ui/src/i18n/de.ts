@@ -497,12 +497,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Bereiche von zwei oder mehr Skizzen wählen, in der Reihenfolge, in der die Ausformung sie durchläuft: ein ' +
     'Querschnitt je Skizze.',
   'loft.contourSectionsHint':
-    'Bereiche oder Kurven von zwei oder mehr Skizzen wählen, in der Reihenfolge, in der die Ausformung sie ' +
-    'durchläuft: ein Querschnitt je Skizze, seine Bereiche oder Kurven, die eine Kette bilden. Die Querschnitte ' +
-    'sind alle geschlossen oder alle offen.',
+    'Bereiche oder Kurven von zwei oder mehr Skizzen oder Kanten wählen, in der Reihenfolge, in der die Ausformung ' +
+    'sie durchläuft: ein Querschnitt je Skizze, seine Bereiche oder Kurven, die eine Kette bilden, und einer je ' +
+    'Kette von Kanten. Die Querschnitte sind alle geschlossen oder alle offen.',
   'loft.start': 'Start',
   'loft.startHint':
-    'Optional: einen Eckpunkt eines Querschnitts wählen, an dem die Zuordnung der Querschnitte beginnt.',
+    'Optional: einen Punkt oder Eckpunkt an einer Ecke eines Querschnitts wählen, an dem die Zuordnung der ' +
+    'Querschnitte beginnt.',
   'loft.connections': 'Verbindungen',
   'loft.connectionsHint':
     'Einen Griff eines Verbinders entlang seines Querschnitts ziehen, um Punkte der Querschnitte zu verbinden: Die ' +
@@ -1249,7 +1250,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.AngleNotPositive': 'Der Winkel muss größer als 0 sein.',
   'error.Parameter.AngleAboveFullTurn': 'Der Winkel darf höchstens eine volle Umdrehung (360°) sein.',
   'error.Parameter.TooFewSections':
-    'Eine Ausformung braucht Bereiche oder Kurven von mindestens zwei Skizzen, einen Querschnitt je Skizze.',
+    'Eine Ausformung braucht mindestens zwei Querschnitte: Bereiche oder Kurven von zwei Skizzen oder Ketten von ' +
+    'Kanten, einen Querschnitt je Skizze oder Kette.',
+  'error.Parameter.SectionBranches':
+    '{objects} treffen sich in einem Eckpunkt. Die Kanten eines Querschnitts bilden eine Kette, die sich nicht ' +
+    'verzweigen kann.',
   'error.Parameter.SectionNotConnected':
     'Die Auswahl in {o0} bildet mehr als ein Profil oder mehr als eine Kette, oder sie enthält Bereiche und Kurven. ' +
     'Ein Querschnitt ist ein zusammenhängendes Profil oder eine Kette von Kurven.',
@@ -1384,6 +1389,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Loft.TooShort': '{o0} liegt zu nahe an der Ebene des Querschnitts davor.',
   'error.Operation.Loft.PieceTooShort':
     'Die Zuordnung von {o0} zu seinem Nachbarn teilt ihn in ein Stück, das kürzer als die Mindestgröße ist.',
+  'error.Operation.Loft.SectionFolds':
+    '{o0} umschließt quer zur Ausformung gesehen keine Fläche: Der Querschnitt faltet sich auf sich selbst zurück. ' +
+    'Kanten wählen, die einmal herumlaufen.',
   'error.Operation.Loft.EndsAmbiguous':
     'Die offene Kette von {o0} passt in beiden Richtungen zum Querschnitt davor: Ihre Enden liegen von dessen Enden ' +
     'beide Male gleich weit entfernt. Eine Leitkurve durch die Enden der Querschnitte hinzufügen.',

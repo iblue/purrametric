@@ -162,7 +162,8 @@ pub enum ParameterError {
         /// Their sum, in rad.
         angle: f64,
     },
-    /// Loft: the profile lies in fewer than two sketches. A loft takes one section per sketch and needs two at least.
+    /// Loft: the profile gives fewer than two sections, a point at an end counted as one. A loft takes one section
+    /// per sketch and per chain of edges and needs two at least.
     TooFewSections,
     /// Loft: the regions chosen in this sketch form more than one profile, its curves more than one chain, or it has
     /// both regions and curves; a section is one connected profile or one chain.
@@ -170,14 +171,18 @@ pub enum ParameterError {
         /// The sketch.
         sketch: Name,
     },
+    /// Loft: more than two edges of the profile meet at one vertex, so they form no chain: the edges that meet there,
+    /// by the names of their references. A section of edges is one chain.
+    SectionBranches(Vec<Name>),
     /// Loft as a surface: some sections are open chains of curves and others closed contours. A loft runs through
     /// loops or from end to end, not both.
     SectionsOpenAndClosed,
-    /// Loft: the start is no point of a sketch of a section at a corner of the outer loop of its profile.
+    /// Loft: the start is no point of a sketch of a section at a corner of the outer loop of its profile, and no vertex
+    /// at a corner of a section of edges.
     StartNotOnSection,
-    /// Loft: a point of this connection lies on no entity of the outer loop of the profile of its section (an entity
-    /// of another sketch, a hole, a part of the entity off the outer loop), or the connection has another number of
-    /// points than the loft has sections.
+    /// Loft: a point of this connection lies on no entity or edge of the contour of its section, the outer loop of its
+    /// profile or its chain (an entity of another sketch, an edge of another chain, a hole, a part of the entity off
+    /// the outer loop), or the connection has another number of points than the loft has sections.
     ConnectionNotOnSection {
         /// The index of the connection among the connections of the loft.
         connection: u32,

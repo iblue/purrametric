@@ -2,16 +2,16 @@
 import type { NameId } from "./NameId";
 
 /**
- * A point on the profile of a section of a loft: on an entity of the sketch of the section, at a fraction of the
- * parameter range of its curve: 0 at its start, 1 at its end, on a circle once around from where its curve begins
- * (beyond 1 the same points once more).
+ * A point on the profile of a section of a loft: on an entity of the sketch of the section or an edge of a section of
+ * edges, at a fraction of the parameter range of its curve or of the edge: 0 at its start, 1 at its end, on a circle
+ * or a ring edge once around from where its range begins (beyond 1 the same points once more).
  */
 export type ProfilePointSpec = { 
 /**
- * The entity.
+ * The entity or the edge.
  */
 entity: NameId, 
 /**
- * The fraction of the range of its curve.
+ * The fraction of the range of its curve or of the edge.
  */
 at: number, };
