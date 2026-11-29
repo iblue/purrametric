@@ -3664,8 +3664,19 @@ fn trace_reaching(
         // not resolve. Where they do so along a part of one of them, it ends on the rim of the other, which then gets
         // a corner there, and the loops are built again.
         let splits = rims_to_split(&builder, &traced, &overlapping, &built.0)?;
-        if splits.is_empty() {
+        let Some(first) = splits.first() else {
             break built;
+        };
+        // Every round adds a corner that was not there: where the rims still lie on each other with all their splits
+        // made, the sheet does not resolve their strips.
+        let made = |split: &RimSplit| {
+            meets.get(&(split.piece, split.side)).is_some_and(|list| {
+                list.iter()
+                    .any(|m| m.partner == split.partner && m.mitre.is_none() && same_parameter(m.t, split.t))
+            })
+        };
+        if splits.iter().all(made) {
+            return Err(BlendError::Unsupported(BlendUnsupported::Strip(first.face)));
         }
         (
             builder.corners.corners,
@@ -3763,6 +3774,8 @@ struct RimSplit {
     tol: f64,
     /// The piece whose contact curve ends there.
     partner: usize,
+    /// The support both contact curves lie on.
+    face: FaceId,
 }
 
 /// The places that split rims lying on each other along a part only, of the pairs `overlapping`. A blend ends on the
@@ -3816,7 +3829,14 @@ fn rims_to_split(
                 for &rim in rims_p {
                     let curve = &builder.curves[rim];
                     let (t, off) = contact.curve.project(position, curve.t0, curve.t1);
-                    if inside(curve.t0, curve.t1, t)
+                    // A corner at an end of the rim is that end, known to the tolerances of both: it splits nothing,
+                    // however far its foot lies from the end in the parameter.
+                    let at_an_end = [curve.start, curve.end].into_iter().flatten().any(|end| {
+                        let end = &builder.corners.corners[end];
+                        position.coincides(end.position, tol + end.tol + curve.tol)
+                    });
+                    if !at_an_end
+                        && inside(curve.t0, curve.t1, t)
                         && compare_with_tolerance(off, tol, curve.tol) != Comparison::Greater
                     {
                         splits.push(RimSplit {
@@ -3826,6 +3846,7 @@ fn rims_to_split(
                             position,
                             tol: larger_tolerance(tol, curve.tol),
                             partner: q,
+                            face,
                         });
                     }
                 }

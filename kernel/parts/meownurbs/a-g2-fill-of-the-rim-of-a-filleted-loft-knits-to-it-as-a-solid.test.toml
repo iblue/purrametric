@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Bug report 214933: the G2 fill of the opening that Delete Face leaves in a lofted, united and filleted body, knit back to it as a solid. The fill's edges are copies of the rim's, joined by identity; the faces beside them meet the fill within 5 µrad of tangent, over a band of about 4 mm within the tolerance, and are not intersected with it (Knit failed there as Tangential after 4.7 s)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 28
+edges = 62
+vertices = 36
+genus = 0
+volume = 804916.0987313457
+area = 46664.80404378442
+centroid = [0.0002295486705101716, -1.9742750555508142, 52.185965700449295]

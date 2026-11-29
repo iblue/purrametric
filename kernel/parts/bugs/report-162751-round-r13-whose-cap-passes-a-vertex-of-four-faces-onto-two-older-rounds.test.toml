@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-10-162751: a twisted sweep whose end carries a block, rounded there with r = 25 (Fillet 4); Fillet 8 rounds the edge between two sides of the sweep with r = 13 and ends on the end face of the sweep. The edge of that face with one support is 11.8 long, shorter than the round reaches, and ends in a vertex of four faces where two of the older rounds begin. The walk for the cap point passed that vertex onto the next edge and gave up, because the faces beyond the two edges share no edge there; the sheet was sewn uncapped, the cut of the round with the end face ran on across the smooth edge of an older round, and the check of the body aborted (Internal.Check, a vertex of two fans). Expected: the way passes the vertex around it, over the older round between, and the cap runs over the end face and both older rounds."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 29
+edges = 77
+vertices = 50
+genus = 0
+volume = 718918.0702143395
+area = 66971.23820524364
+centroid = [-55.66958362824942, -19.974218078825025, 8.074527611713638]

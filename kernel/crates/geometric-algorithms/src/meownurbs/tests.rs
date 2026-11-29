@@ -214,3 +214,17 @@ fn a_fill_is_drawn_toward_its_guides_loosely() {
     // no strength: flat
     assert!(guided_square(60.0, 6.0, 0.0).abs() < 1e-6);
 }
+
+#[test]
+fn a_knot_line_takes_the_place_of_the_nearest_uniform_knot() {
+    let (p, mult) = (5, 3);
+    let grid = Grid::new(p, (0.0, 10.0), (0.0, 4.0), 10, 4).with_lines(&[3.2], &[], mult);
+    // u: the uniform knot 3 gives way to three knots at 3.2, the spans about it stay about as long
+    let inner: Vec<f64> = grid.ku[p + 1..grid.ku.len() - p - 1].to_vec();
+    assert_eq!(inner, vec![1.0, 2.0, 3.2, 3.2, 3.2, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
+    assert_eq!((grid.cu, grid.cv), (10 + p + mult - 1, 4 + p));
+    // v: no line, as `new` made it
+    assert_eq!(grid.kv, Grid::new(p, (0.0, 10.0), (0.0, 4.0), 10, 4).kv);
+    // a NURBS of the kernel takes the knots: the curvature stays continuous across the line
+    assert!(KnotVector::new(p, grid.ku.clone(), false).is_ok());
+}

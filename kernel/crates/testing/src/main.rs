@@ -15,6 +15,8 @@
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
 //!                                                             input, on standard output, preserving source directions
+//! pm-testing translate-fwpart <file.fwpart>                     the part file of a part file of the earlier code base
+//!                                                             on standard output, the failure on standard error
 //! pm-testing robust [--seed <n>] [--pairs <n>] [--threads <n>] [--grid <n>] [--placements <n>] [--corner <n>]
 //!                   [--pair <k> [--toml]] [--json]               the robust run of the intersection of two faces
 //! pm-testing robust --report <file.json>                        the text of the report of an earlier run
@@ -39,7 +41,9 @@
 //! changed until it is approved. `approve` with filters also writes the snapshots of the tests they name that failed
 //! only by counters above their tolerance, more work that the author approves as intended. `translate` builds the part
 //! of a program as the library does, to start a test with `new` from a program written by hand; a feature that fails
-//! ends the part, and the failure goes to standard error. `run` writes one line per test with its verdict, name and
+//! ends the part, and the failure goes to standard error. `translate-fwpart` does the same for a part file of the earlier
+//! code base, whose faces are located by the points the earlier code base adds to it (see
+//! [`pm_testing::translate_fwpart`]). `run` writes one line per test with its verdict, name and
 //! time, and below it every time and counter the test has a budget for, with the budget, what failed and what changed;
 //! with `--json` it writes the report as JSON instead, for the development server of the UI.
 //! Counters above their budget fail a test in every run; times fail it only with `--perf`, on a machine kept quiet
@@ -121,7 +125,7 @@ use pm_testing::{
     IntersectionCall, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE,
     PERF_MIN_TIME, PartTest, PhaseReport, SketchSources, TestRunner, Timing, audit_report, processors,
     repository_library, repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree,
-    unmatched_filters,
+    translate_fwpart as translate_fwpart_file, unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, SURFACE_SURFACE_TARGET};
@@ -664,32 +668,64 @@ fn translate() -> Result<(String, Option<String>), String> {
         // Translating a program by hand needs no timeout, so the start of each feature is not reported.
         .translate_with_sketches(&program, sketches.as_ref(), sink, &mut |_| {})
         .map_err(|e| format!("the program cannot be translated: {e:?}"))?;
+    Ok(written(translation))
+}
+
+/// The part file of a translation, and how the feature that ended it failed.
+fn written(translation: pm_testing::Translation) -> (String, Option<String>) {
     let failure = translation
         .result
         .err()
         .map(|failure| format!("{} fails: {:?}", failure.feature_name.to_text(), failure.error));
-    Ok((pm_api::file::write_part(&translation.part), failure))
+    (pm_api::file::write_part(&translation.part), failure)
+}
+
+/// The part file of the part file of the earlier code base named on the command line, up to and with the feature that
+/// fails, and how that feature failed.
+///
+/// # Errors
+/// A text for the developer if the file cannot be read or translated.
+fn translate_fwpart() -> Result<(String, Option<String>), String> {
+    let usage = "usage: pm-testing translate-fwpart <file.fwpart>";
+    let mut args = std::env::args().skip(2);
+    let (Some(path), None) = (args.next(), args.next()) else {
+        return Err(usage.to_string());
+    };
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    let bugs = std::env::temp_dir().join(TRANSLATE_BUG_DIRECTORY);
+    let sink = std::sync::Arc::new(BugFiles::new(bugs, "translate-fwpart".to_string()));
+    let translation =
+        translate_fwpart_file(&text, sink).map_err(|e| format!("the part cannot be translated: {e:?}"))?;
+    Ok(written(translation))
+}
+
+/// Writes the part of a translation on standard output and its failure on standard error.
+fn report_translation(result: Result<(String, Option<String>), String>) -> ExitCode {
+    match result {
+        Ok((part, failure)) => {
+            print!("{part}");
+            match failure {
+                Some(message) => {
+                    eprintln!("{message}");
+                    ExitCode::FAILURE
+                }
+                None => ExitCode::SUCCESS,
+            }
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().map(String::as_str) == Some("translate") {
-        return match translate() {
-            Ok((part, failure)) => {
-                print!("{part}");
-                match failure {
-                    Some(message) => {
-                        eprintln!("{message}");
-                        ExitCode::FAILURE
-                    }
-                    None => ExitCode::SUCCESS,
-                }
-            }
-            Err(message) => {
-                eprintln!("{message}");
-                ExitCode::FAILURE
-            }
-        };
+        return report_translation(translate());
+    }
+    if args.peek().map(String::as_str) == Some("translate-fwpart") {
+        return report_translation(translate_fwpart());
     }
     if args.peek().map(String::as_str) == Some("step") {
         args.next();

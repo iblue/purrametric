@@ -748,7 +748,12 @@ pub trait FaceAlgorithmsVertexRef {
     fn on_edge(self, edge: EdgeRef<'_>) -> Option<f64>;
 
     /// The parameters of the point of the surface of `face` nearest to the vertex (over the range of the face), if it
-    /// lies at most the tolerance of the vertex plus the linear resolution away and inside the face.
+    /// lies at most the tolerance of the vertex plus the linear resolution away and inside the face. None at once for a
+    /// vertex that coincides with a corner of the face, within the tolerances of both: it lies on the rim.
+    ///
+    /// # Cost
+    /// O(lanes of the face) for the corners; otherwise a projection onto the surface and the classification of the
+    /// point against the loops.
     fn on_face(self, face: FaceRef<'_>) -> Option<Vec2>;
 }
 

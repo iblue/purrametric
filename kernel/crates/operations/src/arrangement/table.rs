@@ -15,13 +15,14 @@ use pm_face_algorithms::{Containment, LaneIndex};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, Hints, IntersectionBranch, IntersectionPoint, Orientation, PointKind,
+    BranchEnds, Contact, CurveIntersection, CurveOverlap, Hints, IntersectionBranch, IntersectionPoint, Orientation,
+    PointKind,
 };
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
-    compare_exact, compare_parameters, first_order_reach, floored_tolerance, larger_tolerance, largest_tolerance,
-    same_parameter,
+    compare_exact, compare_parameters, first_order_reach, floored_tolerance, larger_exact, larger_tolerance,
+    largest_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
@@ -184,6 +185,20 @@ pub(crate) struct Touch {
     pub(crate) position: Vec3,
 }
 
+/// Whether two faces of different participants that are joined along a section of two of their boundary edges (each
+/// edge with one lane), or at an end of such a section, are intersected with each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Neighbours {
+    /// As every pair of faces: the boolean, which needs their cut pieces.
+    Intersected,
+    /// Not intersected; they are asked by their boundaries only (each edge and vertex of one against the other face,
+    /// as for every pair). Knitting, which only asks whether faces cross: near the join the faces lie within the
+    /// tolerance of each other over a band as wide as the join is close to tangent, over which an intersection decides
+    /// nothing, and a curve along which they cross away from the join leaves them through an edge of one of them,
+    /// unless it is a ring inside both, which is not seen.
+    ByBoundaries,
+}
+
 /// All answers of one step.
 #[derive(Clone, Debug)]
 pub(crate) struct Table {
@@ -246,10 +261,16 @@ impl Table {
     /// [`ArrangementError::IntersectionFailed`] for a pair whose intersection fails, and for a cut piece against a
     /// third face ([`CandidatePair::CutFace`]); the errors of the groups.
     ///
+    /// Pairs of faces joined along sections of boundary edges are intersected or not as `neighbours` says.
+    ///
     /// # Cost
     /// Phase 1 O(N log N) for N objects; per pair one question; phase 3b one curve × surface per cut piece and third
     /// face whose boxes meet, none for two embedded participants; phase 4 O(events · log vertices).
-    pub(crate) fn build(world: &World, participants: &Participants) -> Result<Table, ArrangementError> {
+    pub(crate) fn build(
+        world: &World,
+        participants: &Participants,
+        neighbours: Neighbours,
+    ) -> Result<Table, ArrangementError> {
         Trace::span(Span::ArrangementTable, Module::Operations, || {
             let pairs = candidates(world, participants);
             Trace::count(Counter::CandidatePairs, pairs.len() as u64);
@@ -268,6 +289,10 @@ impl Table {
             table.parameterize_sections(world)?;
             table.index_sections(world);
             table.index_events(world, participants.list.len());
+            if neighbours == Neighbours::ByBoundaries {
+                let joined = table.joined_faces(world);
+                faces.retain(|&(a, b)| !joined.contains(&(a.min(b), a.max(b))));
+            }
             for (a, b) in faces {
                 Trace::span(Span::ArrangementCut, Module::Operations, || {
                     table.cut(world, participants, a, b)
@@ -282,6 +307,40 @@ impl Table {
             })?;
             Ok(table)
         })
+    }
+
+    /// The pairs of faces, the smaller first, that a section of two boundary edges (each with one lane) joins: the
+    /// faces of the two edges, and at each end of the section the faces at its carriers there (a vertex: every face at
+    /// it). None of a section whose two faces leave it on the same side (their directions into the faces at its middle
+    /// the same, within the sum of the edges' tolerances over the larger face): they lie on each other there, folded
+    /// back, and are no neighbours that continue each other across the join.
+    ///
+    /// # Cost
+    /// O(sections · faces at their ends² · log pairs), and per section a projection onto the curve of its partner.
+    fn joined_faces(&self, world: &World) -> BTreeSet<(FaceId, FaceId)> {
+        let mut joined = BTreeSet::new();
+        let boundary = |e: EdgeId| world.edge(e).lanes().count() == 1;
+        for section in &self.sections {
+            let SectionPartner::OnEdge { edge: partner, .. } = &section.partner else {
+                continue;
+            };
+            if !boundary(section.edge) || !boundary(*partner) || folded_back(world, section, *partner) {
+                continue;
+            }
+            let faces_of = |e: EdgeId| world.edge(e).faces().map(|f| f.id()).collect::<Vec<FaceId>>();
+            let mut sides = [faces_of(section.edge), faces_of(*partner)];
+            for end in section.ends.iter().flat_map(|&(start, end)| [start, end]) {
+                for (k, carrier) in self.events[end].on.iter().enumerate() {
+                    sides[k].extend(carrier.faces(world));
+                }
+            }
+            for &a in &sides[0] {
+                for &b in &sides[1] {
+                    joined.insert((a.min(b), a.max(b)));
+                }
+            }
+        }
+        joined
     }
 
     /// The group of an event.
@@ -367,7 +426,26 @@ impl Table {
                 // `a` is of the participant with the smaller index (see `CandidatePair`), so the carriers keep the
                 // order of the edges, and so does a section of `a` on `b`.
                 let (pa, pb) = (side(participants.of_edge(a)), side(participants.of_edge(b)));
-                let x = ea.intersect_edge(eb)?;
+                // The same edge (a copy) lies on the other over its whole range, running the same way: what curve × curve
+                // would find, known without it. Its curves on the faces of the other are the lanes' of the other, exact
+                // where a computed one is a fit, and the section deviates from them by the other's tolerance, within
+                // which a lane lies on its face.
+                let same = ea.is_same_edge_as(eb);
+                let x = if same {
+                    CurveIntersection {
+                        points: Vec::new(),
+                        overlaps: vec![CurveOverlap {
+                            t0: ea.t0(),
+                            t1: ea.t1(),
+                            s0: eb.t0(),
+                            s1: eb.t1(),
+                            same_direction: true,
+                            deviation: eb.tolerance(),
+                        }],
+                    }
+                } else {
+                    ea.intersect_edge(eb)?
+                };
                 let tol = larger_tolerance(ea.tolerance(), eb.tolerance());
                 let common: Vec<VertexId> = ea.vertices().map(|v| v.id()).filter(|&v| bounds_edge(eb, v)).collect();
                 for p in x.points.iter().filter(|p| !at_one_of(world, &common, p.position)) {
@@ -392,7 +470,11 @@ impl Table {
                         partner: SectionPartner::OnEdge {
                             edge: b,
                             same_direction: o.same_direction,
-                            pcurves: Vec::new(),
+                            pcurves: if same {
+                                eb.lanes().map(|l| (l.face().id(), l.pcurve().clone())).collect()
+                            } else {
+                                Vec::new()
+                            },
                         },
                         ends,
                         deviation: o.tolerance(),
@@ -409,6 +491,11 @@ impl Table {
             }
             CandidatePair::EdgeFace(e, f) => {
                 let (edge, face) = (world.edge(e), world.face(f));
+                // An edge that is the same edge as one of the face's own lies along its rim over its whole range: its
+                // pair of edges answers for it (above), with its curve on the face.
+                if face.lanes().any(|l| l.edge().is_same_edge_as(edge)) {
+                    return Ok(());
+                }
                 let (pe, pf) = (side(participants.of_edge(e)), side(participants.of_face(f)));
                 let x = edge.intersect_face(face)?;
                 let common: Vec<VertexId> = edge
@@ -1596,6 +1683,31 @@ fn candidates(world: &World, participants: &Participants) -> Vec<CandidatePair> 
     pairs
 }
 
+/// True if the faces of the boundary edges of `section` and of its `partner` leave the section on the same side at its
+/// middle: their directions into the faces there are the same within the sum of the edges' tolerances over the
+/// larger of the faces (the lever by which they would part). Where a direction is not defined, true: the pair is then
+/// intersected as any other.
+///
+/// # Cost
+/// A projection onto the curve of the partner, two normals and tangents.
+fn folded_back(world: &World, section: &Section, partner: EdgeId) -> bool {
+    let (edge, other) = (world.edge(section.edge), world.edge(partner));
+    let (Some(lane), Some(other_lane)) = (edge.lanes().next(), other.lanes().next()) else {
+        return true;
+    };
+    let t = (section.t0 + section.t1) / 2.0;
+    let s = other.curve().project(edge.curve().eval(t), other.t0(), other.t1()).0;
+    let (Some(into), Some(other_into)) = (lane.inward(t).normalized(), other_lane.inward(s).normalized()) else {
+        return true;
+    };
+    let lever = larger_exact(
+        lane.face().space_box().diagonal(),
+        other_lane.face().space_box().diagonal(),
+        "the sizes of two faces, the larger of which is the lever; a tie changes nothing",
+    );
+    into.is_same_direction_within(other_into, lever, edge.tolerance() + other.tolerance())
+}
+
 /// A pair of objects of the same kind of two participants, `x` of the one queried and `y` of the one in trees, the
 /// object of the participant with the smaller index first: `y` first if `trees_first`.
 fn ordered<T>(trees_first: bool, x: T, y: T) -> (T, T) {
@@ -1707,7 +1819,8 @@ mod tests {
         let target = prism(1, Vec3::ZERO, 0.0, 3.6);
         let tool = prism(2, Vec3::new(0.0, 0.0005, 0.0), -1.7, 1.69996);
         let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&[target, tool])));
-        let table = Table::build(&world, &participants).expect("the short overlap can be parameterized");
+        let table = Table::build(&world, &participants, Neighbours::Intersected)
+            .expect("the short overlap can be parameterized");
         let arcs: Vec<_> = table
             .sections
             .iter()
@@ -1784,7 +1897,7 @@ mod tests {
         let c = block(&mut world, 3, Vec3::new(2.5, 0.25, 0.25), Vec3::new(4.0, 1.75, 1.75));
         let table = |bodies: &[BodyId]| {
             let participants = Participants::new(&world, imprinted(world.faces_of_bodies(bodies)));
-            Table::build(&world, &participants).expect("blocks in general position")
+            Table::build(&world, &participants, Neighbours::Intersected).expect("blocks in general position")
         };
         let (all, ab, bc) = (table(&[a, b, c]), table(&[a, b]), table(&[b, c]));
         let p = ParticipantId;
@@ -1859,7 +1972,7 @@ mod tests {
         let mut world = World::new();
         let bodies = three_crossing_blocks(&mut world);
         let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&bodies)));
-        let table = Table::build(&world, &participants).expect("blocks in general position");
+        let table = Table::build(&world, &participants, Neighbours::Intersected).expect("blocks in general position");
         for corner in [Vec3::new(2.0, 1.0, 1.5), Vec3::new(1.0, 2.0, 1.5)] {
             let on_cuts: Vec<&Event> = table
                 .events
@@ -1927,7 +2040,7 @@ mod tests {
         let wall = block(&mut world, 3, Vec3::new(0.0, -3.0, 0.0), Vec3::new(3.0, 3.0, 2.0));
         let bodies = [slab, column, wall];
         let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&bodies)));
-        let table = Table::build(&world, &participants).expect("in general position");
+        let table = Table::build(&world, &participants, Neighbours::Intersected).expect("in general position");
         let ring: Vec<&CutPiece> = table
             .pieces
             .iter()
@@ -2003,11 +2116,11 @@ mod tests {
         let mut world = World::new();
         let (faces, top) = top_and_column(&mut world);
         let loops = Participants::new(&world, continuing(faces.clone(), &[]));
-        let with_loops = Table::build(&world, &loops).expect("in general position");
+        let with_loops = Table::build(&world, &loops, Neighbours::Intersected).expect("in general position");
         let participants = Participants::new(&world, continuing(faces, &[top]));
         let range = participants.extent(top).expect("the top is continued");
         assert!(range.max.x > 2.5, "the range reaches beyond the column: {range:?}");
-        let continued = Table::build(&world, &participants).expect("in general position");
+        let continued = Table::build(&world, &participants, Neighbours::Intersected).expect("in general position");
         let on_top = |t: &Table, placement: Placement| -> Vec<CutPiece> {
             t.pieces
                 .iter()
@@ -2061,13 +2174,22 @@ mod tests {
             .copied()
             .find(|&f| world.face(f).space_box().min.z > 0.5)
             .expect("the top of the block");
-        let with_loops =
-            Table::build(&world, &Participants::new(&world, continuing(faces.clone(), &[]))).expect("apart");
+        let with_loops = Table::build(
+            &world,
+            &Participants::new(&world, continuing(faces.clone(), &[])),
+            Neighbours::Intersected,
+        )
+        .expect("apart");
         assert!(
             with_loops.events.is_empty() && with_loops.pieces.is_empty(),
             "apart, within the loops"
         );
-        let table = Table::build(&world, &Participants::new(&world, continuing(faces, &[top]))).expect("apart");
+        let table = Table::build(
+            &world,
+            &Participants::new(&world, continuing(faces, &[top])),
+            Neighbours::Intersected,
+        )
+        .expect("apart");
         let beyond: Vec<usize> = (0..table.events.len())
             .filter(|&i| {
                 table.events[i]
@@ -2093,7 +2215,7 @@ mod tests {
         let mut world = World::new();
         let (faces, top) = top_and_column(&mut world);
         let participants = Participants::new(&world, continuing(faces, &[top]));
-        let table = Table::build(&world, &participants).expect("in general position");
+        let table = Table::build(&world, &participants, Neighbours::Intersected).expect("in general position");
         let stamped = Stamping::plan(&mut world, &participants, &table)
             .and_then(|s| s.imprint(&mut world))
             .expect("the nets close");
@@ -2264,12 +2386,13 @@ mod tests {
         let two = Table::build(
             &world,
             &Participants::new(&world, specs(vec![faces[0].clone(), faces[1].clone()], &[true, true])),
+            Neighbours::Intersected,
         )
         .expect("blocks in general position");
         let mut both = faces[0].clone();
         both.extend(&faces[1]);
         let participants = Participants::new(&world, specs(vec![both, faces[2].clone()], &[false, true]));
-        let own = Table::build(&world, &participants).expect("blocks in general position");
+        let own = Table::build(&world, &participants, Neighbours::Intersected).expect("blocks in general position");
         let p = ParticipantId;
         assert_eq!(events_as_sets(&own, [p(0), p(0)]), events_as_sets(&two, [p(0), p(1)]));
         assert_eq!(own.events.len(), two.events.len(), "nothing with the far block");
@@ -2301,7 +2424,7 @@ mod tests {
         let faces = world.faces_of_bodies(&[a, b]);
         let table = |embedded: &[bool]| {
             let participants = Participants::new(&world, specs(faces.clone(), embedded));
-            Table::build(&world, &participants).expect("blocks in general position")
+            Table::build(&world, &participants, Neighbours::Intersected).expect("blocks in general position")
         };
         let (skipped, asked) = (table(&[true, true]), table(&[false, false]));
         assert_eq!(asked.events, skipped.events);

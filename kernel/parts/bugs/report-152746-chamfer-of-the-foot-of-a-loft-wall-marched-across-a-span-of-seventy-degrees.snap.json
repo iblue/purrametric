@@ -12,12 +12,12 @@
       "edges": 122,
       "vertices": 70,
       "genus": 4,
-      "volume": 72262.34491911196,
-      "area": 31395.206615459367,
+      "volume": 72262.34491900667,
+      "area": 31395.206615474694,
       "centroid": [
-        -0.05007562352846968,
-        1.3297729036391157,
-        31.4775923060994
+        -0.05007562352749825,
+        1.329772903642782,
+        31.477592306055094
       ],
       "min": [
         -40.210571657781784,
@@ -219,22 +219,22 @@
       "feature": "Loft 2",
       "counters": {
         "CandidatePairs": 397,
-        "Classifications": 326,
-        "CurveEvaluations": 297617,
-        "CurveSurfaceIntersections": 182,
+        "Classifications": 302,
+        "CurveEvaluations": 250938,
+        "CurveSurfaceIntersections": 166,
         "FaceIntersections": 70,
-        "Fits": 28,
+        "Fits": 24,
         "IsolationParts": 12872,
         "LeafCopies": 8,
         "MarchingSteps": 144,
-        "NewtonSolves": 4412,
-        "NewtonSteps": 8725,
-        "NotConverged": 80,
-        "Projections": 3901,
+        "NewtonSolves": 2019,
+        "NewtonSteps": 2556,
+        "NotConverged": 78,
+        "Projections": 3159,
         "QuadratureIntervals": 2922,
-        "RootSteps": 66986,
+        "RootSteps": 66384,
         "SubdivisionPairs": 1680,
-        "SurfaceEvaluations": 156935,
+        "SurfaceEvaluations": 136174,
         "SurfaceIntersections": 70
       }
     },
@@ -261,17 +261,17 @@
       "counters": {
         "BlendSections": 1775,
         "Classifications": 44,
-        "CurveEvaluations": 231961,
+        "CurveEvaluations": 231678,
         "CurveSurfaceIntersections": 56,
         "Fits": 68,
         "LeafCopies": 21,
         "NewtonSolves": 4570,
-        "NewtonSteps": 5274,
+        "NewtonSteps": 5273,
         "NotConverged": 306,
         "Projections": 2131,
         "QuadratureIntervals": 9442,
-        "RootSteps": 30001,
-        "SurfaceEvaluations": 130336
+        "RootSteps": 30003,
+        "SurfaceEvaluations": 130323
       }
     }
   ]

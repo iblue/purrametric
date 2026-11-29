@@ -506,6 +506,65 @@ impl<'a> Setup<'a> {
         (self.lo, self.hi) = (lo - pad, hi + pad);
     }
 
+    /// The knot lines through the joints of the chain for a grid of spans `hs`: the u lines (u = x) and the v lines
+    /// (v = y), each ascending. A joint is a vertex where the chain runs on (it turns by at most
+    /// `Policy::joint_turn`) while its curvature jumps by more than the grid shows within the tolerance (|Δκ| · hs²
+    /// above it). No smooth surface tangent to the faces beside such a chain holds it there (its curvature along a
+    /// direction cannot jump at a point): held to both, the fill needs freedom about the joint that the uniform grid
+    /// gives it only at its finest. A joint's line runs across the chain: the u line where the chain runs more along u
+    /// over the domain, else the v line. Lines of an axis within `Policy::joint_merge` spans of each other are one, at
+    /// their middle.
+    ///
+    /// # Cost
+    /// Per piece two second derivatives of its curve and two points over the domain; sorting the lines.
+    fn joint_lines(&self, hs: f64) -> (Vec<f64>, Vec<f64>) {
+        let (_, prev, _) = chain_order(self.loops);
+        // the unit tangent along the chain and the curvature vector at a piece's start or end
+        let bend = |pi: usize, end: bool| -> Option<(Vec3, Vec3)> {
+            let (a, b) = range(self.src, &self.chain[pi]);
+            let d = self
+                .src
+                .curve(self.chain[pi].edge)
+                .derivatives(if end { b } else { a }, 2);
+            let (d1, d2) = (d.at(1), d.at(2));
+            let tg = (d1 * if b >= a { 1.0 } else { -1.0 }).try_normalize()?;
+            Some((tg, (d2 - tg * d2.dot(tg)) * (1.0 / d1.len2().max(1e-300))))
+        };
+        let (mut us, mut vs) = (Vec::new(), Vec::new());
+        for j in 0..self.chain.len() {
+            let (Some((t_in, k_in)), Some((t_out, k_out))) = (bend(prev[j], true), bend(j, false)) else {
+                continue;
+            };
+            if t_in.angle_to(t_out) > Policy::DEFAULT.joint_turn || (k_out - k_in).len() * hs * hs <= self.tol {
+                continue;
+            }
+            // (its direction over the domain: a step into the piece, inside its range)
+            let (a, b) = range(self.src, &self.chain[j]);
+            let at = self.uv_at(j, a);
+            let d = self.uv_at(j, a + (b - a) * DIRECTION_STEP) - at;
+            if d.x.abs() > d.y.abs() {
+                us.push(at.x)
+            } else {
+                vs.push(at.y)
+            }
+        }
+        let merged = |mut lines: Vec<f64>| {
+            lines.sort_by(f64::total_cmp);
+            let mut out: Vec<(f64, usize)> = Vec::new();
+            for x in lines {
+                match out.last_mut() {
+                    Some((sum, n)) if x - *sum / *n as f64 <= Policy::DEFAULT.joint_merge * hs => {
+                        *sum += x;
+                        *n += 1;
+                    }
+                    _ => out.push((x, 1)),
+                }
+            }
+            out.into_iter().map(|(sum, n)| sum / n as f64).collect::<Vec<f64>>()
+        };
+        (merged(us), merged(vs))
+    }
+
     /// Piece pi's point at its parameter t over the domain.
     fn uv_at(&self, pi: usize, t: f64) -> Vec2 {
         match &self.sides {
@@ -555,11 +614,8 @@ impl<'a> Setup<'a> {
         Ok(spans)
     }
 
-    /// The fill on one grid (its joints eased or held; the count eased).
-    fn solve(&self, grid: &Grid, guides: &Guides, ease_joints: bool) -> Result<(Solved, usize), MeowFailure> {
-        let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
-        let (nu, nv) = (grid.cu - grid.p, grid.cv - grid.p);
-        let hs = (w / nu as f64).max(h / nv as f64);
+    /// The fill on one grid of spans `hs` (its uniform spans, before the joint lines).
+    fn solve(&self, grid: &Grid, hs: f64, guides: &Guides) -> Result<Solved, MeowFailure> {
         let uv_at = |pi: usize, t: f64| self.uv_at(pi, t);
         meow::solve_meow(
             self.src,
@@ -574,7 +630,6 @@ impl<'a> Setup<'a> {
             hs,
             self.size,
             self.sides.is_none(),
-            ease_joints,
         )
     }
 
@@ -622,18 +677,17 @@ fn diagonal(pts: &[Vec3]) -> f64 {
 }
 
 /// Finer until the fill meets its edges, or a finer grid gains little (a kink it cannot follow): the best grid's
-/// fill, checked and built. A fill off its edges with its joints eased again with them held.
+/// fill, checked and built. Every grid carries the knot lines of the joints ([`Setup::joint_lines`]).
 fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
-    let start = s.first_spans()?;
-    let mut spans = start;
+    let mut spans = s.first_spans()?;
     let mut best: Option<(Grid, Solved)> = None;
-    let mut ease_joints = true;
-    let mut joints;
     loop {
         let (nu, nv) = s.dims(spans);
-        let grid = Grid::new(s.p, (s.lo.x, s.hi.x), (s.lo.y, s.hi.y), nu, nv);
-        let (out, eased) = s.solve(&grid, guides, ease_joints)?;
-        joints = eased;
+        let (w, h) = (s.hi.x - s.lo.x, s.hi.y - s.lo.y);
+        let hs = (w / nu as f64).max(h / nv as f64);
+        let (us, vs) = s.joint_lines(hs);
+        let grid = Grid::new(s.p, (s.lo.x, s.hi.x), (s.lo.y, s.hi.y), nu, nv).with_lines(&us, &vs, s.p - 2);
+        let out = s.solve(&grid, hs, guides)?;
         if s.dives(&grid, &out.x) {
             return Err(MeowFailure::ContinuityNotMet);
         }
@@ -652,12 +706,6 @@ fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
             continue;
         }
         let (grid, out) = best.take().expect("a solve");
-        // (rounding its chain's joints off too far, on its finest grid: again with them held)
-        if joints > 0 && out.dev > s.size * Policy::DEFAULT.far_dev * Policy::DEFAULT.joint_far {
-            ease_joints = false;
-            spans = start;
-            continue;
-        }
         return accept(s, &grid, &out);
     }
 }
