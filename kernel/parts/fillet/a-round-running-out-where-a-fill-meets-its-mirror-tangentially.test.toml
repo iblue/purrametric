@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Bug report 2026-11-29-215501: a round of 1 along the crease where a meowNURBS fill meets its mirror image. The crease opens by about 30° at its top and closes at its bottom vertex, where both fills are tangent up to the accuracy of the fill (an opening of 3.5e-5 rad): the cross section there is narrower than the minimum size, and the round runs out in a point at that vertex."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 15
+edges = 38
+vertices = 25
+genus = 0
+volume = 584044.1180636925
+area = 51400.92116581508
+centroid = [0.000022962979338236877, -0.0000000000000008743615425344292, 18.350489592351632]

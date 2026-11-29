@@ -1,11 +1,12 @@
 //! The knit feature: sheets joined along the boundary edges they share into one sheet, or into a solid where the
-//! result is closed ([`OperationsWorld::knit`]). No face is lost and none is created; the result is the body of the
-//! first chosen sheet, and the other bodies go.
+//! result is closed ([`OperationsWorld::knit`]). No face is created; faces that lie side by side on one surface across
+//! a joined edge become one, as a union merges them ([`knit_merged`]). The result is the body of the first chosen
+//! sheet, and the other bodies go.
 
 use pm_naming::{Name, Reference};
 use pm_numerics::Vec3;
-use pm_operations::KnitError;
 use pm_operations::prelude::*;
+use pm_operations::{KnitError, Knitted};
 use pm_topology::{BodyId, BodyKind, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -113,8 +114,9 @@ impl KnitFeature {
     ///    chosen later are reversed where they face the other way; all faces go into the body of the first sheet,
     ///    which keeps its name, and the other bodies go. For [`KnitResult::Solid`] the closed result becomes a solid
     ///    that faces outward.
-    /// 3. **Naming** at the end of the feature, as for every feature. Every face keeps its name, and a joined edge
-    ///    the name of the edge of the sheet chosen earlier.
+    /// 3. **Merging** ([`knit_merged`]): faces that lie side by side on one surface across a joined edge become one.
+    /// 4. **Naming** at the end of the feature, as for every feature. Every face keeps its name, a merged face the
+    ///    names of its parts, and a joined edge the name of the edge of the sheet chosen earlier.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a sheet that does not resolve; [`ParameterError::NotSheet`] for a body that is
@@ -141,11 +143,26 @@ impl KnitFeature {
         }
         let bodies: Vec<BodyId> = sheets.iter().map(|&(_, body)| body).collect();
         let solid = self.result == KnitResult::Solid;
-        let knitted = ctx.operation(OperationKind::Knit, |world| world.knit(&bodies, solid));
+        let knitted = ctx.operation(OperationKind::Knit, |world| knit_merged(world, &bodies, solid));
         knitted
             .map(|_| ())
             .map_err(|error| knit_failure(ctx.state().world(), &sheets, error))
     }
+}
+
+/// The sheets `bodies` knit into the body of the first ([`OperationsWorld::knit`], a solid where `solid`), and the faces
+/// that lie side by side on one surface across a joined edge merged into one ([`OperationsWorld::merge_faces_along`]),
+/// as a union merges the faces of its operands.
+///
+/// # Errors
+/// The errors of knitting ([`KnitError`]); nothing is merged then.
+///
+/// # Cost
+/// The arrangement of the sheets, and the merge along the joined edges: proportional to the faces across them.
+pub(crate) fn knit_merged(world: &mut World, bodies: &[BodyId], solid: bool) -> Result<Knitted, KnitError> {
+    world
+        .knit(bodies, solid)
+        .inspect(|knitted| world.merge_faces_along(&knitted.joined))
 }
 
 /// The failure of a feature for the failure `error` of knitting the sheets `sheets` (each with the name it was chosen
