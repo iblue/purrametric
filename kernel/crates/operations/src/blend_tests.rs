@@ -6403,6 +6403,61 @@ pub(crate) fn bent_bar(world: &mut World, bend: f64) -> (BodyId, EdgeId, pm_topo
     (straight, edge, vertex)
 }
 
+#[test]
+fn a_ball_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edges_away() {
+    // A cube of 10 made of slabs side by side, the first ones 0.3 thick, united and not merged: its top and its walls
+    // at y = 0 and y = 10 are strips of one plane each, with smooth edges between them. The round of r = 1 of the top
+    // edge of the first slab has its contact line on the top 1 from that edge, beyond one smooth edge or two: the ball
+    // never stands on the strips between and stands on the face beyond from the start. At its ends the walls of the
+    // slabs cut it, each where it lies on it. The body is the cube with that edge rounded, as on the merged cube.
+    let r = 1.0;
+    let rounded = |cuts: &[f64], merged: bool| {
+        let mut world = World::new();
+        let walls: Vec<f64> = std::iter::once(0.0).chain(cuts.iter().copied()).chain([10.0]).collect();
+        let slabs: Vec<BodyId> = walls
+            .windows(2)
+            .zip(1..)
+            .map(|(w, n)| block(&mut world, n, Vec3::new(w[0], 0.0, 0.0), Vec3::new(w[1], 10.0, 10.0)))
+            .collect();
+        let body = slabs[0];
+        let united = world
+            .boolean(body, &slabs[1..], BoolOp::Unite)
+            .expect("slabs side by side");
+        if merged {
+            world.merge_faces_along(&united.edges);
+        }
+        name_all(&mut world);
+        let on_the_top = world
+            .body(body)
+            .faces()
+            .filter(|f| {
+                f.lanes()
+                    .all(|l| l.start_vertex().is_some_and(|v| (v.point().z - 10.0).abs() < 1e-9))
+            })
+            .count();
+        assert_eq!(
+            on_the_top,
+            if merged { 1 } else { cuts.len() + 1 },
+            "the strips of the top"
+        );
+        let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 10.0, 10.0));
+        fillet(&mut world, body, &[(vec![edge], r)]).expect("the round of the top edge");
+        assert_valid_with_volume(&mut world, body, 1000.0 - (1.0 - PI / 4.0) * r * r * 10.0);
+        world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .centroid
+    };
+    for cuts in [&[0.3][..], &[0.3, 0.6][..]] {
+        let (general, special) = (rounded(cuts, true), rounded(cuts, false));
+        assert!(
+            general.dist(special) < 1e-6,
+            "centroids {special:?} and {general:?} for {cuts:?}"
+        );
+    }
+}
+
 /// A plate 10 by 10 and 2 thick with a gable roof 6 long on it, a triangle of the width of the plate with its apex
 /// over the side y = 10 of the plate: the body and the ridge, from (0, 10, 2) to (0, 10, 8). The top of the plate
 /// shows as two triangles beside the roof, which meet in the point where the ridge ends.

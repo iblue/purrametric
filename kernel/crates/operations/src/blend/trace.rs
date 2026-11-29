@@ -524,10 +524,10 @@ pub(super) struct TracedPiece {
     /// Per side the edge the ball rolls along (a cliff edge), an edge of the support of that side; empty where it
     /// rolls on the support.
     pub rolls_on: [Option<EdgeId>; 2],
-    /// Per side the face of the blended edge that the ball passes without standing on it, where it stands on the face
-    /// beyond a smooth edge of that face from the start ([`cliff_from_start`]): the whole face lies in the strip then,
-    /// though it is no support, and is lost with it.
-    pub passed: [Option<FaceId>; 2],
+    /// Per side the faces that the ball passes without standing on them, where it stands from the start on a face
+    /// beyond smooth edges of the face of the blended edge ([`cliff_from_start`]): that face and every face between it
+    /// and the support, in this order. Each lies wholly in the strip then, though it is no support, and is lost with it.
+    pub passed: [Vec<FaceId>; 2],
     pub convex: bool,
     /// The contact curves over at least its range, left and right; none on a side whose contact point is a pole (a
     /// ring piece, or a piece joined to its chain at both ends, see [`Blended::pole`]), nor on the side of an apex.
@@ -3732,7 +3732,7 @@ fn trace_reaching(
             },
             supports: {
                 let mut s: Vec<FaceId> = traced.iter().flat_map(|p| p.supports).collect();
-                s.extend(traced.iter().flat_map(|p| p.passed.into_iter().flatten()));
+                s.extend(traced.iter().flat_map(|p| p.passed.iter().flatten().copied()));
                 s.extend(
                     spheres
                         .iter()
@@ -4116,7 +4116,7 @@ fn change_supports(
             },
             supports: piece.supports,
             rolls_on: piece.rolls_on,
-            passed: piece.passed,
+            passed: piece.passed.clone(),
             width: piece.width,
             reach: piece.reach,
             radius: piece.radius,
@@ -4621,7 +4621,7 @@ fn rolled_part(
         range,
         supports,
         rolls_on,
-        passed: piece.passed,
+        passed: piece.passed.clone(),
         width: piece.width,
         reach: piece.reach,
         radius: piece.radius,
@@ -4659,17 +4659,42 @@ fn strip_crossing(
     };
     let from = lane.pcurve().eval(u);
     let to = face.surface().unrolled(piece.contact(side).on_support.eval(u), from);
+    line_crossing(
+        world,
+        support,
+        (from, to),
+        piece.contact(side).tolerance(),
+        (piece.edge, piece.edge),
+    )
+}
+
+/// The edge of `face` that the straight line in its parameter plane from `from` to `to` crosses first, and where
+/// along the line (0 at `from`, 1 at `to`); none if the line stays inside. The edge `entered`, which the line starts
+/// on, does not count. For the blend of the edge `blended`.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] if the crossings fail.
+///
+/// # Cost
+/// The crossings of a line with the loops of the face.
+fn line_crossing(
+    world: &World,
+    face: FaceId,
+    (from, to): (Vec2, Vec2),
+    tol: f64,
+    (entered, blended): (EdgeId, EdgeId),
+) -> Result<Option<(EdgeId, f64)>, BlendError> {
+    let on = world.face(face);
     let line = PCurve::Line2(Line2::new(from, to - from));
-    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(face.surface().clone(), line.clone())));
-    let tol = piece.contact(side).tolerance();
-    let crossings = face.crossings(&curve, &line, 0.0, 1.0, tol).map_err(|why| {
-        BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Face(support), why)
-    })?;
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(on.surface().clone(), line.clone())));
+    let crossings = on
+        .crossings(&curve, &line, 0.0, 1.0, tol)
+        .map_err(|why| BlendError::IntersectionFailed(BlendCell::Blend(blended), super::SewPartner::Face(face), why))?;
     Ok(crossings
         .iter()
         .flat_map(|c| c.lanes.iter().map(move |span| (span, c.t0)))
-        .map(|(span, t)| (face.lane_at(span.lane).edge().id(), t))
-        .find(|&(e, _)| e != piece.edge))
+        .map(|(span, t)| (on.lane_at(span.lane).edge().id(), t))
+        .find(|&(e, _)| e != entered))
 }
 
 /// The places of the blended edge over `over` at which the strip of a piece is asked what it crosses on the support
@@ -4710,17 +4735,20 @@ enum StandsOn {
 
 /// `piece` rolled along the edge of a support its strip overflows from the start: where the contact curve on a side
 /// lies beyond the support at the middle of the piece on the blended edge, and the table of overflows gives a cliff
-/// edge for the edge between (a round wider than the side it stands on), or on the face beyond that edge where it is
-/// smooth. No crossing tells where the ball leaves the support, because it never stood on it; the piece starts there,
-/// from the ball of the blend on the continuation of the support, and leaves the edge where [`cliff_end`] says. Empty
-/// where nothing of this holds or no such ball exists.
+/// edge for the edge between (a round wider than the side it stands on), or on a face beyond that edge where it is
+/// smooth and the ball goes over it ([`goes_over_smooth_edge`]): the face on which the contact point lies, reached
+/// along the line in the parameter plane of each face from the edge entered to the contact point, over every smooth
+/// edge the ball goes over, the faces left behind passed ([`TracedPiece::passed`]). No crossing tells where the ball
+/// leaves the support, because it never stood on it; the piece starts there, from the ball of the blend on the
+/// continuation of the support, and leaves the edge where [`cliff_end`] says. Empty where nothing of this holds, no
+/// such ball exists, or the line meets an edge the ball does not go over before it reaches the contact point.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] if the crossings of the strip fail; [`BlendUnsupported::Overflow`] if the
 /// cliff curve has no supported unbounded continuation; those of [`rolled_part`].
 ///
 /// # Cost
-/// The crossings of a line in a parameter plane, and the fit of a blend surface over the piece.
+/// Per face on the way the crossings of a line in its parameter plane and the fit of a blend surface over the piece.
 fn cliff_from_start(
     world: &World,
     (options, chains): (&BlendOptions, &[Chain]),
@@ -4812,17 +4840,9 @@ fn cliff_from_start(
         let centre = piece.blended.centre_at(u);
         // Beside the blended edge at u: the centre may lie on an axis, as far from every point of a circle.
         let (s, _) = edge.curve().project(e.curve().eval(u), edge.t0(), edge.t1());
-        let mut seeds = [Vec2::ZERO; 2];
-        seeds[side] = match &stands_on {
-            StandsOn::Edge(curve) => curve.place(s, centre),
-            StandsOn::Face(f) => {
-                let face = world.face(*f);
-                face.surface().project(edge.curve().eval(s), face.uv_box()).0
-            }
-        };
         let kept = 1 - side;
         let pole = piece.blended.pole([SupportSide::Left, SupportSide::Right][kept]);
-        seeds[kept] = match pole.or_else(|| piece.apex_on(kept).map(|apex| apex.position)) {
+        let kept_seed = match pole.or_else(|| piece.apex_on(kept).map(|apex| apex.position)) {
             // A ball that touched the other support in a pole, or at the apex where its band ends there, has no
             // contact curve on it and leaves it now, towards the blended edge at u: halfway there for a start, the
             // point itself having no direction.
@@ -4833,80 +4853,140 @@ fn cliff_from_start(
             }
             None => support_place(world, piece, kept, u, along),
         };
-        let mut rolls_on = piece.rolls_on;
-        let mut supports = piece.supports;
-        match &stands_on {
-            StandsOn::Face(f) => supports[side] = *f,
-            StandsOn::Edge(_) => rolls_on[side] = Some(crossed),
-        }
-        let support_of = |k: usize| {
-            if k == side {
-                return match &stands_on {
-                    StandsOn::Edge(curve) => BlendSupport::Curve(curve.clone()),
-                    StandsOn::Face(f) => {
-                        let face = world.face(*f);
-                        BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), chain.convex))
-                    }
-                };
-            }
-            if let Some(rolled) = piece.rolls_on[k] {
-                return BlendSupport::Curve(Arc::new(
-                    cliff_support(world, piece.supports[k], rolled, along)
-                        .expect("a rolled piece has a supported cliff curve"),
-                ));
-            }
-            let face = world.face(piece.supports[k]);
-            BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), chain.convex))
+        // The place on a face of the point of one of its edges nearest to the blended edge at u, and that point's
+        // parameter on the edge: where a ball that comes over the edge begins on the face.
+        let beside = |over: EdgeRef<'_>, f: FaceId| {
+            let (s, _) = over.curve().project(e.curve().eval(u), over.t0(), over.t1());
+            let face = world.face(f);
+            (s, face.surface().project(over.curve().eval(s), face.uv_box()).0)
         };
-        // A blend starts at a cross section at an end of its range: first from the middle back to the start of the
-        // piece.
-        let blend = |range: (f64, f64), at: f64, seeds: [Vec2; 2]| {
-            Surface::blend_opening(
-                &support_of(0),
-                &support_of(1),
-                &chain.section_along(piece.edge),
-                e.curve(),
-                range,
-                false,
-                BlendStart::Section(at, seeds),
-                None,
-                along.of(e),
-            )
-        };
-        // Backwards from the middle in steps that double: a blend that does not get there stops at the first step it
-        // fails, before its fit runs into what lies beyond.
-        let (a, b) = piece.range;
-        let back = reaches_towards(u, a, piece.width)
-            .try_fold(seeds, |_, end| blend((end, u), u, seeds).ok()?.start_places(end));
-        let whole = back.and_then(|start| {
-            reaches_towards(a, b, piece.width).try_fold(None, |_, end| blend((a, end), a, start).ok().map(Some))
-        });
-        if let Some(Some(blended)) = whole {
-            let window = sheet_window(e.curve(), piece.edge_range(world), piece.range, piece.width);
-            let blended = blended.extended(window.0, window.1);
-            let Ok(mut part) = rolled_part(piece, blended, piece.range, supports, rolls_on) else {
+        // The piece rolled on what the ball stands on from the start, from the place `seed` on it; empty where no
+        // blend can be built there, an error where the blend built is no piece.
+        let stood = |stands_on: &StandsOn, seed: Vec2| -> Result<Option<TracedPiece>, ()> {
+            let mut seeds = [Vec2::ZERO; 2];
+            seeds[side] = seed;
+            seeds[kept] = kept_seed;
+            let mut rolls_on = piece.rolls_on;
+            let mut supports = piece.supports;
+            match stands_on {
+                StandsOn::Face(f) => supports[side] = *f,
+                StandsOn::Edge(_) => rolls_on[side] = Some(crossed),
+            }
+            let support_of = |k: usize| {
+                if k == side {
+                    return match stands_on {
+                        StandsOn::Edge(curve) => BlendSupport::Curve(curve.clone()),
+                        StandsOn::Face(f) => {
+                            let face = world.face(*f);
+                            BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), chain.convex))
+                        }
+                    };
+                }
+                if let Some(rolled) = piece.rolls_on[k] {
+                    return BlendSupport::Curve(Arc::new(
+                        cliff_support(world, piece.supports[k], rolled, along)
+                            .expect("a rolled piece has a supported cliff curve"),
+                    ));
+                }
+                let face = world.face(piece.supports[k]);
+                BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), chain.convex))
+            };
+            // A blend starts at a cross section at an end of its range: first from the middle back to the start of the
+            // piece.
+            let blend = |range: (f64, f64), at: f64, seeds: [Vec2; 2]| {
+                Surface::blend_opening(
+                    &support_of(0),
+                    &support_of(1),
+                    &chain.section_along(piece.edge),
+                    e.curve(),
+                    range,
+                    false,
+                    BlendStart::Section(at, seeds),
+                    None,
+                    along.of(e),
+                )
+            };
+            // Backwards from the middle in steps that double: a blend that does not get there stops at the first step
+            // it fails, before its fit runs into what lies beyond.
+            let (a, b) = piece.range;
+            let back = reaches_towards(u, a, piece.width)
+                .try_fold(seeds, |_, end| blend((end, u), u, seeds).ok()?.start_places(end));
+            let whole = back.and_then(|start| {
+                reaches_towards(a, b, piece.width).try_fold(None, |_, end| blend((a, end), a, start).ok().map(Some))
+            });
+            let Some(Some(blended)) = whole else {
                 return Ok(None);
             };
-            if beyond.is_some() {
-                // A ball that does not stand on the face beyond either stands on nothing here.
-                let on_it = part.contacts[side]
-                    .as_ref()
-                    .is_some_and(|c| on_support(world, (part.supports[side], c.on_support.eval(u))));
-                if !on_it {
-                    continue;
+            let window = sheet_window(e.curve(), piece.edge_range(world), piece.range, piece.width);
+            let blended = blended.extended(window.0, window.1);
+            rolled_part(piece, blended, piece.range, supports, rolls_on)
+                .map(Some)
+                .map_err(|_| ())
+        };
+        let seed = match &stands_on {
+            StandsOn::Edge(curve) => curve.place(s, centre),
+            StandsOn::Face(f) => beside(edge, *f).1,
+        };
+        let Ok(found) = stood(&stands_on, seed) else {
+            return Ok(None);
+        };
+        let Some(mut part) = found else {
+            continue;
+        };
+        if beyond.is_some() {
+            // The ball stands on the face on which its contact point lies. Where that is not the face beyond the edge
+            // either, the way goes on from there towards the contact point, over every smooth edge a ball goes over,
+            // until it stands; a ball that stands on none of them stands on nothing here.
+            let mut entered = (crossed, s);
+            let mut left = vec![support];
+            let stands = loop {
+                let on = part.supports[side];
+                let Some(contact) = part.contacts[side].as_ref() else {
+                    break false;
+                };
+                if on_support(world, (on, contact.on_support.eval(u))) {
+                    break true;
                 }
-                part.passed[side] = Some(support);
+                left.push(on);
+                let Some(lane) = world.edge(entered.0).lane_in(on) else {
+                    break false;
+                };
+                let from = lane.pcurve().eval(entered.1);
+                let to = world.face(on).surface().unrolled(contact.on_support.eval(u), from);
+                let ends = (entered.0, piece.edge);
+                let Some((out, _)) = line_crossing(world, on, (from, to), contact.tolerance(), ends)? else {
+                    break false;
+                };
+                let over = world.edge(out);
+                let next = over.faces().map(|f| f.id()).find(|&f| f != on);
+                let Some(next) = next.filter(|f| !left.contains(f)) else {
+                    break false;
+                };
+                if !goes_over_smooth_edge(world, options, piece.convex, over, on, along) {
+                    break false;
+                }
+                let (s, seed) = beside(over, next);
+                match stood(&StandsOn::Face(next), seed) {
+                    Err(()) => return Ok(None),
+                    Ok(None) => break false,
+                    Ok(Some(rolled)) => part = rolled,
+                }
+                entered = (out, s);
+            };
+            if !stands {
+                continue;
             }
-            // Of the two sides, where the contact curves of both lie beyond their supports, the ball that stands on
-            // the support it keeps is taken: only that one touches a face.
-            let stands = part.contacts[kept]
-                .as_ref()
-                .is_none_or(|c| on_support(world, (part.supports[kept], c.on_support.eval(u))));
-            if stands {
-                return Ok(Some(part));
-            }
-            off_its_support.get_or_insert(part);
+            part.passed[side] = left;
         }
+        // Of the two sides, where the contact curves of both lie beyond their supports, the ball that stands on
+        // the support it keeps is taken: only that one touches a face.
+        let stands = part.contacts[kept]
+            .as_ref()
+            .is_none_or(|c| on_support(world, (part.supports[kept], c.on_support.eval(u))));
+        if stands {
+            return Ok(Some(part));
+        }
+        off_its_support.get_or_insert(part);
     }
     Ok(off_its_support)
 }
@@ -6326,7 +6406,7 @@ impl<'w> Builder<'w> {
             blended,
             range,
             rolls_on: [None; 2],
-            passed: [None; 2],
+            passed: [Vec::new(), Vec::new()],
             supports: blend.faces,
             width,
             reach: largest_exact(
@@ -6879,7 +6959,7 @@ impl<'w> Builder<'w> {
         let plain = |piece: &TracedPiece| {
             piece.contacts.iter().all(Option::is_some)
                 && piece.rolls_on.iter().all(Option::is_none)
-                && piece.passed.iter().all(Option::is_none)
+                && piece.passed.iter().all(Vec::is_empty)
                 && piece.apex.is_none()
         };
         // Whether the place t of the contact curve `side` of the piece `p` lies beyond the place where a mitre of that
@@ -8488,7 +8568,7 @@ impl<'w> Builder<'w> {
             range,
             rolls_on: piece.rolls_on,
             supports: piece.supports,
-            passed: piece.passed,
+            passed: piece.passed.clone(),
             width: piece.width,
             reach: piece.reach,
             radius: piece.radius,
@@ -12179,7 +12259,7 @@ mod tests {
             blended: piece.blended.clone(),
             range: piece.range,
             supports: piece.supports,
-            passed: piece.passed,
+            passed: piece.passed.clone(),
             width: piece.width,
             reach: piece.reach,
             radius: piece.radius,
@@ -12217,6 +12297,7 @@ mod tests {
             blended: piece.blended.clone(),
             contacts: piece.contacts.clone(),
             caps: [None, None],
+            passed: piece.passed.clone(),
             ..*piece
         };
         let step = (t1 - t0) / 8.0;
@@ -12815,7 +12896,7 @@ mod tests {
             blended: blend.blended.extended(e.t0() - length, e.t1() + length),
             range: (e.t0(), beyond),
             rolls_on: [None; 2],
-            passed: [None; 2],
+            passed: [Vec::new(), Vec::new()],
             supports: blend.faces,
             width: SQUARE_RING_ROUND,
             reach: BLEND_EXTENSION_LIMIT * SQUARE_RING_ROUND,
@@ -12864,7 +12945,7 @@ mod tests {
             blended: blend.blended.clone(),
             range: (e.t0() - 1.0, e.t1() + 1.0),
             rolls_on: [None; 2],
-            passed: [None; 2],
+            passed: [Vec::new(), Vec::new()],
             supports: blend.faces,
             width: CAP_EDGE_ROUND,
             reach: BLEND_EXTENSION_LIMIT * CAP_EDGE_ROUND,

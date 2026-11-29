@@ -1,0 +1,12 @@
+description = 'Bug report 2026-11-15-231346 ("Fillet 4 fails"): the last fillet of the part, r = 1 on one edge of a sweep whose edges are rounded with r = 11 and, after an intersecting extrusion, with r = 20. Along the short edge between the sphere of an earlier corner and a cylinder, the contact curve on the side of the sphere lies over the whole piece two smooth edges beyond it, on a torus: the ball stands on the torus from the start, as the pieces beside it do.'
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 82
+edges = 202
+vertices = 122
+genus = 0
+volume = 530707.1992762757
+area = 51268.207073485755
+centroid = [-64.1868170348165, 10.979315706449068, 15.001230338699894]

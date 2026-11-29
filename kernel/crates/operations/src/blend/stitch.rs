@@ -68,7 +68,7 @@ use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Convexity, settle_uncertain};
+use pm_face_algorithms::{Containment, Convexity, FaceExtent, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, BranchGuess, Contact, CurveSurfaceIntersection, CurveSurfacePoint, Hints, IntersectionBranch,
@@ -556,7 +556,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 .copied()
                 .filter(|&f| {
                     world.faces().try_get(f).is_some()
-                        && (is_on_a_support(world, &piece.supports, f) || piece.passed.contains(&Some(f)))
+                        && (is_on_a_support(world, &piece.supports, f)
+                            || piece.passed.iter().any(|passed| passed.contains(&f)))
                 })
                 .collect()
         })
@@ -1174,6 +1175,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     for k in handed_over(world, &cuts, &crossing, &support_pieces, &beyond_faces) {
         beyond_faces[k] = true;
     }
+    for k in on_another_face_of_its_surface(world, &cuts, &strips, &support_pieces) {
+        beyond_faces[k] = true;
+    }
     let beyond_contacts: Vec<bool> = cuts
         .iter()
         .map(|c| beyond_its_contacts(traced, c, &edge_ranges))
@@ -1244,6 +1248,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         cuts: &cuts,
         points: &points,
         origin: &origin,
+        beyond_faces: &beyond_faces,
     };
     let (rim_edges, rim_anchors) = rim_links(world, &rim);
     let mut on_paths: BTreeSet<EdgeId> = BTreeSet::new();
@@ -3987,7 +3992,7 @@ fn strips(
             .chain(
                 members
                     .iter()
-                    .flat_map(|&p| traced.pieces[p].passed.into_iter().flatten()),
+                    .flat_map(|&p| traced.pieces[p].passed.iter().flatten().copied()),
             )
             .chain(inherited.iter().flat_map(|i| i.bordered()))
             .chain(vanished.iter().flat_map(|&e| world.edge(e).faces().map(|f| f.id())))
@@ -4350,6 +4355,83 @@ fn handed_over(
                 })
             });
         if leaves_out && off_its_face(world, cut, support_pieces) {
+            handed.push(k);
+        }
+    }
+    handed
+}
+
+/// The cuts of faces that lie off the face they cut ([`off_its_face`]), at a place inside another face of the body on
+/// its surface ([`FaceAlgorithmsFaceRef::shares_surface`]) that is no strip: on one surface each place is one face's,
+/// and that face cuts the sheet along the same curve there, which bounds it. The cut of the first bounds nothing. Two
+/// coplanar walls side by side at the end of a round whose ball stands beyond a smooth edge of the top: the cut of
+/// each runs on over the other, and the two would split the sheet twice along one curve. The faces asked are those
+/// with cuts, each as the pieces its imprint split it into.
+///
+/// # Cost
+/// O(1) per pair of faces with cuts that lie on surfaces without a common closed form; for the others the extent of
+/// each face once and a closed form per pair. Per cut that lies off its face a projection and a classification per
+/// piece of every other face on its surface.
+fn on_another_face_of_its_surface(
+    world: &World,
+    cuts: &[SewCut],
+    strips: &[FaceId],
+    support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
+) -> Vec<usize> {
+    let pieces = |f: FaceId| -> Vec<FaceId> {
+        let single = [f];
+        let all: &[FaceId] = support_pieces.get(&f).map_or(&single, Vec::as_slice);
+        all.iter()
+            .copied()
+            .filter(|&g| world.faces().try_get(g).is_some())
+            .collect()
+    };
+    let faces: BTreeSet<FaceId> = cuts
+        .iter()
+        .filter_map(|cut| match cut.other {
+            SewOther::Face(f) => Some(f),
+            SewOther::Piece(_) => None,
+        })
+        .filter(|f| strips.binary_search(f).is_err())
+        .collect();
+    // Whether two faces lie on one surface: each pair compared once, and the extent of a face built once, only for a
+    // pair of equal surfaces or one with a closed form, the only surfaces that can lie on each other.
+    let mut extents: BTreeMap<FaceId, FaceExtent> = BTreeMap::new();
+    let mut shared: BTreeMap<(FaceId, FaceId), bool> = BTreeMap::new();
+    let mut on_one_surface = |a: FaceId, b: FaceId| {
+        *shared.entry((a.min(b), a.max(b))).or_insert_with(|| {
+            let (fa, fb) = (world.face(a), world.face(b));
+            if fa.surface() != fb.surface() && !fa.surface().has_closed_form_with(fb.surface()) {
+                return false;
+            }
+            let ea = *extents.entry(a).or_insert_with(|| fa.extent());
+            let eb = *extents.entry(b).or_insert_with(|| fb.extent());
+            matches!(fa.shares_surface_with(fb, [&ea, &eb]), Ok(true))
+        })
+    };
+    let mut handed = Vec::new();
+    for (k, cut) in cuts.iter().enumerate() {
+        let SewOther::Face(f) = cut.other else {
+            continue;
+        };
+        let Some(&own) = pieces(f).first() else {
+            continue;
+        };
+        if !off_its_face(world, cut, support_pieces) {
+            continue;
+        }
+        let middle = cut.curve.eval((cut.t0 + cut.t1) / 2.0);
+        let inside = |g: FaceId| {
+            let face = world.face(g);
+            let (uv, _) = face.surface().project(middle, face.uv_box());
+            face.classify(uv) == Containment::Inside
+        };
+        if faces
+            .iter()
+            .filter(|&&g| g != f)
+            .flat_map(|&g| pieces(g))
+            .any(|g| on_one_surface(own, g) && inside(g))
+        {
             handed.push(k);
         }
     }
@@ -4968,10 +5050,13 @@ type AnchorPast = (LaneId, VertexId);
 /// The vertex at one end of a lane, if the lane has ends.
 type VertexOfLane = fn(pm_topology::LaneRef<'_>) -> Option<VertexId>;
 
-/// The vertices where the open cuts with the face `source` end.
-fn cut_ends<'a>(cuts: &'a [SewCut], points: &'a [SewPoint], source: FaceId) -> impl Iterator<Item = VertexId> + 'a {
-    cuts.iter()
-        .filter(move |cut| cut.other == SewOther::Face(source))
+/// The vertices where the open cuts of `cuts` with the face `source` end.
+fn cut_ends<'a>(
+    cuts: impl Iterator<Item = &'a SewCut> + 'a,
+    points: &'a [SewPoint],
+    source: FaceId,
+) -> impl Iterator<Item = VertexId> + 'a {
+    cuts.filter(move |cut| cut.other == SewOther::Face(source))
         .filter_map(|cut| cut.ends)
         .flatten()
         .filter_map(|point| points[point].vertex)
@@ -4995,6 +5080,9 @@ struct RimTables<'a> {
     points: &'a [SewPoint],
     /// The face of the body before C4 that every piece of an imprinted support comes from.
     origin: &'a BTreeMap<FaceId, FaceId>,
+    /// Per cut whether it bounds nothing of its face: it lies beyond it ([`lies_beyond_its_face`]), was handed over
+    /// ([`handed_over`]) or lies on another face of its surface ([`on_another_face_of_its_surface`]).
+    beyond_faces: &'a [bool],
 }
 
 /// An edge of the body along which a crossing face grows, see [`rim_links`].
@@ -5009,7 +5097,9 @@ struct RimLink {
 
 /// The existing edges along which a crossing face grows up to the sheet: at a vertex off the sheet of a lane of the
 /// face in a strip, an edge that is no lane of the face, lies on its surface, is no edge of the sheet and ends at a
-/// vertex of the sheet where a cut of the face ends too; on its one side a strip, on the other a face that stays.
+/// vertex of the sheet where a cut of the face ends too, one that bounds something of it (not beyond it,
+/// [`lies_beyond_its_face`], [`handed_over`], [`on_another_face_of_its_surface`]); on its one side a strip, on the
+/// other a face that stays.
 ///
 /// A concave round of a wall at the foot of a curved rib: the strip takes the wall below the underside of the plate
 /// over the rib, whose edge with the wall runs on from the crest line of the rib along its surface; the rib grows along
@@ -5026,7 +5116,13 @@ fn rim_links(world: &World, t: &RimTables<'_>) -> (Vec<RimLink>, BTreeMap<FaceId
     for &c in t.crossing {
         let face = world.face(c);
         let source = t.origin.get(&c).copied().unwrap_or(c);
-        let ends: BTreeSet<VertexId> = cut_ends(t.cuts, t.points, source).collect();
+        let bounding = t
+            .cuts
+            .iter()
+            .zip(t.beyond_faces)
+            .filter(|&(_, &beyond)| !beyond)
+            .map(|(cut, _)| cut);
+        let ends: BTreeSet<VertexId> = cut_ends(bounding, t.points, source).collect();
         for lane in face.lanes() {
             let edge = lane.edge();
             if !t.strip_edges.contains(&edge.id()) || t.sheet_edges.contains(&edge.id()) {
@@ -5099,7 +5195,7 @@ fn edges_under_links(world: &World, t: &UnderLinkTables<'_>, links: &[Link]) -> 
         let has_a_way = |face: FaceId| {
             let source = t.origin.get(&face).copied().unwrap_or(face);
             links.iter().any(|l| l.edge == link.edge && l.face == source)
-                || cut_ends(t.cuts, t.points, source).any(|v| v == start || v == end)
+                || cut_ends(t.cuts.iter(), t.points, source).any(|v| v == start || v == end)
         };
         for x in world.vertex(start).edges() {
             if x.id() == link.edge || t.sheet_edges.contains(&x.id()) || links.iter().any(|l| l.edge == x.id()) {
