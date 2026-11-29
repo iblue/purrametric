@@ -320,8 +320,8 @@ impl Sketch {
         self.analysis = analysis;
     }
 
-    /// Appends a point at `position` (its z discarded: the plane of the sketch is z = 0) with the next number of
-    /// points.
+    /// Appends a point at `position` (in a planar sketch its z discarded: the plane of the sketch is z = 0) with the
+    /// next number of points.
     pub(crate) fn insert_point(&mut self, position: Vec3) -> (SketchPointId, Name) {
         let name = Name::numbered(
             Some(self.name.clone()),
@@ -331,7 +331,8 @@ impl Sketch {
         (self.insert_named_point(name.clone(), position), name)
     }
 
-    /// Appends a point with this name at `position` (its z discarded). Every point of a sketch comes from here.
+    /// Appends a point with this name at `position` (in a planar sketch its z discarded). Every point of a sketch comes
+    /// from here.
     ///
     /// # Preconditions
     /// The name is new in the sketch; `position` is finite.

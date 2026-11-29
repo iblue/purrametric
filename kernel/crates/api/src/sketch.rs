@@ -27,10 +27,10 @@ use pm_protocol::sketch::{
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry,
-    EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G,
-    InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
-    SketchObject, SketchRef, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V,
-    snap_points,
+    EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FILLET_CREATES, FIRST_YIELDED,
+    GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape,
+    Sketch, SketchEdit, SketchObject, SketchRef, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
+    ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -133,6 +133,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
                 let Ok(_) = constraint_of(constraint, &mut collect);
             }
             SketchOp::RemoveConstraint { constraint: r }
+            | SketchOp::Fillet { corner: r, .. }
             | SketchOp::RemoveEntity { entity: r }
             | SketchOp::RemovePoint { point: r }
             | SketchOp::Trim { entity: r, .. }
@@ -352,6 +353,10 @@ impl<'a> Translation<'a> {
                 entity: r(entity)?,
                 end: r(end)?,
                 target: r(target)?,
+            },
+            SketchOp::Fillet { corner, radius } => SketchEdit::Fillet {
+                corner: r(corner)?,
+                radius: *radius,
             },
             SketchOp::SetValue { constraint, value } => SketchEdit::SetValue {
                 constraint: r(constraint)?,
@@ -791,11 +796,12 @@ pub fn snap_point_views(
 }
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions, as many
-/// as its kind says for a shape, none for the operations that only change or remove; `Split`, `Trim`, `Extend` and
-/// `Derive` create as many objects as the geometry gives.
+/// as its kind says for a shape and a fillet, none for the operations that only change or remove; `Split`, `Trim`,
+/// `Extend` and `Derive` create as many objects as the geometry gives.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddPoint { .. } | SketchOp::AddEntity { .. } | SketchOp::AddConstraint { .. } => Some(1),
+        SketchOp::Fillet { .. } => Some(FILLET_CREATES as u32),
         SketchOp::AddShape { shape, .. } => {
             let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()), |_, _| Ok(()));
             Some(shape.created() as u32)

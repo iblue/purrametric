@@ -28,7 +28,7 @@ use pm_protocol::sketch::{
     SnapPointView, SplitPlaceSpec,
 };
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
-use pm_sketch::SPLIT_PIECES;
+use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod evaluate;
@@ -3212,6 +3212,32 @@ fn a_line_is_extended_to_an_edge_of_the_model() {
         .collect();
     assert_eq!(reached.len(), 2, "the two edges across the line, {reached:?}");
     assert!(reached.iter().all(|&x| x < 50.0));
+}
+
+#[test]
+fn a_corner_of_a_profile_is_rounded_and_stays_one_region() {
+    let mut ui = Ui::new();
+    block(&mut ui, 10.0);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+        quality: None,
+    }));
+    // A corner of the rectangle, not the origin.
+    let corner = opened.points[2].name;
+    let (rounded, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::Fillet {
+            corner: SketchRef::Name { name: corner },
+            radius: 2.0,
+        }],
+    }));
+    assert_eq!(rounded.created[0].len(), FILLET_CREATES);
+    assert_eq!(rounded.entities.len(), opened.entities.len() + 1);
+    assert_eq!(rounded.regions.len(), opened.regions.len());
+    assert!(
+        rounded.points.iter().any(|p| p.name == corner),
+        "the corner stays as the virtual sharp"
+    );
 }
 
 #[test]

@@ -94,10 +94,11 @@ impl<P> SplitPlace<P> {
 /// the pieces in the order along the entity, then the new points, then the new constraints (of a split at the nearest
 /// point the first new point is the one between the [`SPLIT_PIECES`] pieces); `AddShape` its entities, then its new
 /// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one;
-/// the others nothing.
+/// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); the others
+/// nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
-    /// A new point; its z is discarded.
+    /// A new point; in a planar sketch its z is discarded.
     AddPoint {
         /// Where, in the coordinates of the sketch.
         position: Vec3,
@@ -171,6 +172,16 @@ pub enum SketchEdit {
         end: SketchRef,
         /// The entity it extends to.
         target: SketchRef,
+    },
+    /// Round the corner where two lines end by an arc of `radius` tangent to both; the lines end where it touches
+    /// them, and the corner stays on both straight lines. Creates the arc, its centre, its start (on the line with the
+    /// smaller ID), its middle and its end, then the two `Tangent`, the two `PointOnCurve` of the corner and the
+    /// `Radius`. The same in the planar and the spatial sketch.
+    Fillet {
+        /// The corner point.
+        corner: SketchRef,
+        /// The radius of the arc, in mm.
+        radius: f64,
     },
     /// Change the value of a dimension; the constraint keeps its name. Fills a gap: editing a dimension is the most
     /// frequent change of a sketch, and deleting and adding the constraint would give it a new name.
@@ -529,6 +540,10 @@ impl Sketch {
                 self.refuse_derived(e)?;
                 self.refuse_held(end)?;
                 self.extend_entity(e, end, target)
+            }
+            SketchEdit::Fillet { corner, radius } => {
+                let corner = point(self, corner)?;
+                self.fillet_corner(corner, *radius)
             }
             SketchEdit::SetValue { constraint, value } => {
                 let name = self.reference(constraint, created);

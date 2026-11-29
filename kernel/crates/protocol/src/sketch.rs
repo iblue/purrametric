@@ -101,6 +101,15 @@ pub enum SketchOp {
         /// The entity it extends to.
         target: SketchRef,
     },
+    /// Round the corner where two lines end by an arc of `radius` tangent to both; the lines end where it touches
+    /// them, and the corner stays on both straight lines. Creates the arc, its centre, its start, its middle and its
+    /// end, then the two tangencies, the two constraints of the corner on the lines and the radius.
+    Fillet {
+        /// The corner point.
+        corner: SketchRef,
+        /// The radius of the arc, in mm.
+        radius: f64,
+    },
     /// Change the value of a dimension; the constraint keeps its name.
     SetValue {
         /// The value constraint.

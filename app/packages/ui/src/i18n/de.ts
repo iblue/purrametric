@@ -275,6 +275,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.trim': 'Das Stück eines Elements zwischen seinen Schnittpunkten entfernen.',
   'tip.tool.split': 'Eine Kurve mit zwei Enden in zwei Stücke teilen.',
   'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
+  'tip.tool.fillet': 'Die Ecke zweier Linien durch einen Bogen abrunden, der beide berührt.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
   'tip.constraint.vertical': 'Linien senkrecht machen oder Punkte übereinander bringen.',
   'tip.constraint.parallel': 'Linien parallel machen.',
@@ -313,6 +314,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.trim': 'Trimmen',
   'tool.split': 'Teilen',
   'tool.extend': 'Verlängern',
+  'tool.fillet': 'Skizzenverrundung',
 
   'constraint.horizontal': 'Waagerecht',
   'constraint.vertical': 'Senkrecht',
@@ -400,6 +402,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.angleRaster': 'Linien von ihrem Start aus in Schritten von 15° fangen. Erzeugt keine Relation.',
   'sketch.grid': 'Raster zeigen',
   'sketch.polygonSides': 'Seiten',
+  'sketch.filletRadius': 'Radius',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Schrift',
   'sketch.textHeight': 'Höhe',
@@ -871,6 +874,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.trim': 'Das Stück eines Elements klicken, das entfernt wird.',
   'hint.tool.split':
     'Eine Linie oder einen Bogen an der Teilungsstelle klicken, oder einen Punkt, um zu teilen, worauf er liegt.',
+  'hint.tool.fillet': 'Eine Ecke klicken, an der zwei Linien enden. Die Ecke bleibt als Punkt auf beiden Linien.',
   'hint.tool.extend':
     'Eine Linie oder einen Bogen nahe dem Ende klicken, das verlängert wird, dann die Kurve, bis zu der es reichen soll.',
 

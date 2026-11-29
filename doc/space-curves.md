@@ -1,6 +1,6 @@
 # Curves in space: 3D sketch, helix, bridge curve and spline editing
 
-**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions; principle 6 (the sketch fillet) not yet. Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`) and the arcs of 1.3 (`083063c73`) of step 1.
+**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`) and 1.3 (arcs `083063c73`, the sketch fillet) of step 1. Next: increment 1.4.
 
 ## Goal
 
@@ -120,20 +120,19 @@ The rotation-minimizing frame of a curve that is not a helix has no closed form;
 
 ### 6. The sketch fillet rounds a corner where two lines end
 
-The same edit in the planar and in the spatial sketch (the planar sketch has no sketch fillet yet either). **A fillet of radius r at a corner point C where exactly two lines end puts an arc of radius r tangent to both, on the inner side of their angle, and the lines end where the arc touches them.** Everything else follows from existing constraints: the arc's ends are new points T₁ and T₂, which become the ends of the lines in place of C; the arc gets `Tangent` with each line and a `Radius` of r. The corner point C stays where something besides the two lines uses it (a constraint, a dimension, another entity), as the virtual sharp: a point held on both straight lines by two `PointOnCurve`, so that what held the corner still holds it. Otherwise C goes. Constraints on the lines themselves stay on them (horizontal, parallel, equal length, which then measures the shortened line).
+The same edit in the planar and in the spatial sketch (the planar sketch has no sketch fillet yet either). **A fillet of radius r at a corner point C where exactly two lines end puts an arc of radius r tangent to both, on the inner side of their angle, and the lines end where the arc touches them.** Everything else follows from existing constraints: the arc's ends are new points T₁ and T₂, which become the ends of the lines in place of C; the arc gets `Tangent` with each line and a `Radius` of r. The corner point C always stays, as the virtual sharp: a point held on both straight lines by two `PointOnCurve`, so that what held the corner still holds it and a dimension can be added to it later. Constraints on the lines themselves stay on them (horizontal, parallel, equal length, which then measures the shortened line). The arc is construction geometry if both lines are, otherwise not.
 
 | Corner | Result |
 |---|---|
-| two lines end at C, at an angle | arc tangent to both, the lines shortened to T₁ and T₂ |
-| C used by something besides the two lines | C stays, on both straight lines |
-| C used by nothing else | C goes |
+| two lines end at C, at an angle | arc tangent to both, the lines shortened to T₁ and T₂, C on both straight lines |
 | more or fewer than two entities end at C, or one is no line | `WrongEntityKind` with the name of the entity, or of C if fewer than two |
 | the lines are parallel at C (angle times the length of the shorter line within the linear resolution) | `Degenerate` with the name of C: no arc touches both |
 | a tangent point lies at or beyond the far end of its line (r · cot(θ/2) ≥ the length of the line, θ the angle between the lines) | `Degenerate` with the name of the line: the radius is too large |
-| a line or C belongs to a derivation | `Derived` |
-| a radius not above the linear resolution, or not finite | `OutOfRange(Positive)` |
+| a radius within the linear resolution | `Degenerate` with the name of C |
+| a line belongs to a derivation (a corner of a derivation stays where it puts it, the lines pass through it) | `Derived` |
+| a radius not positive, or not finite | `OutOfRange(Positive)` |
 
-**Degrees of freedom:** in the plane the fillet with its radius removes none (6 before and after for two lines from a corner, C kept or not). In space without C neither (9). In space with C kept, one row is redundant: the line through C and T₂ lies in the plane of the arc already when C and T₂ do, so "the second line in the plane of the arc" adds no condition. The analysis counts the rank, so the degrees of freedom are right, and a redundant row whose residual vanishes is no contradiction.
+**Degrees of freedom:** the fillet with its radius removes none (two lines from a corner: 6 in the plane, 9 in space, before and after). In space one of its rows is redundant: the line through C and T₂ lies in the plane of the arc already when C and T₂ do, so "the second line in the plane of the arc" adds no condition. The analysis counts the rank, so the degrees of freedom are right, and a redundant row whose residual vanishes is no contradiction.
 
 **Not included:** a fillet between a line and an arc or between two arcs, a fillet of two entities picked instead of their corner, and the sketch chamfer. They come with the same rule of "tangent to both, the entities end where it touches them" once a case needs them.
 

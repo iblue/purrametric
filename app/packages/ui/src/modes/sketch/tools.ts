@@ -31,7 +31,8 @@ export type SketchToolId =
   | 'dimension'
   | 'trim'
   | 'split'
-  | 'extend';
+  | 'extend'
+  | 'fillet';
 
 /** What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on. */
 export interface LineOrigin {
@@ -109,6 +110,9 @@ export interface TextDraft {
  */
 export const DEFAULT_TEXT_FONT = 'OpenSans-Regular.ttf';
 
+/** The radius the fillet tool rounds with until the user chooses another, in mm. */
+export const DEFAULT_FILLET_RADIUS = 2;
+
 /** The fewest sides of a polygon, as the kernel takes them. */
 export const MIN_POLYGON_SIDES = 3;
 
@@ -129,6 +133,8 @@ export interface ToolContext {
   readonly text: TextDraft;
   /** The number of sides of the polygon the polygon tool draws. */
   readonly polygonSides: number;
+  /** The radius of the arc the fillet tool rounds a corner with, in mm. */
+  readonly filletRadius: number;
   /** The selected objects. */
   readonly selection: readonly NameId[];
   readonly lookup: SketchLookup;

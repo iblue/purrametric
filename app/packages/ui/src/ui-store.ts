@@ -17,6 +17,7 @@ import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
 import {
+  DEFAULT_FILLET_RADIUS,
   DEFAULT_POLYGON_SIDES,
   DEFAULT_TEXT_FONT,
   DEFAULT_TEXT_HEIGHT,
@@ -125,6 +126,8 @@ export interface UiState {
   readonly editedText: NameId | null;
   /** The number of sides of the polygon the polygon tool draws. */
   readonly polygonSides: number;
+  /** The radius of the fillet tool, in mm. */
+  readonly filletRadius: number;
   /** Whether the open sketch shows its grid. */
   readonly gridShown: boolean;
   /** Whether a free position in a sketch snaps to the grid. */
@@ -405,6 +408,7 @@ export function createUiStore(
     textDraft: { font: DEFAULT_TEXT_FONT, height: DEFAULT_TEXT_HEIGHT },
     editedText: null,
     polygonSides: DEFAULT_POLYGON_SIDES,
+    filletRadius: DEFAULT_FILLET_RADIUS,
     gridShown: false,
     gridSnap: false,
     angleRaster: false,

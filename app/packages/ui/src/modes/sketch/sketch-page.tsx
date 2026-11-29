@@ -9,7 +9,7 @@ import { useValueEntry } from '../../components/DimensionEditor';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
 import { useNameLabel, useOwnNameLabel, useTranslate, useUi, useUiContext } from '../../context';
-import { CheckField, Section, WholeNumberField } from '../../features/fields';
+import { CheckField, MeasureField, Section, WholeNumberField } from '../../features/fields';
 import { requestErrorMessage } from '../../i18n/errors';
 import { formatNumber } from '../../i18n/i18n';
 import { Icon } from '../../icons';
@@ -81,6 +81,14 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
             min={MIN_POLYGON_SIDES}
             max={MAX_POLYGON_SIDES}
             change={(polygonSides) => ui.setState({ polygonSides })}
+          />
+        )}
+        {tool === 'fillet' && (
+          <MeasureField
+            label="sketch.filletRadius"
+            unit="length"
+            value={uiState.filletRadius}
+            change={(filletRadius) => ui.setState({ filletRadius })}
           />
         )}
         {DRAWING_TOOLS.has(tool) && (

@@ -55,6 +55,7 @@ mod dimension;
 mod edit;
 mod entity;
 mod error;
+mod fillet;
 mod graph;
 mod history;
 mod id;
@@ -103,6 +104,7 @@ pub use entity::{
     InterpolatingSplineEntity, LineEntity, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint,
 };
 pub use error::SketchError;
+pub use fillet::FILLET_CREATES;
 pub use graph::EntityIntersection;
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
