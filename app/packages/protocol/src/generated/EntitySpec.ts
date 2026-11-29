@@ -107,4 +107,8 @@ text: string,
 /**
  * The name of the font, e.g. `OpenSans-Regular.ttf`, one the kernel's fonts have.
  */
-font: string, };
+font: string, } | { "type": "fixedCurve", 
+/**
+ * The points at its start and its end; none for a closed curve.
+ */
+ends: [R, R] | null, };

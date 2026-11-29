@@ -131,6 +131,15 @@ impl Axis {
             Axis::Z => 2,
         }
     }
+
+    /// The unit vector along the axis.
+    pub(crate) fn unit(self) -> Vec3 {
+        match self {
+            Axis::X => Vec3::X,
+            Axis::Y => Vec3::Y,
+            Axis::Z => Vec3::Z,
+        }
+    }
 }
 
 /// A vector quantity in the coordinates of the sketch with the derivatives of its three components by the unknowns.

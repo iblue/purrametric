@@ -1060,6 +1060,7 @@ export const en = {
   'token.EllipticalArc': 'Elliptical arc',
   'token.InterpolatingSpline': 'Spline',
   'token.Text': 'Text',
+  'token.FixedCurve': 'Fixed curve',
   'token.Stroke': 'Stroke',
   'token.ControlPointSpline': 'Control point spline',
   'token.Convert': 'Converted',

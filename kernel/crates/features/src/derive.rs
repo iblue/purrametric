@@ -16,6 +16,14 @@
 //! entity; the point at a node of the regions by the entities whose pieces end there (`Corner`), so that regions
 //! projected together share their common edges and corners.
 //!
+//! **In space** (Convert of a spatial sketch): every source stays where it is, in the coordinates of the sketch, and
+//! becomes the entity of its curve where the sketch has one built from points: a vertex or a point a point, a
+//! straight edge or a line a line on the points of its ends, an edge on a circle that is not closed an arc on its
+//! centre, its ends and its middle (moved to fit its ends as in the plane). Every other curve (a closed circle, an
+//! ellipse, a NURBS curve, a curve on a surface) becomes a fixed curve of itself, with the points of its ends where it
+//! is not closed; a curve on a surface is fitted, within the accuracy of the fits, by a NURBS curve of the same
+//! parameter. Offset, Intersection and Silhouette are projections onto the plane, which a spatial sketch has not.
+//!
 //! **Silhouette**: the outline of a curved face seen along the normal of the sketch, where the face turns away from
 //! the eye. Of a cylinder, the generators where its normal is perpendicular to the normal of the sketch, as far as the
 //! face reaches (two lines, or one, of a part of a cylinder), keyed `Side` by the face; of a cylinder whose axis runs
@@ -28,7 +36,7 @@ use std::f64::consts::{PI, TAU};
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::Flattened;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Frame, Surface, SurfaceEval, representative_from};
+use pm_geometry::{Curve, CurveEval, Frame, NurbsCurve, Surface, SurfaceEval, representative_from};
 use pm_naming::{FIRST_NUMBER, Name, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, compare_exact,
@@ -37,7 +45,8 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, Derived, DerivedKey, EllipseEntity, EllipticalArcEntity, EntityGeometry,
-    EntityId, LineEntity, Region, SketchPointId, SketchSegment, SnapCurve, SourcePoints,
+    EntityId, FixedCurveEntity, LineEntity, Region, SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve,
+    SourcePoints,
 };
 use pm_topology::{EdgeId, FaceId, VertexRef};
 
@@ -242,6 +251,82 @@ impl Yield<'_> {
     }
 }
 
+impl Yield<'_> {
+    /// Takes a curve as it is into a spatial sketch: a line, an arc or a fixed curve with its points (see the
+    /// module).
+    ///
+    /// # Errors
+    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted.
+    fn curve_in_space(&mut self, source: CurveSource) -> Result<(), ParameterError> {
+        let key = source.key.clone();
+        let open = source.ends.as_ref().filter(|[a, b]| a.0 != b.0);
+        match (&source.curve, open) {
+            (Curve::Line(_), Some([a, b])) => {
+                let start = self.point(a.0.clone(), a.1);
+                let end = self.point(b.0.clone(), b.1);
+                self.entity(key, EntityGeometry::Line(LineEntity { start, end }));
+            }
+            (Curve::Circle(circle), Some([a, b])) => {
+                let middle = self.frame.local(source.curve.eval((source.t0 + source.t1) / 2.0));
+                let at_center = self.frame.local(circle.frame().origin());
+                let (first, last) = (self.frame.local(a.1), self.frame.local(b.1));
+                let (at_center, middle) =
+                    Vec3::arc_through_ends(at_center, middle, first, last).unwrap_or((at_center, middle));
+                let center = self.derived.point(source.center.clone(), at_center);
+                let start = self.point(a.0.clone(), a.1);
+                let end = self.point(b.0.clone(), b.1);
+                let mid = self.derived.point(source.mid.clone(), middle);
+                self.entity(
+                    key,
+                    EntityGeometry::Arc(ArcEntity {
+                        center,
+                        start,
+                        mid,
+                        end,
+                    }),
+                );
+            }
+            (_, open) => {
+                let curve = self.local_curve(&source, open.is_none())?;
+                let ends = open.map(|[a, b]| [self.point(a.0.clone(), a.1), self.point(b.0.clone(), b.1)]);
+                self.entity(
+                    key,
+                    EntityGeometry::FixedCurve(FixedCurveEntity {
+                        curve: std::sync::Arc::new(curve),
+                        t0: source.t0,
+                        t1: source.t1,
+                        ends,
+                    }),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The curve of a source in the coordinates of the frame, with the same parameter: a line, a conic or a NURBS
+    /// curve moved there, a curve on a surface fitted there, periodic if it is `closed` (see the module).
+    ///
+    /// # Errors
+    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted.
+    fn local_curve(&self, source: &CurveSource, closed: bool) -> Result<Curve, ParameterError> {
+        let Curve::Surface(_) = &source.curve else {
+            return Ok(source.curve.transformed(&self.frame.to_world().inverse()));
+        };
+        let unsupported = |_| ParameterError::ProjectionUnsupported {
+            edge: source.name.clone(),
+        };
+        let breaks = source.curve.spans(source.t0, source.t1);
+        let exact = |t: f64| Ok(self.frame.local(source.curve.eval(t)));
+        let deviation = |_: f64, fitted: Vec3, exact: Vec3| fitted.dist(exact);
+        let (fitted, _) = match closed {
+            true => NurbsCurve::fit_closed(breaks, Vec3::ZERO, exact, deviation),
+            false => NurbsCurve::fit(breaks, exact, deviation),
+        }
+        .map_err(unsupported)?;
+        Ok(Curve::Nurbs(std::sync::Arc::new(fitted)))
+    }
+}
+
 /// The key of what is projected from the object named `source`.
 fn projected(source: &Name) -> DerivedKey {
     role(Token::Projected, source)
@@ -261,8 +346,9 @@ enum Source {
 }
 
 impl State {
-    /// What a derivation of kind `kind` yields from the objects `hits` of this state in the plane z = 0 of `frame`
-    /// (the frame of the sketch): see the module for `Convert` and `Silhouette`, [`Derived::offset`] for `Offset` (of
+    /// What a derivation of kind `kind` yields from the objects `hits` of this state for a sketch of `space` in
+    /// `frame` (the frame of the sketch): in a planar sketch in its plane z = 0, see the module for `Convert` and
+    /// `Silhouette`, [`Derived::offset`] for `Offset` (of
     /// the projection), and for `Intersection` the points where the curves cross the plane, keyed `Pierce` by their
     /// curve and ranked in the order along it where one curve crosses more than once. The order of the result follows
     /// the order of `hits` and, for a face or a region, of its loops and lanes; points and entities each occur once.
@@ -276,13 +362,29 @@ impl State {
     /// whose image no entity of a sketch can hold (an intersection curve, e.g. the hyperbola where a plane parallel
     /// to the axis of a cone cuts it: a sketch has neither hyperbolas nor splines),
     /// [`ParameterError::PierceFailed`] (`Intersection`) for the first curve whose crossings with the plane cannot be
-    /// found, [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette.
+    /// found, [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette. In a
+    /// spatial sketch: [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted, and
+    /// [`FeatureError::Sketch`] with [`SketchError::PlanarOnly`] for every kind but `Convert`.
     ///
     /// # Cost
     /// O(1) per curve, point and face: a projection, the crossings with the plane or the generators of a silhouette,
     /// and a few lookups among the points yielded so far, O(points) each; for an offset that of [`Derived::offset`].
-    pub fn derived(&self, kind: DerivationKind, hits: &[Located], frame: &Frame) -> Result<Derived, FeatureError> {
+    pub fn derived(
+        &self,
+        kind: DerivationKind,
+        hits: &[Located],
+        frame: &Frame,
+        space: SketchSpace,
+    ) -> Result<Derived, FeatureError> {
         let sources = || -> Vec<Source> { hits.iter().flat_map(|&hit| self.sources_of(hit)).collect() };
+        if space == SketchSpace::Spatial {
+            return match kind {
+                DerivationKind::Convert => in_space(sources(), frame).map_err(FeatureError::Parameter),
+                DerivationKind::Offset { .. } | DerivationKind::Intersection | DerivationKind::Silhouette => {
+                    Err(FeatureError::Sketch(SketchError::PlanarOnly(None)))
+                }
+            };
+        }
         match kind {
             DerivationKind::Convert => projection(sources(), frame).map_err(FeatureError::Parameter),
             DerivationKind::Offset { distance } => projection(sources(), frame)
@@ -577,7 +679,7 @@ impl State {
                     })
                     .collect();
             }
-            EntityGeometry::Line(_) | EntityGeometry::InterpolatingSpline(_) => {
+            EntityGeometry::Line(_) | EntityGeometry::InterpolatingSpline(_) | EntityGeometry::FixedCurve(_) => {
                 (role(Token::Center, &entity.name), role(Token::Mid, &entity.name))
             }
             EntityGeometry::Circle(c) => (projected(&point(c.center).0), role(Token::Mid, &entity.name)),
@@ -753,6 +855,26 @@ fn projection(sources: Vec<Source>, frame: &Frame) -> Result<Derived, ParameterE
     for source in sources {
         match source {
             Source::Curve(curve) => yielded.curve(*curve)?,
+            Source::Point(name, at) => {
+                yielded.projected_point(&name, at);
+            }
+        }
+    }
+    Ok(yielded.derived)
+}
+
+/// The sources as they are in the coordinates of `frame`, for a spatial sketch (`Convert` there, see the module).
+///
+/// # Errors
+/// [`ParameterError::ProjectionUnsupported`] for the first curve on a surface that cannot be fitted.
+fn in_space(sources: Vec<Source>, frame: &Frame) -> Result<Derived, ParameterError> {
+    let mut yielded = Yield {
+        frame,
+        derived: Derived::in_space(SketchSpace::Spatial),
+    };
+    for source in sources {
+        match source {
+            Source::Curve(curve) => yielded.curve_in_space(*curve)?,
             Source::Point(name, at) => {
                 yielded.projected_point(&name, at);
             }

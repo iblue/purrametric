@@ -77,7 +77,8 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => true,
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => true,
         };
         if points && radius {
             determined.push(entity.name.clone());

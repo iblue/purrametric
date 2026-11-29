@@ -155,7 +155,7 @@ impl Derived {
     /// # Errors
     /// [`SketchError::NotOffsettable`] with the source of an entity whose offset degenerates: an arc or a circle whose
     /// radius would not stay above the linear resolution, a line cut back to nothing, or neighbours whose offsets
-    /// cross nowhere.
+    /// cross nowhere; and with the source of an ellipse, a spline, a text or a fixed curve, which have no offset.
     ///
     /// # Cost
     /// O(entities · points) for the chains and the keys, an intersection of two curves per inner corner.
@@ -177,6 +177,7 @@ impl Derived {
                     | EntityGeometry::EllipticalArc(_)
                     | EntityGeometry::InterpolatingSpline(_)
                     | EntityGeometry::Text(_)
+                    | EntityGeometry::FixedCurve(_)
             )
         }) {
             return Err(SketchError::NotOffsettable(source_of(&e.key)));
@@ -209,7 +210,8 @@ impl Derived {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => None,
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => None,
         }
     }
 
@@ -363,7 +365,8 @@ impl Derived {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => {
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => {
                 panic!("a chain holds lines and arcs")
             }
         }
@@ -507,7 +510,8 @@ impl Derived {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
-            | EntityGeometry::Text(_) => {
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_) => {
                 panic!("an arc of the chain is an arc of the yield")
             }
         }

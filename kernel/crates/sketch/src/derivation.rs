@@ -29,7 +29,7 @@ use crate::analysis::analyze;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::{DerivationId, EntityId, SketchObject, SketchPointId};
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 use crate::solve::{Diagnosis, solve};
 
 /// What a derivation does with its sources. Only the kinds that exist are present.
@@ -207,12 +207,15 @@ pub struct DerivedEntity {
     pub geometry: EntityGeometry<usize>,
 }
 
-/// Everything a derivation yields in the plane of the sketch, computed by whoever resolves its sources.
+/// Everything a derivation yields in the plane or the space of the sketch, computed by whoever resolves its sources.
 ///
 /// Invariants (preconditions of the methods that take it): the keys of the points are unique, and those of the
-/// entities; every index of an entity is below the number of points; positions and radii are finite.
+/// entities; every index of an entity is below the number of points; positions and radii are finite; in a planar
+/// yield every point lies in z = 0 ([`Derived::point`] puts it there).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Derived {
+    /// The space of the sketch it is yielded for: planar by default.
+    pub space: SketchSpace,
     /// The points, in a fixed order (that of the names of their sources), which is the order the solver sees them in.
     pub points: Vec<DerivedPoint>,
     /// The entities, in a fixed order as well.
@@ -220,8 +223,16 @@ pub struct Derived {
 }
 
 impl Derived {
-    /// The index of the point with this key, added at `position` (z discarded) if it is new. Whoever builds what a
-    /// derivation yields adds its points through here, so that every key occurs once.
+    /// An empty yield for a sketch of `space`.
+    pub fn in_space(space: SketchSpace) -> Derived {
+        Derived {
+            space,
+            ..Derived::default()
+        }
+    }
+
+    /// The index of the point with this key, added at `position` (in a planar yield z discarded) if it is new.
+    /// Whoever builds what a derivation yields adds its points through here, so that every key occurs once.
     ///
     /// # Cost
     /// O(points) to look for the key.
@@ -229,10 +240,11 @@ impl Derived {
         if let Some(i) = self.points.iter().position(|p| p.key == key) {
             return i;
         }
-        self.points.push(DerivedPoint {
-            key,
-            position: position.xy().with_z(0.0),
-        });
+        let position = match self.space {
+            SketchSpace::Planar => position.xy().with_z(0.0),
+            SketchSpace::Spatial => position,
+        };
+        self.points.push(DerivedPoint { key, position });
         self.points.len() - 1
     }
 
@@ -441,6 +453,11 @@ impl Sketch {
         derived: &Derived,
         lost: &mut Vec<Name>,
     ) -> Result<bool, SketchError> {
+        assert_eq!(
+            derived.space,
+            self.space(),
+            "a derivation yields for the space of its sketch"
+        );
         let mut changed = false;
         let derivation = self.derivation(id).clone();
         let mut points: Vec<SketchPointId> = Vec::with_capacity(derived.points.len());
@@ -552,6 +569,7 @@ mod tests {
     /// What converting edge 3 between vertices 1 and 2 yields: a line from `a` to `b`.
     fn segment(a: Vec3, b: Vec3) -> Derived {
         Derived {
+            space: SketchSpace::Planar,
             points: vec![
                 DerivedPoint {
                     key: projected(1),
@@ -875,6 +893,7 @@ mod tests {
         });
         let (s, c) = build(&edits);
         let nothing = Derived {
+            space: SketchSpace::Planar,
             points: diagonal().points,
             entities: Vec::new(),
         };
@@ -908,6 +927,7 @@ mod tests {
     fn a_derived_square_bounds_a_region_unless_it_is_construction() {
         let corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
         let derived = Derived {
+            space: SketchSpace::Planar,
             points: (0..4)
                 .map(|i| DerivedPoint {
                     key: projected(i + 1),

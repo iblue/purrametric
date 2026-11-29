@@ -38,37 +38,21 @@ pub enum NearestPlace {
 
 impl Vec2 {
     /// The centre and the middle of the arc of a sketch for an edge on a circle about `center` through `middle`,
-    /// between the images `start` and `end` of its vertices. A sketch holds an arc with its ends at equal distance from
-    /// its centre and its middle at equal distance from its ends, within the target of its solver, and a projected arc
-    /// cannot move; a vertex lies on the curve of its edge only within its tolerance, which is ten times that target
-    /// where the ends of a program were joined. Where both ends lie within the target of the circle the arc is the edge
-    /// as it is: empty. Otherwise the centre moves to the nearest point at equal distance from the ends, by no more
-    /// than the ends lie off, and the middle to where that circle crosses the bisector on the side of the edge.
+    /// between the images `start` and `end` of its vertices, in the plane: [`Vec3::arc_through_ends`] at z = 0.
     ///
     /// # Preconditions
-    /// `start` and `end` are different points.
+    /// `start` and `end` are different points; `middle` lies off the straight line through them.
     ///
     /// # Cost
     /// O(1).
     pub fn arc_through_ends(center: Vec2, middle: Vec2, start: Vec2, end: Vec2) -> Option<(Vec2, Vec2)> {
-        let radius = (middle - center).length();
-        let on_circle = |p: Vec2| classify((p - center).length() - radius, SKETCH_TARGET) == Comparison::Within;
-        if on_circle(start) && on_circle(end) {
-            return None;
-        }
-        let chord = (start + end) * 0.5;
-        let along = end - start;
-        let across = Vec2::new(-along.y, along.x)
-            .normalized()
-            .expect("the ends of an arc are different points, a precondition");
-        let moved = chord + across * (center - chord).dot(across);
-        let radius = (start - moved).length();
-        let through = match classify((middle - moved).dot(across), SKETCH_TARGET) {
-            Comparison::Less => moved - across * radius,
-            // Off the centre by the radius of the arc, the middle is not within the target of it for any arc of a sketch.
-            Comparison::Within | Comparison::Greater => moved + across * radius,
-        };
-        Some((moved, through))
+        Vec3::arc_through_ends(
+            center.with_z(0.0),
+            middle.with_z(0.0),
+            start.with_z(0.0),
+            end.with_z(0.0),
+        )
+        .map(|(center, through)| (center.xy(), through.xy()))
     }
 
     /// The zero vector.
@@ -467,6 +451,50 @@ pub struct Vec3 {
 }
 
 impl Vec3 {
+    /// The centre and the middle of the arc of a sketch for an edge on a circle about `center` through `middle`,
+    /// between the images `start` and `end` of its vertices. A sketch holds an arc with its ends at equal distance from
+    /// its centre, its middle at equal distance from its ends and, in space, its centre in the plane of its start, its
+    /// middle and its end, within the target of its solver, and a derived arc cannot move; a vertex lies on the curve
+    /// of its edge only within its tolerance, which is ten times that target where the ends of a program were joined.
+    /// Where both ends lie within the target of the circle and the centre within it of the plane through start, middle
+    /// and end, the arc is the edge as it is: empty. Otherwise the centre moves to the nearest point in that plane at
+    /// equal distance from the ends, and the middle to where that circle crosses the bisector in the plane on the side
+    /// of the edge. In the plane of the circle the centre moves by no more than the ends lie off; an end off that plane
+    /// tilts the plane of the arc about the chord, which moves the centre by that much times the ratio of the radius to
+    /// the half chord.
+    ///
+    /// # Preconditions
+    /// `start` and `end` are different points; `middle` lies off the straight line through them.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn arc_through_ends(center: Vec3, middle: Vec3, start: Vec3, end: Vec3) -> Option<(Vec3, Vec3)> {
+        let along = end - start;
+        let normal = (middle - start)
+            .cross(along)
+            .normalized()
+            .expect("the middle of an arc lies off the chord between its ends, a precondition");
+        let radius = (middle - center).length();
+        let on_circle = |p: Vec3| classify((p - center).length() - radius, SKETCH_TARGET) == Comparison::Within;
+        let in_plane = classify((center - start).dot(normal), SKETCH_TARGET) == Comparison::Within;
+        if in_plane && on_circle(start) && on_circle(end) {
+            return None;
+        }
+        let chord = (start + end) * 0.5;
+        let across = normal
+            .cross(along)
+            .normalized()
+            .expect("the ends of an arc are different points, a precondition");
+        let moved = chord + across * (center - chord).dot(across);
+        let radius = (start - moved).length();
+        let through = match classify((middle - moved).dot(across), SKETCH_TARGET) {
+            Comparison::Less => moved - across * radius,
+            // Off the centre by the radius of the arc, the middle is not within the target of it for any arc of a sketch.
+            Comparison::Within | Comparison::Greater => moved + across * radius,
+        };
+        Some((moved, through))
+    }
+
     /// The zero vector.
     pub const ZERO: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.0 };
     /// The unit vector along x.
@@ -853,6 +881,32 @@ mod tests {
     fn places_that_coincide_are_one_of_which_the_first_is_nearest() {
         let places = [Vec2::new(9.0, 9.0), Vec2::new(1.0, 1e-9), Vec2::new(1.0, 0.0)];
         assert_eq!(Vec2::ZERO.nearest_of(&places, 1e-6), Some(NearestPlace::At(1)));
+    }
+
+    #[test]
+    fn an_arc_in_space_gets_its_centre_in_its_plane_at_equal_distances() {
+        // A quarter circle of radius 1 about the origin in a tilted plane, its end lifted off that plane along its
+        // normal: the plane of the arc tilts about the chord, and the centre moves by the lift times radius over half
+        // chord (√2).
+        let (u, v) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, sqrt(0.5), sqrt(0.5)));
+        let half = sqrt(0.5);
+        let (s, e) = (u, v + Vec3::new(0.0, -5e-6, 5e-6));
+        let middle = u * half + v * half;
+        let (center, through) = Vec3::arc_through_ends(Vec3::ZERO, middle, s, e).expect("moved");
+        let (rs, re, rm) = (
+            (s - center).length(),
+            (e - center).length(),
+            (through - center).length(),
+        );
+        assert!((rs - re).abs() < 1e-12 && (rs - rm).abs() < 1e-12, "{rs} {re} {rm}");
+        let normal = (through - s).cross(e - s).normalized().expect("an arc");
+        assert!(
+            (center - s).dot(normal).abs() < 1e-12,
+            "the centre in the plane of the arc"
+        );
+        assert!(center.length() < 2e-5, "moved by the order of the lift: {center:?}");
+        // On the circle and in its plane, the arc stays as it is.
+        assert_eq!(Vec3::arc_through_ends(Vec3::ZERO, middle, u, v), None);
     }
 
     #[test]

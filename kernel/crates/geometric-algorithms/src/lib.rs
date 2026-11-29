@@ -76,6 +76,7 @@ pub use blend_build::{
     BLEND_MARCH_HALVINGS, ContactContinuation, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
 };
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
+pub use curve_distance::CurveFoot;
 pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
 pub use march::IntersectionContinuation;
@@ -489,6 +490,39 @@ pub trait GeometricAlgorithmsCurve {
     /// assert!((distance - 2.0).abs() < 1e-9);
     /// ```
     fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64);
+
+    /// The foot of `point` on the curve over [t0, t1], found by Newton from `start` alone with the ends as
+    /// candidates, with the derivatives of the curve there and how the foot moves with the point ([`CurveFoot`]): the
+    /// projection onto a curve near a foot known from before, e.g. in a solver that moves the point a little at a
+    /// time. Where Newton does not converge, the general projection ([`GeometricAlgorithmsCurve::project`]).
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, finite; `start` lies in [t0, t1].
+    ///
+    /// # Cost
+    /// Newton from one start value, two evaluations at the ends and one of two derivatives, no allocation; the
+    /// general projection where Newton fails.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::{FRAC_PI_2, PI};
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A point outside a circle of radius 2 at 90°: the foot lies at 90°, and moving the point along the tangent by
+    /// // one moves the foot by 1 / 4 of a radian (twice the radius away, at half the angular speed).
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let foot = circle.foot_near(Vec3::new(0.0, 4.0, 0.0), 0.0, PI, 1.0);
+    /// assert!((foot.t - FRAC_PI_2).abs() < 1e-12);
+    /// assert!((foot.rate.dot(Vec3::new(-1.0, 0.0, 0.0)) - 0.25).abs() < 1e-12);
+    /// // Beyond an end the foot is the end, and it stays there.
+    /// let end = circle.foot_near(Vec3::new(1.0, -3.0, 0.0), 0.0, PI, 1.0);
+    /// assert_eq!((end.t, end.rate), (0.0, Vec3::ZERO));
+    /// ```
+    fn foot_near(&self, point: Vec3, t0: f64, t1: f64, start: f64) -> CurveFoot;
 
     /// The affine map s ↦ a·s + b from the parameter of `other` over [s0, s1] to that of this curve over [t0, t1], as
     /// (a, b), if `other` lies on this curve within `tol` there with parameters related so: a line on a line, a circle
@@ -1969,6 +2003,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
         curve_distance::project(self, point, t0, t1)
+    }
+
+    fn foot_near(&self, point: Vec3, t0: f64, t1: f64, start: f64) -> CurveFoot {
+        curve_distance::foot_near(self, point, t0, t1, start)
     }
 
     fn parameter_map(&self, t0: f64, t1: f64, other: &Curve, s0: f64, s1: f64, tol: f64) -> Option<(f64, f64)> {

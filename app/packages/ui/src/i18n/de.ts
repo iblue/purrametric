@@ -1150,6 +1150,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Instance': 'Instanz',
   'token.Transform': 'Transformation',
   'token.Text': 'Text',
+  'token.FixedCurve': 'Feste Kurve',
   'token.Stroke': 'Strich',
   'token.TrimSurface': 'Fläche trimmen',
   'role.Side': 'Seitenfläche',

@@ -12,7 +12,7 @@ use pm_features::{BasePlane, Feature, FeatureFailure, Located, Need, PlaneChoice
 use pm_geometry::Surface;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::Vec2;
-use pm_sketch::{DerivationKind, Sketch, SketchEdit};
+use pm_sketch::{DerivationKind, Sketch, SketchEdit, SketchSpace};
 
 use super::{Builder, TranslationError, flattened_union, is_body_face_query, query_error, reference, syntax};
 use crate::featurescript::Expr;
@@ -112,7 +112,7 @@ impl Builder<'_> {
             return Err(TranslationError::Query("a face of a profile".to_string()));
         };
         let derived = state
-            .derived(DerivationKind::Convert, &resolution.hits, &frame)
+            .derived(DerivationKind::Convert, &resolution.hits, &frame, SketchSpace::Planar)
             .map_err(|e| TranslationError::Query(format!("the projection of a face: {e:?}")))?;
         let name = self.part.new_feature_name(Token::Sketch);
         let edits = [SketchEdit::AddDerivation {
