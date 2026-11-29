@@ -225,20 +225,11 @@ pub struct Policy {
     pub sliver: f64,
     /// The weight of an order's rows within its relief, against those in full.
     pub relief_weight: f64,
-    /// A joint (the chain running on, its curvature jumping) eases the rows
-    /// within this many spans of it along the chain, either way, to this weight:
-    /// over this share of that length, rising to the full weight over the rest.
-    /// Shorter, or heavier, and the ripples are back; longer, or lighter, and
-    /// the fill is further off its edges about the joint for nothing.
-    pub joint_spans: f64,
-    pub joint_weight: f64,
-    pub joint_core: f64,
-    /// The joints are held after all where the fill, with them eased, ends up
-    /// off its edges by more than this share of what it may be at the most
-    /// (`far_dev`): joints too tight for the finest grid (a round a span or two
-    /// wide in a wide fill), which eased would be refused, or stand far off
-    /// them, where held the fill stands, rippled.
-    pub joint_far: f64,
+    /// The knot lines of two joints (the chain running on, its curvature
+    /// jumping) within this many spans of each other are one: a line gives the
+    /// fill freedom about it, which a second line that close adds nothing to but
+    /// a span too short for its system.
+    pub joint_merge: f64,
     /// A piece fit for its continuity at a vertex where the piece it meets is
     /// not gives way over this many spans.
     pub theirs_spans: f64,
@@ -413,10 +404,7 @@ impl Policy {
         relief_keep: 1.0 / 3.0,
         sliver: 0.25,
         relief_weight: 1e-3,
-        joint_spans: 2.0,
-        joint_weight: 1e-2,
-        joint_core: 0.75,
-        joint_far: 0.5,
+        joint_merge: 0.25,
         theirs_spans: 2.5,
         fit_angle: 5e-4,
         fit_order: 1e-3,

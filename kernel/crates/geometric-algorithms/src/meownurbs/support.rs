@@ -118,11 +118,6 @@ pub(super) fn powi(x: f64, k: usize) -> f64 {
     (0..k).fold(1.0, |s, _| s * x)
 }
 
-/// x to the power y for x > 0.
-pub(super) fn powf(x: f64, y: f64) -> f64 {
-    pm_numerics::exp(y * pm_numerics::ln(x))
-}
-
 /// The knot span of u in a clamped knot vector of n + 1 control points and degree p: the i with knots[i] ≤ u <
 /// knots[i + 1], the last span at the end.
 pub(super) fn find_span(n: usize, p: usize, u: f64, knots: &[f64]) -> usize {

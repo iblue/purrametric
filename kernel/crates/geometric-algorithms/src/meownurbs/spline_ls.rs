@@ -76,6 +76,49 @@ impl Grid {
             v_inner: cv <= cu,
         }
     }
+    /// The grid of `new` with a knot line of multiplicity `mult` at each of `us` (the lines u = x) and `vs` (v = y):
+    /// per line the uniform interior knot nearest to it gives way to it, so that the spans stay about as long as
+    /// before. More freedom about the lines than elsewhere, at the cost of `mult` − 1 more control points across each.
+    ///
+    /// # Preconditions
+    /// Each line lies inside the range of its axis; the lines of an axis lie apart and are at most as many as the
+    /// uniform interior knots of that axis; `mult` is at most the degree less two (the curvature stays continuous).
+    pub fn with_lines(mut self, us: &[f64], vs: &[f64], mult: usize) -> Grid {
+        let p = self.p;
+        assert!(
+            mult + 2 <= p,
+            "a knot line keeps the curvature continuous, got multiplicity {mult} at degree {p}"
+        );
+        let place = |k: &mut Vec<f64>, lines: &[f64]| {
+            let (lo, hi) = (k[0], k[k.len() - 1]);
+            let mut uniform: Vec<f64> = k[p + 1..k.len() - p - 1].to_vec();
+            assert!(lines.len() <= uniform.len(), "at most one line per uniform knot");
+            let mut inner = Vec::with_capacity(uniform.len() + lines.len() * mult);
+            for &x in lines {
+                assert!(
+                    x > lo && x < hi,
+                    "a knot line inside the range, got {x} in [{lo}, {hi}]"
+                );
+                let nearest = (0..uniform.len())
+                    .min_by(|&a, &b| (uniform[a] - x).abs().total_cmp(&(uniform[b] - x).abs()))
+                    .expect("a uniform knot is left");
+                uniform.remove(nearest);
+                inner.extend(std::iter::repeat_n(x, mult));
+            }
+            inner.extend(uniform);
+            inner.sort_by(f64::total_cmp);
+            let mut knots = vec![lo; p + 1];
+            knots.extend(inner);
+            knots.extend(std::iter::repeat_n(hi, p + 1));
+            *k = knots;
+        };
+        place(&mut self.ku, us);
+        place(&mut self.kv, vs);
+        self.cu = self.ku.len() - p - 1;
+        self.cv = self.kv.len() - p - 1;
+        self.v_inner = self.cv <= self.cu;
+        self
+    }
     /// Unknowns of the full fill (three coordinates per control point).
     pub fn unknowns(&self) -> usize {
         self.cu * self.cv * 3
@@ -282,6 +325,14 @@ impl Axis {
                 len.push(c1 - c0);
                 for &xq in &xs {
                     let x = c0 + (c1 - c0) * 0.5 * (xq + 1.0);
+                    // (a cell between repeated knots, a knot line's, is empty: its points are its own and weigh
+                    // nothing, where the span found for them would be the next one)
+                    if a1 == a0 {
+                        at.push(x);
+                        first.push(ci);
+                        d.push([[0.0; ORDER]; ORDERS]);
+                        continue;
+                    }
                     let (s, low) = ders(x);
                     let mut all = [[0.0; ORDER]; ORDERS];
                     all[..=MAX_DERS].copy_from_slice(&low);
