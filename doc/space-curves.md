@@ -136,6 +136,23 @@ The same edit in the planar and in the spatial sketch (the planar sketch has no 
 
 **Not included:** a fillet between a line and an arc or between two arcs, a fillet of two entities picked instead of their corner, and the sketch chamfer. They come with the same rule of "tangent to both, the entities end where it touches them" once a case needs them.
 
+### 7. A spatial sketch takes the model as it is
+
+The planar sketch takes objects of the model by derivations: Convert projects them along its normal into its plane, Offset moves the projection sideways, Intersection takes the points where curves pierce the plane, Silhouette the outline of curved faces. **In a spatial sketch Convert is the identity: the sources stay where they are, in the frame of the sketch, and become the entity of their curve where the spatial sketch has its kind.** Everything else of Convert stays: the keys, the shared points of edges that meet at a vertex, a face standing for its edges, the sync at every regeneration. Offset, Intersection and Silhouette are projections onto the plane; a spatial sketch has none and refuses them with `PlanarOnly`.
+
+| Source | In the spatial sketch |
+|---|---|
+| a vertex, a point of an earlier sketch | a point at its place |
+| a straight edge, a line of a sketch | a line on the points of its ends |
+| an edge on a circle that is not closed, an arc of a sketch | an arc on its centre, its ends and its middle |
+| a face, a region of a sketch | its edges, as each of them |
+| a closed circle, an ellipse, a spline, a B-spline or intersection edge | open, see below |
+
+**Open:** the spatial sketch has no entity for a closed circle (a circle needs a plane, which the planar circle entity takes from its sketch) or for a curve that its points do not define (an ellipse in space, a B-spline edge, an intersection curve). The planar sketch has the same gap for B-spline edges (Convert of a B-spline edge is an open point of [sketch-spline.md](sketch-spline.md)). Two ways:
+
+1. **For now only what the table names**; the others are refused, as Convert refuses a B-spline edge today. The gap stays until a case needs it.
+2. **A fixed curve as an entity of its own:** a derived entity that carries the curve of its source instead of building it from points, with its ends as derived points. It takes `PointOnCurve` (the distance from its nearest point, by projection), tangency at its ends (its tangent there is given), serves as a piece of a path and as the partner of a bridge. It closes the gap in both kinds of sketch, but needs a residual by projection in the solver, which the solver has not yet.
+
 ## Order of the work
 
 Each step is usable on its own and leaves main green.
