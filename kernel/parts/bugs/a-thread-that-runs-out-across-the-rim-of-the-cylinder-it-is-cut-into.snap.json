@@ -1,0 +1,131 @@
+{
+  "test": "bugs/a-thread-that-runs-out-across-the-rim-of-the-cylinder-it-is-cut-into",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 24,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 4889405.144492426,
+      "area": 218367.94657961326,
+      "centroid": [
+        0.000956701314778283,
+        0.0016398521417707102,
+        168.22667673951503
+      ],
+      "min": [
+        -124.12523301266836,
+        -124.12523301266836,
+        -1.4210854715202004e-14
+      ],
+      "max": [
+        124.12523301266836,
+        124.12523301266836,
+        260.7182202418207
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 3 / Convert 1 · Projected(Edge(Sweep 1 · Side(Helix 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))))",
+        "Extrude 1 · Side(Sketch 3 / Convert 1 · Projected(Edge(Sweep 1 · Side(Helix 1, Sketch 2 / Line 2), Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))))",
+        "Extrude 1 · Side(Sketch 3 / Convert 1 · Projected(Edge(Sweep 1 · Side(Helix 1, Sketch 2 / Line 3), Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))))",
+        "Revolve 1 · Side(Sketch 1 / Line 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)",
+        "Revolve 1 · Side(Sketch 1 / Line 4)",
+        "Revolve 1 · Side(Sketch 1 / Line 5)",
+        "Revolve 1 · Side(Sketch 1 / Line 6)",
+        "Revolve 1 · Side(Sketch 1 / Line 7)",
+        "Sweep 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)",
+        "Sweep 1 · Side(Helix 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Helix 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Helix 1, Sketch 2 / Line 3)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 92,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 595,
+        "Projections": 6,
+        "SurfaceEvaluations": 396
+      }
+    },
+    {
+      "feature": "Helix 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 46,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CandidatePairs": 40,
+        "Classifications": 33,
+        "CurveEvaluations": 133517,
+        "CurveSurfaceIntersections": 290,
+        "FaceIntersections": 11,
+        "IsolationParts": 448,
+        "LeafCopies": 7,
+        "MarchingSteps": 656,
+        "NewtonSolves": 2023,
+        "NewtonSteps": 2334,
+        "Projections": 4595,
+        "QuadratureIntervals": 667,
+        "RootSteps": 184,
+        "SubdivisionPairs": 1136,
+        "SurfaceEvaluations": 336257,
+        "SurfaceIntersections": 11
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 59,
+        "LeafCopies": 2,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "BandParts": 787,
+        "CandidatePairs": 376,
+        "Classifications": 150,
+        "CurveEvaluations": 187410,
+        "CurveSurfaceIntersections": 197,
+        "FaceIntersections": 38,
+        "Fits": 3,
+        "IsolationParts": 8596,
+        "LeafCopies": 21,
+        "MarchingSteps": 104,
+        "NewtonSolves": 4210,
+        "NewtonSteps": 6251,
+        "NotConverged": 91,
+        "Projections": 8311,
+        "QuadratureIntervals": 672,
+        "RootSteps": 1166,
+        "SubdivisionPairs": 333,
+        "SurfaceEvaluations": 316539,
+        "SurfaceIntersections": 38
+      }
+    }
+  ]
+}

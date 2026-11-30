@@ -7207,6 +7207,53 @@ fn a_file_with_a_sketch_on_a_face_as_written_before_planes_opens_on_the_face() {
 }
 
 #[test]
+fn the_mesh_of_a_thread_that_runs_out_across_the_rim_of_its_cylinder_encloses_the_solid() {
+    // The part test of a thread whose groove runs out across the top rim of the cylinder face it is cut into: the loop
+    // of that face that winds around it takes both sides of the groove, so that every line across the face crosses it
+    // 9 or 11 times, and the seam of its mesh cuts it at every crossing. The meshes of the faces, each from the samples
+    // its edges share with the other faces there, meet the quality and together enclose the volume of the solid within
+    // the chord times the area: a face turned the wrong way would subtract its share twice.
+    use pm_analysis::prelude::*;
+    use pm_analysis::{MeshQuality, Tessellation};
+
+    let content = include_str!(
+        "../../../parts/bugs/a-thread-that-runs-out-across-the-rim-of-the-cylinder-it-is-cut-into.part.json"
+    );
+    let opened = crate::file::read_part(content, &pm_font::NoFonts).expect("reads");
+    let mut part = pm_features::Part::restore(
+        Arc::new(Count::default()),
+        opened.features,
+        opened.rollback,
+        opened.counters,
+    );
+    part.regenerate(0).expect("the part builds");
+    let state = part.current();
+    let world = state.world();
+    let chord = 0.01;
+    let tessellation = Tessellation::new(world, MeshQuality::new(chord, 0.1));
+    let [body] = state.bodies()[..] else {
+        panic!("one solid")
+    };
+    let (mut enclosed, mut area) = (0.0, 0.0);
+    for face in world.body(body).faces() {
+        let mesh = tessellation.face(face.id()).expect("a mesh per face");
+        assert!(mesh.complete, "{:?} meets the quality", face.name());
+        for t in mesh.triangles.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            let twice = (b - a).cross(c - a);
+            enclosed += a.dot(b.cross(c)) / 6.0;
+            area += twice.length() / 2.0;
+        }
+    }
+    // The volume to a millimetre cubed, far within the chord times the area of some 2·10⁵ mm².
+    let volume = world.body(body).mass_properties(1.0).expect("converges").volume;
+    assert!(
+        (enclosed - volume).abs() < area * chord,
+        "the mesh encloses {enclosed}, the solid {volume}"
+    );
+}
+
+#[test]
 fn the_radius_of_a_fillet_on_a_blade_lies_out_of_the_blade() {
     // The part test of a ring whose top is a blade: the wall of a hole meets the round of the foot of the boss the
     // hole took, tangentially with opposite normals, on the circle of radius 40.39 at z = 54. The last feature rounds

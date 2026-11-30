@@ -1,0 +1,16 @@
+description = "A thread cut into a revolved body along a helix of 140 mm and 5 revolutions runs out across the top rim of the cylinder face: the loop of that face that winds around it takes both sides of the groove, and every line across the face crosses it 9 or 11 times. The seam of the strip cuts every loop at every crossing."
+
+# Checked: the volume against the one the mesh of the faces encloses, which an independent sum over its triangles gives
+# within the chord of 0.01 mm times the area (the test of the API on this part); one solid of the revolution with the
+# groove and the notch at its top cut away.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 14
+edges = 24
+vertices = 12
+genus = 0
+volume = 4889405.144492426
+area = 218367.94657961326
+centroid = [0.000956701314778283, 0.0016398521417707102, 168.22667673951503]
