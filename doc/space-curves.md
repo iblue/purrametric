@@ -1,6 +1,6 @@
 # Curves in space: 3D sketch, helix, bridge curve and spline editing
 
-**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`), 1.3 (`083063c73`, `fe0233743`), 1.4.1 (`ba3a61868`), the main part of 1.4.2 of step 1 (principle 7 and the fixed curve, signed off 2026-11-29), 1.5.1 (`f144d70f8`), 1.5.2 (`119a6fd89`), 1.6.1 (`a6c56c43d`) and the open point 3 of 1.4.2 (on a plane, principle 8, signed off 2026-11-30). Next: 1.6.2 (rows 3 and 4 of principle 5, measured) and step 2 (the helix, row 2 of principle 5 measured), both to be signed off.
+**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`), 1.3 (`083063c73`, `fe0233743`), 1.4.1 (`ba3a61868`), the main part of 1.4.2 of step 1 (principle 7 and the fixed curve, signed off 2026-11-29), 1.5.1 (`f144d70f8`), 1.5.2 (`119a6fd89`), 1.6.1 (`a6c56c43d`) and the open point 3 of 1.4.2 (on a plane, principle 8, signed off 2026-11-30). Next: step 2 (the helix with rows 1 to 3 of principle 5 by one closed form, signed off 2026-11-30), then row 4 of principle 5 (1.6.2, signed off to follow the helix).
 
 ## Goal
 
@@ -101,7 +101,7 @@ The helix feature yields a **construction curve**: an object of its own with a n
 
 Left- or right-handed, the start angle from the x axis of the sketch, reversed (against the normal). A mirror flips the hand, as every motion with a negative determinant does.
 
-**The helix in detail** (proposed 2026-11-30, not signed off):
+**The helix in detail** (signed off 2026-11-30):
 
 - **Feature:** `FeatureSpec::Helix { circle, size, taper, hand, start_angle, reverse }` with `size` one of `PitchRevolutions { pitch, revolutions }`, `HeightRevolutions { height, revolutions }`, `HeightPitch { height, pitch }` (the rows above), `taper` the signed half angle α (0 none, positive outward), `hand` right or left, `start_angle` φ. The token `Helix` names it (Helix 1).
 - **The circle:** a reference to an entity of a planar sketch that is a circle or an arc (its circle), or to an edge on a circle, closed or not. It gives the centre c, the radius r, the unit normal n and the x axis x: of a sketch entity the normal and the x axis of the sketch, of an edge those of the frame of its circle. The axis is a = n, or −n reversed.
@@ -130,7 +130,7 @@ Today a piece of the path carries the profile with the frame (N = B × T, B, T),
 
 The rotation-minimizing frame of a curve that is not a helix has no closed form; it is integrated along the curve (double reflection), and the sweep surface takes it as its law.
 
-**Rows 1 to 3 by one closed form** (proposed 2026-11-30, not signed off). The frame B = (d − (d · T) T) / |d × T|, N = B × T is a function of P′ and the fixed direction d alone, as today's is of P′ and the normal of the plane. The sweep surface differentiates and bounds it by its angular velocity, which has a closed form as well:
+**Rows 1 to 3 by one closed form** (signed off 2026-11-30). The frame B = (d − (d · T) T) / |d × T|, N = B × T is a function of P′ and the fixed direction d alone, as today's is of P′ and the normal of the plane. The sweep surface differentiates and bounds it by its angular velocity, which has a closed form as well:
 
 ω = T × T′ + ((d · T) (T′ · N) / |d × T|) · T + rate · |P′| · T, with T × T′ = (P′ × P″) / |P′|² and T′ · N = (P″ · N) / |P′|.
 
