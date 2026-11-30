@@ -778,19 +778,20 @@ fn the_description_names_the_sections() {
 
 #[test]
 fn a_rational_curve_and_a_curve_on_a_surface_are_sections_without_fourth_derivatives() {
-    // A quarter circle as a rational quadratic, and the same quarter as the line along u at v = 1 on a cylinder of
-    // radius 1: the ruled loft between them is the lines between their points of equal share, its derivatives those
-    // of the general case, but neither curve has a fourth derivative in closed form, so neither has the loft.
+    // A quarter circle as a rational quadratic, and the same quarter at the height 1 as the equator, the line along u
+    // at v = 0, of a sphere of radius 1 about (0, 0, 1): the ruled loft between them is the lines between their points
+    // of equal share, its derivatives those of the general case, but neither curve has a fourth derivative in closed
+    // form (a sphere has no partial derivatives of the fourth order), so neither has the loft.
     let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
     let points = vec![Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
     let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
     let rational = Curve::Nurbs(Arc::new(
         NurbsCurve::new(Arc::new(knots), points, weights).expect("regular"),
     ));
-    let cylinder = Surface::Cylinder(crate::Cylinder::new(level(0.0, Vec3::X), 1.0));
-    let on_cylinder = Curve::Surface(Arc::new(SurfaceCurve::new(
-        cylinder,
-        PCurve::Line2(Line2::new(Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0))),
+    let sphere = Surface::Sphere(crate::Sphere::new(level(1.0, Vec3::X), 1.0));
+    let on_sphere = Curve::Surface(Arc::new(SurfaceCurve::new(
+        sphere,
+        PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0))),
     )));
     let a = LoftSection::new(
         rational.clone(),
@@ -800,7 +801,7 @@ fn a_rational_curve_and_a_curve_on_a_surface_are_sections_without_fourth_derivat
         },
     );
     let b = LoftSection::new(
-        on_cylinder.clone(),
+        on_sphere.clone(),
         SectionMap::Affine {
             t_start: FRAC_PI_4 * 2.0,
             t_end: 0.0,
@@ -821,7 +822,7 @@ fn a_rational_curve_and_a_curve_on_a_surface_are_sections_without_fourth_derivat
     for (u, v) in [(0.3, 0.4), (0.7, 0.9), (0.5, 0.0)] {
         check_surface_derivatives(&s, u, v);
     }
-    assert!(s.eval(1.0, 1.0).dist(on_cylinder.eval(0.0)) < 1e-14);
+    assert!(s.eval(1.0, 1.0).dist(on_sphere.eval(0.0)) < 1e-14);
     assert!(s.eval(0.0, 0.0).dist(rational.eval(0.0)) < 1e-14);
     // A section that has its fourth derivative keeps it beside one that has none: a property of each section.
     assert!(segment().has_fourth_derivative());

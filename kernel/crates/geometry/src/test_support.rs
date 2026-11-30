@@ -338,6 +338,56 @@ pub fn check_fourth_derivatives(s: &impl SurfaceEval, u: f64, v: f64) {
     }
 }
 
+/// Every partial derivative of the fifth order ([`SurfaceEval::fifth_derivatives`]) matches the central difference of
+/// the fourth one below it ([`SurfaceEval::fourth_derivatives`]): along u where it has a derivative by u, along v for
+/// ∂v⁵.
+///
+/// # Preconditions
+/// The surface has fourth and fifth derivatives, and its fourth ones are continuous about (u, v).
+pub fn check_fifth_derivatives(s: &impl SurfaceEval, u: f64, v: f64) {
+    let fifth = s.fifth_derivatives(u, v).expect("a surface with fifth derivatives");
+    let fourth = |u: f64, v: f64| s.fourth_derivatives(u, v).expect("a surface with fourth derivatives");
+    let at = s.derivatives(u, v, 1);
+    let scale = at.at(0, 0).length() + at.at(1, 0).length() + at.at(0, 1).length();
+    for (i, found) in fifth.into_iter().enumerate() {
+        let quotient = if i > 0 {
+            (fourth(u + STEP, v)[i - 1] - fourth(u - STEP, v)[i - 1]) * (0.5 / STEP)
+        } else {
+            (fourth(u, v + STEP)[0] - fourth(u, v - STEP)[0]) * (0.5 / STEP)
+        };
+        assert!(
+            close3(found, quotient, scale + quotient.length()),
+            "the fifth derivative ({i}, {}) at ({u}, {v}): {found:?} against {quotient:?}",
+            fifth.len() - 1 - i
+        );
+    }
+}
+
+/// The bounds of the fifth partial derivatives over `region` ([`SurfaceEval::fifth_derivative_bounds`]) hold at samples
+/// of it.
+#[cfg(test)]
+pub(crate) fn check_fifth_derivative_bounds(s: &impl SurfaceEval, region: Box2) {
+    let bounds = s.fifth_derivative_bounds(region).expect("bounds");
+    let n = APPROXIMATION_SAMPLES;
+    let (wu, wv) = (region.max.x - region.min.x, region.max.y - region.min.y);
+    for i in 0..=n {
+        for j in 0..=n {
+            let u = region.min.x + wu * i as f64 / n as f64;
+            let v = region.min.y + wv * j as f64 / n as f64;
+            let fifth = s.fifth_derivatives(u, v).expect("a surface with fifth derivatives");
+            for (k, (found, bound)) in fifth.iter().zip(bounds).enumerate() {
+                assert!(
+                    found.length() <= bound.value() * (1.0 + BOUND_SLACK) + BOUND_SLACK,
+                    "|∂u^{k} ∂v^{} S| = {} exceeds {} at ({u}, {v})",
+                    fifth.len() - 1 - k,
+                    found.length(),
+                    bound.value()
+                );
+            }
+        }
+    }
+}
+
 /// Every sampled point of `region` lies in the box, and every sampled normal in the cone.
 pub fn check_surface_bounds(s: &impl SurfaceEval, region: Box2) {
     let b = s.bounding_box(region).expanded(SLACK);

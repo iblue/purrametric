@@ -6,22 +6,28 @@
 //! intersection curve carried onto a plane to be intersected there.
 
 use std::cmp::Ordering;
+use std::f64::consts::{FRAC_PI_2, TAU};
 use std::fmt;
 use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    Box2, Box3, Comparison, MODEL_EXTENT, Placement, Range, SolveError, Transform, UpperBound, Vec2, Vec3, clamp_exact,
-    compare_exact, compare_parameters, compare_with_tolerance, is_finite_range, is_sliver, larger_exact, largest_exact,
-    parameter_resolution_at, part_at, part_bound, same_parameter, smaller_exact, total_order_key,
+    Box2, Box3, Comparison, MODEL_EXTENT, Placement, Range, SolveError, Transform, UpperBound, Vec2, Vec3, binomial,
+    clamp_exact, compare_exact, compare_parameters, compare_with_tolerance, is_finite_range, is_sliver, larger_exact,
+    largest_exact, parameter_resolution_at, part_at, part_bound, same_parameter, sin_cos, smaller_exact,
+    total_order_key,
 };
 
 use crate::approximation::{composed_surface_bounds, half_widths, second_derivative_bounds};
 use crate::bernstein::cone_of;
+use crate::cone::Cone;
 use crate::curve::Curve;
-use crate::derivatives::CurveDerivatives;
+use crate::cylinder::Cylinder;
+use crate::derivatives::{CurveDerivatives, FIFTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER};
 use crate::domain::{CurveDomain, SurfaceSide};
 use crate::eval::{CurveEval, NoRegion, PCurveEval, SurfaceEval, derivative_box_from};
+use crate::frame::Frame;
+use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::periodic::periods_between;
@@ -185,6 +191,64 @@ impl SurfaceCurve {
         }
     }
 
+    /// The helix about the z axis of `frame`: it starts on the x axis at the distance `radius` from the origin and rises
+    /// by `height` along z over `turns` turns, about z counterclockwise for a right-handed helix and clockwise for a
+    /// left-handed one (`left_handed`); the parameter runs over [0, 1]. Without a taper (`taper` 0) it is the line
+    /// (σ·2π·turns, height)·t in the parameter plane of the cylinder of `frame` with `radius`, σ = ±1 by the hand. With
+    /// a taper it lies on the cone through the circle at its start with the half angle |taper|, which widens as the helix
+    /// rises for a positive taper and narrows for a negative one: the line (σ·2π·turns, height / cos α)·t on the cone of
+    /// `frame`, or, narrowing, (−σ·2π·turns, −height / cos α)·t on the cone of `frame` turned over about its x axis, as
+    /// a [`Cone`] widens towards its z; v is the length along the generator. The radius at the height h is
+    /// radius + h·tan(taper), the rise per turn height / turns. Exact; its derivatives of every order are those of the
+    /// surface along the line ([`crate::Curve::fifth_derivative`]).
+    ///
+    /// # Preconditions
+    /// `radius`, `height` and `turns` are finite and positive; |`taper`| < π/2; radius + height·tan(taper) > 0, so that a
+    /// narrowing helix ends before the apex.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn helix(frame: &Frame, radius: f64, height: f64, turns: f64, left_handed: bool, taper: f64) -> SurfaceCurve {
+        let positive = |x: f64| {
+            x.is_finite() && compare_exact(x, 0.0, "a size as given, whose sign is a precondition") == Ordering::Greater
+        };
+        assert!(
+            positive(radius) && positive(height) && positive(turns),
+            "a helix has a positive radius, height and number of turns, got {radius}, {height}, {turns}"
+        );
+        assert!(
+            compare_exact(
+                taper.abs(),
+                FRAC_PI_2,
+                "a half angle as given, whose range is a precondition"
+            ) == Ordering::Less,
+            "the taper of a helix lies within a quarter turn, got {taper}"
+        );
+        let (sine, cosine) = sin_cos(taper);
+        assert!(
+            positive(radius + height * sine / cosine),
+            "a narrowing helix ends before the apex of its cone, got the radius {radius}, the height {height} and the taper {taper}"
+        );
+        let hand = if left_handed { -1.0 } else { 1.0 };
+        let sweep = TAU * turns * hand;
+        let line = |du: f64, dv: f64| PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(du, dv)));
+        match compare_exact(taper, 0.0, "a half angle as given: 0 is no taper, either sign a cone") {
+            Ordering::Equal => SurfaceCurve::new(Surface::Cylinder(Cylinder::new(*frame, radius)), line(sweep, height)),
+            Ordering::Greater => SurfaceCurve::new(
+                Surface::Cone(Cone::new(*frame, radius, taper)),
+                line(sweep, height / cosine),
+            ),
+            Ordering::Less => {
+                let turned =
+                    Frame::new(frame.origin(), -frame.z(), frame.x()).expect("the x axis lies across the z axis");
+                SurfaceCurve::new(
+                    Surface::Cone(Cone::new(turned, radius, -taper)),
+                    line(-sweep, -height / cosine),
+                )
+            }
+        }
+    }
+
     /// The surface.
     pub fn surface(&self) -> &Surface {
         &self.surface
@@ -193,6 +257,66 @@ impl SurfaceCurve {
     /// The curve in the parameter plane of the surface.
     pub fn pcurve(&self) -> &PCurve {
         &self.pcurve
+    }
+
+    /// The direction (Δu, Δv) of the curve in the parameter plane where it is a line ([`PCurve::Line2`]): then the curve
+    /// is the surface along a straight line, and its derivatives of every order are those of the surface along it.
+    fn straight(&self) -> Option<Vec2> {
+        match &self.pcurve {
+            PCurve::Line2(line) => Some(line.direction()),
+            PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Sinusoid2(_) | PCurve::Nurbs2(_) => None,
+        }
+    }
+
+    /// Whether the curve has its fourth and fifth derivatives in closed form ([`crate::Curve::has_higher_derivatives`]):
+    /// along a straight line in the parameter plane of a surface that has its partial derivatives of these orders in
+    /// closed form (a cylinder, a cone: a helix). A property of the definition, the same at every parameter.
+    pub(crate) fn has_higher_derivatives(&self) -> bool {
+        self.straight().is_some() && self.surface.has_fourth_derivatives() && self.surface.has_fifth_derivatives()
+    }
+
+    /// The derivative of the order `order`, the fourth or the fifth ([`crate::Curve::fourth_derivative`]), along a
+    /// straight line in the parameter plane: C⁽ᵏ⁾ = Σⱼ C(k, j)·Δuʲ·Δvᵏ⁻ʲ·∂uʲ ∂vᵏ⁻ʲ S at the point of the line, the
+    /// curve in the parameter plane being linear in t. Empty for another curve in the parameter plane, for a surface
+    /// without partial derivatives of that order in closed form, and for another order.
+    ///
+    /// # Preconditions
+    /// `t` is finite and the point of the line lies in the domain of the surface.
+    ///
+    /// # Cost
+    /// One evaluation of the line and of the partial derivatives of the order, no allocation.
+    pub(crate) fn higher_derivative(&self, t: f64, order: usize) -> Option<Vec3> {
+        let direction = self.straight()?;
+        let uv = self.pcurve.eval(t);
+        if order == NEXT_DERIVATIVE_ORDER {
+            Some(along_line(&self.surface.fourth_derivatives(uv.x, uv.y)?, direction))
+        } else if order == FIFTH_DERIVATIVES - 1 {
+            Some(along_line(&self.surface.fifth_derivatives(uv.x, uv.y)?, direction))
+        } else {
+            None
+        }
+    }
+
+    /// A bound of |C⁽⁵⁾| over [t0, t1] along a straight line in the parameter plane ([`SurfaceCurve::higher_derivative`]):
+    /// Σⱼ C(5, j)·|Δu|ʲ·|Δv|⁵⁻ʲ·Bⱼ, Bⱼ the bound of |∂uʲ ∂v⁵⁻ʲ S| over the region of the range
+    /// ([`SurfaceCurve::bounds_region`], [`SurfaceEval::fifth_derivative_bounds`]), rounded up. Empty where
+    /// [`SurfaceCurve::higher_derivative`] is, and where the range has no region.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite, in the domain.
+    ///
+    /// # Cost
+    /// The box of the range in the parameter plane and the bounds of the surface over it.
+    pub(crate) fn fifth_derivative_bound(&self, t0: f64, t1: f64) -> Option<f64> {
+        let direction = self.straight()?;
+        let region = self.bounds_region(t0, t1).ok()?;
+        let bounds = self.surface.fifth_derivative_bounds(region)?;
+        let (du, dv) = (UpperBound::new(direction.x.abs()), UpperBound::new(direction.y.abs()));
+        let order = FIFTH_DERIVATIVES - 1;
+        let bound = (0..FIFTH_DERIVATIVES).fold(UpperBound::ZERO, |sum, j| {
+            sum + bounds[j] * du.power(j) * dv.power(order - j) * UpperBound::new(binomial(order, j))
+        });
+        Some(bound.value())
     }
 
     /// The period the curve closes with on the surface where it does not follow from the curve in the parameter plane
@@ -593,6 +717,20 @@ impl SurfaceCurve {
     }
 }
 
+/// The derivative of the order N − 1 of a surface along the straight line t ↦ (u, v) + t·d from its partial derivatives
+/// of that order, place j holding ∂uʲ ∂vᴺ⁻¹⁻ʲ S: Σⱼ C(N − 1, j)·d.xʲ·d.yᴺ⁻¹⁻ʲ·partials[j], the rule of Leibniz on a
+/// linear argument.
+///
+/// # Cost
+/// O(N²) products, no allocation.
+fn along_line<const N: usize>(partials: &[Vec3; N], d: Vec2) -> Vec3 {
+    let order = N - 1;
+    let power = |x: f64, n: usize| (0..n).fold(1.0, |p, _| p * x);
+    (0..N).fold(Vec3::ZERO, |sum, j| {
+        sum + partials[j] * (binomial(order, j) * power(d.x, j) * power(d.y, order - j))
+    })
+}
+
 impl CurveEval for SurfaceCurve {
     fn eval(&self, t: f64) -> Vec3 {
         let uv = self.pcurve.eval(t);
@@ -985,6 +1123,117 @@ mod tests {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
         let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.8)));
         SurfaceCurve::new(Surface::Cylinder(Cylinder::new(frame, 2.0)), line)
+    }
+
+    /// The axis of the helices of the tests, oblique, through (1, 2, 3).
+    fn helix_frame() -> Frame {
+        Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("not parallel")
+    }
+
+    /// The radius, height and turns of the helices of the tests.
+    const HELIX: (f64, f64, f64) = (2.0, 10.0, 2.5);
+
+    /// Helices of the tests by whether left-handed and their taper: right- and left-handed on a cylinder, widening and
+    /// narrowing on a cone.
+    fn helices() -> [(bool, f64, Curve); 4] {
+        let (radius, height, turns) = HELIX;
+        [(false, 0.0), (true, 0.0), (false, 0.2), (true, -0.1)].map(|(left, taper)| {
+            let helix = SurfaceCurve::helix(&helix_frame(), radius, height, turns, left, taper);
+            (left, taper, Curve::Surface(Arc::new(helix)))
+        })
+    }
+
+    #[test]
+    fn a_helix_rises_by_its_height_over_its_turns_with_its_hand_and_its_taper() {
+        let f = helix_frame();
+        let (radius, height, turns) = HELIX;
+        for (left, taper, c) in helices() {
+            for k in 0..=20 {
+                let t = k as f64 / 20.0;
+                let d = c.eval(t) - f.origin();
+                let rise = d.dot(f.z());
+                let (sine, cosine) = sin_cos(TAU * turns * t * if left { -1.0 } else { 1.0 });
+                let (taper_sine, taper_cosine) = sin_cos(taper);
+                let expected = (f.x() * cosine + f.y() * sine) * (radius + rise * taper_sine / taper_cosine);
+                assert!((rise - height * t).abs() < 1e-12, "the rise at {t}: {rise}");
+                assert!(
+                    (d - f.z() * rise).dist(expected) < 1e-12,
+                    "left {left}, taper {taper}: off the radius at {t} by {}",
+                    (d - f.z() * rise).dist(expected)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_fourth_and_fifth_derivatives_of_a_helix_are_those_of_its_surface_along_its_line() {
+        let step = 1e-5;
+        for (left, taper, c) in helices() {
+            assert!(c.has_higher_derivatives());
+            for t in [0.1, 0.5, 0.9] {
+                check_curve_derivatives(&c, t);
+                let third = |t: f64| c.derivatives(t, 3).at(3);
+                let fourth = |t: f64| c.fourth_derivative(t).expect("a closed form");
+                let fifth = c.fifth_derivative(t).expect("a closed form");
+                let quotient4 = (third(t + step) - third(t - step)) * (0.5 / step);
+                let quotient5 = (fourth(t + step) - fourth(t - step)) * (0.5 / step);
+                for (found, quotient) in [(fourth(t), quotient4), (fifth, quotient5)] {
+                    assert!(
+                        found.dist(quotient) < 1e-6 * (1.0 + quotient.length()),
+                        "left {left}, taper {taper} at {t}: {found:?} against {quotient:?}"
+                    );
+                }
+            }
+        }
+        // Along a curve in the parameter plane that is no line, a curve on a cylinder has none.
+        let frame = helix_frame();
+        let bent = Curve::Surface(Arc::new(SurfaceCurve::new(
+            Surface::Cylinder(Cylinder::new(frame, 2.0)),
+            PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 0.0), Vec2::X, Vec2::Y), 0.5)),
+        )));
+        assert!(!bent.has_higher_derivatives());
+        assert_eq!((bent.fourth_derivative(0.3), bent.fifth_derivative(0.3)), (None, None));
+        assert_eq!(bent.fifth_derivative_bound(0.1, 0.4), None);
+    }
+
+    #[test]
+    fn the_fifth_derivative_bound_of_a_helix_holds_and_its_enclosures_hold_its_derivatives() {
+        let step = 1e-5;
+        for (left, taper, c) in helices() {
+            for (t0, t1) in [(0.0, 1.0), (0.2, 0.3), (0.61, 0.62)] {
+                let bound = c.fifth_derivative_bound(t0, t1).expect("a bound");
+                let enclosures = c.derivative_enclosures(t0, t1).expect("finite enclosures");
+                for k in 0..=20 {
+                    let t = t0 + step + (t1 - t0 - 2.0 * step) * k as f64 / 20.0;
+                    let fourth = |t: f64| c.fourth_derivative(t).expect("a closed form");
+                    let difference = ((fourth(t + step) - fourth(t - step)) * (0.5 / step)).length();
+                    assert!(
+                        difference <= bound * (1.0 + 1e-6) + 1e-6,
+                        "left {left}, taper {taper}: |C⁽⁵⁾| ≈ {difference} exceeds {bound} at {t}"
+                    );
+                    let d = c.derivatives(t, 3);
+                    let values = [
+                        d.at(1),
+                        d.at(2),
+                        d.at(3),
+                        fourth(t),
+                        c.fifth_derivative(t).expect("a closed form"),
+                    ];
+                    for (order, (value, enclosure)) in values.iter().zip(enclosures).enumerate() {
+                        for (i, range) in enclosure.iter().enumerate() {
+                            let x = value.component(i);
+                            let slack = 1e-9 * (1.0 + value.length());
+                            assert!(
+                                range.lo() - slack <= x && x <= range.hi() + slack,
+                                "left {left}, taper {taper}: the derivative {} at {t}, coordinate {i}: {x} outside \
+                                 {range:?}",
+                                order + 1
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Four curves in the parameter plane about (1, 0): a cubic spline, a circle, a line along u and one along v; each

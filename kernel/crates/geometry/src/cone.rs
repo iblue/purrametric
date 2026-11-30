@@ -13,7 +13,7 @@ use crate::analytic_box::{box3, conic_box, union3};
 use crate::approximation::HigherDerivativeBounds;
 use crate::circle::Circle;
 use crate::curve::Curve;
-use crate::derivatives::SurfaceDerivatives;
+use crate::derivatives::{FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, SurfaceDerivatives};
 use crate::domain::{Domain, DomainLimit, ParameterAxis};
 use crate::eval::{AnalyticSurface, DerivativeEnclosures, SurfaceEval};
 use crate::frame::Frame;
@@ -119,6 +119,31 @@ impl Cone {
     pub fn radius_at(&self, v: f64) -> f64 {
         let (s, _) = sin_cos(self.half_angle);
         self.radius + v * s
+    }
+
+    /// Bounds over `region` of |ρ(v)·r⁽ⁱ⁾(u)| and of |sin α·r⁽ⁱ⁾(u)| for every i ≥ 1, the derivatives ∂uⁱ S and ∂uⁱ ∂v S
+    /// of every order: r⁽ⁱ⁾(u) is ±cos u·x ± sin u·y, at most as long as the axes stretch a unit vector
+    /// ([`Frame::stretch_bound`]), and |ρ| is largest at an end of the range of v, ρ being linear (on ranges, rounded
+    /// outward).
+    fn radial_bounds(&self, region: Box2) -> (UpperBound, UpperBound) {
+        let (s, _) = sin_cos(self.half_angle);
+        let rho = Range::new(region.min.y, region.max.y)
+            .scaled(s)
+            .plus(Range::point(self.radius))
+            .largest_magnitude();
+        let stretch = self.frame.stretch_bound();
+        (UpperBound::new(rho) * stretch, UpperBound::new(s) * stretch)
+    }
+
+    /// The partial derivatives of the order N − 1 ≥ 2 at (u, v), place i holding ∂uⁱ ∂vᴺ⁻¹⁻ⁱ S: ρ(v)·r⁽ᴺ⁻¹⁾(u) at the
+    /// last place, sin α·r⁽ᴺ⁻²⁾(u) before it, 0 elsewhere, S being linear in v.
+    fn highest_partials<const N: usize>(&self, u: f64, v: f64) -> [Vec3; N] {
+        let (s, _) = sin_cos(self.half_angle);
+        let order = N - 1;
+        let mut partials = [Vec3::ZERO; N];
+        partials[order] = self.frame.radial_derivative(u, order) * self.radius_at(v);
+        partials[order - 1] = self.frame.radial_derivative(u, order - 1) * s;
+        partials
     }
 
     /// The parameter v of the foot of a point on a generator, from its distance ρ from the axis in the half plane of
@@ -277,18 +302,42 @@ impl SurfaceEval for Cone {
     /// where no region is asked. The searches take a cone by its exact surface, not by Taylor patches
     /// ([`Surface::has_taylor_patches`]); these bounds serve the proof of a curve on it.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
-        let (s, _) = sin_cos(self.half_angle);
-        let rho = Range::new(region.min.y, region.max.y)
-            .scaled(s)
-            .plus(Range::point(self.radius))
-            .largest_magnitude();
-        let stretch = self.frame.stretch_bound();
-        let (along, across) = (UpperBound::new(rho) * stretch, UpperBound::new(s) * stretch);
+        let (along, across) = self.radial_bounds(region);
         let zero = UpperBound::ZERO;
         Some(HigherDerivativeBounds {
             third: [zero, zero, across, along],
             fourth: [zero, zero, zero, across, along],
         })
+    }
+
+    /// In closed form to every order, as the derivatives.
+    fn has_fourth_derivatives(&self) -> bool {
+        true
+    }
+
+    /// ∂u⁴ S = ρ(v)·r⁗(u), ∂u³ ∂v S = sin α·r‴(u), every other one 0: S is linear in v.
+    fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        Some(self.highest_partials(u, v))
+    }
+
+    /// In closed form to every order, as the derivatives.
+    fn has_fifth_derivatives(&self) -> bool {
+        true
+    }
+
+    /// ∂u⁵ S = ρ(v)·r⁽⁵⁾(u), ∂u⁴ ∂v S = sin α·r⁗(u), every other one 0: S is linear in v.
+    fn fifth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FIFTH_DERIVATIVES]> {
+        Some(self.highest_partials(u, v))
+    }
+
+    /// |∂u⁵ S| ≤ max |ρ(v)| and |∂u⁴ ∂v S| ≤ sin α, each times the stretch of the axes, as the third and the fourth
+    /// ([`SurfaceEval::higher_derivative_bounds`]); the rest 0. Finite everywhere.
+    fn fifth_derivative_bounds(&self, region: Box2) -> Option<[UpperBound; FIFTH_DERIVATIVES]> {
+        let (along, across) = self.radial_bounds(region);
+        let mut bounds = [UpperBound::ZERO; FIFTH_DERIVATIVES];
+        bounds[FIFTH_DERIVATIVES - 2] = across;
+        bounds[FIFTH_DERIVATIVES - 1] = along;
+        Some(bounds)
     }
 
     /// S = o + (ρ + v·sin α)·r(u) + v·cos α·z with the sine and the cosine as the evaluation computes them: a surface
@@ -405,6 +454,28 @@ mod tests {
     use super::*;
     use crate::domain::SurfaceSide;
     use crate::test_support::*;
+
+    #[test]
+    fn the_fourth_and_fifth_derivatives_of_a_cone_are_those_of_its_circles_and_generators_and_bounded() {
+        let c = cone();
+        assert!(c.has_fourth_derivatives() && c.has_fifth_derivatives());
+        for (u, v) in [(0.3, -1.0), (2.5, 4.0), (5.9, 0.0)] {
+            check_fourth_derivatives(&c, u, v);
+            check_fifth_derivatives(&c, u, v);
+        }
+        let apex = c
+            .domain(Box2::new(Vec2::new(0.0, -100.0), Vec2::new(1.0, 0.0)))
+            .range
+            .min
+            .y;
+        for (u0, u1, v0, v1) in [
+            (0.1, 0.4, -1.0, 2.0),
+            (0.0, TAU, apex, 3.0),
+            (2.0, 2.05, apex, apex + 0.05),
+        ] {
+            check_fifth_derivative_bounds(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+    }
 
     /// The enclosures of the partial derivatives hold them with their signs over the regions of the bounds, up to the
     /// apex, and shrink with the region.

@@ -19,7 +19,7 @@ use crate::blend_surface::BlendSurface;
 use crate::cone::Cone;
 use crate::curve::Curve;
 use crate::cylinder::Cylinder;
-use crate::derivatives::{FOURTH_DERIVATIVES, SurfaceDerivatives};
+use crate::derivatives::{FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, SurfaceDerivatives};
 use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, DerivativeEnclosures, FirstOrderEnclosures, SurfaceEval, each_enclosure};
 use crate::extrusion::ExtrusionSurface;
@@ -202,6 +202,18 @@ impl SurfaceEval for Surface {
 
     fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
         each!(self, s => s.fourth_derivatives(u, v))
+    }
+
+    fn has_fifth_derivatives(&self) -> bool {
+        each!(self, s => s.has_fifth_derivatives())
+    }
+
+    fn fifth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; FIFTH_DERIVATIVES]> {
+        each!(self, s => s.fifth_derivatives(u, v))
+    }
+
+    fn fifth_derivative_bounds(&self, region: Box2) -> Option<[UpperBound; FIFTH_DERIVATIVES]> {
+        each!(self, s => s.fifth_derivative_bounds(region))
     }
 
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {

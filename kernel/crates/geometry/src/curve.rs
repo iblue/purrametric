@@ -891,8 +891,10 @@ impl Curve {
     /// The fourth derivative C⁗(t), one order above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame that
     /// turns with the tangent of the curve three times, e.g. the third derivative of a surface swept along it. 0 on a
     /// line; on a circle and an ellipse that of the angle, C⁗ = C − centre; on a NURBS curve that is not rational the
-    /// derivative of its third derivative in Bernstein form (0 in the cubic extension beyond its range). Empty for a
-    /// rational NURBS curve and for the curves of other types, which have no closed form of it.
+    /// derivative of its third derivative in Bernstein form (0 in the cubic extension beyond its range); on a curve on a
+    /// surface along a straight line in its parameter plane that of the surface along the line, where the surface has
+    /// its partial derivatives of the order in closed form (a helix on a cylinder or a cone). Empty for a rational NURBS
+    /// curve and another curve on a surface, which have no closed form of it.
     ///
     /// # Parameters
     /// - `t`: the parameter.
@@ -926,7 +928,8 @@ impl Curve {
     /// that turns with the tangent of the curve four times, e.g. the fourth derivatives of a surface swept along it
     /// ([`crate::SurfaceEval::fourth_derivatives`]). As [`Curve::fourth_derivative`] one order higher: 0 on a line, on
     /// a circle and an ellipse that of the angle, C⁽⁵⁾ = C′, on a NURBS curve that is not rational the derivative of
-    /// its fourth derivative in Bernstein form. Empty where the fourth is.
+    /// its fourth derivative in Bernstein form, on a curve on a surface along a straight line that of the surface along
+    /// it. Empty where the fourth is.
     ///
     /// # Parameters
     /// - `t`: the parameter.
@@ -956,8 +959,9 @@ impl Curve {
     }
 
     /// Whether the curve has its fourth and its fifth derivative in closed form ([`Curve::fourth_derivative`],
-    /// [`Curve::fifth_derivative`]): a property of its type, the same at every parameter. Every curve but a rational
-    /// NURBS curve and a curve on a surface.
+    /// [`Curve::fifth_derivative`]): a property of its definition, the same at every parameter. Every curve but a
+    /// rational NURBS curve and a curve on a surface, except one along a straight line in the parameter plane of a
+    /// surface with its partial derivatives of those orders in closed form (a helix on a cylinder or a cone).
     ///
     /// # Examples
     /// ```
@@ -970,7 +974,7 @@ impl Curve {
         match self {
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => true,
             Curve::Nurbs(n) => !n.is_rational(),
-            Curve::Surface(_) => false,
+            Curve::Surface(c) => c.has_higher_derivatives(),
         }
     }
 
@@ -988,7 +992,7 @@ impl Curve {
                 Some(e.frame().x() * (e.major() * c) + e.frame().y() * (e.minor() * s))
             }
             Curve::Nurbs(n) => n.higher_derivative_at(t, order),
-            Curve::Surface(_) => None,
+            Curve::Surface(c) => c.higher_derivative(t, order),
         }
     }
 
@@ -996,8 +1000,10 @@ impl Curve {
     /// the fourth derivative of a frame that turns with the tangent of the curve, e.g. the fourth derivatives of a
     /// surface swept along it. 0 on a line; on a circle and an ellipse that of the first derivative, the derivatives by
     /// the angle repeating every four orders; on a NURBS curve from its fifth hodographs, by the rule of Leibniz where
-    /// it is rational, ∞ where the range holds more than one piece, at whose join the fourth derivative may jump. Empty
-    /// for the curves of other types.
+    /// it is rational, ∞ where the range holds more than one piece, at whose join the fourth derivative may jump; on a
+    /// curve on a surface along a straight line in its parameter plane from the bounds of the fifth partial derivatives
+    /// of the surface along the line ([`crate::SurfaceEval::fifth_derivative_bounds`]). Empty for another curve on a
+    /// surface and where the surface gives no such bounds.
     ///
     /// # Parameters
     /// - `t0`: the start of the range.
@@ -1025,7 +1031,7 @@ impl Curve {
             Curve::Line(_) => Some(0.0),
             Curve::Circle(_) | Curve::Ellipse(_) => Some(self.derivative_bounds_to_fourth(t0, t1)?[0].value()),
             Curve::Nurbs(n) => Some(n.hodograph_bounds::<3, 6>(t0, t1, length_of)[5].value()),
-            Curve::Surface(_) => None,
+            Curve::Surface(c) => c.fifth_derivative_bound(t0, t1),
         }
     }
 
@@ -1034,7 +1040,7 @@ impl Curve {
     /// within the bound of the next order times the reach from m (the mean value theorem), met with the range
     /// symmetric about 0 from its own bound; the first also within the box of the derivative
     /// ([`CurveEval::derivative_box`]), the fifth symmetric about 0 from its bound ([`Curve::fifth_derivative_bound`]).
-    /// Where the fifth has no finite bound (a curve on a surface, which bounds its derivatives up to the fourth order
+    /// Where the fifth has no finite bound (a curve on a surface that bounds its derivatives up to the fourth order
     /// only; a curve across a join where only the fourth or the fifth may jump), the fourth is symmetric about 0 from
     /// its own bound, which holds it on both sides of such a join, and the fifth is the whole line. As in the Taylor
     /// patches, the error of the evaluations at the middle, some units in the last place, is not added. For the

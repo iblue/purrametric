@@ -17,7 +17,9 @@ use crate::approximation::HigherDerivativeBounds;
 use crate::bernstein::Patch;
 use crate::chart::Chart;
 use crate::curve::Curve;
-use crate::derivatives::{CurveDerivatives, FOURTH_DERIVATIVES, PCurveDerivatives, SurfaceDerivatives};
+use crate::derivatives::{
+    CurveDerivatives, FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, PCurveDerivatives, SurfaceDerivatives,
+};
 use crate::domain::{CurveDomain, Domain, ParameterAxis};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
@@ -943,6 +945,41 @@ pub trait SurfaceEval {
     /// # Cost
     /// Per type, about that of [`SurfaceEval::derivatives`] to the third order.
     fn fourth_derivatives(&self, _u: f64, _v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        None
+    }
+
+    /// Whether the surface has partial derivatives of the fifth order in closed form
+    /// ([`SurfaceEval::fifth_derivatives`]) with bounds of them ([`SurfaceEval::fifth_derivative_bounds`]): a property
+    /// of its definition, the same at every point. False for a type that gives none (the default).
+    fn has_fifth_derivatives(&self) -> bool {
+        false
+    }
+
+    /// The partial derivatives of the fifth order at (u, v), place i holding ∂uⁱ ∂v⁵⁻ⁱ S: two orders above
+    /// [`SurfaceEval::derivatives`], for a curve on the surface whose fifth derivative is that of the surface along a
+    /// straight line in its parameter plane ([`crate::Curve::fifth_derivative`]). Empty exactly where the surface has
+    /// none ([`SurfaceEval::has_fifth_derivatives`], the default).
+    ///
+    /// # Preconditions
+    /// (u, v) lies in the domain.
+    ///
+    /// # Cost
+    /// Per type, about that of [`SurfaceEval::fourth_derivatives`].
+    fn fifth_derivatives(&self, _u: f64, _v: f64) -> Option<[Vec3; FIFTH_DERIVATIVES]> {
+        None
+    }
+
+    /// Bounds of the partial derivatives of the fifth order over `region`, place i bounding |∂uⁱ ∂v⁵⁻ⁱ S|, rounded
+    /// up: one order above those of [`SurfaceEval::higher_derivative_bounds`], for the bound of the fifth derivative of a
+    /// curve on the surface ([`crate::Curve::fifth_derivative_bound`]). Empty exactly where the surface has no fifth
+    /// derivatives ([`SurfaceEval::has_fifth_derivatives`], the default).
+    ///
+    /// # Preconditions
+    /// `region` is finite and lies in the domain.
+    ///
+    /// # Cost
+    /// Per type, about that of [`SurfaceEval::higher_derivative_bounds`].
+    fn fifth_derivative_bounds(&self, _region: Box2) -> Option<[UpperBound; FIFTH_DERIVATIVES]> {
         None
     }
 

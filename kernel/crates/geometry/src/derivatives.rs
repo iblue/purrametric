@@ -27,6 +27,10 @@ pub const NEXT_DERIVATIVE_ORDER: usize = MAX_DERIVATIVE_ORDER + 1;
 /// i = 0 … 4. Follows from it.
 pub const FOURTH_DERIVATIVES: usize = NEXT_DERIVATIVE_ORDER + 1;
 
+/// The number of partial derivatives of the fifth order of a surface, ∂uⁱ ∂v⁵⁻ⁱ S for i = 0 … 5: one more than of
+/// the fourth. Follows from it.
+pub const FIFTH_DERIVATIVES: usize = FOURTH_DERIVATIVES + 1;
+
 /// The slot of ∂^(i+j)S / ∂u^i ∂v^j: ordered by i + j and then by falling i.
 fn slot(i: usize, j: usize) -> usize {
     let k = i + j;

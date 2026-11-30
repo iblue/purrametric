@@ -11,7 +11,7 @@ use crate::analytic_box::{box3, conic_box, plus3, sweep3};
 use crate::approximation::HigherDerivativeBounds;
 use crate::circle::Circle;
 use crate::curve::Curve;
-use crate::derivatives::SurfaceDerivatives;
+use crate::derivatives::{FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, DerivativeEnclosures, SurfaceEval};
 use crate::frame::Frame;
@@ -56,6 +56,12 @@ impl Cylinder {
     /// The radius.
     pub fn radius(&self) -> f64 {
         self.radius
+    }
+
+    /// A bound of |ρ·r⁽ⁱ⁾(u)| for every i ≥ 1 and u: r⁽ⁱ⁾(u) is ±cos u·x ± sin u·y, at most as long as the axes
+    /// stretch a unit vector ([`Frame::stretch_bound`], 1 up to their rounding), rounded up.
+    fn along_bound(&self) -> UpperBound {
+        UpperBound::new(self.radius) * self.frame.stretch_bound()
     }
 
     /// See [`Surface::parameter_shift_onto`]: (φ, h) where the frame lies on the axis of `other` turned by φ at the
@@ -177,12 +183,45 @@ impl SurfaceEval for Cylinder {
     /// Finite everywhere. The searches take a cylinder by its exact surface, not by Taylor patches
     /// ([`Surface::has_taylor_patches`]); these bounds serve the proof of a curve on it.
     fn higher_derivative_bounds(&self, _region: Box2) -> Option<HigherDerivativeBounds> {
-        let along = UpperBound::new(self.radius) * self.frame.stretch_bound();
+        let along = self.along_bound();
         let zero = UpperBound::ZERO;
         Some(HigherDerivativeBounds {
             third: [zero, zero, zero, along],
             fourth: [zero, zero, zero, zero, along],
         })
+    }
+
+    /// In closed form to every order, as the derivatives.
+    fn has_fourth_derivatives(&self) -> bool {
+        true
+    }
+
+    /// ∂u⁴ S = ρ·r⁗(u), every other one 0: S is linear in v.
+    fn fourth_derivatives(&self, u: f64, _v: f64) -> Option<[Vec3; FOURTH_DERIVATIVES]> {
+        let mut fourth = [Vec3::ZERO; FOURTH_DERIVATIVES];
+        fourth[NEXT_DERIVATIVE_ORDER] = self.frame.radial_derivative(u, NEXT_DERIVATIVE_ORDER) * self.radius;
+        Some(fourth)
+    }
+
+    /// In closed form to every order, as the derivatives.
+    fn has_fifth_derivatives(&self) -> bool {
+        true
+    }
+
+    /// ∂u⁵ S = ρ·r⁽⁵⁾(u), every other one 0: S is linear in v.
+    fn fifth_derivatives(&self, u: f64, _v: f64) -> Option<[Vec3; FIFTH_DERIVATIVES]> {
+        let order = FIFTH_DERIVATIVES - 1;
+        let mut fifth = [Vec3::ZERO; FIFTH_DERIVATIVES];
+        fifth[order] = self.frame.radial_derivative(u, order) * self.radius;
+        Some(fifth)
+    }
+
+    /// |∂u⁵ S| ≤ ρ times the stretch of the axes, as |∂u³ S| and |∂u⁴ S| ([`SurfaceEval::higher_derivative_bounds`]);
+    /// the rest 0. Finite everywhere.
+    fn fifth_derivative_bounds(&self, _region: Box2) -> Option<[UpperBound; FIFTH_DERIVATIVES]> {
+        let mut bounds = [UpperBound::ZERO; FIFTH_DERIVATIVES];
+        bounds[FIFTH_DERIVATIVES - 1] = self.along_bound();
+        Some(bounds)
     }
 
     /// S = o + ρ·r(u) + v·z: a surface of revolution ([`Frame::revolution_enclosures`]) with A = ρ and B = v, so
@@ -278,6 +317,19 @@ impl AnalyticSurface for Cylinder {
 mod tests {
     use super::*;
     use crate::test_support::*;
+
+    #[test]
+    fn the_fourth_and_fifth_derivatives_of_a_cylinder_are_those_of_its_circles_and_bounded() {
+        let c = cylinder();
+        assert!(c.has_fourth_derivatives() && c.has_fifth_derivatives());
+        for (u, v) in [(0.3, -1.0), (2.5, 4.0), (5.9, 0.0)] {
+            check_fourth_derivatives(&c, u, v);
+            check_fifth_derivatives(&c, u, v);
+        }
+        for (u0, u1, v0, v1) in [(0.1, 0.4, -1.0, 2.0), (0.0, TAU, -5.0, 5.0), (2.0, 2.01, 0.3, 0.31)] {
+            check_fifth_derivative_bounds(&c, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+        }
+    }
 
     #[test]
     fn the_bounds_of_the_higher_derivatives_of_a_cylinder_hold_and_it_takes_no_patches() {
