@@ -1,0 +1,13 @@
+description = "Bug report 2026-11-15-221933: a loft from a circle to a square, a cylinder boss of radius 40 on its square top, its foot rounded with r = 6 (Fillet 5). The contact curve on the top crosses the four sides of the square, convex Edges to the loft; the ball rolls along them, and on the two sides that the seams of the loft split at their middle it rolls on along the next Edge past the Vertex there."
+
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 23
+edges = 51
+vertices = 30
+genus = 0
+volume = 462428.7514895889
+area = 37688.85856985425
+centroid = [-0.0011739058784665925, -0.0013714245640657396, 30.06189040514314]

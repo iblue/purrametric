@@ -26,10 +26,11 @@
 //! A contact curve that leaves its support over an edge the table of overflows gives as a cliff edge turns into a
 //! piece on that edge ([`BlendSupport::Curve`], [`cliff_at`]), up to where the ball rolls back onto the support, or
 //! reaches the face beyond the edge where the piece it is joined to ahead stands on that face ([`cliff_end`]);
-//! everywhere else the ball keeps the face beyond and rolls along the edge to the end of the piece. The contact curve
-//! of that piece is the edge itself, and free beyond a vertex of the edge, where a piece that rolls along the edge
-//! over the whole chain reaches beyond the ends of the chain for the faces there to cut it
-//! ([`Builder::cliff_segments`]).
+//! everywhere else the ball keeps the face beyond and rolls along the edge to the end of the piece. Where it passes a
+//! vertex of the edge on the blended edge and the support goes on along another cliff edge there, it rolls on along
+//! that edge ([`cliff_passage`]). The contact curve of that piece is the edge itself, and free beyond a vertex of the
+//! edge otherwise, where a piece that rolls along the edge over the whole chain reaches beyond the ends of the chain
+//! for the faces there to cut it ([`Builder::cliff_segments`]).
 //!
 //! A corner where no sphere fits (the setback patch), a cliff edge at the end of a piece and a ring edge whose contact
 //! curve runs along the boundary of its support fail here with [`BlendError::Unsupported`]. A ring piece whose support
@@ -5789,6 +5790,112 @@ fn no_ball_keeps_the_rim(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_
     )
 }
 
+/// Whether u lies on the blended edge of `piece`, beyond the parameter resolution from both its ends: not at or beyond
+/// an end of the edge, where the extension reaches beyond the chain.
+///
+/// # Cost
+/// O(1).
+fn on_the_blended_edge(world: &World, piece: &TracedPiece, u: f64) -> bool {
+    let (t0, t1) = piece.edge_range(world);
+    matches!(
+        (compare_parameters(u, t0), compare_parameters(u, t1)),
+        (Comparison::Greater, Comparison::Less)
+    )
+}
+
+/// Whether the ball of `piece` rolls along `edge` of its support on `side` where its rim reaches that edge: the table
+/// of overflows resolves it by a cliff edge ([`overflowed`]) in the middle of the chain, and it is no smooth edge the
+/// ball goes over ([`goes_over_smooth_edge`]), meets the chain at no vertex where the chain ends, is rounded by no
+/// chain itself, bounds no hole of a support where the options allow a notch, and is no rim a ball keeps
+/// ([`no_ball_keeps_the_rim`]). The one answer for a contact curve that crosses the edge ([`cliff_at`]) and for a ball
+/// that rolls along a cliff edge up to a vertex of it, where the support goes on along this edge ([`cliff_passage`]).
+///
+/// # Cost
+/// The flag and the convexity of the edge, the end vertices of the chain and the edges of all chains.
+fn is_cliff_edge(
+    world: &World,
+    (options, chains): (&BlendOptions, &[Chain]),
+    piece: &TracedPiece,
+    (side, edge): (usize, EdgeRef<'_>),
+    along: &Continuations,
+) -> bool {
+    let at_chain_end = {
+        let ends = chains[piece.chain].end_vertices(world);
+        edge.vertices().any(|v| ends.contains(&v.id()))
+    };
+    let rounded = chains.iter().any(|c| c.edges.contains(&edge.id()));
+    !(goes_over_smooth_edge(world, options, piece.convex, edge, piece.supports[side], along)
+        || at_chain_end
+        || rounded
+        || !rolls_along(overflowed(options, &chains[piece.chain], edge, false))
+        || (bounds_a_hole_of_a_support(piece, edge) && !keeps_or_fails(options))
+        || no_ball_keeps_the_rim(world, piece, edge))
+}
+
+/// The change of `piece` where the ball that rolls along the cliff edge `edge` on `side` passes a vertex of it inside
+/// the range of the piece and on the blended edge: there the rim of the band, which runs along the edge, reaches the
+/// next edge of the support at that vertex, and where that edge is a cliff edge too ([`is_cliff_edge`]) the ball rolls
+/// on along it, from the cross section whose contact point on that side is the vertex. Empty where the contact curve
+/// passes no vertex of the edge so, or the next edge is no cliff edge: the contact curve beyond the vertex is then
+/// free ([`Builder::cliff_segments`]).
+///
+/// # Cost
+/// Per vertex of the edge a projection onto the contact curve, and the lanes of the support.
+fn cliff_passage(
+    world: &World,
+    rules: (&BlendOptions, &[Chain]),
+    piece: &TracedPiece,
+    (side, edge): (usize, EdgeId),
+    along: &Continuations,
+) -> Option<Change> {
+    let e = world.edge(edge);
+    let support = piece.supports[side];
+    let contact = piece.contact(side);
+    let (a, b) = piece.range;
+    let ends = [(e.start(), e.t0(), -1.0), (e.end(), e.t1(), 1.0)];
+    ends.into_iter().find_map(|(v, at, outward)| {
+        let v = v?;
+        let (u, d) = contact.curve.project(v.point(), a, b);
+        if classify(d, contact.tolerance() + v.tolerance()) == Comparison::Greater
+            || !inside(a, b, u)
+            || !on_the_blended_edge(world, piece, u)
+        {
+            return None;
+        }
+        let next = world
+            .face(support)
+            .lanes()
+            .map(|lane| lane.edge())
+            .find(|x| x.id() != edge && x.vertices().any(|w| w.id() == v.id()))?;
+        if !is_cliff_edge(world, rules, piece, (side, next), along) {
+            return None;
+        }
+        // The part beyond the vertex lies on the side of the range where the contact point has passed it, out of the
+        // edge along its tangent there.
+        let out = e.curve().derivative(at).normalized()? * outward;
+        let kind = match classify((contact.curve.eval(b) - v.point()).dot(out), contact.tolerance()) {
+            Comparison::Greater => Transition::Leaving,
+            Comparison::Less => Transition::Entering,
+            Comparison::Within => return None,
+        };
+        let on_next = if next.start().is_some_and(|w| w.id() == v.id()) {
+            next.t0()
+        } else {
+            next.t1()
+        };
+        let curve = cliff_support(world, support, next.id(), along)?;
+        Some(Change {
+            side,
+            t: u,
+            kind,
+            beyond: support,
+            uv_beyond: curve.place(on_next, piece.blended.centre_at(u)),
+            rolls_on: Some(next.id()),
+            comes_back: None,
+        })
+    })
+}
+
 /// The change of support of `piece` where the contact curve on `side` crosses an edge that the table of overflows
 /// resolves by a cliff edge ([`overflowed`]): beyond it the ball rolls along that edge. Empty for any other crossing:
 /// at or beyond an end of the blended edge, through a vertex, along an edge, or over an edge rounded itself. At the
@@ -5810,22 +5917,9 @@ fn cliff_at(
         return None;
     };
     let edge = world.face(support).lane_at(span.lane).edge();
-    let (t0, t1) = piece.edge_range(world);
-    let on_blended_edge = matches!(
-        (compare_parameters(t, t0), compare_parameters(t, t1)),
-        (Comparison::Greater, Comparison::Less)
-    );
-    let at_chain_end = {
-        let ends = chains[piece.chain].end_vertices(world);
-        edge.vertices().any(|v| ends.contains(&v.id()))
-    };
-    let rounded = chains.iter().any(|c| c.edges.contains(&edge.id()));
-    if goes_over_smooth_edge(world, options, piece.convex, edge, support, along)
-        || !in_a_point(crossing)
-        || !on_blended_edge
-        || at_chain_end
-        || rounded
-        || !rolls_along(overflowed(options, &chains[piece.chain], edge, false))
+    if !in_a_point(crossing)
+        || !on_the_blended_edge(world, piece, t)
+        || !is_cliff_edge(world, (options, chains), piece, (side, edge), along)
     {
         return None;
     }
@@ -5834,13 +5928,7 @@ fn cliff_at(
     let contact = piece.contact(side);
     let point = contact.curve.eval(t);
     let at_end = |u: f64| point.coincides(contact.curve.eval(u), MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
-    if at_end(piece.range.0) || at_end(piece.range.1) {
-        return None;
-    }
-    if crosses_chain_square(world, piece, edge, lane_t, t)
-        || (bounds_a_hole_of_a_support(piece, edge) && !keeps_or_fails(options))
-        || no_ball_keeps_the_rim(world, piece, edge)
-    {
+    if at_end(piece.range.0) || at_end(piece.range.1) || crosses_chain_square(world, piece, edge, lane_t, t) {
         return None;
     }
     let curve = cliff_support(world, support, edge.id(), along)?;
@@ -6197,6 +6285,7 @@ fn changes(
             if !(keeps_or_fails(rules.0) && returns_over(piece, world.edge(edge))) {
                 out.extend(cliff_end(world, piece, (side, edge), joined));
             }
+            out.extend(cliff_passage(world, rules, piece, (side, edge), along));
             continue;
         }
         let support = piece.supports[side];
