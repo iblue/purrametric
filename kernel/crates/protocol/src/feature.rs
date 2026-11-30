@@ -156,6 +156,25 @@ pub enum FeatureSpec {
         /// How the point is made.
         definition: PointDefinition,
     },
+    /// A helix: a construction curve that winds about the axis of a circle, along which a sweep makes a thread or a
+    /// spring.
+    Helix {
+        /// The circle it starts on: a circle or an arc of a planar sketch, or an edge on a circle. None while a draft
+        /// awaits it.
+        circle: Option<NameId>,
+        /// Its size by two of its pitch, height and revolutions.
+        size: HelixSize,
+        /// The signed half angle of its cone, in radians: 0 for a cylinder, positive for a helix that widens as it
+        /// rises, negative for one that narrows.
+        taper: f64,
+        /// It turns clockwise about its axis seen from its tip as it rises; otherwise counterclockwise (right-handed).
+        left_handed: bool,
+        /// The angle from the x axis of the circle (of its sketch, or of the frame of the edge's circle) at which it
+        /// starts, counterclockwise about its axis, in radians.
+        start_angle: f64,
+        /// It rises against the normal of the circle instead of along it.
+        reverse: bool,
+    },
     /// The mirror images of bodies in a plane.
     Mirror {
         /// The mirror plane: a base plane, a planar face or a construction plane.
@@ -527,6 +546,35 @@ impl PointChoice {
             PointChoice::On { reference } => Some(*reference),
         }
     }
+}
+
+/// The size of a helix by two of its pitch (the rise per revolution), its height and its number of revolutions; the
+/// third follows from them.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum HelixSize {
+    /// The pitch and the revolutions: the height is pitch · revolutions.
+    PitchRevolutions {
+        /// The rise per revolution, in mm.
+        pitch: f64,
+        /// The number of revolutions, not necessarily whole.
+        revolutions: f64,
+    },
+    /// The height and the revolutions: the pitch is height / revolutions.
+    HeightRevolutions {
+        /// The rise from the start to the end along the axis, in mm.
+        height: f64,
+        /// The number of revolutions, not necessarily whole.
+        revolutions: f64,
+    },
+    /// The height and the pitch: the revolutions are height / pitch.
+    HeightPitch {
+        /// The rise from the start to the end along the axis, in mm.
+        height: f64,
+        /// The rise per revolution, in mm.
+        pitch: f64,
+    },
 }
 
 /// How a construction point is made.

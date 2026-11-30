@@ -227,6 +227,26 @@ pub enum ParameterError {
         /// The factor.
         factor: f64,
     },
+    /// Helix: a given pitch, height or number of revolutions is not finite or not positive, or the pitch or the height
+    /// lies within the linear resolution.
+    HelixSize {
+        /// The rise per revolution, given or following from the others.
+        pitch: f64,
+        /// The rise from the start to the end, given or following from the others.
+        height: f64,
+        /// The number of revolutions, given or following from the others.
+        revolutions: f64,
+    },
+    /// Helix: the half angle of its cone is not below a quarter turn in magnitude, or not a number.
+    HelixTaper {
+        /// The signed half angle, in radians.
+        taper: f64,
+    },
+    /// Helix: its cone narrows it to a radius within the linear resolution (or below 0) at its end.
+    HelixRadius {
+        /// The radius at the end, r + h·tan α.
+        radius: f64,
+    },
     /// Construction point on a curve: the share of its length is below 0, above 1 or not a number.
     ShareOutOfRange {
         /// The share, 0 at the start of the curve and 1 at its end.

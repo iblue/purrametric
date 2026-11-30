@@ -237,6 +237,22 @@ impl Coded for ParameterError {
             ParameterError::ScaleNotPositive { factor } => {
                 data.segment("ScaleNotPositive").number(*factor);
             }
+            ParameterError::HelixSize {
+                pitch,
+                height,
+                revolutions,
+            } => {
+                data.segment("HelixSize")
+                    .number(*pitch)
+                    .number(*height)
+                    .number(*revolutions);
+            }
+            ParameterError::HelixTaper { taper } => {
+                data.segment("HelixTaper").number(*taper);
+            }
+            ParameterError::HelixRadius { radius } => {
+                data.segment("HelixRadius").number(*radius);
+            }
             ParameterError::ShareOutOfRange { share } => {
                 data.segment("ShareOutOfRange").number(*share);
             }

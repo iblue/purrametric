@@ -9,19 +9,19 @@ use pm_features::{
     CircularSecond as KernelSecond, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
     Draft as KernelDraft, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent,
     ExtrudeFeature, ExtrudeStart as KernelStart, Feature, FeatureFailure, FeatureParameter as KernelParameter,
-    FilletCrossSection, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
-    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
-    KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
-    LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
-    Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
-    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
-    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
-    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
-    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature,
-    SketchPlacement, State, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
-    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
-    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
+    FilletCrossSection, FilletFeature, FilletSet, HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd,
+    HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
+    HollowSide as KernelHollowSide, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear,
+    LoftConnection, LoftConnectors, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature,
+    ModifiedInstance as KernelModified, Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint,
+    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
+    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
+    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
+    ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
+    Seed as KernelSeed, SketchFeature, SketchPlacement, State, SweepFeature, ThickenFeature,
+    ThickenSide as KernelThickenSide, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
+    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
+    TransformFeature, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
     seed_numbers,
 };
@@ -34,12 +34,12 @@ use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, DeleteFaceOption, Draft, EndCondition,
     ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec, FilletCrossSection as WireCrossSection,
-    FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView,
-    KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
-    ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView,
-    PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult,
-    PropagatesOver, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    FilletSet as WireFilletSet, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex,
+    InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
+    MeowPieceSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
+    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
+    ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::{Sketch, SketchSpace};
@@ -356,6 +356,22 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                     share: *share,
                 },
             },
+        },
+        Feature::Helix(f) => FeatureSpec::Helix {
+            circle: Some(names.id(f.circle().name())),
+            size: match f.size() {
+                KernelHelixSize::PitchRevolutions { pitch, revolutions } => {
+                    HelixSize::PitchRevolutions { pitch, revolutions }
+                }
+                KernelHelixSize::HeightRevolutions { height, revolutions } => {
+                    HelixSize::HeightRevolutions { height, revolutions }
+                }
+                KernelHelixSize::HeightPitch { height, pitch } => HelixSize::HeightPitch { height, pitch },
+            },
+            taper: f.taper(),
+            left_handed: f.is_left_handed(),
+            start_angle: f.start_angle(),
+            reverse: f.is_reversed(),
         },
         Feature::Mirror(f) => FeatureSpec::Mirror {
             plane: choice_view(f.plane(), names),
@@ -883,6 +899,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Chamfer { .. } => Token::Chamfer,
         FeatureSpec::Plane { .. } => Token::Plane,
         FeatureSpec::Point { .. } => Token::ConstructionPoint,
+        FeatureSpec::Helix { .. } => Token::Helix,
         FeatureSpec::Hole { .. } => Token::Hole,
         FeatureSpec::Mirror { .. } => Token::Mirror,
         FeatureSpec::LinearPattern { .. } => Token::LinearPattern,
@@ -1159,6 +1176,37 @@ pub fn build_feature(
                 },
             };
             Ok(Feature::Point(PointFeature::new(name, definition)))
+        }
+        FeatureSpec::Helix {
+            circle,
+            size,
+            taper,
+            left_handed,
+            start_angle,
+            reverse,
+        } => {
+            let circle = awaited(*circle, input, names)?;
+            let size = match *size {
+                HelixSize::PitchRevolutions { pitch, revolutions } => {
+                    KernelHelixSize::PitchRevolutions { pitch, revolutions }
+                }
+                HelixSize::HeightRevolutions { height, revolutions } => {
+                    KernelHelixSize::HeightRevolutions { height, revolutions }
+                }
+                HelixSize::HeightPitch { height, pitch } => KernelHelixSize::HeightPitch { height, pitch },
+            };
+            if !start_angle.is_finite() {
+                return Err(Refusal::BadRequest(format!("the start angle {start_angle} of a helix")));
+            }
+            Ok(Feature::Helix(HelixFeature::new(
+                name,
+                circle,
+                size,
+                *taper,
+                *left_handed,
+                *start_angle,
+                *reverse,
+            )))
         }
         FeatureSpec::Mirror { plane, seed, propagate } => {
             let plane = kernel_choice(plane, input, names)?;
@@ -1485,7 +1533,8 @@ fn kernel_definition(
     })
 }
 
-/// The reference to the line or the curve of a construction plane or point, made in `input`.
+/// The reference to the line or the curve of a construction plane or point, or to the circle of a helix, made in
+/// `input`.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] without one; those of [`reference`].
@@ -1677,6 +1726,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::Sketch { .. } | FeatureSpec::SpatialSketch) => {}
         Some(FeatureSpec::Plane { definition, .. }) => found.extend(definition_names(definition)),
         Some(FeatureSpec::Point { definition }) => found.extend(definition.references()),
+        Some(FeatureSpec::Helix { circle, .. }) => found.extend(circle),
         Some(FeatureSpec::Extrude {
             profile,
             extent,

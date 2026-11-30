@@ -14,13 +14,14 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
-use pm_features::{Appearance, PointEntry, State};
-use pm_geometry::Surface;
+use pm_features::{Appearance, CurveEntry, PointEntry, State};
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{CurveEval, Surface};
 use pm_naming::Name;
 use pm_numerics::{Box3, Transform};
 use pm_protocol::model::{
-    BodyView, BoundsView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, PointDisplay,
-    ThreadHoleView, ThreadView, ViewKind,
+    BodyView, BoundsView, CurveDisplay, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay,
+    PointDisplay, ThreadHoleView, ThreadView, ViewKind,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, FaceId, World};
@@ -163,6 +164,11 @@ impl ViewCache {
             .filter(|p| !hidden.contains(&&p.name))
             .map(|p| point_display(p, names))
             .collect();
+        let curves = state
+            .curves()
+            .filter(|c| !hidden.contains(&&c.name))
+            .map(|c| curve_display(c, quality, names, writer))
+            .collect();
         let threads = thread_views(state, names);
         let (looks, face_looks) = crate::appearance::face_looks(appearance, state, names);
         let bounds = bounds_view(state);
@@ -184,6 +190,7 @@ impl ViewCache {
             sketches,
             planes,
             points,
+            curves,
             threads,
             looks,
             face_looks,
@@ -355,7 +362,7 @@ pub(crate) fn changed_preview_objects(previous: &State, current: &State, names: 
     changed.into_iter().collect()
 }
 
-/// Input sketches, planes and points, including hidden ones, for explicit reference hover. No faces (nor threads on them) are
+/// Input sketches, planes, points and curves, including hidden ones, for explicit reference hover. No faces (nor threads on them) are
 /// copied: visible topology is already available in Base. The separate view must never be shaded or picked as the
 /// original model.
 ///
@@ -385,6 +392,10 @@ pub(crate) fn reference_view(
             })
             .collect(),
         points: state.points().map(|point| point_display(point, names)).collect(),
+        curves: state
+            .curves()
+            .map(|curve| curve_display(curve, quality, names, writer))
+            .collect(),
         threads: Vec::new(),
         looks: Vec::new(),
         face_looks: Vec::new(),
@@ -398,6 +409,27 @@ fn point_display(point: &PointEntry, names: &mut NameTable) -> PointDisplay {
     PointDisplay {
         name: names.id(&point.name),
         position: [p.x, p.y, p.z],
+    }
+}
+
+/// A construction curve as the model view shows it: sampled over its range at `quality`.
+///
+/// # Cost
+/// The samples of the curve, one buffer of them.
+fn curve_display(
+    curve: &CurveEntry,
+    quality: MeshQuality,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> CurveDisplay {
+    let polyline = curve
+        .curve
+        .polyline(curve.t0, curve.t1, quality.chord(), Some(quality.angle()));
+    let middle = curve.curve.eval((curve.t0 + curve.t1) / 2.0);
+    CurveDisplay {
+        name: names.id(&curve.name),
+        polyline: writer.push_f32(&flat(&polyline, None)),
+        middle: middle.into(),
     }
 }
 

@@ -1,5 +1,5 @@
 //! The state after a feature: the world with all bodies, their order, the index of names, the solved sketches, the
-//! construction planes and the construction points.
+//! construction planes, the construction points and the construction curves.
 
 use std::sync::Arc;
 
@@ -71,6 +71,25 @@ pub struct PointEntry {
     pub position: Vec3,
 }
 
+/// A construction curve in a state: a curve of its own with a name (a helix), which a sweep, a sketch and a pierce
+/// point take as they take an edge.
+///
+/// Invariant: `curve` is defined over [`t0`, `t1`], t0 < t1, both finite. Established by the feature that makes it.
+///
+/// # Cost
+/// A name, a shared curve and its range, about 60 bytes, shared by the states after the feature.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurveEntry {
+    /// The name of the feature, e.g. Helix 1.
+    pub name: Name,
+    /// The curve in space.
+    pub curve: Curve,
+    /// The start of its range.
+    pub t0: f64,
+    /// The end of its range.
+    pub t1: f64,
+}
+
 /// The state after a feature: all bodies in one world (one family of IDs), their order as the user sees it, the
 /// index of the names, the sketches solved so far, the construction planes and points, the cosmetic threads and the
 /// patterns and
@@ -84,14 +103,14 @@ pub struct PointEntry {
 /// Invariants: `bodies` holds every body of `world` exactly once; `index` holds exactly the faces, edges and vertices
 /// of `world` under the roots of their names; no two faces, edges, vertices or bodies carry the same name; every
 /// sketch name occurs once in `sketches`, every plane name once in `planes`, every point name once in `points`, every
-/// creator at most once in `threads`
-/// and every feature at most once in `propagating`, each in the order of their features.
-/// Established by [`State::empty`] and by the naming at the end of every feature.
+/// curve name once in `curves`, every creator at most once in `threads` and every feature at most once in
+/// `propagating`, each in the order of their features. Established by [`State::empty`] and by the naming at the end of
+/// every feature.
 ///
 /// # Cost
-/// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)), a pointer per sketch, per plane and
-/// per point, per thread and a name per propagating feature. Cloning is O(bodies + sketches + planes + points +
-/// threads) pointers and IDs.
+/// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)), a pointer per sketch, per plane, per
+/// point and per curve, per thread and a name per propagating feature. Cloning is O(bodies + sketches + planes +
+/// points + curves + threads) pointers and IDs.
 #[derive(Clone, Debug)]
 pub struct State {
     world: World,
@@ -100,6 +119,7 @@ pub struct State {
     sketches: Vec<Arc<SketchEntry>>,
     planes: Vec<Arc<PlaneEntry>>,
     points: Vec<Arc<PointEntry>>,
+    curves: Vec<Arc<CurveEntry>>,
     threads: Vec<Arc<ThreadEntry>>,
     /// The patterns and mirrors so far whose copies take the looks of their originals, in the order of the features.
     propagating: Vec<Name>,
@@ -118,6 +138,7 @@ impl State {
             sketches: Vec::new(),
             planes: Vec::new(),
             points: Vec::new(),
+            curves: Vec::new(),
             threads: Vec::new(),
             propagating: Vec::new(),
             warnings: Vec::new(),
@@ -389,6 +410,32 @@ impl State {
         self.points.push(Arc::new(entry));
     }
 
+    /// The construction curves so far, in the order of their features.
+    pub fn curves(&self) -> impl Iterator<Item = &CurveEntry> + '_ {
+        self.curves.iter().map(|c| &**c)
+    }
+
+    /// The construction curve with this index.
+    ///
+    /// # Preconditions
+    /// The index is below the number of curves.
+    pub fn curve_at(&self, index: u32) -> &CurveEntry {
+        &self.curves[index as usize]
+    }
+
+    /// Appends a construction curve.
+    ///
+    /// # Preconditions
+    /// No curve of the state has its name.
+    pub(crate) fn push_curve(&mut self, entry: CurveEntry) {
+        assert!(
+            self.curves.iter().all(|c| c.name != entry.name),
+            "the curve {} is made once per state",
+            entry.name.to_text()
+        );
+        self.curves.push(Arc::new(entry));
+    }
+
     /// The cosmetic threads so far, in the order of the features that made them.
     pub fn threads(&self) -> impl Iterator<Item = &ThreadEntry> + '_ {
         self.threads.iter().map(|t| &**t)
@@ -408,12 +455,13 @@ impl State {
     }
 
     /// Every object of the kind `kind` that shares a root with `name`: faces, edges and vertices through the index,
-    /// bodies by walking the few bodies, sketches, planes and points by walking them, entities and regions by walking the
-    /// sketches whose names occur in `name`. Sorted by [`Located`], without duplicates.
+    /// bodies by walking the few bodies, sketches, planes, points and curves by walking them, entities and regions by
+    /// walking the sketches whose names occur in `name`. Sorted by [`Located`], without duplicates.
     ///
     /// # Cost
     /// One lookup per root for faces, edges and vertices; O(bodies) for bodies; O(sketches) for sketches; O(planes)
-    /// for planes; O(points) for points; O(objects of the named sketches) for the objects of sketches.
+    /// for planes; O(points) for points; O(curves) for curves; O(objects of the named sketches) for the objects of
+    /// sketches.
     pub fn candidates(&self, name: &Name, kind: EntityKind) -> Vec<Located> {
         let roots = name.roots();
         let shares = |other: &Name| other.roots().iter().any(|r| roots.contains(r));
@@ -436,6 +484,10 @@ impl State {
             EntityKind::Point => (0..self.points.len())
                 .filter(|&p| shares(&self.points[p].name))
                 .map(|p| Located::Point(sketch_index(p)))
+                .collect(),
+            EntityKind::Curve => (0..self.curves.len())
+                .filter(|&c| shares(&self.curves[c].name))
+                .map(|c| Located::Curve(sketch_index(c)))
                 .collect(),
             EntityKind::SketchEntity | EntityKind::SketchPoint | EntityKind::Region => {
                 let features = name.features();
@@ -499,14 +551,15 @@ impl State {
             Located::Region(s, r) => self.sketch_at(s).regions[r as usize].name.clone(),
             Located::Plane(p) => self.plane_at(p).name.clone(),
             Located::Point(p) => self.point_at(p).name.clone(),
+            Located::Curve(c) => self.curve_at(c).name.clone(),
         }
     }
 
     /// The living object with exactly the name `name`, if there is one.
     ///
     /// # Cost
-    /// One lookup in the index, else O(bodies), else O(planes + points), else O(sketches) plus a lookup in the named
-    /// sketches.
+    /// One lookup in the index, else O(bodies), else O(planes + points + curves), else O(sketches) plus a lookup in the
+    /// named sketches.
     pub fn locate(&self, name: &Name) -> Option<Located> {
         let root = name.root();
         let in_index = self
@@ -526,6 +579,9 @@ impl State {
         }
         if let Some(p) = self.points.iter().position(|p| p.name == *name) {
             return Some(Located::Point(sketch_index(p)));
+        }
+        if let Some(c) = self.curves.iter().position(|c| c.name == *name) {
+            return Some(Located::Curve(sketch_index(c)));
         }
         let features = name.features();
         for (s, entry) in self.sketches.iter().enumerate() {
@@ -563,11 +619,11 @@ impl State {
     /// The box of an object in `frame` (a transform from the world into the coordinates of the box); empty for a
     /// sketch and for a construction plane: a plane is unbounded, and a box of the square the application draws would
     /// make matching depend on how large it is drawn. Regions and entities are carried from their sketch into the
-    /// world first.
+    /// world first, a construction curve is carried into `frame`.
     ///
     /// # Cost
     /// A box per face for a body (plus O(faces of the world) to find them), O(lanes) for a face, O(1) for an edge or
-    /// a vertex, a box per segment for a region.
+    /// a vertex, a box per segment for a region, the box of the curve over its range for a construction curve.
     pub(crate) fn box_of(&self, object: Located, frame: &Transform) -> Option<Box3> {
         match object {
             Located::Body(b) => Some(self.world.body(b).bounding_box(frame)),
@@ -575,6 +631,10 @@ impl State {
             Located::Edge(e) => Some(self.world.edge(e).bounding_box(frame)),
             Located::Vertex(v) => Some(self.world.vertex(v).bounding_box(frame)),
             Located::Point(p) => Some(Box3::from_points([frame.apply_point(self.point_at(p).position)])),
+            Located::Curve(c) => {
+                let entry = self.curve_at(c);
+                Some(entry.curve.transformed(frame).bounding_box(entry.t0, entry.t1))
+            }
             Located::Sketch(_) | Located::Plane(_) => None,
             Located::SketchEntity(s, e) => {
                 let entry = self.sketch_at(s);
@@ -624,8 +684,8 @@ impl State {
         }
     }
 
-    /// The curve of an edge or of an entity of a sketch in space, with its range, from the start of a line of a sketch to
-    /// its end; none for another object and for a point entity.
+    /// The curve of an edge, of an entity of a sketch or of a construction curve in space, with its range, from the
+    /// start of a line of a sketch to its end; none for another object and for a point entity.
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] if the entity gives no curve at its solved position.
@@ -642,6 +702,10 @@ impl State {
             Located::Edge(e) => {
                 let edge = self.world.edge(e);
                 Ok(Some((edge.curve().clone(), edge.t0(), edge.t1())))
+            }
+            Located::Curve(c) => {
+                let entry = self.curve_at(c);
+                Ok(Some((entry.curve.clone(), entry.t0, entry.t1)))
             }
             _ => Ok(None),
         }

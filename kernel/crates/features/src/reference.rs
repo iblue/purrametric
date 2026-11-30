@@ -38,6 +38,8 @@ pub enum Located {
     Plane(u32),
     /// A construction point, by its index in the points of the state.
     Point(u32),
+    /// A construction curve, by its index in the curves of the state.
+    Curve(u32),
 }
 
 impl Located {
@@ -54,6 +56,7 @@ impl Located {
             Located::Region(..) => EntityKind::Region,
             Located::Plane(_) => EntityKind::Plane,
             Located::Point(_) => EntityKind::Point,
+            Located::Curve(_) => EntityKind::Curve,
         }
     }
 }

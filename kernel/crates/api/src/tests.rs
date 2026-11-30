@@ -10,12 +10,12 @@ use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
     CircularDirection, CircularSecond, DeleteFaceOption, Draft, EndCondition, ExtrudeExtent, ExtrudeStart,
-    FeatureParameter, FeatureSpec, FilletCrossSection, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
-    InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion,
-    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
-    PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver, RevolveExtent, Seed,
-    SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven,
-    Variation, VariedNumber, Vary,
+    FeatureParameter, FeatureSpec, FilletCrossSection, FilletSet, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart,
+    HollowSide, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance,
+    Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice,
+    PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver,
+    RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -6753,6 +6753,144 @@ fn a_construction_point_on_a_line_is_shown_carries_a_plane_hides_and_survives_th
                     curve: None,
                     share: 0.5,
                 },
+            },
+        },
+        quality: None,
+    });
+    assert!(matches!(refusal, RequestError::BadRequest { .. }), "got {refusal:?}");
+}
+
+#[test]
+fn a_helix_about_a_circle_is_shown_fails_on_its_size_hides_and_survives_the_file() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (with_sketch, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: with_sketch.features[0].name,
+        quality: None,
+    }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddShape {
+            shape: ShapeSpec::Circle {
+                center: SketchRef::Name { name: opened.origin },
+                on: [4.0, 0.0, 0.0],
+            },
+            construction: true,
+        }],
+    }));
+    let circle = drawn
+        .entities
+        .iter()
+        .find(|e| matches!(e.geometry, EntitySpec::Circle { .. }))
+        .expect("the circle")
+        .name;
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let helix = |circle: NameId, pitch: f64| FeatureSpec::Helix {
+        circle: Some(circle),
+        size: HelixSize::PitchRevolutions {
+            pitch,
+            revolutions: 2.5,
+        },
+        taper: 0.0,
+        left_handed: false,
+        start_angle: 0.0,
+        reverse: false,
+    };
+    let (inserted, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: helix(circle, 2.0),
+        },
+        quality: None,
+    }));
+    let name = inserted.features[1].name;
+    assert_eq!(inserted.features[1].spec, helix(circle, 2.0));
+    assert_eq!(inserted.features[1].status, FeatureStatus::Ok);
+    assert_eq!(ui.text(name), "Helix 1");
+    assert_eq!(views[0].curves.len(), 1);
+    assert_eq!(views[0].curves[0].name, name);
+    // Half way, after one turn and a quarter: on the circle of radius 4 at a quarter turn, at half the height 5.
+    let middle = views[0].curves[0].middle;
+    assert!(
+        (middle[0].abs() + (middle[1] - 4.0).abs() + (middle[2] - 2.5).abs()) < 1e-9,
+        "{middle:?}"
+    );
+
+    let (failed, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: name,
+            spec: helix(circle, 0.0),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[1].status else {
+        panic!("a helix without a pitch fails, got {:?}", failed.features[1].status);
+    };
+    assert_eq!(error.code, "Parameter.HelixSize");
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: name,
+            spec: helix(circle, 2.0),
+        },
+        quality: None,
+    }));
+
+    let (hidden, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Hide {
+            feature: name,
+            hidden: true,
+        },
+        quality: None,
+    }));
+    assert!(hidden.features[1].hidden);
+    assert!(views[0].curves.is_empty(), "a hidden helix leaves the view");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert!(reopened.features[1].hidden);
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    // The same helix, its circle under the number the new session gave its name.
+    let FeatureSpec::Helix {
+        circle: Some(reread), ..
+    } = reopened.features[1].spec
+    else {
+        panic!("a helix, got {:?}", reopened.features[1].spec);
+    };
+    assert_eq!(fresh.text(reread), ui.text(circle));
+    assert_eq!(reopened.features[1].spec, helix(reread, 2.0));
+    let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(again, content, "the file reads back as it was written");
+
+    let refusal = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Helix {
+                circle: None,
+                size: HelixSize::HeightPitch {
+                    height: 5.0,
+                    pitch: 1.0,
+                },
+                taper: 0.0,
+                left_handed: false,
+                start_angle: 0.0,
+                reverse: false,
             },
         },
         quality: None,

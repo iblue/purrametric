@@ -30,6 +30,8 @@ pub enum EntityKind {
     Plane,
     /// A construction point.
     Point,
+    /// A construction curve (a helix).
+    Curve,
 }
 
 /// A pointer at an object of a state: its kind and its name when it was chosen, or at its last refresh.

@@ -185,10 +185,12 @@ pub enum Token {
     FixedPlane = 84,
     /// Derivation of a sketch: the planes of construction planes and planar faces taken into a 3D sketch.
     TakenPlane = 85,
+    /// Feature: a helix, a construction curve about the axis of a circle.
+    Helix = 86,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::TakenPlane as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Helix as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -278,6 +280,7 @@ impl Token {
         Token::FixedCurve,
         Token::FixedPlane,
         Token::TakenPlane,
+        Token::Helix,
     ];
 
     /// The stored value.
@@ -388,6 +391,7 @@ impl Token {
             Token::FixedCurve => "FixedCurve",
             Token::FixedPlane => "FixedPlane",
             Token::TakenPlane => "TakenPlane",
+            Token::Helix => "Helix",
         }
     }
 }
@@ -463,7 +467,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 85] = [
+    const STORED: [(Token, u16); 86] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -549,6 +553,7 @@ mod tests {
         (Token::FixedCurve, 83),
         (Token::FixedPlane, 84),
         (Token::TakenPlane, 85),
+        (Token::Helix, 86),
     ];
 
     #[test]

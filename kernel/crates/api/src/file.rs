@@ -31,14 +31,15 @@ use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
     DeleteFaceFeature, DeleteFaceOption, Draft, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent,
-    ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature, FilletSet, HoleEnd,
-    HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
-    LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
-    ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout,
-    PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition,
-    PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SketchPlacement,
-    SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
-    TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ExtrudeFeature, ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature, FilletSet,
+    HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide,
+    KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary,
+    MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
+    PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
+    PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature,
+    SketchPlacement, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven,
+    Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::{Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve};
@@ -468,6 +469,18 @@ enum FeatureFile {
         suppressed: bool,
         hidden: bool,
         definition: PointDefinitionFile,
+    },
+    /// Added without a new version of the format: an older kernel refuses a file with a helix as an unknown feature.
+    Helix {
+        name: NameIndex,
+        suppressed: bool,
+        hidden: bool,
+        circle: ReferenceFile,
+        size: HelixSizeFile,
+        taper: f64,
+        left_handed: bool,
+        start_angle: f64,
+        reverse: bool,
     },
     /// The seed is `bodies` with the operation of their copies, or the features of `features` or the planes of
     /// `planes` if one of them holds any ([`NameReader::seed`]); files before features and planes as seeds have
@@ -958,6 +971,8 @@ enum KindFile {
     Region,
     Plane,
     Point,
+    /// Added without a new version of the format, as the helix that makes the curve.
+    Curve,
 }
 
 /// The plane a sketch lies on or a construction plane is offset from.
@@ -1246,6 +1261,20 @@ enum MotionFile {
 )]
 enum PointDefinitionFile {
     OnCurve { curve: ReferenceFile, share: f64 },
+}
+
+/// The size of a helix by two of its pitch, height and revolutions.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum HelixSizeFile {
+    PitchRevolutions { pitch: f64, revolutions: f64 },
+    HeightRevolutions { height: f64, revolutions: f64 },
+    HeightPitch { height: f64, pitch: f64 },
 }
 
 /// How a construction plane is made.
@@ -2433,6 +2462,25 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 },
             },
         },
+        Feature::Helix(f) => FeatureFile::Helix {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            hidden: f.is_hidden(),
+            circle: reference_file(f.circle(), table),
+            size: match f.size() {
+                HelixSize::PitchRevolutions { pitch, revolutions } => {
+                    HelixSizeFile::PitchRevolutions { pitch, revolutions }
+                }
+                HelixSize::HeightRevolutions { height, revolutions } => {
+                    HelixSizeFile::HeightRevolutions { height, revolutions }
+                }
+                HelixSize::HeightPitch { height, pitch } => HelixSizeFile::HeightPitch { height, pitch },
+            },
+            taper: f.taper(),
+            left_handed: f.is_left_handed(),
+            start_angle: f.start_angle(),
+            reverse: f.is_reversed(),
+        },
         Feature::Mirror(f) => FeatureFile::Mirror {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -2879,6 +2927,7 @@ fn kind_file(kind: EntityKind) -> KindFile {
         EntityKind::Region => KindFile::Region,
         EntityKind::Plane => KindFile::Plane,
         EntityKind::Point => KindFile::Point,
+        EntityKind::Curve => KindFile::Curve,
     }
 }
 
@@ -3437,6 +3486,7 @@ impl NameReader<'_> {
             KindFile::Region => EntityKind::Region,
             KindFile::Plane => EntityKind::Plane,
             KindFile::Point => EntityKind::Point,
+            KindFile::Curve => EntityKind::Curve,
         };
         Ok(Reference::restore(kind, self.at(r.name)?))
     }
@@ -3919,6 +3969,43 @@ impl NameReader<'_> {
                 feature.set_hidden(*hidden);
                 Feature::Point(feature)
             }
+            FeatureFile::Helix {
+                name,
+                hidden,
+                circle,
+                size,
+                taper,
+                left_handed,
+                start_angle,
+                reverse,
+                ..
+            } => {
+                let size = match *size {
+                    HelixSizeFile::PitchRevolutions { pitch, revolutions } => {
+                        HelixSize::PitchRevolutions { pitch, revolutions }
+                    }
+                    HelixSizeFile::HeightRevolutions { height, revolutions } => {
+                        HelixSize::HeightRevolutions { height, revolutions }
+                    }
+                    HelixSizeFile::HeightPitch { height, pitch } => HelixSize::HeightPitch { height, pitch },
+                };
+                if !start_angle.is_finite() {
+                    return Err(Refusal::BadRequest(format!(
+                        "the start angle {start_angle} of a helix of the file"
+                    )));
+                }
+                let mut feature = HelixFeature::new(
+                    self.at(*name)?,
+                    self.reference(circle)?,
+                    size,
+                    *taper,
+                    *left_handed,
+                    *start_angle,
+                    *reverse,
+                );
+                feature.set_hidden(*hidden);
+                Feature::Helix(feature)
+            }
             FeatureFile::Mirror {
                 name,
                 plane,
@@ -4262,6 +4349,7 @@ impl NameReader<'_> {
         | FeatureFile::Chamfer { suppressed, .. }
         | FeatureFile::Plane { suppressed, .. }
         | FeatureFile::Point { suppressed, .. }
+        | FeatureFile::Helix { suppressed, .. }
         | FeatureFile::Mirror { suppressed, .. }
         | FeatureFile::Pattern { suppressed, .. }
         | FeatureFile::DeleteFace { suppressed, .. }

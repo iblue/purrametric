@@ -10,6 +10,7 @@ import type { ExtrudeExtent } from "./ExtrudeExtent";
 import type { ExtrudeStart } from "./ExtrudeStart";
 import type { FilletCrossSection } from "./FilletCrossSection";
 import type { FilletSet } from "./FilletSet";
+import type { HelixSize } from "./HelixSize";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
 import type { HoleStart } from "./HoleStart";
@@ -233,7 +234,34 @@ flip: boolean, } | { "type": "point",
 /**
  * How the point is made.
  */
-definition: PointDefinition, } | { "type": "mirror", 
+definition: PointDefinition, } | { "type": "helix", 
+/**
+ * The circle it starts on: a circle or an arc of a planar sketch, or an edge on a circle. None while a draft
+ * awaits it.
+ */
+circle: NameId | null, 
+/**
+ * Its size by two of its pitch, height and revolutions.
+ */
+size: HelixSize, 
+/**
+ * The signed half angle of its cone, in radians: 0 for a cylinder, positive for a helix that widens as it
+ * rises, negative for one that narrows.
+ */
+taper: number, 
+/**
+ * It turns clockwise about its axis seen from its tip as it rises; otherwise counterclockwise (right-handed).
+ */
+leftHanded: boolean, 
+/**
+ * The angle from the x axis of the circle (of its sketch, or of the frame of the edge's circle) at which it
+ * starts, counterclockwise about its axis, in radians.
+ */
+startAngle: number, 
+/**
+ * It rises against the normal of the circle instead of along it.
+ */
+reverse: boolean, } | { "type": "mirror", 
 /**
  * The mirror plane: a base plane, a planar face or a construction plane.
  */

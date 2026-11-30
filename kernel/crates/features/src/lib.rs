@@ -41,6 +41,7 @@ mod extend_surface;
 mod extrude;
 mod feature;
 mod fillet;
+mod helix_feature;
 mod hole;
 mod hollow;
 mod index;
@@ -85,6 +86,7 @@ pub use extend_surface::ExtendSurfaceFeature;
 pub use extrude::{Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart};
 pub use feature::{Feature, FeatureHeader};
 pub use fillet::{FilletCrossSection, FilletFeature, FilletSet, Overflow};
+pub use helix_feature::{HelixFeature, HelixSize};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
 pub use hollow::{HollowFeature, HollowSide};
 pub use index::{IndexEntry, NameIndex};
@@ -111,7 +113,7 @@ pub use regeneration::Regeneration;
 pub use revolve::{RevolveExtent, RevolveFeature};
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement};
-pub use state::{PlaneEntry, PointEntry, SketchEntry, State};
+pub use state::{CurveEntry, PlaneEntry, PointEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
@@ -150,6 +152,8 @@ mod extrude_tests;
 mod extrude_up_to_tests;
 #[cfg(test)]
 mod fillet_tests;
+#[cfg(test)]
+mod helix_tests;
 #[cfg(test)]
 mod hole_tests;
 #[cfg(test)]

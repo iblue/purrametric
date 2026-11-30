@@ -67,6 +67,8 @@ pub struct ModelView {
     pub planes: Vec<PlaneDisplay>,
     /// The construction points of the state. Always complete; points are few and small.
     pub points: Vec<PointDisplay>,
+    /// The construction curves of the state. Always complete; they are few.
+    pub curves: Vec<CurveDisplay>,
     /// The cosmetic threads on the faces of the state, by the features that made them in the order of regeneration.
     /// Always complete; threads are few, and their faces are names.
     pub threads: Vec<ThreadView>,
@@ -273,6 +275,20 @@ pub struct PointDisplay {
     pub name: NameId,
     /// Where it lies, in world coordinates.
     pub position: [f64; 3],
+}
+
+/// A construction curve of the state (a helix), as the model view shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CurveDisplay {
+    /// The feature, which names the curve.
+    pub name: NameId,
+    /// Points along the curve from its start to its end: `x, y, z` per point, in world coordinates.
+    pub polyline: F32Buffer,
+    /// The point of the curve in the middle of its range by parameter, in world coordinates, where the UI can show a
+    /// label of it.
+    pub middle: [f64; 3],
 }
 
 /// An entity of a solved sketch as a polyline.
