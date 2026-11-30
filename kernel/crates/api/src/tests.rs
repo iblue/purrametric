@@ -6899,6 +6899,139 @@ fn a_helix_about_a_circle_is_shown_fails_on_its_size_hides_and_survives_the_file
 }
 
 #[test]
+fn a_helix_is_taken_into_a_3d_sketch_as_it_is_and_pierces_a_planar_one() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let insert = |ui: &mut Ui, spec: FeatureSpec| {
+        part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }))
+        .0
+    };
+    let with_sketch = insert(
+        &mut ui,
+        FeatureSpec::Sketch {
+            placement: PlaneChoice::Base { plane: BasePlane::Top },
+            flip: false,
+        },
+    );
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: with_sketch.features[0].name,
+        quality: None,
+    }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddShape {
+            shape: ShapeSpec::Circle {
+                center: SketchRef::Name { name: opened.origin },
+                on: [4.0, 0.0, 0.0],
+            },
+            construction: true,
+        }],
+    }));
+    let circle = drawn
+        .entities
+        .iter()
+        .find(|e| matches!(e.geometry, EntitySpec::Circle { .. }))
+        .expect("the circle")
+        .name;
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    // Two and a half turns about z, 5 high: from (4, 0, 0) to (−4, 0, 5).
+    let with_helix = insert(
+        &mut ui,
+        FeatureSpec::Helix {
+            circle: Some(circle),
+            size: HelixSize::PitchRevolutions {
+                pitch: 2.0,
+                revolutions: 2.5,
+            },
+            taper: 0.0,
+            left_handed: false,
+            start_angle: 0.0,
+            reverse: false,
+        },
+    );
+    let helix = with_helix.features[1].name;
+    let with_space = insert(&mut ui, FeatureSpec::SpatialSketch);
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: with_space.features[2].name,
+        quality: None,
+    }));
+    let (converted, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::Derive {
+            kind: pm_protocol::sketch::DerivationKindSpec::Convert,
+            sources: vec![helix],
+            construction: false,
+        }],
+    }));
+    let Some(EntitySpec::FixedCurve {
+        ends: Some([start, end]),
+    }) = converted
+        .entities
+        .iter()
+        .map(|e| &e.geometry)
+        .find(|g| matches!(g, EntitySpec::FixedCurve { .. }))
+    else {
+        panic!("the helix as a fixed curve with its ends: {:?}", converted.entities);
+    };
+    let at = |point: &NameId| {
+        converted
+            .points
+            .iter()
+            .find(|p| p.name == *point)
+            .expect("a point")
+            .position
+    };
+    for (point, expected) in [(start, [4.0, 0.0, 0.0]), (end, [-4.0, 0.0, 5.0])] {
+        let found = at(point);
+        assert!(
+            (0..3).all(|axis| (found[axis] - expected[axis]).abs() < 1e-9),
+            "{found:?} instead of {expected:?}"
+        );
+    }
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    // On Front, y = 0, the helix crosses at every half turn: at (4, 0) of the sketch after two turns, 4 high.
+    let with_front = insert(
+        &mut ui,
+        FeatureSpec::Sketch {
+            placement: PlaneChoice::Base {
+                plane: BasePlane::Front,
+            },
+            flip: false,
+        },
+    );
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: with_front.features[3].name,
+        quality: None,
+    }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [3.8, 4.1, 0.0],
+        }],
+    }));
+    let free = drawn.created[0][0];
+    let (pierced, _) = sketch(ui.send(pierce(helix, free)));
+    // The free point became the derived one at the crossing nearest to it; the derivation yields every crossing.
+    assert!(pierced.points.iter().all(|p| p.name != free));
+    let crossings: Vec<[f64; 3]> = pierced
+        .points
+        .iter()
+        .filter(|p| p.derivation.is_some())
+        .map(|p| p.position)
+        .collect();
+    assert_eq!(crossings.len(), 6, "{crossings:?}");
+    assert!(
+        crossings
+            .iter()
+            .any(|p| (p[0] - 4.0).abs() < 1e-6 && (p[1] - 4.0).abs() < 1e-6),
+        "{crossings:?}"
+    );
+}
+
+#[test]
 fn a_plane_awaiting_its_line_is_refused_with_no_name() {
     let mut ui = Ui::new();
     ui.send(RequestBody::Hello {

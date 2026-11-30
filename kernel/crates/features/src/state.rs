@@ -74,7 +74,8 @@ pub struct PointEntry {
 /// A construction curve in a state: a curve of its own with a name (a helix), which a sweep, a sketch and a pierce
 /// point take as they take an edge.
 ///
-/// Invariant: `curve` is defined over [`t0`, `t1`], t0 < t1, both finite. Established by the feature that makes it.
+/// Invariant: `curve` is defined over [`t0`, `t1`], t0 < t1, both finite, and open there: its ends differ. Established
+/// by the feature that makes it.
 ///
 /// # Cost
 /// A name, a shared curve and its range, about 60 bytes, shared by the states after the feature.

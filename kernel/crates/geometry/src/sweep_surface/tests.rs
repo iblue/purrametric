@@ -1152,3 +1152,89 @@ fn along_a_helix_about_the_direction_the_frame_points_at_the_axis_and_turns_abou
         assert!((q.z - spine.eval(v).z).abs() < HELIX_TOLERANCE, "at {v}: {q:?}");
     }
 }
+
+/// The radius, height and turns of the exact helices of the tests, about z through the origin: slow enough over the
+/// parameter [0, 1] (a speed of about 4) that the differences of the third derivatives keep within the tolerances of
+/// the checks, which scale with the lower ones.
+const EXACT_HELIX: (f64, f64, f64) = (1.5, 1.0, 0.4);
+
+/// Sweeps along exact helices about z with the direction z: right- and left-handed on a cylinder, widening and
+/// narrowing on a cone, with and without twist, with a ring and an oblique profile; each with the place of its profile.
+fn helix_sweeps() -> Vec<(SweepSurface, f64)> {
+    let (radius, height, turns) = EXACT_HELIX;
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let at = 0.3;
+    let mut out = Vec::new();
+    for (left, taper) in [(false, 0.0), (true, 0.0), (false, 0.25), (true, -0.2)] {
+        let spine = Curve::Surface(Arc::new(SurfaceCurve::helix(
+            &frame, radius, height, turns, left, taper,
+        )));
+        assert!(spine.has_higher_derivatives(), "{spine}");
+        for twist in [Twist::Rate(0.0), Twist::Rate(0.6)] {
+            for profile in [ring_about(&spine, Vec3::Z, at, 0.4), oblique_about(&spine, at)] {
+                let s = SweepSurface::new(profile, spine.clone(), Vec3::Z, at, twist);
+                assert!(!s.motion().lies_across(), "{s}");
+                out.push((s, at));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_sweep_along_a_helix_lies_where_its_profile_is_given_and_its_derivatives_match_the_differences() {
+    for (s, at) in helix_sweeps() {
+        for u in [0.0, 1.0, 2.5, 4.0] {
+            assert!(s.eval(u, at).dist(s.profile().eval(u)) < 1e-12, "{s}");
+        }
+        for (u, dv) in [(0.3, 0.0), (2.0, 0.25), (5.0, -0.2)] {
+            check_surface_derivatives(&s, u, at + dv);
+            check_fourth_derivatives(&s, u, at + dv);
+        }
+    }
+}
+
+#[test]
+fn along_a_helix_on_a_cylinder_the_motion_is_the_screw_about_its_axis() {
+    let (radius, height, turns) = EXACT_HELIX;
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let at = 0.3;
+    // The angle of the helix turns by 2π · turns over its parameter, about +z for a right-handed one, −z for a left.
+    for (left, hand) in [(false, 1.0), (true, -1.0)] {
+        let spine = Curve::Surface(Arc::new(SurfaceCurve::helix(&frame, radius, height, turns, left, 0.0)));
+        let m = SweepMotion::new(spine, Vec3::Z, at, Twist::Rate(0.0));
+        let p = Vec3::new(1.0, 0.5, 0.7);
+        for v in [0.0, at, 0.55, 1.0] {
+            let f = m.moving(v, 1);
+            assert!(
+                f.omega[0].dist(Vec3::Z * (TAU * turns * hand)) < 1e-9,
+                "left {left}: ω at {v}: {:?}",
+                f.omega[0]
+            );
+            // The screw: what lies at `at` turned about z by the angle of the helix from there and lifted by its rise.
+            let (sine, cosine) = sin_cos(TAU * turns * hand * (v - at));
+            let screwed = Vec3::new(
+                p.x * cosine - p.y * sine,
+                p.x * sine + p.y * cosine,
+                p.z + height * (v - at),
+            );
+            let carried = m.transform(v).apply_point(p);
+            assert!(
+                carried.dist(screwed) < 1e-9,
+                "left {left} at {v}: {carried:?} against {screwed:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_bounds_of_a_sweep_along_a_helix_hold() {
+    for (s, at) in helix_sweeps() {
+        let region = Box2::new(Vec2::new(0.2, at - 0.1), Vec2::new(1.3, at + 0.1));
+        check_surface_bounds(&s, region);
+        check_higher_derivative_bounds(&s, region);
+        let (u0, u1) = PROFILE_RANGE;
+        let near = Box2::new(Vec2::new(u0, at - ABOUT_THE_PLACE), Vec2::new(u1, at + ABOUT_THE_PLACE));
+        check_enclosures_shrink(&s, near, 3);
+    }
+}

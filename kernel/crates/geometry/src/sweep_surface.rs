@@ -114,10 +114,10 @@ pub struct SweepSurface {
 ///
 /// Invariant: `direction` is a unit vector, and no tangent of the spine is parallel to it (|d × T| > 0 over the domain
 /// of the spine); `binormal` is [`Binormal::Fixed`] only where the spine lies in a plane across `direction`
-/// ([`Binormal::of`]); the spine has a tangent everywhere in its domain and is a line, a circle, an ellipse or a NURBS
-/// curve that is not rational (whose fourth derivative the third derivative of a surface needs,
-/// [`Curve::fourth_derivative`]); `Twist::Turns` only with a closed spine. Established by [`SweepMotion::new`], the
-/// tangents not parallel to the direction by its caller.
+/// ([`Binormal::of`]); the spine has a tangent everywhere in its domain and its fourth and fifth derivatives in closed
+/// form ([`Curve::has_higher_derivatives`]: a line, a circle, an ellipse, a NURBS curve that is not rational, a helix),
+/// which the third and fourth derivatives of a surface need; `Twist::Turns` only with a closed spine. Established by
+/// [`SweepMotion::new`], the tangents not parallel to the direction by its caller.
 ///
 /// # Cost
 /// The spine and 48 bytes; per span of a spine without a closed arc length an entry of 16 bytes and its arc length as
@@ -719,8 +719,7 @@ impl SweepSurface {
                     };
                 Some(self.curve_on(Surface::Torus(Torus::new(frame, major, radial)), pcurve))
             }
-            (Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_), _) => general(),
-            (Curve::Surface(_), _) => unreachable!("the spine is no such curve"),
+            (Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_), _) => general(),
         }
     }
 
@@ -811,20 +810,18 @@ impl SweepMotion {
     }
 
     /// Asserts the preconditions of [`SweepMotion::new`] that can be checked at once: a unit direction, a finite
-    /// start, a spine of a type the motion takes, and whole turns only along a closed spine and at least once around.
+    /// start, a spine with its higher derivatives in closed form, and whole turns only along a closed spine and at
+    /// least once around.
     fn checked(spine: &Curve, direction: Vec3, at: f64, twist: Twist) {
         assert!(
             direction.is_unit(),
             "the direction of a sweep is a unit vector, got {direction:?}"
         );
         assert!(at.is_finite(), "a sweep starts at a finite parameter, got {at}");
-        match spine {
-            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {}
-            Curve::Nurbs(n) => assert!(!n.is_rational(), "the spine of a sweep is no rational NURBS curve"),
-            Curve::Surface(_) => {
-                panic!("the spine of a sweep is a line, a circle, an ellipse or a NURBS curve, got {spine}")
-            }
-        }
+        assert!(
+            spine.has_higher_derivatives(),
+            "the spine of a sweep has its fourth and fifth derivatives in closed form, got {spine}"
+        );
         if let Twist::Turns { runs, .. } = twist {
             assert!(spine.period().is_some(), "whole turns of a sweep need a closed spine");
             assert!(runs > 0, "a sweep runs at least once around a closed spine");
@@ -1595,21 +1592,21 @@ impl SweepMotion {
     /// frame by at most [`SWEEP_SPAN_ANGLE`] (at most |rate| · σ_max · width), and the frame by its own turn as well
     /// (at most |r|_max · σ_max · width with r the rates of its turn, [`SweepMotion::turn_rates`]). Across the
     /// direction the frame turns with the tangent: on a NURBS spine by |κ|_max, while a span of a line, a circle or an
-    /// ellipse turns its tangent by a quarter period at most by its own division. A span without end turns the frame
+    /// ellipse turns its tangent by a quarter period at most by its own division; a curve on a surface by the rates of
+    /// its turn, as every spine off the plane across the direction. A span without end turns the frame
     /// at a constant rate, the spine being straight there: divided at whole steps from its finite end, or from `at` on
     /// a line.
     fn division(&self, a: f64, b: f64) -> Division {
         let rate = self.rate().abs();
         let bounded = a.is_finite() && b.is_finite();
         let turning = match (&self.spine, self.binormal) {
-            (Curve::Surface(_), _) => unreachable!("the spine is no such curve"),
             _ if !bounded => 0.0,
             (Curve::Nurbs(_), Binormal::Fixed) => self
                 .spine
                 .signed_curvature_range(a, b, self.direction)
                 .map_or(f64::INFINITY, Range::largest_magnitude),
             (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Binormal::Fixed) => 0.0,
-            (_, Binormal::Turning) => self
+            (Curve::Surface(_), Binormal::Fixed) | (_, Binormal::Turning) => self
                 .turn_rates(a, b)
                 .map_or(f64::INFINITY, |rates| UpperBound::length_over(rates).value()),
         };

@@ -633,8 +633,12 @@ impl State {
                 )]
             }
             Located::Region(s, r) => self.region_sources(s, r),
-            Located::Body(_) | Located::Sketch(_) | Located::Plane(_) | Located::Point(_) | Located::Curve(_) => {
-                panic!("a derivation takes faces, edges, vertices, regions and the entities and points of sketches")
+            Located::Curve(c) => vec![Source::Curve(Box::new(self.construction_curve_source(c)))],
+            Located::Body(_) | Located::Sketch(_) | Located::Plane(_) | Located::Point(_) => {
+                panic!(
+                    "a derivation takes faces, edges, vertices, regions, the entities and points of sketches and \
+                     construction curves"
+                )
             }
         }
     }
@@ -675,6 +679,25 @@ impl State {
     /// The edges of a face, loop by loop in the direction of travel, each once.
     fn face_edges(&self, face: FaceId) -> Vec<EdgeId> {
         self.world().edges_and_vertices(&[face]).0
+    }
+
+    /// A construction curve as a curve, taken as an edge is: it is open and has no vertices, so its ends, its centre and
+    /// its middle are keyed by their roles on the curve.
+    fn construction_curve_source(&self, c: u32) -> CurveSource {
+        let entry = self.curve_at(c);
+        let name = entry.name.clone();
+        let (start, end) = (entry.curve.eval(entry.t0), entry.curve.eval(entry.t1));
+        CurveSource {
+            key: projected(&name),
+            ends: Some([(role(Token::Start, &name), start), (role(Token::End, &name), end)]),
+            curve: entry.curve.clone(),
+            t0: entry.t0,
+            t1: entry.t1,
+            tol: LINEAR_RESOLUTION,
+            center: role(Token::Center, &name),
+            mid: role(Token::Mid, &name),
+            name,
+        }
     }
 
     /// An edge as a curve: its vertices at the ends, its centre and middle keyed by the edge.
