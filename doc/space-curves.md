@@ -1,6 +1,6 @@
 # Curves in space: 3D sketch, helix, bridge curve and spline editing
 
-**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`), 1.3 (`083063c73`, `fe0233743`), 1.4.1 (`ba3a61868`), the main part of 1.4.2 of step 1 (principle 7 and the fixed curve, signed off 2026-11-29), 1.5.1 (`f144d70f8`), 1.5.2 (`119a6fd89`) and 1.6.1. Next: the open point 3 of 1.4.2 (on a plane) and 1.6.2.
+**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`), 1.3 (`083063c73`, `fe0233743`), 1.4.1 (`ba3a61868`), the main part of 1.4.2 of step 1 (principle 7 and the fixed curve, signed off 2026-11-29), 1.5.1 (`f144d70f8`), 1.5.2 (`119a6fd89`) and 1.6.1. Next: the open point 3 of 1.4.2 (on a plane, principle 8, proposed) and 1.6.2 (rows 3 and 4 of principle 5, measured), both to be signed off.
 
 ## Goal
 
@@ -167,6 +167,31 @@ Chosen: 2 (2026-11-29). The fixed curve in detail:
 
 Signed off (2026-11-29): the file as above, tangency with a fixed curve only at a shared end.
 
+### 8. A plane enters a spatial sketch as a fixed plane
+
+**Proposed (2026-11-30), not signed off.** The table of principle 1 has the relation "on a plane": a point or a line of a spatial sketch on a plane of the model or on x = 0, y = 0, z = 0 of the frame. The frame of a spatial sketch is that of the world, so its planes x = 0, y = 0 and z = 0 are the base planes Right, Front and Top: one source of planes, not two.
+
+**A plane enters a spatial sketch as a curve does, by a derivation: the derivation `Plane` of a plane choice (`PlaneChoice`, the same choice a planar sketch is placed by) yields a fixed plane, a derived entity that carries the plane (its origin and unit normal in the frame of the sketch) and is replaced by the plane of its source at every sync.** The relation `OnPlane` takes an object of the sketch and a fixed plane; its rows are the components of its points across the plane.
+
+| Source of the plane | The fixed plane |
+|---|---|
+| a base plane (Top, Front, Right) | z = 0, y = 0, x = 0 of the frame |
+| a construction plane | its plane, synced |
+| a planar face | the plane of its surface, synced; a piece of a split face as the face |
+| a face whose surface is no plane, an edge, a vertex, a sketch entity | refused, as a plane choice refuses it |
+| any source, in a planar sketch | refused (`SpatialOnly`): its plane is the sketch's |
+
+| Object on the plane | Rows |
+|---|---|
+| a point | 1: n · (p − o) = 0 |
+| a line | 2: both of its ends |
+| an arc, a spline, a fixed curve | refused (`WrongEntityKind`) until a case needs them; an arc would take three rows (start, middle, end), a spline one per fit point and per given derivative |
+
+- **Data:** `FixedPlaneEntity { origin, normal }`, a derived entity without a curve and without points (no snap points, no regions, no path); the derivation keeps its plane choice. `ConstraintSpec::OnPlane { object, plane }`.
+- **Solver:** no unknowns; one row per point as above, linear in the point.
+- **UI:** the relation is offered for a point or a line together with a plane of the model (a base plane, a construction plane, a planar face) in a 3D sketch; the implicit derivation is made as for a dimension to geometry of the model. The fixed plane is not drawn in the sketch (the model shows the plane).
+- **Cost:** an entity kind, a derivation kind, a constraint with its rows, the protocol (version), the file, the UI relation. About the size of the fixed curve without its projection.
+
 ## Order of the work
 
 Each step is usable on its own and leaves main green.
@@ -193,4 +218,7 @@ Each step is usable on its own and leaves main green.
 
 ## Open points
 
+  |---|---|---|---|---|
+
+- Building row 4 means rebuilding the sweep surface and the motion of the sweep: both carry a constant binormal of a plane spine (`SweepMotion`, the angular velocity of `SweepSurface`, its exact special cases, its interval bounds, the mitres and pieces of the operation). With a frame that is integrated along the spine (its angular velocity κ B in closed form from P′ and P″, the frame itself kept at the boundaries of the spans in a deterministic cache, as the arc length of a spine already is), the plane spine is the case of a constant B. Cost: a rework of about 1700 lines of `sweep_surface.rs` and the motion of the operation, and the tests of both. Row 3 (a chosen direction) has a closed form and comes with it.
 - Not in this plan: circles and ellipses in the spatial sketch, a spiral in a plane, variable pitch, projected curves and curves from intersections (Project Curve, Edit Curve of the previous application), which come later as curve features of their own.
