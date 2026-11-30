@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CurveEval, Frame, Plane};
+use pm_geometry::{Curve, CurveEval, Frame, Plane};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact, compare_with_tolerance,
@@ -42,8 +42,12 @@ pub struct SweepFeature {
 }
 
 impl SweepFeature {
-    /// A sweep named `name` (e.g. Sweep 1), not suppressed: the profile along the entities of `path`, which form one
-    /// chain in one sketch or across several, twisted by the whole angle `twist` over the path.
+    /// The kinds of objects the path takes: entities of sketches and construction curves (a helix).
+    pub const PATH_KINDS: [EntityKind; 2] = [EntityKind::SketchEntity, EntityKind::Curve];
+
+    /// A sweep named `name` (e.g. Sweep 1), not suppressed: the profile along the entities of `path` and the
+    /// construction curves among it, which form one chain in one sketch or across several, twisted by the whole angle
+    /// `twist` over the path.
     ///
     /// # Parameters
     /// - `name`: the name of the feature.
@@ -152,11 +156,13 @@ impl SweepFeature {
     /// 1. **Profile:** every reference resolved with [`Need::Many`] to regions or, for a surface, to regions or curves;
     ///    all hits must lie in the same sketch.
     /// 2. **Scope** of a solid: as for the extrusion ([`crate::ToolOperation`]).
-    /// 3. **Path:** every reference resolved with [`Need::Many`] to entities; those of one sketch joined into one chain
-    ///    ([`pm_sketch::Sketch::path`]), those of several sketches into chains per sketch, carried into space and
-    ///    joined there where their ends meet within the linear resolution ([`pm_sketch::SketchPath::joined`]); each
-    ///    segment with the normal of its sketch, and the twist as a rate: the whole angle over the length of the path,
-    ///    the sum of the lengths of its entities.
+    /// 3. **Path:** every reference resolved with [`Need::Many`] to entities and construction curves
+    ///    ([`SweepFeature::PATH_KINDS`]); entities of one sketch alone joined into one chain
+    ///    ([`pm_sketch::Sketch::path`]), otherwise into chains per sketch, carried into space, and each construction
+    ///    curve a chain of its own ([`pm_sketch::SketchPath::of_curve`]), joined there where their ends meet within the
+    ///    linear resolution ([`pm_sketch::SketchPath::joined`]); each segment with the direction its frame takes its
+    ///    binormal from (the normal of the plane of its curve, the axis of a helix), and the twist as a rate: the whole
+    ///    angle over the length of the path, the sum of the lengths of its pieces.
     /// 4. **Start:** the profile begins its way where the path meets the plane of the profile nearest to the profile
     ///    (the middle of the box of its loops or contours): at an end of an open path or a point between two entities
     ///    of a closed path that lies in the plane within the linear resolution, the accuracy to which sketches are
@@ -420,32 +426,51 @@ impl SweepFeature {
     ) -> Result<(SketchPath, Transform), FeatureError> {
         let first = self.first_path();
         let mut by_sketch: Vec<(u32, Vec<EntityId>)> = Vec::new();
+        let mut curves: Vec<u32> = Vec::new();
         for index in first..first + self.path.len() {
-            for hit in ctx.resolve(index, EntityKind::SketchEntity, Need::Many)?.hits {
-                let Located::SketchEntity(sketch, entity) = hit else {
-                    panic!("a reference to an entity resolves to entities");
-                };
-                match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
-                    Some((_, entities)) => entities.push(entity),
-                    None => by_sketch.push((sketch, vec![entity])),
+            for hit in ctx.resolve_among(index, &SweepFeature::PATH_KINDS, Need::Many)?.hits {
+                match hit {
+                    Located::SketchEntity(sketch, entity) => match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
+                        Some((_, entities)) => entities.push(entity),
+                        None => by_sketch.push((sketch, vec![entity])),
+                    },
+                    Located::Curve(c) => curves.push(c),
+                    other => panic!("a reference of the kinds of a path resolves to them, not to {other:?}"),
                 }
             }
         }
-        let (path, to_world) = match by_sketch.as_slice() {
-            [(sketch, entities)] => {
+        curves.sort_unstable();
+        curves.dedup();
+        let (path, to_world) = match (by_sketch.as_slice(), curves.is_empty()) {
+            ([(sketch, entities)], true) => {
                 let entry = ctx.input().sketch_at(*sketch);
                 let path = entry.sketch.path(entities).map_err(FeatureError::Sketch)?;
                 (path, entry.sketch.frame().to_world())
             }
             _ => {
-                // The chains of every sketch in space, joined where their ends meet within the linear resolution, the
-                // accuracy to which sketches are solved.
+                // The chains of every sketch in space and the construction curves, each a path of its own, joined where
+                // their ends meet within the linear resolution, the accuracy to which sketches are solved.
                 let mut chains = Vec::new();
                 for (sketch, entities) in &by_sketch {
                     let entry = ctx.input().sketch_at(*sketch);
                     let to_world = entry.sketch.frame().to_world();
                     let paths = entry.sketch.paths(entities).map_err(FeatureError::Sketch)?;
                     chains.extend(paths.iter().map(|path| path.transformed(&to_world)));
+                }
+                for &c in &curves {
+                    let entry = ctx.input().curve_at(c);
+                    // A helix carries the profile about its axis, the screw; no other construction curve exists.
+                    let direction = match &entry.curve {
+                        Curve::Surface(curve) => curve.winding().map(|w| w.axis),
+                        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => None,
+                    };
+                    chains.push(SketchPath::of_curve(
+                        entry.name.clone(),
+                        entry.curve.clone(),
+                        entry.t0,
+                        entry.t1,
+                        direction,
+                    ));
                 }
                 let path = SketchPath::joined(&chains, LINEAR_RESOLUTION).map_err(FeatureError::Sketch)?;
                 (path, Transform::IDENTITY)
@@ -628,7 +653,7 @@ fn swept_path(world: &World, path: &SketchPath, place: &Transform, twist: f64) -
         .length()
         .expect("an entity of a sketch has its length in closed form or converges");
     let directions = path
-        .normals
+        .directions
         .iter()
         .enumerate()
         .map(|(k, n)| {

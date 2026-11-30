@@ -7032,6 +7032,104 @@ fn a_helix_is_taken_into_a_3d_sketch_as_it_is_and_pierces_a_planar_one() {
 }
 
 #[test]
+fn a_wire_swept_along_a_helix_is_a_spring_and_one_thicker_than_the_pitch_fails() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let insert = |ui: &mut Ui, spec: FeatureSpec| {
+        part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }))
+        .0
+    };
+    // A circle of radius `r` about `center` in a new sketch on `plane`: the sketch, the circle and its region.
+    let circle_on = |ui: &mut Ui, plane: BasePlane, center: [f64; 3], r: f64| {
+        let with_sketch = insert(
+            ui,
+            FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane },
+                flip: false,
+            },
+        );
+        let feature = with_sketch.features[with_sketch.features.len() - 1].name;
+        sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+        let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+            ops: vec![
+                SketchOp::AddPoint { position: center },
+                SketchOp::AddShape {
+                    shape: ShapeSpec::Circle {
+                        center: created(0),
+                        on: [center[0] + r, center[1], 0.0],
+                    },
+                    construction: false,
+                },
+            ],
+        }));
+        part(ui.send(RequestBody::FinishSketch { quality: None }));
+        let circle = drawn
+            .entities
+            .iter()
+            .find(|e| matches!(e.geometry, EntitySpec::Circle { .. }))
+            .expect("the circle")
+            .name;
+        (circle, drawn.regions[0].name)
+    };
+    // One turn and a half of pitch 2 about z, of radius 4, from (4, 0, 0).
+    let (base, _) = circle_on(&mut ui, BasePlane::Top, [0.0, 0.0, 0.0], 4.0);
+    let (turns, pitch, radius) = (1.5, 2.0, 4.0);
+    let with_helix = insert(
+        &mut ui,
+        FeatureSpec::Helix {
+            circle: Some(base),
+            size: HelixSize::PitchRevolutions {
+                pitch,
+                revolutions: turns,
+            },
+            taper: 0.0,
+            left_handed: false,
+            start_angle: 0.0,
+            reverse: false,
+        },
+    );
+    let helix = with_helix.features[1].name;
+    // A wire of radius 0.4 on Front, through the axis, at the start of the helix: (4, 0) in the sketch is (4, 0, 0).
+    let wire = 0.4;
+    let (_, region) = circle_on(&mut ui, BasePlane::Front, [radius, 0.0, 0.0], wire);
+    let sweep = |region| FeatureSpec::Sweep {
+        profile: vec![region],
+        path: vec![helix],
+        twist: 0.0,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
+    };
+    let swept = insert(&mut ui, sweep(region));
+    assert!(
+        swept.features.iter().all(|f| f.status == FeatureStatus::Ok),
+        "{:?}",
+        swept.features
+    );
+    // The screw moves the profile in its plane through the axis at the speed of its distance from the axis per radian:
+    // the volume is the area times its distance from the axis times the angle, the rise along the plane adding nothing.
+    let measured = mass_properties(&mut ui, Vec::new(), 0.001);
+    let solids = measured.solids.expect("a solid");
+    assert_numbers(
+        &[solids.volume],
+        &[std::f64::consts::PI * wire * wire * radius * std::f64::consts::TAU * turns],
+    );
+    // A wire thicker than the pitch meets the next turn.
+    let (_, thick) = circle_on(&mut ui, BasePlane::Front, [radius, 0.0, 0.0], 0.55 * pitch);
+    let failed = insert(&mut ui, sweep(thick));
+    let FeatureStatus::Failed { error } = &failed.features[failed.features.len() - 1].status else {
+        panic!("overlapping turns fail, got {:?}", failed.features.last());
+    };
+    assert_eq!(error.code, "Operation.Sweep.TurnsOverlap");
+}
+
+#[test]
 fn a_plane_awaiting_its_line_is_refused_with_no_name() {
     let mut ui = Ui::new();
     ui.send(RequestBody::Hello {

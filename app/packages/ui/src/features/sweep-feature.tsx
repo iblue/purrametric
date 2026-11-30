@@ -36,7 +36,7 @@ type SweepSpec = SpecOf<'sweep'>;
 
 /**
  * Whether an object of the main view can be part of a path: a line, an arc or a circle, an elliptical arc or an
- * ellipse, or a spline of a sketch.
+ * ellipse, or a spline of a sketch, or a construction curve (a helix).
  *
  * # Preconditions
  * None.
@@ -44,8 +44,9 @@ type SweepSpec = SpecOf<'sweep'>;
 export function isPathCurve(state: AppState, name: NameId): boolean {
   const object = viewObjects(inputView(state)).get(name);
   return (
-    object?.kind === 'sketchCurve' &&
-    (object.curve === 'line' || object.curve === 'circle' || object.curve === 'ellipse' || object.curve === 'nurbs')
+    object?.kind === 'curve' ||
+    (object?.kind === 'sketchCurve' &&
+      (object.curve === 'line' || object.curve === 'circle' || object.curve === 'ellipse' || object.curve === 'nurbs'))
   );
 }
 
@@ -86,9 +87,9 @@ const PROFILE = profileFields<SweepSpec>();
 
 const SCOPE: SelectionField<'sweep'> = scopeField<SweepSpec>();
 
-/** The field of the path: lines, arcs and ellipses of a sketch, in any order; the kernel chains them. */
+/** The field of the path: lines, arcs and ellipses of a sketch and helices, in any order; the kernel chains them. */
 const PATH: SelectionField<'sweep'> = nameListField(
-  { id: 'path', label: 'sweep.path', hint: 'sweep.pathHint', kinds: ['sketchCurve'] },
+  { id: 'path', label: 'sweep.path', hint: 'sweep.pathHint', kinds: ['sketchCurve', 'curve'] },
   (spec) => spec.path,
   (spec, path) => ({ ...spec, path }),
   (hit, _, state) =>

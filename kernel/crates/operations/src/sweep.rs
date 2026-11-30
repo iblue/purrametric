@@ -36,19 +36,19 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, JointKind, Line, PCurve, ParameterAxis, Plane,
-    SurfaceEval, SweepMotion, SweepSurface, Twist,
+    ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, JointKind, Line, PCurve, ParameterAxis, Plane, Surface,
+    SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Twist, Winding,
 };
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Range, Transform, Vec3,
-    classify, compare_exact, compare_with_tolerance, cross_of_ranges, larger_exact, smaller_exact,
+    ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Range, Transform, UpperBound,
+    Vec3, atan2, classify, compare_exact, compare_with_tolerance, cross_of_ranges, larger_exact, smaller_exact,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneSpec, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
@@ -108,10 +108,14 @@ pub enum SweepError {
     /// not be regular, or its copy on the mitre at the start of this segment has no exact form (a curve on a surface, a
     /// rational or periodic NURBS curve).
     Unsupported(EdgeId, u32),
-    /// The curve of this segment of the path is no motion of the profile: it does not lie in the plane of the path, has
-    /// no tangent in closed form (a curve of an intersection or on a surface), or is a NURBS curve that is rational or
-    /// whose tangent turns by more than half a turn, which could sweep through itself within one side face.
+    /// The curve of this segment of the path is no motion of the profile: it does not lie in the plane of the path and is
+    /// no helix on a cylinder about its direction, has no tangent in closed form (a curve of an intersection or another
+    /// curve on a surface, a tapered helix among them), or is a NURBS curve that is rational or whose tangent turns by
+    /// more than half a turn, which could sweep through itself within one side face.
     UnsupportedPath(u32),
+    /// Along this segment, a helix, the turns of the profile overlap or touch: the profile spans not less than the
+    /// pitch in the height that the screw keeps (see [`turns_apart`]), or it reaches the axis.
+    TurnsOverlap(u32),
     /// This segment carries a point of the profile backwards across the profile as it moved on, or along its plane: a
     /// part of the profile lies at or beyond the centre of curvature of the path, an oblique profile meets its own side
     /// lines, or a twist turns it faster than it moves. The result would fold over itself.
@@ -445,6 +449,101 @@ enum Motion {
 /// that is still not clear of it counts as folding. Depends on nothing else.
 const FOLD_HALVINGS: usize = 12;
 
+/// The pieces each edge of the profile is cut into to bound the span of the profile in the height a screw keeps from
+/// the boxes of the pieces ([`turns_apart`]): the bound exceeds the span by about the reach of a box, 1/64 of the edge,
+/// as a box of a smooth piece is about as large as the piece. Depends on nothing else.
+const SCREW_EDGE_PIECES: usize = 64;
+
+/// The winding of a motion along a helix on a cylinder ([`SurfaceCurve::winding`]), whose motion is a screw about the
+/// axis; none for every other spine.
+fn screw_of(motion: &SweepMotion) -> Option<Winding> {
+    let Curve::Surface(curve) = motion.spine() else {
+        return None;
+    };
+    let Surface::Cylinder(_) = curve.surface() else {
+        return None;
+    };
+    curve.winding()
+}
+
+/// Whether the turns of the sweep of the profile `p` (moved by `place`) along a helix on a cylinder with the winding
+/// `screw`, from the parameter `from` to `to`, stay apart. Along the screw every point keeps s = h − c · φ, h its height
+/// along the axis, φ its angle about it, continuous over the profile, and c the rise per radian; two points of the
+/// profile meet only where they lie at the same distance from the axis and their s differ by whole pitches 2π · |c|. So
+/// the turns stay apart where the profile spans less than a pitch in s, and wherever the helix and the angle the profile
+/// spans make less than a turn: nothing comes round to the profile. The span in s is bounded from the boxes of the edges
+/// of the profile in the frame of the axis, each edge cut into [`SCREW_EDGE_PIECES`] pieces: conservative, it takes a
+/// profile whose parts lie at different distances from the axis and would pass each other as overlapping. False also
+/// for a profile that reaches the axis within `tol` or round its back, which has no continuous angle.
+///
+/// # Cost
+/// A box per piece of every edge of the profile.
+fn turns_apart(
+    world: &World,
+    p: &Profile,
+    place: &Transform,
+    screw: Winding,
+    (from, to): (f64, f64),
+    tol: f64,
+) -> bool {
+    let frame = Frame::new(screw.origin, screw.axis, screw.axis.any_perpendicular()).expect("a unit axis");
+    let local = frame.to_world().inverse();
+    let rise = screw.rise / screw.rate;
+    let pitch = (rise * TAU).abs();
+    let first = world.edge(p.edges[0]);
+    let start = local.apply_point(place.apply_point(first.curve().eval(first.t0())));
+    let reference = atan2(start.y, start.x);
+    let (cos_ref, sin_ref) = (pm_numerics::cos(reference), pm_numerics::sin(reference));
+    // The angle of a point of the plane of the axis from the reference, in (−π, π].
+    let angle = |x: f64, y: f64| atan2(y * cos_ref - x * sin_ref, x * cos_ref + y * sin_ref);
+    // Whether a range of a coordinate reaches 0 within the tolerance.
+    let reaches_zero = |lo: f64, hi: f64| {
+        compare_with_tolerance(lo, 0.0, tol) != Comparison::Greater
+            && compare_with_tolerance(hi, 0.0, tol) != Comparison::Less
+    };
+    let (mut s_range, mut angles): (Option<Range>, Option<Range>) = (None, None);
+    for &e in &p.edges {
+        let edge = world.edge(e);
+        let curve = edge.curve().transformed(place).transformed(&local);
+        let (t0, t1) = (edge.t0(), edge.t1());
+        for k in 0..SCREW_EDGE_PIECES {
+            let at = |i: usize| t0 + (t1 - t0) * i as f64 / SCREW_EDGE_PIECES as f64;
+            let b = curve.bounding_box(at(k), at(k + 1));
+            if reaches_zero(b.min.x, b.max.x) && reaches_zero(b.min.y, b.max.y) {
+                return false;
+            }
+            let corners = [
+                (b.min.x, b.min.y),
+                (b.max.x, b.min.y),
+                (b.min.x, b.max.y),
+                (b.max.x, b.max.y),
+            ];
+            let piece = Range::hull(corners.map(|(x, y)| angle(x, y))).expect("four corners");
+            // A box beside the axis spans less than half a turn; more is one across the back, where the angle jumps.
+            match compare_with_tolerance(piece.hi() - piece.lo(), PI, ANGULAR_RESOLUTION) {
+                Comparison::Less => {}
+                Comparison::Within | Comparison::Greater => return false,
+            }
+            let heights = Range::new(b.min.z, b.max.z);
+            let s = heights.minus(piece.scaled(rise));
+            s_range = Some(s_range.map_or(s, |r| r.union(s)));
+            angles = Some(angles.map_or(piece, |r| r.union(piece)));
+        }
+    }
+    let (Some(s), Some(angles)) = (s_range, angles) else {
+        return true;
+    };
+    let turn = screw.rate.abs() * (to - from).abs() + (angles.hi() - angles.lo());
+    match compare_with_tolerance(turn, TAU, ANGULAR_RESOLUTION) {
+        Comparison::Less => return true,
+        Comparison::Within | Comparison::Greater => {}
+    }
+    match compare_with_tolerance(s.hi() - s.lo(), pitch, tol) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
+    }
+}
+
 /// The two ends of a range in ascending order.
 fn ascending(a: f64, b: f64) -> (f64, f64) {
     (
@@ -480,9 +579,10 @@ fn reach_from(world: &World, p: &Profile, place: &Transform, from: Vec3, along: 
 /// profile: by the
 /// sign of the speed J of its points along the normal of the profile as it turns with the frame, per length of the
 /// path in the direction of travel ([`SweepMotion::normal_speed`]). True if J lies above zero everywhere by more than
-/// the tolerance of the profile times the rate at which the frame turns over the segment, max |κ| + |rate| (J over that
-/// rate is a length: for a profile across the path the distance from the centre of curvature, for a turn the distance
-/// from the axis); false if below zero everywhere so; none where J lies within that tolerance of zero somewhere or
+/// the tolerance of the profile times the rate at which the frame turns over the part of the segment, |w|_max + |rate|
+/// with w the rates of the turn of the frame ([`SweepMotion::turn_rates`]; in a plane (0, κ, 0)) (J over that rate is
+/// a length: for a profile across the path the distance from the centre of curvature, for a turn the distance from the
+/// axis); false if below zero everywhere so; none where J lies within that tolerance of zero somewhere or
 /// takes both signs: there the profile reaches the centre of curvature, crosses the axis of a turn, or turns faster by
 /// the twist than it moves, and the result would fold over itself. A point whose speed through the plane lies within
 /// that tolerance but which moves (its velocity, [`SweepMotion::velocity`], beyond the tolerance) moves along the
@@ -491,7 +591,9 @@ fn reach_from(world: &World, p: &Profile, place: &Transform, from: Vec3, along: 
 /// surface is analytic (`analytic`, a surface of revolution), or where the velocity crosses the edge, its part across
 /// the unit tangent beyond the tolerance, which keeps a sweep surface regular. Decided per cell of an edge of the
 /// profile and a part of the segment, from the box of the edge in the frame at the start of the motion; a cell that is
-/// not clear is quartered, up to [`FOLD_HALVINGS`] times, and folds if it is still not clear then.
+/// not clear, or over whose part of the segment the turn of the frame has no bound (a range of a spine off the plane
+/// across its direction whose box of P′ reaches the line of the direction), is quartered, up to [`FOLD_HALVINGS`]
+/// times, and folds if it is still not clear then.
 #[allow(
     clippy::too_many_arguments,
     reason = "the profile and its edges asked about, the motion as placed and run, which surfaces stay regular, and \
@@ -510,12 +612,6 @@ fn forward_side(
     let local = motion.start().to_world().inverse();
     let normal = local.apply_vector(place.apply_vector(p.normal));
     let (v0, v1) = ascending(motion.at(), to);
-    let turning = motion
-        .spine()
-        .signed_curvature_range(v0, v1, motion.direction())?
-        .largest_magnitude()
-        + motion.rate().abs();
-    let lever = tol * turning;
     let mut cells: Vec<(EdgeId, Curve, f64, f64, f64, f64, usize)> = edges
         .iter()
         .map(|&e| {
@@ -527,7 +623,23 @@ fn forward_side(
     let (mut ahead, mut back) = (false, false);
     while let Some((e, curve, u0, u1, a, b, depth)) = cells.pop() {
         let cell = curve.bounding_box(u0, u1);
-        let speed = motion.normal_speed(&cell, normal, a, b)?.scaled(forward);
+        let quartered = |cells: &mut Vec<_>| {
+            let (um, vm) = ((u0 + u1) / 2.0, (a + b) / 2.0);
+            for (c0, c1) in [(u0, um), (um, u1)] {
+                for (d0, d1) in [(a, vm), (vm, b)] {
+                    cells.push((e, curve.clone(), c0, c1, d0, d1, depth + 1));
+                }
+            }
+        };
+        let (Some(rates), Some(speed)) = (motion.turn_rates(a, b), motion.normal_speed(&cell, normal, a, b)) else {
+            if depth == FOLD_HALVINGS {
+                return None;
+            }
+            quartered(&mut cells);
+            continue;
+        };
+        let lever = tol * (UpperBound::length_over(rates).value() + motion.rate().abs());
+        let speed = speed.scaled(forward);
         // A component of the velocity, or of its part across the edge, beyond the tolerance at the lever of the turn of
         // the frame: the point moves, across the edge.
         let beyond = |v: [Range; 3]| {
@@ -552,12 +664,7 @@ fn forward_side(
                 if depth == FOLD_HALVINGS {
                     return None;
                 }
-                let (um, vm) = ((u0 + u1) / 2.0, (a + b) / 2.0);
-                for (c0, c1) in [(u0, um), (um, u1)] {
-                    for (d0, d1) in [(a, vm), (vm, b)] {
-                        cells.push((e, curve.clone(), c0, c1, d0, d1, depth + 1));
-                    }
-                }
+                quartered(&mut cells);
             }
         }
         if ahead && back {
@@ -571,10 +678,11 @@ fn forward_side(
 /// Per joint of the path with `motions` whether the side faces of the segments before and after it join tangentially
 /// there, for the smooth flag of the copies of the edges of the profile at the joint. With the twist `rate` the normal
 /// of a side face at a point at the distance x along N and r from the path is along a · (c′ × T) + rate · (c′ · r) · T
-/// with a = 1 − κ · x: where the curvature κ of the path jumps, the normal turns by about rate · ρ² · Δκ for a profile
-/// of the reach ρ. Smooth where the path has no twist, or that angle times the lever ρ, |rate| · Δκ · ρ³, lies within
-/// the tolerance `tol`. The ends of an open path are no joints between two segments, and a corner of `mitres` is no
-/// smooth joint.
+/// with a = 1 − κ · x: where the turn of the frame jumps, the normal turns by about rate · ρ² · Δ for a profile of the
+/// reach ρ, Δ the length of the jump of the rates at which the frame turns about its own axes per length
+/// ([`SweepMotion::turn_rates`]; in a plane (0, κ, 0), so that Δ is the jump of the curvature). Smooth where the path
+/// has no twist, or that angle times the lever ρ, |rate| · Δ · ρ³, lies within the tolerance `tol`. The ends of an open
+/// path are no joints between two segments, and a corner of `mitres` is no smooth joint.
 fn smooth_joints(
     world: &World,
     p: &Profile,
@@ -585,14 +693,13 @@ fn smooth_joints(
     tol: f64,
 ) -> Vec<bool> {
     let n = motions.len();
-    let curvature = |m: &Motion, at_end: bool| match m {
+    let turning = |m: &Motion, at_end: bool| match m {
         Motion::Translation(_) | Motion::Turn(..) => None,
         Motion::Along(motion, to) => {
             let v = if at_end { *to } else { motion.at() };
             motion
-                .spine()
-                .signed_curvature_range(v, v, motion.direction())
-                .map(|k| (k.lo(), motion.rate(), v))
+                .turn_rates(v, v)
+                .map(|r| (Vec3::new(r[0].lo(), r[1].lo(), r[2].lo()), motion.rate(), v))
         }
     };
     let joints = match (closed, n) {
@@ -607,8 +714,8 @@ fn smooth_joints(
                 return false;
             }
             let (before, after) = (&motions[(j + n - 1) % n], &motions[j % n]);
-            match (curvature(before, true), curvature(after, false)) {
-                (Some((ka, rate, _)), Some((kb, _, v))) => {
+            match (turning(before, true), turning(after, false)) {
+                (Some((ra, rate, _)), Some((rb, _, v))) => {
                     if compare_exact(rate, 0.0, "a rate decided beforehand: exactly 0 is no twist") == Ordering::Equal {
                         return true;
                     }
@@ -617,7 +724,7 @@ fn smooth_joints(
                     };
                     let rho = reach_from(world, p, &places[j % places.len()], motion.spine().eval(v), None);
                     // The turn of the normal times its lever against the tolerance: within it the faces join smoothly.
-                    match classify(rate.abs() * (ka - kb).abs() * rho * rho * rho, tol) {
+                    match classify(rate.abs() * (ra - rb).length() * rho * rho * rho, tol) {
                         Comparison::Less | Comparison::Within => true,
                         Comparison::Greater => false,
                     }
@@ -689,19 +796,38 @@ fn lies_in_path_plane(s: &ChainPiece, normal: Vec3) -> bool {
     }
 }
 
+/// The winding of the curve of `s` where it is a helix on a cylinder about `direction` (its axis parallel to the
+/// direction within the angular resolution, as the frame of the motion is built from the tangent and the direction):
+/// its motion is a screw about the axis. None for every other curve, a tapered helix among them, whose radius grows
+/// from turn to turn.
+fn helix_about(s: &ChainPiece, direction: Vec3) -> Option<(&SurfaceCurve, Winding)> {
+    let Curve::Surface(curve) = &s.curve else {
+        return None;
+    };
+    let Surface::Cylinder(_) = curve.surface() else {
+        return None;
+    };
+    let winding = curve.winding()?;
+    winding
+        .axis
+        .is_parallel_within(direction, 1.0, ANGULAR_RESOLUTION)
+        .then_some((&**curve, winding))
+}
+
 impl Motion {
     /// The motion of the segment `s` (number `k`) of a path with the unit direction `direction`, twisted by `twist`: a
     /// translation along a line and a turn about the axis of a circle without twist, exactly the motions of a sweep
     /// without a twist; [`Motion::Along`] for every other segment that lies in the plane across the direction, whose
-    /// normal it is ([`lies_in_path_plane`]). A jump of the curvature at an inner knot of a NURBS segment is not
-    /// checked: the knots of a NURBS curve have a multiplicity of at most degree − 2, so the curve is C2 and its
+    /// normal it is ([`lies_in_path_plane`]), and for a helix on a cylinder about the direction ([`helix_about`]),
+    /// whose turns the plan proves apart ([`turns_apart`]). A jump of the curvature at an inner knot of a NURBS segment
+    /// is not checked: the knots of a NURBS curve have a multiplicity of at most degree − 2, so the curve is C2 and its
     /// curvature continuous.
     ///
     /// # Errors
-    /// [`SweepError::UnsupportedPath`] for a curve out of the plane across the direction, of an intersection or on a
-    /// surface, a rational NURBS curve, and a NURBS curve whose tangent cone is wider than a right angle: its tangent
-    /// may turn by more than half a turn, and the side faces of one segment could then run through each other, which
-    /// nothing checks.
+    /// [`SweepError::UnsupportedPath`] for a curve out of the plane across the direction that is no such helix, a curve
+    /// of an intersection or another curve on a surface (a tapered helix among them), a rational NURBS curve, and a
+    /// NURBS curve whose tangent cone is wider than a right angle: its tangent may turn by more than half a turn, and the
+    /// side faces of one segment could then run through each other, which nothing checks.
     fn of(k: usize, s: &ChainPiece, direction: Vec3, twist: Twist) -> Result<Motion, SweepError> {
         let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
         let unsupported = Err(SweepError::UnsupportedPath(index));
@@ -726,9 +852,13 @@ impl Motion {
                     return unsupported;
                 }
             }
-            Curve::Surface(_) => return unsupported,
+            Curve::Surface(_) => {
+                if helix_about(s, direction).is_none() {
+                    return unsupported;
+                }
+            }
         }
-        if !lies_in_path_plane(s, direction) {
+        if !lies_in_path_plane(s, direction) && helix_about(s, direction).is_none() {
             return unsupported;
         }
         let (at, to) = (s.start_parameter(), s.end_parameter());
@@ -1274,6 +1404,11 @@ fn plan(
                 }
                 let side = forward_side(world, p, &p.edges, place, motion, (to, forward), |_| false, tol)
                     .ok_or(SweepError::Folds(index))?;
+                if let Some(screw) = screw_of(motion)
+                    && !turns_apart(world, p, place, screw, (at, to), tol)
+                {
+                    return Err(SweepError::TurnsOverlap(index));
+                }
                 for &e in &p.edges {
                     surfaces.insert(e, carried_surface(world, e, place, motion, to));
                 }

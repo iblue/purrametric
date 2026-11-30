@@ -1589,3 +1589,97 @@ fn a_chamfer_of_the_side_edge_of_a_square_twisted_by_a_quarter_turn_runs_on_both
     let lost = before - world.body(body).mass_properties(1e-6).expect("converges").volume;
     assert!((lost / estimate - 1.0).abs() < 0.01, "{lost} against {estimate}");
 }
+
+/// The radius, rise per turn and turns of the helix of the tests of a sweep along a helix, about the x axis from
+/// (0, 2, 0): its tangent there crosses the ground plane, in which the profiles lie, and so does its axis.
+const SPRING: (f64, f64, f64) = (2.0, 1.0, 1.25);
+
+/// The helix of [`SPRING`], left-handed if `left`, tapered by `taper`, as a path of one segment about the x axis.
+fn spring_path(left: bool, taper: f64) -> SweepPath {
+    let (radius, pitch, turns) = SPRING;
+    let frame = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+    let helix = pm_geometry::SurfaceCurve::helix(&frame, radius, pitch * turns, turns, left, taper);
+    let piece = ChainPiece::new(Curve::Surface(std::sync::Arc::new(helix)), 0.0, 1.0, false);
+    SweepPath {
+        chain: CurveChain::new(vec![piece], false),
+        directions: vec![Vec3::X],
+        twist: 0.0,
+    }
+}
+
+/// Sweeps `profile` along `path`: the checked volume and number of faces, or the failure.
+fn spring(profile: &[ProfileLoop], path: &SweepPath) -> Result<(f64, usize), SweepError> {
+    let mut world = World::new();
+    let sheet = sheet(&mut world, profile);
+    let solid = world.sweep(sheet, path, name(Token::Body, 2), by_cell)?;
+    assert!(!world.body(solid).crosses_itself());
+    Ok(checked(&mut world, sheet, solid))
+}
+
+#[test]
+fn a_round_wire_along_a_helix_is_a_spring_of_the_volume_of_its_screw() {
+    let (radius, _, turns) = SPRING;
+    let wire = 0.3;
+    for left in [false, true] {
+        let (volume, faces) = spring(
+            &[circle(Vec3::new(0.0, radius, 0.0), wire, Direction::Along)],
+            &spring_path(left, 0.0),
+        )
+        .expect("a spring");
+        // The screw about x moves the profile in the plane z = 0 across it at the speed y per radian: the volume is the
+        // area times its distance from the axis times the angle, as by Pappus, the rise along the plane adding nothing.
+        assert_volume(volume, PI * wire * wire * radius * TAU * turns);
+        assert_eq!(faces, 1 + 2, "one side face and two caps");
+    }
+}
+
+#[test]
+fn a_thread_profile_narrower_than_the_pitch_sweeps_along_a_helix() {
+    let (radius, pitch, turns) = SPRING;
+    // A triangle in the plane of the axis, 0.9 of the pitch wide along it, its tip towards the axis.
+    let (base, tip) = (radius + 0.5, radius - 0.2);
+    let triangle = polygon(&[
+        Vec3::new(-0.45 * pitch, base, 0.0),
+        Vec3::new(0.0, tip, 0.0),
+        Vec3::new(0.45 * pitch, base, 0.0),
+    ]);
+    let (volume, faces) = spring(&[triangle], &spring_path(false, 0.0)).expect("a thread");
+    let area = 0.5 * 0.9 * pitch * (base - tip);
+    let centroid = (2.0 * base + tip) / 3.0;
+    assert_volume(volume, area * centroid * TAU * turns);
+    assert_eq!(faces, 3 + 2);
+}
+
+#[test]
+fn a_profile_whose_turns_overlap_or_touch_is_refused() {
+    let (radius, pitch, _) = SPRING;
+    for wire in [0.6 * pitch, 0.5 * pitch] {
+        let refused = spring(
+            &[circle(Vec3::new(0.0, radius, 0.0), wire, Direction::Along)],
+            &spring_path(false, 0.0),
+        );
+        assert_eq!(refused.err(), Some(SweepError::TurnsOverlap(0)), "a wire of {wire}");
+    }
+    let apart = spring(
+        &[circle(Vec3::new(0.0, radius, 0.0), 0.49 * pitch, Direction::Along)],
+        &spring_path(false, 0.0),
+    );
+    assert!(apart.is_ok(), "{apart:?}");
+}
+
+#[test]
+fn a_helix_is_swept_only_about_its_axis_and_not_tapered() {
+    let wire = [circle(Vec3::new(0.0, SPRING.0, 0.0), 0.3, Direction::Along)];
+    let mut askew = spring_path(false, 0.0);
+    askew.directions = vec![Vec3::Z];
+    assert_eq!(
+        spring(&wire, &askew).err(),
+        Some(SweepError::UnsupportedPath(0)),
+        "a direction off the axis"
+    );
+    assert_eq!(
+        spring(&wire, &spring_path(false, 0.1)).err(),
+        Some(SweepError::UnsupportedPath(0)),
+        "a tapered helix"
+    );
+}

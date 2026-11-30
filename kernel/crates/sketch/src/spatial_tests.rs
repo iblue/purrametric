@@ -767,7 +767,7 @@ fn a_path_of_a_spatial_sketch_carries_the_plane_of_each_piece_and_none_for_a_spl
         });
         let (s, c) = build(&edits);
         let entities = [entity_id(&s, &c[2][0]), entity_id(&s, &c[6][0])];
-        s.path(&entities).expect("one chain").normals
+        s.path(&entities).expect("one chain").directions
     };
     let [line, flat] = spline_on(Vec3::new(0.0, 9.0, 7.0))[..] else {
         panic!("two pieces");

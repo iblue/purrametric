@@ -504,7 +504,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'revolve.firstAngle': 'Winkel der Richtung 1',
   'revolve.secondAngle': 'Winkel der Richtung 2',
   'sweep.path': 'Pfad',
-  'sweep.pathHint': 'Linien, Bögen und Ellipsen einer Skizze wählen, die eine Kette bilden.',
+  'sweep.pathHint': 'Linien, Bögen und Ellipsen einer Skizze oder eine Helix wählen, die eine Kette bilden.',
   'sweep.twist': 'Verdrehung',
   'loft.sections': 'Querschnitte',
   'loft.sectionsHint':
@@ -1402,10 +1402,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Formschräge schiebt {o0} und {o1} ineinander. Winkel der Formschräge oder Tiefe verkleinern.',
   'error.Operation.Sweep.UnsupportedPath':
     'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen und ' +
-    'Ellipsen in einer Ebene bestehen.',
+    'Ellipsen in einer Ebene bestehen, und aus Helixen ohne Konizität.',
   'error.Operation.Sweep.PathCorner':
     'An einer Ecke des Pfads lässt sich das Profil nicht auf Gehrung führen: Der Pfad kehrt dort um, oder eine Kurve ' +
     'an der Ecke ist gebogen oder verdreht. Auf Gehrung laufen nur gerade Stücke ohne Verdrehung.',
+  'error.Operation.Sweep.TurnsOverlap':
+    'Die Windungen des Profils entlang der Helix würden sich überlappen oder berühren: Das Profil muss entlang der ' +
+    'Achse schmaler als die Steigung bleiben und darf die Achse nicht erreichen.',
   'error.Operation.Sweep.Folds':
     'Das Profil würde sich entlang des Pfads überschlagen: Ein Teil davon reicht bis zum Krümmungsmittelpunkt des ' +
     'Pfads, ein schräges Profil trifft seine eigenen Seitenlinien, oder die Verdrehung ist für die Länge des Pfads ' +

@@ -1043,18 +1043,21 @@ impl SweepMotion {
         *self.period_length.get_or_build(|| self.ahead_of(self.at + period))
     }
 
-    /// The signed arc length of the spine from `at` to `v`: in closed form on a line and a circle; otherwise from the
-    /// length kept at the boundary of the span of v nearest to `at` and that within the span
-    /// ([`SweepMotion::length_in_span`]); on a closed spine a whole period is the length of a period.
+    /// The signed arc length of the spine from `at` to `v`: in closed form on a curve of constant speed (a line, a
+    /// circle, a helix on a cylinder, [`SurfaceCurve::constant_speed`]); otherwise from the length kept at the boundary
+    /// of the span of v nearest to `at` and that within the span ([`SweepMotion::length_in_span`]); on a closed spine a
+    /// whole period is the length of a period.
     pub(crate) fn spine_length(&self, v: f64) -> f64 {
-        match &self.spine {
-            Curve::Line(_) | Curve::Circle(_) => {
-                return self
-                    .spine
-                    .arc_length_from(self.at, v, 0)
-                    .expect("the arc length of a line and a circle has a closed form")[0];
-            }
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {}
+        let constant_speed = match &self.spine {
+            Curve::Line(_) | Curve::Circle(_) => true,
+            Curve::Surface(c) => c.constant_speed().is_some(),
+            Curve::Ellipse(_) | Curve::Nurbs(_) => false,
+        };
+        if constant_speed {
+            return self
+                .spine
+                .arc_length_from(self.at, v, 0)
+                .expect("the arc length of a curve of constant speed has a closed form")[0];
         }
         if let Some(period) = self.spine.period() {
             let n = periods_from(v, self.at, period);
@@ -1462,7 +1465,7 @@ impl SweepMotion {
     /// # Cost
     /// Across the direction that of [`Curve::signed_curvature_range`]; otherwise the box of P′, the bounds of the
     /// derivatives of the spine, its second derivative at the middle and some fifty operations on ranges.
-    fn turn_rates(&self, v0: f64, v1: f64) -> Option<[Range; 3]> {
+    pub fn turn_rates(&self, v0: f64, v1: f64) -> Option<[Range; 3]> {
         match self.binormal {
             Binormal::Fixed => {
                 let curvature = self.spine.signed_curvature_range(v0, v1, self.direction)?;

@@ -659,6 +659,9 @@ impl Coded for SweepError {
             SweepError::Folds(segment) => {
                 data.segment("Folds").number(f64::from(*segment));
             }
+            SweepError::TurnsOverlap(segment) => {
+                data.segment("TurnsOverlap").number(f64::from(*segment));
+            }
             SweepError::TwistDoesNotClose => {
                 data.segment("TwistDoesNotClose");
             }

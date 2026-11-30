@@ -155,6 +155,24 @@ fn crossed(knots: &[f64], grown: f64) -> usize {
     1 + inner.iter().filter(|&&knot| deep(knot - lo) && deep(hi - knot)).count()
 }
 
+/// How a helix winds about its axis ([`SurfaceCurve::winding`]).
+///
+/// Invariant: `axis` is a unit vector; `rate` and `rise` are finite and not 0. Established by [`SurfaceCurve::winding`].
+///
+/// # Cost
+/// 64 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Winding {
+    /// A point of the axis.
+    pub origin: Vec3,
+    /// The direction of the axis.
+    pub axis: Vec3,
+    /// The angle the curve turns about the axis per unit of its parameter, positive counterclockwise about `axis`.
+    pub rate: f64,
+    /// The height the curve rises along `axis` per unit of its parameter.
+    pub rise: f64,
+}
+
 impl SurfaceCurve {
     /// The curve `pcurve` describes on `surface`.
     ///
@@ -265,6 +283,58 @@ impl SurfaceCurve {
         match &self.pcurve {
             PCurve::Line2(line) => Some(line.direction()),
             PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Sinusoid2(_) | PCurve::Nurbs2(_) => None,
+        }
+    }
+
+    /// How the curve winds about an axis where it is a helix: a straight line in the parameter plane of a cylinder or a
+    /// cone that runs neither along u (a circle) nor along v (a generator). The axis is the z axis of the frame of the
+    /// surface through its origin, the rate the angle u turns per unit of the parameter, positive counterclockwise about
+    /// that axis, the rise the height along it per unit of the parameter: Δv on a cylinder, Δv · cos α on a cone, whose
+    /// v runs along the generator. None for every other curve.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn winding(&self) -> Option<Winding> {
+        let direction = self.straight()?;
+        let (frame, rise) = match &self.surface {
+            Surface::Cylinder(c) => (c.frame(), direction.y),
+            Surface::Cone(c) => {
+                let (_, cosine) = sin_cos(c.half_angle());
+                (c.frame(), direction.y * cosine)
+            }
+            _ => return None,
+        };
+        let along_parameter_line = |x: f64| {
+            compare_exact(
+                x,
+                0.0,
+                "a direction in the parameter plane as stored: exactly 0 runs along a parameter line",
+            ) == Ordering::Equal
+        };
+        if along_parameter_line(direction.x) || along_parameter_line(direction.y) {
+            return None;
+        }
+        Some(Winding {
+            origin: frame.origin(),
+            axis: frame.z(),
+            rate: direction.x,
+            rise,
+        })
+    }
+
+    /// The speed |C′| where it is the same at every parameter: along a straight line in the parameter plane of a plane
+    /// (u and v lengths along its axes), |(Δu, Δv)|, or of a cylinder (u the angle at the radius ρ, v the length along
+    /// the axis: a helix, a circle or a generator), √((ρ · Δu)² + Δv²). None for every other curve, whose speed varies
+    /// or is not known to be constant.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn constant_speed(&self) -> Option<f64> {
+        let direction = self.straight()?;
+        match &self.surface {
+            Surface::Plane(_) => Some(direction.length()),
+            Surface::Cylinder(c) => Some(Vec2::new(c.radius() * direction.x, direction.y).length()),
+            _ => None,
         }
     }
 
@@ -1047,8 +1117,13 @@ impl CurveEval for SurfaceCurve {
         (spans, self.boxes_of(&pieces, CutEnds::Pieces))
     }
 
+    /// In closed form where the curve has a constant speed ([`SurfaceCurve::constant_speed`]): the speed times the
+    /// range; otherwise by quadrature.
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        self.quadrature_length(t0, t1)
+        match self.constant_speed() {
+            Some(speed) => Ok(speed * (t1 - t0)),
+            None => self.quadrature_length(t0, t1),
+        }
     }
 
     /// That of its curve in the parameter plane, which keeps it under a similarity.
@@ -1162,6 +1237,74 @@ mod tests {
                     (d - f.z() * rise).dist(expected)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_helix_winds_about_the_axis_of_its_surface_and_a_parameter_line_does_not() {
+        let (_, height, turns) = HELIX;
+        for (left, taper, c) in helices() {
+            let Curve::Surface(helix) = &c else {
+                panic!("a helix is a curve on a surface");
+            };
+            let w = helix.winding().expect("a helix winds");
+            // A narrowing helix lies on the cone turned over: its axis runs the other way, and so does its turn.
+            let flipped = taper < 0.0;
+            let expected_axis = if flipped { -helix_frame().z() } else { helix_frame().z() };
+            let hand = if left == flipped { 1.0 } else { -1.0 };
+            assert!(w.axis.dist(expected_axis) < 1e-15, "left {left}, taper {taper}");
+            assert!(
+                (w.rate - hand * TAU * turns).abs() < 1e-12,
+                "left {left}, taper {taper}: {}",
+                w.rate
+            );
+            // It rises by the height over [0, 1], along the axis of the frame as given, from its origin.
+            let rise = if flipped { -w.rise } else { w.rise };
+            assert!((rise - height).abs() < 1e-12, "left {left}, taper {taper}: {}", w.rise);
+            assert!(w.origin.dist(helix_frame().origin()) < 1e-15);
+        }
+        let cylinder = Surface::Cylinder(Cylinder::new(helix_frame(), 2.0));
+        for direction in [Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)] {
+            let line = PCurve::Line2(Line2::new(Vec2::ZERO, direction));
+            assert_eq!(
+                SurfaceCurve::new(cylinder.clone(), line).winding(),
+                None,
+                "{direction:?}"
+            );
+        }
+        let plane = Surface::Plane(Plane::new(helix_frame()));
+        let oblique = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(0.6, 0.8)));
+        assert_eq!(SurfaceCurve::new(plane, oblique).winding(), None);
+    }
+
+    #[test]
+    fn a_straight_line_on_a_plane_or_a_cylinder_has_a_constant_speed_and_its_length_in_closed_form() {
+        let frame = helix_frame();
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.3, -0.2), Vec2::new(1.7, 0.6)));
+        let on_cylinder = SurfaceCurve::new(Surface::Cylinder(Cylinder::new(frame, 2.0)), line.clone());
+        let on_plane = SurfaceCurve::new(Surface::Plane(Plane::new(frame)), line.clone());
+        let on_cone = SurfaceCurve::new(Surface::Cone(Cone::new(frame, 2.0, 0.3)), line);
+        assert_eq!(on_cylinder.constant_speed(), Some(Vec2::new(2.0 * 1.7, 0.6).length()));
+        assert_eq!(on_plane.constant_speed(), Some(Vec2::new(1.7, 0.6).length()));
+        assert_eq!(
+            on_cone.constant_speed(),
+            None,
+            "the radius of a cone, and with it the speed, changes"
+        );
+        for c in [&on_cylinder, &on_plane] {
+            for t in [0.0, 0.4, 1.3] {
+                let speed = c.derivatives(t, 1).at(1).length();
+                assert!((speed - c.constant_speed().expect("constant")).abs() < 1e-12);
+            }
+            // The closed form against the quadrature it replaces.
+            let (closed, quadrature) = (
+                c.length(0.2, 1.4).expect("closed"),
+                c.quadrature_length(0.2, 1.4).expect("converges"),
+            );
+            assert!(
+                (closed - quadrature).abs() < 1e-9 * closed,
+                "{closed} against {quadrature}"
+            );
         }
     }
 

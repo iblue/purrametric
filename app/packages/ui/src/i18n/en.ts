@@ -486,7 +486,7 @@ export const en = {
   'revolve.firstAngle': 'Angle of direction 1',
   'revolve.secondAngle': 'Angle of direction 2',
   'sweep.path': 'Path',
-  'sweep.pathHint': 'Pick lines, arcs and ellipses of a sketch that form a chain.',
+  'sweep.pathHint': 'Pick lines, arcs and ellipses of a sketch or a helix that form a chain.',
   'sweep.twist': 'Twist',
   'loft.sections': 'Sections',
   'loft.sectionsHint':
@@ -1340,10 +1340,14 @@ export const en = {
   'error.Operation.Sweep.DraftCrosses':
     'The draft moves {o0} and {o1} onto each other. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.UnsupportedPath':
-    'The profile cannot be swept along a curve of the path: it may consist of lines, arcs and ellipses in one plane.',
+    'The profile cannot be swept along a curve of the path: it may consist of lines, arcs and ellipses in one plane, ' +
+    'and of helices without a taper.',
   'error.Operation.Sweep.PathCorner':
     'The profile cannot be mitred at a corner of the path: the path runs back there, or a curve at the corner bends ' +
     'or is twisted. Only straight pieces without twist are mitred.',
+  'error.Operation.Sweep.TurnsOverlap':
+    'The turns of the profile along the helix would overlap or touch: the profile must stay narrower than the ' +
+    'pitch along the axis, and away from the axis.',
   'error.Operation.Sweep.Folds':
     'The profile would fold over itself along the path: a part of it reaches the centre of curvature of the path, ' +
     'an oblique profile meets its own side lines, or the twist is too fast for the length of the path.',

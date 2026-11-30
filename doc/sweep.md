@@ -48,7 +48,7 @@ The frame starts where the profile lies on the path:
 
 ### 5. The path
 
-The path is a chain of curves of one or several sketches. The curves of a sketch connect where their ends coincide (`Sketch::paths`); the chains of several sketches connect in space where their ends lie within the linear resolution, the accuracy with which sketches are solved (`SketchPath::joined`). Each piece lies in the plane of its sketch: line, circular arc, elliptical arc, spline that is not rational and whose tangent turns by at most a right angle.
+The path is a chain of curves of one or several sketches and of construction curves (a helix). The curves of a sketch connect where their ends coincide (`Sketch::paths`); the chains of several sketches and the construction curves connect in space where their ends lie within the linear resolution, the accuracy with which sketches are solved (`SketchPath::joined`). Each piece of a sketch lies in a plane: line, circular arc, elliptical arc, spline that is not rational and whose tangent turns by at most a right angle. A helix on a cylinder carries the profile by the screw about its axis, the direction of its frame ([space-curves.md](space-curves.md), principle 5, row 2); its turns are proven apart by the height s = h − c · φ that the screw keeps (open points of space-curves.md).
 
 ## Cases
 
@@ -68,6 +68,8 @@ The path is a chain of curves of one or several sketches. The curves of a sketch
 | a piece carries the profile to the other side than the pieces before | | `Reverses` |
 | path does not reach the plane of the profile | start at the nearest end | |
 | spline piece whose tangent turns by more than a right angle | open | `UnsupportedPath` |
+| helix on a cylinder | one segment, the screw about its axis; one side face per edge of the profile over all its turns | `TurnsOverlap`, where the profile spans not less than the pitch in s or reaches the axis |
+| tapered helix | open | `UnsupportedPath` |
 | path of curves of several sketches | the chains of the sketches connected in space, each piece with the normal of its sketch | sketch `NotAChain`, where they form no chain |
 | ellipse (or another edge without an analytic surface of revolution) that turns about an axis in its plane | sweep surface along a circle about the axis | `Unsupported`, where it reaches the axis (there the surface would not be regular) |
 | path of edges of a body | open | not translated in the translator |

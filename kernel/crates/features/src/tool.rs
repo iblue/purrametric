@@ -791,9 +791,10 @@ pub(crate) fn sweep_failure(
             .into_iter()
             .filter_map(|edge| world.edge(edge).name().cloned())
             .collect(),
-        SweepError::UnsupportedPath(k) | SweepError::Reverses(k) | SweepError::Folds(k) => {
-            segment(k).into_iter().collect()
-        }
+        SweepError::UnsupportedPath(k)
+        | SweepError::Reverses(k)
+        | SweepError::Folds(k)
+        | SweepError::TurnsOverlap(k) => segment(k).into_iter().collect(),
         SweepError::PathCorner(joint) => match path {
             Some(p) => {
                 let after = joint as usize;

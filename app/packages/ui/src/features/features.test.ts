@@ -580,6 +580,9 @@ function face(name: number, planar: boolean): Revived<FaceMesh> {
 /** The construction plane of the main view of `stateWithFaces`. */
 const PLANE = 30;
 
+/** A construction curve, a helix, of the model of the tests. */
+const HELIX = 31;
+
 /** The middle of the edge 5 of `stateWithFaces`, as the kernel reports it. */
 const EDGE_MIDDLE: [number, number, number] = [1, 2, 3];
 
@@ -638,7 +641,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     ],
     planes: [{ name: PLANE, frame: { ...frame, origin: [0, 0, 5] } }],
     points: [],
-    curves: [],
+    curves: [{ name: HELIX, polyline: empty, middle: [0, 0, 4] }],
   });
   return { ...initial, selection, views: { ...initial.views, Main: main } };
 }
@@ -912,15 +915,16 @@ describe('newSweep', () => {
     });
   });
 
-  it('takes lines, arcs, ellipses and splines of sketches into the path, no edge and no face', () => {
+  it('takes lines, arcs, ellipses and splines of sketches and helices into the path, no edge and no face', () => {
     const state = stateWithFaces([]);
-    expect([7, 8, 5, 10, 11, 1].map((name) => isPathCurve(state, name))).toEqual([
+    expect([7, 8, 5, 10, 11, 1, HELIX].map((name) => isPathCurve(state, name))).toEqual([
       true,
       true,
       false,
       true,
       true,
       false,
+      true,
     ]);
     const spec = newSweep(state, 'solid');
     const path = FEATURES.sweep.fields(spec).find((field) => field.id === 'path');
@@ -928,6 +932,7 @@ describe('newSweep', () => {
     expect(picked?.path).toEqual([8]);
     expect(path?.pick(spec, { kind: 'sketchCurve', name: 10 }, state)?.path).toEqual([10]);
     expect(path?.pick(spec, { kind: 'edge', name: 5 }, state)).toBeNull();
+    expect(path?.pick(spec, { kind: 'curve', name: HELIX }, state)?.path).toEqual([HELIX]);
     expect(FEATURES.sweep.complete({ ...spec, profile: [6] })).toBe(false);
     expect(picked && FEATURES.sweep.complete({ ...picked, profile: [6] })).toBe(true);
   });

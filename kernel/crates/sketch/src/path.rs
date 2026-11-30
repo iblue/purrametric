@@ -15,7 +15,7 @@
 //!
 //! **Cost:** O(e log e) for e entities, one curve per entity.
 
-use pm_geometry::{ChainPiece, CurveChain, CurveEval, CurvePlane, link_chains};
+use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, CurvePlane, link_chains};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3};
 
@@ -28,25 +28,45 @@ use crate::sketch::{Sketch, SketchSpace};
 /// Chosen entities as a chain.
 ///
 /// Invariant: every piece of `chain` is a whole entity, in the coordinates of the sketch (z = 0), or moved from them
-/// by a rigid motion ([`SketchPath::transformed`]), the pieces of a path joined from paths of several sketches each by
-/// that of its sketch ([`SketchPath::joined`]); `entities` has the name of the entity of each piece; `normals` the
-/// unit normal of a plane each piece lies in, none for a piece in no plane (see [`Sketch::paths`]); `corners[i]` is the
-/// point at the start of piece i in the direction of travel (the solved point of the sketch); an open path has one
-/// corner more than pieces, the last its end; a closed path of several pieces has as many corners as pieces; a closed
-/// path of one closed entity has none. Established by [`Sketch::paths`].
+/// by a rigid motion ([`SketchPath::transformed`]), or a whole construction curve in space ([`SketchPath::of_curve`]),
+/// the pieces of a path joined from several paths each by its own motion ([`SketchPath::joined`]); `entities` has the
+/// name of the entity or the curve of each piece; `directions` the unit direction the frame of a sweep along each piece
+/// takes its binormal from, none for a piece without one (see [`Sketch::paths`], [`SketchPath::of_curve`]);
+/// `corners[i]` is the point at the start of piece i in the direction of travel (the solved point of the sketch); an
+/// open path has one corner more than pieces, the last its end; a closed path of several pieces has as many corners as
+/// pieces; a closed path of one closed entity has none. Established by [`Sketch::paths`] and [`SketchPath::of_curve`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPath {
     /// The pieces in the direction of travel.
     pub chain: CurveChain,
-    /// Per piece the name of its entity, e.g. for the name of what the piece sweeps.
+    /// Per piece the name of its entity or curve, e.g. for the name of what the piece sweeps.
     pub entities: Vec<Name>,
-    /// Per piece the unit normal of a plane it lies in, none for a piece in no plane (a spline in space).
-    pub normals: Vec<Option<Vec3>>,
+    /// Per piece the unit direction the frame of a sweep along it takes its binormal from: the normal of a plane it
+    /// lies in, the axis of a helix; none for a piece with neither (a spline in space).
+    pub directions: Vec<Option<Vec3>>,
     /// The points between the pieces, see the invariant.
     pub corners: Vec<Vec3>,
 }
 
 impl SketchPath {
+    /// The path of one curve from outside a sketch, already in space (a construction curve), from `t0` to `t1`, named
+    /// `name`, whose frame takes its binormal from `direction` (the axis of a helix; none for a curve without one).
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain of the curve, which is open over the range; `direction` is a unit vector.
+    ///
+    /// # Cost
+    /// Two evaluations of the curve.
+    pub fn of_curve(name: Name, curve: Curve, t0: f64, t1: f64, direction: Option<Vec3>) -> SketchPath {
+        let corners = vec![curve.eval(t0), curve.eval(t1)];
+        SketchPath {
+            chain: CurveChain::new(vec![ChainPiece::new(curve, t0, t1, false)], false),
+            entities: vec![name],
+            directions: vec![direction],
+            corners,
+        }
+    }
+
     /// The same path run the other way.
     ///
     /// # Cost
@@ -60,7 +80,7 @@ impl SketchPath {
         SketchPath {
             chain: self.chain.reversed(),
             entities: self.entities.iter().rev().cloned().collect(),
-            normals: self.normals.iter().rev().copied().collect(),
+            directions: self.directions.iter().rev().copied().collect(),
             corners,
         }
     }
@@ -79,7 +99,7 @@ impl SketchPath {
                 .similar(t)
                 .expect("the curves of a sketch (lines, arcs, ellipses, splines) have images under every motion"),
             entities: self.entities.clone(),
-            normals: self.normals.iter().map(|n| n.map(|n| t.apply_vector(n))).collect(),
+            directions: self.directions.iter().map(|n| n.map(|n| t.apply_vector(n))).collect(),
             corners: self.corners.iter().map(|&c| t.apply_point(c)).collect(),
         }
     }
@@ -128,7 +148,7 @@ impl SketchPath {
             return Err(not_a_chain());
         };
         let mut pieces = Vec::new();
-        let (mut entities, mut normals, mut corners) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut entities, mut directions, mut corners) = (Vec::new(), Vec::new(), Vec::new());
         for &(i, backwards) in &link.items {
             let path = if backwards {
                 paths[i].reversed()
@@ -138,7 +158,7 @@ impl SketchPath {
             let from = usize::from(!corners.is_empty());
             pieces.extend(path.chain.pieces().iter().cloned());
             entities.extend(path.entities);
-            normals.extend(path.normals);
+            directions.extend(path.directions);
             corners.extend(path.corners.into_iter().skip(from));
         }
         if link.closed {
@@ -147,7 +167,7 @@ impl SketchPath {
         Ok(SketchPath {
             chain: CurveChain::new(pieces, link.closed),
             entities,
-            normals,
+            directions,
             corners,
         })
     }
@@ -166,29 +186,30 @@ impl SketchPath {
             self.corners.len()
         );
         let mut entities = self.entities.clone();
-        let mut normals = self.normals.clone();
+        let mut directions = self.directions.clone();
         let mut corners = self.corners.clone();
         entities.rotate_left(corner);
-        normals.rotate_left(corner);
+        directions.rotate_left(corner);
         corners.rotate_left(corner);
         SketchPath {
             chain: self.chain.starting_at(corner),
             entities,
-            normals,
+            directions,
             corners,
         }
     }
 }
 
 impl Sketch {
-    /// The unit normal of a plane the curve of an entity lies in: in a planar sketch its plane, z; in a spatial sketch
-    /// the plane of its curve ([`pm_geometry::Curve::plane`] within the linear resolution), any one along a straight
-    /// curve, which carries a profile the same way in each; none for a curve in no plane (also a fixed curve whose range
-    /// lies in a plane its whole curve leaves, which is not examined).
+    /// The direction of the frame of a sweep along the curve of an entity, the unit normal of a plane it lies in: in a
+    /// planar sketch its plane, z; in a spatial sketch the plane of its curve ([`pm_geometry::Curve::plane`] within the
+    /// linear resolution), any one along a straight curve, which carries a profile the same way in each; none for a
+    /// curve in no plane (also a fixed curve whose range lies in a plane its whole curve leaves, which is not
+    /// examined).
     ///
     /// # Cost
     /// O(1), for a spline O(control points).
-    fn piece_normal(&self, curve: &EntityCurve) -> Option<Vec3> {
+    fn piece_direction(&self, curve: &EntityCurve) -> Option<Vec3> {
         match self.space() {
             SketchSpace::Planar => Some(Vec3::Z),
             SketchSpace::Spatial => match curve.curve.plane(LINEAR_RESOLUTION) {
@@ -321,7 +342,11 @@ impl Sketch {
                         .iter()
                         .map(|&(i, _)| self.entity(chosen[i]).name.clone())
                         .collect(),
-                    normals: link.items.iter().map(|&(i, _)| self.piece_normal(&curves[i])).collect(),
+                    directions: link
+                        .items
+                        .iter()
+                        .map(|&(i, _)| self.piece_direction(&curves[i]))
+                        .collect(),
                     corners,
                 }
             })
@@ -402,7 +427,7 @@ mod tests {
         );
         let (first, second) = (line(&mut s, a, b), line(&mut s, b, c));
         let flat = s.path(&[first, second]).expect("a chain");
-        assert_eq!(flat.normals, vec![Some(Vec3::Z); 2], "in the plane of its sketch");
+        assert_eq!(flat.directions, vec![Some(Vec3::Z); 2], "in the plane of its sketch");
         let mut t = empty();
         let (d, e) = (point(&mut t, 0.0, 0.0), point(&mut t, 0.0, 3.0));
         let rising = line(&mut t, e, d);
@@ -412,7 +437,7 @@ mod tests {
         ));
         check(&raised);
         assert!(
-            raised.normals[0].expect("in a plane").dist(-Vec3::Y) < 1e-12,
+            raised.directions[0].expect("in a plane").dist(-Vec3::Y) < 1e-12,
             "the normal turned with the sketch"
         );
         // The line of the second sketch ends at the end of the L, so it runs backwards after it.
@@ -421,7 +446,7 @@ mod tests {
         assert!(!joined.chain.is_closed());
         assert_eq!(joined.chain.pieces().len(), 3);
         assert_eq!(joined.entities[2], raised.entities[0]);
-        assert!(joined.normals[2].expect("in a plane").dist(-Vec3::Y) < 1e-12);
+        assert!(joined.directions[2].expect("in a plane").dist(-Vec3::Y) < 1e-12);
         assert!(
             joined.corners[3].dist(Vec3::new(2.0, 1.0, 3.0)) < 1e-12,
             "the far end of the raised line"
