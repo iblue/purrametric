@@ -283,7 +283,8 @@ impl Sketch {
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] for a name that is no point of the sketch;
-    /// [`SketchError::WrongEntityKind`] with the name it would have for a fixed curve, which only a derivation yields;
+    /// [`SketchError::WrongEntityKind`] with the name it would have for a fixed curve or a fixed plane, which only a
+    /// derivation yields (or the sketch, for the planes of its frame);
     /// [`SketchError::Degenerate`] if points that must differ are the same or a radius is not above the linear
     /// resolution; those of the solve.
     pub fn add_entity(
@@ -492,8 +493,18 @@ impl Sketch {
             SketchEdit::AddPoint { position } => Ok(vec![self.insert_point(*position).1]),
             SketchEdit::AddEntity { geometry, construction } => {
                 let geometry = geometry.try_map(|r| point(self, r))?;
-                if let EntityGeometry::FixedCurve(_) = geometry {
-                    return Err(SketchError::WrongEntityKind(self.new_entity_name(Token::FixedCurve)));
+                match geometry {
+                    EntityGeometry::FixedCurve(_) | EntityGeometry::FixedPlane(_) => {
+                        return Err(SketchError::WrongEntityKind(self.new_entity_name(geometry.token())));
+                    }
+                    EntityGeometry::Point(_)
+                    | EntityGeometry::Line(_)
+                    | EntityGeometry::Circle(_)
+                    | EntityGeometry::Arc(_)
+                    | EntityGeometry::Ellipse(_)
+                    | EntityGeometry::EllipticalArc(_)
+                    | EntityGeometry::InterpolatingSpline(_)
+                    | EntityGeometry::Text(_) => {}
                 }
                 self.add_checked_entity(geometry, *construction)
             }
@@ -593,8 +604,10 @@ impl Sketch {
                 construction,
                 derived,
             } => {
-                if !matches!(kind, DerivationKind::Convert) {
-                    self.refuse_spatial(None)?;
+                match kind.space() {
+                    Some(SketchSpace::Planar) => self.refuse_spatial(None)?,
+                    Some(SketchSpace::Spatial) => self.refuse_planar(kind.token())?,
+                    None => {}
                 }
                 self.add_derivation(*kind, sources.clone(), *construction, derived)
             }
@@ -670,7 +683,8 @@ impl Sketch {
                 | EntityGeometry::Line(_)
                 | EntityGeometry::Arc(_)
                 | EntityGeometry::InterpolatingSpline(_)
-                | EntityGeometry::FixedCurve(_),
+                | EntityGeometry::FixedCurve(_)
+                | EntityGeometry::FixedPlane(_),
             ) => {}
             (
                 SketchSpace::Spatial,
@@ -695,6 +709,17 @@ impl Sketch {
         match self.space() {
             SketchSpace::Planar => Ok(()),
             SketchSpace::Spatial => Err(SketchError::PlanarOnly(entity.map(|e| self.entity(e).name.clone()))),
+        }
+    }
+
+    /// Refuses what exists only in a spatial sketch (a plane taken into it) in a planar one.
+    ///
+    /// # Errors
+    /// [`SketchError::SpatialOnly`] in a planar sketch, with the name a new object of the kind `kind` would have.
+    fn refuse_planar(&mut self, kind: Token) -> Result<(), SketchError> {
+        match self.space() {
+            SketchSpace::Spatial => Ok(()),
+            SketchSpace::Planar => Err(SketchError::SpatialOnly(self.new_entity_name(kind))),
         }
     }
 
@@ -788,7 +813,10 @@ impl Sketch {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::FixedCurve(_) => Ok(()),
-            EntityGeometry::Point(_) | EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_) => wrong(e),
+            EntityGeometry::Point(_)
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedPlane(_) => wrong(e),
         };
         let arc = |e: EntityId| match kind(e) {
             EntityGeometry::Arc(_) => Ok(()),
@@ -809,6 +837,11 @@ impl Sketch {
                 wrong(b)
             }
         };
+        // A plane, which only a spatial sketch has.
+        let plane = |e: EntityId| match kind(e) {
+            EntityGeometry::FixedPlane(_) => Ok(()),
+            _ => wrong(e),
+        };
         // Along z and the distance in z: only in a spatial sketch.
         let spatial = |name: Name| match self.space() {
             SketchSpace::Spatial => Ok(()),
@@ -819,6 +852,8 @@ impl Sketch {
                 G::HorizontalLine { line: l } | G::VerticalLine { line: l } => line(l),
                 G::DepthLine { line: l } => line(l).and_then(|()| spatial(self.entity(l).name.clone())),
                 G::DepthPoints { a, .. } => spatial(self.point(a).name.clone()),
+                G::PointOnPlane { plane: p, .. } => plane(p),
+                G::LineOnPlane { line: l, plane: p } => line(l).and(plane(p)),
                 G::HorizontalPoints { .. } | G::VerticalPoints { .. } | G::Fix { .. } => Ok(()),
                 G::Parallel { line_a, line_b }
                 | G::Perpendicular { line_a, line_b }

@@ -66,7 +66,8 @@ pub enum SketchError {
     /// The offset of the entity taken from this source degenerates: an arc or a circle whose radius would not stay above
     /// the linear resolution, a line cut back to nothing at a corner, or neighbours whose offsets cross nowhere.
     NotOffsettable(Name),
-    /// The operation would delete or move the origin of the sketch, which is held at (0, 0) and always stays.
+    /// The operation would delete or move the origin of the sketch, which is held at (0, 0) and always stays, or a plane
+    /// of the frame of a spatial sketch, which it has with itself as its origin.
     Origin,
     /// The entity, shape or operation exists only in a planar sketch, and the sketch is spatial: a circle, an ellipse,
     /// a text, a shape, split, trim, extend, a derivation and the tangency of an arc anywhere but at an end it shares,

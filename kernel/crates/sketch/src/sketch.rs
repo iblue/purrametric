@@ -9,7 +9,7 @@ use pm_numerics::Vec3;
 use crate::analysis::SketchAnalysis;
 use crate::constraint::{Constraint, SketchConstraint};
 use crate::derivation::Derivation;
-use crate::entity::{Entity, EntityGeometry, SketchPoint};
+use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, SketchPoint};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 
@@ -24,22 +24,50 @@ pub enum SketchSpace {
     Spatial,
 }
 
+/// A plane of the frame of a spatial sketch, by the two axes it holds. The frame of a spatial sketch is that of the
+/// world, so the three are the base planes of the part: z = 0 Top, x = 0 Right, y = 0 Front.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FramePlane {
+    /// z = 0.
+    Xy,
+    /// x = 0.
+    Yz,
+    /// y = 0.
+    Zx,
+}
+
+impl FramePlane {
+    /// The three, in the order of their names (Plane 1, 2, 3).
+    pub const ALL: [FramePlane; 3] = [FramePlane::Xy, FramePlane::Yz, FramePlane::Zx];
+
+    /// The unit normal: the axis it does not hold, the cross product of the two it holds in their order.
+    pub fn normal(self) -> Vec3 {
+        match self {
+            FramePlane::Xy => Vec3::Z,
+            FramePlane::Yz => Vec3::X,
+            FramePlane::Zx => Vec3::Y,
+        }
+    }
+}
+
 /// A sketch: points, entities and constraints in the plane z = 0 of a coordinate system, or in its space
 /// ([`SketchSpace`]).
 ///
 /// A sketch is never changed: every editing method changes, solves and analyses in one step and returns a new sketch
 /// or an error (see [`Sketch::edit`]). Cloning is O(1), because arenas and index share their unchanged parts.
 ///
-/// Invariants: in a planar sketch every point has z exactly 0, in a spatial one every entity is a point, a line or a
-/// spline through fit points or an arc; entities that meet share the same point; the point `origin` exists, named
-/// [`Sketch::origin_name`], and is never removed (the solver holds it at (0, 0)); every name in `index` denotes a living
-/// object with this name, and every object is in `index`; the derivation of every point and entity exists; the stored coordinates and radii are the result of
+/// Invariants: in a planar sketch every point has z exactly 0, in a spatial one every entity is a point, a line, a
+/// spline through fit points, an arc, a fixed curve or a fixed plane; entities that meet share the same point; the point
+/// `origin` exists, named [`Sketch::origin_name`], and is never removed (the solver holds it at (0, 0)); a spatial
+/// sketch has the planes of its frame (`frame_planes`, named [`Sketch::frame_plane_name`]), which are never removed or
+/// changed, and a planar one has none; every name in `index` denotes a living object with this name, and every object
+/// is in `index`; the derivation of every point and entity exists; the stored coordinates and radii are the result of
 /// the last solve and the start values of the next; `analysis` belongs to the last structural change. Established by
 /// [`Sketch::new`] and [`Sketch::new_spatial`] and kept by the editing methods, which solve after every change and,
 /// except `drag`, analyse.
 ///
 /// # Cost
-/// About 340 bytes inline; on the heap 40 bytes per point, about 110 per entity, 40 per constraint, about 60 per
+/// About 352 bytes inline; on the heap 40 bytes per point, about 110 per entity, 40 per constraint, about 60 per
 /// derivation and an entry of the index per object, in nodes shared between versions.
 #[derive(Clone, Debug)]
 pub struct Sketch {
@@ -49,6 +77,8 @@ pub struct Sketch {
     space: SketchSpace,
     frame: Frame,
     origin: SketchPointId,
+    /// The planes of the frame of a spatial sketch, in the order of [`FramePlane::ALL`]; none in a planar one.
+    frame_planes: Option<[EntityId; 3]>,
     points: Arena<SketchPointId, SketchPoint>,
     entities: Arena<EntityId, Entity>,
     constraints: Arena<ConstraintId, SketchConstraint>,
@@ -72,7 +102,8 @@ impl Sketch {
     }
 
     /// A spatial sketch with the name of its feature (e.g. 3D Sketch 1) and its coordinate system, empty but for its
-    /// origin, as [`Sketch::new`] makes a planar one. Its points have three coordinates in `frame`.
+    /// origin and the planes of its frame (see [`Sketch::frame_plane`]), as [`Sketch::new`] makes a planar one. Its
+    /// points have three coordinates in `frame`.
     ///
     /// # Preconditions
     /// `frame` is right-handed.
@@ -80,7 +111,7 @@ impl Sketch {
         Sketch::in_space(name, frame, SketchSpace::Spatial)
     }
 
-    /// An empty sketch in `space`, with its origin.
+    /// An empty sketch in `space`, with its origin and, in space, the planes of its frame.
     pub(crate) fn in_space(name: Name, frame: Frame, space: SketchSpace) -> Sketch {
         assert!(!frame.is_mirrored(), "the frame of a sketch is right-handed");
         let mut points = Arena::new();
@@ -92,6 +123,24 @@ impl Sketch {
         });
         let mut index = PersistentMap::new();
         index.set(origin_name, SketchObject::Point(origin));
+        let mut entities = Arena::new();
+        let frame_planes = match space {
+            SketchSpace::Planar => None,
+            SketchSpace::Spatial => Some(FramePlane::ALL.map(|plane| {
+                let name = Sketch::frame_plane_name(&name, plane);
+                let id = entities.insert(Entity {
+                    name: name.clone(),
+                    geometry: EntityGeometry::FixedPlane(FixedPlaneEntity {
+                        origin: Vec3::ZERO,
+                        normal: plane.normal(),
+                    }),
+                    construction: true,
+                    derivation: None,
+                });
+                index.set(name, SketchObject::Entity(id));
+                id
+            })),
+        };
         Sketch {
             name,
             counters: NameCounters::new(),
@@ -99,13 +148,46 @@ impl Sketch {
             space,
             frame,
             origin,
+            frame_planes,
             points,
-            entities: Arena::new(),
+            entities,
             constraints: Arena::new(),
             derivations: Arena::new(),
             index,
             analysis: SketchAnalysis::default(),
         }
+    }
+
+    /// The name of a plane of the frame of the spatial sketch named `sketch`: 3D Sketch 1 / Plane 1, 2 and 3 for the
+    /// planes z = 0, x = 0 and y = 0, numbered in the order of [`FramePlane::ALL`].
+    pub fn frame_plane_name(sketch: &Name, plane: FramePlane) -> Name {
+        let number = FIRST_NUMBER + FramePlane::ALL.iter().position(|&p| p == plane).expect("one of all") as u32;
+        Name::numbered(Some(sketch.clone()), Token::Plane, number)
+    }
+
+    /// A plane of the frame of a spatial sketch: an entity of the sketch (a [`FixedPlaneEntity`]) that exists with it
+    /// and is never removed, as its origin.
+    ///
+    /// # Preconditions
+    /// The sketch is spatial.
+    pub fn frame_plane(&self, plane: FramePlane) -> EntityId {
+        let planes = self.frame_planes.expect("a spatial sketch has the planes of its frame");
+        planes[FramePlane::ALL.iter().position(|&p| p == plane).expect("one of all")]
+    }
+
+    /// Whether an entity is a plane of the frame, which the sketch has with itself.
+    pub fn is_frame_plane(&self, id: EntityId) -> bool {
+        self.frame_plane_of(id).is_some()
+    }
+
+    /// The plane of the frame an entity is, if it is one.
+    pub fn frame_plane_of(&self, id: EntityId) -> Option<FramePlane> {
+        let planes = self.frame_planes?;
+        FramePlane::ALL
+            .into_iter()
+            .zip(planes)
+            .find(|&(_, p)| p == id)
+            .map(|(plane, _)| plane)
     }
 
     /// The name of the origin of the sketch named `sketch`, e.g. Sketch 1 / Origin 1.
@@ -308,8 +390,12 @@ impl Sketch {
     }
 
     /// The derivation the entity belongs to, as an error for the editing methods that change an entity on its own:
-    /// [`SketchError::Derived`] if it belongs to one, otherwise nothing.
+    /// [`SketchError::Derived`] if it belongs to one, [`SketchError::Origin`] for a plane of the frame, which the sketch
+    /// keeps as its origin, otherwise nothing.
     pub(crate) fn refuse_derived(&self, id: EntityId) -> Result<(), SketchError> {
+        if self.is_frame_plane(id) {
+            return Err(SketchError::Origin);
+        }
         match self.entity(id).derivation {
             Some(_) => Err(SketchError::Derived(self.entity(id).name.clone())),
             None => Ok(()),
@@ -530,7 +616,8 @@ impl Sketch {
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => {
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => {
                 panic!("only a circle has a radius of its own")
             }
         }

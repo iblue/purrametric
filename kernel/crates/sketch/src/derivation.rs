@@ -53,6 +53,9 @@ pub enum DerivationKind {
     /// The outline of curved faces seen along the normal of the sketch (Silhouette Entities), e.g. the sides of a
     /// shaft seen from the side, to dimension to.
     Silhouette,
+    /// The planes of construction planes and planar faces as fixed planes of a spatial sketch, which points and lines
+    /// are put on.
+    Plane,
 }
 
 impl DerivationKind {
@@ -79,6 +82,20 @@ impl DerivationKind {
             DerivationKind::Offset { .. } => Token::Offset,
             DerivationKind::Intersection => Token::Intersection,
             DerivationKind::Silhouette => Token::Silhouette,
+            DerivationKind::Plane => Token::TakenPlane,
+        }
+    }
+
+    /// The only kind of sketch the kind exists in, none for both: an offset, an intersection and a silhouette project
+    /// into the plane of a planar sketch; a plane is taken into a spatial sketch (a planar one has its own); Convert
+    /// takes geometry into both.
+    pub fn space(self) -> Option<SketchSpace> {
+        match self {
+            DerivationKind::Convert => None,
+            DerivationKind::Offset { .. } | DerivationKind::Intersection | DerivationKind::Silhouette => {
+                Some(SketchSpace::Planar)
+            }
+            DerivationKind::Plane => Some(SketchSpace::Spatial),
         }
     }
 
@@ -101,6 +118,7 @@ impl DerivationKind {
                 EntityKind::Face | EntityKind::Edge | EntityKind::SketchEntity | EntityKind::Region
             ),
             DerivationKind::Silhouette => kind == EntityKind::Face,
+            DerivationKind::Plane => matches!(kind, EntityKind::Face | EntityKind::Plane),
         }
     }
 }

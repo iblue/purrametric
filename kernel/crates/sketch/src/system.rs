@@ -201,6 +201,9 @@ enum Equation {
     },
     /// sign · (x[b] − x[a]) − value, on single coordinates: horizontal, vertical, distances in x and y.
     Coordinate { a: usize, b: usize, sign: f64, value: f64 },
+    /// n · (p − o), the signed distance of the point from the plane through o across the unit normal n: a point on a
+    /// plane, and with both ends a line on a plane.
+    OnPlane { point: usize, origin: Vec3, normal: Vec3 },
     /// The components of da × db / |db| across: parallel lines, and a line tangent to a fixed curve at their shared
     /// end.
     Parallel { a: Straight, b: Straight, across: Across },
@@ -346,6 +349,7 @@ impl Equation {
             Equation::ArcsTangentInSpace { across_radius, .. } => 1 + usize::from(*across_radius),
             Equation::SameCenter { .. } | Equation::Midpoint { .. } | Equation::Fix { .. } => dimension,
             Equation::Coordinate { .. }
+            | Equation::OnPlane { .. }
             | Equation::Perpendicular { .. }
             | Equation::LineDistance { .. }
             | Equation::GapFromLine { .. }
@@ -393,6 +397,10 @@ impl Equation {
                 rows.row(sign * (at.x[b] - at.x[a]) - value)
                     .grad(sign, &Grad::unit(b))
                     .grad(-sign, &Grad::unit(a));
+            }
+            Equation::OnPlane { point, origin, normal } => {
+                let p = at.point(point);
+                rows.row(normal.dot(p.value - origin)).spatial(normal, &p);
             }
             Equation::Parallel { a, b, across } => {
                 let (da, db) = (a.direction(at), b.direction(at));
@@ -808,7 +816,8 @@ impl System {
                 | EntityGeometry::Circle(_)
                 | EntityGeometry::InterpolatingSpline(_)
                 | EntityGeometry::Text(_)
-                | EntityGeometry::FixedCurve(_) => {}
+                | EntityGeometry::FixedCurve(_)
+                | EntityGeometry::FixedPlane(_) => {}
             }
         }
         // The origin stays at (0, 0), owned by no constraint: a constraint that pulls it away is the one in conflict.
@@ -1090,6 +1099,21 @@ impl Builder<'_> {
                     value: 0.0,
                 },
             );
+        }
+    }
+
+    /// The point of column `point` on the fixed plane `plane`.
+    ///
+    /// # Preconditions
+    /// `plane` is a fixed plane, as the kinds of a constraint are checked when it is added.
+    fn on_plane(&self, point: usize, plane: EntityId) -> Equation {
+        let EntityGeometry::FixedPlane(p) = self.geometry(plane) else {
+            panic!("a point is put on a plane, as the kinds of a constraint are checked when it is added");
+        };
+        Equation::OnPlane {
+            point,
+            origin: p.origin,
+            normal: p.normal,
         }
     }
 
@@ -1378,6 +1402,15 @@ impl Builder<'_> {
                     return self.along(id, l.start, l.end, Axis::Z);
                 }
                 G::DepthPoints { a, b } => return self.along(id, self.column(a), self.column(b), Axis::Z),
+                G::PointOnPlane { point, plane } => self.on_plane(self.column(point), plane),
+                G::LineOnPlane { line, plane } => {
+                    let l = self.line(line);
+                    for end in [l.start, l.end] {
+                        let on = self.on_plane(end, plane);
+                        self.push(Some(id), on);
+                    }
+                    return;
+                }
                 G::Parallel { line_a, line_b } => self.parallel(line_a, line_b),
                 G::Perpendicular { line_a, line_b } => Equation::Perpendicular {
                     a: self.line(line_a),
@@ -1423,7 +1456,9 @@ impl Builder<'_> {
                         let f = f.clone();
                         self.on_fixed_curve(self.column(point), &f)
                     }
-                    EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_) => {
+                    EntityGeometry::InterpolatingSpline(_)
+                    | EntityGeometry::Text(_)
+                    | EntityGeometry::FixedPlane(_) => {
                         panic!(
                             "no point is held on a spline, as the kinds of a constraint are checked when it is added"
                         )

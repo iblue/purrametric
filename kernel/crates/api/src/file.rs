@@ -50,9 +50,9 @@ use pm_numerics::{Box3, Vec2, Vec3, compare_exact};
 use pm_operations::Propagation;
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
-    DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity, GeometricConstraint as G,
-    InterpolatingSplineEntity, LineEntity, PointEntity, Sketch, SketchContent, SketchSpace, TextEntity,
-    ValueConstraint as V,
+    DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity, FixedPlaneEntity,
+    GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, PointEntity, Sketch, SketchContent, SketchSpace,
+    TextEntity, ValueConstraint as V,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1562,9 +1562,13 @@ struct DerivationFile {
 )]
 enum DerivationKindFile {
     Convert,
-    Offset { distance: f64 },
+    Offset {
+        distance: f64,
+    },
     Intersection,
     Silhouette,
+    /// Added without a new version of the format, as the fixed plane it yields.
+    Plane,
 }
 
 /// An entity of a sketch.
@@ -1642,6 +1646,12 @@ enum GeometryFile {
         t0: f64,
         t1: f64,
         ends: Option<[NameIndex; 2]>,
+    },
+    /// Added without a new version of the format, as the fixed curve. A plane a derivation took into a 3D sketch: a
+    /// point of it and its unit normal, in the coordinates of the sketch.
+    FixedPlane {
+        origin: [f64; 3],
+        normal: [f64; 3],
     },
 }
 
@@ -1896,6 +1906,16 @@ enum ConditionFile {
     DepthPoints {
         a: NameIndex,
         b: NameIndex,
+    },
+    /// Added without a new version of the format, as the plane it refers to.
+    PointOnPlane {
+        point: NameIndex,
+        plane: NameIndex,
+    },
+    /// Added without a new version of the format, as the plane it refers to.
+    LineOnPlane {
+        line: NameIndex,
+        plane: NameIndex,
     },
     Parallel {
         line_a: NameIndex,
@@ -2882,6 +2902,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     DerivationKind::Offset { distance } => DerivationKindFile::Offset { distance },
                     DerivationKind::Intersection => DerivationKindFile::Intersection,
                     DerivationKind::Silhouette => DerivationKindFile::Silhouette,
+                    DerivationKind::Plane => DerivationKindFile::Plane,
                 },
                 sources: d.sources.iter().map(|r| reference_file(r, table)).collect(),
                 construction: d.construction,
@@ -2953,6 +2974,10 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                         t1: f.t1,
                         ends: f.ends.as_ref().map(|[a, b]| [table.name(a), table.name(b)]),
                     },
+                    EntityGeometry::FixedPlane(p) => GeometryFile::FixedPlane {
+                        origin: p.origin.into(),
+                        normal: p.normal.into(),
+                    },
                 },
                 construction: e.construction,
                 derivation: e.derivation.as_ref().map(|d| table.name(d)),
@@ -2981,6 +3006,14 @@ fn condition_file(c: &Constraint<Name, Name>, r: &mut impl FnMut(&Name) -> NameI
             G::VerticalPoints { a, b } => F::VerticalPoints { a: r(a), b: r(b) },
             G::DepthLine { line } => F::DepthLine { line: r(line) },
             G::DepthPoints { a, b } => F::DepthPoints { a: r(a), b: r(b) },
+            G::PointOnPlane { point, plane } => F::PointOnPlane {
+                point: r(point),
+                plane: r(plane),
+            },
+            G::LineOnPlane { line, plane } => F::LineOnPlane {
+                line: r(line),
+                plane: r(plane),
+            },
             G::Parallel { line_a, line_b } => F::Parallel {
                 line_a: r(line_a),
                 line_b: r(line_b),
@@ -4347,6 +4380,15 @@ impl NameReader<'_> {
                             top: r(top)?,
                             content: text_content(text, font, self.fonts)?,
                         }),
+                        GeometryFile::FixedPlane { origin, normal } => {
+                            let (origin, normal) = (Vec3::from(*origin), Vec3::from(*normal));
+                            if !origin.is_finite() || !normal.is_unit() {
+                                return Err(Refusal::BadRequest(format!(
+                                    "the plane through {origin:?} across {normal:?} of the file is no plane"
+                                )));
+                            }
+                            EntityGeometry::FixedPlane(FixedPlaneEntity { origin, normal })
+                        }
                         GeometryFile::FixedCurve { curve, t0, t1, ends } => {
                             let ascending = t0.is_finite()
                                 && t1.is_finite()
@@ -4402,6 +4444,7 @@ impl NameReader<'_> {
                         .ok_or_else(|| Refusal::BadRequest(format!("an offset by {distance}")))?,
                     DerivationKindFile::Intersection => DerivationKind::Intersection,
                     DerivationKindFile::Silhouette => DerivationKind::Silhouette,
+                    DerivationKindFile::Plane => DerivationKind::Plane,
                 };
                 Ok(ContentDerivation {
                     name: unique(self.at(d.name)?)?,
@@ -4435,6 +4478,14 @@ impl NameReader<'_> {
             F::VerticalPoints { a, b } => Constraint::Geometric(G::VerticalPoints { a: r(a)?, b: r(b)? }),
             F::DepthLine { line } => Constraint::Geometric(G::DepthLine { line: r(line)? }),
             F::DepthPoints { a, b } => Constraint::Geometric(G::DepthPoints { a: r(a)?, b: r(b)? }),
+            F::PointOnPlane { point, plane } => Constraint::Geometric(G::PointOnPlane {
+                point: r(point)?,
+                plane: r(plane)?,
+            }),
+            F::LineOnPlane { line, plane } => Constraint::Geometric(G::LineOnPlane {
+                line: r(line)?,
+                plane: r(plane)?,
+            }),
             F::Parallel { line_a, line_b } => Constraint::Geometric(G::Parallel {
                 line_a: r(line_a)?,
                 line_b: r(line_b)?,

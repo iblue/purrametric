@@ -25,6 +25,7 @@ import { Icon, type IconName } from '../icons';
 import { fieldBasePlanes, placementCommands, SPEC_NAMES } from '../features/registry';
 import { pickableIn } from '../features/pages';
 import { MODES } from '../modes/registry';
+import { framePlanesAsBase } from '../modes/sketch/sketch-model';
 import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
 import { shownBasePlanes } from './base-planes';
@@ -150,7 +151,15 @@ function useViewerState(viewer: Viewer | null) {
   }, [viewer, mode]);
   // What the fields of a draft hold shows as selected: the plane a new sketch is placed on, the edges of a fillet. From
   // the source view of the draft where the result shown no longer has them, see the reference overlays of the viewer.
-  const placedOn = useMemo(() => (mode.kind === 'editFeature' ? fieldBasePlanes(mode.draft.spec) : []), [mode]);
+  // In a 3D sketch the planes of its frame are the base planes: selected there, they show as selected.
+  const placedOn = useMemo(
+    () => (mode.kind === 'editFeature' ? fieldBasePlanes(mode.draft.spec) : framePlanesAsBase(sketch, selection)),
+    [mode, sketch, selection],
+  );
+  const hoveredPlanes = useMemo(
+    () => (hoverPlane === null ? framePlanesAsBase(sketch, hover === null ? [] : [hover]) : [hoverPlane]),
+    [hoverPlane, sketch, hover],
+  );
   const inFields = useMemo(() => (mode.kind === 'editFeature' ? SPEC_NAMES.names(mode.draft.spec) : []), [mode]);
   useEffect(() => {
     const sets: EmphasisSet[] = [
@@ -159,25 +168,27 @@ function useViewerState(viewer: Viewer | null) {
       {
         emphasis: 'hover',
         names: hovered,
-        basePlanes: hoverPlane === null ? [] : [hoverPlane],
+        basePlanes: hoveredPlanes,
         ...(hoverReference && mode.kind === 'editFeature' ? { view: mode.draft.reference } : {}),
       },
     ];
     viewer?.setEmphasis(sets);
-  }, [viewer, selection, hovered, hoverPlane, errorObjects, placedOn, inFields, hoverReference, mode]);
+  }, [viewer, selection, hovered, hoveredPlanes, errorObjects, placedOn, inFields, hoverReference, mode]);
   const hasBody = views.Main.bodies.length > 0;
   const pickable = useMemo(() => pickableIn(mode, activeField).includes('basePlane'), [mode, activeField]);
+  // The base planes and the construction planes leave the view while a planar sketch is edited, as a plane in the plane
+  // of the sketch would lie over it; a 3D sketch has no plane of its own and puts points and lines on them.
+  const planesShown = mode.kind !== 'sketch' || sketch?.space === 'spatial';
   useEffect(() => {
-    const planes = mode.kind === 'sketch' ? [] : basePlanesOf(connection);
+    const planes = planesShown ? basePlanesOf(connection) : [];
+    const [hoveredPlane = null] = hoveredPlanes;
     viewer?.setBasePlanes(
-      shownBasePlanes(planes, { always: basePlanesShown, hasBody, pickable, hovered: hoverPlane, held: placedOn }),
+      shownBasePlanes(planes, { always: basePlanesShown, hasBody, pickable, hovered: hoveredPlane, held: placedOn }),
     );
-  }, [viewer, connection, basePlanesShown, mode.kind, hasBody, pickable, hoverPlane, placedOn]);
-  // The construction planes leave the view with the base planes while a sketch is edited; a plane in the plane of the
-  // sketch would lie over it.
+  }, [viewer, connection, basePlanesShown, planesShown, hasBody, pickable, hoveredPlanes, placedOn]);
   useEffect(() => {
-    viewer?.setConstructionPlanesShown(mode.kind !== 'sketch');
-  }, [viewer, mode.kind]);
+    viewer?.setConstructionPlanesShown(planesShown);
+  }, [viewer, planesShown]);
   const t = useTranslate();
   useEffect(() => {
     viewer?.setAxisLabels([t('axis.x'), t('axis.y'), t('axis.z')]);

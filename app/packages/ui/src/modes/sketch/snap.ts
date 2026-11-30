@@ -124,21 +124,23 @@ export type ToSketch = (at: ScreenPoint) => SketchPosition | null;
 
 /**
  * What lies under the pointer, without snapping: for selecting, trimming and dimensioning. A point or a curve may be
- * an object of the model before the sketch; a face is always one, which can only be selected (e.g. to convert it).
+ * an object of the model before the sketch; a face is always one, which can only be selected (e.g. to convert it); so
+ * is a plane, a construction plane of the model or a plane of the frame of a 3D sketch (to put points and lines on it).
  */
 export type SketchHit =
   | { readonly kind: 'point'; readonly name: NameId }
   | { readonly kind: 'curve'; readonly name: NameId; readonly position: SketchPosition }
   | { readonly kind: 'label'; readonly constraint: NameId }
-  | { readonly kind: 'face'; readonly name: NameId };
+  | { readonly kind: 'face'; readonly name: NameId }
+  | { readonly kind: 'plane'; readonly name: NameId };
 
 /**
- * An object of the model before the sketch under the pointer: a vertex or a point of an earlier sketch (`point`), an
- * edge or a curve of an earlier sketch (`curve`), or a face; with the position in the sketch's plane under the point
- * picked.
+ * An object under the pointer that the sketch does not draw: a vertex or a point of an earlier sketch (`point`), an
+ * edge or a curve of an earlier sketch (`curve`), a face, or a plane (a construction plane, or a base plane as the plane
+ * of the frame of a 3D sketch it is); with the position in the sketch's plane under the point picked.
  */
 export interface ModelTarget {
-  readonly kind: 'point' | 'curve' | 'face';
+  readonly kind: 'point' | 'curve' | 'face' | 'plane';
   readonly name: NameId;
   readonly position: SketchPosition;
   /** A curve's polyline on the screen, where it is known, which a guide can cross; none where a point lies behind. */
@@ -708,7 +710,7 @@ export function snapInSpace(
 
 /**
  * What lies under a screen position: a label, else a point, else an axis of the origin (the origin, which a point lying
- * on it would cover), else a point of the model, else a curve, else a curve of the model, else a face of it.
+ * on it would cover), else a point of the model, else a curve, else a curve of the model, else a face or a plane of it.
  *
  * # Cost
  * O(labels + points + segments of the drawn sketch), and one pick in the model.
@@ -743,7 +745,8 @@ export function hitTest(
   if (picked === null) {
     return null;
   }
-  return picked.kind === 'curve'
-    ? { kind: 'curve', name: picked.name, position: picked.position }
-    : { kind: 'face', name: picked.name };
+  if (picked.kind === 'curve') {
+    return { kind: 'curve', name: picked.name, position: picked.position };
+  }
+  return picked.kind === 'plane' ? { kind: 'plane', name: picked.name } : { kind: 'face', name: picked.name };
 }

@@ -46,12 +46,13 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, Derived, DerivedKey, EllipseEntity, EllipticalArcEntity, EntityGeometry,
-    EntityId, FixedCurveEntity, LineEntity, Region, SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve,
-    SourcePoints,
+    EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity, Region, SketchError, SketchPointId, SketchSegment,
+    SketchSpace, SnapCurve, SourcePoints,
 };
 use pm_topology::{EdgeId, FaceId, VertexRef};
 
 use crate::error::{FeatureError, ParameterError};
+use crate::plane_choice::ChosenPlane;
 use crate::reference::Located;
 use crate::state::{State, sketch_index};
 
@@ -405,6 +406,7 @@ impl State {
         if space == SketchSpace::Spatial {
             return match kind {
                 DerivationKind::Convert => in_space(sources(), frame).map_err(FeatureError::Parameter),
+                DerivationKind::Plane => self.fixed_planes(hits, frame),
                 DerivationKind::Offset { .. } | DerivationKind::Intersection | DerivationKind::Silhouette => {
                     Err(FeatureError::Sketch(SketchError::PlanarOnly(None)))
                 }
@@ -418,7 +420,34 @@ impl State {
                 .map_err(FeatureError::Sketch),
             DerivationKind::Intersection => crossings(&sources(), frame).map_err(FeatureError::Parameter),
             DerivationKind::Silhouette => self.silhouette(hits, frame).map_err(FeatureError::Parameter),
+            DerivationKind::Plane => Err(FeatureError::Sketch(SketchError::SpatialOnly(self.name_of(hits[0])))),
         }
+    }
+
+    /// The planes of construction planes and planar faces among `hits` as fixed planes of a spatial sketch in `frame`
+    /// (`Plane`), each keyed `Plane` by its source, as [`ChosenPlane::of_located`] takes the plane of each.
+    ///
+    /// # Errors
+    /// [`ParameterError::NotPlanarFace`] for the first face whose surface is no plane.
+    ///
+    /// # Cost
+    /// O(1) per construction plane, a box per face.
+    fn fixed_planes(&self, hits: &[Located], frame: &Frame) -> Result<Derived, FeatureError> {
+        let mut yielded = Yield {
+            frame,
+            derived: Derived::in_space(SketchSpace::Spatial),
+        };
+        for &hit in hits {
+            let plane = ChosenPlane::of_located(self, hit)?;
+            yielded.entity(
+                DerivedKey::new(Token::Plane, vec![self.name_of(hit)]),
+                EntityGeometry::FixedPlane(FixedPlaneEntity {
+                    origin: frame.local(plane.origin),
+                    normal: frame.local_vector(plane.normal),
+                }),
+            );
+        }
+        Ok(yielded.derived)
     }
 
     /// The edges of this state and the curves of its shown sketches as curves a pointer in a sketch snaps to: each
@@ -682,6 +711,8 @@ impl State {
             (point.name.clone(), to_world.apply_point(point.position))
         };
         let (center, mid) = match &entity.geometry {
+            // A plane has no curve and no point to take.
+            EntityGeometry::FixedPlane(_) => return Vec::new(),
             EntityGeometry::Point(p) => {
                 let (name, at) = point(p.point);
                 return vec![Source::Point(name, at)];

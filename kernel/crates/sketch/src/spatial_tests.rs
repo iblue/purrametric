@@ -785,3 +785,71 @@ fn a_path_of_a_spatial_sketch_carries_the_plane_of_each_piece_and_none_for_a_spl
         "a spline in space lies in no plane"
     );
 }
+
+#[test]
+fn a_spatial_sketch_has_the_planes_of_its_frame_which_stay_and_are_not_added() {
+    let s = spatial();
+    for plane in crate::FramePlane::ALL {
+        let id = s.frame_plane(plane);
+        assert_eq!(s.entity(id).name, Sketch::frame_plane_name(&sketch_name(), plane));
+        let EntityGeometry::FixedPlane(p) = s.entity(id).geometry else {
+            panic!("a plane of the frame is a fixed plane");
+        };
+        assert_eq!((p.origin, p.normal), (Vec3::ZERO, plane.normal()));
+        let removed = s.edit(&[SketchEdit::RemoveEntity {
+            entity: SketchRef::Name(s.entity(id).name.clone()),
+        }]);
+        assert_eq!(removed.err(), Some(SketchError::Origin));
+    }
+    let added = s.edit(&[SketchEdit::AddEntity {
+        geometry: EntityGeometry::FixedPlane(crate::FixedPlaneEntity {
+            origin: Vec3::ZERO,
+            normal: Vec3::Z,
+        }),
+        construction: false,
+    }]);
+    assert!(matches!(added, Err(SketchError::WrongEntityKind(_))), "{added:?}");
+    // The content leaves them out, as the origin: the sketch made from it has them again.
+    let (drawn, _) = build(&line_edits(0, Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)));
+    let content = drawn.content();
+    assert_eq!(content.entities.len(), 1);
+    let restored = Sketch::from_content(sketch_name(), ground(), content).expect("restores");
+    assert_eq!(
+        restored.entity(restored.frame_plane(crate::FramePlane::Zx)).name,
+        Sketch::frame_plane_name(&sketch_name(), crate::FramePlane::Zx)
+    );
+}
+
+#[test]
+fn a_point_on_a_plane_takes_one_row_and_a_line_two() {
+    let mut edits = line_edits(0, Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(7.0, -1.0, 2.0),
+    });
+    let (s, c) = build(&edits);
+    let free = s.analysis().degrees_of_freedom;
+    let plane = |s: &Sketch, p: crate::FramePlane| SketchRef::Name(s.entity(s.frame_plane(p)).name.clone());
+    let (on, _) = s
+        .edit(&[
+            condition(G::PointOnPlane {
+                point: SketchRef::Name(c[3][0].clone()),
+                plane: plane(&s, crate::FramePlane::Yz),
+            }),
+            condition(G::LineOnPlane {
+                line: SketchRef::Name(c[2][0].clone()),
+                plane: plane(&s, crate::FramePlane::Xy),
+            }),
+        ])
+        .expect("both relations solve");
+    assert_eq!(on.analysis().degrees_of_freedom, free - 3);
+    assert!(position(&on, &c[3][0]).x.abs() < SOLVED, "on x = 0");
+    for end in [&c[0][0], &c[1][0]] {
+        assert!(position(&on, end).z.abs() < SOLVED, "on z = 0");
+    }
+    // Only a plane takes a point.
+    let wrong = s.edit(&[condition(G::PointOnPlane {
+        point: SketchRef::Name(c[3][0].clone()),
+        plane: SketchRef::Name(c[2][0].clone()),
+    })]);
+    assert!(matches!(wrong, Err(SketchError::WrongEntityKind(_))), "{wrong:?}");
+}

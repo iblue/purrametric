@@ -103,7 +103,8 @@ pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{FIRST_YIELDED, SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
 pub use entity::{
     ArcEntity, CLOSED_SPLINE_POINTS, CircleEntity, EllipseEntity, EllipticalArcEntity, Entity, EntityGeometry,
-    FixedCurveEntity, InterpolatingSplineEntity, LineEntity, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint,
+    FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity, LineEntity, OPEN_SPLINE_POINTS, PointEntity,
+    RoundEntity, SketchPoint,
 };
 pub use error::SketchError;
 pub use fillet::FILLET_CREATES;
@@ -115,7 +116,7 @@ pub use path::SketchPath;
 pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};
-pub use sketch::{Sketch, SketchSpace};
+pub use sketch::{FramePlane, Sketch, SketchSpace};
 pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, SourcePoints, snap_points};
 pub use solve::DragPull;
 pub use text::{TEXT_HEIGHT_EM, TextContent, TextEntity, stroke_index, stroke_name};

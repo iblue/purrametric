@@ -284,6 +284,8 @@ export const en = {
   'tip.constraint.midpoint': 'Put a point on the middle of a line.',
   'tip.constraint.symmetric': 'Make two points mirror images of each other at a line.',
   'tip.constraint.concentric': 'Give circles or arcs the same centre.',
+  'tip.constraint.onPlane':
+    'Put points or lines on a plane: a base plane, a construction plane or a planar face (3D sketch).',
 
   'tool.select': 'Select',
   'tool.line': 'Line',
@@ -319,6 +321,7 @@ export const en = {
   'constraint.coincident': 'Coincident',
   'constraint.midpoint': 'Midpoint',
   'constraint.concentric': 'Concentric',
+  'constraint.onPlane': 'On plane',
   'constraint.collinear': 'Collinear',
   'constraint.symmetric': 'Symmetric',
   'constraint.distance': 'Distance',
@@ -1068,6 +1071,8 @@ export const en = {
   'token.InterpolatingSpline': 'Spline',
   'token.Text': 'Text',
   'token.FixedCurve': 'Fixed curve',
+  'token.FixedPlane': 'Plane',
+  'token.TakenPlane': 'Taken plane',
   'token.Stroke': 'Stroke',
   'token.ControlPointSpline': 'Control point spline',
   'token.Convert': 'Converted',

@@ -112,7 +112,7 @@ describe('isTopologyOf', () => {
 });
 
 describe('viewObjects', () => {
-  it('tells faces, vertices, edges and sketch curves with the kinds of their curves, and points of sketches', () => {
+  it('tells faces whether planar, vertices, edges and sketch curves with the kinds of their curves, points of sketches and construction planes', () => {
     const empty = new Float32Array(0);
     const face = {
       ...mesh(1, 9),
@@ -136,8 +136,14 @@ describe('viewObjects', () => {
       points: [{ point: 60, position: [1, 2, 3] as const }],
       regions: [],
     };
-    const objects = viewObjects(composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] })));
-    expect(objects.get(1)).toEqual({ kind: 'face', bodies: new Set([9]) });
+    const curved = { ...mesh(2, 9), planar: false };
+    const plane = { name: 70, frame };
+    const objects = viewObjects(
+      composeView(EMPTY_VIEW, change({ faces: [face, curved], sketches: [sketch], planes: [plane] })),
+    );
+    expect(objects.get(1)).toEqual({ kind: 'face', planar: true, bodies: new Set([9]) });
+    expect(objects.get(2)).toEqual({ kind: 'face', planar: false, bodies: new Set([9]) });
+    expect(objects.get(70)).toEqual({ kind: 'plane' });
     expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle', bodies: new Set([9]) });
     expect(objects.get(40)).toEqual({ kind: 'vertex', bodies: new Set([9]) });
     expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null });

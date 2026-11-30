@@ -297,6 +297,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.constraint.midpoint': 'Einen Punkt in die Mitte einer Linie legen.',
   'tip.constraint.symmetric': 'Zwei Punkte zu Spiegelbildern an einer Linie machen.',
   'tip.constraint.concentric': 'Kreisen oder Bögen denselben Mittelpunkt geben.',
+  'tip.constraint.onPlane':
+    'Punkte oder Linien auf eine Ebene legen: eine Grundebene, eine Referenzebene oder eine ebene Fläche (3D-Skizze).',
 
   'tool.select': 'Wählen',
   'tool.line': 'Linie',
@@ -332,6 +334,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'constraint.coincident': 'Deckungsgleich',
   'constraint.midpoint': 'Mittelpunkt',
   'constraint.concentric': 'Konzentrisch',
+  'constraint.onPlane': 'Auf Ebene',
   'constraint.collinear': 'Kollinear',
   'constraint.symmetric': 'Symmetrisch',
   'constraint.distance': 'Abstand',
@@ -1157,6 +1160,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Transform': 'Transformation',
   'token.Text': 'Text',
   'token.FixedCurve': 'Feste Kurve',
+  'token.FixedPlane': 'Ebene',
+  'token.TakenPlane': 'Übernommene Ebene',
   'token.Stroke': 'Strich',
   'token.TrimSurface': 'Fläche trimmen',
   'role.Side': 'Seitenfläche',

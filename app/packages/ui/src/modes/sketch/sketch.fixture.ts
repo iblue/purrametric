@@ -2,8 +2,8 @@
 // points 1 and 2, a line 4 from (0, 5) to (10, 5) on points 3 and 5, a circle 6 of radius 3 around point 7 at (20, 0),
 // an arc 8 around point 9 at (30, 0) from point 10 at (32, 0) over point 11 at (30, 2) to point 12 at (28, 0), a
 // horizontal constraint 13 on line 1000 and a distance 14 of 10 between points 1 and 2; the origin is point 50. In the
-// model before it lie a vertex 200, a straight edge 201, a circular edge 202, a face 203 and an elliptical edge 204,
-// all of body 205.
+// model before it lie a vertex 200, a straight edge 201, a circular edge 202, a planar face 203, an elliptical edge 204
+// and a curved face 209, all of body 205, and a construction plane 208.
 import type { NameId, Revived, SketchView } from '@purrametric/protocol';
 import type { ViewObject } from '@purrametric/store';
 
@@ -100,6 +100,8 @@ export const MODEL = {
   ellipse: 204,
   spline: 206,
   splineEnd: 207,
+  plane: 208,
+  curvedFace: 209,
 } as const;
 
 /** The body of the model before the test sketch, which every object of it belongs to. */
@@ -110,7 +112,9 @@ export const TEST_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map<NameId, Vie
   [MODEL.vertex, { kind: 'vertex', bodies: MODEL_BODIES }],
   [MODEL.line, { kind: 'edge', curve: 'line', bodies: MODEL_BODIES }],
   [MODEL.circle, { kind: 'edge', curve: 'circle', bodies: MODEL_BODIES }],
-  [MODEL.face, { kind: 'face', bodies: MODEL_BODIES }],
+  [MODEL.face, { kind: 'face', planar: true, bodies: MODEL_BODIES }],
+  [MODEL.curvedFace, { kind: 'face', planar: false, bodies: MODEL_BODIES }],
+  [MODEL.plane, { kind: 'plane' }],
   [MODEL.ellipse, { kind: 'edge', curve: 'ellipse', bodies: MODEL_BODIES }],
   [MODEL.spline, { kind: 'sketchCurve', curve: 'nurbs' }],
   [MODEL.splineEnd, { kind: 'sketchPoint' }],
@@ -118,3 +122,32 @@ export const TEST_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map<NameId, Vie
 
 /** The lookup of the test sketch with the model before it. */
 export const MODEL_LOOKUP: SketchLookup = lookupSketch(TEST_SKETCH, TEST_OUTSIDE);
+
+/** The planes of the frame of the test sketch made spatial, by the base plane each is. */
+export const FRAME_PLANES = { Top: 61, Right: 62, Front: 63 } as const;
+
+/** The test sketch as a 3D sketch: the same objects, and the planes of its frame. */
+export const SPATIAL_SKETCH: Revived<SketchView> = {
+  ...TEST_SKETCH,
+  space: 'spatial',
+  entities: [
+    ...TEST_SKETCH.entities,
+    ...(
+      [
+        ['Top', [0, 0, 1]],
+        ['Right', [1, 0, 0]],
+        ['Front', [0, 1, 0]],
+      ] as const
+    ).map(([base, normal]) => ({
+      name: FRAME_PLANES[base],
+      geometry: { type: 'fixedPlane' as const, origin: [0, 0, 0] as const, normal, base },
+      construction: true,
+      defined: true,
+      polylines: [],
+      derivation: null,
+    })),
+  ],
+};
+
+/** The lookup of the 3D test sketch with the model before it. */
+export const SPATIAL_LOOKUP: SketchLookup = lookupSketch(SPATIAL_SKETCH, TEST_OUTSIDE);

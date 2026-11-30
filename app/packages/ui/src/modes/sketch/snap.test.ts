@@ -6,7 +6,7 @@ import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from './constrai
 import { type Candidate, chooseCandidate, placementOps } from './dimensions';
 import { gridStep } from './grid';
 import { EMPTY_INDEX, type ScreenCurve, type ScreenIndex } from './screen-index';
-import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP } from './sketch.fixture';
+import { FRAME_PLANES, LINE_1, MODEL, MODEL_LOOKUP, SPATIAL_LOOKUP, TEST_LOOKUP } from './sketch.fixture';
 import {
   hitTest,
   INFERENCE_PX,
@@ -113,6 +113,9 @@ const model: ModelPick = (at) =>
     : Math.abs(at.y - 40) <= CURVE_PICK_RADIUS
       ? { kind: 'curve', name: MODEL.line, position: [at.x, -40, 0] }
       : { kind: 'face', name: MODEL.face, position: [at.x, -at.y, 0] };
+
+/** A model with nothing but the construction plane 208 under every screen point. */
+const planeModel: ModelPick = (at) => ({ kind: 'plane', name: MODEL.plane, position: [at.x, -at.y, 0] });
 
 /** A horizontal curve 200 at the screen row y = 40 from x = -100 to 300, with the sketch's coordinates of that view. */
 const ROW: ScreenCurve = {
@@ -503,6 +506,11 @@ describe('hitTest', () => {
     expect(hitTest({ x: 30, y: 80 }, INDEX, toSketch, model)).toEqual({ kind: 'face', name: MODEL.face });
   });
 
+  it('finds a plane of the model where nothing of the sketch lies, as a face', () => {
+    expect(hitTest({ x: 30, y: 80 }, INDEX, toSketch, planeModel)).toEqual({ kind: 'plane', name: MODEL.plane });
+    expect(hitTest({ x: 1, y: 1 }, INDEX, toSketch, planeModel)).toEqual({ kind: 'point', name: 1 });
+  });
+
   it('finds labels before points and points before curves', () => {
     expect(hitTest({ x: 70, y: -25 }, INDEX, toSketch)).toEqual({ kind: 'label', constraint: 13 });
     expect(hitTest({ x: 1, y: 1 }, INDEX, toSketch)).toEqual({ kind: 'point', name: 1 });
@@ -781,6 +789,51 @@ describe('constraintOps with the model before the sketch', () => {
     ]);
     expect(withModel('tangent', [LINE_1, MODEL.ellipse])).toEqual([]);
     expect(withModel('pointOnCurve', [3, MODEL.face])).toEqual([]);
+  });
+});
+
+/** The operations of a kind on a selection of the 3D test sketch and the model, constraints as constraints. */
+function inSpace(kind: ConstraintKind, selection: readonly number[]) {
+  return constraintOps(kind, selection, SPATIAL_LOOKUP).map((op) => (op.type === 'addConstraint' ? op.constraint : op));
+}
+
+describe('constraintOps on a plane', () => {
+  it('puts points and lines on a plane of the frame, a construction plane or a planar face', () => {
+    for (const plane of [FRAME_PLANES.Top, MODEL.plane, MODEL.face]) {
+      for (const selection of [
+        [3, LINE_1, plane],
+        [plane, 3, LINE_1],
+      ]) {
+        expect(inSpace('onPlane', selection)).toEqual([
+          { type: 'pointOnPlane', point: ref(3), plane: ref(plane) },
+          { type: 'lineOnPlane', line: ref(LINE_1), plane: ref(plane) },
+        ]);
+      }
+    }
+  });
+
+  it('puts nothing on a curved face, on two planes, or what is fixed or no point or line', () => {
+    for (const selection of [
+      [3, MODEL.curvedFace],
+      [3, FRAME_PLANES.Top, MODEL.plane],
+      [TEST_LOOKUP.origin, FRAME_PLANES.Top],
+      [MODEL.vertex, FRAME_PLANES.Top],
+      [MODEL.line, MODEL.plane],
+      [8, FRAME_PLANES.Top],
+      [6, FRAME_PLANES.Top],
+      [13, FRAME_PLANES.Top],
+      [FRAME_PLANES.Top],
+      [3],
+    ]) {
+      expect(inSpace('onPlane', selection)).toEqual([]);
+    }
+  });
+
+  it('relates a plane by nothing else', () => {
+    for (const kind of CONSTRAINT_KINDS.filter((other) => other !== 'onPlane')) {
+      expect([kind, inSpace(kind, [3, FRAME_PLANES.Top])]).toEqual([kind, []]);
+      expect([kind, inSpace(kind, [LINE_1, MODEL.plane])]).toEqual([kind, []]);
+    }
   });
 });
 

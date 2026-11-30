@@ -1,6 +1,6 @@
 # Curves in space: 3D sketch, helix, bridge curve and spline editing
 
-**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`), 1.3 (`083063c73`, `fe0233743`), 1.4.1 (`ba3a61868`), the main part of 1.4.2 of step 1 (principle 7 and the fixed curve, signed off 2026-11-29), 1.5.1 (`f144d70f8`), 1.5.2 (`119a6fd89`) and 1.6.1. Next: the open point 3 of 1.4.2 (on a plane, principle 8, proposed) and 1.6.2 (rows 3 and 4 of principle 5, measured), both to be signed off.
+**Status:** signed off (2026-11-29), with the rows of a constraint in d dimensions and principle 6 (the corner always kept, two lines first). Built: the end of a spline on Escape (`48af06384`), increments 1.1 (`61e4edfe0`), 1.2 (`bb317f90e`), 1.3 (`083063c73`, `fe0233743`), 1.4.1 (`ba3a61868`), the main part of 1.4.2 of step 1 (principle 7 and the fixed curve, signed off 2026-11-29), 1.5.1 (`f144d70f8`), 1.5.2 (`119a6fd89`), 1.6.1 (`a6c56c43d`) and the open point 3 of 1.4.2 (on a plane, principle 8, signed off 2026-11-30). Next: 1.6.2 (rows 3 and 4 of principle 5, measured) and step 2 (the helix, row 2 of principle 5 measured), both to be signed off.
 
 ## Goal
 
@@ -169,7 +169,7 @@ Signed off (2026-11-29): the file as above, tangency with a fixed curve only at 
 
 ### 8. A plane enters a spatial sketch as a fixed plane
 
-**Proposed (2026-11-30), not signed off.** The table of principle 1 has the relation "on a plane": a point or a line of a spatial sketch on a plane of the model or on x = 0, y = 0, z = 0 of the frame. The frame of a spatial sketch is that of the world, so its planes x = 0, y = 0 and z = 0 are the base planes Right, Front and Top: one source of planes, not two.
+**Signed off (2026-11-30).** The table of principle 1 has the relation "on a plane": a point or a line of a spatial sketch on a plane of the model or on x = 0, y = 0, z = 0 of the frame. The frame of a spatial sketch is that of the world, so its planes x = 0, y = 0 and z = 0 are the base planes Right, Front and Top: one source of planes, not two.
 
 **A plane enters a spatial sketch as a curve does, by a derivation: the derivation `Plane` of a plane choice (`PlaneChoice`, the same choice a planar sketch is placed by) yields a fixed plane, a derived entity that carries the plane (its origin and unit normal in the frame of the sketch) and is replaced by the plane of its source at every sync.** The relation `OnPlane` takes an object of the sketch and a fixed plane; its rows are the components of its points across the plane.
 
@@ -187,9 +187,11 @@ Signed off (2026-11-29): the file as above, tangency with a fixed curve only at 
 | a line | 2: both of its ends |
 | an arc, a spline, a fixed curve | refused (`WrongEntityKind`) until a case needs them; an arc would take three rows (start, middle, end), a spline one per fit point and per given derivative |
 
-- **Data:** `FixedPlaneEntity { origin, normal }`, a derived entity without a curve and without points (no snap points, no regions, no path); the derivation keeps its plane choice. `ConstraintSpec::OnPlane { object, plane }`.
+- **Data:** `FixedPlaneEntity { origin, normal }`, an entity without a curve and without points (no snap points, no regions, no path); the derivation keeps its sources. `GeometricConstraint::PointOnPlane { point, plane }` and `LineOnPlane { line, plane }` (`ConstraintSpec` likewise).
+- **The planes of the frame:** a spatial sketch has the fixed planes z = 0, x = 0 and y = 0 of its frame with itself, as it has its origin: made with the sketch, named 3D Sketch n / Plane 1, 2 and 3, never removed or changed (`SketchError::Origin`), left out of the file and made again when it is read. The view of a sketch names the base plane each of them is (`EntitySpec::FixedPlane { base }`), so that a pick of Top, Front or Right in a 3D sketch is the plane of its frame. The derivation `Plane` takes construction planes and planar faces.
+- **Deviation from the sign-off:** the sign-off had the base planes enter by the derivation, as one plane choice among the others. A derivation takes references, and a base plane is none: it is no object of the state, only a value of the plane choice. The frame of a spatial sketch is that of the world, so the base planes are the planes of its frame, which the sketch has with itself as it has its origin; still one source of each plane. They need no derivation and no sync, as they never move.
 - **Solver:** no unknowns; one row per point as above, linear in the point.
-- **UI:** the relation is offered for a point or a line together with a plane of the model (a base plane, a construction plane, a planar face) in a 3D sketch; the implicit derivation is made as for a dimension to geometry of the model. The fixed plane is not drawn in the sketch (the model shows the plane).
+- **UI:** the relation is offered for points or lines together with a plane in a 3D sketch: a base plane (the plane of the frame it is), a construction plane or a planar face of the model (the implicit derivation is made as for a dimension to geometry of the model). The fixed plane is not drawn in the sketch; in a 3D sketch the model shows its base planes and construction planes, which a planar sketch hides because they would lie over its plane.
 - **Cost:** an entity kind, a derivation kind, a constraint with its rows, the protocol (version), the file, the UI relation. About the size of the fixed curve without its projection.
 
 ## Order of the work
@@ -205,7 +207,7 @@ Each step is usable on its own and leaves main green.
       2. Derivations of the model taken as they are in space (principle 7): the fixed curve with a point on it, Convert in space, the file. Done. Open:
          1. Convert of a curve whose projection is no line or conic (a B-spline edge, an intersection curve) into a planar sketch as a fixed curve of its projection: a NURBS curve projected exactly (an affine map of its parameter), a curve on a surface fitted in the plane. Done.
          2. Tangency of a line or an arc with a fixed curve at a shared end: the fixed curve takes part as the line along its unit tangent at that end (the equations of tangency take a straight direction, of a line or given). Done.
-         3. On a plane of the model (a constraint of a point of a spatial sketch).
+         3. On a plane of the model (a constraint of a point of a spatial sketch), principle 8. Done.
    5. The UI, in two parts:
       1. The command that creates a 3D sketch; a free position on the work plane through the last point (the anchor of the tool, else what it holds while dragging, else the origin), XY, YZ or ZX, the one facing the view most where the chosen one is seen edge-on, Tab for the next, marked at the pointer with its name; the axes of the frame through the last point, which the pointer follows and which make their relation (along x, y, z); a point, the middle of a line, a point of the model and a curve where they lie in space; the tools and relations a 3D sketch has (`SPATIAL_TOOLS`, along z only in space, the pierce point, the grid, the angle raster and the derivations that project only in a plane). The kernel offers no snap points of a plane in space. Done.
       2. The geometry of a dimension in space: the kernel measures it where it lies (the points of a distance and its axis x, y or z; the centre and the normal of a radius; the vertex, the start, the sweep and the normal of an angle, unsigned in space, its vertex between skew lines the middle of their nearest points), the label is an offset in space (z = 0 in a planar sketch), the distances a pair offers include the one in z. The UI draws a dimension in its plane: a radius and an angle across their normal; a distance with its dimension line through the label along its direction, the label without a place off its middle in the plane through it that faces the viewer; a free position of a 3D sketch goes on that plane while a label is placed or moved, and the distance along the one axis the pointer lies between the points in is chosen, as in the plane. A planar sketch is the case in which every normal is +z. Done.
@@ -217,6 +219,10 @@ Each step is usable on its own and leaves main green.
 5. **G2 and G3** as constraints; the **bridge** as a tool of the planar and the spatial sketch.
 
 ## Open points
+
+
+  |---|---|---|---|---|---|
+
 
   |---|---|---|---|---|
 

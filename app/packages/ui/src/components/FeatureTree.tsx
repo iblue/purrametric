@@ -18,6 +18,7 @@ import { FEATURE_MENU, PLANE_MENU } from '../commands/registry';
 import { useAppState, useNameLabel, useNameText, useTranslate, useUi, useUiContext } from '../context';
 import { FEATURES, openFeature, openPlacedOn, placementCommands } from '../features/registry';
 import { pickIntoDraft } from '../features/pages';
+import { framePlaneOf } from '../modes/sketch/sketch-model';
 import { errorMessage, warningMessage } from '../i18n/errors';
 import { messageText } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
@@ -186,6 +187,7 @@ export function FeatureTree() {
   const names = useAppState((state) => state.names);
   const views = useAppState((state) => state.views);
   const hoverPlane = useUi((state) => state.hoverPlane);
+  const sketch = useAppState((state) => state.sketch);
   const locale = useUi((state) => state.locale);
   const [bodiesOpen, setBodiesOpen] = useState(false);
   // The features whose consumed sketches and planes are shown; closed by default, as consumed input is a detail.
@@ -217,9 +219,14 @@ export function FeatureTree() {
     }
   };
 
+  // In a 3D sketch a base plane is the plane of its frame, which the user selects to put points and lines on it.
+  const framePlane = (plane: BasePlane) => (sketch === null ? null : framePlaneOf(sketch, plane));
   const basePlane = (plane: BasePlane) => {
+    const inSketch = framePlane(plane);
     if (modeKind === 'editFeature') {
       pickIntoDraft(app, ui, { kind: 'basePlane', plane });
+    } else if (modeKind === 'sketch' && inSketch !== null) {
+      app.actions.toggleSelected(inSketch);
     }
   };
 
@@ -402,6 +409,7 @@ export function FeatureTree() {
           text={t(`plane.${plane}`)}
           depth={1}
           hovered={hoverPlane === plane}
+          selected={selection.some((name) => name === framePlane(plane))}
           onClick={() => basePlane(plane)}
           onPointerEnter={() => ui.setState({ hoverPlane: plane })}
           onPointerLeave={() => ui.setState({ hoverPlane: null })}

@@ -55,16 +55,17 @@ export function sketchProfile(view: ComposedView, sketch: NameId): readonly Name
 }
 
 /**
- * What an object of a view is: a face, a vertex, a point of a sketch, or an edge or a curve of a sketch with the kind of
- * its curve. A face, an edge or a vertex names the bodies it belongs to: one, or for an edge or a vertex where bodies
- * touch, each of them.
+ * What an object of a view is: a face with whether its surface is a plane, a vertex, a point of a sketch, an edge or a
+ * curve of a sketch with the kind of its curve, or a construction plane. A face, an edge or a vertex names the bodies it
+ * belongs to: one, or for an edge or a vertex where bodies touch, each of them.
  */
 export type ViewObject =
-  | { readonly kind: 'face'; readonly bodies: ReadonlySet<NameId> }
+  | { readonly kind: 'face'; readonly planar: boolean; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'vertex'; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'edge'; readonly curve: CurveKind; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null }
-  | { readonly kind: 'sketchPoint' };
+  | { readonly kind: 'sketchPoint' }
+  | { readonly kind: 'plane' };
 
 /** Where an edge, a curve of a sketch, a vertex or a point of a sketch lies: its polylines and its middle. */
 interface ViewShape {
@@ -145,12 +146,13 @@ export function viewMiddle(view: ComposedView, name: NameId): Vec3 | null {
 const OBJECTS_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, ViewObject>>();
 
 /**
- * The faces, edges, vertices, sketch curves and points of sketches of a view by name, with the bodies of the faces,
- * edges and vertices, e.g. for what an open sketch can take from the model before it, or the body a hovered edge belongs
- * to.
+ * The faces, edges, vertices, sketch curves, points of sketches and construction planes of a view by name, with the
+ * bodies of the faces, edges and vertices, e.g. for what an open sketch can take from the model before it, or the body a
+ * hovered edge belongs to.
  *
  * # Cost
- * O(faces + edges and vertices of their meshes + sketch curves and points) the first time for a view, O(1) after.
+ * O(faces + edges and vertices of their meshes + sketch curves and points + planes) the first time for a view, O(1)
+ * after.
  */
 export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject> {
   const known = OBJECTS_OF_VIEWS.get(view);
@@ -167,7 +169,7 @@ export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject>
     return bodies;
   };
   for (const mesh of view.faces.values()) {
-    objects.set(mesh.face, { kind: 'face', bodies: bodiesAt(mesh.face, mesh.body) });
+    objects.set(mesh.face, { kind: 'face', planar: mesh.planar, bodies: bodiesAt(mesh.face, mesh.body) });
     for (const edge of mesh.edges) {
       objects.set(edge.edge, { kind: 'edge', curve: edge.curve, bodies: bodiesAt(edge.edge, mesh.body) });
     }
@@ -182,6 +184,9 @@ export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject>
     for (const { point } of sketch.points) {
       objects.set(point, { kind: 'sketchPoint' });
     }
+  }
+  for (const { name } of view.planes) {
+    objects.set(name, { kind: 'plane' });
   }
   OBJECTS_OF_VIEWS.set(view, objects);
   return objects;

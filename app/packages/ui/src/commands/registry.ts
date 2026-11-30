@@ -247,6 +247,7 @@ const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label
   midpoint: { icon: 'midpoint', label: 'constraint.midpoint', tip: 'tip.constraint.midpoint' },
   symmetric: { icon: 'symmetric', label: 'constraint.symmetric', tip: 'tip.constraint.symmetric' },
   concentric: { icon: 'concentric', label: 'constraint.concentric', tip: 'tip.constraint.concentric' },
+  onPlane: { icon: 'onPlane', label: 'constraint.onPlane', tip: 'tip.constraint.onPlane' },
 };
 
 /** The open sketch by name, with the objects of the model before it, or none if no sketch is open. */

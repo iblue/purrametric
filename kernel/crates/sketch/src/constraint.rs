@@ -83,6 +83,20 @@ pub enum GeometricConstraint<P, E> {
         /// The second point.
         b: P,
     },
+    /// A point on a plane of a spatial sketch (a [`crate::FixedPlaneEntity`]).
+    PointOnPlane {
+        /// The point.
+        point: P,
+        /// The plane.
+        plane: E,
+    },
+    /// A line on a plane of a spatial sketch: both of its ends on it.
+    LineOnPlane {
+        /// The line.
+        line: E,
+        /// The plane.
+        plane: E,
+    },
     /// Two parallel lines (in the same or in opposite directions).
     Parallel {
         /// The first line.
@@ -293,6 +307,14 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                     b: point(b)?,
                 },
                 G::DepthLine { line } => G::DepthLine { line: entity(line)? },
+                G::PointOnPlane { point: p, plane } => G::PointOnPlane {
+                    point: point(p)?,
+                    plane: entity(plane)?,
+                },
+                G::LineOnPlane { line, plane } => G::LineOnPlane {
+                    line: entity(line)?,
+                    plane: entity(plane)?,
+                },
                 G::DepthPoints { a, b } => G::DepthPoints {
                     a: point(a)?,
                     b: point(b)?,

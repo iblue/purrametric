@@ -24,6 +24,7 @@ export type BadgeSymbol =
   | 'symmetric'
   | 'pointOnCurve'
   | 'fix'
+  | 'onPlane'
   | 'angle';
 
 /** Side of a badge in CSS pixels: large enough to read its symbol and to pick it, small beside the geometry. */
@@ -68,6 +69,13 @@ const SYMBOLS: Readonly<Record<BadgeSymbol, readonly Mark[]>> = {
   horizontal: [{ type: 'line', from: [-5, 0], to: [5, 0] }],
   vertical: [{ type: 'line', from: [0, -5], to: [0, 5] }],
   // The z axis as an oblique view draws it, with the end of an arrow pointing to it.
+  onPlane: [
+    { type: 'line', from: [-6, 4], to: [2, 4] },
+    { type: 'line', from: [2, 4], to: [6, -2] },
+    { type: 'line', from: [6, -2], to: [-2, -2] },
+    { type: 'line', from: [-2, -2], to: [-6, 4] },
+    { type: 'dot', at: [0, 1] },
+  ],
   depth: [
     { type: 'line', from: [-4, 4], to: [4, -4] },
     { type: 'line', from: [4, -4], to: [0, -4] },
@@ -139,6 +147,9 @@ export function constraintSymbol(constraint: ViewConstraint): BadgeSymbol | null
     case 'depthLine':
     case 'depthPoints':
       return 'depth';
+    case 'pointOnPlane':
+    case 'lineOnPlane':
+      return 'onPlane';
     case 'equalLength':
     case 'equalRadius':
       return 'equal';

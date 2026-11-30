@@ -529,6 +529,10 @@ const BODIES = {
   pointOnCurve:
     `<path d="M3.5 17C7 8.5 17 8.5 20.5 17" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<circle cx="12" cy="10.65" r="2.6" fill="${A}" stroke="${PAPER}" stroke-width="1"/>`,
+  // A plane seen obliquely, a line lying in it.
+  onPlane:
+    `<path d="M2.5 18.5h13l6-9h-13z" stroke="${REFERENCE}" stroke-width="1.6" stroke-linejoin="round"/>` +
+    `<path d="M7 16l9.5-4.5" stroke="${A}" stroke-width="${ACTION}"/>`,
   coincident:
     `<path d="M4 19l8-7M20 19l-8-7" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<circle cx="12" cy="12" r="2.8" fill="${A}" stroke="${PAPER}" stroke-width="1"/>`,

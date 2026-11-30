@@ -172,6 +172,18 @@ describe('derivationOps', () => {
     expect(derivationOps([MODEL.vertex], MODEL_LOOKUP, { type: 'intersection' }, true)).toEqual([]);
   });
 
+  it('projects, offsets and intersects no construction plane, which has no curve', () => {
+    for (const kind of [{ type: 'convert' }, { type: 'offset', distance: 2 }, { type: 'intersection' }] as const) {
+      expect(derivationOps([MODEL.plane], MODEL_LOOKUP, kind, true)).toEqual([]);
+    }
+  });
+
+  it('takes the planes of construction planes and planar faces, not of curved faces or curves', () => {
+    expect(
+      derivationOps([MODEL.plane, MODEL.face, MODEL.curvedFace, MODEL.line], MODEL_LOOKUP, { type: 'plane' }, true),
+    ).toEqual([{ type: 'derive', kind: { type: 'plane' }, sources: [MODEL.plane, MODEL.face], construction: true }]);
+  });
+
   it('outlines faces only', () => {
     expect(derivationOps([MODEL.face, MODEL.line], MODEL_LOOKUP, { type: 'silhouette' }, true)).toEqual([
       { type: 'derive', kind: { type: 'silhouette' }, sources: [MODEL.face], construction: true },

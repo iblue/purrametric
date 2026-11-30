@@ -143,6 +143,45 @@ pub struct ChosenPlane {
 }
 
 impl ChosenPlane {
+    /// The plane of a face or a construction plane of `input`: of a face the normal out of the material and the origin
+    /// projected from a point of its plane, parallel to Z by the rule for directions (|Z × n| times the diagonal of the
+    /// box of the face at most the linear resolution); of a construction plane the z axis and the origin of its frame,
+    /// parallel to Z as decided when it was made.
+    ///
+    /// # Preconditions
+    /// `located` is a face or a construction plane of `input`, as a reference of [`PlaneChoice::KINDS`] resolves.
+    ///
+    /// # Errors
+    /// [`ParameterError::NotPlanarFace`] for a face whose surface is no plane.
+    ///
+    /// # Cost
+    /// For a face a box of it, O(lanes of the face); O(1) otherwise.
+    pub(crate) fn of_located(input: &State, located: Located) -> Result<ChosenPlane, FeatureError> {
+        match located {
+            Located::Face(f) => {
+                let face = input.world().face(f);
+                let Surface::Plane(plane) = face.surface() else {
+                    return Err(FeatureError::Parameter(ParameterError::NotPlanarFace {
+                        face: face.name().clone(),
+                    }));
+                };
+                let normal = face.normal(Vec2::ZERO);
+                let extent = face.bounding_box(&Transform::IDENTITY).diagonal();
+                let parallel_to_z = normal.is_parallel_within(Vec3::Z, extent, LINEAR_RESOLUTION);
+                Ok(ChosenPlane::through(plane.frame().origin(), normal, parallel_to_z))
+            }
+            Located::Plane(p) => {
+                let entry = input.plane_at(p);
+                Ok(ChosenPlane {
+                    normal: entry.frame.z(),
+                    origin: entry.frame.origin(),
+                    parallel_to_z: entry.parallel_to_z,
+                })
+            }
+            other => panic!("a reference of the kinds of a plane choice resolves to them, not to {other:?}"),
+        }
+    }
+
     /// The plane with the unit normal `normal` through the point `point`, its origin projected from it as
     /// (q · n) · n.
     ///
@@ -379,11 +418,8 @@ impl PlaneChoice {
     /// The plane chosen in `input`:
     ///
     /// - **Base plane:** [`BasePlane::chosen`]; `resolve` is not called.
-    /// - **Face:** the resolution `resolve` returns for the reference, of kind [`PlaneChoice::KINDS`] with
-    ///   [`crate::Need::One`]. The normal of the face out of the material and the origin projected from a point of its
-    ///   plane; a face whose surface is no plane is [`ParameterError::NotPlanarFace`]. Parallel to Z by the rule for
-    ///   directions: |Z × n| times the diagonal of the box of the face at most the linear resolution.
-    /// - **Construction plane:** the z axis and the origin of its frame, parallel to Z as decided when it was made.
+    /// - **Face or construction plane:** the resolution `resolve` returns for the reference, of kind
+    ///   [`PlaneChoice::KINDS`] with [`crate::Need::One`], as [`ChosenPlane::of_located`] takes its plane.
     ///
     /// `resolve` lets the caller resolve the reference as it must: inside a regeneration through
     /// [`crate::Regeneration`], which notes the resolution for refreshing, outside with the plain resolution.
@@ -405,29 +441,7 @@ impl PlaneChoice {
             PlaneChoice::Base(plane) => return Ok(plane.chosen()),
             PlaneChoice::On(reference) => reference,
         };
-        match resolve(reference)?.hits[0] {
-            Located::Face(f) => {
-                let face = input.world().face(f);
-                let Surface::Plane(plane) = face.surface() else {
-                    return Err(FeatureError::Parameter(ParameterError::NotPlanarFace {
-                        face: face.name().clone(),
-                    }));
-                };
-                let normal = face.normal(Vec2::ZERO);
-                let extent = face.bounding_box(&Transform::IDENTITY).diagonal();
-                let parallel_to_z = normal.is_parallel_within(Vec3::Z, extent, LINEAR_RESOLUTION);
-                Ok(ChosenPlane::through(plane.frame().origin(), normal, parallel_to_z))
-            }
-            Located::Plane(p) => {
-                let entry = input.plane_at(p);
-                Ok(ChosenPlane {
-                    normal: entry.frame.z(),
-                    origin: entry.frame.origin(),
-                    parallel_to_z: entry.parallel_to_z,
-                })
-            }
-            other => panic!("a reference of the kinds of a plane choice resolves to them, not to {other:?}"),
-        }
+        ChosenPlane::of_located(input, resolve(reference)?.hits[0])
     }
 }
 

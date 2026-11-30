@@ -177,6 +177,8 @@ pub enum DerivationKindSpec {
     Intersection,
     /// The outline of curved faces seen along the normal of the sketch (Silhouette Entities).
     Silhouette,
+    /// The planes of construction planes and planar faces in a 3D sketch, which points and lines are put on.
+    Plane,
 }
 
 /// A reference to an object of the open sketch in an operation: an existing name, or an object an earlier operation
@@ -396,6 +398,17 @@ pub enum EntitySpec<R> {
         /// The points at its start and its end; none for a closed curve.
         ends: Option<[R; 2]>,
     },
+    /// A plane of a 3D sketch, which points and lines are put on: one of the planes of its frame, which are the base
+    /// planes of the part, or one taken from a construction plane or a planar face. Only views carry it: the sketch
+    /// has the planes of its frame, a derivation takes the others, and an operation that adds one is refused.
+    FixedPlane {
+        /// A point of the plane, in the coordinates of the sketch.
+        origin: [f64; 3],
+        /// Its unit normal, in the coordinates of the sketch.
+        normal: [f64; 3],
+        /// The base plane it is, for a plane of the frame; none for one taken from the model.
+        base: Option<crate::feature::BasePlane>,
+    },
 }
 
 /// How the ends of a spline through fit points are fixed.
@@ -572,6 +585,20 @@ pub enum ConstraintSpec<R> {
         a: R,
         /// The second point.
         b: R,
+    },
+    /// A point on a plane of a 3D sketch (an entity [`EntitySpec::FixedPlane`]).
+    PointOnPlane {
+        /// The point.
+        point: R,
+        /// The plane.
+        plane: R,
+    },
+    /// A line on a plane of a 3D sketch: both of its ends on it.
+    LineOnPlane {
+        /// The line.
+        line: R,
+        /// The plane.
+        plane: R,
     },
     /// Two parallel lines.
     Parallel {

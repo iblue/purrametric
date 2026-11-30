@@ -14,7 +14,7 @@ import { directionsAt, directionsOf, directionsOn, nearestLines, type OutsideCur
 import { sketchLabels } from './labels';
 import { paintSketch } from './painter';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
-import { lookupSketch, outsideKind, type SketchLookup } from './sketch-model';
+import { framePlaneOf, lookupSketch, outsideKind, type SketchLookup } from './sketch-model';
 import {
   hitTest,
   type ModelPick,
@@ -49,8 +49,9 @@ import type { ToolContext, ToolEffect, ToolEvent, ToolInput, ToolInstance } from
 
 /**
  * What the view of the model before the sketch offers to the sketch, with what it is to the pointer there: its vertices,
- * its edges, and the points and curves of earlier sketches to snap to, dimension and constrain to, and its faces to
- * select (e.g. to convert them).
+ * its edges, and the points and curves of earlier sketches to snap to, dimension and constrain to, its faces to select
+ * (e.g. to convert them), and its construction planes to select (to put points and lines of a 3D sketch on them; a
+ * planar sketch hides them).
  */
 export const SKETCH_TARGETS: ReadonlyMap<PickKind, ModelTarget['kind']> = new Map<PickKind, ModelTarget['kind']>([
   ['vertex', 'point'],
@@ -58,10 +59,14 @@ export const SKETCH_TARGETS: ReadonlyMap<PickKind, ModelTarget['kind']> = new Ma
   ['edge', 'curve'],
   ['sketchCurve', 'curve'],
   ['face', 'face'],
+  ['plane', 'plane'],
 ]);
 
-/** The kinds of objects the viewer picks while a sketch is open. */
-export const SKETCH_PICKABLE: readonly PickKind[] = [...SKETCH_TARGETS.keys()];
+/**
+ * The kinds of objects the viewer picks while a sketch is open: those of the model, and the base planes, which a 3D
+ * sketch shows as the planes of its frame (a planar sketch hides them).
+ */
+export const SKETCH_PICKABLE: readonly PickKind[] = [...SKETCH_TARGETS.keys(), 'basePlane'];
 
 /**
  * The sketch controller.
@@ -180,14 +185,21 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     },
   });
 
-  /** The objects of the model under a screen position, where they are seen in the sketch's plane. */
+  /**
+   * The objects of the model under a screen position, where they are seen in the sketch's plane; a base plane as the
+   * plane of the frame of a 3D sketch it is.
+   */
   const modelPickOf =
     (open: Revived<SketchView>): ModelPick =>
     (at: ScreenPoint) => {
       const hit = viewer.pick(at);
       // On the Debug tab the viewer picks debug shapes as well.
-      if (hit === null || hit.kind === 'basePlane' || hit.kind === 'origin' || hit.kind === 'debug') {
+      if (hit === null || hit.kind === 'origin' || hit.kind === 'debug') {
         return null;
+      }
+      if (hit.kind === 'basePlane') {
+        const name = framePlaneOf(open, hit.plane);
+        return name === null ? null : { kind: 'plane', name, position: worldToSketch(open.frame, hit.point) };
       }
       const kind = SKETCH_TARGETS.get(hit.kind);
       if (kind === undefined) {

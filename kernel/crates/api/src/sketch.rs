@@ -18,6 +18,7 @@ use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, NearestPlace, Vec2, Vec3, compare_exact};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
+use pm_protocol::feature::BasePlane;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint};
 use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionView,
@@ -28,9 +29,9 @@ use pm_protocol::sketch::{
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry,
     EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FILLET_CREATES, FIRST_YIELDED,
-    GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape,
-    Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent,
-    TextEntity, ValueConstraint as V, snap_points,
+    FramePlane, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity,
+    Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace,
+    TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -92,8 +93,9 @@ pub fn sketch_edits(ops: &[SketchOp], names: &NameTable, scope: SketchScope<'_>)
 /// What an operation refers to outside the sketch.
 #[derive(Clone, Debug, PartialEq)]
 enum Outside {
-    /// An object, which stands for its projection.
-    Object(Name),
+    /// An object, which stands for its reference geometry of a kind: its projection (`Convert`), or where the operation
+    /// takes a plane, the plane of a construction plane or a planar face (`Plane`).
+    Object(Name, DerivationKind),
     /// The point where a curve pierces the plane of the sketch, the one nearest to a point of the sketch.
     Pierce {
         /// The curve.
@@ -108,9 +110,10 @@ enum Outside {
 /// # Errors
 /// [`Refusal::BadRequest`] for a name the session did not give.
 fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<Outside>, Refusal> {
-    let mut references: Vec<WireRef> = Vec::new();
+    let mut references: Vec<(WireRef, DerivationKind)> = Vec::new();
     for op in ops {
         let mut nested = Vec::new();
+        let mut planes = Vec::new();
         let mut collect = |r: &WireRef| {
             nested.push(*r);
             Ok::<(), Infallible>(())
@@ -126,6 +129,11 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
                 geometry: EntitySpec::FixedCurve { ends },
                 ..
             } => nested.extend(ends.iter().flatten()),
+            // A fixed plane is refused when its edit is made; it refers to nothing.
+            SketchOp::AddEntity {
+                geometry: EntitySpec::FixedPlane { .. },
+                ..
+            } => {}
             SketchOp::AddEntity { geometry, .. } => {
                 let Ok(_) = entity_of(geometry, &mut collect, |_, _| {
                     unreachable!("a text is collected by its points above")
@@ -133,6 +141,15 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             }
             SketchOp::AddShape { shape, .. } => {
                 let Ok(_) = shape_of(shape, &mut collect, |_, _| Ok(()));
+            }
+            // The plane a point or a line is put on is a plane, of the sketch or taken from the model.
+            SketchOp::AddConstraint {
+                constraint:
+                    ConstraintSpec::PointOnPlane { point: object, plane }
+                    | ConstraintSpec::LineOnPlane { line: object, plane },
+            } => {
+                nested.push(*object);
+                planes.push(*plane);
             }
             SketchOp::AddConstraint { constraint } => {
                 let Ok(_) = constraint_of(constraint, &mut collect);
@@ -154,14 +171,15 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             SketchOp::Extend { entity, end, target } => nested.extend([*entity, *end, *target]),
             SketchOp::AddPoint { .. } | SketchOp::Derive { .. } => {}
         }
-        references.extend(nested);
+        references.extend(nested.into_iter().map(|r| (r, DerivationKind::Convert)));
+        references.extend(planes.into_iter().map(|r| (r, DerivationKind::Plane)));
     }
     let mut found: Vec<Outside> = Vec::new();
-    for reference in references {
+    for (reference, kind) in references {
         let used = match reference {
             WireRef::Name { name } | WireRef::PointOf { curve: name, .. } => {
                 let name = known(name, names)?;
-                sketch.object(&name).is_err().then_some(Outside::Object(name))
+                sketch.object(&name).is_err().then_some(Outside::Object(name, kind))
             }
             WireRef::Pierce { curve, near } => Some(Outside::Pierce {
                 curve: known(curve, names)?,
@@ -189,8 +207,8 @@ struct Implicit {
 struct Translation<'a> {
     scope: SketchScope<'a>,
     names: &'a NameTable,
-    /// The objects whose projection the sketch has, with it.
-    reused: Vec<(Name, Name)>,
+    /// The objects whose reference geometry of a kind the sketch has, with the kind and the yielded object.
+    reused: Vec<(Name, DerivationKind, Name)>,
     implicit: Vec<Implicit>,
     /// The points where curves pierce the plane that the batch refers to, as they are used ([`Outside::Pierce`]).
     pierces: Vec<(Outside, SketchRef)>,
@@ -212,7 +230,7 @@ impl<'a> Translation<'a> {
             pierces: Vec::new(),
         };
         for used in outside {
-            let (Outside::Object(name) | Outside::Pierce { curve: name, .. }) = &used;
+            let (Outside::Object(name, _) | Outside::Pierce { curve: name, .. }) = &used;
             if scope.input.locate(name).is_none() {
                 return Err(Refusal::BadRequest(format!(
                     "{} is no object of the sketch or before it",
@@ -220,9 +238,9 @@ impl<'a> Translation<'a> {
                 )));
             }
             match &used {
-                Outside::Object(name) => match reference_geometry(scope.sketch, name) {
-                    Some(yielded) => translation.reused.push((name.clone(), yielded)),
-                    None => translation.take(DerivationKind::Convert, name)?,
+                Outside::Object(name, kind) => match reference_derivation(scope.sketch, *kind, name) {
+                    Some((yielded, _)) => translation.reused.push((name.clone(), *kind, yielded)),
+                    None => translation.take(*kind, name)?,
                 },
                 Outside::Pierce { curve, near } => {
                     let point = translation.pierce(curve, near)?;
@@ -323,13 +341,29 @@ impl<'a> Translation<'a> {
                 position: Vec3::from(*position),
             },
             SketchOp::AddEntity {
-                geometry: EntitySpec::FixedCurve { .. },
+                geometry: EntitySpec::FixedCurve { .. } | EntitySpec::FixedPlane { .. },
                 ..
             } => {
                 return Err(Refusal::BadRequest(
-                    "a fixed curve is taken from the model by a derivation; no operation adds one".to_string(),
+                    "a fixed curve or plane is taken from the model by a derivation; no operation adds one".to_string(),
                 ));
             }
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::PointOnPlane { point, plane },
+            } => SketchEdit::AddConstraint {
+                constraint: Constraint::Geometric(G::PointOnPlane {
+                    point: r(point)?,
+                    plane: self.plane_reference(plane, at, ops)?,
+                }),
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::LineOnPlane { line, plane },
+            } => SketchEdit::AddConstraint {
+                constraint: Constraint::Geometric(G::LineOnPlane {
+                    line: r(line)?,
+                    plane: self.plane_reference(plane, at, ops)?,
+                }),
+            },
             SketchOp::AddEntity { geometry, construction } => SketchEdit::AddEntity {
                 geometry: entity_of(geometry, r, |text, font| text_content(text, font, self.scope.fonts))?,
                 construction: *construction,
@@ -427,7 +461,7 @@ impl<'a> Translation<'a> {
     /// derivations.
     fn reference(&self, reference: &WireRef, at: usize, ops: &[SketchOp]) -> Result<SketchRef, Refusal> {
         match *reference {
-            WireRef::Name { name } => self.named(known(name, self.names)?),
+            WireRef::Name { name } => self.named(known(name, self.names)?, DerivationKind::Convert),
             WireRef::Created { op, index } => {
                 let earlier = usize::try_from(op).ok().filter(|&op| op < at);
                 let Some(edit) = earlier else {
@@ -461,6 +495,20 @@ impl<'a> Translation<'a> {
         }
     }
 
+    /// The reference of the plane of operation `at` that a point or a line is put on: a plane of the sketch, or the
+    /// fixed plane of an object outside it (see [`Outside::Object`]); other references as [`Translation::reference`].
+    ///
+    /// # Errors
+    /// Those of [`Translation::reference`].
+    fn plane_reference(&self, reference: &WireRef, at: usize, ops: &[SketchOp]) -> Result<SketchRef, Refusal> {
+        match *reference {
+            WireRef::Name { name } => self.named(known(name, self.names)?, DerivationKind::Plane),
+            WireRef::Created { .. } | WireRef::PointOf { .. } | WireRef::Pierce { .. } => {
+                self.reference(reference, at, ops)
+            }
+        }
+    }
+
     /// The reference of a point a curve is built on: the point of an entity of the sketch, or the point of the
     /// reference geometry of an object outside it, keyed by its role and the object as the projection keys it.
     ///
@@ -486,8 +534,13 @@ impl<'a> Translation<'a> {
             CurvePoint::Mid => Token::Mid,
         };
         let key = DerivedKey::new(token, vec![curve.clone()]);
-        if self.reused.iter().any(|(n, _)| *n == curve) {
-            let (_, derivation) = reference_derivation(self.scope.sketch, &curve).ok_or_else(missing)?;
+        if self
+            .reused
+            .iter()
+            .any(|(n, kind, _)| *n == curve && *kind == DerivationKind::Convert)
+        {
+            let (_, derivation) =
+                reference_derivation(self.scope.sketch, DerivationKind::Convert, &curve).ok_or_else(missing)?;
             let yielded = derivation.yielded_name(&key);
             self.scope.sketch.object(&yielded).map_err(|_| missing())?;
             return Ok(SketchRef::Name(yielded));
@@ -502,29 +555,24 @@ impl<'a> Translation<'a> {
         })
     }
 
-    /// The reference of a name: the object of the sketch, or the reference geometry of an object outside it, which is
-    /// the first object its derivation yields (the entity of an edge or an entity, the point of a vertex or a point).
-    fn named(&self, name: Name) -> Result<SketchRef, Refusal> {
+    /// The reference of a name: the object of the sketch, or the reference geometry of `kind` of an object outside it,
+    /// which is the first object its derivation yields (the entity of an edge or an entity, the point of a vertex or a
+    /// point, the plane of a construction plane or a face).
+    fn named(&self, name: Name, kind: DerivationKind) -> Result<SketchRef, Refusal> {
         if self.scope.sketch.object(&name).is_ok() {
             return Ok(SketchRef::Name(name));
         }
-        if let Some((_, yielded)) = self.reused.iter().find(|(n, _)| *n == name) {
+        if let Some((_, _, yielded)) = self.reused.iter().find(|(n, k, _)| *n == name && *k == kind) {
             return Ok(SketchRef::Name(yielded.clone()));
         }
         let (edit, _) = self
-            .taken(DerivationKind::Convert, &name)
+            .taken(kind, &name)
             .expect("every name outside the sketch has its reference geometry or an implicit derivation");
         Ok(SketchRef::Created {
             edit,
             index: FIRST_YIELDED,
         })
     }
-}
-
-/// The yielded object of the implicit derivation the sketch already has from the object named `source`: a derivation
-/// `Convert` as construction geometry of that object alone, and what it projected from it.
-fn reference_geometry(sketch: &Sketch, source: &Name) -> Option<Name> {
-    reference_derivation(sketch, source).map(|(yielded, _)| yielded)
 }
 
 /// The index of point `at` of what a new derivation yields among the objects its edit creates.
@@ -545,16 +593,26 @@ fn reference_derivations<'s>(
         .filter(move |d| d.kind == kind && d.construction && d.sources.len() == 1 && d.sources[0].name() == source)
 }
 
-/// The implicit derivation the sketch has from the object named `source`, with what it projected from it: see
-/// [`reference_geometry`].
-fn reference_derivation<'s>(sketch: &'s Sketch, source: &'s Name) -> Option<(Name, &'s Derivation)> {
-    reference_derivations(sketch, DerivationKind::Convert, source)
-        .map(|d| {
-            (
-                d.yielded_name(&DerivedKey::new(Token::Projected, vec![source.clone()])),
-                d,
-            )
-        })
+/// The implicit derivation of `kind` the sketch already has from the object named `source` (as construction geometry
+/// of that object alone), with the first object it yields from it, which an operation takes for the object: what
+/// `Convert` projected from it, keyed `Projected`, or the plane `Plane` took from it, keyed `Plane`.
+///
+/// # Preconditions
+/// `kind` is `Convert` or `Plane`, the kinds of reference geometry.
+fn reference_derivation<'s>(
+    sketch: &'s Sketch,
+    kind: DerivationKind,
+    source: &'s Name,
+) -> Option<(Name, &'s Derivation)> {
+    let role = match kind {
+        DerivationKind::Convert => Token::Projected,
+        DerivationKind::Plane => Token::Plane,
+        DerivationKind::Offset { .. } | DerivationKind::Intersection | DerivationKind::Silhouette => {
+            panic!("reference geometry is a projection or a plane, not {kind:?}")
+        }
+    };
+    reference_derivations(sketch, kind, source)
+        .map(|d| (d.yielded_name(&DerivedKey::new(role, vec![source.clone()])), d))
         .find(|(yielded, _)| sketch.object(yielded).is_ok())
 }
 
@@ -627,6 +685,7 @@ fn kernel_kind(kind: DerivationKindSpec) -> Result<DerivationKind, Refusal> {
         }
         DerivationKindSpec::Intersection => DerivationKind::Intersection,
         DerivationKindSpec::Silhouette => DerivationKind::Silhouette,
+        DerivationKindSpec::Plane => DerivationKind::Plane,
     })
 }
 
@@ -637,6 +696,17 @@ fn kind_spec(kind: DerivationKind) -> DerivationKindSpec {
         DerivationKind::Offset { distance } => DerivationKindSpec::Offset { distance },
         DerivationKind::Intersection => DerivationKindSpec::Intersection,
         DerivationKind::Silhouette => DerivationKindSpec::Silhouette,
+        DerivationKind::Plane => DerivationKindSpec::Plane,
+    }
+}
+
+/// The base plane of the part a plane of the frame of a 3D sketch is: the frame of a 3D sketch is that of the world, so
+/// z = 0 is Top, x = 0 Right and y = 0 Front.
+pub(crate) fn base_plane_of(plane: FramePlane) -> BasePlane {
+    match plane {
+        FramePlane::Xy => BasePlane::Top,
+        FramePlane::Yz => BasePlane::Right,
+        FramePlane::Zx => BasePlane::Front,
     }
 }
 
@@ -699,8 +769,7 @@ pub fn dimension_candidates(
     let outside: Vec<Outside> = picked
         .iter()
         .filter(|n| scope.sketch.object(n).is_err())
-        .cloned()
-        .map(Outside::Object)
+        .map(|n| Outside::Object(n.clone(), DerivationKind::Convert))
         .collect();
     let (measured, back) = {
         let translation = Translation::new(scope, names, outside)?;
@@ -719,7 +788,7 @@ pub fn dimension_candidates(
             .collect();
         let objects = picked
             .iter()
-            .map(|pick| match translation.named(pick.clone())? {
+            .map(|pick| match translation.named(pick.clone(), DerivationKind::Convert)? {
                 SketchRef::Name(name) => Ok(name),
                 SketchRef::Created { edit, index } => Ok(created[edit][index].clone()),
             })
@@ -952,8 +1021,8 @@ fn entity_of<R, Q, X>(
             top: r(top)?,
             content: content(text, font)?,
         }),
-        EntitySpec::FixedCurve { .. } => {
-            panic!("no fixed curve reaches the geometry of an operation: its operation is refused before")
+        EntitySpec::FixedCurve { .. } | EntitySpec::FixedPlane { .. } => {
+            panic!("no fixed curve or plane reaches the geometry of an operation: its operation is refused before")
         }
     })
 }
@@ -1058,8 +1127,13 @@ fn shape_of<R, Q, T, X>(
     })
 }
 
-/// The wire form of the geometry of an entity, with `r` translating each point.
-fn entity_spec<Q, R>(geometry: &EntityGeometry<Q>, mut r: impl FnMut(&Q) -> R) -> EntitySpec<R> {
+/// The wire form of the geometry of an entity, with `r` translating each point and `base` the base plane a plane of the
+/// frame is.
+fn entity_spec<Q, R>(
+    geometry: &EntityGeometry<Q>,
+    base: Option<BasePlane>,
+    mut r: impl FnMut(&Q) -> R,
+) -> EntitySpec<R> {
     match geometry {
         EntityGeometry::Point(p) => EntitySpec::Point { point: r(&p.point) },
         EntityGeometry::Line(l) => EntitySpec::Line {
@@ -1103,6 +1177,11 @@ fn entity_spec<Q, R>(geometry: &EntityGeometry<Q>, mut r: impl FnMut(&Q) -> R) -
         EntityGeometry::FixedCurve(f) => EntitySpec::FixedCurve {
             ends: f.ends.as_ref().map(|[a, b]| [r(a), r(b)]),
         },
+        EntityGeometry::FixedPlane(p) => EntitySpec::FixedPlane {
+            origin: p.origin.into(),
+            normal: p.normal.into(),
+            base,
+        },
     }
 }
 
@@ -1119,6 +1198,14 @@ fn constraint_of<R, Q: Clone, X>(
         S::VerticalPoints { a, b } => Constraint::Geometric(G::VerticalPoints { a: r(a)?, b: r(b)? }),
         S::DepthLine { line } => Constraint::Geometric(G::DepthLine { line: r(line)? }),
         S::DepthPoints { a, b } => Constraint::Geometric(G::DepthPoints { a: r(a)?, b: r(b)? }),
+        S::PointOnPlane { point, plane } => Constraint::Geometric(G::PointOnPlane {
+            point: r(point)?,
+            plane: r(plane)?,
+        }),
+        S::LineOnPlane { line, plane } => Constraint::Geometric(G::LineOnPlane {
+            line: r(line)?,
+            plane: r(plane)?,
+        }),
         S::Parallel { line_a, line_b } => Constraint::Geometric(G::Parallel {
             line_a: r(line_a)?,
             line_b: r(line_b)?,
@@ -1223,6 +1310,14 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
             G::VerticalPoints { a, b } => S::VerticalPoints { a: r(a), b: r(b) },
             G::DepthLine { line } => S::DepthLine { line: r(line) },
             G::DepthPoints { a, b } => S::DepthPoints { a: r(a), b: r(b) },
+            G::PointOnPlane { point, plane } => S::PointOnPlane {
+                point: r(point),
+                plane: r(plane),
+            },
+            G::LineOnPlane { line, plane } => S::LineOnPlane {
+                line: r(line),
+                plane: r(plane),
+            },
             G::Parallel { line_a, line_b } => S::Parallel {
                 line_a: r(line_a),
                 line_b: r(line_b),
@@ -1387,7 +1482,11 @@ pub fn sketch_view(
         .entities()
         .map(|(id, e)| SketchEntityView {
             name: names.id(&e.name),
-            geometry: entity_spec(&sketch.named_geometry(id), |p| names.id(p)),
+            geometry: entity_spec(
+                &sketch.named_geometry(id),
+                sketch.frame_plane_of(id).map(base_plane_of),
+                |p| names.id(p),
+            ),
             construction: e.construction,
             defined: analysis.is_determined(&e.name),
             polylines: entity_polylines(sketch, id, default_quality())

@@ -389,7 +389,8 @@ fn middle_and_centre(name: &Name, curve: &SnapCurve, points: &mut Vec<SnapPoint>
         | EntityGeometry::EllipticalArc(_)
         | EntityGeometry::InterpolatingSpline(_)
         | EntityGeometry::Text(_)
-        | EntityGeometry::FixedCurve(_) => {}
+        | EntityGeometry::FixedCurve(_)
+        | EntityGeometry::FixedPlane(_) => {}
     }
 }
 

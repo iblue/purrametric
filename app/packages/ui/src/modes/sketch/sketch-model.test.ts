@@ -4,13 +4,16 @@ import { describe, expect, it } from 'vitest';
 import {
   constrainedNames,
   entityPoints,
+  framePlaneOf,
+  framePlanesAsBase,
   hasTwoEnds,
+  isPlane,
   lookupSketch,
   outsideKind,
   piecesThrough,
   type ViewConstraint,
 } from './sketch-model';
-import { LINE_1, TEST_SKETCH } from './sketch.fixture';
+import { FRAME_PLANES, LINE_1, MODEL, SPATIAL_LOOKUP, SPATIAL_SKETCH, TEST_SKETCH } from './sketch.fixture';
 
 describe('constrainedNames', () => {
   it('lists the objects of a relation in the order of its fields', () => {
@@ -125,9 +128,10 @@ describe('hasTwoEnds', () => {
 describe('outsideKind', () => {
   const BODIES = new Set([1]);
 
-  it('takes a vertex as a point and a face as nothing', () => {
+  it('takes a vertex as a point, and a face and a construction plane as nothing', () => {
     expect(outsideKind({ kind: 'vertex', bodies: BODIES })).toBe('point');
-    expect(outsideKind({ kind: 'face', bodies: BODIES })).toBeNull();
+    expect(outsideKind({ kind: 'face', planar: true, bodies: BODIES })).toBeNull();
+    expect(outsideKind({ kind: 'plane' })).toBeNull();
   });
 
   it('takes a point of an earlier sketch as a point, as a vertex', () => {
@@ -144,5 +148,46 @@ describe('outsideKind', () => {
     expect(outsideKind({ kind: 'edge', curve: 'nurbs', bodies: BODIES })).toBeNull();
     expect(outsideKind({ kind: 'edge', curve: 'onSurface', bodies: BODIES })).toBeNull();
     expect(outsideKind({ kind: 'sketchCurve', curve: null })).toBeNull();
+  });
+});
+
+describe('isPlane', () => {
+  it('takes the planes of the frame, construction planes and planar faces as planes', () => {
+    for (const plane of [FRAME_PLANES.Top, FRAME_PLANES.Front, MODEL.plane, MODEL.face]) {
+      expect([plane, isPlane(plane, SPATIAL_LOOKUP)]).toEqual([plane, true]);
+    }
+  });
+
+  it('takes a curved face, a curve and a point as none', () => {
+    for (const other of [MODEL.curvedFace, MODEL.line, MODEL.vertex, LINE_1, 3]) {
+      expect([other, isPlane(other, SPATIAL_LOOKUP)]).toEqual([other, false]);
+    }
+  });
+});
+
+describe('framePlaneOf', () => {
+  it('finds the plane of the frame of a 3D sketch that a base plane is', () => {
+    expect(framePlaneOf(SPATIAL_SKETCH, 'Top')).toBe(FRAME_PLANES.Top);
+    expect(framePlaneOf(SPATIAL_SKETCH, 'Right')).toBe(FRAME_PLANES.Right);
+    expect(framePlaneOf(SPATIAL_SKETCH, 'Front')).toBe(FRAME_PLANES.Front);
+  });
+
+  it('finds none in a planar sketch', () => {
+    expect(framePlaneOf(TEST_SKETCH, 'Top')).toBeNull();
+  });
+});
+
+describe('framePlanesAsBase', () => {
+  it('names the base planes the planes of the frame among the names are', () => {
+    expect(framePlanesAsBase(SPATIAL_SKETCH, [3, FRAME_PLANES.Front, MODEL.plane, FRAME_PLANES.Top])).toEqual([
+      'Top',
+      'Front',
+    ]);
+  });
+
+  it('names none without a sketch, in a planar sketch, or without a plane of the frame', () => {
+    expect(framePlanesAsBase(null, [FRAME_PLANES.Top])).toEqual([]);
+    expect(framePlanesAsBase(TEST_SKETCH, [FRAME_PLANES.Top])).toEqual([]);
+    expect(framePlanesAsBase(SPATIAL_SKETCH, [3, LINE_1])).toEqual([]);
   });
 });

@@ -163,7 +163,8 @@ impl Sketch {
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => Vec::new(),
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => Vec::new(),
         }
     }
 
@@ -253,7 +254,8 @@ impl Sketch {
                 EntityGeometry::Line(_)
                 | EntityGeometry::InterpolatingSpline(_)
                 | EntityGeometry::Text(_)
-                | EntityGeometry::FixedCurve(_) => None,
+                | EntityGeometry::FixedCurve(_)
+                | EntityGeometry::FixedPlane(_) => None,
             },
             SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
         }

@@ -261,7 +261,8 @@ impl Sketch {
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => {
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => {
                 let shift = self.placed(target - grab);
                 let geometry = &self.entity(e).geometry;
                 geometry.points().into_iter().map(|p| pull(p, at(p) + shift)).collect()

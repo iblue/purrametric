@@ -2,6 +2,7 @@
 // points an entity is built on, and the objects of the model before the sketch, which an operation can name for the
 // reference geometry the sketch takes from them (the kernel adds it).
 import type {
+  BasePlane,
   NameId,
   Revived,
   SketchConstraintView,
@@ -51,16 +52,17 @@ export const NO_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map();
 /**
  * What an object outside the sketch becomes in it, as far as the UI tells kinds apart: a vertex or a point of an earlier
  * sketch a point, an edge or a curve on a line a line, on a circle a curve with a radius, on an ellipse an ellipse; none
- * for a face, which the sketch takes only as a whole, a piece of an intersection curve or a curve on a surface, for which
- * a sketch has no entity, or a curve of no known kind (the kernel decides the details, e.g. a circle seen edge-on becomes
- * a line, and refuses what does not fit). The ends of a curve of an earlier sketch are points of that sketch, whatever
- * the kind of the curve: a curve the sketch has no entity for, e.g. a spline, still gives it its ends.
+ * for a face or a construction plane, which the sketch takes only as a whole (see `isPlane`), a piece of an intersection
+ * curve or a curve on a surface, for which a sketch has no entity, or a curve of no known kind (the kernel decides the
+ * details, e.g. a circle seen edge-on becomes a line, and refuses what does not fit). The ends of a curve of an earlier
+ * sketch are points of that sketch, whatever the kind of the curve: a curve the sketch has no entity for, e.g. a spline,
+ * still gives it its ends.
  */
 export function outsideKind(object: ViewObject): 'point' | 'line' | 'round' | 'ellipse' | null {
   if (object.kind === 'vertex' || object.kind === 'sketchPoint') {
     return 'point';
   }
-  if (object.kind === 'face') {
+  if (object.kind === 'face' || object.kind === 'plane') {
     return null;
   }
   switch (object.curve) {
@@ -75,6 +77,53 @@ export function outsideKind(object: ViewObject): 'point' | 'line' | 'round' | 'e
     case null:
       return null;
   }
+}
+
+/**
+ * Whether a name is a plane a point or a line of a 3D sketch can be put on: a fixed plane of the sketch (a plane of its
+ * frame, or one taken from the model), a construction plane or a face with a plane as its surface of the model before
+ * the sketch (the kernel takes its plane into the sketch).
+ *
+ * # Cost
+ * O(1).
+ */
+export function isPlane(name: NameId, lookup: SketchLookup): boolean {
+  if (lookup.entity(name)?.geometry.type === 'fixedPlane') {
+    return true;
+  }
+  const object = lookup.outside(name);
+  return object?.kind === 'plane' || (object?.kind === 'face' && object.planar);
+}
+
+/**
+ * The plane of the frame of a 3D sketch that a base plane of the part is (the frame of a 3D sketch is that of the
+ * world), or none in a planar sketch, which has no planes of its own.
+ *
+ * # Cost
+ * O(entities).
+ */
+export function framePlaneOf(sketch: Revived<SketchView>, plane: BasePlane): NameId | null {
+  const found = sketch.entities.find(
+    (entity) => entity.geometry.type === 'fixedPlane' && entity.geometry.base === plane,
+  );
+  return found?.name ?? null;
+}
+
+/**
+ * The base planes of the part among `names` of the open sketch, as the planes of the frame of a 3D sketch are them; none
+ * for a planar sketch, which has no planes of its own, or without a sketch.
+ *
+ * # Cost
+ * O(entities · names).
+ */
+export function framePlanesAsBase(sketch: Revived<SketchView> | null, names: readonly NameId[]): readonly BasePlane[] {
+  const planes: BasePlane[] = [];
+  for (const entity of sketch?.entities ?? []) {
+    if (entity.geometry.type === 'fixedPlane' && entity.geometry.base !== null && names.includes(entity.name)) {
+      planes.push(entity.geometry.base);
+    }
+  }
+  return planes;
 }
 
 /**
@@ -131,6 +180,8 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
       return [geometry.origin, geometry.top];
     case 'fixedCurve':
       return geometry.ends ?? [];
+    case 'fixedPlane':
+      return [];
   }
 }
 
@@ -182,6 +233,7 @@ export function letsGoOf(points: ReadonlySet<NameId>, geometry: ViewGeometry): b
     case 'ellipticalArc':
     case 'text':
     case 'fixedCurve':
+    case 'fixedPlane':
       return left === own.length;
   }
 }
@@ -208,6 +260,7 @@ export function hasTwoEnds(geometry: ViewGeometry): boolean {
     case 'circle':
     case 'ellipse':
     case 'text':
+    case 'fixedPlane':
       return false;
   }
 }
@@ -226,6 +279,7 @@ function pointsBetweenEnds(geometry: ViewGeometry): readonly NameId[] {
     case 'ellipse':
     case 'text':
     case 'fixedCurve':
+    case 'fixedPlane':
       return [];
   }
 }
@@ -307,6 +361,10 @@ export function constrainedNames(constraint: ViewConstraint): readonly NameId[] 
       return [constraint.a, constraint.b, constraint.line];
     case 'pointOnCurve':
       return [constraint.point, constraint.curve];
+    case 'pointOnPlane':
+      return [constraint.point, constraint.plane];
+    case 'lineOnPlane':
+      return [constraint.line, constraint.plane];
     case 'fix':
       return [constraint.point];
     case 'radius':

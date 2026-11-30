@@ -21,6 +21,9 @@ export function constraintKindKey(constraint: ViewConstraint): MessageKey {
     case 'depthLine':
     case 'depthPoints':
       return 'constraint.depth';
+    case 'pointOnPlane':
+    case 'lineOnPlane':
+      return 'constraint.onPlane';
     case 'pointPointDistance':
     case 'pointLineDistance':
     case 'lineLineDistance':

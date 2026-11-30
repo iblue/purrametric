@@ -75,6 +75,27 @@ pub enum EntityGeometry<P> {
     Text(TextEntity<P>),
     /// A curve taken from outside the sketch as it is, which its points do not define.
     FixedCurve(FixedCurveEntity<P>),
+    /// A plane of a spatial sketch, which points and lines are put on: one of the planes of its frame, or one taken
+    /// from outside it.
+    FixedPlane(FixedPlaneEntity),
+}
+
+/// A plane of a spatial sketch: the plane through `origin` across `normal`, in the coordinates of the sketch. It has no
+/// points and no curve; the solver has no unknowns of it, and a point or a line is put on it by a constraint.
+///
+/// Invariant: `normal` is a unit vector and `origin` is finite; the sketch is spatial; it is one of the planes of the
+/// frame of the sketch (x = 0, y = 0, z = 0, [`crate::Sketch::frame_plane`]) or belongs to a derivation (the plane of a
+/// construction plane or a planar face). Established by the sketch, which makes the planes of its frame with itself, and
+/// by the derivation that yields it.
+///
+/// # Cost
+/// 48 bytes inline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FixedPlaneEntity {
+    /// A point of the plane.
+    pub origin: Vec3,
+    /// Its unit normal.
+    pub normal: Vec3,
 }
 
 /// A curve taken from outside the sketch as it is: the curve of its source over a range, in the coordinates of the
@@ -300,7 +321,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => {
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => {
                 panic!("the entity is a line, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -321,7 +343,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => {
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => {
                 panic!("the entity is an arc, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -342,7 +365,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => {
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => {
                 panic!("the entity is a circle or an arc, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -360,7 +384,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Arc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => None,
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => None,
         }
     }
 }
@@ -378,6 +403,7 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::InterpolatingSpline(_) => Token::InterpolatingSpline,
             EntityGeometry::Text(_) => Token::Text,
             EntityGeometry::FixedCurve(_) => Token::FixedCurve,
+            EntityGeometry::FixedPlane(_) => Token::FixedPlane,
         }
     }
 
@@ -404,6 +430,7 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::InterpolatingSpline(s) => s.points.clone(),
             EntityGeometry::Text(t) => vec![t.origin.clone(), t.top.clone()],
             EntityGeometry::FixedCurve(f) => f.ends.iter().flatten().cloned().collect(),
+            EntityGeometry::FixedPlane(_) => Vec::new(),
         }
     }
 
@@ -422,7 +449,8 @@ impl<P: Clone> EntityGeometry<P> {
             | EntityGeometry::Point(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
-            | EntityGeometry::Text(_) => None,
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedPlane(_) => None,
         }
     }
 
@@ -438,7 +466,9 @@ impl<P: Clone> EntityGeometry<P> {
         let (points, inner) = match self {
             EntityGeometry::Point(p) => ([Some(p.point.clone()), None, None], none),
             EntityGeometry::Line(l) => ([Some(l.start.clone()), Some(l.end.clone()), None], none),
-            EntityGeometry::Circle(_) | EntityGeometry::Text(_) => ([None, None, None], none),
+            EntityGeometry::Circle(_) | EntityGeometry::Text(_) | EntityGeometry::FixedPlane(_) => {
+                ([None, None, None], none)
+            }
             EntityGeometry::Arc(a) => ([Some(a.start.clone()), Some(a.end.clone()), Some(a.mid.clone())], none),
             EntityGeometry::Ellipse(e) => ([Some(e.major.clone()), Some(e.minor.clone()), None], none),
             EntityGeometry::EllipticalArc(e) => {
@@ -517,6 +547,7 @@ impl<P: Clone> EntityGeometry<P> {
                     None => None,
                 },
             }),
+            EntityGeometry::FixedPlane(p) => EntityGeometry::FixedPlane(*p),
         })
     }
 
@@ -542,7 +573,7 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
     pub fn is_degenerate(&self) -> bool {
         let repeats = |p: &[&P]| (0..p.len()).any(|i| (i + 1..p.len()).any(|j| p[i] == p[j]));
         match self {
-            EntityGeometry::Point(_) => false,
+            EntityGeometry::Point(_) | EntityGeometry::FixedPlane(_) => false,
             EntityGeometry::Circle(c) => !beyond_resolution(c.radius),
             EntityGeometry::Line(l) => l.start == l.end,
             EntityGeometry::Text(t) => t.origin == t.top,
@@ -631,7 +662,8 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => None,
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => None,
         }
     }
 }

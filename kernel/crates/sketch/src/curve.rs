@@ -132,7 +132,7 @@ pub(crate) struct Degenerate;
 /// interpolation ([`NurbsCurve::interpolating`]).
 pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<PlacedCurve>, Degenerate> {
     match geometry {
-        EntityGeometry::Point(_) | EntityGeometry::Text(_) => Ok(None),
+        EntityGeometry::Point(_) | EntityGeometry::Text(_) | EntityGeometry::FixedPlane(_) => Ok(None),
         EntityGeometry::FixedCurve(f) => Ok(Some(PlacedCurve {
             curve: (*f.curve).clone(),
             t0: f.t0,

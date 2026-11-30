@@ -211,7 +211,8 @@ impl Derived {
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => None,
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => None,
         }
     }
 
@@ -366,7 +367,8 @@ impl Derived {
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => {
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => {
                 panic!("a chain holds lines and arcs")
             }
         }
@@ -511,7 +513,8 @@ impl Derived {
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_) => {
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => {
                 panic!("an arc of the chain is an arc of the yield")
             }
         }

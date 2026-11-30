@@ -40,7 +40,23 @@ a: R,
 /**
  * The second point.
  */
-b: R, } | { "type": "parallel", 
+b: R, } | { "type": "pointOnPlane", 
+/**
+ * The point.
+ */
+point: R, 
+/**
+ * The plane.
+ */
+plane: R, } | { "type": "lineOnPlane", 
+/**
+ * The line.
+ */
+line: R, 
+/**
+ * The plane.
+ */
+plane: R, } | { "type": "parallel", 
 /**
  * The first line.
  */

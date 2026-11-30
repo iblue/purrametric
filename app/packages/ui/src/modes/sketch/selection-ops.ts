@@ -3,7 +3,7 @@
 import type { DerivationKindSpec, NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
-import { entityPoints, letsGoOf, outsideKind, type SketchLookup } from './sketch-model';
+import { entityPoints, isPlane, letsGoOf, outsideKind, type SketchLookup } from './sketch-model';
 
 /**
  * The operations that delete the entities, constraints and points of the open sketch among the selection. An entity or
@@ -56,9 +56,10 @@ export function deletionOps(selection: readonly NameId[], lookup: SketchLookup):
 }
 
 /**
- * The objects of the model before the sketch among the selection that a kind of derivation takes: all of them for a
- * projection, the faces and curves (no vertices and no points of sketches) for an offset and an intersection, the faces
- * for a silhouette, as the kernel accepts them.
+ * The objects of the model before the sketch among the selection that a kind of derivation takes: all of them but the
+ * construction planes for a projection, the faces and curves (no vertices and no points of sketches) for an offset and
+ * an intersection, the faces for a silhouette, the construction planes and planar faces for a plane, as the kernel
+ * accepts them.
  *
  * # Cost
  * O(selection).
@@ -72,12 +73,14 @@ export function derivationSources(
     const object = lookup.outside(name);
     switch (kind) {
       case 'convert':
-        return object !== null;
+        return object !== null && object.kind !== 'plane';
       case 'offset':
       case 'intersection':
-        return object !== null && outsideKind(object) !== 'point';
+        return object !== null && object.kind !== 'plane' && outsideKind(object) !== 'point';
       case 'silhouette':
         return object?.kind === 'face';
+      case 'plane':
+        return object !== null && isPlane(name, lookup);
     }
   });
 }

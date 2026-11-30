@@ -7,7 +7,7 @@
 import type { NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
-import { isElliptical, isRound, type OpConstraint, outsideKind, type SketchLookup } from './sketch-model';
+import { isElliptical, isPlane, isRound, type OpConstraint, outsideKind, type SketchLookup } from './sketch-model';
 
 /** The constraints the sketcher offers on a selection. */
 export type ConstraintKind =
@@ -26,13 +26,17 @@ export type ConstraintKind =
   | 'midpoint'
   | 'symmetric'
   | 'concentric'
+  | 'onPlane'
   | 'fix';
 
 /** The constraint kinds that exist only in a planar sketch: the pierce point, where a curve meets its plane. */
 export const PLANAR_CONSTRAINTS: ReadonlySet<ConstraintKind> = new Set(['pierce']);
 
-/** The constraint kinds that exist only in a 3D sketch: along the z axis, which a planar sketch has not. */
-export const SPATIAL_CONSTRAINTS: ReadonlySet<ConstraintKind> = new Set(['depth']);
+/**
+ * The constraint kinds that exist only in a 3D sketch: along the z axis, which a planar sketch has not, and on a plane,
+ * which in a planar sketch is its own.
+ */
+export const SPATIAL_CONSTRAINTS: ReadonlySet<ConstraintKind> = new Set(['depth', 'onPlane']);
 
 /** The constraint kinds, in the order the sketcher lists them. */
 export const CONSTRAINT_KINDS: readonly ConstraintKind[] = [
@@ -51,6 +55,7 @@ export const CONSTRAINT_KINDS: readonly ConstraintKind[] = [
   'midpoint',
   'symmetric',
   'concentric',
+  'onPlane',
   'fix',
 ];
 
@@ -63,7 +68,9 @@ interface Parts {
   readonly curves: readonly NameId[];
   /** The curves that take nothing but a point on them: ellipses, arcs of them and fixed curves. */
   readonly pointOnly: readonly NameId[];
-  /** Whether the selection holds anything else (constraints, point entities, faces of the model). */
+  /** The planes that take points and lines on them (see `isPlane`). */
+  readonly planes: readonly NameId[];
+  /** Whether the selection holds anything else (constraints, point entities, faces of the model that are no plane). */
   readonly other: boolean;
   /** The objects of the selection that lie outside the sketch, in the model before it. */
   readonly outside: ReadonlySet<NameId>;
@@ -74,6 +81,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
   const lines: NameId[] = [];
   const rounds: NameId[] = [];
   const pointOnly: NameId[] = [];
+  const planes: NameId[] = [];
   const outside = new Set<NameId>();
   let other = false;
   for (const name of selection) {
@@ -83,7 +91,9 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
     if (object !== null) {
       outside.add(name);
     }
-    if (lookup.point(name) || kind === 'point') {
+    if (isPlane(name, lookup)) {
+      planes.push(name);
+    } else if (lookup.point(name) || kind === 'point') {
       points.push(name);
     } else if (geometry?.type === 'line' || kind === 'line') {
       lines.push(name);
@@ -95,7 +105,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
       other = true;
     }
   }
-  return { points, lines, rounds, curves: [...lines, ...rounds], pointOnly, other, outside };
+  return { points, lines, rounds, curves: [...lines, ...rounds], pointOnly, planes, other, outside };
 }
 
 /**
@@ -117,6 +127,8 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  *   that pierces it nowhere);
  * - midpoint: a point and a line;
  * - symmetric: two points and a line, the points mirror images of each other at the straight line through it;
+ * - on plane: one or more points and lines of the sketch, not the origin, which is fixed, and one plane (a plane of the
+ *   frame of a 3D sketch, a construction plane or a planar face of the model), each point and line on it;
  * - fix: one or more points of the sketch (each), not the origin, which is fixed.
  *
  * A kind that relates more than two objects relates each to the same one, the pivot (see `pivotPairs`), so that `n`
@@ -214,9 +226,14 @@ function conditions(
   selection: readonly NameId[],
   lookup: SketchLookup,
 ): readonly OpConstraint[] {
-  const { points, lines, rounds, curves, pointOnly, other, outside } = parts(selection, lookup);
-  // An ellipse or a fixed curve takes a point and nothing else.
-  if (other || selection.length === 0 || (pointOnly.length > 0 && kind !== 'pointOnCurve')) {
+  const { points, lines, rounds, curves, pointOnly, planes, other, outside } = parts(selection, lookup);
+  // An ellipse or a fixed curve takes a point and nothing else, a plane points and lines on it.
+  if (
+    other ||
+    selection.length === 0 ||
+    (pointOnly.length > 0 && kind !== 'pointOnCurve') ||
+    (planes.length > 0 && kind !== 'onPlane')
+  ) {
     return [];
   }
   const [lineA, lineB] = lines;
@@ -274,6 +291,20 @@ function conditions(
         mirrored !== undefined &&
         lineA !== undefined
         ? [{ type: 'symmetric', a: named(point), b: named(mirrored), line: named(lineA) }]
+        : [];
+    }
+    case 'onPlane': {
+      const [plane] = planes;
+      const onto = [...points, ...lines];
+      return plane !== undefined &&
+        planes.length === 1 &&
+        onto.length > 0 &&
+        rounds.length === 0 &&
+        onto.every((name) => !outside.has(name) && name !== lookup.origin)
+        ? [
+            ...points.map((on): OpConstraint => ({ type: 'pointOnPlane', point: named(on), plane: named(plane) })),
+            ...lines.map((on): OpConstraint => ({ type: 'lineOnPlane', line: named(on), plane: named(plane) })),
+          ]
         : [];
     }
     case 'fix':

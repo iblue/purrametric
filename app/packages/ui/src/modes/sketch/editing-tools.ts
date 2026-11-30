@@ -60,6 +60,7 @@ function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Press
     case 'label':
       return { kind: 'label', constraint: hit.constraint, at };
     case 'face':
+    case 'plane':
       return null;
     case 'point':
       return lookup.point(hit.name) ? { kind: 'point', point: hit.name, at } : null;
@@ -507,7 +508,9 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
         return { state: NO_PICKS, effects: [] };
       case 'down': {
         const { hit, position, screen } = event.input;
-        const name = hit === null || hit.kind === 'label' || hit.kind === 'face' ? null : hit.name;
+        // A face or a plane takes no dimension.
+        const name =
+          hit === null || hit.kind === 'label' || hit.kind === 'face' || hit.kind === 'plane' ? null : hit.name;
         if (name !== null && state.picks.length < 2 && !state.picks.includes(name)) {
           const picks = [...state.picks, name];
           return {
