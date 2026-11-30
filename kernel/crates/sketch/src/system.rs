@@ -117,6 +117,26 @@ impl LineColumns {
     }
 }
 
+/// A straight direction an equation takes: that of a line by its points, end − start, or a given one, the unit tangent
+/// of a fixed curve at one of its ends, which tangency there takes as the line along it.
+#[derive(Clone, Copy, Debug)]
+enum Straight {
+    /// The direction from the start to the end of a line, or between two points.
+    Line(LineColumns),
+    /// A given direction, constant through the solve.
+    Given(Vec3),
+}
+
+impl Straight {
+    /// Stage 1 of a straight direction: end − start of a line, the given vector itself without derivatives.
+    fn direction(&self, at: At<'_>) -> Spatial {
+        match self {
+            Straight::Line(line) => line.direction(at),
+            Straight::Given(d) => Spatial::constant(*d),
+        }
+    }
+}
+
 /// The columns of an arc: its centre, start, middle and end.
 #[derive(Clone, Copy, Debug)]
 struct ArcColumns {
@@ -181,12 +201,9 @@ enum Equation {
     },
     /// sign · (x[b] − x[a]) − value, on single coordinates: horizontal, vertical, distances in x and y.
     Coordinate { a: usize, b: usize, sign: f64, value: f64 },
-    /// The components of da × db / |db| across: parallel lines.
-    Parallel {
-        a: LineColumns,
-        b: LineColumns,
-        across: Across,
-    },
+    /// The components of da × db / |db| across: parallel lines, and a line tangent to a fixed curve at their shared
+    /// end.
+    Parallel { a: Straight, b: Straight, across: Across },
     /// dot(da, db) / |db|: perpendicular lines.
     Perpendicular { a: LineColumns, b: LineColumns },
     /// The components across the line of the distance of the point from the straight line through `line`: a point
@@ -230,9 +247,10 @@ enum Equation {
         round: RoundColumns,
         sign: f64,
     },
-    /// (x[to] − x[from]) · n̂ for the unit normal n̂ of the plane of the arc, in space: the centre of an arc in the
-    /// plane of its other points (from its start), a point on an arc in its plane, a line tangent to an arc in it.
-    InPlaneOfArc { from: usize, to: usize, arc: ArcColumns },
+    /// d · n̂ for a straight direction d and the unit normal n̂ of the plane of the arc, in space: the centre of an arc
+    /// in the plane of its other points (from its start), a point on an arc in its plane, a line or the tangent of a
+    /// fixed curve tangent to an arc in it.
+    InPlaneOfArc { direction: Straight, arc: ArcColumns },
     /// For the tangent t = n̂a × (p − ca) of arc a at the common point p, in space: t · n̂b (the tangent in the plane of
     /// b) and, `across_radius`, t · (p − cb) / |p − cb| (across the radius of b): two arcs tangent at p, and the first
     /// row alone for two arcs about one centre curvature continuous there.
@@ -242,9 +260,9 @@ enum Equation {
         b: ArcColumns,
         across_radius: bool,
     },
-    /// dot(point − center, d) / |d|: a line and an arc tangent at their common point.
+    /// dot(point − center, d) / |d|: a line, or the tangent of a fixed curve, and an arc tangent at their common point.
     RadiusPerpendicular {
-        line: LineColumns,
+        line: Straight,
         center: usize,
         point: usize,
     },
@@ -446,8 +464,8 @@ impl Equation {
                     .spatial(gd * sign, &d)
                     .scalar(-1.0, &radius);
             }
-            Equation::InPlaneOfArc { from, to, arc } => {
-                let q = at.point(to).minus(&at.point(from));
+            Equation::InPlaneOfArc { direction, arc } => {
+                let q = direction.direction(at);
                 let (a, b, normal) = arc.plane(at);
                 let (ga, gb) = normal.back(q.value);
                 rows.row(q.value.dot(normal.value))
@@ -766,8 +784,10 @@ impl System {
                         builder.push(
                             None,
                             Equation::InPlaneOfArc {
-                                from: arc.start,
-                                to: arc.center,
+                                direction: Straight::Line(LineColumns {
+                                    start: arc.start,
+                                    end: arc.center,
+                                }),
                                 arc,
                             },
                         );
@@ -1163,7 +1183,7 @@ impl Builder<'_> {
     /// anywhere.
     fn tangent(&mut self, owner: ConstraintId, a: EntityId, b: EntityId) {
         let common = self.common_point(a, b);
-        let equation = match (self.is_line(a), self.is_line(b)) {
+        let equation = match (self.is_straight(a), self.is_straight(b)) {
             (true, true) => match common {
                 Some(_) => self.parallel(a, b),
                 None => return self.collinear(owner, a, b),
@@ -1224,18 +1244,21 @@ impl Builder<'_> {
         round: EntityId,
         common: Option<SketchPointId>,
     ) {
-        let (l, r) = (self.line(line), self.round(round));
+        let r = self.round(round);
         let equation = match common {
             Some(p) => Equation::RadiusPerpendicular {
-                line: l,
+                line: self.straight(line, round),
                 center: r.center_column(),
                 point: self.column(p),
             },
-            None => Equation::LineTouchesRound {
-                line: l,
-                round: r,
-                sign: sign_of(self.side(l, self.at(r.center_column()))),
-            },
+            None => {
+                let l = self.line(line);
+                Equation::LineTouchesRound {
+                    line: l,
+                    round: r,
+                    sign: sign_of(self.side(l, self.at(r.center_column()))),
+                }
+            }
         };
         self.push(Some(owner), equation);
         if self.dimension == 3 {
@@ -1243,8 +1266,7 @@ impl Builder<'_> {
             self.push(
                 Some(owner),
                 Equation::InPlaneOfArc {
-                    from: l.start,
-                    to: l.end,
+                    direction: self.straight(line, round),
                     arc,
                 },
             );
@@ -1295,13 +1317,44 @@ impl Builder<'_> {
     }
 
     /// Two parallel lines: the components of da × db / |db| across `b`.
+    /// Two straight directions parallel: of two lines, or of a line and the tangent of a fixed curve at their shared
+    /// end.
     fn parallel(&self, a: EntityId, b: EntityId) -> Equation {
-        let (la, lb) = (self.line(a), self.line(b));
-        Equation::Parallel {
-            a: la,
-            b: lb,
-            across: self.across(lb),
+        let (sa, sb) = (self.straight(a, b), self.straight(b, a));
+        let across = match sb {
+            Straight::Line(lb) => self.across(lb),
+            Straight::Given(d) => self.across_direction(d),
+        };
+        Equation::Parallel { a: sa, b: sb, across }
+    }
+
+    /// The straight direction of `e` in a condition with `other`: of a line its own, of a fixed curve its unit tangent
+    /// at the end it shares with `other`.
+    ///
+    /// # Preconditions
+    /// `e` is a line, or a fixed curve that shares an end with `other`, as the kinds of a constraint are checked.
+    fn straight(&self, e: EntityId, other: EntityId) -> Straight {
+        match self.geometry(e) {
+            EntityGeometry::FixedCurve(f) => {
+                let shared = self
+                    .geometry(e)
+                    .shared_end(self.geometry(other))
+                    .expect("a fixed curve is tangent at an end it shares, as the kinds of a constraint are checked");
+                let [start, _] = f.ends.as_ref().expect("a fixed curve with a shared end has ends");
+                let t = if shared == *start { f.t0 } else { f.t1 };
+                let d = f.curve.derivatives(t, 1).at(1);
+                Straight::Given(d * (1.0 / d.length()))
+            }
+            _ => Straight::Line(self.line(e)),
         }
+    }
+
+    /// Whether `e` takes part in tangency as a straight direction: a line, or a fixed curve at an end.
+    fn is_straight(&self, e: EntityId) -> bool {
+        matches!(
+            self.geometry(e),
+            EntityGeometry::Line(_) | EntityGeometry::FixedCurve(_)
+        )
     }
 
     fn constraint(&mut self, id: ConstraintId, constraint: &Constraint<SketchPointId, EntityId>) {
@@ -1386,8 +1439,10 @@ impl Builder<'_> {
                             },
                         );
                         Equation::InPlaneOfArc {
-                            from: arc.start,
-                            to: p,
+                            direction: Straight::Line(LineColumns {
+                                start: arc.start,
+                                end: p,
+                            }),
                             arc,
                         }
                     }

@@ -7,14 +7,19 @@ use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Circle, CubicEnds, Curve, Ellipse, Frame, NurbsCurve};
 use pm_numerics::{Vec3, Vector};
 
+use pm_geometry::CurveEval;
+use pm_naming::{EntityKind, Name, Reference, Token};
+
 use crate::constraint::{Constraint, GeometricConstraint as G};
-use crate::edit::SketchEdit;
-use crate::entity::{EntityGeometry, FixedCurveEntity};
+use crate::derivation::{DerivationKind, Derived, DerivedKey};
+use crate::edit::{SketchEdit, SketchRef};
+use crate::entity::{ArcEntity, EntityGeometry, FixedCurveEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
+use crate::sketch::SketchSpace;
 use crate::system::System;
-use crate::test_support::{SOLVED, constrain, created, empty, entity, ground, sketch_name};
+use crate::test_support::{SOLVED, condition, constrain, created, empty, entity, ground, position, sketch_name};
 
 /// The step of the central difference quotients and how closely they match the rows: the error of the quotient is
 /// of the order of the step squared times the third derivative, far below the bound for curves of radii near 1.
@@ -160,6 +165,145 @@ fn a_fixed_curve_is_added_by_no_edit() {
     let _ = created(0, 0);
     assert!(matches!(
         Sketch::new_spatial(sketch_name(), ground()).edit(&[edit]),
+        Err(SketchError::WrongEntityKind(_))
+    ));
+}
+
+/// The name of model object `number`.
+fn model(number: u32) -> Name {
+    Name::numbered(None, Token::Import, number)
+}
+
+/// The edit that converts edge 1 of the model as a quarter of the tilted circle, from 0 to π/2: a fixed curve with
+/// its ends; the batch creates the derivation, the curve, then the points at its start and its end.
+fn quarter() -> SketchEdit {
+    let curve = tilted_circle();
+    let mut derived = Derived::in_space(SketchSpace::Spatial);
+    let key = |role| DerivedKey::new(role, vec![model(1)]);
+    let start = derived.point(key(Token::Start), curve.eval(0.0));
+    let end = derived.point(key(Token::End), curve.eval(std::f64::consts::FRAC_PI_2));
+    derived.entity(
+        key(Token::Projected),
+        EntityGeometry::FixedCurve(FixedCurveEntity {
+            curve: Arc::new(curve),
+            t0: 0.0,
+            t1: std::f64::consts::FRAC_PI_2,
+            ends: Some([start, end]),
+        }),
+    );
+    SketchEdit::AddDerivation {
+        kind: DerivationKind::Convert,
+        sources: vec![Reference::restore(EntityKind::Edge, model(1))],
+        construction: false,
+        derived,
+    }
+}
+
+/// A reference to the point at the start of the quarter of [`quarter`] as edit 0 creates it.
+const QUARTER_START: SketchRef = SketchRef::Created { edit: 0, index: 2 };
+const QUARTER: SketchRef = SketchRef::Created { edit: 0, index: 1 };
+
+#[test]
+fn a_line_from_the_end_of_a_fixed_curve_runs_along_its_tangent_there() {
+    let edits = vec![
+        quarter(),
+        SketchEdit::AddPoint {
+            position: Vec3::new(9.0, -3.0, 2.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: QUARTER_START,
+                end: created(1, 0),
+            }),
+            construction: false,
+        },
+        condition(G::Tangent {
+            curve_a: created(2, 0),
+            curve_b: QUARTER,
+        }),
+    ];
+    let (s, c) = Sketch::new_spatial(sketch_name(), ground())
+        .edit(&edits)
+        .expect("solves");
+    let start = tilted_circle().eval(0.0);
+    let tangent = tilted_circle().derivatives(0.0, 1).at(1);
+    let along = position(&s, &c[1][0]) - start;
+    assert!(
+        along.cross(tangent).length() < SOLVED * along.length() * tangent.length(),
+        "{along:?}"
+    );
+    // The end point keeps one freedom along the tangent: three coordinates less the two across it.
+    assert_eq!(s.analysis().degrees_of_freedom, 1);
+}
+
+#[test]
+fn an_arc_from_the_end_of_a_fixed_curve_leaves_it_along_its_tangent_in_its_plane() {
+    let edits = vec![
+        quarter(),
+        SketchEdit::AddPoint {
+            position: Vec3::new(6.0, 0.0, 4.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(6.0, 2.0, 5.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(7.5, 4.0, 4.5),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Arc(ArcEntity {
+                center: created(1, 0),
+                start: QUARTER_START,
+                mid: created(2, 0),
+                end: created(3, 0),
+            }),
+            construction: false,
+        },
+        condition(G::Tangent {
+            curve_a: QUARTER,
+            curve_b: created(4, 0),
+        }),
+    ];
+    let (s, c) = Sketch::new_spatial(sketch_name(), ground())
+        .edit(&edits)
+        .expect("solves");
+    let start = tilted_circle().eval(0.0);
+    let tangent = tilted_circle().derivatives(0.0, 1).at(1);
+    let (center, mid, end) = (position(&s, &c[1][0]), position(&s, &c[2][0]), position(&s, &c[3][0]));
+    assert!(
+        (start - center).dot(tangent).abs() < SOLVED,
+        "the radius across the tangent"
+    );
+    let normal = (mid - start).cross(end - start);
+    assert!(
+        normal.dot(tangent).abs() < SOLVED * normal.length(),
+        "the tangent in the plane of the arc"
+    );
+}
+
+#[test]
+fn a_fixed_curve_is_tangent_only_at_an_end_it_shares_and_only_to_a_line_or_an_arc() {
+    let apart = vec![
+        quarter(),
+        SketchEdit::AddPoint {
+            position: Vec3::new(9.0, -3.0, 2.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(9.0, 3.0, 2.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(1, 0),
+                end: created(2, 0),
+            }),
+            construction: false,
+        },
+        condition(G::Tangent {
+            curve_a: created(3, 0),
+            curve_b: QUARTER,
+        }),
+    ];
+    assert!(matches!(
+        Sketch::new_spatial(sketch_name(), ground()).edit(&apart),
         Err(SketchError::WrongEntityKind(_))
     ));
 }

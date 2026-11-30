@@ -301,7 +301,8 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if an entity has not the
     /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` two lines or two
-    /// arcs with a common end point); [`SketchError::OutOfRange`] for a value outside the range of the dimension
+    /// arcs with a common end point; for `Tangent` with a fixed curve a line or an arc that shares an end with it);
+    /// [`SketchError::OutOfRange`] for a value outside the range of the dimension
     /// (see [`Constraint::check_value`]); those of the solve, e.g. [`SketchError::Overconstrained`].
     pub fn add_constraint(&self, constraint: Constraint<Name, Name>) -> Result<(Sketch, Name), SketchError> {
         self.single(SketchEdit::AddConstraint {
@@ -816,6 +817,24 @@ impl Sketch {
                 | G::Collinear { line_a, line_b }
                 | G::EqualLength { line_a, line_b } => line(line_a).and(line(line_b)),
                 G::Tangent { curve_a, curve_b } => {
+                    // A fixed curve has its tangent only at its ends: tangent there to a line or an arc it shares
+                    // the end with.
+                    let fixed = |e: EntityId| matches!(kind(e), EntityGeometry::FixedCurve(_));
+                    let (fixed_a, fixed_b) = (fixed(curve_a), fixed(curve_b));
+                    if fixed_a || fixed_b {
+                        let (f, other) = if fixed_a {
+                            (curve_a, curve_b)
+                        } else {
+                            (curve_b, curve_a)
+                        };
+                        if !matches!(kind(other), EntityGeometry::Line(_) | EntityGeometry::Arc(_)) {
+                            return wrong(other);
+                        }
+                        if kind(f).shared_end(kind(other)).is_none() {
+                            return wrong(f);
+                        }
+                        return Ok(());
+                    }
                     curve(curve_a)?;
                     curve(curve_b)?;
                     // In space an arc is tangent only at an end it shares: tangency anywhere is that of the plane.
