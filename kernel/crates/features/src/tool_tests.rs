@@ -834,8 +834,11 @@ fn a_sweep_follows_lines_and_an_arc_of_a_3d_sketch_each_in_its_own_plane() {
 }
 
 #[test]
-fn a_spline_of_a_3d_sketch_in_a_plane_is_swept_and_one_in_space_is_refused_by_its_name() {
-    // Through the origin along y: four points in the plane x = 0, bending gently, then four that leave every plane.
+fn a_spline_of_a_3d_sketch_is_swept_in_its_plane_and_in_space_by_the_frame_that_does_not_turn_about_it() {
+    // Through the origin along y: four points in the plane x = 0, bending gently, then four that leave every plane. The
+    // centroid of the square stays on the path, which leaves it obliquely, so either volume is the area 4 times the
+    // length of the spline times the cosine of the angle between the normal y of the profile and its tangent at the
+    // start, whatever the frame.
     let spline = |points: [Vec3; 4]| {
         let mut edits: Vec<SketchEdit> = points
             .into_iter()
@@ -857,20 +860,59 @@ fn a_spline_of_a_3d_sketch_in_a_plane_is_swept_and_one_in_space_is_refused_by_it
         Vec3::new(0.0, 10.0, 1.5),
         Vec3::new(0.0, 15.0, 3.0),
     ];
-    let (_, result, _) = swept_in_space(&spline(flat), &[4]);
-    result.expect("a spline in a plane sweeps as one of a planar sketch");
     let twisted = [
         Vec3::ZERO,
         Vec3::new(0.0, 5.0, 1.0),
         Vec3::new(3.0, 10.0, 0.0),
         Vec3::new(0.0, 15.0, 4.0),
     ];
-    let (_, result, names) = swept_in_space(&spline(twisted), &[4]);
-    let Err(FeatureError::Operation(failure)) = result else {
-        panic!("a spline in space has no frame yet: {result:?}");
-    };
-    assert_eq!(failure.error, OperationError::Sweep(SweepError::UnsupportedPath(0)));
-    assert_eq!(failure.objects, vec![names[4][0].clone()]);
+    for points in [flat, twisted] {
+        let (part, result, names) = swept_in_space(&spline(points), &[4]);
+        result.expect("a spline sweeps, in a plane by its plane, in space by the frame that does not turn about it");
+        let state = part.state_after(part.features().len() - 1).expect("computed");
+        let sketch = &state.sketches().last().expect("the 3D sketch").sketch;
+        let (id, _) = sketch
+            .entities()
+            .find(|(_, e)| e.name == names[4][0])
+            .expect("the spline");
+        let c = sketch.entity_curve(id).expect("solved").expect("a curve");
+        let length = pm_geometry::CurveEval::length(&c.curve, c.t0, c.t1).expect("converges");
+        let tangent = pm_geometry::CurveEval::derivative(&c.curve, c.t0)
+            .normalized()
+            .expect("regular");
+        assert_close(volume(&part), 4.0 * length * tangent.dot(Vec3::Y).abs());
+    }
+}
+
+#[test]
+fn a_closed_path_of_a_3d_sketch_whose_frames_come_back_turned_is_swept_as_two_halves() {
+    // A skew quadrilateral through the centre of the square along y: the corners turn the frame about four different
+    // axes, so the square comes back turned about the path and the path does not close without twist. The two halves
+    // meet in the plane of the profile, one ending in the square turned against the other: the volume is the area 4
+    // times the length of the path, as the mitres of a profile whose centroid lies on the path cut nothing off.
+    let corners = [
+        Vec3::new(0.0, -5.0, 0.0),
+        Vec3::new(0.0, 5.0, 0.0),
+        Vec3::new(5.0, 5.0, 8.0),
+        Vec3::new(8.0, -5.0, 3.0),
+    ];
+    let mut edits: Vec<SketchEdit> = corners
+        .into_iter()
+        .map(|position| SketchEdit::AddPoint { position })
+        .collect();
+    for k in 0..4 {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(k),
+                end: created((k + 1) % 4),
+            }),
+            construction: false,
+        });
+    }
+    let (part, result, _) = swept_in_space(&edits, &[4, 5, 6, 7]);
+    result.expect("the halves of a closed path that does not close");
+    let length: f64 = (0..4).map(|k| corners[k].dist(corners[(k + 1) % 4])).sum();
+    assert_close(volume(&part), 4.0 * length);
 }
 
 #[test]

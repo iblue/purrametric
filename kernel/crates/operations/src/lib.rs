@@ -509,8 +509,8 @@ pub trait OperationsWorld {
     /// an edge whose copy on a mitre has no exact form; [`SweepError::Reverses`] for a segment that sweeps to
     /// the other side of the profile; [`SweepError::Folds`] where a point of the profile does not move forward through
     /// its plane (it reaches the centre of curvature of the path, an oblique profile meets its own side lines, or the
-    /// twist turns it faster than it moves); [`SweepError::TwistDoesNotClose`] for a closed path whose twist is no
-    /// whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
+    /// twist turns it faster than it moves); [`SweepError::TwistDoesNotClose`] for a closed path whose twist with the
+    /// turn its frames gather around it is no whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
     ///
     /// # Cost
     /// O(objects of the profile × segments of the path), see the extrusion per segment.

@@ -1238,3 +1238,152 @@ fn the_bounds_of_a_sweep_along_a_helix_hold() {
         check_enclosures_shrink(&s, near, 3);
     }
 }
+
+/// A cubic in space with two knot intervals, the S of the plane spine lifted out of its plane; its tangents stay
+/// within a right angle of +x.
+fn two_span_space_spine() -> Curve {
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = vec![
+        Vec3::new(0.0, 0.0, 0.25),
+        Vec3::new(2.0, 1.0, 1.25),
+        Vec3::new(4.0, -1.0, 0.25),
+        Vec3::new(6.0, 1.5, 1.75),
+        Vec3::new(8.0, 0.0, 0.5),
+    ];
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ))
+}
+
+/// Sweeps with a rotation-minimizing frame along the space spines, with and without twist, with a ring and an oblique
+/// profile, each with the place of its profile: on the spine of two spans, where the regions about it stay within the
+/// first.
+fn minimizing_sweeps() -> Vec<(SweepSurface, f64)> {
+    let mut out = Vec::new();
+    for (twist, spine, at) in [
+        (Twist::Rate(0.0), space_spine(), 0.4),
+        (Twist::Rate(0.6), space_spine(), 0.4),
+        (Twist::Rate(0.3), two_span_space_spine(), 0.25),
+    ] {
+        let motion = || SweepMotion::minimizing(spine.clone(), (0.0, 1.0), at, twist);
+        let probe = motion();
+        let (_, binormal) = probe.axes(spine.derivative(at).normalized().expect("a tangent"));
+        for profile in [ring_about(&spine, binormal, at, 0.4), oblique_about(&spine, at)] {
+            out.push((SweepSurface::along(profile, motion()), at));
+        }
+    }
+    out
+}
+
+#[test]
+fn along_a_spine_in_a_plane_the_minimizing_frame_is_the_frame_of_the_plane() {
+    // The frame of a plane does not turn about the tangent: the general frame of the plane case and the minimizing one
+    // carry every point alike.
+    for (spine, normal) in [(circle_spine(), Vec3::Z), (nurbs_spine(), Vec3::Z)] {
+        let plane = SweepMotion::new(spine.clone(), normal, 0.3, Twist::Rate(0.0));
+        assert_eq!(
+            SweepMotion::minimizing(spine.clone(), (0.1, 0.7), 0.3, Twist::Rate(0.0)),
+            plane,
+            "in a plane the minimizing motion is made as the frame of the plane"
+        );
+        // The general frame, by a reference across the tangents, integrated.
+        let reference = spine.tangent_cone(0.1, 0.7).axis().any_perpendicular();
+        let minimizing =
+            SweepMotion::with_binormal(spine.clone(), reference, Binormal::Minimizing, 0.3, Twist::Rate(0.0));
+        for v in [0.1, 0.3, 0.55, 0.7] {
+            let p = Vec3::new(0.3, -0.2, 0.4);
+            let (a, b) = (
+                plane.transform(v).apply_point(p),
+                minimizing.transform(v).apply_point(p),
+            );
+            assert!(a.dist(b) < 1e-9, "at {v}: {a:?} against {b:?}");
+            assert!(plane.turning_at(v).dist(minimizing.turning_at(v)) < 1e-12, "at {v}");
+        }
+    }
+}
+
+#[test]
+fn the_minimizing_frame_does_not_turn_about_the_tangent_and_matches_double_reflection() {
+    for spine in [space_spine(), two_span_space_spine()] {
+        minimizing_frame_against_double_reflection(&spine);
+    }
+}
+
+/// The minimizing motion along `spine` over its domain [0, 1] against the frame carried by double reflection.
+fn minimizing_frame_against_double_reflection(spine: &Curve) {
+    let (t0, t1) = (0.0, 1.0);
+    let m = SweepMotion::minimizing(spine.clone(), (t0, t1), t0, Twist::Rate(0.0));
+    assert!(!m.lies_across(), "a spine in space");
+    for v in [0.2, 0.5, 0.9] {
+        let f = m.moving(v, 1);
+        assert!(f.omega[0].dot(f.tangent).abs() < 1e-12, "no turn about T at {v}");
+        let p1 = spine.derivative(v);
+        let expected = p1.cross(spine.derivatives(v, 2).at(2)) * (1.0 / p1.dot(p1));
+        assert!(f.omega[0].dist(expected) < 1e-12, "ω = T × T′ at {v}");
+    }
+    // The frame carried by double reflection on 4000 steps, against the motion at the end.
+    let steps = 4000;
+    let start = m.start();
+    let mut normal = start.x();
+    let (mut x, mut tangent) = (spine.eval(t0), start.z());
+    for k in 1..=steps {
+        let t = t0 + (t1 - t0) * k as f64 / steps as f64;
+        let (x1, tangent1) = (spine.eval(t), spine.derivative(t).normalized().expect("a tangent"));
+        let v1 = x1 - x;
+        let c1 = v1.dot(v1);
+        let reflected = normal - v1 * (2.0 / c1 * v1.dot(normal));
+        let reflected_tangent = tangent - v1 * (2.0 / c1 * v1.dot(tangent));
+        let v2 = tangent1 - reflected_tangent;
+        let c2 = v2.dot(v2);
+        normal = reflected - v2 * (2.0 / c2 * v2.dot(reflected));
+        (x, tangent) = (x1, tangent1);
+    }
+    let end = m.transform(t1).apply_vector(start.x());
+    assert!(end.dist(normal) < 1e-6, "{end:?} against {normal:?}");
+}
+
+#[test]
+fn a_minimizing_sweep_lies_where_its_profile_is_given_and_its_derivatives_match_the_differences() {
+    for (s, at) in minimizing_sweeps() {
+        for u in [0.0, 1.0, 2.5, 4.0] {
+            assert!(s.eval(u, at).dist(s.profile().eval(u)) < 1e-12, "{s}");
+        }
+        for (u, dv) in [(0.3, 0.0), (2.0, 0.15), (5.0, -0.2)] {
+            check_surface_derivatives(&s, u, at + dv);
+            check_fourth_derivatives(&s, u, at + dv);
+        }
+    }
+}
+
+#[test]
+fn the_minimizing_frame_is_continuous_across_a_knot_of_its_spine() {
+    // ψ is kept per span: on both sides of the knot at 0.5 the motion carries a point to the same place, and its turn
+    // about the tangent matches the frame carried over the knot.
+    let m = SweepMotion::minimizing(two_span_space_spine(), (0.0, 1.0), 0.25, Twist::Rate(0.3));
+    let p = Vec3::new(0.4, -0.3, 0.2);
+    let step = 1e-9;
+    let (before, after) = (m.transform(0.5 - step), m.transform(0.5 + step));
+    assert!(before.apply_point(p).dist(after.apply_point(p)) < 1e-7);
+    let behind = SweepMotion::minimizing(two_span_space_spine(), (0.0, 1.0), 0.75, Twist::Rate(0.3));
+    let (before, after) = (behind.transform(0.5 - step), behind.transform(0.5 + step));
+    assert!(
+        before.apply_point(p).dist(after.apply_point(p)) < 1e-7,
+        "from the second span back"
+    );
+}
+
+#[test]
+fn the_bounds_of_a_minimizing_sweep_hold() {
+    for (s, at) in minimizing_sweeps() {
+        for region in space_regions(at) {
+            check_surface_bounds(&s, region);
+        }
+        let region = Box2::new(Vec2::new(1.0, at - 0.1), Vec2::new(1.6, at + 0.1));
+        check_higher_derivative_bounds(&s, region);
+        let (u0, u1) = PROFILE_RANGE;
+        let near = Box2::new(Vec2::new(u0, at - ABOUT_THE_PLACE), Vec2::new(u1, at + ABOUT_THE_PLACE));
+        check_enclosures_shrink(&s, near, 3);
+        check_surface_transform(&s, &motion(), 0.4, at - 0.2);
+        check_surface_transform(&s, &reflection(), 2.0, at + 0.3);
+    }
+}

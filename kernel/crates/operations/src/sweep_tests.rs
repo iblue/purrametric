@@ -875,6 +875,116 @@ fn a_nurbs_path_carries_the_profile() {
 }
 
 #[test]
+fn a_nurbs_path_in_space_without_a_direction_carries_the_profile_without_turning_it_about_the_path() {
+    // A cubic that leaves every plane, from the centre of the square obliquely through its plane: the centroid stays on
+    // the path, so the volume is the area 1 times the length times the cosine of the tangent at the start against the
+    // normal z of the square, with or without twist.
+    let knots = pm_geometry::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid");
+    let points = vec![
+        Vec3::ZERO,
+        Vec3::new(0.5, 1.0, 3.0),
+        Vec3::new(2.0, -1.0, 6.0),
+        Vec3::new(3.0, 1.0, 9.0),
+    ];
+    let curve = pm_geometry::NurbsCurve::new(std::sync::Arc::new(knots), points, Vec::new()).expect("regular");
+    let path = SweepPath {
+        chain: CurveChain::new(
+            vec![ChainPiece::new(
+                Curve::Nurbs(std::sync::Arc::new(curve)),
+                0.0,
+                1.0,
+                false,
+            )],
+            false,
+        ),
+        directions: vec![None],
+        twist: 0.0,
+    };
+    let length = path_length(&path);
+    let lean = Vec3::new(0.5, 1.0, 3.0).normalized().expect("not zero").z;
+    for rate in [0.0, 0.4] {
+        let (volume, _, _, surfaces) =
+            sweep_checked(&[square()], &with_twist(&path, rate)).expect("along a curve in space");
+        assert_volume(volume, length * lean);
+        for s in surfaces {
+            if let Surface::Sweep(s) = s {
+                assert!(
+                    !s.motion().lies_across(),
+                    "the frame turns with the tangent, not about a plane"
+                );
+            }
+        }
+    }
+    // With a direction of its own the same curve is refused: it lies in no plane across it.
+    let mut along_z = path.clone();
+    along_z.directions = vec![Some(Vec3::Z)];
+    assert_eq!(
+        sweep_checked(&[square()], &along_z).err(),
+        Some(SweepError::UnsupportedPath(0))
+    );
+}
+
+/// The closed path of lines along z, w = −(1, 1, 1) / √3, x and y, of the lengths 10, 10√3, 10 and 10 (so that it
+/// closes), its corners rounded by arcs of radius 1, each in the plane of its two lines: every joint tangent, the
+/// segments in four planes. It starts at the origin, up the line along z. With the angle by which a vector across z
+/// comes back turned about z when carried around the corners, each turning it as it turns the tangent, about the
+/// cross product of the two directions.
+fn rounded_skew_quadrilateral() -> (SweepPath, f64) {
+    let w = Vec3::new(-1.0, -1.0, -1.0).normalized().expect("not zero");
+    let directions = [Vec3::Z, w, Vec3::X, Vec3::Y];
+    let lengths = [10.0, 10.0 * pm_numerics::sqrt(3.0), 10.0, 10.0];
+    let radius = 1.0;
+    // The trim of a corner from a to b along each of its lines: the radius times the tangent of half its angle.
+    let trim = |a: Vec3, b: Vec3| radius * tan(a.angle(b) / 2.0);
+    let n = directions.len();
+    // The corner before the line along z lies one trim below the origin.
+    let mut corner = Vec3::Z * -trim(directions[n - 1], directions[0]);
+    let mut pieces = Vec::new();
+    let mut carried = Vec3::X;
+    for k in 0..n {
+        let (d, next) = (directions[k], directions[(k + 1) % n]);
+        let start = corner + d * trim(directions[(k + n - 1) % n], d);
+        corner = corner + d * lengths[k];
+        let end = corner - d * trim(d, next);
+        pieces.push((straight(start, end), d.any_perpendicular()));
+        let axis = d.cross(next).normalized().expect("no two lines parallel");
+        let centre = end + axis.cross(d) * radius;
+        pieces.push((arc(centre, axis, end, d.angle(next)), axis));
+        // Rodrigues: the vector turned about the axis by the angle of the corner.
+        let angle = d.angle(next);
+        let (sine, cosine) = (sin(angle), pm_numerics::cos(angle));
+        carried = carried * cosine + axis.cross(carried) * sine + axis * (axis.dot(carried) * (1.0 - cosine));
+    }
+    let holonomy = pm_numerics::atan2(carried.dot(Vec3::Z.cross(Vec3::X)), carried.dot(Vec3::X));
+    let path = SweepPath {
+        chain: CurveChain::new(pieces.iter().map(|(p, _)| p.clone()).collect(), true),
+        directions: pieces.iter().map(|&(_, d)| Some(d)).collect(),
+        twist: 0.0,
+    };
+    (path, holonomy)
+}
+
+#[test]
+fn a_closed_path_in_space_closes_where_the_twist_makes_up_for_the_turn_of_its_frames() {
+    let (path, holonomy) = rounded_skew_quadrilateral();
+    assert!(holonomy.abs() > 0.1, "the frames come back turned by {holonomy}");
+    // Without twist the square comes back turned: no product.
+    assert_eq!(
+        sweep_checked(&[square()], &path).err(),
+        Some(SweepError::TwistDoesNotClose)
+    );
+    // Twisted back by that angle, or by a whole turn more, over the length: closed, the square across the path at its
+    // start and the centroid on it, of the volume of its area 1 times the length.
+    let length = path_length(&path);
+    for turns in [0.0, 1.0] {
+        let rate = (TAU * turns - holonomy) / length;
+        let (volume, faces, ..) = sweep_checked(&[square()], &with_twist(&path, rate)).expect("a closed twisted loop");
+        assert_volume(volume, length);
+        assert_eq!(faces, 4 * 8, "no caps");
+    }
+}
+
+#[test]
 fn a_twisted_bend_tighter_than_the_profile_folds() {
     // The square turned by the twist reaches 0.71 from the path, beyond the radius 0.6 of the bend.
     let path = in_xz(
@@ -1602,7 +1712,7 @@ fn spring_path(left: bool, taper: f64) -> SweepPath {
     let piece = ChainPiece::new(Curve::Surface(std::sync::Arc::new(helix)), 0.0, 1.0, false);
     SweepPath {
         chain: CurveChain::new(vec![piece], false),
-        directions: vec![Vec3::X],
+        directions: vec![Some(Vec3::X)],
         twist: 0.0,
     }
 }
@@ -1671,7 +1781,7 @@ fn a_profile_whose_turns_overlap_or_touch_is_refused() {
 fn a_helix_is_swept_only_about_its_axis() {
     let wire = [circle(Vec3::new(0.0, SPRING.0, 0.0), 0.3, Direction::Along)];
     let mut askew = spring_path(false, 0.0);
-    askew.directions = vec![Vec3::Z];
+    askew.directions = vec![Some(Vec3::Z)];
     assert_eq!(
         spring(&wire, &askew).err(),
         Some(SweepError::UnsupportedPath(0)),

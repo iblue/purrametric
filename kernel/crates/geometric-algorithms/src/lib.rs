@@ -99,7 +99,8 @@ pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve,
-    CurveContinuation, CurveEval, DomainLimit, Frame, Line, NurbsCurve, NurbsSurface, PCurve, Plane, Surface, Twist,
+    CurveContinuation, CurveEval, DomainLimit, Frame, Line, NurbsCurve, NurbsSurface, PCurve, Plane, Surface,
+    SweepMotion,
 };
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -193,28 +194,26 @@ pub trait GeometricAlgorithmsCurve {
     /// ```
     fn is_meridian(&self, t0: f64, t1: f64, axis: &Line, tol: f64) -> bool;
 
-    /// The surface the curve over [t0, t1] sweeps moved along `spine` from the parameter `at`, where it lies, to `to`,
-    /// twisted by `twist` (see [`pm_geometry::SweepSurface`]), with the curves in its parameter plane of its rims and
-    /// side lines: a cylinder about a straight spine or a torus about a circular one across `direction` where the curve
-    /// is a circle in the normal plane with its centre on the spine within `tol`, otherwise a sweep surface. See
-    /// [`SweptAlong`].
+    /// The surface the curve over [t0, t1] sweeps carried by `motion` from the start of the motion, where it lies, to the
+    /// parameter `to` of its spine (see [`pm_geometry::SweepSurface`]), with the curves in its parameter plane of its
+    /// rims and side lines: a cylinder about a straight spine or a torus about a circular one whose frame lies across
+    /// its direction ([`pm_geometry::SweepMotion::lies_across`]) where the curve is a circle in the normal plane with its
+    /// centre on the spine within `tol`, otherwise a sweep surface. See [`SweptAlong`].
     ///
     /// # Parameters
     /// - `t0`: the start of the range of the curve, in whose middle the orientation is read.
     /// - `t1`: the end of that range.
-    /// - `spine`: the curve along which the curve moves.
-    /// - `direction`: the unit direction from which the frame of the motion takes its binormal, for a spine in a plane
-    ///   the normal of that plane ([`pm_geometry::SweepMotion::new`]).
-    /// - `span`: (at, to), the parameters of the spine where the piece starts (the curve lies there) and where it ends;
-    ///   `to` < `at` runs against the parameter of the spine.
-    /// - `twist`: how the curve turns about the tangent of the spine.
+    /// - `motion`: the motion that carries the curve, from the parameter of its spine where the curve lies
+    ///   ([`pm_geometry::SweepMotion::at`]).
+    /// - `to`: the parameter of the spine where the piece ends; below the start it runs against the parameter of the
+    ///   spine.
     /// - `tol`: the distance within which a circle counts as a ring about the spine, in model units.
     ///
     /// # Returns
     /// The surface with the curves of its rims (v = at and v = to) and side lines (u fixed, parameter v).
     ///
     /// # Preconditions
-    /// Those of [`pm_geometry::SweepSurface::new`]; t0 ≤ t1; `at` ≠ `to`; `tol` > 0.
+    /// Those of [`pm_geometry::SweepSurface::along`]; t0 ≤ t1; `to` is not the start of the motion; `tol` > 0.
     ///
     /// # Cost
     /// One sweep surface and the first derivatives of it once.
@@ -222,29 +221,17 @@ pub trait GeometricAlgorithmsCurve {
     /// # Examples
     /// ```
     /// use pm_geometric_algorithms::prelude::*;
-    /// use pm_geometry::{Circle, Curve, Frame, Line, Surface, Twist};
+    /// use pm_geometry::{Circle, Curve, Frame, Line, Surface, SweepMotion, Twist};
     /// use pm_numerics::Vec3;
     ///
     /// // A ring about a straight spine sweeps a cylinder, whatever the twist.
     /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
     /// let ring = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
-    /// let s = ring.sweep_along(0.0, 6.0, &spine, Vec3::X, (0.0, 5.0), Twist::Rate(0.3), 1e-6);
+    /// let motion = SweepMotion::new(spine, Vec3::X, 0.0, Twist::Rate(0.3));
+    /// let s = ring.sweep_along(0.0, 6.0, &motion, 5.0, 1e-6);
     /// assert!(matches!(s.surface, Surface::Cylinder(_)));
     /// ```
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the range of the curve and the five data of the motion"
-    )]
-    fn sweep_along(
-        &self,
-        t0: f64,
-        t1: f64,
-        spine: &Curve,
-        direction: Vec3,
-        span: (f64, f64),
-        twist: Twist,
-        tol: f64,
-    ) -> SweptAlong;
+    fn sweep_along(&self, t0: f64, t1: f64, motion: &SweepMotion, to: f64, tol: f64) -> SweptAlong;
 
     /// The curve in the parameter plane of `plane` with the same parameter: exact, because the map into the plane is
     /// affine (an isometry); with the bound of the distance by which the conversion moves the points of the curve
@@ -1960,17 +1947,8 @@ impl GeometricAlgorithmsCurve for Curve {
         create::revolve(self, t0, t1, axis, angle, tol)
     }
 
-    fn sweep_along(
-        &self,
-        t0: f64,
-        t1: f64,
-        spine: &Curve,
-        direction: Vec3,
-        span: (f64, f64),
-        twist: Twist,
-        tol: f64,
-    ) -> SweptAlong {
-        create::sweep(self, t0, t1, spine, direction, span, twist, tol)
+    fn sweep_along(&self, t0: f64, t1: f64, motion: &SweepMotion, to: f64, tol: f64) -> SweptAlong {
+        create::sweep(self, t0, t1, motion, to, tol)
     }
 
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError> {

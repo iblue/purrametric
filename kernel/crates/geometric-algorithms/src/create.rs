@@ -15,7 +15,7 @@ use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
     Frame2, GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
     NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, SectionMap, Sinusoid2, Sphere, Surface,
-    SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist, periods_between, representative_from,
+    SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, periods_between, representative_from,
 };
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Placement, Range, SolveError, Vec2, Vec3, atan2, classify,
@@ -282,33 +282,22 @@ impl SweptAlong {
     }
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::sweep_along`]. A circle in the normal plane of the spine at `at` with its
-/// centre on the spine sweeps a cylinder about a straight spine and a torus about a circular one, whatever the twist,
+/// See [`crate::GeometricAlgorithmsCurve::sweep_along`]. A circle in the normal plane of the spine at the start of the
+/// motion with its centre on the spine sweeps a cylinder about a straight spine and a torus about a circular one,
+/// whatever the twist,
 /// which is a symmetry of both: its angle within the tolerance against the tangent (|z × T| · r) and its centre within
 /// the tolerance of the spine. On the torus the twist is a line in its parameter plane where the frame turns at a
 /// constant rate about the tangent, along a circle that lies across the direction of the motion
 /// ([`pm_geometry::SweepMotion::lies_across`]); along a line the frame does not turn by itself whatever the direction.
 /// Every other curve sweeps a [`SweepSurface`]. Whether the normal is reversed is read in
 /// the middle of the range of the curve, from the derivatives of the sweep surface.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the range of the curve and the five data of the motion"
-)]
-pub(crate) fn sweep(
-    curve: &Curve,
-    t0: f64,
-    t1: f64,
-    spine: &Curve,
-    direction: Vec3,
-    (at, to): (f64, f64),
-    twist: Twist,
-    tol: f64,
-) -> SweptAlong {
+pub(crate) fn sweep(curve: &Curve, t0: f64, t1: f64, motion: &SweepMotion, to: f64, tol: f64) -> SweptAlong {
     assert!(
         compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
         "a tolerance is positive, got {tol}"
     );
-    let general = SweepSurface::new(curve.clone(), spine.clone(), direction, at, twist);
+    let (spine, at) = (motion.spine(), motion.at());
+    let general = SweepSurface::along(curve.clone(), motion.clone());
     let rate = general.motion().rate();
     let folded = match (curve, spine) {
         (Curve::Circle(c), Curve::Line(line)) if is_normal_ring(c, spine, at, tol) => {
@@ -2398,7 +2387,7 @@ pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
 mod tests {
     use std::f64::consts::FRAC_PI_2;
 
-    use pm_geometry::{CubicEnds, KnotVector};
+    use pm_geometry::{CubicEnds, KnotVector, Twist};
     use pm_numerics::Transform;
 
     use super::*;
@@ -2660,11 +2649,18 @@ mod tests {
             for (at, to) in [(0.5, 4.0), (2.0, -1.0)] {
                 for twist in [Twist::Rate(0.0), Twist::Rate(0.7), Twist::Rate(-1.1)] {
                     let profile = ring(&line, at, flip);
-                    let s = profile.sweep_along(0.0, TAU, &line, Vec3::Z, (at, to), twist, 1e-6);
+                    let s =
+                        profile.sweep_along(0.0, TAU, &SweepMotion::new(line.clone(), Vec3::Z, at, twist), to, 1e-6);
                     assert!(matches!(s.surface, Surface::Cylinder(_)), "{}", s.surface);
                     check_swept(&profile, &line, (at, to), twist, &s);
                     let profile = ring(&circle, at, flip);
-                    let s = profile.sweep_along(0.0, TAU, &circle, Vec3::Z, (at, to), twist, 1e-6);
+                    let s = profile.sweep_along(
+                        0.0,
+                        TAU,
+                        &SweepMotion::new(circle.clone(), Vec3::Z, at, twist),
+                        to,
+                        1e-6,
+                    );
                     assert!(matches!(s.surface, Surface::Torus(_)), "{}", s.surface);
                     check_swept(&profile, &circle, (at, to), twist, &s);
                 }
@@ -2691,7 +2687,13 @@ mod tests {
             (ring(&ellipse, 1.5, true), ellipse, (1.5, 0.4)),
         ] {
             for twist in [Twist::Rate(0.0), Twist::Rate(0.9)] {
-                let s = profile.sweep_along(0.0, TAU, &spine, Vec3::Z, span, twist, 1e-6);
+                let s = profile.sweep_along(
+                    0.0,
+                    TAU,
+                    &SweepMotion::new(spine.clone(), Vec3::Z, span.0, twist),
+                    span.1,
+                    1e-6,
+                );
                 assert!(matches!(s.surface, Surface::Sweep(_)), "{}", s.surface);
                 check_swept(&profile, &spine, span, twist, &s);
             }
