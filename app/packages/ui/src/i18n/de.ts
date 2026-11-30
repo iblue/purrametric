@@ -1402,7 +1402,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Formschräge schiebt {o0} und {o1} ineinander. Winkel der Formschräge oder Tiefe verkleinern.',
   'error.Operation.Sweep.UnsupportedPath':
     'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen und ' +
-    'Ellipsen in einer Ebene bestehen, und aus Helixen ohne Konizität.',
+    'Ellipsen in einer Ebene bestehen, und aus Helixen.',
   'error.Operation.Sweep.PathCorner':
     'An einer Ecke des Pfads lässt sich das Profil nicht auf Gehrung führen: Der Pfad kehrt dort um, oder eine Kurve ' +
     'an der Ecke ist gebogen oder verdreht. Auf Gehrung laufen nur gerade Stücke ohne Verdrehung.',

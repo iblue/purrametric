@@ -42,13 +42,14 @@ use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, JointKind, Line, PCurve, ParameterAxis, Plane, Surface,
-    SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Twist, Winding,
+    ChainPiece, Circle, Curve, CurveChain, CurveEval, Frame, JointKind, Line, PCurve, ParameterAxis, Plane,
+    SurfaceEval, SweepMotion, SweepSurface, Twist, Winding,
 };
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Range, Transform, UpperBound,
-    Vec3, atan2, classify, compare_exact, compare_with_tolerance, cross_of_ranges, larger_exact, smaller_exact,
+    Vec2, Vec3, acos, atan2, clamp_exact, classify, compare_exact, compare_with_tolerance, cross_of_ranges,
+    larger_exact, largest_exact, sin_cos, smaller_exact,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneSpec, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
@@ -109,12 +110,12 @@ pub enum SweepError {
     /// rational or periodic NURBS curve).
     Unsupported(EdgeId, u32),
     /// The curve of this segment of the path is no motion of the profile: it does not lie in the plane of the path and is
-    /// no helix on a cylinder about its direction, has no tangent in closed form (a curve of an intersection or another
-    /// curve on a surface, a tapered helix among them), or is a NURBS curve that is rational or whose tangent turns by
-    /// more than half a turn, which could sweep through itself within one side face.
+    /// no helix about its direction, has no tangent in closed form (a curve of an intersection or another curve on a
+    /// surface), or is a NURBS curve that is rational or whose tangent turns by more than half a turn, which could sweep
+    /// through itself within one side face.
     UnsupportedPath(u32),
     /// Along this segment, a helix, the turns of the profile overlap or touch: the profile spans not less than the
-    /// pitch in the height that the screw keeps (see [`turns_apart`]), or it reaches the axis.
+    /// distance of the turns in the height that the motion keeps (see [`turns_apart`]), or it reaches the axis.
     TurnsOverlap(u32),
     /// This segment carries a point of the profile backwards across the profile as it moved on, or along its plane: a
     /// part of the profile lies at or beyond the centre of curvature of the path, an oblique profile meets its own side
@@ -454,27 +455,33 @@ const FOLD_HALVINGS: usize = 12;
 /// as a box of a smooth piece is about as large as the piece. Depends on nothing else.
 const SCREW_EDGE_PIECES: usize = 64;
 
-/// The winding of a motion along a helix on a cylinder ([`SurfaceCurve::winding`]), whose motion is a screw about the
-/// axis; none for every other spine.
-fn screw_of(motion: &SweepMotion) -> Option<Winding> {
+/// The winding of a motion along a helix on a cylinder or a cone ([`SurfaceCurve::winding`]); none for every other
+/// spine.
+fn helix_of(motion: &SweepMotion) -> Option<Winding> {
     let Curve::Surface(curve) = motion.spine() else {
-        return None;
-    };
-    let Surface::Cylinder(_) = curve.surface() else {
         return None;
     };
     curve.winding()
 }
 
-/// Whether the turns of the sweep of the profile `p` (moved by `place`) along a helix on a cylinder with the winding
-/// `screw`, from the parameter `from` to `to`, stay apart. Along the screw every point keeps s = h − c · φ, h its height
-/// along the axis, φ its angle about it, continuous over the profile, and c the rise per radian; two points of the
-/// profile meet only where they lie at the same distance from the axis and their s differ by whole pitches 2π · |c|. So
-/// the turns stay apart where the profile spans less than a pitch in s, and wherever the helix and the angle the profile
-/// spans make less than a turn: nothing comes round to the profile. The span in s is bounded from the boxes of the edges
-/// of the profile in the frame of the axis, each edge cut into [`SCREW_EDGE_PIECES`] pieces: conservative, it takes a
-/// profile whose parts lie at different distances from the axis and would pass each other as overlapping. False also
-/// for a profile that reaches the axis within `tol` or round its back, which has no continuous angle.
+/// Whether the turns of the sweep of the profile `p` (moved by `place`) along a helix with the winding `helix`, the
+/// spine of `motion` from the parameter `from` to `to`, stay apart.
+///
+/// Seen from axes that turn with the helix about its axis (radial, tangential, along the axis), the frame of the
+/// motion moves along the generator of the cone the helix runs on, by c · (tan α, 1) per radian in (r, h), r the
+/// distance from the axis, h the height along it, c the rise per radian and α the half angle (0 on a cylinder, where the
+/// motion is a screw). So every point keeps g = h · cos α + r · sin α − c / cos α · φ, φ its angle about the axis,
+/// continuous over the profile, and two points of the profile meet only where their g differ by whole turns,
+/// 2π · |c| / cos α apart. On a cone the frame also tilts against the turning axes as the radius grows, monotonically
+/// along the helix: a point leaves its place by at most the reach of the profile from the spine times the angle by
+/// which the frame turns between the ends of the segment, which changes its g by at most that times
+/// 1 + |c| / (cos α · r_min), r_min the least distance of the profile from the axis; 0 on a cylinder. The turns stay
+/// apart where the span of the profile in g and twice that drift fall short of the distance of the turns, and wherever
+/// the helix and the angle the profile spans make less than a turn: nothing comes round to the profile. The span is
+/// bounded from the boxes of the edges of the profile in the frame of the axis, each edge cut into
+/// [`SCREW_EDGE_PIECES`] pieces: conservative, it takes a profile whose parts lie at different distances from the axis
+/// and would pass each other as overlapping. False also for a profile that reaches the axis within `tol` or round its
+/// back, which has no continuous angle.
 ///
 /// # Cost
 /// A box per piece of every edge of the profile.
@@ -482,18 +489,21 @@ fn turns_apart(
     world: &World,
     p: &Profile,
     place: &Transform,
-    screw: Winding,
+    motion: &SweepMotion,
+    helix: Winding,
     (from, to): (f64, f64),
     tol: f64,
 ) -> bool {
-    let frame = Frame::new(screw.origin, screw.axis, screw.axis.any_perpendicular()).expect("a unit axis");
+    let frame = Frame::new(helix.origin, helix.axis, helix.axis.any_perpendicular()).expect("a unit axis");
     let local = frame.to_world().inverse();
-    let rise = screw.rise / screw.rate;
-    let pitch = (rise * TAU).abs();
+    let (sine, cosine) = sin_cos(helix.half_angle);
+    // The rise per radian along the generator, over its height.
+    let along = helix.rise / helix.rate / cosine;
+    let apart = (along * TAU).abs();
     let first = world.edge(p.edges[0]);
     let start = local.apply_point(place.apply_point(first.curve().eval(first.t0())));
     let reference = atan2(start.y, start.x);
-    let (cos_ref, sin_ref) = (pm_numerics::cos(reference), pm_numerics::sin(reference));
+    let (sin_ref, cos_ref) = sin_cos(reference);
     // The angle of a point of the plane of the axis from the reference, in (−π, π].
     let angle = |x: f64, y: f64| atan2(y * cos_ref - x * sin_ref, x * cos_ref + y * sin_ref);
     // Whether a range of a coordinate reaches 0 within the tolerance.
@@ -501,7 +511,9 @@ fn turns_apart(
         compare_with_tolerance(lo, 0.0, tol) != Comparison::Greater
             && compare_with_tolerance(hi, 0.0, tol) != Comparison::Less
     };
-    let (mut s_range, mut angles): (Option<Range>, Option<Range>) = (None, None);
+    let spine_start = local.apply_point(motion.spine().eval(from));
+    let (mut g_range, mut angles): (Option<Range>, Option<Range>) = (None, None);
+    let (mut nearest, mut reach) = (f64::INFINITY, 0.0);
     for &e in &p.edges {
         let edge = world.edge(e);
         let curve = edge.curve().transformed(place).transformed(&local);
@@ -509,7 +521,8 @@ fn turns_apart(
         for k in 0..SCREW_EDGE_PIECES {
             let at = |i: usize| t0 + (t1 - t0) * i as f64 / SCREW_EDGE_PIECES as f64;
             let b = curve.bounding_box(at(k), at(k + 1));
-            if reaches_zero(b.min.x, b.max.x) && reaches_zero(b.min.y, b.max.y) {
+            let (xs, ys) = (Range::new(b.min.x, b.max.x), Range::new(b.min.y, b.max.y));
+            if reaches_zero(xs.lo(), xs.hi()) && reaches_zero(ys.lo(), ys.hi()) {
                 return false;
             }
             let corners = [
@@ -524,24 +537,91 @@ fn turns_apart(
                 Comparison::Less => {}
                 Comparison::Within | Comparison::Greater => return false,
             }
-            let heights = Range::new(b.min.z, b.max.z);
-            let s = heights.minus(piece.scaled(rise));
-            s_range = Some(s_range.map_or(s, |r| r.union(s)));
+            // The distance from the axis: least at the point of the rectangle nearest to it, largest at a corner.
+            let nearest_x = clamp_exact(
+                0.0,
+                xs.lo(),
+                xs.hi(),
+                "0 held to a range of coordinates; a tie is 0 itself",
+            );
+            let nearest_y = clamp_exact(
+                0.0,
+                ys.lo(),
+                ys.hi(),
+                "0 held to a range of coordinates; a tie is 0 itself",
+            );
+            let radii = Range::new(
+                Vec2::new(nearest_x, nearest_y).length(),
+                largest_exact(
+                    corners.map(|(x, y)| Vec2::new(x, y).length()),
+                    0.0,
+                    "the distances of four corners, the largest of which bounds the rectangle; a tie changes nothing",
+                ),
+            );
+            nearest = smaller_exact(
+                nearest,
+                radii.lo(),
+                "two distances, the smaller bounds; a tie changes nothing",
+            );
+            for corner in b.corners() {
+                reach = larger_exact(
+                    reach,
+                    corner.dist(spine_start),
+                    "two distances, the larger bounds; a tie changes nothing",
+                );
+            }
+            let g = Range::new(b.min.z, b.max.z)
+                .scaled(cosine)
+                .plus(radii.scaled(sine))
+                .minus(piece.scaled(along));
+            g_range = Some(g_range.map_or(g, |r| r.union(g)));
             angles = Some(angles.map_or(piece, |r| r.union(piece)));
         }
     }
-    let (Some(s), Some(angles)) = (s_range, angles) else {
+    let (Some(g), Some(angles)) = (g_range, angles) else {
         return true;
     };
-    let turn = screw.rate.abs() * (to - from).abs() + (angles.hi() - angles.lo());
+    let turn = helix.rate.abs() * (to - from).abs() + (angles.hi() - angles.lo());
     match compare_with_tolerance(turn, TAU, ANGULAR_RESOLUTION) {
         Comparison::Less => return true,
         Comparison::Within | Comparison::Greater => {}
     }
-    match compare_with_tolerance(s.hi() - s.lo(), pitch, tol) {
+    let tilt = tilt_between(motion, &local, from, to);
+    let drift = reach * tilt * (1.0 + along.abs() / nearest);
+    match compare_with_tolerance(g.hi() - g.lo() + 2.0 * drift, apart, tol) {
         Comparison::Less => true,
         Comparison::Within | Comparison::Greater => false,
     }
+}
+
+/// The angle by which the frame of `motion` turns between the parameters `a` and `b` of its spine as seen from axes
+/// that turn with the spine about the axis of its helix (radial, tangential, along the axis; `local` carries the world
+/// into a frame whose z is that axis): the angle of the rotation between the two frames written in those axes,
+/// arccos((tr R − 1) / 2). 0 on a cylinder, where the tangent keeps its place against the turning axes.
+fn tilt_between(motion: &SweepMotion, local: &Transform, a: f64, b: f64) -> f64 {
+    let frame_at = |v: f64| {
+        let spine = motion.spine();
+        let p = local.apply_point(spine.eval(v));
+        let tangent = spine.derivative(v).normalized().expect("a helix has a tangent");
+        let (normal, binormal) = motion.axes(tangent);
+        let radial = Vec3::new(p.x, p.y, 0.0)
+            .normalized()
+            .expect("a helix lies off its axis");
+        let around = Vec3::Z.cross(radial);
+        let turning = |w: Vec3| {
+            let w = local.apply_vector(w);
+            Vec3::new(w.dot(radial), w.dot(around), w.dot(Vec3::Z))
+        };
+        [turning(normal), turning(binormal), turning(tangent)]
+    };
+    let ([n0, b0, t0], [n1, b1, t1]) = (frame_at(a), frame_at(b));
+    let trace = n0.dot(n1) + b0.dot(b1) + t0.dot(t1);
+    acos(clamp_exact(
+        (trace - 1.0) / 2.0,
+        -1.0,
+        1.0,
+        "a cosine from rounded products, held to its range; a tie is the bound itself",
+    ))
 }
 
 /// The two ends of a range in ascending order.
@@ -796,36 +876,32 @@ fn lies_in_path_plane(s: &ChainPiece, normal: Vec3) -> bool {
     }
 }
 
-/// The winding of the curve of `s` where it is a helix on a cylinder about `direction` (its axis parallel to the
-/// direction within the angular resolution, as the frame of the motion is built from the tangent and the direction):
-/// its motion is a screw about the axis. None for every other curve, a tapered helix among them, whose radius grows
-/// from turn to turn.
-fn helix_about(s: &ChainPiece, direction: Vec3) -> Option<(&SurfaceCurve, Winding)> {
+/// The winding of the curve of `s` where it is a helix on a cylinder or a cone about `direction` (its axis parallel to
+/// the direction within the angular resolution, as the frame of the motion is built from the tangent and the
+/// direction); none for every other curve.
+fn helix_about(s: &ChainPiece, direction: Vec3) -> Option<Winding> {
     let Curve::Surface(curve) = &s.curve else {
-        return None;
-    };
-    let Surface::Cylinder(_) = curve.surface() else {
         return None;
     };
     let winding = curve.winding()?;
     winding
         .axis
         .is_parallel_within(direction, 1.0, ANGULAR_RESOLUTION)
-        .then_some((&**curve, winding))
+        .then_some(winding)
 }
 
 impl Motion {
     /// The motion of the segment `s` (number `k`) of a path with the unit direction `direction`, twisted by `twist`: a
     /// translation along a line and a turn about the axis of a circle without twist, exactly the motions of a sweep
     /// without a twist; [`Motion::Along`] for every other segment that lies in the plane across the direction, whose
-    /// normal it is ([`lies_in_path_plane`]), and for a helix on a cylinder about the direction ([`helix_about`]),
-    /// whose turns the plan proves apart ([`turns_apart`]). A jump of the curvature at an inner knot of a NURBS segment
+    /// normal it is ([`lies_in_path_plane`]), and for a helix on a cylinder or a cone about the direction
+    /// ([`helix_about`]), whose turns the plan proves apart ([`turns_apart`]). A jump of the curvature at an inner knot of a NURBS segment
     /// is not checked: the knots of a NURBS curve have a multiplicity of at most degree − 2, so the curve is C2 and its
     /// curvature continuous.
     ///
     /// # Errors
     /// [`SweepError::UnsupportedPath`] for a curve out of the plane across the direction that is no such helix, a curve
-    /// of an intersection or another curve on a surface (a tapered helix among them), a rational NURBS curve, and a
+    /// of an intersection or another curve on a surface, a rational NURBS curve, and a
     /// NURBS curve whose tangent cone is wider than a right angle: its tangent may turn by more than half a turn, and the
     /// side faces of one segment could then run through each other, which nothing checks.
     fn of(k: usize, s: &ChainPiece, direction: Vec3, twist: Twist) -> Result<Motion, SweepError> {
@@ -1404,8 +1480,8 @@ fn plan(
                 }
                 let side = forward_side(world, p, &p.edges, place, motion, (to, forward), |_| false, tol)
                     .ok_or(SweepError::Folds(index))?;
-                if let Some(screw) = screw_of(motion)
-                    && !turns_apart(world, p, place, screw, (at, to), tol)
+                if let Some(helix) = helix_of(motion)
+                    && !turns_apart(world, p, place, motion, helix, (at, to), tol)
                 {
                     return Err(SweepError::TurnsOverlap(index));
                 }

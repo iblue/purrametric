@@ -1668,7 +1668,7 @@ fn a_profile_whose_turns_overlap_or_touch_is_refused() {
 }
 
 #[test]
-fn a_helix_is_swept_only_about_its_axis_and_not_tapered() {
+fn a_helix_is_swept_only_about_its_axis() {
     let wire = [circle(Vec3::new(0.0, SPRING.0, 0.0), 0.3, Direction::Along)];
     let mut askew = spring_path(false, 0.0);
     askew.directions = vec![Vec3::Z];
@@ -1677,9 +1677,21 @@ fn a_helix_is_swept_only_about_its_axis_and_not_tapered() {
         Some(SweepError::UnsupportedPath(0)),
         "a direction off the axis"
     );
-    assert_eq!(
-        spring(&wire, &spring_path(false, 0.1)).err(),
-        Some(SweepError::UnsupportedPath(0)),
-        "a tapered helix"
-    );
+}
+
+#[test]
+fn a_tapered_spring_sweeps_and_one_whose_turns_overlap_along_the_cone_is_refused() {
+    let (radius, pitch, _) = SPRING;
+    for taper in [0.1, -0.1] {
+        // The turns lie pitch / cos α apart along the generator; a wire of 0.9 of the pitch stays clear of the next.
+        let thin = [circle(Vec3::new(0.0, radius, 0.0), 0.45 * pitch, Direction::Along)];
+        let (volume, faces) = spring(&thin, &spring_path(false, taper)).expect("a tapered spring");
+        assert!(volume > 0.0 && faces == 3, "taper {taper}: {volume}, {faces}");
+        let thick = [circle(Vec3::new(0.0, radius, 0.0), 0.55 * pitch, Direction::Along)];
+        assert_eq!(
+            spring(&thick, &spring_path(false, taper)).err(),
+            Some(SweepError::TurnsOverlap(0)),
+            "taper {taper}"
+        );
+    }
 }

@@ -1341,7 +1341,7 @@ export const en = {
     'The draft moves {o0} and {o1} onto each other. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.UnsupportedPath':
     'The profile cannot be swept along a curve of the path: it may consist of lines, arcs and ellipses in one plane, ' +
-    'and of helices without a taper.',
+    'and of helices about the direction of their axis.',
   'error.Operation.Sweep.PathCorner':
     'The profile cannot be mitred at a corner of the path: the path runs back there, or a curve at the corner bends ' +
     'or is twisted. Only straight pieces without twist are mitred.',

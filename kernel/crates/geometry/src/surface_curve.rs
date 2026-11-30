@@ -157,10 +157,11 @@ fn crossed(knots: &[f64], grown: f64) -> usize {
 
 /// How a helix winds about its axis ([`SurfaceCurve::winding`]).
 ///
-/// Invariant: `axis` is a unit vector; `rate` and `rise` are finite and not 0. Established by [`SurfaceCurve::winding`].
+/// Invariant: `axis` is a unit vector; `rate` and `rise` are finite and not 0; 0 ≤ `half_angle` < π/2. Established by
+/// [`SurfaceCurve::winding`].
 ///
 /// # Cost
-/// 64 bytes, `Copy`.
+/// 72 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Winding {
     /// A point of the axis.
@@ -171,6 +172,8 @@ pub struct Winding {
     pub rate: f64,
     /// The height the curve rises along `axis` per unit of its parameter.
     pub rise: f64,
+    /// The half angle of the cone the curve runs on, which widens along `axis`; 0 on a cylinder.
+    pub half_angle: f64,
 }
 
 impl SurfaceCurve {
@@ -290,17 +293,18 @@ impl SurfaceCurve {
     /// cone that runs neither along u (a circle) nor along v (a generator). The axis is the z axis of the frame of the
     /// surface through its origin, the rate the angle u turns per unit of the parameter, positive counterclockwise about
     /// that axis, the rise the height along it per unit of the parameter: Δv on a cylinder, Δv · cos α on a cone, whose
-    /// v runs along the generator. None for every other curve.
+    /// v runs along the generator, and the half angle α of the cone (0 on a cylinder), which widens along the axis.
+    /// None for every other curve.
     ///
     /// # Cost
     /// O(1).
     pub fn winding(&self) -> Option<Winding> {
         let direction = self.straight()?;
-        let (frame, rise) = match &self.surface {
-            Surface::Cylinder(c) => (c.frame(), direction.y),
+        let (frame, rise, half_angle) = match &self.surface {
+            Surface::Cylinder(c) => (c.frame(), direction.y, 0.0),
             Surface::Cone(c) => {
                 let (_, cosine) = sin_cos(c.half_angle());
-                (c.frame(), direction.y * cosine)
+                (c.frame(), direction.y * cosine, c.half_angle())
             }
             _ => return None,
         };
@@ -319,6 +323,7 @@ impl SurfaceCurve {
             axis: frame.z(),
             rate: direction.x,
             rise,
+            half_angle,
         })
     }
 
@@ -1261,6 +1266,10 @@ mod tests {
             // It rises by the height over [0, 1], along the axis of the frame as given, from its origin.
             let rise = if flipped { -w.rise } else { w.rise };
             assert!((rise - height).abs() < 1e-12, "left {left}, taper {taper}: {}", w.rise);
+            assert!(
+                (w.half_angle - taper.abs()).abs() < 1e-15,
+                "the cone widens along its own axis"
+            );
             assert!(w.origin.dist(helix_frame().origin()) < 1e-15);
         }
         let cylinder = Surface::Cylinder(Cylinder::new(helix_frame(), 2.0));

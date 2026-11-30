@@ -908,7 +908,7 @@ impl SweepMotion {
     ///
     /// # Preconditions
     /// `tangent` is a unit tangent of the spine.
-    fn axes(&self, tangent: Vec3) -> (Vec3, Vec3) {
+    pub fn axes(&self, tangent: Vec3) -> (Vec3, Vec3) {
         let d = self.direction;
         match self.binormal {
             Binormal::Fixed => (d.cross(tangent), d),
