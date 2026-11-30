@@ -102,6 +102,7 @@ export const MODEL = {
   splineEnd: 207,
   plane: 208,
   curvedFace: 209,
+  helix: 210,
 } as const;
 
 /** The body of the model before the test sketch, which every object of it belongs to. */
@@ -118,6 +119,7 @@ export const TEST_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map<NameId, Vie
   [MODEL.ellipse, { kind: 'edge', curve: 'ellipse', bodies: MODEL_BODIES }],
   [MODEL.spline, { kind: 'sketchCurve', curve: 'nurbs' }],
   [MODEL.splineEnd, { kind: 'sketchPoint' }],
+  [MODEL.helix, { kind: 'curve' }],
 ]);
 
 /** The lookup of the test sketch with the model before it. */

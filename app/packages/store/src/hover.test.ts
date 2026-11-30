@@ -31,6 +31,7 @@ const OTHER_SIDE = 13;
 const SHARED_EDGE = 14;
 const BODY_2 = 15;
 const PLANE = 16;
+const HELIX = 17;
 const SKETCH_POINT = 17;
 const UNKNOWN = 99;
 
@@ -64,6 +65,7 @@ const NODES: NameNode[] = [
   { id: SKETCH_POINT, body: { type: 'numbered', owner: SKETCH, kind: 'SketchPoint', number: 1 } },
   { id: SHARED_EDGE, body: { type: 'edge', faces: [SIDE, OTHER_SIDE] } },
   { id: PLANE, body: { type: 'numbered', owner: null, kind: 'Plane', number: 1 } },
+  { id: HELIX, body: { type: 'numbered', owner: null, kind: 'Helix', number: 1 } },
 ];
 
 const TABLE = addNames(EMPTY_NAMES, NODES);
@@ -97,6 +99,7 @@ const VIEW = composeView(EMPTY_VIEW, {
   ],
   planes: [{ name: PLANE, frame: { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],
   points: [],
+  curves: [{ name: HELIX, polyline: new Float32Array(0), middle: [0, 0, 0] }],
 });
 
 function feature(name: number): Revived<FeatureView> {
@@ -112,7 +115,7 @@ function feature(name: number): Revived<FeatureView> {
 }
 
 const PART: Revived<PartView> = {
-  features: [SKETCH, EXTRUDE_1, EXTRUDE_2, PLANE].map(feature),
+  features: [SKETCH, EXTRUDE_1, EXTRUDE_2, PLANE, HELIX].map(feature),
   rollback: 4,
   canUndo: false,
   canRedo: false,
@@ -228,6 +231,10 @@ describe('hoveredObjects', () => {
 
   it('is the construction plane of a plane feature, which carries its name', () => {
     expect(hoveredObjects(viewSource(PLANE))).toEqual([PLANE]);
+  });
+
+  it('is the construction curve of a helix, which carries its name', () => {
+    expect(hoveredObjects(viewSource(HELIX))).toEqual([HELIX]);
   });
 });
 

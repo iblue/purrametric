@@ -178,6 +178,19 @@ describe('derivationOps', () => {
     }
   });
 
+  it('takes no construction curve by any derivation', () => {
+    const kinds = [
+      { type: 'convert' },
+      { type: 'offset', distance: 2 },
+      { type: 'intersection' },
+      { type: 'silhouette' },
+      { type: 'plane' },
+    ] as const;
+    for (const kind of kinds) {
+      expect(derivationOps([MODEL.helix], MODEL_LOOKUP, kind, true)).toEqual([]);
+    }
+  });
+
   it('takes the planes of construction planes and planar faces, not of curved faces or curves', () => {
     expect(
       derivationOps([MODEL.plane, MODEL.face, MODEL.curvedFace, MODEL.line], MODEL_LOOKUP, { type: 'plane' }, true),

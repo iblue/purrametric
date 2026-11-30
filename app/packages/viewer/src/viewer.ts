@@ -75,6 +75,7 @@ const ALL_PICK_KINDS: readonly PickKind[] = [
   'sketchCurve',
   'sketchPoint',
   'point',
+  'curve',
   'origin',
   'basePlane',
   'debug',

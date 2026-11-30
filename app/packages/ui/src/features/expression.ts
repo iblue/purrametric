@@ -3,15 +3,18 @@
 // `sin`, `cos` and `tan` (of degrees), a decimal comma or point, and the units mm, cm, m and in for lengths, deg and °
 // for angles; a length comes out in millimetres, an angle in degrees. A density is a plain number of grams per cubic
 // centimetre and takes no unit; its wire value is in grams per cubic millimetre. Curvatures (1/mm), Gaussian
-// curvatures (1/mm²) and percentages are plain numbers too; a percentage is sent as a share.
+// curvatures (1/mm²), percentages, factors and numbers of revolutions are plain numbers too; a percentage is sent as a
+// share.
 
 /**
- * Whether an expression is a length, an angle, a density, a curvature, a Gaussian curvature or a percentage: the units
- * it may use and the unit its result is in. A density has none to use; it is entered and shown in g/cm³, sent in
- * g/mm³. Curvatures are entered as they are sent, in 1/mm and 1/mm², without units; a percentage is entered in percent
- * and sent as a share.
+ * Whether an expression is a length, an angle, a density, a curvature, a Gaussian curvature, a percentage, a factor or
+ * a number of revolutions: the units it may use and the unit its result is in. A density has none to use; it is entered
+ * and shown in g/cm³, sent in g/mm³. Curvatures are entered as they are sent, in 1/mm and 1/mm², without units; a
+ * percentage is entered in percent and sent as a share; a factor and a number of revolutions (of a helix, not
+ * necessarily whole) are entered as they are sent.
  */
-export type ExpressionUnit = 'length' | 'angle' | 'density' | 'curvature' | 'gaussianCurvature' | 'percent' | 'factor';
+export type ExpressionUnit =
+  'length' | 'angle' | 'density' | 'curvature' | 'gaussianCurvature' | 'percent' | 'factor' | 'revolutions';
 
 /** Percent per share. */
 const PERCENT_PER_SHARE = 100;
@@ -222,6 +225,7 @@ export function displayValue(unit: ExpressionUnit, value: number): number {
     case 'curvature':
     case 'gaussianCurvature':
     case 'factor':
+    case 'revolutions':
       return value;
   }
 }
@@ -244,6 +248,7 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
     case 'curvature':
     case 'gaussianCurvature':
     case 'factor':
+    case 'revolutions':
       return entered;
   }
 }

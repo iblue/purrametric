@@ -86,17 +86,18 @@ const NO_BODIES: ReadonlySet<NameId> = new Set();
 
 /**
  * The objects of the shown view the 3D view emphasizes for the hover: the faces of a hovered body; the faces a hovered
- * feature made (see [`makersOf`]) and, for a sketch, its curves and regions, for a plane feature its construction
- * plane, which carries the feature's name; anything else as itself. None without a hover, and none for an object of
- * the open sketch: the sketch draws its objects as they are now, while the views hold them as the sketch was last
- * applied, so the 3D view would emphasize the old geometry (e.g. a circle where it lay before it was moved).
+ * feature made (see [`makersOf`]) and, for a sketch, its curves and regions, for a plane, a point or a helix feature
+ * its construction plane, point or curve, which carries the feature's name; anything else as itself. None without a
+ * hover, and none for an object of the open sketch: the sketch draws its objects as they are now, while the views hold
+ * them as the sketch was last applied, so the 3D view would emphasize the old geometry (e.g. a circle where it lay
+ * before it was moved).
  *
  * # Preconditions
  * None.
  *
  * # Cost
- * For a feature O(faces · nodes of their names) plus the curves and regions of its sketch and O(planes); O(bodies)
- * otherwise.
+ * For a feature O(faces · nodes of their names) plus the curves and regions of its sketch and O(planes + points +
+ * curves); O(bodies) otherwise.
  */
 export function hoveredObjects(source: ViewHoverSource): readonly NameId[] {
   const { hover } = source;
@@ -123,7 +124,8 @@ export function hoveredObjects(source: ViewHoverSource): readonly NameId[] {
       objects.push(...sketch.curves.map((curve) => curve.entity), ...sketch.regions.map((region) => region.name));
     }
   }
-  if (view.planes.some((plane) => plane.name === hover)) {
+  const named = (object: { readonly name: NameId }) => object.name === hover;
+  if (view.planes.some(named) || view.points.some(named) || view.curves.some(named)) {
     objects.push(hover);
   }
   return objects;

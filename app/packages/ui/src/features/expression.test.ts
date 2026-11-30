@@ -108,6 +108,12 @@ describe('enteredWireValue', () => {
     expect(enteredWireValue('1200', 'angle', 'belowFullTurn')).toBeNull();
   });
 
+  it('takes a number of revolutions as it is, without a unit, not necessarily whole', () => {
+    expect(enteredWireValue('2.5', 'revolutions', 'positive')).toBe(2.5);
+    expect(enteredWireValue('10 / 4', 'revolutions', 'positive')).toBe(2.5);
+    expect(enteredWireValue('0', 'revolutions', 'positive')).toBeNull();
+  });
+
   it('takes a factor as it is, without a unit', () => {
     expect(enteredWireValue('1.5', 'factor', 'positive')).toBe(1.5);
     expect(enteredWireValue('2 / 4', 'factor', 'positive')).toBe(0.5);

@@ -506,6 +506,8 @@ describe('Shell', () => {
         [
           'Sketch',
           'Plane',
+          'ConstructionPoint',
+          'Helix',
           'Extrude',
           'Revolve',
           'Sweep',
@@ -729,6 +731,39 @@ describe('Shell', () => {
     expect(screen.getByText(t('sweep.pathHint'))).toBeDefined();
     const buttons = screen.getAllByRole('button', { name: t('common.ok') });
     expect(buttons.map((button) => button.hasAttribute('disabled'))).toEqual([true, true]);
+  });
+
+  it('opens the page of a new helix, which waits for its circle and maps its size and its taper', async () => {
+    const { app } = renderShell();
+    await row(feature('Extrude', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('token.Helix') }));
+    expect(await screen.findByText(t('helix.circleHint'))).toBeDefined();
+    const spec = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' && mode.draft.spec.type === 'helix' ? mode.draft.spec : null;
+    };
+    const field = (key: MessageKey) => screen.queryByRole('textbox', { name: (name) => name.startsWith(t(key)) });
+    const revolutions = field('helix.revolutions');
+    expect(revolutions instanceof HTMLInputElement && revolutions.value).toBe('3');
+    expect(revolutions?.nextElementSibling?.textContent).toBe(t('unit.revolutions'));
+    expect(field('helix.height')).toBeNull();
+    // By height and pitch, the height follows from the pitch and the revolutions given before.
+    fireEvent.change(screen.getByRole('combobox', { name: t('helix.definedBy') }), {
+      target: { value: 'heightPitch' },
+    });
+    expect(spec()?.size).toEqual({ type: 'heightPitch', height: 15, pitch: 5 });
+    expect(field('helix.revolutions')).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: t('helix.hand') }), { target: { value: 'left' } });
+    expect(spec()?.leftHanded).toBe(true);
+    // A taper starts outward; turned inward, its angle goes on the wire negative.
+    expect(field('helix.taperAngle')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: t('helix.taper') }));
+    expect(spec()?.taper).toBeGreaterThan(0);
+    fireEvent.change(field('helix.taperAngle') ?? document.body, { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: t('helix.taperOutward') }));
+    expect(spec()?.taper).toBeCloseTo((-10 * Math.PI) / 180);
+    fireEvent.click(screen.getByRole('checkbox', { name: t('helix.taper') }));
+    expect(spec()?.taper).toBe(0);
   });
 
   it('changes the language', async () => {
@@ -1006,7 +1041,7 @@ describe('Viewport', () => {
     await row(feature('Sketch', 1));
     await waitFor(() => expect([...(viewer.views.at(-1)?.Main.faces.keys() ?? [])]).toEqual([13, 15]));
     expect(viewer.calls).toContain('enableNavigation');
-    expect(viewer.pickable).toEqual(['face', 'edge', 'vertex', 'region', 'plane', 'basePlane']);
+    expect(viewer.pickable).toEqual(['face', 'edge', 'vertex', 'region', 'plane', 'curve', 'basePlane']);
   });
 
   it('shows the origin of the world until the HUD hides it', async () => {

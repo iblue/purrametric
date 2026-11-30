@@ -4,12 +4,13 @@
 //
 // Ownership of the meshes: the composition copies every face mesh that arrives, so that the received envelope, which
 // holds the meshes of all faces of its change, is freed once the next change replaces its bodies, sketches,
-// construction planes and points and threads (which the kernel always sends complete, so that they hold only the newest
-// envelope).
+// construction planes, points and curves and threads (which the kernel always sends complete, so that they hold only the
+// newest envelope).
 // Nothing else copies a mesh.
 import type {
   BodyView,
   BoundsView,
+  CurveDisplay,
   FaceMesh,
   LookView,
   MeshEdge,
@@ -34,6 +35,8 @@ export interface ComposedView {
   readonly planes: readonly Revived<PlaneDisplay>[];
   /** The construction points that are shown. */
   readonly points: readonly Revived<PointDisplay>[];
+  /** The construction curves that are shown. */
+  readonly curves: readonly Revived<CurveDisplay>[];
   /** The cosmetic threads on the faces of the view, by the features that made them in the order of regeneration. */
   readonly threads: readonly Revived<ThreadView>[];
   /**
@@ -58,6 +61,7 @@ export const EMPTY_VIEW: ComposedView = {
   sketches: [],
   planes: [],
   points: [],
+  curves: [],
   threads: [],
   looks: new Map(),
   bounds: null,
@@ -74,7 +78,8 @@ export const EMPTY_VIEWS: ModelViews = {
 /**
  * Applies a change to a view: drops everything first if the change resets the view, removes the removed faces, adds
  * copies of the changed ones or replaces them by those (a replaced face keeps its place in the order), and takes
- * bodies, sketches, construction planes and points, threads, looks and bounds as they are (the kernel always sends them complete).
+ * bodies, sketches, construction planes, points and curves, threads, looks and bounds as they are (the kernel always
+ * sends them complete).
  * The looks of the faces are resolved from their places in the change's table of looks.
  *
  * # Preconditions
@@ -106,6 +111,7 @@ export function composeView(view: ComposedView, change: Revived<ModelView>): Com
     sketches: change.sketches,
     planes: change.planes,
     points: change.points,
+    curves: change.curves,
     threads: change.threads,
     looks,
     bounds: change.bounds,

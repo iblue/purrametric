@@ -1,6 +1,6 @@
-// What lies under the pointer: vertices, sketch curves and edges by their distance on screen, faces, regions and base
-// planes by the ray through the pointer. Thin objects come before the surfaces they lie on, so that a pointer near an
-// edge takes the edge rather than the face beside it.
+// What lies under the pointer: points, vertices, sketch curves, construction curves and edges by their distance on
+// screen, faces, regions and planes by the ray through the pointer. Thin objects come before the surfaces they lie on,
+// so that a pointer near an edge takes the edge rather than the face beside it.
 import type { PickHit, PickKind, ScreenPoint, Section, Vec3 } from '../api';
 import { element } from '../bug';
 import type { CameraPose, Viewport } from '../camera/camera';
@@ -22,7 +22,7 @@ import type { MeshShape, PickFace, PickPoint, PointShape, PolylineShape, ViewGeo
  */
 export const POINT_PICK_RADIUS = 8;
 
-/** How near the pointer a curve (of a sketch or an axis) is taken, in CSS pixels. */
+/** How near the pointer a curve (of a sketch, a construction curve or an axis) is taken, in CSS pixels. */
 export const CURVE_PICK_RADIUS = 6;
 
 /** How near the pointer an edge is taken, in CSS pixels. */
@@ -291,14 +291,14 @@ export function pickDebug(
 const WORLD_ORIGIN: PickPoint = { name: 0, point: [0, 0, 0] };
 
 /**
- * The pickable object under a screen position, in this order: a debug shape (drawn over everything), a point of a
- * sketch, the origin of the world, a vertex, a sketch curve, an edge (each within its radius, vertices and edges only
- * where no face hides them if `facesHide`), then
- * the nearest of region, face and plane along the ray. A region wins over a face it lies on; a plane (a base plane, or
- * a construction plane, each pickable as its kind says) wins over a face only near its border, else only where nothing
- * else is hit. Without `facesHide` (a wireframe, which draws no faces) every vertex and edge is seen and taken. What a
- * `section` (with a unit normal) cuts away is not taken, nor does it hide anything; debug shapes, the origin and the
- * planes are not cut.
+ * The pickable object under a screen position, in this order: a debug shape (drawn over everything), a construction
+ * point, a point of a sketch, the origin of the world, a vertex, a sketch curve, a construction curve, an edge (each
+ * within its radius, vertices and edges only where no face hides them if `facesHide`), then the nearest of region,
+ * face and plane along the ray. A region wins over a face it lies on; a plane (a base plane, or a construction plane,
+ * each pickable as its kind says) wins over a face only near its border, else only where nothing else is hit. Without
+ * `facesHide` (a wireframe, which draws no faces) every vertex and edge is seen and taken. What a `section` (with a
+ * unit normal) cuts away is not taken, nor does it hide anything; debug shapes, the origin and the planes are not
+ * cut.
  *
  * # Cost
  * O(t + p) for t triangles of faces, regions and debug meshes whose boxes the ray passes and p points of edges, curves
@@ -365,6 +365,13 @@ export function pick(
       const hit = nearestPolyline(projection, at, geometry.curves, CURVE_PICK_RADIUS, kept);
       if (hit !== null) {
         return { kind: 'sketchCurve', name: hit.item.name, point: hit.point };
+      }
+    }
+    if (kinds.has('curve')) {
+      // Construction curves are drawn with the sketch curves, over the model.
+      const hit = nearestPolyline(projection, at, geometry.constructionCurves, CURVE_PICK_RADIUS, kept);
+      if (hit !== null) {
+        return { kind: 'curve', name: hit.item.name, point: hit.point };
       }
     }
     if (kinds.has('edge')) {

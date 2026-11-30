@@ -73,6 +73,7 @@ export const UNIT_LABELS: Readonly<Record<ExpressionUnit, MessageKey>> = {
   gaussianCurvature: 'unit.perMm2',
   percent: 'unit.percent',
   factor: 'unit.factor',
+  revolutions: 'unit.revolutions',
 };
 
 /**

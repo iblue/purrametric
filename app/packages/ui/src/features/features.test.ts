@@ -638,6 +638,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     ],
     planes: [{ name: PLANE, frame: { ...frame, origin: [0, 0, 5] } }],
     points: [],
+    curves: [],
   });
   return { ...initial, selection, views: { ...initial.views, Main: main } };
 }
@@ -1201,6 +1202,10 @@ describe('the registry of features', () => {
       SEPARATOR,
       'plane',
       SEPARATOR,
+      'constructionPoint',
+      SEPARATOR,
+      'helix',
+      SEPARATOR,
       'extrude',
       SEPARATOR,
       'revolve',
@@ -1237,6 +1242,8 @@ describe('the registry of features', () => {
     expect(SURFACE_TOOLBAR.filter((id) => id !== SEPARATOR)).toEqual([
       'sketch',
       'plane',
+      'constructionPoint',
+      'helix',
       'extrude',
       'revolve',
       'sweep',
@@ -1267,14 +1274,16 @@ describe('the registry of features', () => {
     expect(SURFACE_TOOLBAR).not.toContain('fillet');
   });
 
-  it('offers a sketch and a plane on a plane or a planar face, a blend on an edge, nothing on a curved face', () => {
+  it('offers a sketch and a plane on a plane or a planar face, a point and a blend on an edge, a helix on a circle, nothing on a curved face', () => {
     const state = stateWithFaces([]);
     expect(placementCommands(state, { kind: 'basePlane', plane: 'Top' })).toEqual(['sketch', 'plane']);
     expect(placementCommands(state, { kind: 'face', name: 1 })).toEqual(['sketch', 'plane']);
     expect(placementCommands(state, { kind: 'plane', name: PLANE })).toEqual(['sketch', 'plane']);
     expect(placementCommands(state, { kind: 'plane', name: 31 })).toEqual([]);
     expect(placementCommands(state, { kind: 'face', name: 2 })).toEqual([]);
-    expect(placementCommands(state, { kind: 'edge', name: 5 })).toEqual(['fillet', 'chamfer']);
+    expect(placementCommands(state, { kind: 'edge', name: 5 })).toEqual(['constructionPoint', 'fillet', 'chamfer']);
+    expect(placementCommands(state, { kind: 'sketchCurve', name: 7 })).toEqual(['constructionPoint']);
+    expect(placementCommands(state, { kind: 'sketchCurve', name: 8 })).toEqual(['constructionPoint', 'helix']);
     expect(placementCommands(state, { kind: 'vertex', name: 3 })).toEqual([]);
   });
 

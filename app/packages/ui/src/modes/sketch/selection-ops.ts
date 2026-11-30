@@ -71,12 +71,14 @@ export function derivationSources(
 ): readonly NameId[] {
   return selection.filter((name) => {
     const object = lookup.outside(name);
+    // A construction plane is taken as a plane only, a construction curve not at all.
+    const derivable = object !== null && object.kind !== 'plane' && object.kind !== 'curve';
     switch (kind) {
       case 'convert':
-        return object !== null && object.kind !== 'plane';
+        return derivable;
       case 'offset':
       case 'intersection':
-        return object !== null && object.kind !== 'plane' && outsideKind(object) !== 'point';
+        return derivable && outsideKind(object) !== 'point';
       case 'silhouette':
         return object?.kind === 'face';
       case 'plane':

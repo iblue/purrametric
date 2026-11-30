@@ -415,6 +415,14 @@ const BODIES = {
   point:
     `<path d="M12 4.5v3.5M12 16v3.5M4.5 12h3.5M16 12h3.5" stroke="${REFERENCE}" stroke-width="1.3"/>` +
     `<circle cx="12" cy="12" r="2.6" fill="${A}" stroke="none"/>`,
+  helix:
+    `<ellipse cx="12" cy="18.5" rx="7" ry="2.4" stroke="${REFERENCE}" stroke-width="${GUIDE_WIDTH}"/>` +
+    `<path d="M19 17.3L18.06 15.7L15.5 14.42L12 13.7L8.5 13.62L5.94 14.1L5 14.9M19 12.5L18.06 10.9L15.5 9.62L12 8.9` +
+    `L8.5 8.82L5.94 9.3L5 10.1M19 7.7L18.06 6.1L15.5 4.82L12 4.1" stroke="${A}" stroke-width="${OUTLINE}"` +
+    ` opacity="0.45"/>` +
+    `<path d="M12 20.9L15.5 20.18L18.06 18.9L19 17.3M5 14.9L5.94 15.7L8.5 16.18L12 16.1L15.5 15.38L18.06 14.1L19 12.5` +
+    `M5 10.1L5.94 10.9L8.5 11.38L12 11.3L15.5 10.58L18.06 9.3L19 7.7" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="20.9" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   trim:
     `<path d="M12 3.5v17" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M3.5 12H12" stroke="${A}" stroke-width="${ACTION}"/>` +

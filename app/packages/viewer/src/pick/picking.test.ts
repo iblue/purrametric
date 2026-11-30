@@ -136,6 +136,23 @@ describe('pick', () => {
     expect(pick(withPoint, [], null, ALL, camera(TOP), at, true)?.kind).toBe('vertex');
   });
 
+  it('takes a construction curve if asked for, over the face in front of it and before the edge it lies on', () => {
+    // A curve along the edge y = 10 of the top face, and on down the side, hidden by nothing as it is drawn on top.
+    const polyline = Float32Array.from([-10, 10, 20, 10, 10, 20, 10, 10, 0]);
+    const withCurve = geometryOf({ bodies: [body], faces, curves: [{ name: 108, polyline, middle: [10, 10, 20] }] });
+    const curves: ReadonlySet<PickKind> = new Set([...ALL, 'curve']);
+    const onEdge = screen(TOP, [0, 10 - 0.3, 20]);
+    const hit = pick(withCurve, [], null, curves, camera(TOP), onEdge, true);
+    expect(picked(hit)).toBe('curve 108');
+    expect(hit?.point[1]).toBeCloseTo(10, 4);
+    expect(pick(withCurve, [], null, ALL, camera(TOP), onEdge, true)?.kind).toBe('edge');
+    // Cut away by a section, it is not taken.
+    const section = { normal: [0, 0, 1] as Vec3, offset: 10 };
+    expect(pick(withCurve, [], null, curves, camera(TOP), screen(TOP, [0, 10, 20]), true, section)?.kind).not.toBe(
+      'curve',
+    );
+  });
+
   it('prefers a vertex near the pointer to its edges', () => {
     const hit = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [10 - 0.2, 10 - 0.2, 20]), true);
     expect(hit?.kind).toBe('vertex');

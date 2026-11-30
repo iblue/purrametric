@@ -267,6 +267,40 @@ describe('assembleViewGeometry', () => {
     expect(geometry.faceBounds).toEqual({ min: [0, 0, 0], max: [10, 10, 10] });
   });
 
+  it('draws a construction curve after the sketch curves, picks it apart, and holds it in names and bounds', () => {
+    const helix = {
+      name: 300,
+      polyline: Float32Array.from([0, 0, 0, 20, 0, 15, 0, 0, 30]),
+      middle: [20, 0, 15] as Vec3,
+    };
+    const view = new ViewState();
+    view.set(
+      composedView({
+        bodies: [box],
+        faces,
+        sketches: [squareSketch(100, 101, [102, 103, 104, 105], 5, 20)],
+        curves: [helix],
+      }),
+    );
+    expect(view.names.has(300)).toBe(true);
+    const geometry = assembleViewGeometry(view);
+    expect(geometry.curves.map((c) => c.name)).toEqual([102, 103, 104, 105]);
+    expect(geometry.constructionCurves).toEqual([{ name: 300, points: helix.polyline }]);
+    // Its two segments follow the four of the sketch, with the slot after those of the sketch curves.
+    expect(geometry.slots.count).toBe(6 + 12 + 1 + 4 + 1);
+    expect(geometry.curveSegmentCount).toBe(4 + 2);
+    const first = 4 * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE;
+    expect(geometry.curveSegments[first + SLOT_VERTEX_SLOT]).toBe(23);
+    expect(geometry.curveSegments[first + 3 * SLOT_VERTEX_STRIDE + SLOT_VERTEX_SLOT]).toBe(23);
+    expect(geometry.bounds).toEqual({ min: [-5, -5, 0], max: [20, 10, 30] });
+    // Selected by its name, it is all that is assembled.
+    const selected = assembleViewGeometry(view, new Set([300]));
+    expect(selected.constructionCurves.map((c) => c.name)).toEqual([300]);
+    expect(selected.curveSegmentCount).toBe(2);
+    expect(selected.bounds).toEqual({ min: [0, 0, 0], max: [20, 0, 30] });
+    expect(assembleViewGeometry(view, new Set([10])).constructionCurves).toEqual([]);
+  });
+
   it('numbers the bodies from 1 in the order of the view, anew after the last number', () => {
     expect(bodyNumber(0)).toBe(1);
     expect(bodyNumber(BODY_NUMBERS - 1)).toBe(BODY_NUMBERS);

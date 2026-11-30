@@ -5,6 +5,7 @@ import {
   type BasePlaneView,
   type BodyView,
   type ComposedView,
+  type CurveDisplay,
   composeView,
   type DebugObject,
   type DebugShape,
@@ -85,6 +86,7 @@ export function modelView(change: {
   readonly sketches?: readonly Revived<SketchDisplay>[];
   readonly planes?: readonly Revived<PlaneDisplay>[];
   readonly points?: readonly Revived<PointDisplay>[];
+  readonly curves?: readonly Revived<CurveDisplay>[];
   readonly threads?: readonly Revived<ThreadView>[];
 }): Revived<ModelView> {
   return {
@@ -96,6 +98,7 @@ export function modelView(change: {
     sketches: change.sketches ?? [],
     planes: change.planes ?? [],
     points: change.points ?? [],
+    curves: change.curves ?? [],
     threads: change.threads ?? [],
     looks: [],
     faceLooks: [],

@@ -1,7 +1,7 @@
-// The geometry of one view assembled for drawing and picking: the corner records of all faces in one array, the edges
-// and the sketches' curves as line segments (each edge once, though both its faces send it), the vertices, the
-// sketches' regions, the construction planes, the holes of the cosmetic threads, and the slots by which the GPU looks
-// up each object's emphasis, look and thread, and the body of each face.
+// The geometry of one view assembled for drawing and picking: the corner records of all faces in one array, the edges,
+// the sketches' curves and the construction curves as line segments (each edge once, though both its faces send it),
+// the vertices, the sketches' regions, the construction planes and points, the holes of the cosmetic threads, and the
+// slots by which the GPU looks up each object's emphasis, look and thread, and the body of each face.
 import type { NameId, PlaneDisplay, Revived } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
@@ -109,7 +109,7 @@ export interface PickFace extends PickMesh {
   readonly solid: boolean;
 }
 
-/** A polyline to pick: an edge or a sketch curve. */
+/** A polyline to pick: an edge, a sketch curve or a construction curve. */
 export interface PickPolyline extends PolylineShape {
   readonly name: NameId;
 }
@@ -227,7 +227,10 @@ export interface ViewGeometry {
   /** The edges as line segments, [`SEGMENT_VERTICES`] vertices of [`SLOT_VERTEX_STRIDE`] floats per segment. */
   readonly edgeSegments: Float32Array<ArrayBuffer>;
   readonly edgeSegmentCount: number;
-  /** The sketches' curves as line segments, laid out as `edgeSegments`. */
+  /**
+   * The sketches' curves and then the construction curves as line segments, laid out as `edgeSegments`: both are
+   * drawn alike, over the model.
+   */
   readonly curveSegments: Float32Array<ArrayBuffer>;
   readonly curveSegmentCount: number;
   /** The regions' triangles, three vertices of [`SLOT_VERTEX_STRIDE`] floats per triangle. */
@@ -253,9 +256,17 @@ export interface ViewGeometry {
   readonly planes: readonly Revived<PlaneDisplay>[];
   /** The construction points, drawn as rings over the model and picked as `point`. */
   readonly points: readonly PickPoint[];
+  /**
+   * The construction curves, drawn with the sketch curves (their segments follow those in `curveSegments`) and picked
+   * as `curve`.
+   */
+  readonly constructionCurves: readonly PickPolyline[];
   /** The box around the faces, or none without faces. */
   readonly faceBounds: Bounds | null;
-  /** The box around faces, regions and sketch curves, or none if the view is empty. */
+  /**
+   * The box around faces, regions, sketch curves and the construction points and curves, or none if the view is
+   * empty.
+   */
   readonly bounds: Bounds | null;
 }
 
@@ -358,10 +369,10 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
 /**
  * The geometry of a view for drawing and picking.
  *
- * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves. An edge comes
- * from the first face that has it; the polylines of its other face lie at the same place within the edge's tolerance. A
- * vertex likewise. A face that carries a cosmetic thread refers to its hole in the thread table; a face of two holes
- * (merged by a later feature) to the first.
+ * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves, then the
+ * construction curves. An edge comes from the first face that has it; the polylines of its other face lie at the same
+ * place within the edge's tolerance. A vertex likewise. A face that carries a cosmetic thread refers to its hole in
+ * the thread table; a face of two holes (merged by a later feature) to the first.
  *
  * With `selected`, only the named objects are assembled; a named face includes its boundary and a named sketch its
  * curves and regions. This selects received geometry, without recomputing any model geometry.
@@ -373,9 +384,9 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
  * Throws `ViewerBug` when a face's body is missing.
  *
  * # Cost
- * O(c + e + r) for c corner records, e points of edges and sketch curves and r region triangles: one copy of the
- * corner records (76 bytes per corner), 32 bytes per segment, and a few allocations per object; 48 bytes per hole of a
- * thread and a map of their faces.
+ * O(c + e + r) for c corner records, e points of edges, sketch curves and construction curves and r region
+ * triangles: one copy of the corner records (76 bytes per corner), 32 bytes per segment, and a few allocations per
+ * object; 48 bytes per hole of a thread and a map of their faces.
  */
 export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<NameId>): ViewGeometry {
   const bodyOf = new Map(
@@ -493,6 +504,13 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       bounds.addPoint(...position);
     }
   }
+  const constructionCurves: PickPolyline[] = [];
+  for (const { name, polyline } of view.curves) {
+    if (selected === undefined || selected.has(name)) {
+      constructionCurves.push({ name, points: polyline });
+      bounds.addPoints(polyline);
+    }
+  }
   const regionVertices = new Float32Array(regionCorners * SLOT_VERTEX_STRIDE);
   let regionVertex = 0;
   for (const region of regions) {
@@ -508,7 +526,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       regionVertex++;
     }
   }
-  const curveLines = polylineSegments(curves, names);
+  const curveLines = polylineSegments([...curves, ...constructionCurves], names);
 
   return {
     corners,
@@ -537,6 +555,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     faceBodies: shownBodies.size,
     planes: selected === undefined ? view.planes : view.planes.filter((plane) => selected.has(plane.name)),
     points: constructionPoints,
+    constructionCurves,
     faceBounds: faceBounds.build(),
     bounds: bounds.build(),
   };

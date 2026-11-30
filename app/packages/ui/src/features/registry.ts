@@ -24,6 +24,7 @@ import {
   type SpecOf,
 } from './feature-module';
 import { FILLET_FEATURE } from './fillet-feature';
+import { HELIX_FEATURE } from './helix-feature';
 import { HOLE_FEATURE } from './hole-feature';
 import { HOLLOW_FEATURE } from './hollow-feature';
 import { KNIT_FEATURE } from './knit-feature';
@@ -57,6 +58,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   hollow: HOLLOW_FEATURE,
   plane: PLANE_FEATURE,
   point: POINT_FEATURE,
+  helix: HELIX_FEATURE,
   mirror: MIRROR_FEATURE,
   linearPattern: LINEAR_PATTERN_FEATURE,
   circularPattern: CIRCULAR_PATTERN_FEATURE,
@@ -109,6 +111,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.plane, spec);
     case 'point':
       return apply(FEATURES.point, spec);
+    case 'helix':
+      return apply(FEATURES.helix, spec);
     case 'mirror':
       return apply(FEATURES.mirror, spec);
     case 'linearPattern':
@@ -166,6 +170,8 @@ type AnyFeatureModule = { readonly [K in FeatureKind]: FeatureModule<K> }[Featur
 const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.sketch,
   FEATURES.plane,
+  FEATURES.point,
+  FEATURES.helix,
   FEATURES.extrude,
   FEATURES.revolve,
   FEATURES.sweep,

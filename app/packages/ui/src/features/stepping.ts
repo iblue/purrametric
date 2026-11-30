@@ -31,10 +31,14 @@ const PERCENT_STEP = 1;
 /** A step of a factor: a tenth, the finest step by which a scaling of a part is usually given. */
 const FACTOR_STEP = 0.1;
 
+/** A step of a number of revolutions: a quarter turn, which ends a helix at each of the four sides of its axis. */
+const REVOLUTIONS_STEP = 0.25;
+
 /**
  * The step of each kind of value, on the wire: one millimetre, one degree (in radians), a tenth of a gram per cubic
  * centimetre (the densities of the usual materials lie between 1 and 20, a digit apart after the point), a hundredth
- * of 1/mm for curvatures, its square for Gaussian curvatures, one percent, a tenth of a factor.
+ * of 1/mm for curvatures, its square for Gaussian curvatures, one percent, a tenth of a factor, a quarter of a
+ * revolution.
  */
 export const VALUE_STEPS: Readonly<Record<ExpressionUnit, number>> = {
   length: 1,
@@ -44,6 +48,7 @@ export const VALUE_STEPS: Readonly<Record<ExpressionUnit, number>> = {
   gaussianCurvature: GAUSSIAN_CURVATURE_STEP,
   percent: wireValue('percent', PERCENT_STEP),
   factor: FACTOR_STEP,
+  revolutions: REVOLUTIONS_STEP,
 };
 
 /**

@@ -128,10 +128,11 @@ describe('hasTwoEnds', () => {
 describe('outsideKind', () => {
   const BODIES = new Set([1]);
 
-  it('takes a vertex as a point, and a face and a construction plane as nothing', () => {
+  it('takes a vertex as a point, and a face, a construction plane and a construction curve as nothing', () => {
     expect(outsideKind({ kind: 'vertex', bodies: BODIES })).toBe('point');
     expect(outsideKind({ kind: 'face', planar: true, bodies: BODIES })).toBeNull();
     expect(outsideKind({ kind: 'plane' })).toBeNull();
+    expect(outsideKind({ kind: 'curve' })).toBeNull();
   });
 
   it('takes a point of an earlier sketch as a point, as a vertex', () => {

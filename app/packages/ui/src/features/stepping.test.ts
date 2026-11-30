@@ -67,6 +67,12 @@ describe('snapped and bounded', () => {
     expect(bounded('angle', 4, 'belowFullTurn')).toBe(4);
   });
 
+  it('step a number of revolutions by a quarter turn, above 0', () => {
+    expect(stepped('revolutions', 3, 1, 'positive')).toBe(3.25);
+    expect(stepped('revolutions', 3.1, -1, 'positive')).toBe(3);
+    expect(stepped('revolutions', 0.25, -1, 'positive')).toBe(0.25);
+  });
+
   it('step a factor by a tenth, above 0', () => {
     expect(stepped('factor', 2, 1, 'positive')).toBeCloseTo(2.1);
     expect(stepped('factor', 0.1, -1, 'positive')).toBeCloseTo(0.1);

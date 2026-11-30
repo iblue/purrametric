@@ -58,16 +58,19 @@ describe('composeView', () => {
     expect([...composeView(first, change({ reset: true, faces: [mesh(3, 9)] })).faces.keys()]).toEqual([3]);
   });
 
-  it('takes the bodies, the sketches and the planes of the change as they are', () => {
+  it('takes the bodies, the sketches, the planes and the curves of the change as they are', () => {
     const bodies = [{ name: 9, solid: true, faces: [1] }];
     const frame = { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
     const planes = [{ name: 7, frame }];
-    const view = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)], planes }));
+    const curves = [{ name: 8, polyline: Float32Array.from([0, 0, 0, 1, 0, 1]), middle: [0.5, 0, 0.5] }] as const;
+    const view = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)], planes, curves }));
     expect(view.bodies).toBe(bodies);
     expect(view.planes).toBe(planes);
+    expect(view.curves).toBe(curves);
     const next = composeView(view, change({}));
     expect(next.bodies).toEqual([]);
     expect(next.planes).toEqual([]);
+    expect(next.curves).toEqual([]);
   });
 
   it('resolves the look of every face from the table of looks, and takes the bounds as they are', () => {
