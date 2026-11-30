@@ -58,7 +58,7 @@ use std::sync::Arc;
 use pm_geometry::{
     Approach, Carrier, Circle, Continuation, Curve, CurveApproximation, CurveContinuation, CurveEval, Cylinder,
     DomainLimit, ExtrusionSurface, Frame, Line, Line2, OrientedNormal, PCurve, PCurveEval, ParameterAxis, Plane,
-    Surface, SurfaceDerivatives, SurfaceEval, WaveZeros, periods_between, representative_from, representative_in,
+    Surface, SurfaceDerivatives, SurfaceEval, WaveZeros, representative_from, representative_in,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, OrientedBox, Placement,
@@ -1444,28 +1444,23 @@ impl<'g> Job<'g> {
         Ok(section(t0, t1, pcurve, deviation))
     }
 
-    /// The place on the surface where the fit of a section over [t0, t1] starts: the inverse of the surface there
-    /// ([`inverse_at`], as for [`crate::GeometricAlgorithmsCurve::pcurve_on`]), unless the surface reaches the point
-    /// also from a place in `uv` that is not the same ([`SurfaceEval::is_same_place`]): a blend along a half circle
-    /// mirrored at the plane of its ends, whose continuation reaches the end of its own range through the other half.
-    /// The points of the job are those whose foot lies in `uv` ([`Job::located`]), and so is the start of its
-    /// sections. The place in `uv` is the foot over it ([`Job::projected`]) where the point lies within the tolerance
-    /// of it; the two places of one point then lie within twice the tolerance of each other.
+    /// The place on the surface where the fit of a section over [t0, t1] starts: the inverse of the surface at the point
+    /// at t0 ([`inverse_at`]), sought from its foot over `uv` ([`Job::projected`]), unrolled to the representative
+    /// nearest 0 in a periodic direction, where the point lies within the tolerance of that foot. Where the surface
+    /// reaches the point from more than one place (a blend along a half circle mirrored at the plane of its ends,
+    /// whose continuation reaches the end of its own range through the other half), this is the place in `uv`, on
+    /// which the points of the job lie ([`Job::located`]). A point farther from `uv`, the end of a section that runs
+    /// on beyond it, takes the inverse over the region the surface is defined on.
     ///
     /// # Cost
-    /// An inverse, a projection over `uv` and two evaluations of the surface.
+    /// One projection over `uv` and one inverse.
     fn fit_start(&self, t0: f64, t1: f64) -> Vec2 {
-        let inverse = inverse_at(self.curve, self.surface, t0, t0, t1, None);
         let (foot, distance) = self.projected(self.curve.eval(t0));
-        let in_uv = match classify(distance, self.tol) {
-            Comparison::Less | Comparison::Within => true,
-            Comparison::Greater => false,
+        let near = match classify(distance, self.tol) {
+            Comparison::Less | Comparison::Within => Some(self.surface.unrolled(foot, Vec2::ZERO)),
+            Comparison::Greater => None,
         };
-        if in_uv && !self.surface.is_same_place(inverse, foot, 2.0 * self.tol) {
-            foot
-        } else {
-            inverse
-        }
+        inverse_at(self.curve, self.surface, t0, t0, t1, near)
     }
 
     /// The largest distance of the curve from the image of `pcurve` on the surface at the same parameter, at the
@@ -1514,26 +1509,18 @@ impl<'g> Job<'g> {
     }
 
     /// `pcurve` moved by whole periods of a periodic surface so that it starts where the fit of the general way starts:
-    /// at the inverse of the surface at t0 ([`crate::create::inverse_at`]), the representative the fit unrolls from.
+    /// at the representative of the section start ([`Job::fit_start`]).
     /// Unmoved on a surface without a period.
     ///
     /// # Cost
-    /// On a periodic surface one inverse of the surface and one evaluation of `pcurve`.
+    /// On a periodic surface the start of the fit and one evaluation of `pcurve`.
     fn unrolled_as_fitted(&self, pcurve: PCurve) -> PCurve {
         let (pu, pv) = self.surface.periods();
         if pu.is_none() && pv.is_none() {
             return pcurve;
         }
-        let start = inverse_at(self.curve, self.surface, self.t0, self.t0, self.t1, None);
-        let at = pcurve.eval(self.t0);
-        let turns = |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| periods_between(from, to, p));
-        let (ku, kv) = (turns(at.x, start.x, pu), turns(at.y, start.y, pv));
-        let whole =
-            |k: f64| compare_exact(k, 0.0, "a whole number of periods, exactly zero where none") == Ordering::Equal;
-        if whole(ku) && whole(kv) {
-            return pcurve;
-        }
-        pcurve.shifted(Vec2::new(ku * pu.unwrap_or(0.0), kv * pv.unwrap_or(0.0)))
+        let start = self.fit_start(self.t0, self.t1);
+        self.surface.unrolled_pcurve(&pcurve, self.t0, start)
     }
 
     /// The general way (see the module): the signed distance at the start values; the whole range a section with a
