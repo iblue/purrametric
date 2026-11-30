@@ -1,0 +1,13 @@
+description = "Bug report 2026-11-15-225753: a block with a revolved boss, its rims rounded with r = 6 and chamfered by 5, then an edge rounded with r = 1 by propagation along the chamfer and the corner faces of the earlier round (Fillet 2). At a joint of the chain the support changes from a corner face to the chamfer across their edge, which opens by 0.02 to 0.06 degrees; the contact point lies 1.4e-4 mm beside that edge, which is smooth for the ball of r = 1, so the corner of the joint lies on it."
+
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 46
+edges = 104
+vertices = 62
+genus = 0
+volume = 935315.9479896514
+area = 80251.97780148052
+centroid = [5.334826757067949, -9.08759169013161, 7.486720436718292]

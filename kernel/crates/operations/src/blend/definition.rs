@@ -1059,22 +1059,32 @@ pub(super) fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId, radius: f6
             if x.lanes().count() != 2 {
                 return Across::Sharp;
             }
-            if x.is_smooth() {
-                return Across::Smooth;
-            }
             let (t, _) = x.leaving(v);
-            match x.convexity(t) {
-                Convexity::Smooth => Across::Smooth,
-                Convexity::Convex(a) | Convexity::Concave(a) => match classify(a * radius, MAX_LOCAL_TOL) {
-                    // An opening is not negative.
-                    Comparison::Less | Comparison::Within => Across::Smooth,
-                    Comparison::Greater if slight(a) => Across::Creased,
-                    Comparison::Greater => Across::Sharp,
-                },
+            match (smooth_for_ball(x, t, radius), x.convexity(t)) {
+                (true, _) => Across::Smooth,
+                (false, Convexity::Convex(a) | Convexity::Concave(a)) if slight(a) => Across::Creased,
+                // Not smooth for the ball and beyond a slight crease; a smooth convexity is smooth for every ball.
+                (false, _) => Across::Sharp,
             }
         })
         .collect();
     !across.is_empty() && !across.contains(&Across::Sharp) && across.contains(&Across::Creased)
+}
+
+/// Whether `edge` is smooth at t for a ball of radius `radius`: by its stored flag, or where its faces open there by an
+/// angle that moves the contact points of the ball on them apart by no more than the largest local tolerance, opening
+/// times radius ([`MAX_LOCAL_TOL`]). Such an edge is no crease across a chain ([`ends_in_a_crease`]), and a contact
+/// point that a change of support puts on it lies on it up to that tolerance (`on_edge_within` of phase B).
+///
+/// # Cost
+/// The flag, and without it the convexity of the edge at t.
+pub(super) fn smooth_for_ball(edge: EdgeRef<'_>, t: f64, radius: f64) -> bool {
+    edge.is_smooth()
+        || match edge.convexity(t) {
+            Convexity::Smooth => true,
+            // An opening is not negative.
+            Convexity::Convex(a) | Convexity::Concave(a) => classify(a * radius, MAX_LOCAL_TOL) != Comparison::Greater,
+        }
 }
 
 /// The largest angle at which an edge goes on and a crease lies across a chain for [`ends_in_a_crease`], in radians: 30
