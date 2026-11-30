@@ -122,9 +122,9 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * - equal radius, concentric: two or more circles or arcs, each related to one of them;
  * - point on curve: one or more points and a curve, an ellipse or a fixed curve among them (which take no other
  *   constraint), each point on the curve;
- * - pierce: a point of the sketch and one curve outside it of any kind (an edge, a curve of an earlier sketch), which
- *   becomes the point where the curve pierces the plane of the sketch (the kernel takes the nearest, and refuses a curve
- *   that pierces it nowhere);
+ * - pierce: a point of the sketch and one curve outside it of any kind (an edge, a curve of an earlier sketch, a
+ *   construction curve), which becomes the point where the curve pierces the plane of the sketch (the kernel takes the
+ *   nearest, and refuses a curve that pierces it nowhere);
  * - midpoint: a point and a line;
  * - symmetric: two points and a line, the points mirror images of each other at the straight line through it;
  * - on plane: one or more points and lines of the sketch, not the origin, which is fixed, and one plane (a plane of the
@@ -182,9 +182,10 @@ function coincidence(selection: readonly NameId[], lookup: SketchLookup): readon
 /** The operation that puts a point of the sketch on the point where a curve outside it pierces the plane of the sketch. */
 function piercing(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
   const point = selection.find((name) => lookup.point(name) !== null && name !== lookup.origin);
+  // An edge or a curve of an earlier sketch with a curve, or a construction curve.
   const curve = selection.find((name) => {
     const object = lookup.outside(name);
-    return object !== null && 'curve' in object && object.curve !== null;
+    return object?.kind === 'curve' || (object !== null && 'curve' in object && object.curve !== null);
   });
   return selection.length === 2 && point !== undefined && curve !== undefined
     ? [{ type: 'mergePoints', keep: { type: 'pierce', curve, near: point }, remove: named(point) }]

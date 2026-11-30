@@ -74,14 +74,18 @@ interface ViewShape {
   readonly middle: Vec3 | null;
 }
 
-/** The shapes of the edges, sketch curves and points of every view asked for so far; a view never changes. */
+/**
+ * The shapes of the edges, sketch curves, points and construction curves of every view asked for so far; a view never
+ * changes.
+ */
 const SHAPES_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, ViewShape>>();
 
 /**
- * The shapes of the edges, sketch curves, vertices and points of sketches of a view by name.
+ * The shapes of the edges, sketch curves, vertices, points of sketches and construction curves of a view by name.
  *
  * # Cost
- * O(faces + points of their edges and vertices + sketch curves and points) the first time for a view, O(1) after.
+ * O(faces + points of their edges and vertices + sketch curves and points + points of construction curves) the first
+ * time for a view, O(1) after.
  */
 function viewShapes(view: ComposedView): ReadonlyMap<NameId, ViewShape> {
   const known = SHAPES_OF_VIEWS.get(view);
@@ -114,15 +118,18 @@ function viewShapes(view: ComposedView): ReadonlyMap<NameId, ViewShape> {
       found.set(point, { polylines: [position], middle: position });
     }
   }
+  for (const curve of view.curves) {
+    found.set(curve.name, { polylines: [Array.from(curve.polyline)], middle: curve.middle });
+  }
   SHAPES_OF_VIEWS.set(view, found);
   return found;
 }
 
 /**
- * The polylines of an edge, a curve of a sketch, or a vertex or a point of a sketch (a single point each) of a view in
- * world coordinates, `x, y, z` per point, one per connected piece (one for an edge, a point and most curves of a sketch,
- * one per contour of a text), or none if the view has no such object. An edge on several faces has the same polyline on
- * each.
+ * The polylines of an edge, a curve of a sketch, a construction curve, or a vertex or a point of a sketch (a single point
+ * each) of a view in world coordinates, `x, y, z` per point, one per connected piece (one for an edge, a point, a
+ * construction curve and most curves of a sketch, one per contour of a text), or none if the view has no such object.
+ * An edge on several faces has the same polyline on each.
  *
  * # Cost
  * O(faces + points of their edges and vertices + sketch curves and points) the first time for a view, O(1) after.

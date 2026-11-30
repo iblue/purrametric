@@ -748,7 +748,7 @@ describe('constraintOps with the model before the sketch', () => {
   });
 
   it('puts a point of the sketch where a curve outside it of any kind pierces its plane', () => {
-    for (const curve of [MODEL.line, MODEL.circle, MODEL.ellipse, MODEL.spline]) {
+    for (const curve of [MODEL.line, MODEL.circle, MODEL.ellipse, MODEL.spline, MODEL.helix]) {
       for (const selection of [
         [3, curve],
         [curve, 3],

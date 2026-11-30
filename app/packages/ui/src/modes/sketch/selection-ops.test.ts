@@ -178,14 +178,13 @@ describe('derivationOps', () => {
     }
   });
 
-  it('takes no construction curve by any derivation', () => {
-    const kinds = [
-      { type: 'convert' },
-      { type: 'offset', distance: 2 },
-      { type: 'intersection' },
-      { type: 'silhouette' },
-      { type: 'plane' },
-    ] as const;
+  it('projects and intersects a construction curve, and takes it by no other derivation', () => {
+    for (const kind of [{ type: 'convert' }, { type: 'intersection' }] as const) {
+      expect(derivationOps([MODEL.helix], MODEL_LOOKUP, kind, true)).toEqual([
+        { type: 'derive', kind, sources: [MODEL.helix], construction: true },
+      ]);
+    }
+    const kinds = [{ type: 'offset', distance: 2 }, { type: 'silhouette' }, { type: 'plane' }] as const;
     for (const kind of kinds) {
       expect(derivationOps([MODEL.helix], MODEL_LOOKUP, kind, true)).toEqual([]);
     }

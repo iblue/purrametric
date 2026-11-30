@@ -57,9 +57,9 @@ export function deletionOps(selection: readonly NameId[], lookup: SketchLookup):
 
 /**
  * The objects of the model before the sketch among the selection that a kind of derivation takes: all of them but the
- * construction planes for a projection, the faces and curves (no vertices and no points of sketches) for an offset and
- * an intersection, the faces for a silhouette, the construction planes and planar faces for a plane, as the kernel
- * accepts them.
+ * construction planes for a projection, the faces and curves (no vertices and no points of sketches) for an
+ * intersection, the same but the construction curves for an offset, the faces for a silhouette, the construction planes
+ * and planar faces for a plane, as the kernel accepts them.
  *
  * # Cost
  * O(selection).
@@ -71,14 +71,15 @@ export function derivationSources(
 ): readonly NameId[] {
   return selection.filter((name) => {
     const object = lookup.outside(name);
-    // A construction plane is taken as a plane only, a construction curve not at all.
-    const derivable = object !== null && object.kind !== 'plane' && object.kind !== 'curve';
+    // A construction plane is taken as a plane only.
+    const derivable = object !== null && object.kind !== 'plane';
     switch (kind) {
       case 'convert':
         return derivable;
-      case 'offset':
       case 'intersection':
         return derivable && outsideKind(object) !== 'point';
+      case 'offset':
+        return derivable && object.kind !== 'curve' && outsideKind(object) !== 'point';
       case 'silhouette':
         return object?.kind === 'face';
       case 'plane':

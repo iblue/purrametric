@@ -49,9 +49,9 @@ import type { ToolContext, ToolEffect, ToolEvent, ToolInput, ToolInstance } from
 
 /**
  * What the view of the model before the sketch offers to the sketch, with what it is to the pointer there: its vertices,
- * its edges, and the points and curves of earlier sketches to snap to, dimension and constrain to, its faces to select
- * (e.g. to convert them), and its construction planes to select (to put points and lines of a 3D sketch on them; a
- * planar sketch hides them).
+ * its edges, the points and curves of earlier sketches and its construction curves to snap to, dimension and constrain
+ * to, its faces to select (e.g. to convert them), and its construction planes to select (to put points and lines of a
+ * 3D sketch on them; a planar sketch hides them).
  */
 export const SKETCH_TARGETS: ReadonlyMap<PickKind, ModelTarget['kind']> = new Map<PickKind, ModelTarget['kind']>([
   ['vertex', 'point'],
@@ -60,6 +60,7 @@ export const SKETCH_TARGETS: ReadonlyMap<PickKind, ModelTarget['kind']> = new Ma
   ['sketchCurve', 'curve'],
   ['face', 'face'],
   ['plane', 'plane'],
+  ['curve', 'curve'],
 ]);
 
 /**
