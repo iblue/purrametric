@@ -3122,12 +3122,16 @@ fn cut_of_two_pieces(
             traced => traced.map_err(fail)?,
         }
     };
+    // A point lies on a branch known so far within the tolerance of that branch and `tol`.
+    let on_a_branch = |branches: &[IntersectionBranch], p: Vec3, tol: f64| {
+        branches.iter().any(|branch| {
+            let (_, distance) = branch.curve.project(p, branch.t0, branch.t1);
+            classify(distance, branch.tolerance() + tol) != Comparison::Greater
+        })
+    };
     for start in overlap_starts(world, traced, (i, j)).map_err(fail)? {
-        let on_a_branch = x.branches.iter().any(|branch| {
-            let (_, distance) = branch.curve.project(start.point, branch.t0, branch.t1);
-            classify(distance, branch.tolerance() + LINEAR_RESOLUTION) == Comparison::Within
-        });
-        if on_a_branch {
+        // A start on a known branch leads to that branch: no trace.
+        if on_a_branch(&x.branches, start.point, LINEAR_RESOLUTION) {
             continue;
         }
         let found = a
@@ -3135,7 +3139,13 @@ fn cut_of_two_pieces(
             .surface
             .branch_near(&b.blended.surface, &search, &start, &[], LINEAR_RESOLUTION)
             .map_err(fail)?;
-        if let Some(near) = found {
+        // A start beside a known branch, past its end, may lead back onto it: the branch it leads to is known where its
+        // middle lies on one. An intersection has no two branches on each other.
+        let new = found.filter(|near| {
+            let middle = near.branch.curve.eval((near.branch.t0 + near.branch.t1) / 2.0);
+            !on_a_branch(&x.branches, middle, near.branch.tolerance())
+        });
+        if let Some(near) = new {
             let first = x.points.len();
             x.points.extend(near.points);
             x.branches.push(IntersectionBranch {
