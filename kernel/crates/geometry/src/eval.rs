@@ -9,7 +9,8 @@ use std::cmp::Ordering;
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature, Range,
     SolveError, Transform, UpperBound, Vec2, Vec3, clamp_exact, classify, compare_exact, compare_parameters,
-    equal_exact, larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter, smaller_exact,
+    equal_exact, is_sliver, larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter,
+    smaller_exact,
 };
 
 use crate::analytic_box::box3;
@@ -1224,6 +1225,47 @@ pub trait CurveEval {
     /// normal cones of extrusions, whose normals follow from the tangents of their profile.
     fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone;
 
+    /// A parameter in [t0, t1] where the tangent of the curve runs along the unit direction `d`, either way, within the
+    /// angular resolution: the range halved, first half first, wherever its tangent cone ([`CurveEval::tangent_cone`],
+    /// grown by the angular resolution) holds d or −d, down to a part of the parameter resolution ([`is_sliver`]), whose
+    /// start is returned; none where the cones of the parts hold neither. For whoever builds a frame from the tangent
+    /// and `d`, which is not defined where they are parallel.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `d` is a unit vector.
+    ///
+    /// # Cost
+    /// A tangent cone per part looked at: per place where the tangent comes within its cones of d, about as many as
+    /// halvings from the range down to the parameter resolution; a part whose cone is clear of d ends there.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, CurveEval, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The unit circle about z runs along y at t = 0 and along −y at t = π; never along z.
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 1.0));
+    /// let t = circle.tangent_along(Vec3::Y, 2.0, 4.0).expect("along −y at π");
+    /// assert!((t - std::f64::consts::PI).abs() < 1e-9);
+    /// assert_eq!(circle.tangent_along(Vec3::Z, 0.0, 6.0), None);
+    /// ```
+    fn tangent_along(&self, d: Vec3, t0: f64, t1: f64) -> Option<f64> {
+        let mut parts = vec![(t0, t1)];
+        while let Some((a, b)) = parts.pop() {
+            let cone = self.tangent_cone(a, b);
+            if !cone.contains(d) && !cone.contains(-d) {
+                continue;
+            }
+            if is_sliver(a, b) {
+                return Some(a);
+            }
+            let middle = (a + b) / 2.0;
+            parts.push((middle, b));
+            parts.push((a, middle));
+        }
+        None
+    }
+
     /// A bound of the speed |C′| over [t0, t1]: conservative and deterministic. For the Lipschitz constant with which
     /// a search excludes the parts of the range in which a function of the curve (e.g. its distance from a surface,
     /// which changes by at most |C′| per unit of t) cannot vanish. ∞ where the speed grows without bound over the
@@ -1780,6 +1822,46 @@ mod tests {
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn the_tangent_of_a_curve_is_found_where_it_runs_along_a_direction_and_nowhere_else() {
+        // A line runs along its direction either way everywhere, the first part of its range then; across it nowhere.
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        assert_eq!(line.tangent_along(-Vec3::X, 1.0, 4.0), Some(1.0));
+        assert_eq!(line.tangent_along(Vec3::Y, 1.0, 4.0), None);
+        // A cubic in space from (0, 0, 0) to (3, 0, 0) whose hodograph is 3 (1, g, g / 2) with g = 1 − 6t + 6t²: its
+        // tangent runs along x where g vanishes, at t = (3 ∓ √3) / 6, and nowhere else; the first part of the range is
+        // looked at first.
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let points = vec![
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 0.5),
+            Vec3::new(2.0, -1.0, -0.5),
+            Vec3::new(3.0, 0.0, 0.0),
+        ];
+        let cubic = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ));
+        let (first, second) = (
+            (3.0 - pm_numerics::sqrt(3.0)) / 6.0,
+            (3.0 + pm_numerics::sqrt(3.0)) / 6.0,
+        );
+        for ((t0, t1), at) in [((0.0, 1.0), first), ((0.5, 1.0), second)] {
+            let t = cubic.tangent_along(Vec3::X, t0, t1).expect("along x");
+            assert!((t - at).abs() < 1e-9, "{t} against {at}");
+            assert!(
+                cubic
+                    .derivative(t)
+                    .normalized()
+                    .expect("regular")
+                    .cross(Vec3::X)
+                    .length()
+                    < 1e-9
+            );
+        }
+        assert_eq!(cubic.tangent_along(Vec3::X, 0.3, 0.7), None, "between them");
+        assert_eq!(cubic.tangent_along(Vec3::Z, 0.0, 1.0), None);
     }
 
     #[test]

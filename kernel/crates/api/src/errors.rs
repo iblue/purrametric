@@ -650,6 +650,9 @@ impl Coded for SweepError {
             SweepError::UnsupportedPath(segment) => {
                 data.segment("UnsupportedPath").number(f64::from(*segment));
             }
+            SweepError::TangentAlongDirection(segment) => {
+                data.segment("TangentAlongDirection").number(f64::from(*segment));
+            }
             SweepError::PathCorner(joint) => {
                 data.segment("PathCorner").number(f64::from(*joint));
             }

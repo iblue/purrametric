@@ -875,7 +875,7 @@ fn a_nurbs_path_carries_the_profile() {
 }
 
 #[test]
-fn a_nurbs_path_in_space_without_a_direction_carries_the_profile_without_turning_it_about_the_path() {
+fn a_nurbs_path_in_space_is_carried_by_the_frame_that_does_not_turn_or_by_a_direction_chosen() {
     // A cubic that leaves every plane, from the centre of the square obliquely through its plane: the centroid stays on
     // the path, so the volume is the area 1 times the length times the cosine of the tangent at the start against the
     // normal z of the square, with or without twist.
@@ -915,12 +915,28 @@ fn a_nurbs_path_in_space_without_a_direction_carries_the_profile_without_turning
             }
         }
     }
-    // With a direction of its own the same curve is refused: it lies in no plane across it.
+    // With a direction chosen, the frame by it: B is z made perpendicular to the tangent, which never runs along z
+    // here. The centroid stays on the path, so the volume is the same.
     let mut along_z = path.clone();
     along_z.directions = vec![Some(Vec3::Z)];
+    let (volume, _, _, surfaces) = sweep_checked(&[square()], &along_z).expect("by the frame of z");
+    assert_volume(volume, length * lean);
+    for s in surfaces {
+        if let Surface::Sweep(s) = s {
+            assert_eq!(s.motion().direction(), Vec3::Z, "the frame by the direction chosen");
+        }
+    }
+    // A direction along which the tangent runs somewhere gives no frame there.
+    let middle = path.chain.pieces()[0]
+        .curve
+        .derivative(0.5)
+        .normalized()
+        .expect("regular");
+    let mut along_tangent = path.clone();
+    along_tangent.directions = vec![Some(middle)];
     assert_eq!(
-        sweep_checked(&[square()], &along_z).err(),
-        Some(SweepError::UnsupportedPath(0))
+        sweep_checked(&[square()], &along_tangent).err(),
+        Some(SweepError::TangentAlongDirection(0))
     );
 }
 

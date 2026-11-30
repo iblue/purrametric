@@ -771,6 +771,15 @@ fn spatial_sketch(part: &mut Part, edits: &[SketchEdit]) -> Vec<Vec<Name>> {
 /// The square on Front swept along the entities `entities` of a 3D sketch of `edits`: the part, regenerated, or the
 /// failure of the sweep.
 fn swept_in_space(edits: &[SketchEdit], entities: &[usize]) -> (Part, Result<(), FeatureError>, Vec<Vec<Name>>) {
+    swept_in_space_along(edits, entities, |_| None)
+}
+
+/// [`swept_in_space`] with the direction `direction` gives of the names of the 3D sketch for the curves in space.
+fn swept_in_space_along(
+    edits: &[SketchEdit],
+    entities: &[usize],
+    direction: impl Fn(&[Vec<Name>]) -> Option<crate::AxisChoice>,
+) -> (Part, Result<(), FeatureError>, Vec<Vec<Name>>) {
     let mut part = Part::new(Arc::new(Collect::default()));
     sketch_on(&mut part, BasePlane::Front, &rectangle(-1.0, -1.0, 2.0, 2.0));
     let profile = region(&part, 0);
@@ -781,7 +790,8 @@ fn swept_in_space(edits: &[SketchEdit], entities: &[usize]) -> (Part, Result<(),
         entities.iter().map(|&i| reference(&part, &names[i][0])).collect(),
         0.0,
         ProfileResult::Solid(ToolOperation::NewBody),
-    );
+    )
+    .with_direction(direction(&names));
     let at = part.insert(Feature::Sweep(feature));
     let result = part.regenerate(at).map(|_| ()).map_err(|_| failure(&mut part, at).1);
     (part, result, names)
@@ -882,6 +892,62 @@ fn a_spline_of_a_3d_sketch_is_swept_in_its_plane_and_in_space_by_the_frame_that_
             .expect("regular");
         assert_close(volume(&part), 4.0 * length * tangent.dot(Vec3::Y).abs());
     }
+}
+
+#[test]
+fn a_spline_in_space_is_swept_by_a_direction_chosen_and_not_by_an_object_without_one() {
+    // The spline in space of the test before, its frame now by the z axis made perpendicular to its tangent, which
+    // never runs along z: the side faces carry z as their direction, and the volume is the same, as the centroid of the
+    // square stays on the path.
+    let points = [
+        Vec3::ZERO,
+        Vec3::new(0.0, 5.0, 1.0),
+        Vec3::new(3.0, 10.0, 0.0),
+        Vec3::new(0.0, 15.0, 4.0),
+    ];
+    let mut edits: Vec<SketchEdit> = points
+        .into_iter()
+        .map(|position| SketchEdit::AddPoint { position })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(pm_sketch::InterpolatingSplineEntity {
+            points: (0..4).map(created).collect(),
+            ends: pm_geometry::CubicEnds::Open([None, None]),
+            nodes: None,
+        }),
+        construction: false,
+    });
+    let z = |_: &[Vec<Name>]| Some(crate::AxisChoice::Base(crate::BaseAxis::Z));
+    let (part, result, _) = swept_in_space_along(&edits, &[4], z);
+    result.expect("a spline in space sweeps by the frame of the direction chosen");
+    let (_, free, _) = swept_in_space(&edits, &[4]);
+    free.expect("and by the frame that does not turn about it");
+    let state = part.state_after(part.features().len() - 1).expect("computed");
+    let world = state.world();
+    let body = world.body(state.bodies()[0]);
+    let mut sides = 0;
+    for face in body.faces() {
+        if let pm_geometry::Surface::Sweep(s) = face.surface() {
+            assert_eq!(s.motion().direction(), Vec3::Z);
+            sides += 1;
+        }
+    }
+    assert_eq!(sides, 4, "a side face per edge of the square");
+    let free_volume = {
+        let (free_part, _, _) = swept_in_space(&edits, &[4]);
+        volume(&free_part)
+    };
+    assert_close(volume(&part), free_volume);
+    // A spline, a free form, gives no direction.
+    let along_spline = |names: &[Vec<Name>]| {
+        let spline = Reference::restore(EntityKind::SketchEntity, names[4][0].clone());
+        Some(crate::AxisChoice::On(spline))
+    };
+    let (_, refused, names) = swept_in_space_along(&edits, &[4], along_spline);
+    let Err(FeatureError::Parameter(ParameterError::NoDirection { object })) = refused else {
+        panic!("a spline gives no direction: {refused:?}")
+    };
+    assert_eq!(object, names[4][0]);
 }
 
 #[test]

@@ -792,6 +792,7 @@ pub(crate) fn sweep_failure(
             .filter_map(|edge| world.edge(edge).name().cloned())
             .collect(),
         SweepError::UnsupportedPath(k)
+        | SweepError::TangentAlongDirection(k)
         | SweepError::Reverses(k)
         | SweepError::Folds(k)
         | SweepError::TurnsOverlap(k) => segment(k).into_iter().collect(),

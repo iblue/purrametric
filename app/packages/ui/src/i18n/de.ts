@@ -504,7 +504,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'revolve.firstAngle': 'Winkel der Richtung 1',
   'revolve.secondAngle': 'Winkel der Richtung 2',
   'sweep.path': 'Pfad',
-  'sweep.pathHint': 'Linien, Bögen und Ellipsen einer Skizze oder eine Helix wählen, die eine Kette bilden.',
+  'sweep.pathHint': 'Linien, Bögen, Ellipsen und Splines von Skizzen oder eine Helix wählen, die eine Kette bilden.',
+  'sweep.direction': 'Richtung für Kurven im Raum',
+  'sweep.directionHint':
+    'Eine Kante, eine Linie oder einen Kreis eines Sketches, eine Fläche oder eine Ebene wählen: Entlang einer Kurve ' +
+    'des Pfads im Raum, die keine Helix ist, bleibt das Profil zu dieser Richtung ausgerichtet. Ohne sie dreht sich ' +
+    'das Profil nicht um eine solche Kurve. Kurven in einer Ebene und Helixen behalten ihre eigene.',
   'sweep.twist': 'Verdrehung',
   'loft.sections': 'Querschnitte',
   'loft.sectionsHint':
@@ -1401,8 +1406,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Sweep.DraftCrosses':
     'Die Formschräge schiebt {o0} und {o1} ineinander. Winkel der Formschräge oder Tiefe verkleinern.',
   'error.Operation.Sweep.UnsupportedPath':
-    'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen und ' +
-    'Ellipsen in einer Ebene bestehen, und aus Helixen.',
+    'Entlang einer Kurve des Pfads lässt sich das Profil nicht austragen: Der Pfad darf aus Linien, Bögen, Ellipsen ' +
+    'und Splines ohne Gewichte bestehen, deren Tangente sich um weniger als einen rechten Winkel dreht, und aus ' +
+    'Helixen um die Richtung ihrer Achse.',
+  'error.Operation.Sweep.TangentAlongDirection':
+    'Der Pfad {o0} läuft an einer Stelle entlang der gewählten Richtung, wo sie dem Profil keine Ausrichtung gibt. ' +
+    'Eine andere Richtung oder keine wählen.',
   'error.Operation.Sweep.PathCorner':
     'An einer Ecke des Pfads lässt sich das Profil nicht auf Gehrung führen: Der Pfad kehrt dort um, oder eine Kurve ' +
     'an der Ecke ist gebogen oder verdreht. Auf Gehrung laufen nur gerade Stücke ohne Verdrehung.',
@@ -1414,8 +1423,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Pfads, ein schräges Profil trifft seine eigenen Seitenlinien, oder die Verdrehung ist für die Länge des Pfads ' +
     'zu schnell.',
   'error.Operation.Sweep.TwistDoesNotClose':
-    'Der Pfad ist geschlossen, die Verdrehung aber keine ganze Zahl von Umdrehungen: Das Profil träfe am Anfang ' +
-    'nicht auf sich selbst.',
+    'Der Pfad ist geschlossen, die Verdrehung zusammen mit der Drehung, die der Pfad dem Profil im Raum gibt, aber ' +
+    'keine ganze Zahl von Umdrehungen: Das Profil träfe am Anfang nicht auf sich selbst.',
   'error.Operation.Sweep.Reverses':
     'Der Pfad führt das Profil auf die andere Seite seiner Ebene zurück; der Körper würde sich selbst überlagern.',
   'error.Operation.Sweep.TouchesAxis':

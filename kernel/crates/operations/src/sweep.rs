@@ -109,11 +109,13 @@ pub enum SweepError {
     /// not be regular, or its copy on the mitre at the start of this segment has no exact form (a curve on a surface, a
     /// rational or periodic NURBS curve).
     Unsupported(EdgeId, u32),
-    /// The curve of this segment of the path is no motion of the profile: it does not lie in the plane of the path and is
-    /// no helix about its direction, has no tangent in closed form (a curve of an intersection or another curve on a
-    /// surface), or is a NURBS curve that is rational or whose tangent turns by more than half a turn, which could sweep
-    /// through itself within one side face.
+    /// The curve of this segment of the path is no motion of the profile: a curve on a surface that is no helix about
+    /// its direction (a curve of an intersection, whose tangent has no closed form), or a NURBS curve that is rational
+    /// or whose tangent turns by more than half a turn, which could sweep through itself within one side face.
     UnsupportedPath(u32),
+    /// The tangent of this segment runs along the direction its frame takes its binormal from, somewhere within the
+    /// angular resolution: the frame by that direction is not defined there.
+    TangentAlongDirection(u32),
     /// Along this segment, a helix, the turns of the profile overlap or touch: the profile spans not less than the
     /// distance of the turns in the height that the motion keeps (see [`turns_apart`]), or it reaches the axis.
     TurnsOverlap(u32),
@@ -154,17 +156,17 @@ pub enum SweepError {
 ///
 /// Invariant: consecutive segments meet within the linear resolution, and for a closed path the last ends where the
 /// first begins; a closed path of one segment is a whole circle or ellipse; `directions` has an entry per segment, a
-/// unit vector with no tangent of the segment parallel to it or none; `twist` is finite. Established by the caller. A
-/// segment with a direction that neither lies in a plane across it nor is a helix about it is refused by the sweep
-/// ([`SweepError::UnsupportedPath`]).
+/// unit vector or none; `twist` is finite. Established by the caller. A segment whose tangent runs along its direction
+/// somewhere is refused by the sweep ([`SweepError::TangentAlongDirection`]), and so is a helix with another direction
+/// than its axis ([`SweepError::UnsupportedPath`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweepPath {
     /// The segments in the direction of travel.
     pub chain: CurveChain,
     /// Per segment the direction the frame that carries the profile along it takes its binormal from: for a piece in a
     /// plane the unit normal of its plane, the binormal itself; for a line any normal of it, which gives the same
-    /// motion; for a helix its axis. None for a curve without a direction of its own (a curve in space that is no
-    /// helix): the frame does not turn about the tangent.
+    /// motion; for a helix its axis; for a curve in space one the caller chooses. None for the frame that does not turn
+    /// about the tangent, which in a plane is the frame of the plane.
     pub directions: Vec<Option<Vec3>>,
     /// The twist in radians per length of the path: the profile turns about the tangent by this much per unit of arc
     /// length, counterclockwise looking against the direction of travel for a positive twist.
@@ -886,36 +888,6 @@ fn untwisted(twist: Twist) -> bool {
     }
 }
 
-/// True if the curve of `s` lies in the plane perpendicular to `normal` as the frame of a sweep needs it: a line or the
-/// axis of a conic perpendicular or parallel to it within the angular resolution (the frame of the motion is built from
-/// the tangent and the normal, which must be perpendicular to that resolution), the control points of a NURBS curve
-/// within the linear resolution of the plane through the first, and its tangents at both ends within the angular
-/// resolution.
-fn lies_in_path_plane(s: &ChainPiece, normal: Vec3) -> bool {
-    match &s.curve {
-        Curve::Line(l) => l.direction().is_perpendicular_within(normal, 1.0, ANGULAR_RESOLUTION),
-        Curve::Circle(c) => c.frame().z().is_parallel_within(normal, 1.0, ANGULAR_RESOLUTION),
-        Curve::Ellipse(e) => e.frame().z().is_parallel_within(normal, 1.0, ANGULAR_RESOLUTION),
-        Curve::Nurbs(n) => {
-            let base = n.points()[0];
-            // The offset of each control point from the plane through the first against the linear resolution: within
-            // it the hull, and so the curve, lies in that plane.
-            let flat = n
-                .points()
-                .iter()
-                .all(|&p| classify((p - base).dot(normal), LINEAR_RESOLUTION) == Comparison::Within);
-            let across = |t: f64| {
-                s.curve
-                    .derivative(t)
-                    .normalized()
-                    .is_some_and(|d| d.is_perpendicular_within(normal, 1.0, ANGULAR_RESOLUTION))
-            };
-            flat && across(s.t0) && across(s.t1)
-        }
-        Curve::Surface(_) => false,
-    }
-}
-
 /// The winding of the curve of `s` where it is a helix on a cylinder or a cone about `direction` (its axis parallel to
 /// the direction within the angular resolution, as the frame of the motion is built from the tangent and the
 /// direction); none for every other curve and without a direction.
@@ -931,22 +903,22 @@ fn helix_about(s: &ChainPiece, direction: Option<Vec3>) -> Option<Winding> {
 }
 
 impl Motion {
-    /// The motion of the segment `s` (number `k`) of a path with the unit direction `direction`, twisted by `twist`: a
-    /// translation along a line and a turn about the axis of a circle without twist, exactly the motions of a sweep
-    /// without a twist (also without a direction: the frame that does not turn about the tangent is that of the plane
-    /// of the circle); [`Motion::Along`] for every other segment that lies in the plane across the direction, whose
-    /// normal it is ([`lies_in_path_plane`]), for a helix on a cylinder or a cone about the direction ([`helix_about`]),
-    /// whose turns the plan proves apart ([`turns_apart`]), and for every segment without a direction but a curve on a
-    /// surface, with the frame that does not turn about the tangent ([`SweepMotion::minimizing`]). A jump of the
-    /// curvature at an inner knot of a NURBS segment is not checked: the knots of a NURBS curve have a multiplicity of
-    /// at most degree − 2, so the curve is C2 and its curvature continuous.
+    /// The motion of the segment `s` (number `k`) of a path with the unit direction `direction`, twisted by `twist`: the
+    /// frame by the direction ([`SweepMotion::new`]), or without one the frame that does not turn about the tangent
+    /// ([`SweepMotion::minimizing`]), as [`Motion::Along`]. Its exact forms without twist: a translation along a line,
+    /// whose frame does not turn whatever the direction, and a turn about the axis of a circle whose frame is that of
+    /// its plane ([`SweepMotion::lies_across`]). A helix on a cylinder or a cone is carried only about its own axis
+    /// ([`helix_about`]), the screw whose turns the plan proves apart ([`turns_apart`]). A jump of the curvature at an
+    /// inner knot of a NURBS segment is not checked: the knots of a NURBS curve have a multiplicity of at most
+    /// degree − 2, so the curve is C2 and its curvature continuous.
     ///
     /// # Errors
-    /// [`SweepError::UnsupportedPath`] for a curve out of the plane across the direction that is no such helix, a curve
-    /// of an intersection or another curve on a surface (with a direction that is not the axis of its helix, or
-    /// without one), a rational NURBS curve, and a NURBS curve whose tangent cone is wider than a right angle: its
-    /// tangent may turn by more than half a turn, and the side faces of one segment could then run through each other,
-    /// which nothing checks.
+    /// [`SweepError::UnsupportedPath`] for a curve on a surface that is no helix about the direction (a curve of an
+    /// intersection, a helix without its axis as the direction), a rational NURBS curve, and a NURBS curve whose
+    /// tangent cone is wider than a right angle: its tangent may turn by more than half a turn, and the side faces of
+    /// one segment could then run through each other, which nothing checks. [`SweepError::TangentAlongDirection`] for
+    /// a segment other than a line without twist whose tangent runs along the direction somewhere
+    /// ([`CurveEval::tangent_along`]), where its frame is not defined.
     fn of(k: usize, s: &ChainPiece, direction: Option<Vec3>, twist: Twist) -> Result<Motion, SweepError> {
         let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
         let unsupported = Err(SweepError::UnsupportedPath(index));
@@ -954,11 +926,6 @@ impl Motion {
             Curve::Line(_) if untwisted(twist) => {
                 let (from, to) = (s.start(), s.end());
                 return Ok(Motion::Translation(to - from));
-            }
-            Curve::Circle(circle) if untwisted(twist) => {
-                let z = circle.frame().z();
-                let direction = if s.reversed { -z } else { z };
-                return Ok(Motion::Turn(Line::new(circle.frame().origin(), direction), s.t1 - s.t0));
             }
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {}
             Curve::Nurbs(n) => {
@@ -978,18 +945,26 @@ impl Motion {
             }
         }
         if let Some(d) = direction
-            && !lies_in_path_plane(s, d)
-            && helix_about(s, direction).is_none()
+            && s.curve.tangent_along(d, s.t0, s.t1).is_some()
         {
-            return unsupported;
+            return Err(SweepError::TangentAlongDirection(index));
         }
         let (at, to) = (s.start_parameter(), s.end_parameter());
+        let motion = carrying(s, direction, at, twist);
+        if let Curve::Circle(circle) = &s.curve
+            && untwisted(twist)
+            && motion.lies_across()
+        {
+            let z = circle.frame().z();
+            let axis = if s.reversed { -z } else { z };
+            return Ok(Motion::Turn(Line::new(circle.frame().origin(), axis), s.t1 - s.t0));
+        }
         // A profile that the twist maps onto itself runs on around the closed path until it meets itself.
         let to = match twist {
             Twist::Turns { runs, .. } => at + (to - at) * f64::from(runs),
             Twist::Rate(_) => to,
         };
-        Ok(Motion::Along(Box::new(carrying(s, direction, at, twist)), to))
+        Ok(Motion::Along(Box::new(motion), to))
     }
 
     /// The rigid motion that maps the profile at the start of the segment onto the profile at its end.

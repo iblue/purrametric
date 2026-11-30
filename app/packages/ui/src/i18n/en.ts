@@ -486,7 +486,12 @@ export const en = {
   'revolve.firstAngle': 'Angle of direction 1',
   'revolve.secondAngle': 'Angle of direction 2',
   'sweep.path': 'Path',
-  'sweep.pathHint': 'Pick lines, arcs and ellipses of a sketch or a helix that form a chain.',
+  'sweep.pathHint': 'Pick lines, arcs, ellipses and splines of sketches or a helix that form a chain.',
+  'sweep.direction': 'Direction for curves in space',
+  'sweep.directionHint':
+    'Pick an edge, a line or circle of a sketch, a face or a plane: along a curve of the path in space that is no ' +
+    'helix, the profile stays upright to this direction. Without one the profile does not turn about such a curve. ' +
+    'Curves in a plane and helices keep their own.',
   'sweep.twist': 'Twist',
   'loft.sections': 'Sections',
   'loft.sectionsHint':
@@ -1340,8 +1345,11 @@ export const en = {
   'error.Operation.Sweep.DraftCrosses':
     'The draft moves {o0} and {o1} onto each other. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.UnsupportedPath':
-    'The profile cannot be swept along a curve of the path: it may consist of lines, arcs and ellipses in one plane, ' +
-    'and of helices about the direction of their axis.',
+    'The profile cannot be swept along a curve of the path: it may consist of lines, arcs, ellipses and splines ' +
+    'without weights whose tangent turns by less than a right angle, and of helices about the direction of their axis.',
+  'error.Operation.Sweep.TangentAlongDirection':
+    'The path {o0} runs along the chosen direction at a point, where the direction gives the profile no orientation. ' +
+    'Pick another direction, or none.',
   'error.Operation.Sweep.PathCorner':
     'The profile cannot be mitred at a corner of the path: the path runs back there, or a curve at the corner bends ' +
     'or is twisted. Only straight pieces without twist are mitred.',
@@ -1352,7 +1360,8 @@ export const en = {
     'The profile would fold over itself along the path: a part of it reaches the centre of curvature of the path, ' +
     'an oblique profile meets its own side lines, or the twist is too fast for the length of the path.',
   'error.Operation.Sweep.TwistDoesNotClose':
-    'The path is closed, but the twist is no whole number of turns: the profile would not meet itself at the start.',
+    'The path is closed, but the twist, together with the turn the path gives the profile in space, is no whole ' +
+    'number of turns: the profile would not meet itself at the start.',
   'error.Operation.Sweep.Reverses':
     'The path leads the profile back to the other side of its plane; the body would fold onto itself.',
   'error.Operation.Sweep.TouchesAxis':

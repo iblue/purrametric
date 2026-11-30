@@ -73,6 +73,10 @@ pub enum FeatureSpec {
         twist: f64,
         /// What the sweep builds.
         result: ProfileResult,
+        /// The object whose direction carries the profile along the curves of the path in space that have no
+        /// direction of their own (no plane, no helix): the binormal of their frame is that direction made
+        /// perpendicular to the tangent. None for the frame that does not turn about the path there.
+        direction: Option<AxisChoice>,
     },
     /// The profiles of planar sketches lofted through their sections, one section per sketch.
     Loft {

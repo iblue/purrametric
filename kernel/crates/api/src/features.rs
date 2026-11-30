@@ -278,6 +278,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             path: f.path().iter().map(|r| names.id(r.name())).collect(),
             twist: f.twist(),
             result: result_view(f.result(), names),
+            direction: f.direction().map(|d| axis_view(d, names)),
         },
         Feature::Loft(f) => FeatureSpec::Loft {
             profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
@@ -1044,11 +1045,14 @@ pub fn build_feature(
             path,
             twist,
             result,
+            direction,
         } => {
             let profile = references(profile, "a sweep sweeps at least one region or curve", input, names)?;
             let result = kernel_result(result, input, names)?;
             let path = references(path, "a sweep follows a path of at least one entity", input, names)?;
-            Ok(Feature::Sweep(SweepFeature::new(name, profile, path, *twist, result)))
+            let direction = direction.map(|d| kernel_axis(&d, input, names)).transpose()?;
+            let feature = SweepFeature::new(name, profile, path, *twist, result).with_direction(direction);
+            Ok(Feature::Sweep(feature))
         }
         FeatureSpec::Loft {
             profile,
@@ -1752,10 +1756,15 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(result.scope());
         }
         Some(FeatureSpec::Sweep {
-            profile, path, result, ..
+            profile,
+            path,
+            result,
+            direction,
+            ..
         }) => {
             found.extend(profile);
             found.extend(path);
+            found.extend(direction.and_then(|d| d.name()));
             found.extend(result.scope());
         }
         Some(FeatureSpec::Loft {

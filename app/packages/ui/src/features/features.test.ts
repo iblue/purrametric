@@ -905,13 +905,14 @@ describe('the extent of a revolution', () => {
 });
 
 describe('newSweep', () => {
-  it('sweeps the selected regions along the selected lines, arcs and ellipses without a twist, added to every body of the part', () => {
+  it('sweeps the selected regions along the selected lines, arcs and ellipses without a twist and a direction, added to every body of the part', () => {
     expect(newSweep(stateWithFaces([8, 6, 5, 10, 7]), 'solid')).toEqual({
       type: 'sweep',
       profile: [6],
       path: [8, 10, 7],
       twist: DEFAULT_SWEEP_TWIST,
       result: { type: 'solid', operation: { type: 'add', scope: [9] } },
+      direction: null,
     });
   });
 
@@ -1493,9 +1494,15 @@ describe('SPEC_NAMES', () => {
       path: [4, 5],
       twist: 0.5,
       result: { type: 'solid', operation: { type: 'newBody' } },
+      direction: { type: 'on', reference: 6 },
     } as const;
-    expect(SPEC_NAMES.names(sweep)).toEqual([1, 4, 5]);
-    expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({ ...sweep, profile: [101], path: [104, 105] });
+    expect(SPEC_NAMES.names(sweep)).toEqual([1, 4, 5, 6]);
+    expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({
+      ...sweep,
+      profile: [101],
+      path: [104, 105],
+      direction: { type: 'on', reference: 106 },
+    });
     const loft = {
       type: 'loft',
       profile: [1, 2],

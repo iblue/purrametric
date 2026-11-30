@@ -5925,17 +5925,23 @@ fn a_rectangle_revolves_about_its_side_into_a_cylinder_and_survives_the_file() {
 
 #[test]
 fn a_rectangle_swept_along_a_line_of_another_sketch_is_a_block_and_survives_the_file() {
-    swept_through_the_file(0.0);
+    swept_through_the_file(0.0, None);
 }
 
 #[test]
 fn a_twisted_sweep_survives_the_file_with_its_twist() {
-    swept_through_the_file(0.7);
+    swept_through_the_file(0.7, None);
 }
 
-/// A rectangle swept along a line of another sketch with the twist `twist`: a block of six faces, saved and opened
-/// again with the same spec; a twist of 0 is not written.
-fn swept_through_the_file(twist: f64) {
+#[test]
+fn a_sweep_with_a_direction_chosen_survives_the_file_with_it() {
+    // The line has a direction of its own and keeps it; the one chosen is kept for curves in space.
+    swept_through_the_file(0.0, Some(AxisChoice::Base { axis: BaseAxis::Z }));
+}
+
+/// A rectangle swept along a line of another sketch with the twist `twist` and the direction `direction`: a block of
+/// six faces, saved and opened again with the same spec; a twist of 0 and no direction are not written.
+fn swept_through_the_file(twist: f64, direction: Option<AxisChoice>) {
     let mut ui = Ui::new();
     let (region, _) = rectangle_on_top(&mut ui);
     let (with_path, _) = part(ui.send(RequestBody::Edit {
@@ -5979,6 +5985,7 @@ fn swept_through_the_file(twist: f64) {
         result: ProfileResult::Solid {
             operation: ToolOperation::NewBody,
         },
+        direction,
     };
     let (swept, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: sweep.clone() },
@@ -5993,12 +6000,27 @@ fn swept_through_the_file(twist: f64) {
         panic!("a file")
     };
     assert_eq!(content.contains("twist"), twist != 0.0, "a twist of 0 is not written");
+    let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    assert_eq!(
+        file["features"][2].get("direction").is_some(),
+        direction.is_some(),
+        "no direction is not written"
+    );
     let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features[2].status, FeatureStatus::Ok);
-    let FeatureSpec::Sweep { twist: reopened, .. } = &opened.features[2].spec else {
+    let FeatureSpec::Sweep {
+        twist: reopened,
+        direction: chosen,
+        ..
+    } = &opened.features[2].spec
+    else {
         panic!("a sweep")
     };
     assert_eq!(*reopened, twist);
+    assert_eq!(
+        *chosen, direction,
+        "a base axis names nothing, so the sessions agree on it"
+    );
     assert_eq!(views[0].bodies[0].faces.len(), 6);
 }
 
@@ -7105,6 +7127,7 @@ fn a_wire_swept_along_a_helix_is_a_spring_and_one_thicker_than_the_pitch_fails()
         result: ProfileResult::Solid {
             operation: ToolOperation::NewBody,
         },
+        direction: None,
     };
     let swept = insert(&mut ui, sweep(region));
     assert!(

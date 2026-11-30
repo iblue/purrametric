@@ -1,7 +1,8 @@
 // The sweep feature: the profile of a sketch swept along a path of lines, arcs, ellipses and splines of one sketch,
 // which begins in the plane of the profile, the angle by which the profile twists about the path on the way (a field
-// and a mark to drag in the 3D view), and what it builds: solids from regions, with what happens to them (a new body,
-// added to, removed from or intersected with bodies of a scope), or sheets from the contours of regions and curves.
+// and a mark to drag in the 3D view), the direction that orients the profile along curves of the path in space, and
+// what it builds: solids from regions, with what happens to them (a new body, added to, removed from or intersected
+// with bodies of a scope), or sheets from the contours of regions and curves.
 import type { NameId } from '@purrametric/protocol';
 import { inputView, type AppState, viewObjects } from '@purrametric/store';
 
@@ -31,6 +32,7 @@ import {
   tabResultKind,
   withResultKind,
 } from './tool-body';
+import { axisChoiceField } from './pattern';
 
 type SweepSpec = SpecOf<'sweep'>;
 
@@ -96,6 +98,18 @@ const PATH: SelectionField<'sweep'> = nameListField(
     hit.kind !== 'basePlane' && hit.kind !== 'origin' && isPathCurve(state, hit.name) ? hit.name : null,
 );
 
+/**
+ * The field of the direction that orients the profile along the curves of the path in space without a direction of
+ * their own (no plane, no helix): a picked edge, line or circle of a sketch, face or construction plane; empty for the
+ * frame that does not turn about the path there.
+ */
+const DIRECTION: SelectionField<'sweep'> = axisChoiceField<SweepSpec, null>(
+  { id: 'direction', label: 'sweep.direction', hint: 'sweep.directionHint' },
+  (spec) => spec.direction,
+  (spec, direction) => ({ ...spec, direction }),
+  null,
+);
+
 /** Whether the parameters describe a sweep the kernel can build. */
 function complete(spec: SweepSpec): boolean {
   return profileComplete(spec) && spec.path.length > 0;
@@ -103,8 +117,8 @@ function complete(spec: SweepSpec): boolean {
 
 /**
  * The parameters of a new sweep that builds `kind`: the selected curves of sketches that can be part of a path (see
- * `isPathCurve`) as the path, what else the selection holds for its profile (see `selectedProfile`), no twist, and
- * sheets, or solids added to every body of the part, or a new body if it has none (see `newResult`).
+ * `isPathCurve`) as the path, what else the selection holds for its profile (see `selectedProfile`), no twist, no
+ * direction, and sheets, or solids added to every body of the part, or a new body if it has none (see `newResult`).
  *
  * # Preconditions
  * None.
@@ -117,6 +131,7 @@ export function newSweep(state: AppState, kind: ResultKind): SweepSpec {
     path,
     twist: DEFAULT_SWEEP_TWIST,
     result: newResult(state, kind),
+    direction: null,
   };
 }
 
@@ -139,6 +154,7 @@ function SweepPage({ spec, awaiting, change }: FeaturePageProps<'sweep'>) {
           value={spec.twist}
           change={(twist) => change({ ...spec, twist })}
         />
+        <SelectionBox field={DIRECTION} spec={spec} change={change} />
       </Section>
       <OperationSection {...props} scope={SCOPE} />
     </>
@@ -150,7 +166,7 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   kind: 'sweep',
   icon: 'sweep',
   label: 'token.Sweep',
-  fields: (spec) => [PROFILE[spec.result.type], PATH, SCOPE],
+  fields: (spec) => [PROFILE[spec.result.type], PATH, DIRECTION, SCOPE],
   previewable: complete,
   previewModes: true,
   complete,

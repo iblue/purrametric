@@ -16,6 +16,7 @@ use pm_operations::{BoolOp, SweepError, SweepPath};
 use pm_sketch::{EntityId, SketchContour, SketchPath, SketchProfile};
 use pm_topology::BodyId;
 
+use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, FeatureWarning, OperationError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
@@ -37,6 +38,7 @@ pub struct SweepFeature {
     path: Vec<Reference>,
     twist: f64,
     result: ProfileResult,
+    direction: Option<AxisChoice>,
 }
 
 impl SweepFeature {
@@ -75,7 +77,14 @@ impl SweepFeature {
             path,
             twist,
             result,
+            direction: None,
         }
+    }
+
+    /// The same sweep with the direction `direction` gives for the segments of the path without a direction of their
+    /// own (see [`SweepFeature::direction`]); none for the frame that does not turn about the path there.
+    pub fn with_direction(self, direction: Option<AxisChoice>) -> SweepFeature {
+        SweepFeature { direction, ..self }
     }
 
     /// The name and whether the feature is suppressed.
@@ -123,11 +132,22 @@ impl SweepFeature {
         &self.result
     }
 
-    /// The references in this order: the profile, the entities of the path, then the scope of a solid.
+    /// The object whose direction carries the profile along the segments of the path that have no direction of their
+    /// own, curves in space that are no helix (step 3 of [`SweepFeature::regenerate`]), resolved with [`Need::One`]
+    /// among [`AxisChoice::KINDS`]: the binormal of their frame is that direction made perpendicular to the tangent.
+    /// None for the frame that does not turn about the path there. A segment in a plane or a helix keeps its own.
+    pub fn direction(&self) -> Option<&AxisChoice> {
+        self.direction.as_ref()
+    }
+
+    /// The references in this order: the profile, the entities of the path, the object of the direction, then the
+    /// scope of a solid.
     pub fn references(&self) -> Vec<&Reference> {
+        let direction = self.direction.as_ref().and_then(AxisChoice::reference);
         self.profile
             .iter()
             .chain(&self.path)
+            .chain(direction)
             .chain(self.result.scope())
             .collect()
     }
@@ -137,10 +157,12 @@ impl SweepFeature {
     /// # Preconditions
     /// `index` is below the number of references.
     pub fn set_reference(&mut self, index: usize, reference: Reference) {
+        let direction = self.direction.as_mut().and_then(AxisChoice::reference_mut);
         let references: Vec<&mut Reference> = self
             .profile
             .iter_mut()
             .chain(&mut self.path)
+            .chain(direction)
             .chain(self.result.scope_mut())
             .collect();
         *references
@@ -159,8 +181,9 @@ impl SweepFeature {
     ///    ([`pm_sketch::Sketch::path`]), otherwise into chains per sketch, carried into space, and each construction
     ///    curve a chain of its own ([`pm_sketch::SketchPath::of_curve`]), joined there where their ends meet within the
     ///    linear resolution ([`pm_sketch::SketchPath::joined`]); each segment with the direction its frame takes its
-    ///    binormal from (the normal of the plane of its curve, the axis of a helix), and the twist as a rate: the whole
-    ///    angle over the length of the path, the sum of the lengths of its pieces.
+    ///    binormal from (the normal of the plane of its curve, the axis of a helix; for a curve in space the direction
+    ///    of [`SweepFeature::direction`], else none, the frame that does not turn about the path), and the twist as a
+    ///    rate: the whole angle over the length of the path, the sum of the lengths of its pieces.
     /// 4. **Start:** the profile begins its way where the path meets the plane of the profile nearest to the profile
     ///    (the middle of the box of its loops or contours): at an end of an open path or a point between two entities
     ///    of a closed path that lies in the plane within the linear resolution, the accuracy to which sketches are
@@ -206,8 +229,9 @@ impl SweepFeature {
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a reference of the profile (a curve in the profile of a solid is of the wrong
-    /// kind), an entity of the path or a body of the scope;
-    /// [`ParameterError::ProfileFromDifferentSketches`];
+    /// kind), an entity of the path, the object of the direction or a body of the scope;
+    /// [`ParameterError::ProfileFromDifferentSketches`]; [`ParameterError::NoDirection`] for an object of the direction
+    /// that gives none;
     /// [`FeatureError::Sketch`] if no profile or contour can be formed or the entities form no chain;
     /// [`FeatureError::Operation`] with the errors of the sweep along a path a
     /// valid feature can cause (every one but a profile that is no planar sheet and, for a solid, a twist that does
@@ -224,7 +248,7 @@ impl SweepFeature {
             self.twist
         );
         let profile = self.resolve_profile(ctx)?;
-        let targets = self.result.resolve_scope(ctx, self.first_path() + self.path.len())?;
+        let targets = self.result.resolve_scope(ctx, self.first_scope())?;
         let entry = ctx.input().sketch_at(profile.sketch);
         let operation = match &self.result {
             ProfileResult::Solid(operation) => operation,
@@ -318,6 +342,38 @@ impl SweepFeature {
         self.profile.len()
     }
 
+    /// The index of the reference of the object of the direction in the order of [`SweepFeature::references`], where
+    /// it has one.
+    fn direction_index(&self) -> usize {
+        self.first_path() + self.path.len()
+    }
+
+    /// The index of the first reference of the scope in the order of [`SweepFeature::references`].
+    fn first_scope(&self) -> usize {
+        let direction = self.direction.as_ref().and_then(AxisChoice::reference);
+        self.direction_index() + usize::from(direction.is_some())
+    }
+
+    /// The direction the object of [`SweepFeature::direction`] gives, in space; none without one.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for the object; [`ParameterError::NoDirection`] for an object that gives no
+    /// direction.
+    fn chosen_direction(&self, ctx: &mut Regeneration<'_>) -> Result<Option<Vec3>, FeatureError> {
+        let Some(choice) = &self.direction else {
+            return Ok(None);
+        };
+        let at = self.direction_index();
+        let input = ctx.input();
+        let (chosen, object) = choice.chosen(input, |_| ctx.resolve_among(at, &AxisChoice::KINDS, Need::One))?;
+        match chosen {
+            Some(chosen) => Ok(Some(chosen.direction())),
+            None => Err(FeatureError::Parameter(ParameterError::NoDirection {
+                object: object.expect("a base axis gives a line, so an object that gives nothing has a name"),
+            })),
+        }
+    }
+
     /// Where the twist lies in `ctx`'s input ([`crate::Feature::parameter_locations`]): as
     /// [`FeatureParameter::Twist`] on the circle about the tangent of the path at its end (in the direction of travel)
     /// through the point where the start of the first contour of the profile (the outer loop of its first profile,
@@ -382,7 +438,7 @@ impl SweepFeature {
     /// plane, at its end nearest to the profile ([`nearest_end_first`]). With the names of the entities by segment.
     ///
     /// # Errors
-    /// Those of [`SweepFeature::resolve_path`].
+    /// Those of [`SweepFeature::resolve_path`] and of [`SweepFeature::chosen_direction`].
     fn placed_path(
         &self,
         ctx: &mut Regeneration<'_>,
@@ -391,7 +447,8 @@ impl SweepFeature {
         twist: f64,
     ) -> Result<PlacedPath, FeatureError> {
         let (path, place) = self.resolve_path(ctx, frame, bounds)?;
-        let sweep_path = swept_path(&path, &place, twist);
+        let chosen = self.chosen_direction(ctx)?;
+        let sweep_path = swept_path(&path, &place, twist, chosen);
         Ok(match crossing_of_profile(&sweep_path, frame, bounds) {
             Some(crossing) => PlacedPath {
                 path: sweep_path,
@@ -401,7 +458,7 @@ impl SweepFeature {
             None => {
                 let path = nearest_end_first(path, &place, frame, bounds);
                 PlacedPath {
-                    path: swept_path(&path, &place, twist),
+                    path: swept_path(&path, &place, twist, chosen),
                     entities: path.entities,
                     crossing: None,
                 }
@@ -640,9 +697,9 @@ fn united(ctx: &mut Regeneration<'_>, profile: &SketchProfile, bodies: &[BodyId]
 }
 
 /// The path `path` in space, by the transform `place` from its coordinates, each segment carried by the direction of
-/// its own (the normal of its plane, the axis of a helix) or, a curve in space without one, by the frame that does not
-/// turn about the path, twisted by the whole angle `twist` over its length.
-fn swept_path(path: &SketchPath, place: &Transform, twist: f64) -> SweepPath {
+/// its own (the normal of its plane, the axis of a helix) or, a curve in space without one, by the direction `chosen`
+/// in space or else the frame that does not turn about the path, twisted by the whole angle `twist` over its length.
+fn swept_path(path: &SketchPath, place: &Transform, twist: f64, chosen: Option<Vec3>) -> SweepPath {
     let length = path
         .chain
         .length()
@@ -650,7 +707,7 @@ fn swept_path(path: &SketchPath, place: &Transform, twist: f64) -> SweepPath {
     let directions = path
         .directions
         .iter()
-        .map(|n| n.map(|n| place.apply_vector(n)))
+        .map(|n| n.map(|n| place.apply_vector(n)).or(chosen))
         .collect();
     SweepPath {
         chain: path.chain.transformed(place),

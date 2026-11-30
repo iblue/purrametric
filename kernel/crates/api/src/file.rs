@@ -401,6 +401,11 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "is_zero")]
         twist: f64,
         operation: OperationFile,
+        /// The object whose direction carries the profile along the curves of the path in space without one of their
+        /// own. Absent in files written before a sweep could take one, and not written where it takes none, as the
+        /// twist.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<AxisChoiceFile>,
     },
     Loft {
         name: NameIndex,
@@ -2351,6 +2356,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             path: f.path().iter().map(|r| reference(r, table)).collect(),
             twist: f.twist(),
             operation: result_file(f.result(), table),
+            direction: f.direction().map(|d| axis_file(d, table)),
         },
         Feature::Loft(f) => FeatureFile::Loft {
             name: table.name(f.header().name()),
@@ -3798,6 +3804,7 @@ impl NameReader<'_> {
                 path,
                 twist,
                 operation,
+                direction,
                 ..
             } => {
                 let (regions, result) = self.profile(regions, operation, "a sweep")?;
@@ -3805,7 +3812,9 @@ impl NameReader<'_> {
                     return Err(Refusal::BadRequest("a sweep without a path".to_string()));
                 }
                 let path = path.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
-                Feature::Sweep(SweepFeature::new(self.at(*name)?, regions, path, *twist, result))
+                let direction = direction.as_ref().map(|d| self.axis(d)).transpose()?;
+                let feature = SweepFeature::new(self.at(*name)?, regions, path, *twist, result);
+                Feature::Sweep(feature.with_direction(direction))
             }
             FeatureFile::Loft {
                 name,
