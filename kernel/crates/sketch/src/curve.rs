@@ -251,7 +251,7 @@ pub(crate) fn spline_nodes(spline: &InterpolatingSplineEntity<Vec3>) -> Result<V
 /// resolution of each other, which give no interval of the parameter, or a curve that is not regular.
 fn spline_curve(spline: &InterpolatingSplineEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
     let nodes = spline_nodes(spline)?;
-    let curve = NurbsCurve::interpolating(&nodes, &spline.points, spline.ends).map_err(|_| Degenerate)?;
+    let curve = NurbsCurve::interpolating(&nodes, &spline.points, spline.derivatives()).map_err(|_| Degenerate)?;
     Ok(PlacedCurve {
         curve: Curve::Nurbs(Arc::new(curve)),
         t0: 0.0,

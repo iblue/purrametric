@@ -81,6 +81,8 @@ struct PieceEnd {
 #[derive(Default)]
 struct Created {
     points: Vec<Name>,
+    /// The legs of new handles, with the end point each starts at and the parameter of the original there.
+    legs: Vec<(SketchPointId, f64, EntityId, Name)>,
     constraints: Vec<Name>,
     /// The points of the cuts so far, new and existing ones.
     cuts: Vec<SketchPointId>,
@@ -371,11 +373,14 @@ impl Sketch {
     /// # Preconditions
     /// The entity has a curve at the positions of its points.
     fn fit_points(&self, geometry: &EntityGeometry<SketchPointId>) -> Vec<(f64, SketchPointId)> {
-        let EntityGeometry::InterpolatingSpline(spline) = geometry.map(|&p| self.point(p).position) else {
+        let EntityGeometry::InterpolatingSpline(spline) = geometry else {
             return Vec::new();
         };
-        let nodes = spline_nodes(&spline).expect("the curve of the spline was built from its nodes");
-        nodes.into_iter().zip(geometry.points()).collect()
+        let EntityGeometry::InterpolatingSpline(placed) = geometry.map(|&p| self.point(p).position) else {
+            unreachable!("a spline placed is a spline")
+        };
+        let nodes = spline_nodes(&placed).expect("the curve of the spline was built from its nodes");
+        nodes.into_iter().zip(spline.points.iter().copied()).collect()
     }
 
     /// The fit point of the curve at the parameter `t` within the linear resolution along it, as the end of a piece cut
@@ -396,8 +401,10 @@ impl Sketch {
     /// | spline | an open spline through the ends and the fit points between them, at the parameters they have |
     ///
     /// A clamped cubic spline is the only one through its points at its nodes with its derivatives at the ends, and the
-    /// piece has those of the original: so it is the original there. At a cut its derivative is given; where the original
-    /// ends, the end stays fixed as it was.
+    /// piece has those of the original: so it is the original there. At a cut the piece gets a handle with its leg
+    /// where its derivative there puts it ([`Sketch::put_handle`]); where the original ends, the end stays as it was: a
+    /// natural end natural, and a handle moved towards its end by the share of the parameter of the original the piece
+    /// takes, as the parameter of the piece runs over it from 0 to 1 again.
     ///
     /// # Preconditions
     /// `from` lies before `to` on the curve, of a closed curve at most a period before it.
@@ -432,7 +439,28 @@ impl Sketch {
             }),
             EntityGeometry::InterpolatingSpline(spline) => {
                 let fit = self.fit_points(geometry);
-                EntityGeometry::InterpolatingSpline(spline_piece(spline, &fit, curve, [from, to]))
+                let (mut piece, size) = spline_piece(&fit, curve, [from, to]);
+                let mut handles = [None, None];
+                for (k, end) in [from, to].into_iter().enumerate() {
+                    let at = self.point(end.point).position;
+                    handles[k] = if end.cut {
+                        // The derivative by the parameter of the piece, a third of it towards the inside.
+                        let d = in_plane(curve.curve.derivative(end.t)) * (size / 3.0);
+                        let (handle, leg, [point, name]) =
+                            self.put_handle(end.point, if k == 0 { at + d } else { at - d });
+                        created.points.push(point);
+                        created.legs.push((end.point, end.t, leg, name));
+                        Some(handle)
+                    } else {
+                        spline.handles()[k].map(|&h| {
+                            let place = self.point(h).position;
+                            self.set_position(h, at + (place - at) * size);
+                            h
+                        })
+                    };
+                }
+                piece.ends = CubicEnds::Open(handles);
+                EntityGeometry::InterpolatingSpline(piece)
             }
             EntityGeometry::Point(_)
             | EntityGeometry::Text(_)
@@ -572,6 +600,7 @@ impl Sketch {
         mut created: Created,
     ) -> Result<Vec<Name>, SketchError> {
         let e = self.entity(original).clone();
+        let curve = self.curve_of(original)?;
         if pieces.iter().any(EntityGeometry::is_degenerate) {
             return Err(SketchError::Degenerate(e.name));
         }
@@ -588,12 +617,23 @@ impl Sketch {
                 EntityGeometry::Arc(_) if pieces[0].shared_end(&pieces[1]).is_none() => {
                     Some(GeometricConstraint::EqualRadius { a, b })
                 }
+                // Two pieces of a spline that meet at one cut, where the curve runs on through their common point, keep
+                // their tangents there by the legs of their handles; two that meet where the curve crosses itself do
+                // not.
+                EntityGeometry::InterpolatingSpline(_) => pieces[0].shared_end(&pieces[1]).and_then(|at| {
+                    let mut legs = created.legs.iter().filter(|(end, _, _, _)| *end == at);
+                    match (legs.next(), legs.next()) {
+                        (Some(&(_, s, a, _)), Some(&(_, t, b, _))) if same_place(&curve, s, t) => {
+                            Some(GeometricConstraint::Collinear { line_a: a, line_b: b })
+                        }
+                        _ => None,
+                    }
+                }),
                 EntityGeometry::Arc(_)
                 | EntityGeometry::Point(_)
                 | EntityGeometry::Circle(_)
                 | EntityGeometry::Ellipse(_)
                 | EntityGeometry::EllipticalArc(_)
-                | EntityGeometry::InterpolatingSpline(_)
                 | EntityGeometry::Text(_)
                 | EntityGeometry::FixedCurve(_)
                 | EntityGeometry::FixedPlane(_) => None,
@@ -653,8 +693,18 @@ impl Sketch {
         }
         let points = e.geometry.points();
         self.remove_entity_only(original);
+        // A handle of the original on no piece kept goes with its leg: it shapes nothing else.
+        if let EntityGeometry::InterpolatingSpline(spline) = &e.geometry {
+            for &h in spline.handles().into_iter().flatten() {
+                if self.has_point(h) && !pieces.iter().any(|piece| piece.points().contains(&h)) {
+                    self.delete_point(h)
+                        .expect("a handle of a spline is a point of the user, neither held nor derived");
+                }
+            }
+        }
         self.remove_unused(&points);
         names.extend(created.points);
+        names.extend(created.legs.into_iter().map(|(_, _, _, leg)| leg));
         names.extend(created.constraints);
         Ok(names)
     }
@@ -679,13 +729,13 @@ fn same_place(curve: &EntityCurve, a: f64, b: f64) -> bool {
     }
 }
 
-/// The piece of a spline with the fit points `fit` at their parameters (see [`Sketch::piece`]).
+/// The piece of a spline with the fit points `fit` at their parameters (see [`Sketch::piece`]), with natural ends
+/// for the caller to give their handles, and the share of the parameter of the original it takes.
 fn spline_piece(
-    spline: &InterpolatingSplineEntity<SketchPointId>,
     fit: &[(f64, SketchPointId)],
     curve: &EntityCurve,
     [from, to]: [PieceEnd; 2],
-) -> InterpolatingSplineEntity<SketchPointId> {
+) -> (InterpolatingSplineEntity<SketchPointId>, f64) {
     let period = curve.t1 - curve.t0;
     // A closed spline passes its fit points again in the next period, into which a piece over its start reaches.
     let again: &[(f64, SketchPointId)] = if curve.closed { fit } else { &[] };
@@ -701,20 +751,10 @@ fn spline_piece(
     stops.push((to.t, to.point));
     let (parameters, points): (Vec<f64>, Vec<SketchPointId>) = stops.into_iter().unzip();
     let (nodes, size) = unit_nodes(&parameters);
-    let given = match spline.ends {
-        CubicEnds::Open(given) => given,
-        CubicEnds::Closed => [None, None],
-    };
-    let derivative = |end: PieceEnd, given: Option<Vec3>| {
-        if end.cut {
-            Some(in_plane(curve.curve.derivative(end.t)) * size)
-        } else {
-            given.map(|d| d * size)
-        }
-    };
-    InterpolatingSplineEntity {
+    let piece = InterpolatingSplineEntity {
         points,
-        ends: CubicEnds::Open([derivative(from, given[0]), derivative(to, given[1])]),
+        ends: CubicEnds::Open([None, None]),
         nodes: Some(nodes),
-    }
+    };
+    (piece, size)
 }

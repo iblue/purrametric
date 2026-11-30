@@ -156,9 +156,9 @@ pub(crate) fn line_edits(first: usize, x0: f64, y0: f64, x1: f64, y1: f64) -> Ve
     ]
 }
 
-/// The edits of a spline through `points` with the ends `ends`: a point per fit point, then the spline, offset by
-/// `first`.
-pub(crate) fn spline_edits(first: usize, points: &[(f64, f64)], ends: CubicEnds<Vec3>) -> Vec<SketchEdit> {
+/// The edits of a spline through `points` with the ends `ends` (handles the caller made): a point per fit point, then
+/// the spline, offset by `first`.
+pub(crate) fn spline_edits(first: usize, points: &[(f64, f64)], ends: CubicEnds<SketchRef>) -> Vec<SketchEdit> {
     let mut edits: Vec<SketchEdit> = points
         .iter()
         .map(|&(x, y)| SketchEdit::AddPoint {

@@ -3,12 +3,12 @@
 /**
  * How the ends of a spline through fit points are fixed.
  */
-export type SplineEndsSpec = { "type": "open", 
+export type SplineEndsSpec<R> = { "type": "open", 
 /**
- * The derivative at the first point.
+ * The handle at the first point.
  */
-start: [number, number] | null, 
+start: R | null, 
 /**
- * The derivative at the last point.
+ * The handle at the last point.
  */
-end: [number, number] | null, } | { "type": "closed" };
+end: R | null, } | { "type": "closed" };

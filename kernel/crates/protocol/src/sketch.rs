@@ -110,6 +110,15 @@ pub enum SketchOp {
         /// The radius of the arc, in mm.
         radius: f64,
     },
+    /// Show the handle of an open spline at one of its ends: a point where the derivative there puts it and its leg, a
+    /// construction line from the end to it; the spline keeps its shape. Creates the point, then the leg; nothing where
+    /// the end has a handle already.
+    ShowHandle {
+        /// The spline.
+        entity: SketchRef,
+        /// Its end point.
+        end: SketchRef,
+    },
     /// Change the value of a dimension; the constraint keeps its name.
     SetValue {
         /// The value constraint.
@@ -373,7 +382,7 @@ pub enum EntitySpec<R> {
         /// The fit points in their order along the spline, at least two (three for a closed one), none twice.
         points: Vec<R>,
         /// How the ends are fixed.
-        ends: SplineEndsSpec,
+        ends: SplineEndsSpec<R>,
         /// The parameters at the fit points of an open spline that has its own, e.g. a piece of another spline: one per
         /// point, ascending from 0 to 1.
         nodes: Option<Vec<f64>>,
@@ -415,14 +424,15 @@ pub enum EntitySpec<R> {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
-pub enum SplineEndsSpec {
-    /// An open spline from its first point to its last. At each end the first derivative by the parameter of the
-    /// spline, in the sketch's coordinates, where one is given; otherwise a natural end, without a second derivative.
+pub enum SplineEndsSpec<R> {
+    /// An open spline from its first point to its last. At each end its handle where it has one, a point H off the
+    /// curve: the derivative by the parameter of the spline is 3·(H − P₀) at the start and 3·(Pₙ − H) at the end;
+    /// otherwise a natural end, without a second derivative.
     Open {
-        /// The derivative at the first point.
-        start: Option<[f64; 2]>,
-        /// The derivative at the last point.
-        end: Option<[f64; 2]>,
+        /// The handle at the first point.
+        start: Option<R>,
+        /// The handle at the last point.
+        end: Option<R>,
     },
     /// A closed spline: it returns from its last point to its first, smooth there as everywhere.
     Closed,

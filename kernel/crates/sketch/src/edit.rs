@@ -12,7 +12,9 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use pm_geometry::CubicEnds;
+use pm_geometry::{CubicEnds, CurveEval};
+
+use crate::curve::beyond_resolution;
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec3, compare_exact};
 
@@ -21,7 +23,7 @@ use pm_naming::Reference;
 use crate::analysis::analyze;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::derivation::{DerivationKind, Derived};
-use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
+use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::shape::Shape;
@@ -172,6 +174,17 @@ pub enum SketchEdit {
         end: SketchRef,
         /// The entity it extends to.
         target: SketchRef,
+    },
+    /// Show the handle of an open spline at one of its ends: a new point where the derivative there puts it, H = P + D/3
+    /// at the start and P − D/3 at the end, and its leg, a construction line from the end to it, so that the spline keeps
+    /// its shape and ordinary relations hold the handle (the tangent by a `Parallel` or `Collinear` on the leg, the
+    /// magnitude by a dimension of it). Creates the point, then the leg; nothing where the end has a handle already. The
+    /// same in the planar and the spatial sketch.
+    ShowHandle {
+        /// The spline.
+        entity: SketchRef,
+        /// Its end point, the first or the last fit point.
+        end: SketchRef,
     },
     /// Round the corner where two lines end by an arc of `radius` tangent to both; the lines end where it touches
     /// them, and the corner stays on both straight lines. Creates the arc, its centre, its start (on the line with the
@@ -562,6 +575,10 @@ impl Sketch {
                 let corner = point(self, corner)?;
                 self.fillet_corner(corner, *radius)
             }
+            SketchEdit::ShowHandle { entity: e, end } => {
+                let (e, end) = (entity(self, e)?, point(self, end)?);
+                self.show_handle(e, end)
+            }
             SketchEdit::SetValue { constraint, value } => {
                 let name = self.reference(constraint, created);
                 let id = self.constraint_id(&name)?;
@@ -644,8 +661,7 @@ impl Sketch {
     /// entity that comes from outside the sketch (an edit, a derivation or a file).
     ///
     /// # Preconditions
-    /// The name is new in the sketch; the radius of a circle is finite, the derivatives at the ends of a spline are
-    /// finite, in a planar sketch with z = 0.
+    /// The name is new in the sketch; the radius of a circle is finite.
     ///
     /// # Errors
     /// [`SketchError::PlanarOnly`] with the name for a circle, an ellipse or a text in a spatial sketch;
@@ -658,22 +674,6 @@ impl Sketch {
     ) -> Result<EntityId, SketchError> {
         if let EntityGeometry::Circle(c) = &geometry {
             assert!(c.radius.is_finite(), "a circle has a finite radius, got {}", c.radius);
-        }
-        if let EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
-            ends: CubicEnds::Open(given),
-            ..
-        }) = &geometry
-        {
-            let in_space = |d: &Vec3| {
-                d.is_finite()
-                    && (self.space() == SketchSpace::Spatial
-                        || compare_exact(d.z, 0.0, "a coordinate as given, checked against the precondition")
-                            == Ordering::Equal)
-            };
-            assert!(
-                given.iter().flatten().all(in_space),
-                "the derivatives at the ends of a spline are finite and lie in the space of the sketch, got {given:?}"
-            );
         }
         match (self.space(), &geometry) {
             (SketchSpace::Planar, _)
@@ -723,8 +723,79 @@ impl Sketch {
         }
     }
 
-    /// Deletes an entity, its constraints and its points that nothing uses afterwards.
+    /// Puts a handle at `at` for the end point `end` of a spline: a new point there and its leg, a construction line
+    /// from the end to it, so that ordinary relations hold the handle (a `Parallel` or `Collinear` on the leg for the
+    /// tangent, a dimension of it for the magnitude). Returns the point and the leg, and their names.
+    ///
+    /// # Preconditions
+    /// `at` is finite and lies off `end` by more than the linear resolution.
+    pub(crate) fn put_handle(&mut self, end: SketchPointId, at: Vec3) -> (SketchPointId, EntityId, [Name; 2]) {
+        let (handle, point) = self.insert_point(at);
+        let name = self.new_entity_name(Token::Line);
+        let geometry = EntityGeometry::Line(LineEntity {
+            start: end,
+            end: handle,
+        });
+        let leg = self.insert_entity(name.clone(), geometry, true);
+        (handle, leg, [point, name])
+    }
+
+    /// Shows the handle of the open spline `entity` at its end point `end` ([`SketchEdit::ShowHandle`]): returns the
+    /// names of the new point and of its leg, none where the end has a handle already.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] for an entity that is no open spline; [`SketchError::NotOnEntity`] for a point
+    /// that is none of its ends; [`SketchError::Degenerate`] for a spline whose derivative at the end does not reach
+    /// beyond the linear resolution in a third.
+    fn show_handle(&mut self, entity: EntityId, end: SketchPointId) -> Result<Vec<Name>, SketchError> {
+        let e = self.entity(entity).clone();
+        let (EntityGeometry::InterpolatingSpline(spline), Some((first, last))) = (&e.geometry, e.geometry.ends())
+        else {
+            return Err(SketchError::WrongEntityKind(e.name));
+        };
+        let k = if end == first {
+            0
+        } else if end == last {
+            1
+        } else {
+            return Err(SketchError::NotOnEntity {
+                point: self.point(end).name.clone(),
+                entity: e.name,
+            });
+        };
+        if spline.handles()[k].is_some() {
+            return Ok(Vec::new());
+        }
+        let curve = self
+            .entity_curve(entity)?
+            .ok_or_else(|| SketchError::WrongEntityKind(e.name.clone()))?;
+        let third = curve.curve.derivative(if k == 0 { curve.t0 } else { curve.t1 }) * (1.0 / 3.0);
+        if !beyond_resolution(third.length()) {
+            return Err(SketchError::Degenerate(e.name));
+        }
+        let at = self.point(end).position;
+        let (handle, _, names) = self.put_handle(end, if k == 0 { at + third } else { at - third });
+        let mut handles = [spline.handles()[0].copied(), spline.handles()[1].copied()];
+        handles[k] = Some(handle);
+        let geometry = EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            ends: CubicEnds::Open(handles),
+            ..spline.clone()
+        });
+        self.set_geometry(entity, geometry);
+        Ok(names.to_vec())
+    }
+
+    /// Deletes an entity, its constraints and its points that nothing uses afterwards. The handles of a spline go with
+    /// it, with their legs: they shape nothing else; a handle that is a held point stays as it is.
     pub(crate) fn delete_entity(&mut self, id: EntityId) {
+        if let EntityGeometry::InterpolatingSpline(spline) = &self.entity(id).geometry {
+            let handles: Vec<SketchPointId> = spline.handles().into_iter().flatten().copied().collect();
+            for h in handles {
+                if !self.is_held(h) {
+                    self.delete_point(h).expect("a point that is not held can be deleted");
+                }
+            }
+        }
         for c in self.constraints_on_entity(id) {
             self.delete_constraint(c);
         }
@@ -739,14 +810,24 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Derived`] for a point of a derivation, [`SketchError::Origin`] for the origin: both are held
     /// where they are ([`Sketch::is_held`]).
-    fn delete_point(&mut self, id: SketchPointId) -> Result<(), SketchError> {
+    pub(crate) fn delete_point(&mut self, id: SketchPointId) -> Result<(), SketchError> {
         self.refuse_held(id)?;
+        // The points of the entities on it, of which those nothing uses afterwards go, whatever the order of the
+        // entities: a spline that goes on without its end point no longer uses the handle of that end. An entity gone
+        // with another one (the leg of a handle with its spline) is passed.
+        let mut touched: Vec<SketchPointId> = Vec::new();
         for e in self.entities_on_point(id) {
+            if !self.has_entity(e) {
+                continue;
+            }
+            touched.extend(self.entity(e).geometry.points());
             match self.entity(e).geometry.without_point(&id) {
                 Some(rest) => self.set_geometry(e, rest),
                 None => self.delete_entity(e),
             }
         }
+        touched.retain(|&p| p != id && self.has_point(p));
+        self.remove_unused(&touched);
         // Deleting the last entity on it removes the point unless a constraint still holds it.
         if self.has_point(id) {
             for c in self.constraints_on_point(id) {

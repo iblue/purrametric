@@ -8732,9 +8732,9 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
         feature: part_view.features[0].name,
         quality: None,
     }));
-    // An arch with a derivative at its start, closed by a line, and a closed spline beside it.
+    // An arch with a handle at its start (the derivative (0, 12) there), closed by a line, and a closed spline beside it.
     let open = SplineEndsSpec::Open {
-        start: Some([0.0, 12.0]),
+        start: Some(created(6)),
         end: None,
     };
     let corners = [
@@ -8749,6 +8749,9 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
         .iter()
         .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
         .collect();
+    ops.push(SketchOp::AddPoint {
+        position: [0.0, 4.0, 0.0],
+    });
     ops.push(SketchOp::AddEntity {
         geometry: EntitySpec::InterpolatingSpline {
             points: vec![created(0), created(1), created(2)],
@@ -8773,27 +8776,36 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
         construction: false,
     });
     let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
-    type Spline = (usize, SplineEndsSpec, Option<Vec<f64>>);
+    // Per spline its fit points, which ends have a handle (none for a closed one) and its nodes; a new session numbers
+    // the names anew.
+    type Spline = (usize, Option<[bool; 2]>, Option<Vec<f64>>);
     let splines = |view: &SketchView| -> Vec<Spline> {
         view.entities
             .iter()
             .filter_map(|e| match &e.geometry {
-                EntitySpec::InterpolatingSpline { points, ends, nodes } => Some((points.len(), *ends, nodes.clone())),
+                EntitySpec::InterpolatingSpline { points, ends, nodes } => {
+                    let handles = match ends {
+                        SplineEndsSpec::Open { start, end } => Some([start.is_some(), end.is_some()]),
+                        SplineEndsSpec::Closed => None,
+                    };
+                    Some((points.len(), handles, nodes.clone()))
+                }
                 _ => None,
             })
             .collect()
     };
-    assert_eq!(
-        splines(&drawn),
-        vec![(3, open, None), (3, SplineEndsSpec::Closed, None)]
-    );
+    assert_eq!(splines(&drawn), vec![(3, Some([true, false]), None), (3, None, None)]);
     assert_eq!(drawn.regions.len(), 2);
     // Split at its fit point: the pieces have the parameters of the original, which the file keeps.
     let (entity, at) = drawn
         .entities
         .iter()
         .find_map(|e| match &e.geometry {
-            EntitySpec::InterpolatingSpline { points, ends, .. } if *ends == open => Some((e.name, points[1])),
+            EntitySpec::InterpolatingSpline {
+                points,
+                ends: SplineEndsSpec::Open { .. },
+                ..
+            } => Some((e.name, points[1])),
             _ => None,
         })
         .expect("the open spline");
@@ -8807,13 +8819,15 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
     }));
     let pieces: Vec<Spline> = splines(&drawn)
         .into_iter()
-        .filter(|(_, ends, _)| *ends != SplineEndsSpec::Closed)
+        .filter(|(_, ends, _)| ends.is_some())
         .collect();
-    assert_eq!(pieces.len(), 2);
-    assert!(
-        pieces
-            .iter()
-            .all(|(points, _, nodes)| *points == 2 && *nodes == Some(vec![0.0, 1.0]))
+    // The first piece keeps the handle of the start, and both have one at the cut.
+    assert_eq!(
+        pieces,
+        vec![
+            (2, Some([true, true]), Some(vec![0.0, 1.0])),
+            (2, Some([true, false]), Some(vec![0.0, 1.0]))
+        ]
     );
     assert_eq!(drawn.regions.len(), 2);
     part(ui.send(RequestBody::FinishSketch { quality: None }));
@@ -8831,6 +8845,91 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
     }));
     assert_eq!(splines(&again), splines(&drawn));
     assert_eq!(again.regions.len(), 2);
+}
+
+#[test]
+fn a_file_with_a_derivative_at_the_end_of_a_spline_opens_with_a_handle_there() {
+    // A file written before a spline had handles keeps the derivative at its end: read, it is a handle a third of it
+    // before the end, with its leg, and the spline keeps its shape.
+    use pm_protocol::sketch::SplineEndsSpec;
+
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    }));
+    let mut ops: Vec<SketchOp> = [[0.0, 0.0], [5.0, 4.0], [10.0, 0.0]]
+        .iter()
+        .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
+        .collect();
+    ops.push(SketchOp::AddEntity {
+        geometry: EntitySpec::InterpolatingSpline {
+            points: vec![created(0), created(1), created(2)],
+            ends: SplineEndsSpec::Open { start: None, end: None },
+            nodes: None,
+        },
+        construction: false,
+    });
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    let entities = file["features"][0]["sketch"]["entities"]
+        .as_array_mut()
+        .expect("the entities of the sketch");
+    let spline = entities
+        .iter_mut()
+        .find(|e| e["geometry"]["type"] == "interpolatingSpline")
+        .expect("the spline");
+    spline["geometry"]["ends"]["end"] = serde_json::json!([3.0, -6.0]);
+    let mut fresh = Ui::new();
+    fresh.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: file.to_string(),
+        quality: None,
+    }));
+    let (again, _) = sketch(fresh.send(RequestBody::OpenSketch {
+        feature: opened.features[0].name,
+        quality: None,
+    }));
+    assert_eq!(again.points.len(), drawn.points.len() + 1, "the handle");
+    assert_eq!(again.entities.len(), drawn.entities.len() + 1, "its leg");
+    let handle = again
+        .entities
+        .iter()
+        .find_map(|e| match &e.geometry {
+            EntitySpec::InterpolatingSpline {
+                ends: SplineEndsSpec::Open { start: None, end },
+                ..
+            } => *end,
+            _ => None,
+        })
+        .expect("a handle at the end");
+    let at = again
+        .points
+        .iter()
+        .find(|p| p.name == handle)
+        .expect("the handle is a point")
+        .position;
+    // The end (10, 0) less a third of the derivative (3, −6).
+    assert!((at[0] - 9.0).abs() < 1e-9 && (at[1] - 2.0).abs() < 1e-9, "{at:?}");
 }
 
 /// The request that gives the session the sample font under a name.

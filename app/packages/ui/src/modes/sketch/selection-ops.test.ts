@@ -20,7 +20,7 @@ function pointAt(name: NameId, x: number): Revived<SketchView>['points'][number]
 }
 
 /** The test sketch with a spline 510 through points 500, 501, 502 and the end 5 of line 4. */
-function withSpline(ends: SplineEndsSpec): SketchLookup {
+function withSpline(ends: SplineEndsSpec<NameId>): SketchLookup {
   const sketch: Revived<SketchView> = {
     ...TEST_SKETCH,
     points: [...TEST_SKETCH.points, pointAt(500, 0), pointAt(501, 3), pointAt(502, 6)],

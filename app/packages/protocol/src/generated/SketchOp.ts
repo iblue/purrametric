@@ -91,7 +91,15 @@ corner: SketchRef,
 /**
  * The radius of the arc, in mm.
  */
-radius: number, } | { "type": "setValue", 
+radius: number, } | { "type": "showHandle", 
+/**
+ * The spline.
+ */
+entity: SketchRef, 
+/**
+ * Its end point.
+ */
+end: SketchRef, } | { "type": "setValue", 
 /**
  * The value constraint.
  */

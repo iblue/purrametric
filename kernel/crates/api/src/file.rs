@@ -1837,6 +1837,7 @@ impl CurveFile {
 
 /// How the ends of a spline through fit points are fixed: open, with the derivative at each end where one is given (x
 /// and y in a planar sketch, x, y and z in a spatial one), or closed.
+/// The ends of a spline as the file keeps them.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -1846,35 +1847,96 @@ impl CurveFile {
 )]
 enum SplineEndsFile {
     Open {
-        start: Option<Vec<f64>>,
-        end: Option<Vec<f64>>,
+        start: Option<SplineEndFile>,
+        end: Option<SplineEndFile>,
     },
     Closed,
 }
 
+/// An end of a spline as the file keeps it: the name of its handle; in a file written before a spline had handles, the
+/// derivative there by its parameter, in the coordinates of its sketch, which is read as a handle with its leg where it
+/// puts it ([`Reading::spline_handles`]).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum SplineEndFile {
+    Handle(NameIndex),
+    Derivative(Vec<f64>),
+}
+
 impl SplineEndsFile {
-    /// The file form of the ends of a spline of a sketch of `space`.
-    fn of(ends: CubicEnds<Vec3>, space: SketchSpace) -> SplineEndsFile {
+    /// The file form of the ends `ends` of a spline, with `name` the number of a handle in the table of names.
+    fn of<P>(ends: &CubicEnds<P>, mut name: impl FnMut(&P) -> NameIndex) -> SplineEndsFile {
         match ends {
             CubicEnds::Open([start, end]) => SplineEndsFile::Open {
-                start: start.map(|d| sketch_coordinates(d, space)),
-                end: end.map(|d| sketch_coordinates(d, space)),
+                start: start.as_ref().map(|h| SplineEndFile::Handle(name(h))),
+                end: end.as_ref().map(|h| SplineEndFile::Handle(name(h))),
             },
             CubicEnds::Closed => SplineEndsFile::Closed,
         }
     }
+}
 
-    /// The kernel's ends of a spline of a sketch of `space`: in a planar sketch the derivatives in its plane (z = 0).
-    ///
-    /// # Errors
-    /// [`Refusal::BadRequest`] for a derivative that has not the coordinates of its sketch ([`sketch_vector`]).
-    fn ends(&self, space: SketchSpace) -> Result<CubicEnds<Vec3>, Refusal> {
-        let derivative = |d: &Option<Vec<f64>>| d.as_deref().map(|d| sketch_vector(d, space)).transpose();
-        Ok(match self {
-            SplineEndsFile::Open { start, end } => CubicEnds::Open([derivative(start)?, derivative(end)?]),
-            SplineEndsFile::Closed => CubicEnds::Closed,
-        })
+/// Gives the splines of the content of the sketch `sketch` that a file read with a derivative at an end, a file written
+/// before a spline had handles, the handles of those ends: a point H = P + D/3 at the start and P − D/3 at the end, P
+/// the end point and D the derivative, where the second control point of one cubic Bézier span would lie, and its leg,
+/// a construction line from the end to it, as the edit that shows a handle puts them; named by the next numbers of
+/// their kinds, so that the spline keeps its shape.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a spline whose end point is no point of the content.
+fn spline_handles(
+    sketch: &Name,
+    derivatives: &[(usize, usize, Vec3)],
+    points: &mut Vec<ContentPoint>,
+    entities: &mut Vec<ContentEntity>,
+    counters: &mut NameCounters,
+) -> Result<(), Refusal> {
+    for &(index, k, derivative) in derivatives {
+        let EntityGeometry::InterpolatingSpline(spline) = &entities[index].geometry else {
+            unreachable!("a derivative was read for a spline")
+        };
+        let end = if k == 0 {
+            spline.points.first()
+        } else {
+            spline.points.last()
+        };
+        let end = end
+            .cloned()
+            .ok_or_else(|| Refusal::BadRequest("a spline without fit points".to_string()))?;
+        let at = points
+            .iter()
+            .find(|p| p.name == end)
+            .map(|p| p.position)
+            .ok_or_else(|| Refusal::BadRequest(format!("{} is no point of its sketch", end.to_text())))?;
+        let third = derivative * (1.0 / 3.0);
+        let handle = Name::numbered(
+            Some(sketch.clone()),
+            Token::SketchPoint,
+            counters.next(Token::SketchPoint),
+        );
+        let leg = Name::numbered(Some(sketch.clone()), Token::Line, counters.next(Token::Line));
+        points.push(ContentPoint {
+            name: handle.clone(),
+            position: if k == 0 { at + third } else { at - third },
+            derivation: None,
+        });
+        entities.push(ContentEntity {
+            name: leg,
+            geometry: EntityGeometry::Line(LineEntity {
+                start: end,
+                end: handle.clone(),
+            }),
+            construction: true,
+            derivation: None,
+        });
+        let EntityGeometry::InterpolatingSpline(spline) = &mut entities[index].geometry else {
+            unreachable!("a derivative was read for a spline")
+        };
+        if let CubicEnds::Open(handles) = &mut spline.ends {
+            handles[k] = Some(handle);
+        }
     }
+    Ok(())
 }
 
 /// A vector of a sketch of `space` as the file keeps it: x and y in a planar sketch, x, y and z in a spatial one.
@@ -3014,7 +3076,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     },
                     EntityGeometry::InterpolatingSpline(s) => GeometryFile::InterpolatingSpline {
                         points: s.points.iter().map(|p| table.name(p)).collect(),
-                        ends: SplineEndsFile::of(s.ends, content.space),
+                        ends: SplineEndsFile::of(&s.ends, |h| table.name(h)),
                         nodes: s.nodes.clone(),
                     },
                     EntityGeometry::Text(t) => GeometryFile::Text {
@@ -4411,11 +4473,15 @@ impl NameReader<'_> {
                     derivation: p.derivation.map(|d| self.at(d)).transpose()?,
                 })
             })
-            .collect::<Result<_, Refusal>>()?;
+            .collect::<Result<Vec<_>, Refusal>>()?;
+        let mut points = points;
+        // The ends of splines read with a derivative, as (entity, end, derivative): they get handles below.
+        let mut derivatives: Vec<(usize, usize, Vec3)> = Vec::new();
         let entities = file
             .entities
             .iter()
-            .map(|e| {
+            .enumerate()
+            .map(|(index, e)| {
                 let r = |i: &NameIndex| self.at(*i);
                 Ok(ContentEntity {
                     name: unique(self.at(e.name)?)?,
@@ -4461,9 +4527,23 @@ impl NameReader<'_> {
                             end: r(end)?,
                         }),
                         GeometryFile::InterpolatingSpline { points, ends, nodes } => {
+                            let mut handle = |k: usize, end: &Option<SplineEndFile>| match end {
+                                None => Ok(None),
+                                Some(SplineEndFile::Handle(h)) => r(h).map(Some),
+                                Some(SplineEndFile::Derivative(d)) => {
+                                    derivatives.push((index, k, sketch_vector(d, space)?));
+                                    Ok(None)
+                                }
+                            };
+                            let ends = match ends {
+                                SplineEndsFile::Open { start, end } => {
+                                    CubicEnds::Open([handle(0, start)?, handle(1, end)?])
+                                }
+                                SplineEndsFile::Closed => CubicEnds::Closed,
+                            };
                             EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
                                 points: points.iter().map(r).collect::<Result<_, _>>()?,
-                                ends: ends.ends(space)?,
+                                ends,
                                 nodes: nodes.clone(),
                             })
                         }
@@ -4551,9 +4631,12 @@ impl NameReader<'_> {
                 })
             })
             .collect::<Result<_, Refusal>>()?;
+        let mut counters = counters(&file.counters)?;
+        let mut entities: Vec<ContentEntity> = entities;
+        spline_handles(&name, &derivatives, &mut points, &mut entities, &mut counters)?;
         let content = SketchContent {
             space,
-            counters: counters(&file.counters)?,
+            counters,
             next_piece: file.next_piece.max(FIRST_NUMBER),
             derivations,
             points,
@@ -4690,23 +4773,29 @@ mod tests {
     use pm_geometry::CurveEval;
 
     #[test]
-    fn the_ends_of_a_spline_keep_the_coordinates_of_their_sketch() {
-        let ends = CubicEnds::Open([Some(Vec3::new(1.0, 2.0, 3.0)), None]);
-        let spatial = SplineEndsFile::of(ends, SketchSpace::Spatial);
-        assert_eq!(spatial.ends(SketchSpace::Spatial).expect("three coordinates"), ends);
-        assert!(
-            spatial.ends(SketchSpace::Planar).is_err(),
-            "three coordinates in a plane"
-        );
-        let planar = SplineEndsFile::of(
-            CubicEnds::Open([Some(Vec3::new(1.0, 2.0, 0.0)), None]),
-            SketchSpace::Planar,
-        );
-        assert_eq!(
-            planar.ends(SketchSpace::Planar).expect("two coordinates"),
-            CubicEnds::Open([Some(Vec3::new(1.0, 2.0, 0.0)), None])
-        );
-        assert!(planar.ends(SketchSpace::Spatial).is_err(), "two coordinates in space");
+    fn the_ends_of_a_spline_are_written_as_their_handles_and_read_also_as_derivatives() {
+        let written = SplineEndsFile::of(&CubicEnds::Open([Some(7u32), None]), |&h| h + 1);
+        let json = serde_json::to_string(&written).expect("serializes");
+        assert_eq!(json, r#"{"type":"open","start":8,"end":null}"#);
+        let read: SplineEndsFile = serde_json::from_str(&json).expect("deserializes");
+        assert!(matches!(
+            read,
+            SplineEndsFile::Open {
+                start: Some(SplineEndFile::Handle(8)),
+                end: None
+            }
+        ));
+        // A file written before a spline had handles keeps the derivative.
+        let old: SplineEndsFile =
+            serde_json::from_str(r#"{"type":"open","start":null,"end":[0.0,12.0]}"#).expect("deserializes");
+        let SplineEndsFile::Open {
+            start: None,
+            end: Some(SplineEndFile::Derivative(d)),
+        } = old
+        else {
+            panic!("a derivative at the end: {old:?}")
+        };
+        assert_eq!(d, vec![0.0, 12.0]);
     }
 
     #[test]

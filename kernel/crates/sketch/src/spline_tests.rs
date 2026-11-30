@@ -6,7 +6,7 @@ use pm_naming::{Name, RegionSide};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 
 use crate::constraint::{GeometricConstraint, ValueConstraint};
-use crate::edit::{SketchEdit, SplitPlace};
+use crate::edit::{SketchEdit, SketchRef, SplitPlace};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::sketch::Sketch;
@@ -19,24 +19,28 @@ use crate::test_support::{
 const EXACT: f64 = 1e-10;
 
 /// The natural ends of an open spline.
-const NATURAL: CubicEnds<Vec3> = CubicEnds::Open([None, None]);
+const NATURAL: CubicEnds<SketchRef> = CubicEnds::Open([None, None]);
 
 #[test]
-fn the_curve_of_a_spline_runs_through_its_fit_points_with_its_given_derivative() {
+fn the_curve_of_a_spline_runs_through_its_fit_points_with_the_derivative_its_handle_gives() {
+    // The handle at (0, 4): the derivative at the start three times the leg from (0, 0) to it.
     let start = Vec3::new(0.0, 12.0, 0.0);
-    let edits = spline_edits(
-        0,
+    let mut edits = vec![SketchEdit::AddPoint {
+        position: Vec3::new(0.0, 4.0, 0.0),
+    }];
+    edits.extend(spline_edits(
+        1,
         &[(0.0, 0.0), (4.0, 3.0), (9.0, 1.0), (12.0, 5.0)],
-        CubicEnds::Open([Some(start), None]),
-    );
+        CubicEnds::Open([Some(created(0, 0)), None]),
+    ));
     let (s, created) = build(&edits);
-    let id = entity_id(&s, &created[4][0]);
+    let id = entity_id(&s, &created[5][0]);
     let curve = s.entity_curve(id).expect("valid").expect("a curve");
     assert!(matches!(curve.curve, Curve::Nurbs(_)));
     assert_eq!((curve.t0, curve.t1, curve.closed), (0.0, 1.0, false));
     assert_eq!(curve.start, Some(s.entity(id).geometry.ends().expect("open").0));
     for (k, p) in [(0.0, 0.0), (4.0, 3.0), (9.0, 1.0), (12.0, 5.0)].iter().enumerate() {
-        let at = position(&s, &created[k][0]);
+        let at = position(&s, &created[k + 1][0]);
         assert!(at.dist(Vec3::new(p.0, p.1, 0.0)) < 1e-12);
     }
     assert!(curve.curve.eval(0.0).dist(Vec3::ZERO) < 1e-12);
@@ -201,14 +205,18 @@ fn a_spline_takes_no_point_on_it() {
     assert_eq!(on.err(), Some(SketchError::WrongEntityKind(spline)));
 }
 
-/// The spline the tests of pieces cut: open, with a derivative given at its start.
+/// The spline the tests of pieces cut: open, with a handle at its start that gives the derivative (3, 20) there. Its
+/// fit points are the edits 0 to 3, the handle 4, the spline 5.
 fn bent() -> (Sketch, Vec<Vec<Name>>) {
-    let start = Some(Vec3::new(3.0, 20.0, 0.0));
-    build(&spline_edits(
-        0,
-        &[(0.0, 0.0), (4.0, 3.0), (9.0, 1.0), (12.0, 5.0)],
-        CubicEnds::Open([start, None]),
-    ))
+    let points = [(0.0, 0.0), (4.0, 3.0), (9.0, 1.0), (12.0, 5.0)];
+    let mut edits = spline_edits(0, &points, CubicEnds::Open([Some(created(4, 0)), None]));
+    edits.insert(
+        4,
+        SketchEdit::AddPoint {
+            position: Vec3::new(1.0, 20.0 / 3.0, 0.0),
+        },
+    );
+    build(&edits)
 }
 
 /// The largest distance of the curve of `piece` across the curve `whole` of `of`: what a projection, exact to the linear
@@ -233,7 +241,11 @@ fn trimmed(s: &Sketch, entity: &Name, pick: Vec3) -> (Sketch, Vec<Name>) {
         pick,
     };
     let (rest, created) = s.edit(&[edit]).expect("trims");
-    let is_piece = |name: &&Name| rest.entities().any(|(_, e)| e.name == **name);
+    // The pieces are the splines among what the trim made; the handles at its cuts come with legs, lines.
+    let is_piece = |name: &&Name| {
+        rest.entities()
+            .any(|(_, e)| e.name == **name && matches!(e.geometry, EntityGeometry::InterpolatingSpline(_)))
+    };
     let pieces = created[0].iter().filter(is_piece).cloned().collect();
     (rest, pieces)
 }
@@ -248,13 +260,14 @@ fn length(s: &Sketch, name: &Name) -> f64 {
 #[test]
 fn the_pieces_of_a_spline_are_the_spline_wherever_it_is_split() {
     let (s, c) = bent();
-    let spline = &c[4][0];
+    let spline = &c[5][0];
     for pick in [(1.0, 2.5), (4.5, 3.5), (6.5, 2.0), (11.5, 4.0)] {
         let place = SplitPlace::Nearest(Vec3::new(pick.0, pick.1, 0.0));
         let (split, pieces) = s.split(spline, place).expect("splits");
         assert_eq!(pieces.len(), 2);
         assert!(split.object(spline).is_err());
-        assert_eq!(split.points().count(), s.points().count() + 1);
+        // The new point between the pieces and their handles there.
+        assert_eq!(split.points().count(), s.points().count() + 3);
         for piece in &pieces {
             assert!(off(&split, piece, &s, spline) < EXACT, "{pick:?}");
         }
@@ -279,16 +292,17 @@ fn a_spline_is_split_at_its_fit_point_without_a_new_one() {
     let (s, c) = bent();
     let near = Vec3::new(9.0 + 1e-9, 1.0, 0.0);
     for place in [SplitPlace::At(c[2][0].clone()), SplitPlace::Nearest(near)] {
-        let (split, pieces) = s.split(&c[4][0], place).expect("splits");
-        assert_eq!(split.points().count(), s.points().count());
+        let (split, pieces) = s.split(&c[5][0], place).expect("splits");
+        // No new point on the curve: only the handles of both pieces at the cut.
+        assert_eq!(split.points().count(), s.points().count() + 2);
         assert_eq!(fit_points(&split, &pieces[0]), [0, 1, 2].map(|i| c[i][0].clone()));
         assert_eq!(fit_points(&split, &pieces[1]), [2, 3].map(|i| c[i][0].clone()));
-        assert!(pieces.iter().all(|piece| off(&split, piece, &s, &c[4][0]) < EXACT));
+        assert!(pieces.iter().all(|piece| off(&split, piece, &s, &c[5][0]) < EXACT));
     }
     for end in [0, 3] {
         assert_eq!(
-            s.split(&c[4][0], SplitPlace::At(c[end][0].clone())).err(),
-            Some(SketchError::Degenerate(c[4][0].clone()))
+            s.split(&c[5][0], SplitPlace::At(c[end][0].clone())).err(),
+            Some(SketchError::Degenerate(c[5][0].clone()))
         );
     }
 }
@@ -297,7 +311,7 @@ fn a_spline_is_split_at_its_fit_point_without_a_new_one() {
 fn pieces_stay_tangent_where_they_meet_when_their_point_moves() {
     let (s, c) = bent();
     let (split, pieces) = s
-        .split(&c[4][0], SplitPlace::Nearest(Vec3::new(6.5, 2.0, 0.0)))
+        .split(&c[5][0], SplitPlace::Nearest(Vec3::new(6.5, 2.0, 0.0)))
         .expect("splits");
     let joint = fit_points(&split, &pieces[0]).last().expect("an end").clone();
     let moved = split.drag(&joint, Vec3::new(7.0, 4.0, 0.0)).expect("moves");
@@ -309,9 +323,20 @@ fn pieces_stay_tangent_where_they_meet_when_their_point_moves() {
     };
     let (a, b) = (curve(&pieces[0]), curve(&pieces[1]));
     assert!(a.curve.eval(a.t1).dist(b.curve.eval(b.t0)) < EXACT);
-    assert!(a.curve.eval(a.t1).dist(Vec3::new(7.0, 4.0, 0.0)) < SOLVED);
+    // The legs of the handles at the joint stay on one line, and the handles, which the drag holds where they are as
+    // well, turn with it: the joint follows the drag of about 2 mm to within a thousandth of it.
+    let target = Vec3::new(7.0, 4.0, 0.0);
+    let start = s
+        .entity_curve(entity_id(&s, &c[5][0]))
+        .expect("valid")
+        .expect("a curve");
+    let moved_by = start.curve.project(target, start.t0, start.t1).1.max(1.0);
+    assert!(a.curve.eval(a.t1).dist(target) < 1e-3 * moved_by);
+    // Tangent as the legs at the joint lie on one line: to the accuracy of the solve at the lever of the shorter leg, a
+    // third of the derivative.
     let (u, v) = (a.curve.derivative(a.t1), b.curve.derivative(b.t0));
-    assert!(u.cross(v).length() < 1e-9 * u.length() * v.length() && u.dot(v) > 0.0);
+    let shorter = u.length().min(v.length()) / 3.0;
+    assert!(u.cross(v).length() < SOLVED / shorter * u.length() * v.length() && u.dot(v) > 0.0);
 }
 
 #[test]
@@ -342,10 +367,10 @@ fn the_middle_of_a_spline_between_two_lines_is_trimmed() {
     let mut edits = line_edits(0, 2.0, -5.0, 2.0, 9.0);
     edits.extend(line_edits(3, 7.0, -5.0, 7.0, 9.0));
     let (s, _) = s.edit(&edits).expect("adds");
-    let (rest, pieces) = trimmed(&s, &c[4][0], Vec3::new(4.0, 3.0, 0.0));
+    let (rest, pieces) = trimmed(&s, &c[5][0], Vec3::new(4.0, 3.0, 0.0));
     assert_eq!(pieces.len(), 2);
     for piece in &pieces {
-        assert!(off(&rest, piece, &s, &c[4][0]) < EXACT);
+        assert!(off(&rest, piece, &s, &c[5][0]) < EXACT);
     }
     // The ends lie on the lines, which keep them there; the fit point of the deleted piece is gone.
     assert_eq!(rest.constraints().count(), s.constraints().count() + 2);
@@ -493,4 +518,168 @@ fn a_line_is_extended_to_a_spline_and_its_end_is_free_there() {
     // No constraint holds a point on a spline, so none is created.
     assert!(created[0].is_empty());
     assert_eq!(extended.constraints().count(), s.constraints().count());
+}
+
+/// An open spline with natural ends through four points: its points are the edits 0 to 3, the spline 4.
+fn natural() -> (Sketch, Vec<Vec<Name>>) {
+    build(&spline_edits(
+        0,
+        &[(0.0, 0.0), (4.0, 3.0), (9.0, 1.0), (12.0, 5.0)],
+        NATURAL,
+    ))
+}
+
+/// `s` with the handle of the spline `spline` shown at its end point `end`; the names of the new point and leg.
+fn shown(s: &Sketch, spline: &Name, end: &Name) -> (Sketch, Vec<Name>) {
+    let (s, created) = s
+        .edit(&[SketchEdit::ShowHandle {
+            entity: named(spline),
+            end: named(end),
+        }])
+        .expect("shows the handle");
+    (s, created[0].clone())
+}
+
+/// The curve of the entity `name` of `s`.
+fn curve_of(s: &Sketch, name: &Name) -> crate::EntityCurve {
+    s.entity_curve(entity_id(s, name)).expect("valid").expect("a curve")
+}
+
+#[test]
+fn a_handle_shown_at_an_end_keeps_the_spline_and_lies_a_third_of_the_derivative_inside() {
+    let (s, c) = natural();
+    let spline = &c[4][0];
+    let before = curve_of(&s, spline);
+    for (end, k) in [(&c[0][0], 0), (&c[3][0], 1)] {
+        let (with, new) = shown(&s, spline, end);
+        let [point, leg] = &new[..] else {
+            panic!("a point and its leg, got {new:?}")
+        };
+        let after = curve_of(&with, spline);
+        for i in 0..=20 {
+            let t = f64::from(i) / 20.0;
+            assert!(
+                after.curve.eval(t).dist(before.curve.eval(t)) < SOLVED,
+                "the same curve at {t}"
+            );
+        }
+        let (at, end_at) = (position(&with, point), position(&with, end));
+        let third = before.curve.derivative(if k == 0 { 0.0 } else { 1.0 }) * (1.0 / 3.0);
+        let expected = if k == 0 { end_at + third } else { end_at - third };
+        assert!(at.dist(expected) < SOLVED, "{at:?} against {expected:?}");
+        let leg = with.entity(entity_id(&with, leg));
+        assert!(leg.construction);
+        let geometry = leg.geometry.map(|&p| with.point(p).name.clone());
+        assert_eq!(
+            geometry.ends(),
+            Some((end.clone(), point.clone())),
+            "from the end to the handle"
+        );
+        // Shown again, nothing changes.
+        let (again, none) = shown(&with, spline, end);
+        assert!(none.is_empty());
+        assert_eq!(again.points().count(), with.points().count());
+    }
+    // Only at an end of an open spline.
+    let inner = s.edit(&[SketchEdit::ShowHandle {
+        entity: named(spline),
+        end: named(&c[1][0]),
+    }]);
+    assert!(matches!(inner, Err(SketchError::NotOnEntity { .. })), "{inner:?}");
+}
+
+#[test]
+fn a_handle_dragged_sets_the_derivative_and_its_leg_takes_ordinary_relations() {
+    let (s, c) = natural();
+    let (spline, start) = (&c[4][0], &c[0][0]);
+    let (with, new) = shown(&s, spline, start);
+    let (handle, leg) = (&new[0], &new[1]);
+    // Dragged, the handle gives the derivative three times its leg.
+    let target = Vec3::new(1.0, 4.0, 0.0);
+    let dragged = with.drag(handle, target).expect("drags");
+    let d = curve_of(&dragged, spline).curve.derivative(0.0);
+    let leg_now = position(&dragged, handle) - position(&dragged, start);
+    assert!(d.dist(leg_now * 3.0) < 1e-9, "{d:?} against {leg_now:?}");
+    // Tangent to a line by Parallel on the leg: G1 at the start.
+    let mut edits = vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(-5.0, 2.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(-1.0, 6.0, 0.0),
+        },
+    ];
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(0, 0),
+            end: created(1, 0),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddConstraint {
+        constraint: crate::Constraint::Geometric(GeometricConstraint::Parallel {
+            line_a: named(leg),
+            line_b: created(2, 0),
+        }),
+    });
+    let (tangent, names) = with.edit(&edits).expect("solves");
+    let d = curve_of(&tangent, spline).curve.derivative(0.0);
+    let line = curve_of(&tangent, &names[2][0]).curve.derivative(0.0);
+    assert!(
+        d.normalized().expect("regular").cross(line).length() < SOLVED,
+        "along the line as solved, {line:?}: {d:?}"
+    );
+}
+
+#[test]
+fn a_handle_deleted_leaves_the_end_natural_and_goes_with_its_end_point_and_its_spline() {
+    let (s, c) = natural();
+    let (spline, start) = (&c[4][0], &c[0][0]);
+    let before = curve_of(&s, spline);
+    let (with, new) = shown(&s, spline, start);
+    let (handle, leg) = (new[0].clone(), new[1].clone());
+    // Without the handle: the spline as it was with its natural end, and the leg gone.
+    let (without, _) = with
+        .edit(&[SketchEdit::RemovePoint { point: named(&handle) }])
+        .expect("deletes");
+    assert!(without.object(&leg).is_err());
+    let after = curve_of(&without, spline);
+    assert!(after.curve.eval(0.3).dist(before.curve.eval(0.3)) < SOLVED);
+    // Without its first point: the spline goes on from the second, and the handle of that end goes with its leg.
+    let (shorter, _) = with
+        .edit(&[SketchEdit::RemovePoint { point: named(start) }])
+        .expect("deletes");
+    assert!(shorter.object(spline).is_ok());
+    assert!(shorter.object(&handle).is_err() && shorter.object(&leg).is_err());
+    // Without the spline: its handle and leg go along.
+    let (empty_again, _) = with
+        .edit(&[SketchEdit::RemoveEntity { entity: named(spline) }])
+        .expect("deletes");
+    assert!(empty_again.object(&handle).is_err() && empty_again.object(&leg).is_err());
+}
+
+#[test]
+fn a_handle_is_shown_in_a_spatial_sketch_as_well() {
+    let fit = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(5.0, 2.0, 4.0),
+        Vec3::new(9.0, -1.0, 7.0),
+    ];
+    let mut edits: Vec<SketchEdit> = fit.iter().map(|&position| SketchEdit::AddPoint { position }).collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: (0..fit.len()).map(|i| created(i, 0)).collect(),
+            ends: NATURAL,
+            nodes: None,
+        }),
+        construction: false,
+    });
+    let spatial = Sketch::new_spatial(crate::test_support::sketch_name(), crate::test_support::ground());
+    let (s, c) = spatial.edit(&edits).expect("the batch applies and solves");
+    let spline = &c[3][0];
+    let before = curve_of(&s, spline);
+    let (with, new) = shown(&s, spline, &c[2][0]);
+    let third = before.curve.derivative(1.0) * (1.0 / 3.0);
+    assert!(position(&with, &new[0]).dist(fit[2] - third) < SOLVED);
+    assert!(curve_of(&with, spline).curve.eval(0.5).dist(before.curve.eval(0.5)) < SOLVED);
 }

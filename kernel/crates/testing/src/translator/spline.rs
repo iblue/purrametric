@@ -2,7 +2,7 @@
 //! ([`OpenSketch::spline`]).
 
 use pm_geometry::CubicEnds;
-use pm_sketch::{EntityGeometry, InterpolatingSplineEntity, SketchRef};
+use pm_sketch::{EntityGeometry, InterpolatingSplineEntity, LineEntity, SketchEdit, SketchRef};
 
 use super::{OpenSketch, TranslationError, syntax, unsupported};
 use crate::featurescript::Expr;
@@ -15,8 +15,10 @@ impl OpenSketch {
     /// - `points`: the fit points; the first and the last are ends as those of a line ([`OpenSketch::end`]), the
     ///   others points of their own coordinates ([`OpenSketch::point`]). A spline whose last point is its first (by
     ///   their coordinates as written) is closed, without the repeated point.
-    /// - `startDerivative`, `endDerivative`: vectors in the plane of the sketch, turned into the kernel's frame like
-    ///   the points.
+    /// - `startDerivative`, `endDerivative`: vectors in the plane of the sketch, each converted once into the handle of
+    ///   its end, a point a third of it inside the end (H = P + D/3 at the start, P − D/3 at the end) with its leg, a
+    ///   construction line from the end to it, as the kernel's spline keeps its end derivatives; turned into the
+    ///   kernel's frame like the points.
     ///
     /// # Errors
     /// [`TranslationError::Syntax`] for missing or malformed points; [`TranslationError::Unsupported`] for a closed
@@ -58,7 +60,7 @@ impl OpenSketch {
             return Err(unsupported("skFitSpline through fewer than two points"));
         }
         let last = points.len() - 1;
-        let references = points
+        let references: Vec<SketchRef> = points
             .iter()
             .enumerate()
             .map(|(i, &p)| {
@@ -72,7 +74,31 @@ impl OpenSketch {
         let ends = if closed {
             CubicEnds::Closed
         } else {
-            CubicEnds::Open(given.map(|d| d.map(|d| self.turn.apply(d))))
+            let mut handle = |k: usize, d: Option<(f64, f64)>| {
+                d.map(|(dx, dy)| {
+                    let (end, sense) = if k == 0 {
+                        (references[0].clone(), 1.0)
+                    } else {
+                        (references[last].clone(), -1.0)
+                    };
+                    let p = points[if k == 0 { 0 } else { last }];
+                    let at = (p.0 + sense * dx / 3.0, p.1 + sense * dy / 3.0);
+                    let edit = self.edits.len();
+                    self.edits.push(SketchEdit::AddPoint {
+                        position: self.turn.apply(at),
+                    });
+                    let handle = SketchRef::Created { edit, index: 0 };
+                    self.edits.push(SketchEdit::AddEntity {
+                        geometry: EntityGeometry::Line(LineEntity {
+                            start: end,
+                            end: handle.clone(),
+                        }),
+                        construction: true,
+                    });
+                    handle
+                })
+            };
+            CubicEnds::Open([handle(0, given[0]), handle(1, given[1])])
         };
         Ok(EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
             points: references,
@@ -123,7 +149,16 @@ mod tests {
         let translation = translate(&on_top(OPEN)).expect("translated");
         assert!(translation.result.is_ok(), "{:?}", translation.result.err());
         let sketch = last_sketch(&translation);
-        let (id, _) = sketch.entities().next().expect("the spline");
+        // The spline among the legs of its handles, construction lines.
+        let (id, _) = sketch
+            .entities()
+            .find(|(_, e)| matches!(e.geometry, EntityGeometry::InterpolatingSpline(_)))
+            .expect("the spline");
+        assert_eq!(
+            sketch.entities().count(),
+            3,
+            "the spline and the legs of its two handles"
+        );
         let curve = sketch.entity_curve(id).expect("valid").expect("a curve");
         let Curve::Nurbs(spline) = &curve.curve else {
             panic!("a spline is a NURBS curve, got {:?}", curve.curve);

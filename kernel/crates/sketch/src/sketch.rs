@@ -736,6 +736,11 @@ impl Sketch {
         self.points.try_get(id).is_some()
     }
 
+    /// True if the entity exists in this sketch.
+    pub(crate) fn has_entity(&self, id: EntityId) -> bool {
+        self.entities.try_get(id).is_some()
+    }
+
     /// The point with this ID, if it exists in this sketch (e.g. a version from before a change).
     pub(crate) fn try_point(&self, id: SketchPointId) -> Option<&SketchPoint> {
         self.points.try_get(id)

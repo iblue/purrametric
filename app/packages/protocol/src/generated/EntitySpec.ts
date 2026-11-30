@@ -87,7 +87,7 @@ points: Array<R>,
 /**
  * How the ends are fixed.
  */
-ends: SplineEndsSpec, 
+ends: SplineEndsSpec<R>, 
 /**
  * The parameters at the fit points of an open spline that has its own, e.g. a piece of another spline: one per
  * point, ascending from 0 to 1.

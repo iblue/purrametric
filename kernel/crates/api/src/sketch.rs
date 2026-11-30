@@ -169,6 +169,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
                 let (Ok(()), Ok(_)) = (collect(entity), split_place_of(at, &mut collect));
             }
             SketchOp::Extend { entity, end, target } => nested.extend([*entity, *end, *target]),
+            SketchOp::ShowHandle { entity, end } => nested.extend([*entity, *end]),
             SketchOp::AddPoint { .. } | SketchOp::Derive { .. } => {}
         }
         references.extend(nested.into_iter().map(|r| (r, DerivationKind::Convert)));
@@ -404,6 +405,10 @@ impl<'a> Translation<'a> {
             SketchOp::Fillet { corner, radius } => SketchEdit::Fillet {
                 corner: r(corner)?,
                 radius: *radius,
+            },
+            SketchOp::ShowHandle { entity, end } => SketchEdit::ShowHandle {
+                entity: r(entity)?,
+                end: r(end)?,
             },
             SketchOp::SetValue { constraint, value } => SketchEdit::SetValue {
                 constraint: r(constraint)?,
@@ -892,7 +897,7 @@ pub fn snap_point_views(
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions, as many
 /// as its kind says for a shape and a fillet, none for the operations that only change or remove; `Split`, `Trim`,
-/// `Extend` and `Derive` create as many objects as the geometry gives.
+/// `Extend` and `Derive` create as many objects as the geometry gives, `ShowHandle` two or none.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
         SketchOp::AddPoint { .. } | SketchOp::AddEntity { .. } | SketchOp::AddConstraint { .. } => Some(1),
@@ -910,7 +915,11 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::RemoveDerivation { .. }
         | SketchOp::SetDerivationKind { .. }
         | SketchOp::SetText { .. } => Some(0),
-        SketchOp::Split { .. } | SketchOp::Trim { .. } | SketchOp::Extend { .. } | SketchOp::Derive { .. } => None,
+        SketchOp::Split { .. }
+        | SketchOp::Trim { .. }
+        | SketchOp::Extend { .. }
+        | SketchOp::Derive { .. }
+        | SketchOp::ShowHandle { .. } => None,
     }
 }
 
@@ -1007,7 +1016,7 @@ fn entity_of<R, Q, X>(
         EntitySpec::InterpolatingSpline { points, ends, nodes } => {
             EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
                 points: points.iter().map(&mut r).collect::<Result<_, _>>()?,
-                ends: spline_ends_of(*ends),
+                ends: spline_ends_of(ends, &mut r)?,
                 nodes: nodes.clone(),
             })
         }
@@ -1028,21 +1037,25 @@ fn entity_of<R, Q, X>(
 }
 
 /// The kernel's ends of a spline of the wire: the derivatives in the plane of the sketch (z = 0).
-pub(crate) fn spline_ends_of(spec: SplineEndsSpec) -> CubicEnds<Vec3> {
-    match spec {
-        SplineEndsSpec::Open { start, end } => {
-            CubicEnds::Open([start, end].map(|d| d.map(|d| Vec2::from(d).with_z(0.0))))
-        }
+pub(crate) fn spline_ends_of<R, Q, X>(
+    spec: &SplineEndsSpec<R>,
+    mut r: impl FnMut(&R) -> Result<Q, X>,
+) -> Result<CubicEnds<Q>, X> {
+    Ok(match spec {
+        SplineEndsSpec::Open { start, end } => CubicEnds::Open([
+            start.as_ref().map(&mut r).transpose()?,
+            end.as_ref().map(&mut r).transpose()?,
+        ]),
         SplineEndsSpec::Closed => CubicEnds::Closed,
-    }
+    })
 }
 
-/// The wire form of the ends of a spline, the inverse of [`spline_ends_of`].
-pub(crate) fn spline_ends_spec(ends: CubicEnds<Vec3>) -> SplineEndsSpec {
+/// The wire form of the ends of a spline, the inverse of [`spline_ends_of`], with `r` translating each handle.
+pub(crate) fn spline_ends_spec<P, R>(ends: &CubicEnds<P>, mut r: impl FnMut(&P) -> R) -> SplineEndsSpec<R> {
     match ends {
         CubicEnds::Open([start, end]) => SplineEndsSpec::Open {
-            start: start.map(|d| d.xy().into()),
-            end: end.map(|d| d.xy().into()),
+            start: start.as_ref().map(&mut r),
+            end: end.as_ref().map(&mut r),
         },
         CubicEnds::Closed => SplineEndsSpec::Closed,
     }
@@ -1165,7 +1178,7 @@ fn entity_spec<Q, R>(
         },
         EntityGeometry::InterpolatingSpline(s) => EntitySpec::InterpolatingSpline {
             points: s.points.iter().map(&mut r).collect(),
-            ends: spline_ends_spec(s.ends),
+            ends: spline_ends_spec(&s.ends, &mut r),
             nodes: s.nodes.clone(),
         },
         EntityGeometry::Text(t) => EntitySpec::Text {

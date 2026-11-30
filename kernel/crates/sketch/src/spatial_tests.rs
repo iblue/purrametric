@@ -314,17 +314,21 @@ fn a_spline_of_a_spatial_sketch_runs_through_its_points_in_space() {
         Vec3::new(9.0, -1.0, 7.0),
     ];
     let mut edits: Vec<SketchEdit> = fit.iter().map(|&position| SketchEdit::AddPoint { position }).collect();
+    // The handle of the end a third of the derivative (0, 0, 20) before it: off the plane of the points.
+    edits.push(SketchEdit::AddPoint {
+        position: fit[2] - Vec3::new(0.0, 0.0, 20.0 / 3.0),
+    });
     edits.push(SketchEdit::AddEntity {
         geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
             points: (0..fit.len()).map(|i| created(i, 0)).collect(),
-            ends: CubicEnds::Open([None, Some(Vec3::new(0.0, 0.0, 20.0))]),
+            ends: CubicEnds::Open([None, Some(created(3, 0))]),
             nodes: None,
         }),
         construction: false,
     });
     let (s, c) = build(&edits);
     let curve = s
-        .entity_curve(entity_id(&s, &c[3][0]))
+        .entity_curve(entity_id(&s, &c[4][0]))
         .expect("a valid curve")
         .expect("a spline has a curve");
     let points: Vec<Vec3> = (0..=64)

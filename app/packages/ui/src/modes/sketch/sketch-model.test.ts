@@ -1,4 +1,4 @@
-import type { SplineEndsSpec } from '@purrametric/protocol';
+import type { NameId, SplineEndsSpec } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -74,14 +74,14 @@ const through = (derivation: number | null) =>
     }),
   );
 
-const OPEN: SplineEndsSpec = { type: 'open', start: null, end: null };
+const OPEN: SplineEndsSpec<NameId> = { type: 'open', start: null, end: null };
 
 /** A spline through the points 1, 2 and 3. */
-const spline = (ends: SplineEndsSpec) =>
+const spline = (ends: SplineEndsSpec<NameId>) =>
   ({ type: 'interpolatingSpline', points: [1, 2, 3], ends, nodes: null }) as const;
 
 /** A sketch of such a spline alone. */
-const withSpline = (ends: SplineEndsSpec) =>
+const withSpline = (ends: SplineEndsSpec<NameId>) =>
   lookupSketch({
     ...TEST_SKETCH,
     entities: [
