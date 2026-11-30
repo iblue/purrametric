@@ -616,7 +616,7 @@ fn united(ctx: &mut Regeneration<'_>, profile: &SketchProfile, bodies: &[BodyId]
 }
 
 /// The path `path` in space, by the transform `place` from its coordinates, each segment carried in the plane it lies
-/// in, twisted by the whole angle `twist` over its length.
+/// in (the normal of that plane its direction), twisted by the whole angle `twist` over its length.
 ///
 /// # Errors
 /// [`FeatureError::Operation`] with [`SweepError::UnsupportedPath`] for the first segment in no plane (a spline of a
@@ -627,7 +627,7 @@ fn swept_path(world: &World, path: &SketchPath, place: &Transform, twist: f64) -
         .chain
         .length()
         .expect("an entity of a sketch has its length in closed form or converges");
-    let normals = path
+    let directions = path
         .normals
         .iter()
         .enumerate()
@@ -645,7 +645,7 @@ fn swept_path(world: &World, path: &SketchPath, place: &Transform, twist: f64) -
         .collect::<Result<_, _>>()?;
     Ok(SweepPath {
         chain: path.chain.transformed(place),
-        normals,
+        directions,
         twist: twist / length,
     })
 }

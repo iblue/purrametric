@@ -285,7 +285,10 @@ impl SweptAlong {
 /// See [`crate::GeometricAlgorithmsCurve::sweep_along`]. A circle in the normal plane of the spine at `at` with its
 /// centre on the spine sweeps a cylinder about a straight spine and a torus about a circular one, whatever the twist,
 /// which is a symmetry of both: its angle within the tolerance against the tangent (|z × T| · r) and its centre within
-/// the tolerance of the spine. Every other curve sweeps a [`SweepSurface`]. Whether the normal is reversed is read in
+/// the tolerance of the spine. On the torus the twist is a line in its parameter plane where the frame turns at a
+/// constant rate about the tangent, along a circle that lies across the direction of the motion
+/// ([`pm_geometry::SweepMotion::lies_across`]); along a line the frame does not turn by itself whatever the direction.
+/// Every other curve sweeps a [`SweepSurface`]. Whether the normal is reversed is read in
 /// the middle of the range of the curve, from the derivatives of the sweep surface.
 #[allow(
     clippy::too_many_arguments,
@@ -296,7 +299,7 @@ pub(crate) fn sweep(
     t0: f64,
     t1: f64,
     spine: &Curve,
-    binormal: Vec3,
+    direction: Vec3,
     (at, to): (f64, f64),
     twist: Twist,
     tol: f64,
@@ -305,7 +308,7 @@ pub(crate) fn sweep(
         compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
         "a tolerance is positive, got {tol}"
     );
-    let general = SweepSurface::new(curve.clone(), spine.clone(), binormal, at, twist);
+    let general = SweepSurface::new(curve.clone(), spine.clone(), direction, at, twist);
     let rate = general.motion().rate();
     let folded = match (curve, spine) {
         (Curve::Circle(c), Curve::Line(line)) if is_normal_ring(c, spine, at, tol) => {
@@ -322,7 +325,7 @@ pub(crate) fn sweep(
                 Vec2::new(eps * rate, eps),
             ))
         }
-        (Curve::Circle(c), Curve::Circle(s)) if is_normal_ring(c, spine, at, tol) => {
+        (Curve::Circle(c), Curve::Circle(s)) if general.motion().lies_across() && is_normal_ring(c, spine, at, tol) => {
             // The torus about the axis of the spine with x towards the centre of the ring: u = v − at along the spine,
             // and the angle of the tube β + σ·t − rate·R·(v − at), the twist turning the tube about the tangent.
             let axis = s.frame().z();

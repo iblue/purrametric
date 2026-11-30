@@ -16,7 +16,7 @@ The profile keeps the position relative to the frame in which it is drawn. It ne
 
 A piece moves the profile in one of three ways, which give the same product: a translation (straight piece without twist), a rotation about the axis of a circular arc without twist, and any other motion along the curve (sweep surface). The surface that an edge of the profile sweeps is analytic where it is (plane, cylinder, cone, sphere, torus), otherwise the exact sweep surface. For a rotation it is the surface of revolution of the edge: analytic where the edge lies in a plane through the axis or is a line across the axis (which sweeps its plane), otherwise the sweep surface along a circle about the axis, the same rotation; this also holds for an ellipse that turns about an axis in its plane. This way the revolve also turns about an axis outside the plane of the profile.
 
-The pieces of a path may lie in different planes: each piece has the normal of its plane (`SweepPath::normals`), a path of curves of several sketches the normal of the sketch of each curve. Across a tangent joint between two planes the frame continues without a jump; at a corner it turns about t₁ × t₂ as in a plane.
+The pieces of a path may lie in different planes: each piece has the normal of its plane as the direction its frame takes the binormal from (`SweepPath::directions`), a path of curves of several sketches the normal of the sketch of each curve. Across a tangent joint between two planes the frame continues without a jump; at a corner it turns about t₁ × t₂ as in a plane.
 
 ### 2. A corner is a mitre
 

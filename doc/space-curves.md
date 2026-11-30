@@ -10,7 +10,7 @@ The part can be built along curves that do not lie in a plane, and the user can 
 2. **Bridge curve:** a curve that joins two curves with a chosen continuity and tension at each end, in the planar and in the 3D sketch; it follows its partners when they move.
 3. **3D sketch:** points, lines, arcs (from a sketch fillet), splines through points and by control points, bridges, in space, with relations and dimensions, as paths and guides of sweep and loft and as axes.
 4. **Helix:** a curve feature from a circle of a sketch (or a centre, a radius and an axis), by pitch and revolutions, height and revolutions or height and pitch, left- or right-handed, with a start angle, optionally tapered; a path of the sweep (threads, springs).
-5. **Sweep along a path that does not lie in a plane:** what 3 and 4 need. Today every piece of a path lies in a plane (`SweepPath::normals`).
+5. **Sweep along a path that does not lie in a plane:** what 3 and 4 need. Today every piece of a path lies in a plane (`SweepPath::directions`, each the normal of its plane).
 
 ## Principle
 
@@ -233,7 +233,7 @@ Each step is usable on its own and leaves main green.
       1. Row 1 of principle 5 for the pieces of a spatial sketch: each piece of a path carries the normal of the plane its curve lies in (`Curve::plane`: a circle or an ellipse that of its frame, a NURBS curve that of its control points, laid through them with `Plane::through_points`, the rule the planar faces of the operations take as well), any one along a straight piece; none for a spline that leaves every plane, which the sweep refuses with `UnsupportedPath` naming the spline. Lines and arcs in different planes and splines in a plane sweep; a loft takes the curves of a 3D sketch as guides as it takes those of a planar one. Done.
 2. **Helix** (principle 3) with the **sweep along it** (principle 5, rows 1 and 2), in increments:
    1. The derivatives of a curve on a surface along a straight PCurve to the fifth, with their bounds; the helix as a curve of the geometry.
-   2. The frame of the sweep by a direction (rows 1 to 3 by one closed form) in `SweepMotion`, `SweepSurface` and `SweepPath`, the plane pieces unchanged.
+   2. The frame of the sweep by a direction (rows 1 to 3 by one closed form) in `SweepMotion`, `SweepSurface` and `SweepPath`, the plane pieces unchanged. Done: the plane pieces are decided once when the motion is made (`SweepMotion::lies_across`) and keep the formulas of a plane spine, tested against the general ones; the sweep still refuses a segment out of the plane across its direction.
    3. The construction curve in the state and the helix feature: protocol, file, API.
    4. The sweep along a construction curve; Convert and the pierce point of it.
    5. The UI: the helix page, construction curves drawn and picked.

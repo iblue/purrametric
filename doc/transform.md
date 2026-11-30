@@ -80,7 +80,7 @@ A transform of bodies that a seed feature created is itself a possible seed feat
 | Torus | angles | (1, 1) | frame T, both radii · s |
 | NURBS surface | free | (1, 1) | control points T |
 | Extrusion | u that of the profile, v length | (k of the profile, s) | profile T, direction Q |
-| Sweep | u that of the profile, v that of the spine | (k of the profile, k of the spine) | profile and spine T, binormal Q, parameter `at` · k of the spine, twist rate / s (radians per length), whole turns stay |
+| Sweep | u that of the profile, v that of the spine | (k of the profile, k of the spine) | profile and spine T, direction Q, parameter `at` · k of the spine, twist rate / s (radians per length), whole turns stay |
 | Loft | u ∈ [0, 1], v the knots | (1, 1) | each section T, its map u ↦ t of the curve with the factor of its curve |
 | Guided Loft | as Loft | (1, 1) | loft as above, each guide T with its chain (see below), centers and kept points T, normals Q |
 | Blend | u the parameter of the edge of the definition, v angle or chord | (1, 1) | under a rigid motion the placement followed by T; under a scaling none yet (see below) |

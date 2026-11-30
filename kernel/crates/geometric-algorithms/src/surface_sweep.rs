@@ -1,5 +1,5 @@
 //! The family of the common motion among the intersections of two surfaces in closed form: two sweep surfaces that
-//! move their profiles by the same motion (the same spine in the same plane with the same twist; the parameter at which
+//! move their profiles by the same motion (the same spine with the same direction and twist; the parameter at which
 //! each profile lies and the profiles themselves may differ).
 //!
 //! Such surfaces are each the union of the images of one cross section under a family of rigid motions M(v) that is
@@ -15,17 +15,17 @@ use pm_numerics::{Box2, Range, Vec2, equal_exact};
 use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
 use crate::{CoincidentRegion, GeometricAlgorithmsCurve, SearchRegion};
 
-/// True if the two sweep surfaces move their profiles by the same motion: the same spine, the same normal of its plane
-/// and the same twist, as the pieces of one sweep and the faces merged from them have them.
+/// True if the two sweep surfaces move their profiles by the same motion: the same spine, the same direction of its
+/// frame and the same twist, as the pieces of one sweep and the faces merged from them have them.
 fn same_motion(a: &SweepSurface, b: &SweepSurface) -> bool {
     equal_exact(
         a.spine(),
         b.spine(),
         "stored spines of two sweep surfaces: one motion has the same values in both",
     ) && equal_exact(
-        &a.binormal(),
-        &b.binormal(),
-        "stored normals of the planes of two spines: one motion has the same values in both",
+        &a.direction(),
+        &b.direction(),
+        "stored directions of two motions: one motion has the same values in both",
     ) && equal_exact(
         &a.twist(),
         &b.twist(),

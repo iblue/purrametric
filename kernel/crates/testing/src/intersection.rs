@@ -42,9 +42,9 @@
 //!   #   of the edge; [b.surface.left] and [b.surface.right] with side = "negative" or "positive" (where the centre
 //!   #   lies against the normal of the support) and surface = an analytic surface; [b.surface.edge] a curve
 //!   # type = "extrusion": profile = a curve, direction (made a unit vector)
-//!   # type = "sweep": profile and spine = curves, binormal (the normal of the plane of the spine), at = the
-//!   #   parameter of the spine where the profile lies as given (0 by default), twist = a rate in radians per length
-//!   #   (0 by default)
+//!   # type = "sweep": profile and spine = curves, direction (from which the frame takes its binormal; for a spine
+//!   #   in a plane the normal of that plane), at = the parameter of the spine where the profile lies as given (0 by
+//!   #   default), twist = a rate in radians per length (0 by default)
 //!   # type = "loft": sections = [{ curve = a curve, map = [t_start, t_end] or { t_start, t_end, slope_start,
 //!   #   slope_end } }], nodes = the parameter v of each section
 //!   # type = "guided_loft": sections and nodes as for a loft, and guidance = { type = "ring", guide, centres,
@@ -1908,7 +1908,7 @@ pub(crate) enum SurfaceFile {
     Sweep {
         profile: CurveFile,
         spine: CurveFile,
-        binormal: [f64; 3],
+        direction: [f64; 3],
         #[serde(default)]
         at: f64,
         #[serde(default)]
@@ -2357,13 +2357,13 @@ impl SurfaceFile {
             SurfaceFile::Sweep {
                 ref profile,
                 ref spine,
-                binormal,
+                direction,
                 at,
                 twist,
             } => Surface::Sweep(Arc::new(SweepSurface::new(
                 profile.build()?,
                 spine.build()?,
-                unit(binormal, "binormal of a sweep")?,
+                unit(direction, "direction of a sweep")?,
                 at,
                 Twist::Rate(twist),
             ))),
@@ -2713,13 +2713,13 @@ impl SurfaceFile {
             SurfaceFile::Sweep {
                 ref profile,
                 ref spine,
-                binormal,
+                direction,
                 at,
                 twist,
             } => SurfaceFile::Sweep {
                 profile: profile.mapped(map),
                 spine: spine.mapped(map),
-                binormal: map.direction(binormal),
+                direction: map.direction(direction),
                 at,
                 twist,
             },
@@ -3170,7 +3170,7 @@ mod tests {
             (
                 format!(
                     "type = \"sweep\"\nprofile = {quarter}\nspine = {{ type = \"line\", origin = [0.0, 0.0, 0.0], \
-                     direction = [0.0, 0.0, 1.0] }}\nbinormal = [0.0, 1.0, 0.0]\ntwist = 0.1\n"
+                     direction = [0.0, 0.0, 1.0] }}\ndirection = [0.0, 1.0, 0.0]\ntwist = 0.1\n"
                 ),
                 "sweep",
             ),

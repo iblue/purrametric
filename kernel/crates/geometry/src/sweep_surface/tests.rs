@@ -776,3 +776,379 @@ fn the_defined_region_of_a_sweep_is_that_of_its_profile_and_spine() {
     // The general case, a plane with its inverse in closed form, has no defined region.
     assert_eq!(crate::Plane::new(plane_frame()).defined_region(), None);
 }
+
+/// A direction oblique to every axis, along which no tangent of [`space_spine`] runs.
+fn oblique_direction() -> Vec3 {
+    Vec3::new(0.2, 0.3, 1.0).normalized().expect("not zero")
+}
+
+/// A cubic Bézier curve that lies in no plane. Its derivative has x = 6 everywhere and |z| ≤ 3, so its tangent never
+/// runs along [`oblique_direction`], along which z is five times x.
+fn space_spine() -> Curve {
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = vec![
+        Vec3::new(0.0, 0.0, 0.25),
+        Vec3::new(2.0, 1.0, 1.25),
+        Vec3::new(4.0, -1.0, 2.25),
+        Vec3::new(6.0, 1.5, 0.75),
+    ];
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ))
+}
+
+/// Sweeps whose frame turns with the tangent: along the space spine with the oblique direction, and along the plane
+/// spines of the tests with directions that do not lie across them; with and without twist, with a ring and an
+/// oblique profile.
+fn space_sweeps() -> Vec<(SweepSurface, f64)> {
+    let tilted = Vec3::new(0.3, -0.2, 1.0).normalized().expect("not zero");
+    let leaning = Vec3::new(0.0, 0.5, 1.0).normalized().expect("not zero");
+    let mut out = Vec::new();
+    for (spine, direction, at) in [
+        (space_spine(), oblique_direction(), 0.4),
+        (circle_spine(), tilted, 0.7),
+        (line_spine(), leaning, 0.5),
+        (nurbs_spine(), tilted, 0.3),
+    ] {
+        for twist in [Twist::Rate(0.0), Twist::Rate(0.6), Twist::Rate(-1.3)] {
+            for profile in [ring_about(&spine, Vec3::Z, at, 0.4), oblique_about(&spine, at)] {
+                let s = SweepSurface::new(profile, spine.clone(), direction, at, twist);
+                assert!(!s.motion().lies_across(), "{s}");
+                out.push((s, at));
+            }
+        }
+    }
+    out
+}
+
+/// Regions about the place of the profile of each of [`space_sweeps`], within the knots of its spine.
+fn space_regions(at: f64) -> [Box2; 3] {
+    [
+        Box2::new(Vec2::new(0.2, at - 0.2), Vec2::new(1.3, at + 0.15)),
+        Box2::new(Vec2::new(0.0, at - 0.1), Vec2::new(TAU, at + 0.1)),
+        Box2::new(Vec2::new(3.0, at + 0.05), Vec2::new(3.4, at + 0.1)),
+    ]
+}
+
+#[test]
+fn a_space_sweep_lies_where_its_profile_is_given_and_its_derivatives_match_the_differences() {
+    for (s, at) in space_sweeps() {
+        for u in [0.0, 1.0, 2.5, 4.0] {
+            assert!(s.eval(u, at).dist(s.profile().eval(u)) < 1e-12, "{s}");
+        }
+        for (u, dv) in [(0.3, 0.0), (2.0, 0.25), (5.0, -0.2)] {
+            check_surface_derivatives(&s, u, at + dv);
+            check_fourth_derivatives(&s, u, at + dv);
+        }
+    }
+}
+
+#[test]
+fn a_space_motion_is_rigid_and_carries_the_profile_onto_the_u_lines() {
+    for (s, at) in space_sweeps() {
+        let points = [0.0, 1.0, 3.0].map(|u| s.profile().eval(u));
+        for v in [at, at - 0.2, at + 0.25] {
+            let m = s.motion().transform(v);
+            assert!(!m.is_mirror(), "{s}");
+            for (u, p) in [0.0, 1.0, 3.0].into_iter().zip(points) {
+                assert!(m.apply_point(p).dist(s.eval(u, v)) < 1e-12, "{s} at v = {v}");
+            }
+            for (a, b) in [(0, 1), (1, 2), (0, 2)] {
+                let moved = m.apply_point(points[a]).dist(m.apply_point(points[b]));
+                assert!((moved - points[a].dist(points[b])).abs() < 1e-12, "{s} at v = {v}");
+            }
+        }
+        let start = s.motion().transform(at);
+        for p in points {
+            assert!(start.apply_point(p).dist(p) < 1e-12, "{s}: the motion starts at `at`");
+        }
+    }
+}
+
+#[test]
+fn the_box_the_cone_and_the_derivative_bounds_of_a_space_sweep_hold_and_shrink() {
+    for (s, at) in space_sweeps() {
+        for region in space_regions(at) {
+            check_surface_bounds(&s, region);
+        }
+        // Over a range of v short enough that the tangent of the S-shaped spine turns little: the rates of the turn of
+        // the frame by interval arithmetic over a box of P′ that turns far are wide.
+        let short = Box2::new(Vec2::new(0.2, at - 0.05), Vec2::new(1.3, at + 0.05));
+        check_surface_derivative_bounds(&s, short, Vec2::new(3.0, 3.0));
+        let region = Box2::new(Vec2::new(0.5, at - 0.2), Vec2::new(1.5, at + 0.2));
+        let mut b = s.bounding_box(region).diagonal();
+        let mut cone = s.normal_cone(region).half_angle();
+        let mut r = region;
+        for _ in 0..8 {
+            r = r.quarters()[1];
+            let (nb, nc) = (s.bounding_box(r).diagonal(), s.normal_cone(r).half_angle());
+            assert!(nb < b * 0.75, "{s}: the box of a quarter, {nb}, against {b}");
+            assert!(nc <= cone, "{s}: the cone of a quarter, {nc}, against {cone}");
+            check_surface_bounds(&s, r);
+            (b, cone) = (nb, nc);
+        }
+        // The cone keeps the spread of the normals of the oblique profile where it runs nearly along the spine; the
+        // part by which the frame turns over the region shrinks with it.
+        let turn = s.motion().axes_over(r.min.y, r.max.y).spread;
+        assert!(
+            turn < 0.01,
+            "{s}: the frame turns little over a small region, got {turn}"
+        );
+    }
+}
+
+#[test]
+fn the_higher_derivative_bounds_and_the_enclosures_of_a_space_sweep_hold() {
+    for (s, at) in space_sweeps() {
+        let region = Box2::new(Vec2::new(1.0, at - 0.1), Vec2::new(1.6, at + 0.1));
+        check_higher_derivative_bounds(&s, region);
+        let b = s.higher_derivative_bounds(region).expect("bounds");
+        assert!(b.fourth.iter().all(|x| x.is_finite()), "{s}: {b:?}");
+        let (u0, u1) = PROFILE_RANGE;
+        let near = Box2::new(Vec2::new(u0, at - ABOUT_THE_PLACE), Vec2::new(u1, at + ABOUT_THE_PLACE));
+        check_enclosures_shrink(&s, near, 3);
+    }
+}
+
+#[test]
+fn a_space_sweep_keeps_its_parametrization_under_a_motion_and_a_mirror() {
+    for (s, at) in space_sweeps() {
+        check_surface_transform(&s, &motion(), 0.4, at - 0.2);
+        check_surface_transform(&s, &reflection(), 2.0, at + 0.3);
+        let Some(Surface::Sweep(image)) = s.similar(&reflection()) else {
+            panic!("the image of a sweep is a sweep")
+        };
+        assert!(
+            !image.motion().lies_across(),
+            "{s}: the image keeps how its frame takes its binormal"
+        );
+    }
+}
+
+/// The angle of the rotation that carries the frame (c1, c2, T) of `a` onto that of `b`: arccos((tr R − 1) / 2) with
+/// R = Fb · Faᵀ, whose trace is the sum of the products of their axes.
+fn turn_between(a: &Moving, b: &Moving) -> f64 {
+    let trace = a.c1.dot(b.c1) + a.c2.dot(b.c2) + a.tangent.dot(b.tangent);
+    pm_numerics::acos(((trace - 1.0) / 2.0).clamp(-1.0, 1.0))
+}
+
+#[test]
+fn the_spans_in_v_of_a_space_sweep_bound_the_turn_of_the_frame() {
+    for twist in [Twist::Rate(0.0), Twist::Rate(2.5)] {
+        let spine = space_spine();
+        let s = SweepSurface::new(
+            ring_about(&spine, Vec3::Z, 0.4, 0.3),
+            spine,
+            oblique_direction(),
+            0.4,
+            twist,
+        );
+        let (_, vs) = s.spans(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)));
+        if !s.motion().untwisted() {
+            assert!(vs.len() > 2, "{s}: the twist turns the frame by several span angles");
+        }
+        for w in vs.windows(2) {
+            let (a, b) = (s.motion().moving(w[0], 0), s.motion().moving(w[1], 0));
+            assert!(turn_between(&a, &b) <= SWEEP_SPAN_ANGLE + 1e-12, "{s}: over {w:?}");
+            let mid = (w[0] + w[1]) / 2.0;
+            assert!((s.span_widths(0.5, mid).y - (w[1] - w[0])).abs() < 1e-12);
+        }
+    }
+}
+
+/// The velocity per arc length of the spine of the point with the local coordinates `local` carried by `m` at v, in
+/// the frame (N, B, T) without the twist: from the derivatives of the frame, S_v = P′ + ω × r.
+fn carried_velocity(m: &SweepMotion, local: Vec3, v: f64) -> Vec3 {
+    let f = m.moving(v, 1);
+    let r = f.fixed(local);
+    let g = (f.point[1] + f.omega[0].cross(r)) * (1.0 / f.point[1].length());
+    let (normal, binormal) = m.axes(f.tangent);
+    Vec3::new(g.dot(normal), g.dot(binormal), g.dot(f.tangent))
+}
+
+#[test]
+fn the_velocity_and_the_normal_speed_of_carried_points_lie_in_their_ranges() {
+    let all: Vec<(SweepSurface, f64)> = sweeps().into_iter().chain(space_sweeps()).collect();
+    let normal = Vec3::new(0.3, -0.4, 0.8).normalized().expect("not zero");
+    for (s, at) in all {
+        let m = s.motion();
+        for local in [Vec3::new(0.3, -0.2, 0.1), Vec3::new(-0.5, 0.4, 0.0)] {
+            let point = Box3::new(local, local);
+            let (v0, v1) = (at - 0.15, at + 0.1);
+            let velocity = m.velocity(&point, v0, v1).expect("ranges");
+            let speed = m.normal_speed(&point, normal, v0, v1).expect("a range");
+            for k in 0..=8 {
+                let v = v0 + (v1 - v0) * f64::from(k) / 8.0;
+                let g = carried_velocity(m, local, v);
+                for (c, range) in [g.x, g.y, g.z].into_iter().zip(velocity) {
+                    assert!(
+                        range.lo() - 1e-12 <= c && c <= range.hi() + 1e-12,
+                        "{s}: {c} outside {range:?}"
+                    );
+                }
+                // The normal turns with the frame and the twist: in space c1·n_x + c2·n_y + T·n_z.
+                let f = m.moving(v, 0);
+                let n = f.fixed(normal);
+                let (normal_axis, binormal_axis) = m.axes(f.tangent);
+                let along = g.x * n.dot(normal_axis) + g.y * n.dot(binormal_axis) + g.z * n.dot(f.tangent);
+                assert!(
+                    speed.lo() - 1e-12 <= along && along <= speed.hi() + 1e-12,
+                    "{s}: {along} outside {speed:?}"
+                );
+            }
+        }
+    }
+}
+
+/// How far the frame, its angular velocity and the derivatives of a sweep by the formulas of a spine across its
+/// direction may lie from those by the general formulas, relative to their size: both are exact, so they differ by the
+/// rounding of their terms, a few units in the last place.
+const SAME_FORMULAS: f64 = 1e-11;
+
+#[test]
+fn the_formulas_of_a_spine_across_its_direction_are_the_general_ones() {
+    for (s, at) in sweeps() {
+        let fixed = s.motion();
+        assert!(fixed.lies_across(), "{s}");
+        let general = SweepMotion::with_binormal(
+            fixed.spine().clone(),
+            fixed.direction(),
+            Binormal::Turning,
+            at,
+            fixed.twist(),
+        );
+        for v in [at, at - 0.2, at + 0.15] {
+            let (a, b) = (
+                fixed.moving(v, MAX_DERIVATIVE_ORDER),
+                general.moving(v, MAX_DERIVATIVE_ORDER),
+            );
+            for (x, y) in [(a.c1, b.c1), (a.c2, b.c2), (a.tangent, b.tangent)] {
+                assert!(x.dist(y) < SAME_FORMULAS, "{s} at {v}: {x:?} against {y:?}");
+            }
+            for (x, y) in a.omega.iter().zip(&b.omega) {
+                assert!(
+                    x.dist(*y) < SAME_FORMULAS * (1.0 + x.length()),
+                    "{s} at {v}: {x:?} against {y:?}"
+                );
+            }
+            let (x, _) = fixed.turning_to_third(v).expect("a spine with a fifth derivative");
+            let (y, _) = general.turning_to_third(v).expect("a spine with a fifth derivative");
+            for (x, y) in x.iter().zip(&y) {
+                assert!(
+                    x.dist(*y) < SAME_FORMULAS * (1.0 + x.length()),
+                    "{s} at {v}: {x:?} against {y:?}"
+                );
+            }
+        }
+        // The surface by the general formulas: the same derivatives, and its bounds by the general frame hold.
+        let local = s.profile().transformed(&general.start().to_world().inverse());
+        let by_general = SweepSurface {
+            profile: s.profile().clone(),
+            motion: general,
+            local,
+        };
+        for (u, v) in [(0.3, at), (2.0, at + 0.15), (5.0, at - 0.2)] {
+            let a = s.derivatives(u, v, MAX_DERIVATIVE_ORDER);
+            let b = by_general.derivatives(u, v, MAX_DERIVATIVE_ORDER);
+            for i in 0..=MAX_DERIVATIVE_ORDER {
+                for j in 0..=MAX_DERIVATIVE_ORDER - i {
+                    let (x, y) = (a.at(i, j), b.at(i, j));
+                    assert!(
+                        x.dist(y) < SAME_FORMULAS * (1.0 + x.length()),
+                        "{s} ({i}, {j}) at ({u}, {v})"
+                    );
+                }
+            }
+        }
+        check_surface_bounds(
+            &by_general,
+            Box2::new(Vec2::new(0.2, at - 0.2), Vec2::new(1.3, at + 0.15)),
+        );
+    }
+}
+
+#[test]
+fn the_binormal_is_fixed_only_along_a_spine_in_a_plane_across_the_direction() {
+    let tilted = Vec3::new(0.3, -0.2, 1.0).normalized().expect("not zero");
+    let fixed = |spine: &Curve, d: Vec3, at: f64| Binormal::of(spine, d, at) == Binormal::Fixed;
+    assert!(fixed(&circle_spine(), Vec3::Z, 0.0) && fixed(&circle_spine(), -Vec3::Z, 0.0));
+    assert!(!fixed(&circle_spine(), tilted, 0.0));
+    assert!(fixed(&ellipse_spine(), Vec3::Z, 0.0) && fixed(&nurbs_spine(), Vec3::Z, 0.3));
+    assert!(!fixed(&nurbs_spine(), tilted, 0.3));
+    assert!(!fixed(&space_spine(), Vec3::Z, 0.4) && !fixed(&space_spine(), oblique_direction(), 0.4));
+    // A line lies in the plane across every direction perpendicular to it.
+    assert!(fixed(&line_spine(), Vec3::Z, 0.0) && fixed(&line_spine(), Vec3::new(0.8, -0.6, 0.0), 0.0));
+    assert!(!fixed(&line_spine(), Vec3::new(0.0, 0.6, 0.8), 0.0));
+    // Within the angular resolution a direction is across, beyond it not.
+    let off = |angle: f64| (Vec3::Z + Vec3::X * angle).normalized().expect("not zero");
+    assert!(fixed(&circle_spine(), off(ANGULAR_RESOLUTION / 2.0), 0.0));
+    assert!(!fixed(&circle_spine(), off(ANGULAR_RESOLUTION * 10.0), 0.0));
+}
+
+/// The radius of the helix of the test of the screw motion.
+const HELIX_RADIUS: f64 = 2.0;
+
+/// The rise of that helix per radian.
+const HELIX_RISE: f64 = 0.5;
+
+/// The turns of that helix.
+const HELIX_TURNS: f64 = 1.5;
+
+/// The nodes per radian at which a cubic interpolant stands for that helix: 0.1 rad apart, so that its tangent
+/// deviates from that of the helix by about h³ · |P⁗| / 24 ≈ 10⁻⁴ and its second derivative by about h² · |P⁗| / 12
+/// ≈ 2·10⁻³.
+const HELIX_NODES_PER_RADIAN: f64 = 10.0;
+
+/// How far the axes and the angular velocity of the frame along the interpolant may lie from those of the helix: a few
+/// times the deviations of its derivatives (see [`HELIX_NODES_PER_RADIAN`]).
+const HELIX_TOLERANCE: f64 = 1e-2;
+
+#[test]
+fn along_a_helix_about_the_direction_the_frame_points_at_the_axis_and_turns_about_it() {
+    // P(t) = (r cos t, r sin t, c t) interpolated at nodes t with its derivatives at the ends: the parameter is the
+    // angle, as in the check by hand, where ω = z and N = −(cos t, sin t, 0).
+    let end = HELIX_TURNS * TAU;
+    let count = (end * HELIX_NODES_PER_RADIAN).ceil() as usize;
+    let nodes: Vec<f64> = (0..=count).map(|k| end * k as f64 / count as f64).collect();
+    let helix = |t: f64| {
+        let (sin, cos) = sin_cos(t);
+        Vec3::new(HELIX_RADIUS * cos, HELIX_RADIUS * sin, HELIX_RISE * t)
+    };
+    let slope = |t: f64| {
+        let (sin, cos) = sin_cos(t);
+        Vec3::new(-HELIX_RADIUS * sin, HELIX_RADIUS * cos, HELIX_RISE)
+    };
+    let points: Vec<Vec3> = nodes.iter().map(|&t| helix(t)).collect();
+    let ends = crate::CubicEnds::Open([Some(slope(0.0)), Some(slope(end))]);
+    let spine = Curve::Nurbs(Arc::new(
+        NurbsCurve::interpolating(&nodes, &points, ends).expect("regular"),
+    ));
+    let m = SweepMotion::new(spine.clone(), Vec3::Z, 1.0, Twist::Rate(0.0));
+    assert!(!m.lies_across());
+    for t in [1.0, 2.3, 4.0, 7.5] {
+        let f = m.moving(t, 1);
+        let (normal, binormal) = m.axes(f.tangent);
+        let (sin, cos) = sin_cos(t);
+        let inward = Vec3::new(-cos, -sin, 0.0);
+        assert!(
+            normal.dist(inward) < HELIX_TOLERANCE,
+            "N at {t}: {normal:?} against {inward:?}"
+        );
+        assert!(binormal.cross(f.tangent).dist(normal) < 1e-12, "N = B × T");
+        assert!(f.omega[0].dist(Vec3::Z) < HELIX_TOLERANCE, "ω at {t}: {:?}", f.omega[0]);
+    }
+    // The screw motion: the profile keeps its place against the axis. A point on the radius through the spine at the
+    // start stays on the radius through the spine, at the same distance from the axis.
+    let start = m.start();
+    let inside = HELIX_RADIUS / 3.0;
+    let p = start.origin() + start.x() * inside;
+    for v in [2.0, 5.5] {
+        let q = m.transform(v).apply_point(p);
+        let radial = Vec2::new(q.x, q.y).length();
+        assert!(
+            (radial - (HELIX_RADIUS - inside)).abs() < HELIX_TOLERANCE,
+            "at {v}: {radial}"
+        );
+        assert!((q.z - spine.eval(v).z).abs() < HELIX_TOLERANCE, "at {v}: {q:?}");
+    }
+}
