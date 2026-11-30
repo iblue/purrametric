@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::{RunOutSection, SectionSolution};
+use pm_geometry::{BlendSupport, RunOutSection, SectionSolution};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, SolveError, Vec2, Vec3, classify, compare_exact, compare_with_tolerance,
     same_parameter, sqrt,
@@ -51,7 +51,8 @@ const RUN_OUT_ANCHOR_REACH: f64 = 2.0;
 impl Build<'_> {
     /// Whether the ball at the run-out at `end` has no neighbours: at the point of the parameters `seeds` the offset of
     /// a support by the radius there collapses to a curve, the centre of curvature of a cylinder or a sphere of the
-    /// radius of the ball. A mitre of two rounds of the radius of the blend has such an end, the offsets of both being
+    /// radius of the ball. The offset of a support by a curve is the tube of the radius about it and does not collapse
+    /// so. A mitre of two rounds of the radius of the blend has such an end, the offsets of both being
     /// their axes; every ball then lies on one point of the axes, and there is no path of the centre to march along.
     /// Asked first, since it costs two evaluations against the failed Newtons of the continuation in the radius.
     ///
@@ -62,6 +63,10 @@ impl Build<'_> {
             return false;
         };
         [0, 1].into_iter().any(|side| {
+            // A curve has no area to collapse: its offset is the tube of the radius about it.
+            if matches!(self.definition.support_at(side), BlendSupport::Curve(_)) {
+                return false;
+            }
             let Some(p) = self.support_point(side, seeds[side].x, seeds[side].y) else {
                 return false;
             };

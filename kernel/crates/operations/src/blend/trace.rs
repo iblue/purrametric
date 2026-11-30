@@ -24,10 +24,12 @@
 //! stands still and which have no cross section ([`standing_corner`]).
 //!
 //! A contact curve that leaves its support over an edge the table of overflows gives as a cliff edge turns into a
-//! piece on that edge ([`BlendSupport::Curve`], [`cliff_at`]), up to where the ball reaches the face beyond the edge or
-//! rolls back onto the support ([`cliff_end`]); the contact curve of that piece is the edge itself, and free beyond a
-//! vertex of the edge, where a piece that rolls along the edge over the whole chain reaches beyond the ends of the
-//! chain for the faces there to cut it ([`Builder::cliff_segments`]).
+//! piece on that edge ([`BlendSupport::Curve`], [`cliff_at`]), up to where the ball rolls back onto the support, or
+//! reaches the face beyond the edge where the piece it is joined to ahead stands on that face ([`cliff_end`]);
+//! everywhere else the ball keeps the face beyond and rolls along the edge to the end of the piece. The contact curve
+//! of that piece is the edge itself, and free beyond a vertex of the edge, where a piece that rolls along the edge
+//! over the whole chain reaches beyond the ends of the chain for the faces there to cut it
+//! ([`Builder::cliff_segments`]).
 //!
 //! A corner where no sphere fits (the setback patch), a cliff edge at the end of a piece and a ring edge whose contact
 //! curve runs along the boundary of its support fail here with [`BlendError::Unsupported`]. A ring piece whose support
@@ -68,8 +70,8 @@ use pm_geometric_algorithms::{
 use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
     Circle, ContactCurve, Continuation, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Law, Line, Line2, PCurve,
-    PCurveEval, Plane, RunOutEnd, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, Symmetry, covers_period,
-    rest_of_period,
+    PCurveEval, Plane, RunOutEnd, RunOutStart, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, Symmetry,
+    covers_period, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
@@ -376,7 +378,7 @@ pub(super) fn edge_blend(
             })
         };
         BlendStart::RunOuts(BlendRunOuts {
-            start: (middle, seeds(middle)),
+            start: RunOutStart::Grown(middle, seeds(middle)),
             ends: [end(0, t0), end(1, t1)],
         })
     };
@@ -4265,13 +4267,18 @@ fn change_supports(
     let mut asked: BTreeMap<usize, Changes> = BTreeMap::new();
     while i < traced.len() {
         if matches!(ends[i][0], PieceEnd::Around) {
-            let around = changes(world, (options, chains), &traced[i], true, along)?;
+            let joined = joined_supports(world, traced, ends[i]);
+            let around = changes(world, (options, chains), (&traced[i], joined), true, along)?;
             if let Some(at) = ring_opening(&traced[i], &around.changes) {
                 open_ring(&mut traced[i], at)?;
                 ends[i] = [PieceEnd::Joint(i, 1), PieceEnd::Joint(i, 0)];
                 // Asked again over the opened range, whose ends lie at the change: the piece is split as any other,
                 // without first rolling it along a cliff edge whole.
-                asked.insert(i, changes(world, (options, chains), &traced[i], false, along)?);
+                let joined = joined_supports(world, traced, ends[i]);
+                asked.insert(
+                    i,
+                    changes(world, (options, chains), (&traced[i], joined), false, along)?,
+                );
                 continue;
             }
             match cliff_from_start(world, (options, chains), &traced[i], along)? {
@@ -4296,9 +4303,10 @@ fn change_supports(
                 traced[i] = rolled;
             }
         }
+        let joined = joined_supports(world, traced, ends[i]);
         let Changes { changes, crossings } = match asked.remove(&i) {
             Some(known) => known,
-            None => changes(world, (options, chains), &traced[i], false, along)?,
+            None => changes(world, (options, chains), (&traced[i], joined), false, along)?,
         };
         let Some(change) = first_change(&changes) else {
             if let Some(k) = run_to_free_end(&traced[i], &ends[i], &crossings)
@@ -4337,12 +4345,23 @@ fn change_supports(
         // The part outside the old support lies after the crossing where the contact curve leaves it.
         let upper = matches!(change.kind, Transition::Leaving);
         let walked = Trace::span(Span::BlendWalkBeyond, Module::Operations, || {
-            walk_beyond(world, (options, chains), piece, change, upper, bounded, along)
+            walk_beyond(
+                world,
+                (options, chains),
+                (piece, joined),
+                (change, upper),
+                bounded,
+                along,
+            )
         });
         // Where the ball does not get on along an edge it was sent along by the table of overflows, not named by the
         // caller, that is the wish of the table, and the blend notches over the edge (a peg on the top whose foot the
         // contact curve runs into, the round going on below it, and the wall of the peg growing down to it).
-        let Beyond { pieces: beyond, last } = match (walked, change.rolls_on) {
+        let Beyond {
+            pieces: beyond,
+            last,
+            runs_out,
+        } = match (walked, change.rolls_on) {
             (Err(failure @ (BlendError::CannotExtend(..) | BlendError::TooBig(..))), Some(edge))
                 if options.overflow.notch && !options.cliff_edges.contains(&edge) =>
             {
@@ -4385,6 +4404,15 @@ fn change_supports(
             beyond.into_iter().rev().chain(std::iter::once(kept)).collect()
         };
         replace_piece(traced, ends, i, parts);
+        if let Some(v) = runs_out {
+            // The last part runs out at the end of the edge: a run-out is no joint, and the piece joined to it there
+            // ends there by itself too.
+            let (p, k) = if upper { (traced.len() - 1, 1) } else { (i, 0) };
+            if let PieceEnd::Joint(j, kj) = ends[p][k] {
+                ends[j][kj] = PieceEnd::RunOut(v, None);
+            }
+            ends[p][k] = PieceEnd::RunOut(v, None);
+        }
         if let Some(last) = last {
             // The last piece of the walk is the last part above the change, appended, or the first below it, which
             // keeps the index.
@@ -4696,7 +4724,8 @@ fn rounds_between(
             rolls_on: None,
             comes_back: None,
         };
-        let walked = walk_beyond(world, rules, piece, change, k == 1, bounded, along)?;
+        let joined = joined_supports(world, traced, ends[i]);
+        let walked = walk_beyond(world, rules, (piece, joined), (change, k == 1), bounded, along)?;
         let Ok([mut between]) = <[TracedPiece; 1]>::try_from(walked.pieces) else {
             continue;
         };
@@ -4836,13 +4865,16 @@ fn rounds_between(
 fn walk_beyond(
     world: &World,
     rules: (&BlendOptions, &[Chain]),
-    piece: &TracedPiece,
-    change: Change,
-    upper: bool,
+    (piece, joined): (&TracedPiece, JoinedSupports),
+    (change, upper): (Change, bool),
     bounded: &mut BTreeMap<(EdgeId, usize), DomainLimit>,
     along: &Continuations,
 ) -> Result<Beyond, BlendError> {
     let chain = &rules.1[piece.chain];
+    // Every part of the walk is joined behind it to a part of the same edge, and ahead of it reaches towards the end of
+    // the piece away from the change, joined to what the piece is joined to there.
+    let own = Some(edge_faces(world, piece));
+    let part_joined: JoinedSupports = if upper { [own, joined[1]] } else { [joined[0], own] };
     let e = world.edge(piece.edge);
     let edge_range = piece.edge_range(world);
     let leaving = if upper {
@@ -4879,7 +4911,27 @@ fn walk_beyond(
         // holds.
         let range_end = if upper { piece.range.1 } else { piece.range.0 };
         let window = sheet_window(e.curve(), edge_range, toward(range_end), piece.width);
+        // The blend lies over the edge up to the end of the piece on it: the end of the edge, or a joint inside the
+        // edge where an earlier change of support split the piece; or over the extension where the change lies beyond
+        // the end of the edge.
+        let edge_end = if upper { edge_range.1 } else { edge_range.0 };
+        // A ball that rolls along a cliff edge up to where it touches the other support at the end of the edge runs out
+        // there: a blend that reaches that end closes in the point where both supports touch.
+        let run_out = rolls_on[at.side]
+            .and_then(|cliff| cliff_run_out(world, piece, (at.side, cliff), (supports, rolls_on), (edge_end, along)));
+        let reaches_run_out = |far: f64| run_out.is_some() && same_parameter(far, edge_end);
         let blend = |(lo, hi): (f64, f64)| {
+            let start = match run_out {
+                Some((_, touch)) if reaches_run_out(if upper { hi } else { lo }) => {
+                    let mut ends = [None, None];
+                    ends[usize::from(upper)] = Some(RunOutEnd::Tangent(touch));
+                    BlendStart::RunOuts(BlendRunOuts {
+                        start: RunOutStart::Section(at.t, seeds),
+                        ends,
+                    })
+                }
+                Some(_) | None => BlendStart::Section(at.t, seeds),
+            };
             Surface::blend_opening(
                 &support(0),
                 &support(1),
@@ -4887,16 +4939,12 @@ fn walk_beyond(
                 e.curve(),
                 (lo, hi),
                 false,
-                BlendStart::Section(at.t, seeds),
+                start,
                 None,
                 along.of(e),
             )
             .map(|b| b.extended(window.0, window.1))
         };
-        // The blend lies over the edge up to the end of the piece on it: the end of the edge, or a joint inside the
-        // edge where an earlier change of support split the piece; or over the extension where the change lies beyond
-        // the end of the edge.
-        let edge_end = if upper { edge_range.1 } else { edge_range.0 };
         let on_edge = compare_parameters(edge_end, at.t) == ahead;
         // Within the parameter resolution of the end of the edge, the end of the piece is that end: never past it.
         let piece_end = if compare_parameters(range_end, edge_end) == ahead {
@@ -4922,14 +4970,14 @@ fn walk_beyond(
             };
             continue;
         }
-        // A ball on a cliff edge ends where it reaches the face beyond the edge, before anything past that counts, and
+        // A ball on a cliff edge ends where it leaves the edge ([`cliff_end`]), before anything past that counts, and
         // the blend beyond that end may fold, where its fit is dear: the reach grows from the change in steps that
         // double, each piece asked where the ball leaves the edge.
         if rolls_on[at.side].is_some() {
             let target = if on_edge { piece_end } else { range_end };
             let found = reaches_towards(at.t, target, piece.width).find_map(|end| {
                 let part = rolled_part(piece, blend(toward(end)).ok()?, toward(end), supports, rolls_on).ok()?;
-                let asked = changes(world, rules, &part, false, along).ok()?;
+                let asked = changes(world, rules, (&part, part_joined), false, along).ok()?;
                 next_change(&asked, at.t, leaving, ahead).map(|next| (part, next))
             });
             if let Some((part, next)) = found {
@@ -4961,6 +5009,7 @@ fn walk_beyond(
                     return Ok(Beyond {
                         pieces: out,
                         last: None,
+                        runs_out: run_out.filter(|_| reaches_run_out(piece_end)).map(|(v, _)| v),
                     });
                 };
                 // The blend ends before the range: beyond the end of the chain the sheet reaches as far as it does;
@@ -4978,6 +5027,7 @@ fn walk_beyond(
                             return Ok(Beyond {
                                 pieces: out,
                                 last: None,
+                                runs_out: None,
                             });
                         }
                         Err(e) => last = Some(e),
@@ -5028,9 +5078,10 @@ fn walk_beyond(
             return Ok(Beyond {
                 pieces: out,
                 last: None,
+                runs_out: None,
             });
         };
-        let asked = changes(world, rules, &reaching, false, along)?;
+        let asked = changes(world, rules, (&reaching, part_joined), false, along)?;
         let next = next_change(&asked, at.t, leaving, ahead);
         let Some(next) = next else {
             // Beyond the end of the chain the sheet need not reach farther than where its contact curves are ended:
@@ -5044,6 +5095,7 @@ fn walk_beyond(
             return Ok(Beyond {
                 pieces: out,
                 last: Some(asked),
+                runs_out: None,
             });
         };
         let rolled = rolled_piece(piece, reaching.blended, toward(next.t), supports, rolls_on)?;
@@ -5887,8 +5939,9 @@ fn goes_over_smooth_edge(
 }
 
 /// The change of support of `piece` where the ball that rolls along `edge` on `side` leaves it, seen from its end
-/// `from` towards its end `to`, the stations of [`CLIFF_STATIONS`] between: where it comes to the face beyond the edge,
-/// or back onto the support. Empty where it stays in the wedge. `kind` is that of the change.
+/// `from` towards its end `to`, the stations of [`CLIFF_STATIONS`] between: where it comes back onto the support, or,
+/// if `onto_beyond`, to the face beyond the edge. Empty where it stays on the edge: in the wedge, or past the face
+/// beyond where the ball may not leave the edge for it ([`cliff_end`]). `kind` is that of the change.
 ///
 /// # Cost
 /// Up to [`CLIFF_STATIONS`] calls of [`wedge_place`] and a bisection of them.
@@ -5897,10 +5950,10 @@ fn cliff_exit(
     piece: &TracedPiece,
     (side, edge, beyond): (usize, EdgeId, FaceId),
     (from, to): (f64, f64),
-    kind: Transition,
+    (kind, onto_beyond): (Transition, bool),
 ) -> Option<Change> {
     let place = |u: f64| wedge_place(world, piece, side, edge, beyond, u);
-    // Which way the ball left the wedge at u: empty inside it, within the angular resolution of both sides.
+    // Which way the ball left the edge at u: empty where it stays on it, within the angular resolution of both sides.
     let left_at = |u: f64| {
         let [_, turned, short] = place(u)?;
         match (
@@ -5908,7 +5961,7 @@ fn cliff_exit(
             classify(short, ANGULAR_RESOLUTION),
         ) {
             (Comparison::Less, _) => Some(piece.supports[side]),
-            (_, Comparison::Less) => Some(beyond),
+            (_, Comparison::Less) if onto_beyond => Some(beyond),
             _ => None,
         }
     };
@@ -5953,11 +6006,20 @@ fn cliff_exit(
 }
 
 /// The change of support of `piece` where the ball that rolls along `edge` on `side` leaves it ([`cliff_exit`]): beyond
-/// the end of the range at which it stands where it entered the wedge.
+/// the end of the range at which it stands where it entered the wedge. The ball keeps the face beyond the edge: it
+/// leaves the edge where it rolls back onto its support, and for the face beyond only to become the ball of the piece
+/// it is joined to there, where the end of the piece towards which it rolls is a joint whose neighbour stands on that
+/// face by `joined`. Elsewhere it rolls along the edge to the end of the piece, its blend face meeting the face beyond
+/// along the edge at an angle, while the ball itself dips into the face beyond on the far side of the edge.
 ///
 /// # Cost
 /// That of [`cliff_exit`] from each end.
-fn cliff_end(world: &World, piece: &TracedPiece, side: usize, edge: EdgeId) -> Option<Change> {
+fn cliff_end(
+    world: &World,
+    piece: &TracedPiece,
+    (side, edge): (usize, EdgeId),
+    joined: JoinedSupports,
+) -> Option<Change> {
     let beyond = world
         .edge(edge)
         .lanes()
@@ -5966,8 +6028,87 @@ fn cliff_end(world: &World, piece: &TracedPiece, side: usize, edge: EdgeId) -> O
         .id();
     let (a, b) = piece.range;
     let at = (side, edge, beyond);
-    cliff_exit(world, piece, at, (a, b), Transition::Leaving)
-        .or_else(|| cliff_exit(world, piece, at, (b, a), Transition::Entering))
+    let onto_beyond = |k: usize| joined[k].is_some_and(|faces| faces[side] == beyond);
+    cliff_exit(world, piece, at, (a, b), (Transition::Leaving, onto_beyond(1)))
+        .or_else(|| cliff_exit(world, piece, at, (b, a), (Transition::Entering, onto_beyond(0))))
+}
+
+/// Per end of the range of a piece, lower and upper, the faces its neighbour at a joint there stands on by phase A,
+/// mapped to the sides of the piece: the faces of the edge of that neighbour ([`support_lanes`]); none at an end that
+/// is no joint. A neighbour that is a part of the same edge, split from it by a change of support, stands on the faces
+/// of that edge. Read from the edges, not from the supports phase B changes, so that what a piece is joined to does not
+/// depend on the order in which the changes of support are made ([`cliff_end`]).
+type JoinedSupports = [Option<[FaceId; 2]>; 2];
+
+/// The faces the neighbours of a piece with the ends `piece_ends` stand on by phase A ([`JoinedSupports`]).
+///
+/// # Cost
+/// O(1) per end.
+fn joined_supports(world: &World, traced: &[TracedPiece], piece_ends: [PieceEnd; 2]) -> JoinedSupports {
+    std::array::from_fn(|k| match piece_ends[k] {
+        PieceEnd::Joint(j, kj) => {
+            let faces = edge_faces(world, &traced[j]);
+            // Both ends at their start or both at their end: the edges run against each other, and the sides swap.
+            Some(if k != kj { faces } else { [faces[1], faces[0]] })
+        }
+        PieceEnd::Open(_)
+        | PieceEnd::Mitre(..)
+        | PieceEnd::Cap
+        | PieceEnd::Section
+        | PieceEnd::RunOut(..)
+        | PieceEnd::Corner(_)
+        | PieceEnd::Around => None,
+    })
+}
+
+/// The faces of the edge of `piece`, left and right: its supports by phase A ([`support_lanes`]).
+///
+/// # Cost
+/// O(lanes of the edge).
+fn edge_faces(world: &World, piece: &TracedPiece) -> [FaceId; 2] {
+    support_lanes(world.edge(piece.edge), piece.convex).map(|lane| lane.face().id())
+}
+
+/// Where a part of `piece` that rolls along the cliff edge `cliff` on `side`, standing on `supports` with `rolls_on`,
+/// runs out at the end `end` of the edge of the piece: the contact curve on that side is the cliff edge, and where it
+/// ends at the vertex v there, it meets the edge of the piece in v (the run-out rule). The band closes there in a point
+/// where the other contact curve meets v too: the other support is a face of the edge of the piece, which holds v, and
+/// the cliff edge touches it there, its angle with the tangent plane of that face times the radius within the tolerance
+/// of v, as phase A finds supports tangent at a vertex. The vertex, and the parameters of the point where both supports
+/// touch on the left and the right support ([`RunOutEnd::Tangent`]): on the face that of v, on the cliff edge that of v
+/// with the angle about it towards the centre of the limit, v + σ·r·n. Empty otherwise, and where the other side rolls
+/// along a cliff edge too.
+///
+/// # Cost
+/// The tangent of the cliff edge and the normal of the face at v.
+fn cliff_run_out(
+    world: &World,
+    piece: &TracedPiece,
+    (side, cliff): (usize, EdgeId),
+    (supports, rolls_on): ([FaceId; 2], [Option<EdgeId>; 2]),
+    (end, along): (f64, &Continuations),
+) -> Option<(VertexId, [Vec2; 2])> {
+    let other = 1 - side;
+    if rolls_on[other].is_some() {
+        return None;
+    }
+    let e = world.edge(piece.edge);
+    let v = world.vertex(e.vertex_at(end)?);
+    let c = world.edge(cliff);
+    let at_v = |w: Option<pm_topology::VertexRef<'_>>, t: f64| w.filter(|w| w.id() == v.id()).map(|_| t);
+    let on_cliff = at_v(c.start(), c.t0()).or_else(|| at_v(c.end(), c.t1()))?;
+    let face = world.face(supports[other]);
+    let uv = e.lane_in(face.id())?.pcurve().eval(end);
+    let normal = face.surface().normal(uv.x, uv.y) * centre_side(face.facing(), piece.convex).sign();
+    let tangent = c.curve().derivative(on_cliff).normalized()?;
+    if !tangent.is_perpendicular_within(normal, piece.radius, v.tolerance()) {
+        return None;
+    }
+    let curve = cliff_support(world, supports[side], cliff, along)?;
+    let mut touch = [Vec2::ZERO; 2];
+    touch[other] = uv;
+    touch[side] = curve.place(on_cliff, v.point() + normal * piece.radius);
+    Some((v.id(), touch))
 }
 
 /// The pieces beyond a change of support ([`walk_beyond`]), in their order from the change.
@@ -5979,6 +6120,9 @@ struct Beyond {
     pieces: Vec<TracedPiece>,
     /// The changes of the last piece, where the walk asked for them to find that no further change follows.
     last: Option<Changes>,
+    /// The vertex at the end of the edge where the last piece runs out, rolling along a cliff edge that touches its
+    /// other support there ([`cliff_run_out`]).
+    runs_out: Option<VertexId>,
 }
 
 /// The changes of support of a piece and the crossings of both its contact curves with the loops of their supports
@@ -6035,7 +6179,7 @@ struct Change {
 fn changes(
     world: &World,
     rules: (&BlendOptions, &[Chain]),
-    piece: &TracedPiece,
+    (piece, joined): (&TracedPiece, JoinedSupports),
     around: bool,
     along: &Continuations,
 ) -> Result<Changes, BlendError> {
@@ -6046,12 +6190,12 @@ fn changes(
         let Some(contact) = &piece.contacts[side] else {
             continue;
         };
-        // A ball on a cliff edge leaves it where it comes to the face beyond; its contact curve is that edge, which
-        // crosses nothing of the loop it belongs to. A ball that returns over the edge ends with its piece
+        // A ball on a cliff edge leaves it where it rolls back onto its support or comes to a face beyond that it may
+        // stand on; its contact curve is that edge, which crosses nothing of the loop it belongs to. A ball that returns over the edge ends with its piece
         // ([`pair_returns`]); its angle says nothing near the ends, where it turns less than the angular resolution.
         if let Some(edge) = piece.rolls_on[side] {
             if !(keeps_or_fails(rules.0) && returns_over(piece, world.edge(edge))) {
-                out.extend(cliff_end(world, piece, side, edge));
+                out.extend(cliff_end(world, piece, (side, edge), joined));
             }
             continue;
         }

@@ -1,0 +1,13 @@
+description = "Bug report 2026-11-07-104350: a block chamfered at a corner, a boss on the corner triangle whose foot circle touches the three sides of the triangle, its foot rounded with r = 3 by propagation (Fillet 8). The contact curves cross the sides of the triangle, convex Edges to the chamfers; the ball rolls along them, keeps the chamfers beyond them, and each band closes in a point where the foot circle touches a side."
+
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 49
+vertices = 28
+genus = 0
+volume = 871905.0702268251
+area = 58732.70076025851
+centroid = [1.250307946763714, 1.0600862352290878, 35.43238588238736]

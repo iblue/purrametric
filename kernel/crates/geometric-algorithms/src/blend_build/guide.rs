@@ -9,13 +9,16 @@
 //! ([`Build::is_conditioned_at`]). The spine is the path of the centres of the balls: its cross sections are told by
 //! the order of their contact points, not by the side of the edge, and its breaks follow the turn of the ball; the
 //! shoulder stays towards the edge, as on every blend surface. Every other blend surface runs along its edge
-//! ([`spine_guides`]). A spine is built for a circle of constant radius between two surfaces along an open edge; a
-//! blend of another cross section that runs out so stays along its edge.
+//! ([`spine_guides`]). A spine is built for a circle of constant radius along an open edge between two surfaces, or
+//! between a surface and a curve that touches it at the end (a ball that rolls along a cliff edge up to where the edge
+//! touches the other support); a blend of another cross section that runs out so stays along its edge.
 //!
 //! **The spine** ([`Build::spine_definition`], on the build along the edge):
 //!
-//! 1. **Seed:** the first cross section of the build along the edge ([`Build::first`]), at the start between the
-//!    run-outs, by continuation in the radius from the edge there.
+//! 1. **Seed:** the first cross section of the build along the edge ([`Build::first`]) at its start
+//!    ([`RunOutStart`]): between the run-outs, by continuation in the radius from the edge there or at a cross section
+//!    known there, or at an end that does not run out, at the cross section known there; the seed then ends the spine
+//!    at that end, and no march goes towards it.
 //! 2. **March:** from the seed towards both ends of the range by pseudo-arclength continuation on the four unknowns of
 //!    the cross section ([`Build::march_spine`]): a step of the length h along the tangent τ of the spine at the node
 //!    before, the predictor x + h · dx/ds of the unknowns, and Newton on the system whose fourth equation holds the
@@ -49,7 +52,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendDefinition, BlendGuide, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurfaceError, CubicEnds,
-    Curve, CurveEval, Law, NurbsCurve, RunOutEnd, SectionSolution,
+    Curve, CurveEval, Law, NurbsCurve, RunOutEnd, RunOutStart, SectionSolution,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Range, TracedPoints, TracedPolyline, Vec2,
@@ -69,8 +72,8 @@ const SPINE_STEP_GROWTH: f64 = 2.0;
 
 /// Whether the cross sections of `definition` run over its spine ([`BlendGuide::Spine`]): the surface runs out at an
 /// end of its range where its supports become tangent ([`RunOutEnd::Tangent`]), and it is a circle of constant radius
-/// between two surfaces along an open edge, the blend a spine is built for (see the module). Every other blend surface
-/// runs along its edge.
+/// along an open edge between two supports of which at least one is a surface, the blend a spine is built for (see
+/// the module). Every other blend surface runs along its edge.
 ///
 /// # Cost
 /// O(1).
@@ -80,8 +83,8 @@ pub(super) fn spine_guides(definition: &BlendDefinition) -> bool {
     };
     r.ends.iter().any(|end| matches!(end, Some(RunOutEnd::Tangent(_))))
         && matches!(definition.section().as_ref(), BlendSection::Circular(Law::Constant(_)))
-        && matches!(definition.left(), BlendSupport::Surface(..))
-        && matches!(definition.right(), BlendSupport::Surface(..))
+        && (matches!(definition.left(), BlendSupport::Surface(..))
+            || matches!(definition.right(), BlendSupport::Surface(..)))
         && definition.edge().period().is_none()
         && matches!(definition.guide(), BlendGuide::Edge)
 }
@@ -154,7 +157,7 @@ impl Build<'_> {
             unreachable!("a spine guides a blend that runs out")
         };
         let (t0, t1) = (definition.t0(), definition.t1());
-        let at = run_outs.start.0;
+        let at = run_outs.start.at();
         let no_section = |u: f64| BlendSurfaceError::NoSection(u);
         let first = self.first().map_err(|_| no_section(at))?;
         let r = first.radius;
@@ -168,6 +171,15 @@ impl Build<'_> {
         };
         let mut sides: Vec<SpineSide> = Vec::with_capacity(2);
         for (k, end) in [t0, t1].into_iter().enumerate() {
+            // A start at this end, a cross section known there: the seed ends the spine there, with the motion of its
+            // ball.
+            if compare_exact(at, end, "a start as given against an end of the range as given") == Ordering::Equal {
+                sides.push(SpineSide {
+                    nodes: Vec::new(),
+                    rate: Some(first.ball_rate),
+                });
+                continue;
+            }
             let ahead = k == 1;
             let toward = match run_outs.ends[k].and_then(RunOutEnd::touch) {
                 Some(touch) => SpineEnd::Limit(self.limit_centre(touch, r).ok_or(no_section(end))?),
@@ -197,7 +209,7 @@ impl Build<'_> {
         let spine = NurbsCurve::interpolating(&ts, &centres, CubicEnds::Open([sides[0].rate, sides[1].rate]))
             .map_err(|_| no_section(at))?;
         let start = BlendStart::RunOuts(BlendRunOuts {
-            start: (at, [Vec2::new(seed.x[0], seed.x[1]), Vec2::new(seed.x[2], seed.x[3])]),
+            start: RunOutStart::Section(at, [Vec2::new(seed.x[0], seed.x[1]), Vec2::new(seed.x[2], seed.x[3])]),
             ends: run_outs.ends,
         });
         Ok(BlendDefinition::new(
@@ -422,12 +434,19 @@ impl Build<'_> {
     }
 
     /// The centre of the limit of the cross section where the supports touch at the parameters `touch`: S + σ · r · n
-    /// with S the point of the left support there and n its normal. Empty at a pole of the support.
+    /// with S the point of a support that is a surface there, the left one if both are, and n its normal. Empty at a
+    /// pole of the support.
+    ///
+    /// # Preconditions
+    /// A support is a surface ([`spine_guides`]).
     ///
     /// # Cost
-    /// An evaluation of the left support with its first derivatives.
+    /// An evaluation of that support with its first derivatives.
     fn limit_centre(&self, touch: [Vec2; 2], r: f64) -> Option<Vec3> {
-        let a = self.support_point(0, touch[0].x, touch[0].y)?;
-        Some(a.point + a.normal * (self.sigma(0) * r))
+        let side = (0..2)
+            .find(|&side| matches!(self.definition.support_at(side), BlendSupport::Surface(..)))
+            .expect("a spine guides a blend with a support that is a surface");
+        let a = self.support_point(side, touch[side].x, touch[side].y)?;
+        Some(a.point + a.normal * (self.sigma(side) * r))
     }
 }

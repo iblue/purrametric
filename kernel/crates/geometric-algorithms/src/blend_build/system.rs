@@ -7,7 +7,9 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_geometry::{BlendGuide, BlendSection, BlendStart, BlendSupport, DRAWN_CHORDS, Law, SectionSolution};
+use pm_geometry::{
+    BlendRunOuts, BlendSection, BlendStart, BlendSupport, DRAWN_CHORDS, Law, RunOutStart, SectionSolution,
+};
 use pm_numerics::{
     Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Newton, SolveError, TracedPoints, TracedPolyline, Vec2,
     Vec3, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, same_parameter, smaller_exact,
@@ -613,11 +615,10 @@ impl Build<'_> {
         )
     }
 
-    /// The first cross section, at the start ([`BlendStart`]): at a known cross section solved there with the full
-    /// radius; at the edge by continuation in the radius: at radius 0 both contact points are edge(t0), at the seeds;
-    /// the radius grows in [`BLEND_MARCH_HALVINGS`] doubling steps from 2⁻ᴷ·r to r, each solved from the one before.
-    /// On a spine ([`BlendGuide::Spine`]) the start between the run-outs holds the contact points of a cross section,
-    /// solved there with the full radius.
+    /// The first cross section, at the start ([`BlendStart`], [`RunOutStart`]): at a known cross section solved there
+    /// with the full radius; at the edge by continuation in the radius: at radius 0 both contact points are edge(u), at
+    /// the seeds; the radius grows in [`BLEND_MARCH_HALVINGS`] doubling steps from 2⁻ᴷ·r to r, each solved from the
+    /// one before.
     pub(crate) fn first(&self) -> Result<SectionSolution, SolveError> {
         let mut grown = Vec::new();
         let first = self.first_of(&mut grown)?;
@@ -634,15 +635,19 @@ impl Build<'_> {
 
     /// The solution of [`Self::first`]; while a recording runs, `grown` receives the centre at each radius on the way.
     fn first_of(&self, grown: &mut Vec<Vec3>) -> Result<SectionSolution, SolveError> {
-        let (at, seeds) = match (*self.definition.start(), self.definition.guide()) {
-            (BlendStart::Section(u, [a, b]), _) => return self.solve(u, [a.x, a.y, b.x, b.y]),
-            (BlendStart::Edge(seeds), _) => (self.definition.t0(), seeds),
-            // The point of a spine is the centre, from which no ball grows: the start holds the contact points.
-            (BlendStart::RunOuts(r), BlendGuide::Spine(_)) => {
-                let (u, [a, b]) = r.start;
+        let (at, seeds) = match *self.definition.start() {
+            BlendStart::Section(u, [a, b])
+            | BlendStart::RunOuts(BlendRunOuts {
+                start: RunOutStart::Section(u, [a, b]),
+                ..
+            }) => {
                 return self.solve(u, [a.x, a.y, b.x, b.y]);
             }
-            (BlendStart::RunOuts(r), BlendGuide::Edge) => r.start,
+            BlendStart::Edge(seeds) => (self.definition.t0(), seeds),
+            BlendStart::RunOuts(BlendRunOuts {
+                start: RunOutStart::Grown(u, seeds),
+                ..
+            }) => (u, seeds),
         };
         self.grown_at(at, seeds, grown)
     }

@@ -124,7 +124,7 @@ pub(crate) fn tubes_in_a_t(tube: f64, r: f64) -> BlendSurface {
     let edge = Curve::Ellipse(Ellipse::new(plane, tube * sqrt(2.0), tube));
     let (t0, t1) = (-PI / 2.0, PI / 2.0);
     let ends = |t: f64| seeds(&along_y, &along_x, &edge, t);
-    let start = (0.0, ends(0.0));
+    let start = RunOutStart::Grown(0.0, ends(0.0));
     let (first, last) = (ends(t0), ends(t1));
     BlendSurface::new(
         BlendSupport::Surface(along_y, NormalSide::Positive),
@@ -206,7 +206,7 @@ fn a_surface_that_runs_out_at_one_end_has_no_section_where_it_would_run_out_agai
         t0,
         t1,
         BlendStart::RunOuts(BlendRunOuts {
-            start: ((t0 + t1) / 2.0, start),
+            start: RunOutStart::Grown((t0 + t1) / 2.0, start),
             ends: [Some(RunOutEnd::Tangent(first)), None],
         }),
     )
@@ -262,7 +262,7 @@ fn a_band_that_runs_out_at_one_end_only_folds_at_its_shoulder_where_one_closed_a
         t0,
         half,
         BlendStart::RunOuts(BlendRunOuts {
-            start: (t0 / 2.0, start),
+            start: RunOutStart::Grown(t0 / 2.0, start),
             ends: [Some(RunOutEnd::Tangent(first)), None],
         }),
     )
@@ -366,7 +366,7 @@ fn a_surface_whose_contact_curve_meets_the_edge_at_an_end_has_its_contact_point_
         0.0,
         5.0,
         BlendStart::RunOuts(BlendRunOuts {
-            start: (2.5, s),
+            start: RunOutStart::Grown(2.5, s),
             ends: [Some(RunOutEnd::Meets), None],
         }),
     )
@@ -386,10 +386,13 @@ fn the_ends_where_a_blend_runs_out_name_where_its_supports_touch() {
     assert_eq!(RunOutEnd::Tangent(point).touch(), Some(point));
     assert_eq!(RunOutEnd::Meets.touch(), None);
     let ends = BlendRunOuts {
-        start: (0.5, point),
+        start: RunOutStart::Grown(0.5, point),
         ends: [Some(RunOutEnd::Meets), Some(RunOutEnd::Tangent(point))],
     };
     assert_eq!(ends.touches(), [None, Some(point)]);
+    // A start grown from the edge and one at a known cross section both name their place.
+    assert_eq!(RunOutStart::Grown(0.5, point).at(), 0.5);
+    assert_eq!(RunOutStart::Section(0.0, point).at(), 0.0);
 }
 
 /// The quarter of the ellipse of [`tubes_in_a_t`] from its middle to its end below, as a rational cubic NURBS over
@@ -425,7 +428,7 @@ pub(crate) fn tubes_in_a_t_definition(tube: f64, edge: Curve, r: f64) -> BlendDe
     let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
     let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
     let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));
-    let start = (0.5, seeds(&along_y, &along_x, &edge, 0.5));
+    let start = RunOutStart::Grown(0.5, seeds(&along_y, &along_x, &edge, 0.5));
     let last = seeds(&along_y, &along_x, &edge, 1.0);
     BlendDefinition::new(
         BlendSupport::Surface(along_y, NormalSide::Positive),

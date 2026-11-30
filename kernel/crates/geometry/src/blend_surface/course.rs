@@ -301,10 +301,10 @@ impl<'s> BlendCourse<'s> {
 #[cfg(test)]
 mod tests {
 
-    use pm_numerics::{Range, SolveError, Vec3};
+    use pm_numerics::{Range, SolveError, Vec2, Vec3};
 
     use super::super::tests::{circular, seeds};
-    use super::super::{BlendBuild, BlendDefinition, BlendRunOuts, BlendStart, RunOutEnd};
+    use super::super::{BlendBuild, BlendDefinition, BlendRunOuts, BlendStart, RunOutEnd, RunOutStart};
     use super::BlendCourse;
     use crate::blend::{BlendSupport, Law, NormalSide};
     use crate::curve::Curve;
@@ -332,7 +332,7 @@ mod tests {
     }
 
     /// The round of r = 2 of the front y = 0 and the top z = 10 of a box along their edge on x over [0, 10], with a
-    /// start between run-outs, and the line of its centres.
+    /// start at its cross section at 5 between run-outs, as a spine starts, and the line of its centres.
     fn box_round_and_spine() -> (BlendDefinition, Curve) {
         let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
         let front = plane(Vec3::ZERO, -Vec3::Y);
@@ -344,7 +344,13 @@ mod tests {
             edge.clone(),
             (0.0, 10.0),
             BlendStart::RunOuts(BlendRunOuts {
-                start: (5.0, seeds(&front, &top, &edge, 5.0)),
+                start: RunOutStart::Section(
+                    5.0,
+                    [
+                        front.uv_of(Vec3::new(5.0, 0.0, 8.0), Vec2::ZERO).expect("a plane"),
+                        top.uv_of(Vec3::new(5.0, 2.0, 10.0), Vec2::ZERO).expect("a plane"),
+                    ],
+                ),
                 ends: [Some(RunOutEnd::Meets), None],
             }),
         )

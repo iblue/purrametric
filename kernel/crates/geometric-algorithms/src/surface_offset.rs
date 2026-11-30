@@ -392,7 +392,7 @@ pub(crate) fn inverted_by(surface: &Surface, distance: f64) -> bool {
             let at = match blend.definition().start() {
                 BlendStart::Edge(_) => blend.range().0,
                 BlendStart::Section(u, _) => *u,
-                BlendStart::RunOuts(runs) => runs.start.0,
+                BlendStart::RunOuts(runs) => runs.start.at(),
             };
             ball_growth(surface, blend, radius, distance, at)
                 .is_ok_and(|(grow, _)| offset_radius(radius, grow).is_err())

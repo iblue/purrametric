@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use pm_numerics::{Vec2, Vec3};
 
-use super::{BlendDefinition, BlendGuide, BlendStart, SectionCircle, SectionPoint, SectionShape, chunk_end_of};
+use super::{
+    BlendDefinition, BlendGuide, BlendRunOuts, BlendStart, RunOutStart, SectionCircle, SectionPoint, SectionShape,
+    chunk_end_of,
+};
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law};
 use crate::curve::Curve;
 use crate::eval::{CurveEval, SurfaceEval};
@@ -53,25 +56,31 @@ impl BlendDefinition {
     }
 
     /// The same definition with the cross sections carried by the normal planes of `spine` instead of the edge
-    /// ([`BlendGuide::Spine`]); the start between the run-outs then holds the parameters of the contact points of the
-    /// cross section there, which is solved with the full radius.
+    /// ([`BlendGuide::Spine`]); its start, a cross section ([`RunOutStart::Section`]), holds the parameters of the
+    /// contact points there, which is solved with the full radius.
     ///
     /// # Preconditions
-    /// The cross section is a circle of constant radius, both supports are surfaces, the edge is open and the start
-    /// lies between run-outs: a curve through the centres of balls of one radius that touch two surfaces, which
-    /// ends where the blend ends. `spine` passes through those centres and is defined over [t0, t1].
+    /// The cross section is a circle of constant radius, at least one support is a surface, the edge is open and the
+    /// blend runs out from a start at a cross section: a curve through the centres of balls of one radius that touch
+    /// both supports, which ends where the blend ends. `spine` passes through those centres and is defined over
+    /// [t0, t1].
     ///
     /// # Cost
     /// O(1).
     pub fn guided_by_spine(mut self, spine: Curve) -> BlendDefinition {
         assert!(
             matches!(self.section.as_ref(), BlendSection::Circular(Law::Constant(_)))
-                && matches!(self.left, BlendSupport::Surface(..))
-                && matches!(self.right, BlendSupport::Surface(..))
+                && (matches!(self.left, BlendSupport::Surface(..)) || matches!(self.right, BlendSupport::Surface(..)))
                 && self.edge.period().is_none()
-                && matches!(self.start, BlendStart::RunOuts(_)),
-            "a spine guides a ball of one radius between two surfaces along an open edge that runs out, got {:?} \
-             from {:?}",
+                && matches!(
+                    self.start,
+                    BlendStart::RunOuts(BlendRunOuts {
+                        start: RunOutStart::Section(..),
+                        ..
+                    })
+                ),
+            "a spine guides a ball of one radius along an open edge that runs out from a cross section, with a \
+             support that is a surface, got {:?} from {:?}",
             self.section,
             self.start
         );
@@ -226,7 +235,7 @@ mod tests {
 
     use super::*;
     use crate::blend::{Law, NormalSide, Sample};
-    use crate::blend_surface::{BlendRunOuts, BlendSurfaceError, RunOutEnd};
+    use crate::blend_surface::{BlendRunOuts, BlendSurfaceError, RunOutEnd, RunOutStart};
     use crate::circle::Circle;
     use crate::frame::Frame;
     use crate::line::Line;
@@ -326,7 +335,8 @@ mod tests {
         assert!(!over(3.0).is_closed());
     }
 
-    /// The box of [`box_definition`] with a start between run-outs at 5, at both ends a contact curve meeting the edge.
+    /// The box of [`box_definition`] with a start at the cross section at 5 between run-outs, at both ends a contact
+    /// curve meeting the edge: the start of a blend over its spine.
     fn box_between_run_outs() -> BlendDefinition {
         let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
         BlendDefinition::new(
@@ -336,7 +346,7 @@ mod tests {
             d.edge().clone(),
             (0.0, 10.0),
             BlendStart::RunOuts(BlendRunOuts {
-                start: (5.0, [Vec2::ZERO; 2]),
+                start: RunOutStart::Section(5.0, [Vec2::ZERO; 2]),
                 ends: [Some(RunOutEnd::Meets), Some(RunOutEnd::Meets)],
             }),
         )
@@ -358,7 +368,7 @@ mod tests {
 
     #[test]
     #[should_panic(
-        expected = "a spine guides a ball of one radius between two surfaces along an open edge that runs out"
+        expected = "a spine guides a ball of one radius along an open edge that runs out from a cross section"
     )]
     fn a_spine_of_a_blend_that_does_not_run_out_is_a_violated_precondition() {
         let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");

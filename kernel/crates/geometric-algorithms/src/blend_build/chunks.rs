@@ -576,7 +576,7 @@ impl Build<'_> {
         let at = match *self.definition.start() {
             BlendStart::Edge(_) => self.definition.t0(),
             BlendStart::Section(u, _) => u,
-            BlendStart::RunOuts(r) => r.start.0,
+            BlendStart::RunOuts(r) => r.start.at(),
         };
         let first = self.first().map_err(|_| at)?;
         self.cross_section(&first).map_err(|_| at)?;

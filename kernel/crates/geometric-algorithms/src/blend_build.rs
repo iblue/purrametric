@@ -157,7 +157,7 @@ fn built(mut build: BlendBuild) -> Result<BlendSurface, BlendSurfaceError> {
     if let BlendStart::RunOuts(r) = *build.definition().start() {
         let first = Build::of(&build)
             .first()
-            .map_err(|_| BlendSurfaceError::NoSection(r.start.0))?;
+            .map_err(|_| BlendSurfaceError::NoSection(r.start.at()))?;
         for (k, end) in r.touches().iter().enumerate() {
             if let Some(seeds) = end {
                 let limit = Build::of(&build).run_out_section(k, *seeds, first);

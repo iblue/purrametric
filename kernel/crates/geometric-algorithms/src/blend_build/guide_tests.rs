@@ -71,7 +71,9 @@ fn only_a_run_out_where_the_supports_touch_goes_over_the_spine() {
         tangent.section().clone(),
         tangent.edge().clone(),
         (tangent.t0(), tangent.t1()),
-        BlendStart::Edge(r.start.1),
+        BlendStart::Edge(match r.start {
+            RunOutStart::Grown(_, seeds) | RunOutStart::Section(_, seeds) => seeds,
+        }),
     )
     .expect("a circle");
     assert!(!spine_guides(&from_the_edge));
@@ -184,5 +186,88 @@ fn the_surface_over_the_spine_is_the_surface_along_the_edge() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn a_ball_that_rolls_along_a_line_up_to_where_it_touches_a_cylinder_runs_out_over_its_spine() {
+    // The foot circle of a cylinder of radius 7 about z on the plane z = 0, and the line x = 7 on that plane, which
+    // touches the circle in (7, 0, 0): a ball of radius 3 outside the cylinder with the line on its surface has its
+    // centre at the distance 10 from the axis and 3 from the line, (10 cos t, 10 sin t, √(9 − (10 cos t − 7)²)) in the
+    // plane of the circle at the angle t; at t = 0 it touches both in (7, 0, 0), where the band closes. The edge is the
+    // arc of the circle from −0.6 to 0 as a rational quadratic, an open edge; the surface starts at the cross section
+    // known at its start, an end where it does not run out, as a ball that rolled onto the line there.
+    let (boss, ball) = (7.0, 3.0);
+    let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let cylinder = Surface::Cylinder(Cylinder::new(axis, boss));
+    let floor = Surface::Plane(Plane::new(axis));
+    let line = Curve::Line(Line::new(Vec3::new(boss, 0.0, 0.0), Vec3::Y));
+    let on_floor = PCurve::Line2(Line2::new(Vec2::new(boss, 0.0), Vec2::Y));
+    let cliff = CurveSupport::new(line, floor, on_floor, -10.0..10.0);
+    let (from, half) = (-0.6, 0.3);
+    let knots = std::sync::Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("knots"));
+    let points = vec![
+        Vec3::new(cos(from), sin(from), 0.0) * boss,
+        Vec3::new(cos(-half), sin(-half), 0.0) * (boss / cos(half)),
+        Vec3::new(boss, 0.0, 0.0),
+    ];
+    let edge = Curve::Nurbs(std::sync::Arc::new(
+        Nurbs::new(knots, points, vec![1.0, cos(half), 1.0]).expect("an arc"),
+    ));
+    let centre = |t: f64| {
+        let x = (boss + ball) * cos(t);
+        Vec3::new(x, (boss + ball) * sin(t), sqrt(ball * ball - (x - boss) * (x - boss)))
+    };
+    let on_cylinder = |c: Vec3| {
+        let foot = c - Vec3::new(c.x, c.y, 0.0) * (ball / (boss + ball));
+        cylinder.uv_of(foot, Vec2::ZERO).expect("a point of the cylinder")
+    };
+    let (t0, t1) = (0.0, 1.0);
+    let start = centre(from);
+    let limit = centre(0.0);
+    let seeds = [on_cylinder(start), cliff.place(start.y, start)];
+    let touch = [on_cylinder(limit), cliff.place(0.0, limit)];
+    let surface = BlendSurface::new(
+        BlendSupport::Surface(cylinder, NormalSide::Positive),
+        BlendSupport::Curve(std::sync::Arc::new(cliff)),
+        std::sync::Arc::new(BlendSection::Circular(Law::Constant(ball))),
+        edge,
+        t0,
+        t1,
+        BlendStart::RunOuts(BlendRunOuts {
+            start: RunOutStart::Section(t0, seeds),
+            ends: [None, Some(RunOutEnd::Tangent(touch))],
+        }),
+    )
+    .expect("a ball fits up to where the line touches the cylinder");
+    assert!(matches!(surface.definition().guide(), BlendGuide::Spine(_)));
+    let first = surface.section_at(t0).expect("the cross section at the start");
+    assert!(
+        first.ball.dist(start) < LINEAR_RESOLUTION,
+        "{:?} at the start",
+        first.ball
+    );
+    for i in 1..ALONG {
+        let u = t0 + (t1 - t0) * i as f64 / ALONG as f64;
+        let c = surface.section_at(u).expect("a cross section").ball;
+        let from_axis = sqrt(c.x * c.x + c.y * c.y);
+        let from_line = sqrt((c.x - boss) * (c.x - boss) + c.z * c.z);
+        assert!(
+            (from_axis - boss - ball).abs() < LINEAR_RESOLUTION,
+            "off the cylinder at {u}: {c:?}"
+        );
+        assert!(
+            (from_line - ball).abs() < LINEAR_RESOLUTION,
+            "off the line at {u}: {c:?}"
+        );
+        assert!(c.z > 0.0, "below the floor at {u}: {c:?}");
+    }
+    let end = surface.section_at(t1).expect("the limit");
+    assert!(end.ball.dist(limit) < LINEAR_RESOLUTION, "{:?} at the end", end.ball);
+    for contact in end.contacts {
+        assert!(
+            contact.position.dist(Vec3::new(boss, 0.0, 0.0)) < LINEAR_RESOLUTION,
+            "{contact:?} at the end"
+        );
     }
 }

@@ -809,7 +809,7 @@ pub enum BlendGuide {
 /// run-outs, established by [`BlendDefinition::guided_by_spine`].
 ///
 /// # Cost
-/// 568 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), half of it the two
+/// 576 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), half of it the two
 /// supports by value (136 bytes each: a support surface is held, not shared); the cross section and the spine are
 /// shared.
 #[derive(Clone)]
@@ -836,7 +836,8 @@ impl BlendDefinition {
     /// and the scale of the offsets. The edge guides the cross sections ([`BlendGuide::Edge`]).
     ///
     /// # Preconditions
-    /// t0 < t1; a start at a cross section lies at t0 or t1; a start between run-outs strictly between them.
+    /// t0 < t1; a start at a cross section lies at t0 or t1; a start of a blend that runs out as its
+    /// [`RunOutStart`] names.
     ///
     /// # Errors
     /// [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs out: its
@@ -869,8 +870,21 @@ impl BlendDefinition {
                         || compare_exact(u, t1, "a start as given, at an end of the range itself") == Ordering::Equal
                 }
                 BlendStart::RunOuts(r) => {
-                    compare_exact(t0, r.start.0, "a start as given, inside the range") == Ordering::Less
-                        && compare_exact(r.start.0, t1, "a start as given, inside the range") == Ordering::Less
+                    let inside = |u: f64| {
+                        compare_exact(t0, u, "a start as given, inside the range") == Ordering::Less
+                            && compare_exact(u, t1, "a start as given, inside the range") == Ordering::Less
+                    };
+                    match r.start {
+                        RunOutStart::Grown(u, _) => inside(u),
+                        RunOutStart::Section(u, _) => {
+                            let at_end = |k: usize, end: f64| {
+                                r.ends[k].is_none()
+                                    && compare_exact(u, end, "a start as given, at an end of the range itself")
+                                        == Ordering::Equal
+                            };
+                            inside(u) || at_end(0, t0) || at_end(1, t1)
+                        }
+                    }
                 }
             },
             "a blend surface starts at a cross section at an end of [{t0}, {t1}], got {start:?}"
@@ -961,7 +975,7 @@ pub struct BlendData {
 /// [`BlendSurface::with_chunks`].
 ///
 /// # Cost
-/// 1928 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`): the definition and the
+/// 1936 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`): the definition and the
 /// data by value, the placement and a pointer to the values in place. The fit, built with the surface and shared by
 /// its extensions, holds per span of a chunk the six points of a quintic of the 13 coordinates of the fit (104 bytes
 /// each) and of the 9 of the shape (72 bytes each) and a break of each, 1072 bytes, so about 37 KB for a chunk of 35
@@ -1018,16 +1032,43 @@ pub struct RunOutSection {
     pub anchor: (SectionSolution, Vec3),
 }
 
-/// The ends of a blend surface where it runs out, with the place where its supports open.
+/// The ends of a blend surface where it runs out, with the place where its first cross section is found.
 ///
-/// Invariant: at least one end is given, and `start.0` lies strictly inside [t0, t1], where the supports open.
-/// Established by the operation, which knows the opening of the edge.
+/// Invariant: at least one end is given; a start grown from the edge lies strictly inside [t0, t1], where the supports
+/// open, and a start at a cross section inside it or at an end where the blend does not run out
+/// ([`RunOutStart`]). Established by the operation, which knows the opening of the edge or the cross section.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlendRunOuts {
-    /// A parameter inside the range and the parameters on the left and the right support of a point near edge(u) there.
-    pub start: (f64, [Vec2; 2]),
+    /// Where the first cross section is found.
+    pub start: RunOutStart,
     /// Per end of the range, t0 and t1, how the blend runs out there; none at an end where it does not.
     pub ends: [Option<RunOutEnd>; 2],
+}
+
+/// Where the first cross section of a blend that runs out is found ([`BlendRunOuts`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RunOutStart {
+    /// Inside the range at u by continuation in the radius from edge(u), as [`BlendStart::Edge`] at t0: the parameters
+    /// on the left and the right support of a point near edge(u). For an edge that lies on both supports.
+    Grown(f64, [Vec2; 2]),
+    /// At u with the full radius from the parameters on the left and the right support of the contact points of a
+    /// cross section known there, as [`BlendStart::Section`]: inside the range, or at an end where the blend does not
+    /// run out. A ball that rolls along a curve, which the edge does not lie on, starts so where the piece before it
+    /// ends, and a blend over its spine ([`BlendGuide::Spine`]), whose point is the centre and no point of the
+    /// supports, at the cross section of its seed.
+    Section(f64, [Vec2; 2]),
+}
+
+impl RunOutStart {
+    /// The parameter of the start.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn at(self) -> f64 {
+        match self {
+            RunOutStart::Grown(u, _) | RunOutStart::Section(u, _) => u,
+        }
+    }
 }
 
 /// How a blend surface runs out at an end of its range: a contact curve meets the edge there.
@@ -1080,11 +1121,9 @@ pub enum BlendStart {
     /// contact points of a cross section known there: the piece after a change of support starts at the cross
     /// section where the piece before it ends, and the edge does not lie on its new support.
     Section(f64, [Vec2; 2]),
-    /// Inside the range by continuation in the radius as for [`BlendStart::Edge`], since the blend runs out at an end
-    /// of the range: the edge has no cross section to grow from there where the supports are tangent, and a contact
-    /// point lies at the shoulder there where a contact curve meets the edge. On a spine ([`BlendGuide::Spine`]),
-    /// whose point is the centre and no point of the supports, the parameters of the start are those of the contact
-    /// points of the cross section there, solved with the full radius.
+    /// Where the blend runs out at an end of the range, from a start that is no such end ([`RunOutStart`]): the edge has
+    /// no cross section to grow from there where the supports are tangent, and a contact point lies at the shoulder
+    /// there where a contact curve meets the edge.
     RunOuts(BlendRunOuts),
 }
 
@@ -3707,7 +3746,7 @@ mod tests {
                 size_of::<[Option<RunOutSection>; 2]>(),
                 size_of::<BlendSurface>()
             ),
-            (568, 136, 1256, 1232, 1928)
+            (576, 136, 1256, 1232, 1936)
         );
         assert_eq!(
             (
@@ -3715,7 +3754,7 @@ mod tests {
                 size_of::<RunOutSection>(),
                 size_of::<SectionSolution>()
             ),
-            (1824, 608, 240)
+            (1832, 608, 240)
         );
         assert_eq!((size_of::<SectionPoint>(), size_of::<SectionShape>()), (104, 72));
     }
