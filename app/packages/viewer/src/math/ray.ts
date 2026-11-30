@@ -50,6 +50,25 @@ export function rayPlane(ray: Ray, origin: Vec3, normal: Vec3): number | null {
 }
 
 /**
+ * The parameter s of the point origin + s · direction of a straight line that lies nearest to the ray, or none if the
+ * line runs parallel to the ray (within [`PARALLEL_COSINE`] of the sine of their angle), where every point of it is
+ * equally near.
+ *
+ * # Preconditions
+ * `direction` has unit length.
+ */
+export function rayLine(ray: Ray, origin: Vec3, direction: Vec3): number | null {
+  // The point of the line nearest the ray: minimize |o + s·d − (r + t·u)|² over s and t, with |d| = |u| = 1.
+  const along = dot(direction, ray.direction);
+  const across = 1 - along * along;
+  if (across < PARALLEL_COSINE) {
+    return null;
+  }
+  const w = sub(origin, ray.origin);
+  return (along * dot(w, ray.direction) - dot(w, direction)) / across;
+}
+
+/**
  * The parameter where the ray meets the triangle with the corners `a`, `b`, `c` (point indices into the packed
  * `x, y, z` array `positions`), or none if it misses or the triangle lies behind the origin. Both sides of the triangle
  * count (Möller–Trumbore).

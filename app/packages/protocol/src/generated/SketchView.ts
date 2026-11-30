@@ -6,6 +6,7 @@ import type { SketchConstraintView } from "./SketchConstraintView";
 import type { SketchDerivationView } from "./SketchDerivationView";
 import type { SketchEntityView } from "./SketchEntityView";
 import type { SketchPointView } from "./SketchPointView";
+import type { SketchSpaceView } from "./SketchSpaceView";
 
 /**
  * The open sketch as the UI draws it.
@@ -15,6 +16,10 @@ export type SketchView = {
  * The sketch feature being edited.
  */
 feature: NameId, 
+/**
+ * Whether the sketch lies in the plane z = 0 of its frame or in the space of it (a 3D sketch).
+ */
+space: SketchSpaceView, 
 /**
  * The sketch's coordinate system in world coordinates.
  */

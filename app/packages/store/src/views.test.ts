@@ -293,6 +293,7 @@ describe('shownAnswer', () => {
 describe('sketchStatus', () => {
   const sketch: Revived<SketchView> = {
     feature: 1,
+    space: 'planar',
     frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
     points: [{ name: 2, position: [0, 0, 0], defined: true, derivation: null }],
     origin: 2,

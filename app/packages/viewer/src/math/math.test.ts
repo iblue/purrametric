@@ -6,7 +6,7 @@ import { boundsCenter, boundsCorners, boundsDiagonal, boundsReach, BoundsBuilder
 import { frameToWorld, worldToFrame } from './frame';
 import { fromColumns, multiply, rotationBlock, transformPoint } from './mat4';
 import { fromAxisAngle, fromBasis, lookingAlong, multiply as multiplyQuat, rotate, slerp } from './quat';
-import { facesAway, pointOnRay, rayHitsBox, rayPlane, rayTriangle } from './ray';
+import { facesAway, pointOnRay, rayHitsBox, rayLine, rayPlane, rayTriangle } from './ray';
 import { cross, dot, length, normalize, perpendicular, pointAt, X_AXIS, Y_AXIS, Z_AXIS } from './vec3';
 
 const PRECISION = 9;
@@ -152,6 +152,15 @@ describe('ray', () => {
     expect(t).toBeCloseTo(4, PRECISION);
     expect(pointOnRay(ray, t ?? 0)).toEqual(near([1, 2, 1], PRECISION));
     expect(rayPlane(ray, [0, 0, 0], X_AXIS)).toBeNull();
+  });
+
+  it('finds the point of a line nearest it, or none along it', () => {
+    // A ray straight down through (1, 2): the line along x through (0, 2, -3) passes under it at x = 1.
+    const ray = down(1, 2);
+    expect(rayLine(ray, [0, 2, -3], X_AXIS)).toBeCloseTo(1, PRECISION);
+    // Skew: the line along y at x = 4 is nearest the ray where y is that of the ray.
+    expect(rayLine(ray, [4, -1, 0], Y_AXIS)).toBeCloseTo(3, PRECISION);
+    expect(rayLine(ray, [0, 0, 0], Z_AXIS)).toBeNull();
   });
 
   it('passes through a box, with a margin, or misses it', () => {

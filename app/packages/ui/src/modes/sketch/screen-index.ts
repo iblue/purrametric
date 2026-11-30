@@ -16,6 +16,11 @@ export interface ScreenCurve {
   readonly name: NameId;
   /** The positions of its polyline; none where a point lies behind the camera, which breaks the curve. */
   readonly screen: readonly (ScreenPoint | null)[];
+  /**
+   * The points of its polyline in the sketch's coordinates, one per entry of `screen` (none at a break), where they are
+   * known: the painter gives them, which a snap in space needs.
+   */
+  readonly positions?: readonly (SketchPosition | null)[];
 }
 
 /** The middle of a line on the screen. */
@@ -80,7 +85,8 @@ export const EMPTY_INDEX: ScreenIndex = {
 };
 
 /**
- * The curve nearest to a screen point within a distance, with the nearest point on it.
+ * The curve nearest to a screen point within a distance, with the nearest point on it, on the screen and in the
+ * sketch's coordinates where the curve's positions are known.
  *
  * # Cost
  * O(segments of all curves).
@@ -89,8 +95,8 @@ export function nearestCurve(
   index: ScreenIndex,
   at: ScreenPoint,
   within: number,
-): { readonly name: NameId; readonly point: ScreenPoint } | null {
-  let best: { name: NameId; point: ScreenPoint; distance: number } | null = null;
+): { readonly name: NameId; readonly point: ScreenPoint; readonly position: SketchPosition | null } | null {
+  let best: { name: NameId; point: ScreenPoint; position: SketchPosition | null; distance: number } | null = null;
   for (const curve of index.curves) {
     for (let i = 1; i < curve.screen.length; i++) {
       const a = curve.screen[i - 1];
@@ -102,11 +108,16 @@ export function nearestCurve(
       const point = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
       const distance = screenDistance(at, point);
       if (distance <= within && (!best || distance < best.distance)) {
-        best = { name: curve.name, point, distance };
+        const [p, q] = [curve.positions?.[i - 1], curve.positions?.[i]];
+        // The view projects in parallel, so the point a fraction along a segment on the screen is that fraction along
+        // it in space.
+        const position: SketchPosition | null =
+          p && q ? [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), p[2] + t * (q[2] - p[2])] : null;
+        best = { name: curve.name, point, position, distance };
       }
     }
   }
-  return best && { name: best.name, point: best.point };
+  return best && { name: best.name, point: best.point, position: best.position };
 }
 
 /**

@@ -14,6 +14,7 @@ export type ConstraintKind =
   | 'coincident'
   | 'horizontal'
   | 'vertical'
+  | 'depth'
   | 'parallel'
   | 'perpendicular'
   | 'collinear'
@@ -27,11 +28,18 @@ export type ConstraintKind =
   | 'concentric'
   | 'fix';
 
+/** The constraint kinds that exist only in a planar sketch: the pierce point, where a curve meets its plane. */
+export const PLANAR_CONSTRAINTS: ReadonlySet<ConstraintKind> = new Set(['pierce']);
+
+/** The constraint kinds that exist only in a 3D sketch: along the z axis, which a planar sketch has not. */
+export const SPATIAL_CONSTRAINTS: ReadonlySet<ConstraintKind> = new Set(['depth']);
+
 /** The constraint kinds, in the order the sketcher lists them. */
 export const CONSTRAINT_KINDS: readonly ConstraintKind[] = [
   'coincident',
   'horizontal',
   'vertical',
+  'depth',
   'parallel',
   'perpendicular',
   'collinear',
@@ -218,6 +226,7 @@ function conditions(
   switch (kind) {
     case 'horizontal':
     case 'vertical':
+    case 'depth':
       return lines.some((line) => outside.has(line)) ? [] : alignment(kind, points, lines, pairsOf);
     case 'parallel':
     case 'collinear':
@@ -276,25 +285,28 @@ function conditions(
   }
 }
 
-/** Lines each horizontal or vertical, or points all level with the pivot or above one another with it. */
+/** The constraints of an alignment along an axis: of points, and of lines. */
+const ALIGNED = {
+  horizontal: { points: 'horizontalPoints', line: 'horizontalLine' },
+  vertical: { points: 'verticalPoints', line: 'verticalLine' },
+  depth: { points: 'depthPoints', line: 'depthLine' },
+} as const;
+
+/**
+ * Lines each along the x, y or, in a 3D sketch, z axis (horizontal, vertical, depth), or points all along it from the
+ * pivot.
+ */
 function alignment(
-  kind: 'horizontal' | 'vertical',
+  kind: keyof typeof ALIGNED,
   points: readonly NameId[],
   lines: readonly NameId[],
   pairsOf: (names: readonly NameId[]) => readonly (readonly [NameId, NameId])[],
 ): readonly OpConstraint[] {
   if (lines.length === 0) {
-    return pairsOf(points).map(([a, b]) => ({
-      type: kind === 'horizontal' ? 'horizontalPoints' : 'verticalPoints',
-      a: named(a),
-      b: named(b),
-    }));
+    return pairsOf(points).map(([a, b]) => ({ type: ALIGNED[kind].points, a: named(a), b: named(b) }));
   }
   if (points.length === 0) {
-    return lines.map((line) => ({
-      type: kind === 'horizontal' ? 'horizontalLine' : 'verticalLine',
-      line: named(line),
-    }));
+    return lines.map((line) => ({ type: ALIGNED[kind].line, line: named(line) }));
   }
   return [];
 }

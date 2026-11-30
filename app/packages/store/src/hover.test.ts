@@ -139,6 +139,7 @@ function viewSource(hover: number | null): ViewHoverSource {
 function openSketch(line: number): Revived<SketchView> {
   return {
     feature: SKETCH,
+    space: 'planar',
     frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
     points: [],
     origin: 99,

@@ -3229,7 +3229,10 @@ fn a_spatial_sketch_keeps_its_points_in_space_through_the_file() {
     }));
     let feature = part_view.features[0].name;
     assert_eq!(part_view.features[0].spec, FeatureSpec::SpatialSketch);
-    sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    assert_eq!(opened.space, pm_protocol::sketch::SketchSpaceView::Spatial);
+    // The points of a plane (crossings, quadrants, feet) are offered in no space.
+    assert!(snap_points_of(&mut ui, Some([1.0, 2.0, 3.0])).is_empty());
     let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
         ops: vec![
             SketchOp::AddPoint {

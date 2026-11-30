@@ -23,6 +23,7 @@ import { CURVE_PICK_RADIUS, nearestOnSegment, POINT_PICK_RADIUS, type ScreenPoin
 import { gridStep, nearestOnGrid } from './grid';
 import { cross, dot, onPlane, type Planar, sub, unit, X_DIRECTION, Y_DIRECTION } from './planar';
 import { inBox, nearest, nearestCurve, type ScreenIndex } from './screen-index';
+import type { AxisIndex } from './space';
 
 /**
  * How far in pixels the pointer may be off a guide to be pulled onto it, and how far it must be from the guide's origin
@@ -61,11 +62,12 @@ export type SnapTarget =
   | { readonly kind: 'free' };
 
 /**
- * How the segment from the anchor to a position lies: along an axis, along or across a line, tangent to a curve, which
- * each make the relation of their name; or on the angle raster, which makes none.
+ * How the segment from the anchor to a position lies: along an axis (x, y, and in a 3D sketch z: `depth`), along or
+ * across a line, tangent to a curve, which each make the relation of their name; or on the angle raster, which makes
+ * none.
  */
 export type Inference =
-  | { readonly kind: 'horizontal' | 'vertical' }
+  | { readonly kind: 'horizontal' | 'vertical' | 'depth' }
   | { readonly kind: 'parallel' | 'perpendicular' | 'tangent'; readonly curve: NameId }
   | { readonly kind: 'angle' };
 
@@ -630,6 +632,78 @@ export function snap(
   }
   const free = toSketch(at);
   return free && infer(at, free, anchor, guides, options, toSketch);
+}
+
+/** The inference of following an axis of the sketch's frame. */
+const ALONG: readonly Inference[] = [{ kind: 'horizontal' }, { kind: 'vertical' }, { kind: 'depth' }];
+
+/** What a pointer in a 3D sketch follows besides what is drawn: the axes through the anchor. */
+export interface SpaceOptions {
+  /** The axis through the anchor the pointer follows at a screen position, or none (see `axisNear`). */
+  readonly axisAt: (at: ScreenPoint, anchor: SketchPosition) => AxisIndex | null;
+  /** The position on an axis through the anchor nearest the pointer, or none where the axis runs along the view. */
+  readonly onAxis: (at: ScreenPoint, anchor: SketchPosition, axis: AxisIndex) => SketchPosition | null;
+}
+
+/**
+ * Snaps a screen position in a 3D sketch, in the order of priority of the plane where it means something in space: an
+ * existing point, the middle of a line, a point of the model, then an axis of the frame through the anchor (along x, y
+ * or z, which makes its relation), then a curve of the sketch or of the model at the point under the pointer, and else
+ * the free position on the work plane (`toSketch`). Guides of the plane (alignments, directions, paths, the angle
+ * raster, the grid) and the points the kernel offers in a plane have no place here.
+ *
+ * # Preconditions
+ * As for `snap`; `toSketch` puts a position on the work plane, the curves of `drawn` have their positions.
+ *
+ * # Cost
+ * O(points + segments of the drawn sketch), one pick in the model and three projections for the axes.
+ */
+export function snapInSpace(
+  at: ScreenPoint,
+  drawn: ScreenIndex,
+  toSketch: ToSketch,
+  anchor: SketchPosition | null,
+  model: ModelPick,
+  options: SnapOptions,
+  space: SpaceOptions,
+): Snap | null {
+  if (options.suppressed) {
+    const position = toSketch(at);
+    return position && plain(position, { kind: 'free' });
+  }
+  const index = without(drawn, options.excluded);
+  const point = nearest(index.points, at, POINT_PICK_RADIUS);
+  if (point) {
+    return plain(point.position, { kind: 'point', point: point.name });
+  }
+  const picked = model(at);
+  if (options.scope.kind === 'points') {
+    const position = picked?.kind === 'point' ? null : toSketch(at);
+    return picked?.kind === 'point'
+      ? plain(picked.position, { kind: 'point', point: picked.name })
+      : position && plain(position, { kind: 'free' });
+  }
+  const middle = nearest(index.midpoints, at, POINT_PICK_RADIUS);
+  if (middle) {
+    return plain(middle.position, { kind: 'midpoint', line: middle.line });
+  }
+  if (picked?.kind === 'point') {
+    return plain(picked.position, { kind: 'point', point: picked.name });
+  }
+  const axis = anchor && space.axisAt(at, anchor);
+  const along = anchor && axis !== null ? space.onAxis(at, anchor, axis) : null;
+  if (anchor && axis !== null && along) {
+    return { ...plain(along, { kind: 'free' }), inference: ALONG[axis] ?? null, guideOrigins: [anchor] };
+  }
+  const curve = nearestCurve(index, at, CURVE_PICK_RADIUS);
+  if (curve?.position) {
+    return plain(curve.position, { kind: 'curve', curve: curve.name });
+  }
+  if (picked?.kind === 'curve') {
+    return plain(picked.position, { kind: 'curve', curve: picked.name });
+  }
+  const free = toSketch(at);
+  return free && plain(free, { kind: 'free' });
 }
 
 /**

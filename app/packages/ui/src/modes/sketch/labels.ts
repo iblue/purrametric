@@ -79,5 +79,6 @@ export function sketchLabels(locale: Locale): SketchLabels {
       translate(locale, dimensionKey(constraint), {
         value: displayValue(unitOf(constraint.type), constraint.value),
       }),
+    workPlane: (plane) => translate(locale, `sketch.workPlane.${plane}`),
   };
 }

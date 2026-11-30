@@ -167,6 +167,7 @@ export const en = {
   'tip.redo': 'Redo the change undone last.',
   'tip.requestLog': 'Show every request to the kernel with its times and sizes.',
   'tip.sketch': 'Draw a sketch on a base plane, a planar face or a construction plane.',
+  'tip.spatialSketch': 'Draw a 3D sketch: points, lines and splines in space, on the work planes of the part.',
   'tip.constructionPoint': 'Make a construction point on an edge or a curve of a sketch, at a share of its length.',
   'tip.plane':
     'Make a construction plane: parallel, through points, perpendicular to a line or a curve, in the middle, or at an angle.',
@@ -266,6 +267,7 @@ export const en = {
   'tip.tool.fillet': 'Round the corner of two lines by an arc tangent to both.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
+  'tip.constraint.depth': 'Make lines run along z, or points one behind the other along z (3D sketch).',
   'tip.constraint.parallel': 'Make lines parallel.',
   'tip.constraint.perpendicular': 'Make two lines perpendicular.',
   'tip.constraint.collinear': 'Put lines on one straight line.',
@@ -383,6 +385,9 @@ export const en = {
 
   'sketch.placementSection': 'Placement',
   'sketch.placement': 'Plane or face',
+  'sketch.workPlane.xy': 'XY',
+  'sketch.workPlane.yz': 'YZ',
+  'sketch.workPlane.zx': 'ZX',
   'sketch.flip': 'Look from the other side',
   'command.grid': 'Grid',
   'command.angleRaster': 'Angle raster',

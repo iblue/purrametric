@@ -16,6 +16,7 @@ import {
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
+import type { WorkPlane } from './modes/sketch/space';
 import {
   DEFAULT_FILLET_RADIUS,
   DEFAULT_POLYGON_SIDES,
@@ -128,6 +129,8 @@ export interface UiState {
   readonly polygonSides: number;
   /** The radius of the fillet tool, in mm. */
   readonly filletRadius: number;
+  /** The work plane new positions of a 3D sketch go on, unless it is seen edge-on; Tab steps through them. */
+  readonly workPlane: WorkPlane;
   /** Whether the open sketch shows its grid. */
   readonly gridShown: boolean;
   /** Whether a free position in a sketch snaps to the grid. */
@@ -409,6 +412,7 @@ export function createUiStore(
     editedText: null,
     polygonSides: DEFAULT_POLYGON_SIDES,
     filletRadius: DEFAULT_FILLET_RADIUS,
+    workPlane: 'xy',
     gridShown: false,
     gridSnap: false,
     angleRaster: false,

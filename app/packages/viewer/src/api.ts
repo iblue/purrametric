@@ -575,6 +575,14 @@ export interface Viewer {
    */
   pointInFrame(at: ScreenPoint, frame: Revived<FrameView>): Vec3 | null;
   /**
+   * The point of the straight line through `origin` along the unit vector `direction` (world coordinates) that lies
+   * nearest to the ray through a screen position, or none if the line runs along the ray. The 3D sketcher follows an
+   * axis through the last point with it.
+   */
+  pointOnLine(at: ScreenPoint, origin: Vec3, direction: Vec3): Vec3 | null;
+  /** The unit direction the camera looks along, in world coordinates. */
+  viewDirection(): Vec3;
+  /**
    * The screen position of a point in world coordinates, or in those of `frame` if one is given, as the overlay
    * projects it; none if it lies behind the camera. The sketcher finds with it where a picked vertex of the model is
    * seen in the sketch's plane.

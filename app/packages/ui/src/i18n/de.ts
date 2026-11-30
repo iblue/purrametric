@@ -173,6 +173,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.redo': 'Die zuletzt rückgängig gemachte Änderung wiederholen.',
   'tip.requestLog': 'Jede Anfrage an den Kernel mit Zeiten und Größen zeigen.',
   'tip.sketch': 'Eine Skizze auf einer Grundebene, einer ebenen Fläche oder einer Referenzebene zeichnen.',
+  'tip.spatialSketch': 'Eine 3D-Skizze zeichnen: Punkte, Linien und Splines im Raum, auf den Arbeitsebenen des Teils.',
   'tip.constructionPoint':
     'Einen Konstruktionspunkt auf einer Kante oder einer Kurve eines Sketches erzeugen, bei einem Anteil ihrer Länge.',
   'tip.plane':
@@ -278,6 +279,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.fillet': 'Die Ecke zweier Linien durch einen Bogen abrunden, der beide berührt.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
   'tip.constraint.vertical': 'Linien senkrecht machen oder Punkte übereinander bringen.',
+  'tip.constraint.depth': 'Linien entlang z legen oder Punkte entlang z hintereinander bringen (3D-Skizze).',
   'tip.constraint.parallel': 'Linien parallel machen.',
   'tip.constraint.perpendicular': 'Zwei Linien rechtwinklig zueinander machen.',
   'tip.constraint.collinear': 'Linien auf eine gemeinsame Gerade legen.',
@@ -397,6 +399,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'sketch.placementSection': 'Lage',
   'sketch.placement': 'Ebene oder Fläche',
+  'sketch.workPlane.xy': 'XY',
+  'sketch.workPlane.yz': 'YZ',
+  'sketch.workPlane.zx': 'ZX',
   'sketch.flip': 'Von der anderen Seite ansehen',
   'command.grid': 'Raster',
   'command.angleRaster': 'Winkelraster',

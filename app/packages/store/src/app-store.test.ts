@@ -234,6 +234,7 @@ class FakeKernel {
       case 'openSketch':
         this.sketch = {
           feature: body.feature,
+          space: 'planar',
           frame: FRAME,
           points: [{ name: 50, position: [0, 0, 0], defined: true, derivation: null }],
           origin: 50,

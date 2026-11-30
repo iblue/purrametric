@@ -183,6 +183,11 @@ export interface SketchTool<S> {
   /** The position the tool draws from, for aligning the pointer with it, or none. */
   anchor(state: S): SketchPosition | null;
   /**
+   * The position of what the tool holds under the pointer (a pressed point, the place a pressed curve was grabbed),
+   * which the work plane of a 3D sketch passes through while there is no anchor; none if not given.
+   */
+  held?(state: S, lookup: SketchLookup): SketchPosition | null;
+  /**
    * Whether the tool draws a line from its anchor now, so that the directions and the tangent points and feet from the
    * anchor mean something, and what the line starts on. None if it draws none.
    */
@@ -203,6 +208,7 @@ export interface ToolInstance {
   draft(cursor: Snap, context: ToolContext): readonly Op[] | null;
   preview(cursor: Snap | null): ToolPreview;
   anchor(): SketchPosition | null;
+  held(lookup: SketchLookup): SketchPosition | null;
   /** See `SketchTool.lineFrom`. */
   lineFrom(): LineOrigin | null;
   /** See `SketchTool.excluded`. */
@@ -234,6 +240,7 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     draft: (cursor, context) => tool.draft?.(state, cursor, context)?.ops ?? null,
     preview: (cursor) => tool.preview(state, cursor),
     anchor: () => tool.anchor(state),
+    held: (lookup) => tool.held?.(state, lookup) ?? null,
     lineFrom: () => tool.lineFrom?.(state) ?? null,
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
     marksSnap: () => tool.marksSnap?.(state) ?? true,

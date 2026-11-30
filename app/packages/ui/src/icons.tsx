@@ -495,6 +495,11 @@ const BODIES = {
     `<path d="M15 4v16" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="15" cy="4" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="15" cy="20" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  depth:
+    `<path d="M6 13l10-10" stroke="${REFERENCE}" stroke-width="1.3" stroke-dasharray="1.5 1.7"/>` +
+    `<path d="M5 20l12-12" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="5" cy="20" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="17" cy="8" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   parallel:
     `<path d="M4 15L14 5" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M10 19L20 9" stroke="${A}" stroke-width="${ACTION}"/>`,

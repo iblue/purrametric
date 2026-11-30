@@ -343,7 +343,8 @@ export interface AppActions {
    */
   updateDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
   /**
-   * Applies the draft and closes the page; a new sketch opens for editing. Resolves whether it was applied.
+   * Applies the draft and closes the page; a new sketch, planar or 3D, opens for editing. Resolves whether it was
+   * applied.
    *
    * # Errors
    * Resolves false without a request while the draft awaits a field, and when the kernel refused the draft.
@@ -1253,7 +1254,7 @@ export function createApp(dependencies: AppDependencies): App {
       toModel();
       const { part } = store.getState();
       const created = draft.target === null && part !== null ? insertedFeature(part) : null;
-      if (draft.spec.type === 'sketch' && created !== null) {
+      if ((draft.spec.type === 'sketch' || draft.spec.type === 'spatialSketch') && created !== null) {
         await openSketch(created.name);
       }
       return true;

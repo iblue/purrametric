@@ -27,7 +27,7 @@ describe('nearest', () => {
 describe('nearestCurve', () => {
   it('takes the nearest curve with its nearest point', () => {
     const index = { ...NO_CURVES, curves: [lineAt(1, 5), lineAt(2, 2)] };
-    expect(nearestCurve(index, { x: 4, y: 0 }, 6)).toEqual({ name: 2, point: { x: 4, y: 2 } });
+    expect(nearestCurve(index, { x: 4, y: 0 }, 6)).toEqual({ name: 2, point: { x: 4, y: 2 }, position: null });
     expect(nearestCurve(index, { x: 4, y: 0 }, 1)).toBeNull();
   });
 

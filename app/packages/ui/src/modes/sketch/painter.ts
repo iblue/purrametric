@@ -23,6 +23,7 @@ import type {
   ScreenSnapPoint,
 } from './screen-index';
 import type { Snap, SnapTarget } from './snap';
+import { onWorkPlane, type WorkPlane } from './space';
 import type { ToolPreview } from './tools';
 
 /**
@@ -85,7 +86,19 @@ export const GRID_WIDTH = 0.5;
 export interface SketchLabels {
   /** The text of a dimension with its value and unit. */
   dimension(constraint: ValueConstraint): string;
+  /** The name of a work plane of a 3D sketch. */
+  workPlane(plane: WorkPlane): string;
 }
+
+/** The work plane of a 3D sketch at the pointer, drawn as a small square in it with its name. */
+export interface WorkPlaneMark {
+  readonly plane: WorkPlane;
+  /** Where the pointer is on it, in the sketch's coordinates. */
+  readonly at: SketchPosition;
+}
+
+/** The side of the square that shows the work plane at the pointer, in CSS pixels: about a badge and a half. */
+export const WORK_PLANE_MARK_PX = 24;
 
 /** What to draw. */
 export interface SketchPaint {
@@ -110,6 +123,8 @@ export interface SketchPaint {
   readonly snap: Snap | null;
   /** The part of the plane the view shows, to draw the grid in; none without a grid. */
   readonly grid: PlaneBounds | null;
+  /** The work plane at the pointer in a 3D sketch while a tool places positions on it; none otherwise. */
+  readonly workPlane: WorkPlaneMark | null;
 }
 
 /**
@@ -153,12 +168,12 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     if (entity.geometry.type === 'point') {
       continue;
     }
-    const screen = polylineOnScreen(entity, project);
+    const { screen, positions: along } = polylineOf(entity, project);
     if (previewed.has(entity.name)) {
       stroke(context, screen, SKETCH_COLORS.preview, CURVE_WIDTH, true);
       continue;
     }
-    curves.push({ name: entity.name, screen });
+    curves.push({ name: entity.name, screen, positions: along });
     const emphasized = paint.selection.has(entity.name) || paint.preview.picked.includes(entity.name);
     const color = hovered.has(entity.name)
       ? SKETCH_COLORS.hover
@@ -179,7 +194,8 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     if (entity.geometry.type === 'line') {
       const start = positions.get(entity.geometry.start);
       const end = positions.get(entity.geometry.end);
-      const middle: SketchPosition | null = start && end ? [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2, 0] : null;
+      const middle: SketchPosition | null =
+        start && end ? [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2, (start[2] + end[2]) / 2] : null;
       const at = middle && project(middle);
       if (middle && at) {
         midpoints.push({ line: entity.name, screen: at, position: middle });
@@ -266,6 +282,9 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     }
   }
   drawPreview(context, paint.preview, project);
+  if (paint.workPlane) {
+    drawWorkPlane(context, paint.workPlane, paint.labels, project, overlay.pixel);
+  }
   if (paint.snap) {
     drawSnap(context, paint.snap, project);
   }
@@ -353,17 +372,25 @@ function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchVi
  * The screen points of an entity's polylines (three floats per point, in the sketch's coordinates), one after the other
  * with a break (none) between them: a text has one per contour.
  */
-function polylineOnScreen(entity: Revived<SketchEntityView>, project: Project): (ScreenPoint | null)[] {
+/** The polylines of an entity one after the other with a break (none) between them, on the screen and in the sketch. */
+function polylineOf(
+  entity: Revived<SketchEntityView>,
+  project: Project,
+): { readonly screen: ScreenCurve['screen']; readonly positions: readonly (SketchPosition | null)[] } {
   const screen: (ScreenPoint | null)[] = [];
+  const positions: (SketchPosition | null)[] = [];
   for (const polyline of entity.polylines) {
     if (screen.length > 0) {
       screen.push(null);
+      positions.push(null);
     }
     for (let i = 0; i + 2 < polyline.length; i += 3) {
-      screen.push(project([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]));
+      const position: SketchPosition = [polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0];
+      screen.push(project(position));
+      positions.push(position);
     }
   }
-  return screen;
+  return { screen, positions };
 }
 
 /** Draws a point as a small square. */
@@ -533,6 +560,31 @@ function traceSnapMark(context: CanvasRenderingContext2D, target: SnapTarget, { 
       break;
     case 'free':
       break;
+  }
+}
+
+/** Draws the work plane at the pointer: a square in it of [`WORK_PLANE_MARK_PX`] on the screen, and its name. */
+function drawWorkPlane(
+  context: CanvasRenderingContext2D,
+  { plane, at }: WorkPlaneMark,
+  labels: SketchLabels,
+  project: Project,
+  pixel: number,
+): void {
+  const half = (WORK_PLANE_MARK_PX * pixel) / 2;
+  const corners = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+    [-1, -1],
+  ].map(([u = 0, v = 0]) => project(onWorkPlane(plane, at, [u * half, v * half])));
+  stroke(context, corners, SKETCH_COLORS.inference, SNAP_MARK_WIDTH, false);
+  const corner = corners[2];
+  if (corner) {
+    context.font = LABEL_FONT;
+    context.fillStyle = SKETCH_COLORS.inference;
+    context.fillText(labels.workPlane(plane), corner.x + LABEL_GAP, corner.y - LABEL_GAP);
   }
 }
 

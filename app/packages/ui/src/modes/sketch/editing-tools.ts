@@ -214,6 +214,8 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
       ? { ...NO_PREVIEW, movedLabel: { constraint: state.pressed.constraint, label: state.label } }
       : NO_PREVIEW,
   anchor: () => null,
+  held: ({ pressed }, lookup) =>
+    pressed?.kind === 'point' ? lookup.position(pressed.point) : pressed?.kind === 'curve' ? pressed.grab : null,
   excluded: ({ pressed }, lookup) => (pressed?.kind === 'point' ? hangingOn(pressed.point, lookup) : new Set()),
   // Only a dragged point is placed by what the pointer snaps to.
   marksSnap: ({ pressed, dragging }) => pressed?.kind === 'point' && dragging,

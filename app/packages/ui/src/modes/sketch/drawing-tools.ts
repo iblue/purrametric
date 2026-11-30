@@ -107,7 +107,7 @@ function startPosition(start: LineStart): SketchPosition {
 
 /**
  * The relations of a new line that its end snap implies: of how it lies from its start (`HorizontalLine`, `VerticalLine`,
- * `Parallel`, `Perpendicular`, `Tangent`), and of what its end is on (`Tangent` at a tangent point; at a foot
+ * in a 3D sketch `DepthLine`, `Parallel`, `Perpendicular`, `Tangent`), and of what its end is on (`Tangent` at a tangent point; at a foot
  * `Perpendicular`, or on a circle or arc its centre on the line, which runs through it).
  */
 function lineRelations(line: Ref, { inference, target }: Snap, batch: SketchBatch): void {
@@ -118,6 +118,9 @@ function lineRelations(line: Ref, { inference, target }: Snap, batch: SketchBatc
       break;
     case 'vertical':
       constrain({ type: 'verticalLine', line });
+      break;
+    case 'depth':
+      constrain({ type: 'depthLine', line });
       break;
     case 'parallel':
     case 'perpendicular':
@@ -318,9 +321,9 @@ export const CENTER_RECTANGLE_TOOL = shapeTool<readonly [Snap]>('centerRect', 1,
  * `VerticalPoints`) if the click that placed it was inferred there.
  */
 function keepOnAxis(first: Ref, second: Ref, { inference }: Snap, batch: SketchBatch): void {
-  if (inference?.kind === 'horizontal' || inference?.kind === 'vertical') {
-    const type = inference.kind === 'horizontal' ? 'horizontalPoints' : 'verticalPoints';
-    batch.add({ type: 'addConstraint', constraint: { type, a: first, b: second } });
+  const types = { horizontal: 'horizontalPoints', vertical: 'verticalPoints', depth: 'depthPoints' } as const;
+  if (inference?.kind === 'horizontal' || inference?.kind === 'vertical' || inference?.kind === 'depth') {
+    batch.add({ type: 'addConstraint', constraint: { type: types[inference.kind], a: first, b: second } });
   }
 }
 

@@ -17,7 +17,7 @@ const OVERLAY: OverlayContext = {
   pixel: 1,
 };
 
-const LABELS: SketchLabels = { dimension: () => 'D' };
+const LABELS: SketchLabels = { dimension: () => 'D', workPlane: (plane) => plane };
 
 /** The screen index of the test sketch with these flags of the view. */
 function indexOf(previewed: boolean) {
@@ -33,6 +33,7 @@ function indexOf(previewed: boolean) {
     snapPoints: [],
     snap: null,
     grid: null,
+    workPlane: null,
   });
 }
 
@@ -50,6 +51,7 @@ describe('paintSketch', () => {
       snapPoints: [{ position: [3, 4, 0], seen: [3, 4, 0], kind: offered }],
       snap: null,
       grid: null,
+      workPlane: null,
     });
     expect(index.snapPoints).toEqual([{ offered, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
   });
@@ -69,6 +71,7 @@ describe('paintSketch', () => {
       snapPoints: [{ position: [3, 4, 0], seen: [3, 4, 7], kind: offered }],
       snap: null,
       grid: null,
+      workPlane: null,
     });
     expect(index.snapPoints).toEqual([{ offered, screen: { x: 10, y: 4 }, position: [3, 4, 0] }]);
   });
@@ -108,6 +111,7 @@ describe('paintSketch', () => {
           snapPoints: [],
           snap,
           grid: { minX: -10, maxX: 10, minY: -10, maxY: 10 },
+          workPlane: { plane: 'yz', at: [1, 5, 0] },
         }),
       ).not.toThrow();
     }
@@ -150,6 +154,7 @@ describe('the labels of constraints', () => {
       snapPoints: [],
       snap: null,
       grid: null,
+      workPlane: null,
     });
     expect(labels.map((label) => label.constraint)).toEqual([13, 14, 15, 16]);
     for (const [i, a] of labels.entries()) {

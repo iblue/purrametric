@@ -8,7 +8,7 @@ import type { MessageKey } from '../i18n/i18n';
 import type { FeatureKind } from './feature-module';
 
 /** The kinds of features whose own object can be hidden; the kernel refuses to hide any other. */
-export type HideableKind = Extract<FeatureKind, 'sketch' | 'plane' | 'point'>;
+export type HideableKind = Extract<FeatureKind, 'sketch' | 'spatialSketch' | 'plane' | 'point'>;
 
 /** The id and the texts of a command to hide or to show. */
 export interface HideTexts {

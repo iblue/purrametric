@@ -15,7 +15,14 @@ import {
 } from '../features/registry';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
-import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from '../modes/sketch/constraints';
+import {
+  CONSTRAINT_KINDS,
+  type ConstraintKind,
+  constraintOps,
+  PLANAR_CONSTRAINTS,
+  SPATIAL_CONSTRAINTS,
+} from '../modes/sketch/constraints';
+import { SPATIAL_TOOLS } from '../modes/sketch/tool-registry';
 import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
 import { derivationOps, derivationSources, deletionOps } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
@@ -97,6 +104,20 @@ export const DISPLAY_STYLE_COMMANDS: readonly string[] = DISPLAY_STYLES.map((sty
 /** Whether a sketch is open. */
 function inSketch({ state }: CommandContext): boolean {
   return state.mode.kind === 'sketch' && state.sketch !== null;
+}
+
+/** Whether a planar sketch is open: what exists only in a plane (the grid, projections onto it) applies. */
+function inPlanarSketch(context: CommandContext): boolean {
+  return inSketch(context) && context.state.sketch?.space === 'planar';
+}
+
+/** Whether a sketch is open in whose space a tool or a constraint kind exists, by the sets of the space. */
+function inSketchOf(context: CommandContext, planarOnly: boolean, spatialOnly: boolean): boolean {
+  return planarOnly
+    ? inPlanarSketch(context)
+    : spatialOnly
+      ? inSketch(context) && !inPlanarSketch(context)
+      : inSketch(context);
 }
 
 const FILE_COMMANDS: readonly Command[] = [
@@ -202,7 +223,7 @@ function toolCommand(tool: SketchToolId, icon: IconName, label: MessageKey, tip:
     label,
     tip,
     ...(shortcut ? { shortcut } : {}),
-    enabled: inSketch,
+    enabled: (context) => inSketchOf(context, !SPATIAL_TOOLS.has(tool), false),
     active: ({ uiState }) => uiState.sketchTool === tool,
     run: ({ ui }) => ui.setState({ sketchTool: tool, dimension: null }),
   });
@@ -212,6 +233,7 @@ function toolCommand(tool: SketchToolId, icon: IconName, label: MessageKey, tip:
 const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label: MessageKey; tip: MessageKey } } = {
   horizontal: { icon: 'horizontal', label: 'constraint.horizontal', tip: 'tip.constraint.horizontal' },
   vertical: { icon: 'vertical', label: 'constraint.vertical', tip: 'tip.constraint.vertical' },
+  depth: { icon: 'depth', label: 'constraint.depth', tip: 'tip.constraint.depth' },
   parallel: { icon: 'parallel', label: 'constraint.parallel', tip: 'tip.constraint.parallel' },
   perpendicular: { icon: 'perpendicular', label: 'constraint.perpendicular', tip: 'tip.constraint.perpendicular' },
   collinear: { icon: 'collinear', label: 'constraint.collinear', tip: 'tip.constraint.collinear' },
@@ -242,7 +264,9 @@ const CONSTRAINT_COMMANDS: readonly Command[] = CONSTRAINT_KINDS.map((kind) =>
   command({
     id: `constraint.${kind}`,
     ...CONSTRAINT_LOOK[kind],
-    enabled: (context) => inSketch(context) && selectionConstraints(kind, context).length > 0,
+    enabled: (context) =>
+      inSketchOf(context, PLANAR_CONSTRAINTS.has(kind), SPATIAL_CONSTRAINTS.has(kind)) &&
+      selectionConstraints(kind, context).length > 0,
     run(context) {
       // All operations of one command are one batch: one step of the sketch's history.
       void context.app.actions.editSketch(selectionConstraints(kind, context));
@@ -318,7 +342,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'grid',
     label: 'command.grid',
     tip: 'tip.grid',
-    enabled: inSketch,
+    enabled: inPlanarSketch,
     active: ({ uiState }) => uiState.gridSnap,
     run: ({ ui, uiState }) => ui.setState({ gridShown: !uiState.gridSnap, gridSnap: !uiState.gridSnap }),
   }),
@@ -327,7 +351,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'angleRaster',
     label: 'command.angleRaster',
     tip: 'tip.angleRaster',
-    enabled: inSketch,
+    enabled: inPlanarSketch,
     active: ({ uiState }) => uiState.angleRaster,
     run: ({ ui, uiState }) => ui.setState({ angleRaster: !uiState.angleRaster }),
   }),
@@ -345,7 +369,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'offset',
     label: 'command.offsetEntities',
     tip: 'tip.offsetEntities',
-    enabled: (context) => inSketch(context) && offsetSources(context).length > 0,
+    enabled: (context) => inPlanarSketch(context) && offsetSources(context).length > 0,
     run: (context) =>
       context.ui.setState({
         dimension: {
@@ -359,7 +383,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'silhouette',
     label: 'command.silhouetteEntities',
     tip: 'tip.silhouetteEntities',
-    enabled: (context) => inSketch(context) && derivation({ type: 'silhouette' }, context).length > 0,
+    enabled: (context) => inPlanarSketch(context) && derivation({ type: 'silhouette' }, context).length > 0,
     run: (context) => void context.app.actions.editSketch(derivation({ type: 'silhouette' }, context)),
   }),
   command({
@@ -367,7 +391,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'pierce',
     label: 'command.intersectionPoints',
     tip: 'tip.intersectionPoints',
-    enabled: (context) => inSketch(context) && derivation({ type: 'intersection' }, context).length > 0,
+    enabled: (context) => inPlanarSketch(context) && derivation({ type: 'intersection' }, context).length > 0,
     run: (context) => void context.app.actions.editSketch(derivation({ type: 'intersection' }, context)),
   }),
   command({

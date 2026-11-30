@@ -29,6 +29,7 @@ import type {
 import { CameraAnimation } from './camera/camera-animation';
 import type { CameraPose, Viewport } from './camera/camera';
 import {
+  cameraBasis,
   depthReach,
   fitPose,
   frameOrientation,
@@ -43,7 +44,8 @@ import {
   zoomAt,
 } from './camera/camera';
 import { worldToFrame } from './math/frame';
-import { pointOnRay, rayPlane } from './math/ray';
+import { pointOnRay, rayLine, rayPlane } from './math/ray';
+import { addScaled, scale } from './math/vec3';
 import { check } from './bug';
 import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
@@ -357,6 +359,17 @@ class ViewerImpl implements Viewer {
     }
     const [x, y] = worldToFrame(frame, pointOnRay(ray, t));
     return [x, y, 0];
+  }
+
+  pointOnLine(at: ScreenPoint, origin: Vec3, direction: Vec3): Vec3 | null {
+    const pose = this.currentPose();
+    const ray = screenRay(pose, this.viewport, depthReach(pose, this.scene.sceneBounds()), at);
+    const s = rayLine(ray, origin, direction);
+    return s === null ? null : addScaled(origin, direction, s);
+  }
+
+  viewDirection(): Vec3 {
+    return scale(cameraBasis(this.currentPose()).back, -1);
   }
 
   setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void {

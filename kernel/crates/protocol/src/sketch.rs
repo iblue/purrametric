@@ -738,6 +738,17 @@ pub enum ConstraintSpec<R> {
     },
 }
 
+/// The space a sketch lies in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SketchSpaceView {
+    /// The plane z = 0 of its frame: its points have z = 0.
+    Planar,
+    /// The space of its frame: its points have three coordinates.
+    Spatial,
+}
+
 /// The open sketch as the UI draws it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -745,6 +756,8 @@ pub enum ConstraintSpec<R> {
 pub struct SketchView {
     /// The sketch feature being edited.
     pub feature: NameId,
+    /// Whether the sketch lies in the plane z = 0 of its frame or in the space of it (a 3D sketch).
+    pub space: SketchSpaceView,
     /// The sketch's coordinate system in world coordinates.
     pub frame: FrameView,
     /// All points, solved, the origin among them.

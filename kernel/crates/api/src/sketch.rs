@@ -22,15 +22,15 @@ use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDispla
 use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionView,
     EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView,
-    SketchOp, SketchPointView, SketchRef as WireRef, SketchView, SnapAxisView, SnapKindView, SnapPointView,
-    SplineEndsSpec, SplitPlaceSpec,
+    SketchOp, SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView,
+    SnapPointView, SplineEndsSpec, SplitPlaceSpec,
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry,
     EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FILLET_CREATES, FIRST_YIELDED,
     GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape,
-    Sketch, SketchEdit, SketchObject, SketchRef, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
-    ValueConstraint as V, snap_points,
+    Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent,
+    TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -737,7 +737,9 @@ pub fn dimension_candidates(
 }
 
 /// The points of the open sketch's curves and of the curves outside it that the pointer snaps to, on the session's
-/// names.
+/// names. In a spatial sketch none: what [`snap_points`] offers (crossings, quadrants, tangent and perpendicular points,
+/// images of curves outside the plane) are points of a plane; a pointer in space snaps to the points of the sketch and
+/// to objects of the model it picks.
 ///
 /// # Parameters
 /// - `sketch`: the current state of the sketch's history.
@@ -759,6 +761,9 @@ pub fn snap_point_views(
     anchor: Option<[f64; 3]>,
     names: &mut NameTable,
 ) -> Result<Vec<SnapPointView>, Refusal> {
+    if sketch.space() == SketchSpace::Spatial {
+        return Ok(Vec::new());
+    }
     let anchor = anchor
         .map(|at| {
             let at = Vec3::from(at);
@@ -1396,6 +1401,10 @@ pub fn sketch_view(
     };
     SketchView {
         feature: parts.feature,
+        space: match sketch.space() {
+            SketchSpace::Planar => SketchSpaceView::Planar,
+            SketchSpace::Spatial => SketchSpaceView::Spatial,
+        },
         frame: frame_view(sketch.frame()),
         points,
         origin: names.id(&sketch.point(sketch.origin()).name),

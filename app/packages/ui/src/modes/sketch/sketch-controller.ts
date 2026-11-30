@@ -2,7 +2,7 @@
 // hit-tested against the sketch as drawn and the model before it), carries out the tool's effects through the store,
 // and draws the sketch with the tool's preview on the overlay.
 import type { ComposedView, NameId, Revived, SketchView, SnapPointView } from '@purrametric/protocol';
-import { type Op, viewObjects, viewPolylines } from '@purrametric/store';
+import { type Op, type SketchPosition, viewObjects, viewPolylines } from '@purrametric/store';
 import type { OverlayContext, PickKind, ScreenPoint } from '@purrametric/viewer/api';
 
 import { translate } from '../../i18n/i18n';
@@ -20,10 +20,25 @@ import {
   type ModelTarget,
   type Snap,
   snap,
+  snapInSpace,
   type SketchHit,
   type SnapOptions,
+  type SpaceOptions,
   type ToSketch,
 } from './snap';
+import {
+  axisNear,
+  axisVector,
+  nextWorkPlane,
+  onWorkPlane,
+  shownWorkPlane,
+  sketchToWorld,
+  sketchToWorldVector,
+  type WorkPlane,
+  workFrame,
+  worldToSketch,
+  worldToSketchVector,
+} from './space';
 import { EMPTY_MEMORY, remember, type SnapMemory, type Touched } from './snap-memory';
 import { onPlane, sub, unit, X_DIRECTION } from './planar';
 import { createTool } from './tool-registry';
@@ -108,10 +123,47 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     return lookup;
   };
 
-  const toSketchOf =
-    (open: Revived<SketchView>): ToSketch =>
-    (at: ScreenPoint) =>
-      viewer.pointInFrame(at, open.frame);
+  /** The line of sight in the coordinates of the open sketch. */
+  const viewOf = (open: Revived<SketchView>): SketchPosition => worldToSketchVector(open.frame, viewer.viewDirection());
+
+  /** The work plane positions of a 3D sketch go on now (see `shownWorkPlane`). */
+  const workPlaneOf = (open: Revived<SketchView>): WorkPlane => shownWorkPlane(ui.getState().workPlane, viewOf(open));
+
+  /**
+   * Where the work plane of a 3D sketch passes through: the anchor of the tool, else what it holds, else the origin.
+   */
+  const throughOf = (open: Revived<SketchView>): SketchPosition =>
+    tool.anchor() ?? tool.held(lookupOf(open)) ?? [0, 0, 0];
+
+  /**
+   * Turns a screen position into the open sketch's coordinates: onto its plane, or in a 3D sketch onto the work plane
+   * through the anchor (see `throughOf`).
+   */
+  const toSketchOf = (open: Revived<SketchView>): ToSketch => {
+    if (open.space === 'planar') {
+      return (at: ScreenPoint) => viewer.pointInFrame(at, open.frame);
+    }
+    const plane = workPlaneOf(open);
+    const through = throughOf(open);
+    const frame = workFrame(open.frame, plane, through);
+    return (at: ScreenPoint) => {
+      const local = viewer.pointInFrame(at, frame);
+      return local && onWorkPlane(plane, through, [local[0], local[1]]);
+    };
+  };
+
+  /** What a pointer in a 3D sketch follows: the axes of its frame through the anchor. */
+  const spaceOptionsOf = (open: Revived<SketchView>): SpaceOptions => ({
+    axisAt: (at, anchor) => axisNear(at, anchor, (position) => viewer.project(position, open.frame), viewOf(open)),
+    onAxis: (at, anchor, axis) => {
+      const world = viewer.pointOnLine(
+        at,
+        sketchToWorld(open.frame, anchor),
+        sketchToWorldVector(open.frame, axisVector(axis)),
+      );
+      return world && worldToSketch(open.frame, world);
+    },
+  });
 
   /** The objects of the model under a screen position, where they are seen in the sketch's plane. */
   const modelPickOf =
@@ -126,8 +178,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       if (kind === undefined) {
         return null;
       }
+      // In a 3D sketch an object of the model lies where it is; in a plane where it is seen in it.
       const screen = viewer.project(hit.point);
-      const position = screen && viewer.pointInFrame(screen, open.frame);
+      const position =
+        open.space === 'spatial'
+          ? worldToSketch(open.frame, hit.point)
+          : screen && viewer.pointInFrame(screen, open.frame);
       if (!position) {
         return null;
       }
@@ -158,7 +214,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   const touched = (hit: SketchHit | null, open: Revived<SketchView>, toSketch: ToSketch): Touched | null => {
     const known = lookupOf(open);
     if (hit?.kind === 'point') {
-      const position = known.position(hit.name) ?? modelPickPosition(hit.name, toSketch);
+      const position = known.position(hit.name) ?? modelPickPosition(hit.name, toSketch, open);
       return position && { kind: 'point', name: hit.name, position };
     }
     if (hit?.kind !== 'curve') {
@@ -191,8 +247,16 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     direction: (name) => outsideDirection(name, known, toSketch),
   });
 
-  /** Where a vertex of the model or a point of an earlier sketch is seen in the plane of the sketch. */
-  const modelPickPosition = (name: NameId, toSketch: ToSketch) => {
+  /**
+   * Where a vertex of the model or a point of an earlier sketch is seen in the plane of the sketch; in a 3D sketch where
+   * it lies.
+   */
+  const modelPickPosition = (name: NameId, toSketch: ToSketch, open: Revived<SketchView>) => {
+    if (open.space === 'spatial') {
+      const [polyline] = viewPolylines(app.store.getState().views.Base, name) ?? [];
+      const [x, y, z] = [polyline?.[0], polyline?.[1], polyline?.[2]];
+      return x === undefined || y === undefined || z === undefined ? null : worldToSketch(open.frame, [x, y, z]);
+    }
     const [screen] = polylineOnScreen(name);
     return screen ? toSketch(screen) : null;
   };
@@ -223,14 +287,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           : [],
       paths: pathsOf(known),
       scope: tool.snapScope(),
-      toScreen: ([x, y, z]) => {
-        const { origin, x: ax, y: ay, z: az } = open.frame;
-        return viewer.project([
-          origin[0] + x * ax[0] + y * ay[0] + z * az[0],
-          origin[1] + x * ax[1] + y * ay[1] + z * az[1],
-          origin[2] + x * ax[2] + y * ay[2] + z * az[2],
-        ]);
-      },
+      toScreen: (position) => viewer.project(sketchToWorld(open.frame, position)),
       angleRaster,
       grid: gridSnap,
     };
@@ -239,8 +296,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   const input = (pointer: PointerInput, open: Revived<SketchView>): ToolInput => {
     const toSketch = toSketchOf(open);
     const model = modelPickOf(open);
+    const options = snapOptions(pointer, open);
     return {
-      snap: snap(pointer.screen, index, toSketch, tool.anchor(), model, snapOptions(pointer, open)),
+      snap:
+        open.space === 'spatial'
+          ? snapInSpace(pointer.screen, index, toSketch, tool.anchor(), model, options, spaceOptionsOf(open))
+          : snap(pointer.screen, index, toSketch, tool.anchor(), model, options),
       position: toSketch(pointer.screen),
       hit: hitTest(pointer.screen, index, toSketch, model),
       screen: pointer.screen,
@@ -485,6 +546,13 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         dispatch({ type: 'enter' });
         return true;
       }
+      const open = sketch();
+      if (key.key === 'Tab' && open?.space === 'spatial') {
+        // The plane after the one positions go on now, which may stand in for one seen edge-on.
+        ui.setState({ workPlane: nextWorkPlane(workPlaneOf(open)) });
+        viewer.requestRender();
+        return true;
+      }
       return false;
     },
     paint(overlay: OverlayContext) {
@@ -504,7 +572,12 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         originShown: ui.getState().originShown,
         snapPoints,
         snap: tool.marksSnap() ? cursor : null,
-        grid: ui.getState().gridShown ? shownBounds(overlay, open) : null,
+        grid: ui.getState().gridShown && open.space === 'planar' ? shownBounds(overlay, open) : null,
+        // A free position lies on the work plane, which the mark shows; on a point, an axis or a curve it does not.
+        workPlane:
+          open.space === 'spatial' && tool.marksSnap() && cursor?.target.kind === 'free' && cursor.inference === null
+            ? { plane: workPlaneOf(open), at: cursor.position }
+            : null,
       });
     },
     dispose() {

@@ -167,6 +167,7 @@ const PART: PartView = {
 
 const SKETCH: SketchView = {
   feature: 10,
+  space: 'planar',
   frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
   points: [{ name: 50, position: [0, 0, 0], defined: true, derivation: null }],
   origin: 50,
@@ -648,6 +649,25 @@ export class ViewerDouble implements Viewer {
   }
   pointInFrame(at: ScreenPoint): [number, number, number] {
     return [at.x, -at.y, 0];
+  }
+  /** The point of the line under a screen position, looked at from above along −z as `pointInFrame` does. */
+  pointOnLine(
+    at: ScreenPoint,
+    origin: readonly [number, number, number],
+    direction: readonly [number, number, number],
+  ) {
+    // The ray straight down through the point: nearest where the line's shadow in the plane is nearest the point.
+    const [x, y] = [at.x - origin[0], -at.y - origin[1]];
+    const across = direction[0] * direction[0] + direction[1] * direction[1];
+    if (across === 0) {
+      return null;
+    }
+    const s = (x * direction[0] + y * direction[1]) / across;
+    return [origin[0] + s * direction[0], origin[1] + s * direction[1], origin[2] + s * direction[2]] as const;
+  }
+  /** Looking from above, along −z. */
+  viewDirection() {
+    return [0, 0, -1] as const;
   }
   /** The inverse of `pointInFrame` in the plane z = 0. */
   project(point: readonly [number, number, number]): ScreenPoint {

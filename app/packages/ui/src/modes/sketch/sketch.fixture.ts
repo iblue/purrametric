@@ -14,6 +14,7 @@ const NO_POLYLINE = new Float32Array(0);
 /** The test sketch. */
 export const TEST_SKETCH: Revived<SketchView> = {
   feature: 100,
+  space: 'planar',
   frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
   points: [
     { name: 50, position: [0, 0, 0], defined: true, derivation: null },

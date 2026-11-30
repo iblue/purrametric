@@ -1,0 +1,174 @@
+// The pointer in a 3D sketch: the three work planes of the sketch's frame (XY, YZ and ZX) through a point, on which a
+// position under the pointer lies, the axes of the frame through a point, which it can follow, and the conversion
+// between the sketch's coordinates and the world. The UI computes no geometry of the model here, only pointing.
+import type { FrameView, Revived } from '@purrametric/protocol';
+import type { SketchPosition } from '@purrametric/store';
+import type { ScreenPoint } from '@purrametric/viewer/api';
+
+/** A work plane of a 3D sketch, by the axes of the sketch's frame it holds. */
+export type WorkPlane = 'xy' | 'yz' | 'zx';
+
+/** The work planes in the order Tab steps through them. */
+export const WORK_PLANES: readonly WorkPlane[] = ['xy', 'yz', 'zx'];
+
+/** An axis of the sketch's frame by the index of its coordinate. */
+export type AxisIndex = 0 | 1 | 2;
+
+/** The three axes of the sketch's frame. */
+export const AXES: readonly AxisIndex[] = [0, 1, 2];
+
+/** The axes of a work plane: the two in it, in the order of its name, and the one across it. */
+const PLANE_AXES: Readonly<
+  Record<WorkPlane, { readonly first: AxisIndex; readonly second: AxisIndex; readonly normal: AxisIndex }>
+> = {
+  xy: { first: 0, second: 1, normal: 2 },
+  yz: { first: 1, second: 2, normal: 0 },
+  zx: { first: 2, second: 0, normal: 1 },
+};
+
+/**
+ * The absolute cosine between the view direction and the normal of a work plane below which the plane is seen edge-on
+ * and a position on it under the pointer jumps far with every pixel: 0.12 is an angle of about 7° between the plane and
+ * the line of sight, where one pixel on the screen is about eight on the plane.
+ */
+export const EDGE_ON = 0.12;
+
+/** The unit vector along an axis of the sketch's frame, in its coordinates. */
+export function axisVector(axis: AxisIndex): SketchPosition {
+  return [axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0];
+}
+
+/** The work plane after `plane` in the order of Tab. */
+export function nextWorkPlane(plane: WorkPlane): WorkPlane {
+  return WORK_PLANES[(WORK_PLANES.indexOf(plane) + 1) % WORK_PLANES.length] ?? 'xy';
+}
+
+/**
+ * The work plane positions go on: `chosen`, unless it is seen edge-on from the direction `view` (in the sketch's
+ * coordinates, see [`EDGE_ON`]); then the plane that faces the view most, the first of equal ones.
+ */
+export function shownWorkPlane(chosen: WorkPlane, view: SketchPosition): WorkPlane {
+  const facing = (plane: WorkPlane) => Math.abs(view[PLANE_AXES[plane].normal]);
+  if (facing(chosen) >= EDGE_ON) {
+    return chosen;
+  }
+  return WORK_PLANES.reduce((best, plane) => (facing(plane) > facing(best) ? plane : best));
+}
+
+/** A position of the sketch in world coordinates. */
+export function sketchToWorld(frame: Revived<FrameView>, [x, y, z]: SketchPosition): SketchPosition {
+  const { origin, x: ax, y: ay, z: az } = frame;
+  return [
+    origin[0] + x * ax[0] + y * ay[0] + z * az[0],
+    origin[1] + x * ax[1] + y * ay[1] + z * az[1],
+    origin[2] + x * ax[2] + y * ay[2] + z * az[2],
+  ];
+}
+
+/** A direction of the sketch in world coordinates. */
+export function sketchToWorldVector(frame: Revived<FrameView>, [x, y, z]: SketchPosition): SketchPosition {
+  const { x: ax, y: ay, z: az } = frame;
+  return [x * ax[0] + y * ay[0] + z * az[0], x * ax[1] + y * ay[1] + z * az[1], x * ax[2] + y * ay[2] + z * az[2]];
+}
+
+/**
+ * A direction in world coordinates in those of the sketch.
+ *
+ * # Preconditions
+ * The axes of `frame` are orthonormal, as every frame of a sketch is.
+ */
+export function worldToSketchVector(frame: Revived<FrameView>, w: SketchPosition): SketchPosition {
+  const dot = (a: readonly number[]) => w[0] * (a[0] ?? 0) + w[1] * (a[1] ?? 0) + w[2] * (a[2] ?? 0);
+  return [dot(frame.x), dot(frame.y), dot(frame.z)];
+}
+
+/**
+ * A position in world coordinates in those of the sketch.
+ *
+ * # Preconditions
+ * As for [`worldToSketchVector`].
+ */
+export function worldToSketch(frame: Revived<FrameView>, w: SketchPosition): SketchPosition {
+  const { origin } = frame;
+  return worldToSketchVector(frame, [w[0] - origin[0], w[1] - origin[1], w[2] - origin[2]]);
+}
+
+/**
+ * The work plane `plane` through `through` (in the sketch's coordinates) as a frame in world coordinates: its origin
+ * at `through`, its x and y the two axes of the sketch's frame in it, its z the one across it.
+ */
+export function workFrame(frame: Revived<FrameView>, plane: WorkPlane, through: SketchPosition): Revived<FrameView> {
+  const { first, second, normal } = PLANE_AXES[plane];
+  return {
+    origin: sketchToWorld(frame, through),
+    x: sketchToWorldVector(frame, axisVector(first)),
+    y: sketchToWorldVector(frame, axisVector(second)),
+    z: sketchToWorldVector(frame, axisVector(normal)),
+  };
+}
+
+/** The position of the sketch of a point (u, v) of the work plane `plane` through `through`, in its frame. */
+export function onWorkPlane(
+  plane: WorkPlane,
+  through: SketchPosition,
+  [u, v]: readonly [number, number],
+): SketchPosition {
+  const { first, second } = PLANE_AXES[plane];
+  const at: [number, number, number] = [through[0], through[1], through[2]];
+  at[first] += u;
+  at[second] += v;
+  return at;
+}
+
+/**
+ * The sine of the angle between an axis and the line of sight below which the axis points at the viewer and has no
+ * direction on the screen to follow: 0.15, about 9°, where one millimetre along the axis is less than a sixth of one
+ * across it.
+ */
+export const AXIS_FORESHORTENED = 0.15;
+
+/** How far in pixels the pointer may be off an axis through the anchor to follow it, as for the guides of the plane. */
+export const AXIS_PX = 7;
+
+/**
+ * The axis of the sketch's frame through `anchor` that the pointer at `at` follows: the one it is nearest to on the
+ * screen, within [`AXIS_PX`] of it and more than twice that far from the anchor along it (nearer, every axis is nearly
+ * each); none if there is none, and never one that points at the viewer (`view`, the line of sight in the sketch's
+ * coordinates, see [`AXIS_FORESHORTENED`]).
+ *
+ * # Cost
+ * Three projections.
+ */
+export function axisNear(
+  at: ScreenPoint,
+  anchor: SketchPosition,
+  toScreen: (position: SketchPosition) => ScreenPoint | null,
+  view: SketchPosition,
+): AxisIndex | null {
+  const origin = toScreen(anchor);
+  if (!origin) {
+    return null;
+  }
+  let best: { readonly axis: AxisIndex; readonly off: number } | null = null;
+  for (const axis of AXES) {
+    // |axis × view| for the unit axis: the components of the view across it.
+    const [a, b] = AXES.filter((other) => other !== axis).map((other) => view[other]);
+    if (Math.hypot(a ?? 0, b ?? 0) < AXIS_FORESHORTENED) {
+      continue;
+    }
+    const unit = axisVector(axis);
+    const end = toScreen([anchor[0] + unit[0], anchor[1] + unit[1], anchor[2] + unit[2]]);
+    if (!end) {
+      continue;
+    }
+    const [ux, uy] = [end.x - origin.x, end.y - origin.y];
+    const length = Math.hypot(ux, uy);
+    const [wx, wy] = [at.x - origin.x, at.y - origin.y];
+    const along = (wx * ux + wy * uy) / length;
+    const off = Math.abs(wx * uy - wy * ux) / length;
+    if (Math.abs(along) > 2 * AXIS_PX && off < AXIS_PX && (!best || off < best.off)) {
+      best = { axis, off };
+    }
+  }
+  return best?.axis ?? null;
+}
