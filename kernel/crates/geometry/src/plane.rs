@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, classify,
-    compare_exact,
+    compare_exact, compare_with_tolerance,
 };
 
 use crate::analytic_box::{box3, plus3, segment, sweep3};
@@ -65,6 +65,75 @@ impl Plane {
     /// The frame: origin, the parameter axes x and y, the normal z = x × y.
     pub fn frame(&self) -> &Frame {
         &self.frame
+    }
+
+    /// The plane laid through `points`: its origin at the first point, its x axis towards the point farthest from it,
+    /// its normal so that the point farthest from that line lies on the side of its y axis. Whether every point lies in
+    /// it is the caller's to check ([`Plane::holds`]): the plane is laid through three of them.
+    ///
+    /// # Returns
+    /// None where no point lies off the line by more than `tol` (or all lie within `tol` of the first): they span no
+    /// plane, they are straight.
+    ///
+    /// # Preconditions
+    /// `points` is not empty; `tol` is a length.
+    ///
+    /// # Cost
+    /// Two passes over the points, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Plane;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let points = [Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 0.0)];
+    /// let plane = Plane::through_points(&points, 1e-6).expect("three points off one line");
+    /// assert_eq!(plane.frame().z(), Vec3::Z);
+    /// assert!(Plane::through_points(&points[..2], 1e-6).is_none());
+    /// ```
+    pub fn through_points(points: &[Vec3], tol: f64) -> Option<Plane> {
+        let origin = points[0];
+        let farthest = |measure: &dyn Fn(Vec3) -> f64| {
+            points
+                .iter()
+                .map(|&p| (measure(p), p))
+                .fold((0.0, origin), |best, next| {
+                    // The first of equally far points stays: the choice does not depend on rounding beyond it.
+                    if compare_exact(next.0, best.0, "distances of points, the largest of which is taken")
+                        == Ordering::Greater
+                    {
+                        next
+                    } else {
+                        best
+                    }
+                })
+        };
+        let spans = |distance: f64| compare_with_tolerance(distance, 0.0, tol) == Comparison::Greater;
+        let (length, along) = farthest(&|p| p.dist(origin));
+        if !spans(length) {
+            return None;
+        }
+        let x = (along - origin) * (1.0 / length);
+        let off = |p: Vec3| {
+            let d = p - origin;
+            (d - x * d.dot(x)).length()
+        };
+        let (height, beside) = farthest(&off);
+        if !spans(height) {
+            return None;
+        }
+        Frame::new(origin, x.cross(beside - origin), x).map(Plane::new)
+    }
+
+    /// Whether `point` lies on the plane within `tol`: its distance from it is at most `tol`.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn holds(&self, point: Vec3, tol: f64) -> bool {
+        match compare_with_tolerance((point - self.frame.origin()).dot(self.frame.z()).abs(), 0.0, tol) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        }
     }
 
     /// The signed distance s along `direction` from `point` to this plane: point + s · direction lies on it, s = (o −
@@ -306,6 +375,26 @@ impl AnalyticSurface for Plane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plane_is_laid_through_points_that_span_one_and_holds_those_within_the_tolerance() {
+        let points = [
+            Vec3::new(1.0, 1.0, 5.0),
+            Vec3::new(4.0, 1.0, 5.0),
+            Vec3::new(2.0, 3.0, 5.0),
+            Vec3::new(9.0, -2.0, 5.0),
+        ];
+        let plane = Plane::through_points(&points, 1e-9).expect("the points span the plane z = 5");
+        assert_eq!(plane.frame().origin(), points[0]);
+        assert!(plane.frame().z().dist(Vec3::Z) < 1e-12 || plane.frame().z().dist(-Vec3::Z) < 1e-12);
+        assert!(points.iter().all(|&p| plane.holds(p, 1e-9)));
+        assert!(plane.holds(Vec3::new(0.0, 0.0, 5.0 + 1e-10), 1e-9));
+        assert!(!plane.holds(Vec3::new(0.0, 0.0, 5.0 + 1e-8), 1e-9));
+        // Points on a line, or within the tolerance of one point, span no plane.
+        let on_a_line = [Vec3::ZERO, Vec3::X, Vec3::new(2.0, 1e-12, 0.0)];
+        assert!(Plane::through_points(&on_a_line, 1e-9).is_none());
+        assert!(Plane::through_points(&[Vec3::ZERO, Vec3::new(1e-12, 0.0, 0.0)], 1e-9).is_none());
+    }
     use crate::eval::{CurveEval, PCurveEval};
     use crate::test_support::*;
 

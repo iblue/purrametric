@@ -389,6 +389,46 @@ impl CurveEval for Curve {
     }
 }
 
+/// Whether a curve lies in a plane, see [`Curve::plane`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CurvePlane {
+    /// Straight: it lies in every plane through its line.
+    Straight,
+    /// In this plane, and in no other.
+    In(Plane),
+    /// In no plane: a curve in space. Also a curve on a surface other than a plane, which is not examined.
+    Spatial,
+}
+
+impl Curve {
+    /// The plane the curve lies in: a line is straight; a circle and an ellipse lie in the plane of their frame; a
+    /// NURBS curve lies where its control points do, since its points are their weighted means with independent weights
+    /// (straight where they span no plane, in the plane through them ([`Plane::through_points`]) where each lies in it
+    /// within `tol`, else in space); a curve on a plane lies in it.
+    ///
+    /// # Preconditions
+    /// `tol` is a length.
+    ///
+    /// # Cost
+    /// O(1), for a NURBS curve O(control points), no allocation.
+    pub fn plane(&self, tol: f64) -> CurvePlane {
+        match self {
+            Curve::Line(_) => CurvePlane::Straight,
+            Curve::Circle(c) => CurvePlane::In(Plane::new(*c.frame())),
+            Curve::Ellipse(e) => CurvePlane::In(Plane::new(*e.frame())),
+            Curve::Nurbs(n) => match Plane::through_points(n.points(), tol) {
+                None => CurvePlane::Straight,
+                Some(plane) if n.points().iter().all(|&p| plane.holds(p, tol)) => CurvePlane::In(plane),
+                Some(_) => CurvePlane::Spatial,
+            },
+            Curve::Surface(c) => match c.surface() {
+                Surface::Plane(plane) => CurvePlane::In(*plane),
+                _ => CurvePlane::Spatial,
+            },
+        }
+    }
+}
+
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
 /// application.
 impl Curve {
@@ -1130,6 +1170,45 @@ mod tests {
     use pm_numerics::Quadrature;
 
     use super::*;
+
+    /// A cubic Bézier curve through the control points `points`.
+    fn bezier(points: [Vec3; 4]) -> Curve {
+        let knots = crate::knots::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false)
+            .expect("a clamped cubic");
+        Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a cubic"),
+        ))
+    }
+
+    #[test]
+    fn a_curve_lies_in_the_plane_of_its_frame_or_of_its_control_points_a_line_in_every_one() {
+        assert_eq!(
+            Curve::Line(Line::new(Vec3::ZERO, Vec3::X)).plane(1e-9),
+            CurvePlane::Straight
+        );
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        assert_eq!(
+            Curve::Circle(Circle::new(frame, 2.0)).plane(1e-9),
+            CurvePlane::In(Plane::new(frame))
+        );
+        let flat = bezier([
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(2.0, 0.0, 2.0),
+            Vec3::new(3.0, 1.0, 3.0),
+        ]);
+        let CurvePlane::In(plane) = flat.plane(1e-9) else {
+            panic!("the control points lie in the plane x = z");
+        };
+        let normal = plane.frame().z();
+        assert!(normal.cross(Vec3::new(1.0, 0.0, -1.0)).length() < 1e-12, "{normal:?}");
+        let straight = bezier([Vec3::ZERO, Vec3::X, Vec3::X * 2.0, Vec3::X * 3.0]);
+        assert_eq!(straight.plane(1e-9), CurvePlane::Straight);
+        // A control point off the plane of the others by more than the tolerance, and by less.
+        let lifted = |by: f64| bezier([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, by), Vec3::Y]).plane(1e-6);
+        assert_eq!(lifted(1e-3), CurvePlane::Spatial);
+        assert!(matches!(lifted(1e-8), CurvePlane::In(_)));
+    }
 
     /// Asserts that `image`, with the map (scale, shift) of [`Curve::projected_along`], is `curve` moved along
     /// `direction` onto `plane` at every parameter of [t0, t1] it is sampled at.

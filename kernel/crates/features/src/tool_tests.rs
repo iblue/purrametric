@@ -755,6 +755,124 @@ fn a_sweep_follows_a_path_of_two_sketches_in_different_planes() {
     );
 }
 
+/// Inserts a 3D sketch with the edits `edits` (in the coordinates of the world) and regenerates it; the names each
+/// edit created.
+fn spatial_sketch(part: &mut Part, edits: &[SketchEdit]) -> Vec<Vec<Name>> {
+    let name = part.new_feature_name(Token::SpatialSketch);
+    let frame = pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world");
+    let (sketch, names) = Sketch::new_spatial(name.clone(), frame)
+        .edit(edits)
+        .expect("the sketch solves");
+    let at = part.insert(Feature::Sketch(SketchFeature::spatial(name, sketch)));
+    part.regenerate(at).expect("the 3D sketch regenerates");
+    names
+}
+
+/// The square on Front swept along the entities `entities` of a 3D sketch of `edits`: the part, regenerated, or the
+/// failure of the sweep.
+fn swept_in_space(edits: &[SketchEdit], entities: &[usize]) -> (Part, Result<(), FeatureError>, Vec<Vec<Name>>) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    sketch_on(&mut part, BasePlane::Front, &rectangle(-1.0, -1.0, 2.0, 2.0));
+    let profile = region(&part, 0);
+    let names = spatial_sketch(&mut part, edits);
+    let feature = SweepFeature::new(
+        part.new_feature_name(Token::Sweep),
+        vec![profile],
+        entities.iter().map(|&i| reference(&part, &names[i][0])).collect(),
+        0.0,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    );
+    let at = part.insert(Feature::Sweep(feature));
+    let result = part.regenerate(at).map(|_| ()).map_err(|_| failure(&mut part, at).1);
+    (part, result, names)
+}
+
+#[test]
+fn a_sweep_follows_lines_and_an_arc_of_a_3d_sketch_each_in_its_own_plane() {
+    // Along y by 10, a quarter of radius 5 in the plane x = 0 up into z, up by 10, a corner into x and along it by 10:
+    // the centroid of the square stays on the path, so the volume is its area 4 times the length of the path.
+    let half = sqrt(0.5);
+    let mut edits: Vec<SketchEdit> = [
+        Vec3::ZERO,
+        Vec3::new(0.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, 5.0),
+        Vec3::new(0.0, 10.0 + 5.0 * half, 5.0 - 5.0 * half),
+        Vec3::new(0.0, 15.0, 5.0),
+        Vec3::new(0.0, 15.0, 15.0),
+        Vec3::new(10.0, 15.0, 15.0),
+    ]
+    .into_iter()
+    .map(|position| SketchEdit::AddPoint { position })
+    .collect();
+    let line = |start, end| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(start),
+            end: created(end),
+        }),
+        construction: false,
+    };
+    edits.push(line(0, 1));
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(2),
+            start: created(1),
+            mid: created(3),
+            end: created(4),
+        }),
+        construction: false,
+    });
+    edits.push(line(4, 5));
+    edits.push(line(5, 6));
+    let (part, result, _) = swept_in_space(&edits, &[7, 8, 9, 10]);
+    result.expect("the sweep along the 3D sketch regenerates");
+    let expected = 4.0 * (30.0 + 5.0 * FRAC_PI_2);
+    assert!(
+        (volume(&part) - expected).abs() < 1e-8 * expected,
+        "{} against {expected}",
+        volume(&part)
+    );
+}
+
+#[test]
+fn a_spline_of_a_3d_sketch_in_a_plane_is_swept_and_one_in_space_is_refused_by_its_name() {
+    // Through the origin along y: four points in the plane x = 0, bending gently, then four that leave every plane.
+    let spline = |points: [Vec3; 4]| {
+        let mut edits: Vec<SketchEdit> = points
+            .into_iter()
+            .map(|position| SketchEdit::AddPoint { position })
+            .collect();
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::InterpolatingSpline(pm_sketch::InterpolatingSplineEntity {
+                points: (0..4).map(created).collect(),
+                ends: pm_geometry::CubicEnds::Open([None, None]),
+                nodes: None,
+            }),
+            construction: false,
+        });
+        edits
+    };
+    let flat = [
+        Vec3::ZERO,
+        Vec3::new(0.0, 5.0, 0.5),
+        Vec3::new(0.0, 10.0, 1.5),
+        Vec3::new(0.0, 15.0, 3.0),
+    ];
+    let (_, result, _) = swept_in_space(&spline(flat), &[4]);
+    result.expect("a spline in a plane sweeps as one of a planar sketch");
+    let twisted = [
+        Vec3::ZERO,
+        Vec3::new(0.0, 5.0, 1.0),
+        Vec3::new(3.0, 10.0, 0.0),
+        Vec3::new(0.0, 15.0, 4.0),
+    ];
+    let (_, result, names) = swept_in_space(&spline(twisted), &[4]);
+    let Err(FeatureError::Operation(failure)) = result else {
+        panic!("a spline in space has no frame yet: {result:?}");
+    };
+    assert_eq!(failure.error, OperationError::Sweep(SweepError::UnsupportedPath(0)));
+    assert_eq!(failure.objects, vec![names[4][0].clone()]);
+}
+
 #[test]
 fn a_sweep_carries_an_oblique_profile_along_an_arc() {
     // An arc that leaves the profile at an angle: its center (−3, 4) lies off the plane y = 0 of the profile, its

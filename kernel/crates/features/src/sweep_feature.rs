@@ -14,14 +14,16 @@ use pm_numerics::{
 };
 use pm_operations::{BoolOp, SweepError, SweepPath};
 use pm_sketch::{EntityId, SketchContour, SketchPath, SketchProfile};
-use pm_topology::BodyId;
+use pm_topology::{BodyId, World};
 
-use crate::error::{FeatureError, FeatureWarning, OperationError, ParameterError};
+use crate::error::{FeatureError, FeatureWarning, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
-use crate::tool::{ProfileNames, ProfileResult, Tool, ToolMotion, marker, resolve_profile, swept_sheets, swept_tool};
+use crate::tool::{
+    ProfileNames, ProfileResult, Tool, ToolMotion, marker, resolve_profile, sweep_failure, swept_sheets, swept_tool,
+};
 
 /// The profile of a planar sketch swept along a path of lines, arcs, ellipses and splines of a sketch, carried in the
 /// place relative to the path in which it is drawn and twisted about it, mitred at the corners between straight pieces.
@@ -384,7 +386,7 @@ impl SweepFeature {
         twist: f64,
     ) -> Result<PlacedPath, FeatureError> {
         let (path, place) = self.resolve_path(ctx, frame, bounds)?;
-        let sweep_path = swept_path(&path, &place, twist);
+        let sweep_path = swept_path(ctx.state().world(), &path, &place, twist)?;
         Ok(match crossing_of_profile(&sweep_path, frame, bounds) {
             Some(crossing) => PlacedPath {
                 path: sweep_path,
@@ -394,7 +396,7 @@ impl SweepFeature {
             None => {
                 let path = nearest_end_first(path, &place, frame, bounds);
                 PlacedPath {
-                    path: swept_path(&path, &place, twist),
+                    path: swept_path(ctx.state().world(), &path, &place, twist)?,
                     entities: path.entities,
                     crossing: None,
                 }
@@ -613,18 +615,39 @@ fn united(ctx: &mut Regeneration<'_>, profile: &SketchProfile, bodies: &[BodyId]
     })
 }
 
-/// The path `path` in space, by the transform `place` from its coordinates, each segment in the plane of its sketch,
-/// twisted by the whole angle `twist` over its length.
-fn swept_path(path: &SketchPath, place: &Transform, twist: f64) -> SweepPath {
+/// The path `path` in space, by the transform `place` from its coordinates, each segment carried in the plane it lies
+/// in, twisted by the whole angle `twist` over its length.
+///
+/// # Errors
+/// [`FeatureError::Operation`] with [`SweepError::UnsupportedPath`] for the first segment in no plane (a spline of a
+/// spatial sketch that leaves every plane), named by its entity: its frame needs a direction or the frame that does not
+/// turn about the path, which the sweep has not.
+fn swept_path(world: &World, path: &SketchPath, place: &Transform, twist: f64) -> Result<SweepPath, FeatureError> {
     let length = path
         .chain
         .length()
         .expect("an entity of a sketch has its length in closed form or converges");
-    SweepPath {
+    let normals = path
+        .normals
+        .iter()
+        .enumerate()
+        .map(|(k, n)| {
+            n.map(|n| place.apply_vector(n)).ok_or_else(|| {
+                let segment = u32::try_from(k).expect("a path of fewer than 2³² segments");
+                sweep_failure(
+                    world,
+                    OperationKind::Sweep,
+                    SweepError::UnsupportedPath(segment),
+                    Some(&path.entities),
+                )
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(SweepPath {
         chain: path.chain.transformed(place),
-        normals: path.normals.iter().map(|&n| place.apply_vector(n)).collect(),
+        normals,
         twist: twist / length,
-    }
+    })
 }
 
 /// The box of the loops of `profiles`, in the coordinates of their sketch.

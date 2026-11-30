@@ -1167,6 +1167,37 @@ fn an_arc_of_a_sketch_guides_two_circles_into_the_belt_of_a_torus() {
 }
 
 #[test]
+fn an_arc_of_a_3d_sketch_guides_as_the_same_arc_of_a_planar_one() {
+    // The meridian of the belt drawn in a 3D sketch, in the coordinates of the world: the same solid.
+    let (mut part, regions, _, _, _) = circles_and_a_meridian();
+    let r = 3.0 - sqrt(3.0);
+    let mut edits: Vec<SketchEdit> = [(r, 1.0), (3.0, 0.0), (r + 2.0, 1.0), (3.0, 2.0)]
+        .map(|(x, z)| SketchEdit::AddPoint {
+            position: Vec3::new(x, 0.0, z),
+        })
+        .to_vec();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(0),
+            start: created(1),
+            mid: created(2),
+            end: created(3),
+        }),
+        construction: false,
+    });
+    let name = part.new_feature_name(Token::SpatialSketch);
+    let world = pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world");
+    let (sketch, names) = Sketch::new_spatial(name.clone(), world)
+        .edit(&edits)
+        .expect("the sketch solves");
+    let guide = part.insert(Feature::Sketch(SketchFeature::spatial(name, sketch)));
+    part.regenerate(guide).expect("the 3D sketch regenerates");
+    let guides = vec![reference(&part, guide, &names[4][0])];
+    let at = guided_loft(&mut part, regions, guides).expect("the loft regenerates");
+    assert_close(volumes(&part, at)[0], belt_volume());
+}
+
+#[test]
 fn a_straight_edge_of_a_body_guides_a_loft_as_its_side_edge() {
     // A block on the square [0, 4]² from Top up to 10, and the loft of the same square on Top and 10 above it along
     // the edge of the block at the corner (0, 0): the straight guide is the side edge the loft draws there anyway.

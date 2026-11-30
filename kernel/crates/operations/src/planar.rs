@@ -135,13 +135,7 @@ impl Piece {
 
     /// Whether the piece lies in `plane` at its samples, each within the tolerance of the piece.
     fn lies_in(&self, plane: &Plane) -> bool {
-        let (origin, normal) = (plane.frame().origin(), plane.frame().z());
-        self.samples().all(
-            |p| match compare_with_tolerance((p - origin).dot(normal).abs(), 0.0, self.tol) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            },
-        )
+        self.samples().all(|p| plane.holds(p, self.tol))
     }
 }
 
@@ -188,49 +182,15 @@ fn asked<R>(ring: &Ring, pieces: &[Piece], ask: impl FnOnce(PlanarLoop<'_>) -> R
     })
 }
 
-/// The plane through the pieces: its origin at the first point of the first piece, its x axis towards the point of
-/// the pieces farthest from it, its normal so that the point farthest from that line lies on the side of its y axis.
-/// The points are those of [`Piece::samples`].
+/// The plane through the pieces ([`Plane::through_points`]), laid through the points of [`Piece::samples`] with the
+/// largest tolerance of the pieces.
 ///
 /// # Errors
-/// [`PlanarError::NotPlanar`] without a source where no point lies off that line by more than the largest tolerance
-/// of the pieces: they span no plane.
+/// [`PlanarError::NotPlanar`] without a source where the samples span no plane.
 fn plane_through(pieces: &[Piece]) -> Result<Plane, PlanarError> {
     let tol = largest_tolerance(pieces.iter().map(|piece| piece.tol));
     let points: Vec<Vec3> = pieces.iter().flat_map(Piece::samples).collect();
-    let origin = points[0];
-    let farthest = |measure: &dyn Fn(Vec3) -> f64| {
-        points
-            .iter()
-            .map(|&p| (measure(p), p))
-            .fold((0.0, origin), |best, next| {
-                // The first of equally far points stays: the choice does not depend on rounding beyond it.
-                if compare_exact(next.0, best.0, "distances of points, the largest of which is taken")
-                    == Ordering::Greater
-                {
-                    next
-                } else {
-                    best
-                }
-            })
-    };
-    let no_plane = PlanarError::NotPlanar(None);
-    let (length, along) = farthest(&|p| p.dist(origin));
-    let spans = |distance: f64| compare_with_tolerance(distance, 0.0, tol) == Comparison::Greater;
-    if !spans(length) {
-        return Err(no_plane);
-    }
-    let x = (along - origin) * (1.0 / length);
-    let off = |p: Vec3| {
-        let d = p - origin;
-        (d - x * d.dot(x)).length()
-    };
-    let (height, beside) = farthest(&off);
-    if !spans(height) {
-        return Err(no_plane);
-    }
-    let normal = x.cross(beside - origin);
-    Frame::new(origin, normal, x).map(Plane::new).ok_or(no_plane)
+    Plane::through_points(&points, tol).ok_or(PlanarError::NotPlanar(None))
 }
 
 /// The plane of the pieces, and the curve a loop has to run against to tell the side the faces face there: the first

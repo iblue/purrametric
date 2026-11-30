@@ -15,32 +15,33 @@
 //!
 //! **Cost:** O(e log e) for e entities, one curve per entity.
 
-use pm_geometry::{ChainPiece, CurveChain, link_chains};
+use pm_geometry::{ChainPiece, CurveChain, CurveEval, CurvePlane, link_chains};
 use pm_naming::Name;
-use pm_numerics::{Transform, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3};
 
+use crate::curve::EntityCurve;
 use crate::error::SketchError;
 use crate::graph::joined_points;
 use crate::id::EntityId;
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 
 /// Chosen entities as a chain.
 ///
 /// Invariant: every piece of `chain` is a whole entity, in the coordinates of the sketch (z = 0), or moved from them
 /// by a rigid motion ([`SketchPath::transformed`]), the pieces of a path joined from paths of several sketches each by
-/// that of its sketch ([`SketchPath::joined`]); `entities` has the name of the entity of each piece; `normals` the unit
-/// normal of the plane of the sketch of each piece (z in the coordinates of the sketch); `corners[i]` is the point at
-/// the start of piece i in the direction of travel (the solved point of the sketch); an open path has one corner more
-/// than pieces, the last its end; a closed path of several pieces has as many corners as pieces; a closed path of one
-/// closed entity has none. Established by [`Sketch::paths`].
+/// that of its sketch ([`SketchPath::joined`]); `entities` has the name of the entity of each piece; `normals` the
+/// unit normal of a plane each piece lies in, none for a piece in no plane (see [`Sketch::paths`]); `corners[i]` is the
+/// point at the start of piece i in the direction of travel (the solved point of the sketch); an open path has one
+/// corner more than pieces, the last its end; a closed path of several pieces has as many corners as pieces; a closed
+/// path of one closed entity has none. Established by [`Sketch::paths`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPath {
     /// The pieces in the direction of travel.
     pub chain: CurveChain,
     /// Per piece the name of its entity, e.g. for the name of what the piece sweeps.
     pub entities: Vec<Name>,
-    /// Per piece the normal of the plane of its sketch, in which it lies.
-    pub normals: Vec<Vec3>,
+    /// Per piece the unit normal of a plane it lies in, none for a piece in no plane (a spline in space).
+    pub normals: Vec<Option<Vec3>>,
     /// The points between the pieces, see the invariant.
     pub corners: Vec<Vec3>,
 }
@@ -78,7 +79,7 @@ impl SketchPath {
                 .similar(t)
                 .expect("the curves of a sketch (lines, arcs, ellipses, splines) have images under every motion"),
             entities: self.entities.clone(),
-            normals: self.normals.iter().map(|&n| t.apply_vector(n)).collect(),
+            normals: self.normals.iter().map(|n| n.map(|n| t.apply_vector(n))).collect(),
             corners: self.corners.iter().map(|&c| t.apply_point(c)).collect(),
         }
     }
@@ -180,6 +181,29 @@ impl SketchPath {
 }
 
 impl Sketch {
+    /// The unit normal of a plane the curve of an entity lies in: in a planar sketch its plane, z; in a spatial sketch
+    /// the plane of its curve ([`pm_geometry::Curve::plane`] within the linear resolution), any one along a straight
+    /// curve, which carries a profile the same way in each; none for a curve in no plane (also a fixed curve whose range
+    /// lies in a plane its whole curve leaves, which is not examined).
+    ///
+    /// # Cost
+    /// O(1), for a spline O(control points).
+    fn piece_normal(&self, curve: &EntityCurve) -> Option<Vec3> {
+        match self.space() {
+            SketchSpace::Planar => Some(Vec3::Z),
+            SketchSpace::Spatial => match curve.curve.plane(LINEAR_RESOLUTION) {
+                CurvePlane::Straight => {
+                    let along = (curve.curve.eval(curve.t1) - curve.curve.eval(curve.t0))
+                        .normalized()
+                        .expect("the curve of an entity has a length");
+                    Some(along.any_perpendicular())
+                }
+                CurvePlane::In(plane) => Some(plane.frame().z()),
+                CurvePlane::Spatial => None,
+            },
+        }
+    }
+
     /// The chosen entities joined into one chain at the points they share (see the module).
     ///
     /// # Preconditions
@@ -209,7 +233,8 @@ impl Sketch {
     }
 
     /// The chosen entities joined into chains at the points they share, each set of entities reached from one another
-    /// one chain (see the module).
+    /// one chain (see the module). Each piece carries the normal of a plane it lies in: z in a planar sketch, in a
+    /// spatial one that of the plane of its curve (any one along a straight curve), none for a curve in no plane.
     ///
     /// # Preconditions
     /// At least one entity; every entity exists in this sketch.
@@ -296,7 +321,7 @@ impl Sketch {
                         .iter()
                         .map(|&(i, _)| self.entity(chosen[i]).name.clone())
                         .collect(),
-                    normals: vec![Vec3::Z; link.items.len()],
+                    normals: link.items.iter().map(|&(i, _)| self.piece_normal(&curves[i])).collect(),
                     corners,
                 }
             })
@@ -377,7 +402,7 @@ mod tests {
         );
         let (first, second) = (line(&mut s, a, b), line(&mut s, b, c));
         let flat = s.path(&[first, second]).expect("a chain");
-        assert_eq!(flat.normals, vec![Vec3::Z; 2], "in the plane of its sketch");
+        assert_eq!(flat.normals, vec![Some(Vec3::Z); 2], "in the plane of its sketch");
         let mut t = empty();
         let (d, e) = (point(&mut t, 0.0, 0.0), point(&mut t, 0.0, 3.0));
         let rising = line(&mut t, e, d);
@@ -387,7 +412,7 @@ mod tests {
         ));
         check(&raised);
         assert!(
-            raised.normals[0].dist(-Vec3::Y) < 1e-12,
+            raised.normals[0].expect("in a plane").dist(-Vec3::Y) < 1e-12,
             "the normal turned with the sketch"
         );
         // The line of the second sketch ends at the end of the L, so it runs backwards after it.
@@ -396,7 +421,7 @@ mod tests {
         assert!(!joined.chain.is_closed());
         assert_eq!(joined.chain.pieces().len(), 3);
         assert_eq!(joined.entities[2], raised.entities[0]);
-        assert!(joined.normals[2].dist(-Vec3::Y) < 1e-12);
+        assert!(joined.normals[2].expect("in a plane").dist(-Vec3::Y) < 1e-12);
         assert!(
             joined.corners[3].dist(Vec3::new(2.0, 1.0, 3.0)) < 1e-12,
             "the far end of the raised line"

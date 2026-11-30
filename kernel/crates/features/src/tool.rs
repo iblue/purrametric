@@ -775,7 +775,12 @@ fn cell_name(
 /// The failure of a feature from a failed sweep `operation` of a profile in `world`: the objects the error names, as
 /// names (an edge of the profile by the name of its entity, a segment of the path by `path`, the joint between two
 /// segments by both).
-fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, path: Option<&[Name]>) -> FeatureError {
+pub(crate) fn sweep_failure(
+    world: &World,
+    operation: OperationKind,
+    error: SweepError,
+    path: Option<&[Name]>,
+) -> FeatureError {
     let segment = |k: u32| path.map(|p| p[k as usize].clone());
     let objects: Vec<Name> = match error {
         SweepError::TooShort(_) | SweepError::CrossesAxis(_) | SweepError::TwistDoesNotClose => Vec::new(),

@@ -747,3 +747,41 @@ fn an_arc_in_space_measures_its_opening_about_its_normal_and_its_radius_in_its_p
     assert!((candidates[2].measured.value - 2.0).abs() < SOLVED && (sweep - 2.0).abs() < SOLVED);
     assert!(about.coincides(normal, SOLVED) && vertex.coincides(Vec3::new(1.0, 2.0, 3.0), SOLVED));
 }
+
+#[test]
+fn a_path_of_a_spatial_sketch_carries_the_plane_of_each_piece_and_none_for_a_spline_in_space() {
+    // A line up along z, and from its end a spline through three points in the plane x = 0, then one off it.
+    let spline_on = |last: Vec3| {
+        let mut edits = line_edits(0, Vec3::ZERO, Vec3::new(0.0, 0.0, 4.0));
+        edits.extend(
+            [Vec3::new(0.0, 3.0, 6.0), Vec3::new(0.0, 6.0, 5.0), last]
+                .map(|position| SketchEdit::AddPoint { position }),
+        );
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+                points: vec![created(1, 0), created(3, 0), created(4, 0), created(5, 0)],
+                ends: CubicEnds::Open([None, None]),
+                nodes: None,
+            }),
+            construction: false,
+        });
+        let (s, c) = build(&edits);
+        let entities = [entity_id(&s, &c[2][0]), entity_id(&s, &c[6][0])];
+        s.path(&entities).expect("one chain").normals
+    };
+    let [line, flat] = spline_on(Vec3::new(0.0, 9.0, 7.0))[..] else {
+        panic!("two pieces");
+    };
+    let line = line.expect("a line lies in planes");
+    assert!(
+        line.dot(Vec3::Z).abs() < 1e-12 && (line.length() - 1.0).abs() < 1e-12,
+        "{line:?}"
+    );
+    let flat = flat.expect("the spline lies in the plane x = 0");
+    assert!(flat.cross(Vec3::X).length() < 1e-12, "{flat:?}");
+    assert_eq!(
+        spline_on(Vec3::new(2.0, 9.0, 7.0))[1],
+        None,
+        "a spline in space lies in no plane"
+    );
+}
