@@ -373,8 +373,8 @@ pub enum ParameterError {
         /// The face.
         face: Name,
     },
-    /// Sketch: the projection of an edge whose image no entity of a sketch can hold yet (a piece of an intersection
-    /// curve, whose image is no line, circle or ellipse).
+    /// Sketch: an edge whose image a derivation cannot take: a curve on a surface whose image cannot be fitted by a
+    /// NURBS curve within the accuracy of the fits.
     ProjectionUnsupported {
         /// The edge.
         edge: Name,

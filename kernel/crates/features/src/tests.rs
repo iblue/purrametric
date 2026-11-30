@@ -1525,10 +1525,10 @@ fn a_circle_in_a_tilted_plane_is_taken_as_an_ellipse() {
 }
 
 #[test]
-fn a_face_with_a_hyperbola_among_its_edges_is_refused_naming_that_edge() {
-    // Bug report 2026-10-28-014228: Convert Entities of a face cut from a cone by a plane parallel to its axis. The cut
-    // runs along a hyperbola, an intersection curve whose image no entity of a sketch holds (a sketch has no
-    // hyperbola and no spline), so the projection is refused and names that edge; nothing else is the cause.
+fn a_face_with_a_hyperbola_among_its_edges_converts_it_into_a_fixed_curve() {
+    // Convert of a face cut from a cone by a plane parallel to its axis. The cut runs along a hyperbola, a B-spline
+    // edge whose image is no line and no conic: it becomes a fixed curve of its image, between the points of the
+    // ends it shares with the line on the base.
     let mut part = Part::new(Arc::new(Collect::default()));
     // The triangle (0, 0), (10, 0), (0, 10) on Top turned about its side on the y axis: a cone with its apex at
     // (0, 10, 0) over a disc of radius 10 in y = 0.
@@ -1615,12 +1615,28 @@ fn a_face_with_a_hyperbola_among_its_edges_is_refused_naming_that_edge() {
         false,
         sketch,
     )));
-    let (failed, error) = failure(&mut part, at);
-    assert_eq!(failed, at);
-    assert!(
-        matches!(&error, FeatureError::Parameter(ParameterError::ProjectionUnsupported { edge }) if *edge == hyperbolas[0]),
-        "{error:?}"
-    );
+    part.regenerate(at).expect("the sketch takes the hyperbola");
+    let state = part.state_after(at).expect("computed");
+    let entry = state.sketches().last().expect("the sketch");
+    let fixed: Vec<_> = entry
+        .sketch
+        .entities()
+        .filter_map(|(_, e)| match &e.geometry {
+            EntityGeometry::FixedCurve(f) => Some(f),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fixed.len(), 1, "the hyperbola, and only it, is a fixed curve");
+    let [start, end] = fixed[0].ends.expect("an open branch");
+    let curve = &fixed[0].curve;
+    for (p, t) in [(start, fixed[0].t0), (end, fixed[0].t1)] {
+        let at = entry.sketch.point(p).position;
+        assert!(
+            at.dist(pm_geometry::CurveEval::eval(&**curve, t)) < 1e-6,
+            "an end of the image at the point of its vertex: {at:?}"
+        );
+        assert_eq!(at.z, 0.0, "in the plane of the sketch");
+    }
 }
 
 #[test]

@@ -4,7 +4,8 @@
 //! **Projection** (`Convert`): every curve, an edge of the model or an entity of another sketch, is projected along
 //! the normal of the sketch ([`GeometricAlgorithmsCurve::flatten`]) and becomes the entity of its image: a line, a
 //! circle or an arc of one, an ellipse or an arc of one (a circle in a tilted plane, an ellipse), or a line for a conic
-//! seen edge-on. A face stands for all its edges, loop by loop. Its points are the images of the points of the source:
+//! seen edge-on; a curve whose image is none of them (a B-spline, an intersection curve) becomes a fixed curve of its
+//! image, as Convert in space takes such a curve (below). A face stands for all its edges, loop by loop. Its points are the images of the points of the source:
 //! the vertices at the ends of an edge, the points of an entity, so that two edges that meet at a vertex share the
 //! point there; a point without a source point (the centre and the middle of an arc of an edge, the ends of the
 //! semi-axes of an ellipse, the outermost points of a conic seen edge-on) is keyed by its role and the curve. A vertex
@@ -36,7 +37,7 @@ use std::f64::consts::{PI, TAU};
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::Flattened;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Frame, NurbsCurve, Surface, SurfaceEval, representative_from};
+use pm_geometry::{Curve, CurveEval, Frame, NurbsCurve, Plane, Surface, SurfaceEval, representative_from};
 use pm_naming::{FIRST_NUMBER, Name, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, compare_exact,
@@ -159,13 +160,15 @@ impl Yield<'_> {
         self.derived.entity(key, geometry);
     }
 
-    /// Projects a curve: the entity of its image with its points.
+    /// Projects a curve: the entity of its image with its points, a fixed curve of the image where it is none of the
+    /// entities built from points (see the module).
     ///
     /// # Errors
-    /// [`ParameterError::ProjectionUnsupported`] for a curve whose image no entity of a sketch can hold.
+    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface whose image cannot be fitted.
     fn curve(&mut self, source: CurveSource) -> Result<(), ParameterError> {
         let Some(image) = source.curve.flatten(source.t0, source.t1, self.frame, source.tol) else {
-            return Err(ParameterError::ProjectionUnsupported { edge: source.name });
+            let open = source.ends.clone().filter(|[a, b]| a.0 != b.0);
+            return self.fixed(&source, open.as_ref());
         };
         let key = source.key.clone();
         match (image, &source.ends) {
@@ -286,44 +289,66 @@ impl Yield<'_> {
                     }),
                 );
             }
-            (_, open) => {
-                let curve = self.local_curve(&source, open.is_none())?;
-                let ends = open.map(|[a, b]| [self.point(a.0.clone(), a.1), self.point(b.0.clone(), b.1)]);
-                self.entity(
-                    key,
-                    EntityGeometry::FixedCurve(FixedCurveEntity {
-                        curve: std::sync::Arc::new(curve),
-                        t0: source.t0,
-                        t1: source.t1,
-                        ends,
-                    }),
-                );
-            }
+            (_, open) => self.fixed(&source, open)?,
         }
         Ok(())
     }
 
-    /// The curve of a source in the coordinates of the frame, with the same parameter: a line, a conic or a NURBS
-    /// curve moved there, a curve on a surface fitted there, periodic if it is `closed` (see the module).
+    /// Adds the fixed curve of a source with the points of its ends where it is `open` (none where it is closed).
     ///
     /// # Errors
     /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted.
-    fn local_curve(&self, source: &CurveSource, closed: bool) -> Result<Curve, ParameterError> {
-        let Curve::Surface(_) = &source.curve else {
-            return Ok(source.curve.transformed(&self.frame.to_world().inverse()));
+    fn fixed(&mut self, source: &CurveSource, open: Option<&[(DerivedKey, Vec3); 2]>) -> Result<(), ParameterError> {
+        let (curve, t0, t1) = self.local_curve(source, open.is_none())?;
+        let ends = open.map(|[a, b]| [self.point(a.0.clone(), a.1), self.point(b.0.clone(), b.1)]);
+        self.entity(
+            source.key.clone(),
+            EntityGeometry::FixedCurve(FixedCurveEntity {
+                curve: std::sync::Arc::new(curve),
+                t0,
+                t1,
+                ends,
+            }),
+        );
+        Ok(())
+    }
+
+    /// The curve of a source in the coordinates of the frame with its range: in a spatial yield the curve itself, in
+    /// a planar one its projection along the normal into z = 0. A line, a conic or a NURBS curve is moved (and
+    /// projected, an affine map of its parameter: [`Curve::projected_along`]) exactly; a curve on a surface is fitted
+    /// with the same parameter, periodic if it is `closed` (see the module).
+    ///
+    /// # Errors
+    /// [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted.
+    fn local_curve(&self, source: &CurveSource, closed: bool) -> Result<(Curve, f64, f64), ParameterError> {
+        let planar = self.derived.space == SketchSpace::Planar;
+        let flat = |p: Vec3| match planar {
+            true => p.xy().with_z(0.0),
+            false => p,
         };
+        if !matches!(source.curve, Curve::Surface(_)) {
+            let local = source.curve.transformed(&self.frame.to_world().inverse());
+            if !planar {
+                return Ok((local, source.t0, source.t1));
+            }
+            let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of a frame"));
+            let (image, scale, shift) = local
+                .projected_along(Vec3::Z, &plane)
+                .expect("only a curve on a surface has no exact image");
+            return Ok((image, scale * source.t0 + shift, scale * source.t1 + shift));
+        }
         let unsupported = |_| ParameterError::ProjectionUnsupported {
             edge: source.name.clone(),
         };
         let breaks = source.curve.spans(source.t0, source.t1);
-        let exact = |t: f64| Ok(self.frame.local(source.curve.eval(t)));
+        let exact = |t: f64| Ok(flat(self.frame.local(source.curve.eval(t))));
         let deviation = |_: f64, fitted: Vec3, exact: Vec3| fitted.dist(exact);
         let (fitted, _) = match closed {
             true => NurbsCurve::fit_closed(breaks, Vec3::ZERO, exact, deviation),
             false => NurbsCurve::fit(breaks, exact, deviation),
         }
         .map_err(unsupported)?;
-        Ok(Curve::Nurbs(std::sync::Arc::new(fitted)))
+        Ok((Curve::Nurbs(std::sync::Arc::new(fitted)), source.t0, source.t1))
     }
 }
 
@@ -358,9 +383,9 @@ impl State {
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] with the error of an offset that degenerates; [`FeatureError::Parameter`] with
-    /// [`ParameterError::ProjectionUnsupported`] (`Convert`, `Offset`) for the first curve, of a face among them,
-    /// whose image no entity of a sketch can hold (an intersection curve, e.g. the hyperbola where a plane parallel
-    /// to the axis of a cone cuts it: a sketch has neither hyperbolas nor splines),
+    /// [`ParameterError::ProjectionUnsupported`] (`Convert`, `Offset`) for the first curve, of a face among them, on a
+    /// surface whose image cannot be fitted (the image of any other curve is an entity, a fixed curve where it is no
+    /// line or conic; an offset refuses a fixed curve with `NotOffsettable`),
     /// [`ParameterError::PierceFailed`] (`Intersection`) for the first curve whose crossings with the plane cannot be
     /// found, [`ParameterError::SilhouetteUnsupported`] for a face whose surface has no supported silhouette. In a
     /// spatial sketch: [`ParameterError::ProjectionUnsupported`] for a curve on a surface that cannot be fitted, and
@@ -846,7 +871,7 @@ fn node_key(node: Vec3) -> [i64; 3] {
 /// The projection of the sources into the plane z = 0 of `frame` (`Convert`).
 ///
 /// # Errors
-/// [`ParameterError::ProjectionUnsupported`] for the first curve whose image no entity of a sketch can hold.
+/// [`ParameterError::ProjectionUnsupported`] for the first curve on a surface whose image cannot be fitted.
 fn projection(sources: Vec<Source>, frame: &Frame) -> Result<Derived, ParameterError> {
     let mut yielded = Yield {
         frame,
