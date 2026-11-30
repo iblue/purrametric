@@ -9485,7 +9485,7 @@ impl<'w> Builder<'w> {
                             SheetCurveKind::Contact(support, contact.on_support.clone())
                         }
                     };
-                    vec![self.contact_or_shared(contact, kind, (a, b), [None, None])]
+                    vec![self.contact_or_shared(&piece.blended.surface, contact, kind, (a, b), [None, None])]
                 } else if let Some(on_edge) = on_ring_edge(face, piece, contact, &crossings).filter(|_| met.is_empty())
                 {
                     let e = self.world.edge(on_edge.0);
@@ -11537,14 +11537,25 @@ impl<'w> Builder<'w> {
             let ends = if along { [s.start, s.end] } else { [s.end, s.start] };
             return Ok(self.edge_use(&piece.blended.surface, contact, on_edge, range, ends.map(Some)));
         }
-        Ok(self.contact_or_shared(contact, s.kind, (s.t0, s.t1), [Some(s.start), Some(s.end)]))
+        Ok(self.contact_or_shared(
+            &piece.blended.surface,
+            contact,
+            s.kind,
+            (s.t0, s.t1),
+            [Some(s.start), Some(s.end)],
+        ))
     }
 
-    /// The use of the contact curve `contact` over `range` between the corners `ends` (none for a closed curve),
-    /// forwards: the curve of another blend on the same face that it lies on ([`Builder::shared_contact`]), or a curve
-    /// of its own of the given `kind`, added here.
+    /// The use of the contact curve `contact` of a blend on `surface` over `range` between the corners `ends` (none
+    /// for a closed curve), forwards: the curve of another blend on the same face that it lies on
+    /// ([`Builder::shared_contact`]), or a curve of its own of the given `kind`, added here. The shared curve is used
+    /// with its curve on this blend: where both contact curves are lines or circles of folded blends whose parameters
+    /// map affinely, the line of this one mapped to the parameter of the other; otherwise the curve on `surface` fitted
+    /// to the shared curve ([`GeometricAlgorithmsCurve::pcurve_on`]). Either way the shared curve bounds this blend
+    /// only within its distance from it, which its tolerance takes on.
     fn contact_or_shared(
         &mut self,
+        surface: &Surface,
         contact: &ContactCurve,
         kind: SheetCurveKind,
         (t0, t1): (f64, f64),
@@ -11572,6 +11583,24 @@ impl<'w> Builder<'w> {
                 },
                 pcurve: PCurve::Line2(line.reparametrized(alpha, beta)),
             };
+        }
+        if let (SheetCurveKind::Contact(face, _), [Some(start), Some(end)]) = (&kind, ends)
+            && start != end
+            && let Some(curve) = self.overlapping_contact(*face, contact, (t0, t1), ends)
+        {
+            let shared = &self.curves[curve];
+            if let Ok((pcurve, _)) = shared.curve.pcurve_on(surface, shared.t0, shared.t1, false) {
+                let off = shared
+                    .curve
+                    .deviation_on_surface(surface, &pcurve, shared.t0, shared.t1);
+                let along = shared.start == Some(start);
+                self.curves[curve].tol = larger_tolerance(self.curves[curve].tol, off + contact.tolerance());
+                return SheetUse {
+                    curve,
+                    direction: if along { Direction::Along } else { Direction::Against },
+                    pcurve,
+                };
+            }
         }
         let [start, end] = ends;
         self.curves.push(SheetCurve {
@@ -11810,6 +11839,55 @@ impl<'w> Builder<'w> {
                     .map(|(alpha, beta)| (i, alpha, beta)),
                 _ => None,
             }
+        })
+    }
+
+    /// The contact curve of another blend on `face` between the same corners `ends` as `contact` over `range` that
+    /// lies on it over both whole ranges, within the tolerances of both ([`GeometricAlgorithmsCurve::intersect_curve`]
+    /// gives one overlap that covers both): two rounds whose contact curves meet on a face narrower than their strips,
+    /// which vanishes between them (a full round), whatever their curves. None where no such curve was added yet or
+    /// the curves cannot be intersected.
+    ///
+    /// # Cost
+    /// One intersection of curves per contact curve on the face between the same corners.
+    fn overlapping_contact(
+        &self,
+        face: FaceId,
+        contact: &ContactCurve,
+        (t0, t1): (f64, f64),
+        mut ends: [Option<usize>; 2],
+    ) -> Option<usize> {
+        ends.sort_unstable();
+        self.curves.iter().enumerate().find_map(|(i, c)| {
+            let mut other = [c.start, c.end];
+            other.sort_unstable();
+            if !matches!(c.kind, SheetCurveKind::Contact(f, _) if f == face) || other != ends {
+                return None;
+            }
+            let met = c
+                .curve
+                .intersect_curve(
+                    &contact.curve,
+                    c.t0,
+                    c.t1,
+                    t0,
+                    t1,
+                    larger_tolerance(c.tol, contact.tolerance()),
+                )
+                .ok()?;
+            // An overlap that covers both curves from end to end: its ends are their ends within the tolerance of the
+            // two, compared as points (the parameters of a long overlap of two curves meet the ends only within the
+            // tolerance).
+            let tol = c.tol + contact.tolerance();
+            let at = |x: &Curve, a: f64, b: f64| x.eval(a).coincides(x.eval(b), tol);
+            let whole = |o: &&pm_geometric_algorithms::CurveOverlap| {
+                let (lo, hi) = if o.same_direction { (o.s0, o.s1) } else { (o.s1, o.s0) };
+                at(&c.curve, o.t0, c.t0)
+                    && at(&c.curve, o.t1, c.t1)
+                    && at(&contact.curve, lo, t0)
+                    && at(&contact.curve, hi, t1)
+            };
+            met.overlaps.iter().find(whole).map(|_| i)
         })
     }
 }
