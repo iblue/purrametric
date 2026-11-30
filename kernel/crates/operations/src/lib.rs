@@ -1928,7 +1928,7 @@ pub trait OperationsWorld {
     /// surface) gets the same surface with more of its data from its definition, as far as the growth needs them
     /// ([`pm_geometric_algorithms::GeometricAlgorithmsSurface::with_more_data`]), and a face one of whose edges got
     /// its curve on more of the surface than the face had gets the surface with those data
-    /// ([`pm_geometric_algorithms::GeometricAlgorithmsSurface::with_data_of`]).
+    /// ([`pm_geometric_algorithms::GeometricAlgorithmsSurface::with_data_over`]).
     ///
     /// A moved edge is a new edge with the name of the chosen one, and so is a boundary edge that grew; a moved vertex
     /// has the name of the old one. The new edges at vertices that stay, and their ends, are unnamed, so the feature

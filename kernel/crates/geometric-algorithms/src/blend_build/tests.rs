@@ -1925,31 +1925,33 @@ fn a_blend_surface_gets_the_next_chunk_of_its_data_at_each_end_where_more_follow
 }
 
 #[test]
-fn the_data_of_two_extensions_of_one_blend_surface_come_together() {
+fn a_blend_surface_gets_data_over_a_region_its_window_does_not_hold() {
     let b = box_round();
     let (t0, t1) = b.range();
     let surface = |b: BlendSurface| Surface::Blend(Arc::new(b));
-    let (ahead, behind) = (surface(b.extended(t0, t1 + 3.0)), surface(b.extended(t0 - 3.0, t1)));
     let range = |s: &Surface| {
         let Surface::Blend(b) = s else {
             panic!("a blend surface");
         };
         b.data_range()
     };
+    let region = |lo: f64, hi: f64| Box2::new(Vec2::new(lo, -1.0), Vec2::new(hi, 1.0));
     let narrow = surface(b.clone());
-    // No more data in a copy of itself, nor in a narrower window.
-    assert!(narrow.with_data_of(&narrow.clone()).is_none());
-    assert!(ahead.with_data_of(&narrow).is_none());
-    // The wider window holds the narrower one: it is the answer itself.
-    let wider = narrow.with_data_of(&ahead).expect("more data ahead");
-    assert_eq!(range(&wider), range(&ahead));
-    // Two windows that reach beyond different ends: the data of both.
-    let both = ahead.with_data_of(&behind).expect("more data behind");
-    assert_eq!(range(&both), (range(&behind).0, range(&ahead).1));
+    // A region the window holds, up to its ends: no more data.
+    assert!(narrow.with_data_over(region(t0, t1)).is_none());
+    assert!(narrow.with_data_over(region(t0 + 1.0, t1 - 1.0)).is_none());
+    // Beyond one end: the surface extended to it, the data of an extension to that window.
+    let ahead = narrow
+        .with_data_over(region(t0 + 1.0, t1 + 3.0))
+        .expect("more data ahead");
+    assert_eq!(range(&ahead), b.extended(t0, t1 + 3.0).data_range());
+    assert!(range(&ahead).0 == range(&narrow).0 && range(&ahead).1 >= t1 + 3.0);
+    // Beyond the other end of a window that reaches beyond the first: the data of both.
+    let both = ahead.with_data_over(region(t0 - 3.0, t1)).expect("more data behind");
+    assert_eq!(range(&both), b.extended(t0 - 3.0, t1 + 3.0).data_range());
     assert!(both == narrow, "the same surface");
-    // Another surface has no data of this one.
-    assert!(narrow.with_data_of(&surface(growing())).is_none());
-    assert!(narrow.with_data_of(&plane(Vec3::ZERO, Vec3::Z)).is_none());
+    // A surface without a window holds every region.
+    assert!(plane(Vec3::ZERO, Vec3::Z).with_data_over(region(-1e6, 1e6)).is_none());
 }
 
 #[test]

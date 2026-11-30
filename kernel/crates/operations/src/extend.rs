@@ -1503,13 +1503,19 @@ fn applied(world: &mut World, plan: Plan, edges: &[EdgeId]) -> Extended {
             .lanes()
             .map(|lane| (lane.id(), lane.face().id()))
             .collect();
-        // The surfaces first: a curve that grew on more data of the surface of a face than the face has gives the
-        // face that surface with those data.
-        if let Curve::Surface(on) = &regrown.curve {
-            for &(_, face) in &lanes {
-                if let Some(larger) = world.face(face).surface().with_data_of(on.surface()) {
-                    world.face_mut(face).set_surface(larger);
-                }
+        // The surfaces first: a face holds the data its curves lie on, so a curve that grew on more of the surface of a
+        // face than the face has gives the face its surface with data over the curve. A curve without ends in the
+        // parameter plane (a line) lies on a surface without a window.
+        for (face, pcurve) in &regrown.lanes {
+            let Some(range) = pcurve.domain(f64::NEG_INFINITY, f64::INFINITY).range else {
+                continue;
+            };
+            if !(range.lo().is_finite() && range.hi().is_finite()) {
+                continue;
+            }
+            let region = pcurve.bounding_box(range.lo(), range.hi());
+            if let Some(larger) = world.face(*face).surface().with_data_over(region) {
+                world.face_mut(*face).set_surface(larger);
             }
         }
         world.edge_mut(edge).set_curve(regrown.curve);

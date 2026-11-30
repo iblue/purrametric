@@ -1720,25 +1720,30 @@ pub trait GeometricAlgorithmsSurface {
     /// ```
     fn with_more_data(&self) -> Option<Surface>;
 
-    /// This surface with the data `other` has as well, where the two are one surface with data over different
-    /// windows (two extensions of one blend surface): `other` itself where its window holds the whole of this one's,
-    /// else this surface extended to both windows. The surface of a face one of whose curves grew on more of it than
-    /// the face had. Empty where this surface has all the data `other` has, and for two different surfaces.
+    /// This surface with data over the range of u of `region` as well, where its data are a window of its definition
+    /// that does not hold that range (a blend surface on an open edge): the surface extended to its window and that
+    /// range together ([`GeometricAlgorithmsBlendSurface::extended`]), up to where its definition ends. The surface of
+    /// a face one of whose curves lies on more of it than the face had: a face holds the data its curves lie on. Empty
+    /// where the data hold the range, ends within the parameter resolution counting as held, and for a surface without
+    /// a window.
+    ///
+    /// # Preconditions
+    /// `region` is finite in u.
     ///
     /// # Cost
-    /// O(1) where one window holds the other; else the chunks this surface lacks.
+    /// O(1) where the data hold the range; else the chunks the surface lacks.
     ///
     /// # Examples
     /// ```
     /// use pm_geometric_algorithms::prelude::*;
     /// use pm_geometry::{Frame, Plane, Surface};
-    /// use pm_numerics::Vec3;
+    /// use pm_numerics::{Box2, Vec2, Vec3};
     ///
-    /// // A plane has no window: another copy of it has no more data.
+    /// // A plane has no window: it holds every region.
     /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
-    /// assert!(plane.with_data_of(&plane.clone()).is_none());
+    /// assert!(plane.with_data_over(Box2::new(Vec2::new(-1e6, 0.0), Vec2::new(1e6, 1.0))).is_none());
     /// ```
-    fn with_data_of(&self, other: &Surface) -> Option<Surface>;
+    fn with_data_over(&self, region: Box2) -> Option<Surface>;
 }
 
 /// The extension of the geometric algorithms on [`PCurve`].
@@ -2295,29 +2300,35 @@ impl GeometricAlgorithmsSurface for Surface {
         create::fitted_surface(self, region)
     }
 
-    fn with_data_of(&self, other: &Surface) -> Option<Surface> {
-        let (Surface::Blend(own), Surface::Blend(theirs)) = (self, other) else {
+    fn with_data_over(&self, region: Box2) -> Option<Surface> {
+        assert!(
+            region.min.x.is_finite() && region.max.x.is_finite(),
+            "a surface gets data over a region finite in u, got {region:?}"
+        );
+        let Surface::Blend(own) = self else {
             return None;
         };
-        if own.is_closed() || **own != **theirs {
+        if own.is_closed() {
             return None;
         }
-        let ((lo, hi), (their_lo, their_hi)) = (own.data_range(), theirs.data_range());
+        let (lo, hi) = own.data_range();
         // Ends within the parameter resolution of each other are one end.
-        let (start, end) = (
-            pm_numerics::compare_parameters(their_lo, lo),
-            pm_numerics::compare_parameters(their_hi, hi),
-        );
-        let more = start == Comparison::Less || end == Comparison::Greater;
-        let holds = start != Comparison::Greater && end != Comparison::Less;
-        match (more, holds) {
-            (false, _) => None,
-            (true, true) => Some(other.clone()),
-            (true, false) => Some(Surface::Blend(Arc::new(own.extended(
-                pm_numerics::smaller_exact(lo, their_lo, "ends of two windows of one parameter; a tie is that end"),
-                pm_numerics::larger_exact(hi, their_hi, "ends of two windows of one parameter; a tie is that end"),
-            )))),
-        }
+        let more = pm_numerics::compare_parameters(region.min.x, lo) == Comparison::Less
+            || pm_numerics::compare_parameters(region.max.x, hi) == Comparison::Greater;
+        more.then(|| {
+            Surface::Blend(Arc::new(own.extended(
+                pm_numerics::smaller_exact(
+                    lo,
+                    region.min.x,
+                    "ends of a window and of a region of one parameter; a tie is that end",
+                ),
+                pm_numerics::larger_exact(
+                    hi,
+                    region.max.x,
+                    "ends of a window and of a region of one parameter; a tie is that end",
+                ),
+            )))
+        })
     }
 
     fn with_more_data(&self) -> Option<Surface> {

@@ -96,6 +96,7 @@ use pm_numerics::{
     largest_exact, parameter_resolution_at, same_parameter, sin, smaller_exact, sqrt, total_order_key,
 };
 
+use crate::GeometricAlgorithmsSurface;
 use crate::create::continued_pcurve;
 
 /// The turn of the tangent a step of tracing aims at, in rad: θ in the step width h = θ / |κ|. The predictor of second
@@ -696,19 +697,106 @@ impl ContinuedEnd {
 /// its data ([`Continuation`]), for the objects built along it: per end the branch traced from the end of the data
 /// with their 2-jet as its first node ([`ContinuedEnd`]), kept and traced on as far as it is asked, and every answer,
 /// the first or one after an answer before, cut from it. The branch of an end is shared by all who hold the
-/// continuation, and answers cut from it join it C2, up to the rounding of cutting their pieces at the join.
+/// continuation.
 ///
-/// Invariant: `known` lies on `surfaces` with its curves in their parameter planes. Established by its creator. Each
-/// entry of `ends` is the continuation of `known` at that end. Established on first use.
+/// The surfaces go on as they are defined, not as far as they hold data: a surface whose data are a window of its
+/// definition (a blend surface) ends with [`DomainLimit::EndOfData`] where nobody asked for more. The branches are
+/// traced on levels of the surfaces ([`ContinuationLevel`]), level 0 the surfaces as given and every further level
+/// each of them with more of its data from its definition
+/// ([`crate::GeometricAlgorithmsSurface::with_more_data`]); an answer is cut from the branch of the lowest level that
+/// reaches its target. So the same question gives the same answer whoever asked what before. Answers cut from one
+/// branch join it C2, up to the rounding of cutting their pieces at the join; an answer from a higher level than the
+/// one before it starts where that one ends within the accuracy of tracing both. The curves on the surfaces of an
+/// answer from a higher level lie on the surfaces with that level's data, beyond the data of the surfaces as given:
+/// whoever lays them on a face gives the face the data they lie on
+/// ([`crate::GeometricAlgorithmsSurface::with_data_over`]).
+///
+/// Invariant: `known` lies on the surfaces of `first` with its curves in their parameter planes. Established by its
+/// creator.
 ///
 /// # Cost
-/// The curve and its curves (shared) and the two surfaces (cheap to clone); per end, once asked, the branch traced so
-/// far.
+/// The curve and its curves (shared); per level reached, the surfaces with one more chunk of data at each end where
+/// a window ends, and per end asked the branch traced so far on them.
 #[derive(Debug)]
 pub struct IntersectionContinuation {
     known: CurveContinuation,
+    first: ContinuationLevel,
+}
+
+/// The surfaces of an [`IntersectionContinuation`] with the data of one level, and the branches traced on them.
+///
+/// Invariant: `surfaces` are those of the level before, each with more of its data from its definition where it has
+/// more ([`crate::GeometricAlgorithmsSurface::with_more_data`]), and at least one of them with more; on level 0 the
+/// surfaces as given. Each entry of `ends` is the continuation of the curve at that end on these surfaces, `more` the
+/// next level, empty where no surface has more data. Established by [`ContinuationLevel::new`] and on first use.
+///
+/// # Cost
+/// Two surfaces (cheap to clone, their chunks shared with the level before); per end, once asked, the branch traced so
+/// far.
+#[derive(Debug)]
+struct ContinuationLevel {
     surfaces: [Surface; 2],
     ends: [OnceLock<Result<ContinuedEnd, DomainLimit>>; 2],
+    more: OnceLock<Option<Box<ContinuationLevel>>>,
+}
+
+impl ContinuationLevel {
+    /// The level of `surfaces`, nothing traced yet.
+    fn new(surfaces: [Surface; 2]) -> ContinuationLevel {
+        ContinuationLevel {
+            surfaces,
+            ends: [OnceLock::new(), OnceLock::new()],
+            more: OnceLock::new(),
+        }
+    }
+
+    /// The next level: each surface with more of its data where it has more; empty where neither has.
+    ///
+    /// # Cost
+    /// Once per level, a chunk of data at each end of each surface where its window ends.
+    fn more(&self) -> Option<&ContinuationLevel> {
+        self.more
+            .get_or_init(|| {
+                let grown = self.surfaces.each_ref().map(|surface| surface.with_more_data());
+                if grown.iter().all(Option::is_none) {
+                    return None;
+                }
+                let [a, b] = grown;
+                let [first, second] = &self.surfaces;
+                Some(Box::new(ContinuationLevel::new([
+                    a.unwrap_or_else(|| first.clone()),
+                    b.unwrap_or_else(|| second.clone()),
+                ])))
+            })
+            .as_deref()
+    }
+
+    /// The continuation of `known` beyond its end `end` over [at, target] (or [target, at]) on the surfaces of this
+    /// level ([`ContinuedEnd::data`]).
+    ///
+    /// # Preconditions
+    /// As for [`ContinuedEnd::data`]; `known` lies on the surfaces with its curves.
+    ///
+    /// # Errors
+    /// As for [`ContinuedEnd::new`] and [`ContinuedEnd::data`]: [`DomainLimit::EndOfData`] where the data of a surface
+    /// of this level end before the target.
+    fn data(
+        &self,
+        known: &CurveContinuation,
+        end: usize,
+        (at, target): (f64, f64),
+    ) -> Result<CurveContinuation, DomainLimit> {
+        let carrier = |k: usize| Carrier {
+            surface: &self.surfaces[k],
+            pcurve: known.pcurves[k].clone(),
+        };
+        let (a, b) = (carrier(0), carrier(1));
+        let continued = self.ends[end]
+            .get_or_init(|| ContinuedEnd::new(&known.curve, [&a, &b], end))
+            .as_ref()
+            .map_err(|&why| why)?;
+        continued.data(end, (at, target))
+    }
 }
 
 impl IntersectionContinuation {
@@ -723,8 +811,7 @@ impl IntersectionContinuation {
                 curve,
                 pcurves: [pa, pb],
             },
-            surfaces: [a, b],
-            ends: [OnceLock::new(), OnceLock::new()],
+            first: ContinuationLevel::new([a, b]),
         }
     }
 }
@@ -747,7 +834,7 @@ impl Continuation for IntersectionContinuation {
             "a curve is continued beyond an end of its data, got the end {end} of a curve without one"
         );
         let carrier = |k: usize| Carrier {
-            surface: &self.surfaces[k],
+            surface: &self.first.surfaces[k],
             pcurve: self.known.pcurves[k].clone(),
         };
         let (a, b) = (carrier(0), carrier(1));
@@ -756,20 +843,26 @@ impl Continuation for IntersectionContinuation {
         {
             return Ok(itself);
         }
-        let continued = self.ends[end]
-            .get_or_init(|| ContinuedEnd::new(&self.known.curve, [&a, &b], end))
-            .as_ref()
-            .map_err(|&why| why)?;
-        continued.data(end, (at, target))
+        // The lowest level whose branch reaches the target: a level falls short only where the data of a surface end.
+        let mut level = &self.first;
+        loop {
+            match level.data(&self.known, end, (at, target)) {
+                Err(DomainLimit::EndOfData) => match level.more() {
+                    Some(next) => level = next,
+                    None => return Err(DomainLimit::EndOfData),
+                },
+                answer => return answer,
+            }
+        }
     }
 
     /// The data of `own` joined with the piece traced beyond them ([`CurveContinuation::joined`]), after the piece is
     /// laid where the curves of `own` lie on the surfaces ([`CurveContinuation::laid_after`]): the alignment of a loop
     /// may have moved one by periods since the continuation was made.
     fn extended(&self, own: &CurveContinuation, end: usize, target: f64) -> Result<CurveContinuation, DomainLimit> {
-        let beyond = self
-            .beyond(None, end, target)?
-            .laid_after(own, end, [&self.surfaces[0], &self.surfaces[1]]);
+        let beyond =
+            self.beyond(None, end, target)?
+                .laid_after(own, end, [&self.first.surfaces[0], &self.first.surfaces[1]]);
         own.followed_by(&beyond, end)
     }
 }
@@ -5003,6 +5096,107 @@ mod tests {
             continued.then(|| Arc::new(continuation) as Arc<dyn pm_geometry::Continuation>),
         )
         .expect("a ball of radius 3 fits between the cylinders along the branch")
+    }
+
+    /// The plane y + z = 10, which holds the centres of the balls of [`crate::surface_test_support::box_blend`], and
+    /// that round with its data over x in [0, 10] alone: they cut along the line x of the round at 45°, (x, 2 − √2,
+    /// 8 + √2). The data of the cut over [−3, 3] from its middle at x = 5, with their curves on both surfaces, in the
+    /// order (plane, round).
+    fn the_cut_of_a_plane_through_a_round_with_its_data_over_a_window() -> (CurveContinuation, [Surface; 2]) {
+        use crate::surface_test_support::{box_blend_without_window, plane};
+        let cutting = plane(
+            Vec3::new(0.0, 2.0, 8.0),
+            Vec3::new(0.0, 1.0, 1.0).normalized().expect("not zero"),
+        );
+        let round = box_blend_without_window();
+        let position = Vec3::new(5.0, 2.0 - std::f64::consts::SQRT_2, 8.0 + std::f64::consts::SQRT_2);
+        let uv = |s: &Surface| {
+            let (uv, distance) = s.project(
+                position,
+                Box2::new(
+                    Vec2::new(0.0, -std::f64::consts::PI),
+                    Vec2::new(10.0, std::f64::consts::PI),
+                ),
+            );
+            assert!(distance < 1e-9, "the seed lies on the surface, {distance} off");
+            uv
+        };
+        let seed = GuidePoint {
+            position,
+            uv_a: cutting.uv_of(position, Vec2::ZERO).expect("a plane holds the point"),
+            uv_b: uv(&round),
+        };
+        let implicit = implicit_side(&cutting, &round);
+        let branch = TracedBranch::new(SurfacePair::new(cutting.clone(), round.clone(), implicit), seed, false);
+        let data = branch.curves(-3.0, 3.0, [DomainLimit::EndOfData; 2]).expect("regular");
+        let [a, b] = data.pcurves;
+        let known = CurveContinuation {
+            curve: Curve::Nurbs(Arc::new(data.curve)),
+            pcurves: [PCurve::Nurbs2(Arc::new(a)), PCurve::Nurbs2(Arc::new(b))],
+        };
+        (known, [cutting, round])
+    }
+
+    /// Beyond the data of the round the cut goes on on more data of the round from its definition: a target 5 beyond
+    /// the end of the data of the cut lies 2 beyond those of the round. The continuation lies on the plane and on the
+    /// round, a cylinder of radius 2 about the line of the centres (x, 2, 8), and reaches past the data of the round.
+    #[test]
+    fn a_cut_continued_beyond_the_data_of_a_blend_surface_goes_on_on_more_of_its_data() {
+        let (known, [cutting, round]) = the_cut_of_a_plane_through_a_round_with_its_data_over_a_window();
+        let continuation = IntersectionContinuation::new(
+            known.curve.clone(),
+            [(cutting, known.pcurves[0].clone()), (round, known.pcurves[1].clone())],
+        );
+        for end in [0, 1] {
+            let target = if end == 0 { -8.0 } else { 8.0 };
+            let beyond = continuation
+                .beyond(None, end, target)
+                .expect("the round goes on as it is defined");
+            let (t0, t1) = if end == 0 { (target, -3.0) } else { (3.0, target) };
+            let mut x_range = (f64::INFINITY, f64::NEG_INFINITY);
+            for k in 0..=50 {
+                let p = beyond.curve.eval(t0 + (t1 - t0) * f64::from(k) / 50.0);
+                assert!((p.y + p.z - 10.0).abs() < 1e-6, "on the plane: {p:?}");
+                let off_axis = Vec2::new(p.y - 2.0, p.z - 8.0).length();
+                assert!((off_axis - 2.0).abs() < 1e-6, "on the round: {p:?}");
+                x_range = (x_range.0.min(p.x), x_range.1.max(p.x));
+            }
+            assert!(
+                x_range.0 < -1.0 || x_range.1 > 11.0,
+                "past the data of the round, x in [0, 10]: {x_range:?}"
+            );
+        }
+    }
+
+    /// An answer is cut from the lowest level of the surfaces that reaches its target: the same question gives the same
+    /// answer whether a farther one, which needs more data of the round, was asked before or after it.
+    #[test]
+    fn a_continuation_on_more_data_answers_the_same_whatever_was_asked_before() {
+        let (known, [cutting, round]) = the_cut_of_a_plane_through_a_round_with_its_data_over_a_window();
+        let make = || {
+            IntersectionContinuation::new(
+                known.curve.clone(),
+                [
+                    (cutting.clone(), known.pcurves[0].clone()),
+                    (round.clone(), known.pcurves[1].clone()),
+                ],
+            )
+        };
+        let (near_first, far_first) = (make(), make());
+        let near = near_first.beyond(None, 1, 4.5).expect("within the data of the round");
+        let far = near_first.beyond(None, 1, 8.0).expect("on more of its data");
+        let far_again = far_first.beyond(None, 1, 8.0).expect("on more of its data");
+        let near_again = far_first.beyond(None, 1, 4.5).expect("within the data of the round");
+        assert!(same_curve(&near.curve, &near_again.curve));
+        assert!(same_pcurves(&near.pcurves, &near_again.pcurves));
+        assert!(same_curve(&far.curve, &far_again.curve));
+        assert!(same_pcurves(&far.pcurves, &far_again.pcurves));
+        // From an answer before, as the pieces of a support are asked one after the other.
+        let after_near = near_first.beyond(Some(&near), 1, 8.0).expect("on more of its data");
+        let after_near_again = far_first
+            .beyond(Some(&near_again), 1, 8.0)
+            .expect("on more of its data");
+        assert!(same_curve(&after_near.curve, &after_near_again.curve));
     }
 
     #[test]
