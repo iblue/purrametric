@@ -53,6 +53,7 @@ mod exact;
 mod extremum;
 mod graphs;
 mod hasher;
+mod integrals;
 mod jet;
 mod linalg;
 mod lipschitz;
@@ -99,13 +100,14 @@ pub use compare::{
 pub use extremum::{EXTREMUM_MAX_STEPS, Extremum};
 pub use graphs::bridges;
 pub use hasher::{SplitMix64, StableHasher};
+pub use integrals::hypotenuse_integral;
 pub use jet::{Bounded, Jet, Jet3, JetScalar, composed};
 pub use linalg::{
     Cholesky, Matrix, MatrixBlock, QR, SINGULAR_PIVOT, SymmetricEigen2, SymmetricEnvelope, Vector, max_abs,
 };
 pub use lipschitz::{Enclosure, ISOLATION_MAX_PARTS, Isolated, Lipschitz};
 pub use math::{
-    ACOS_ERROR_ULPS, ASIN_ERROR_ULPS, ATAN2_ERROR_ULPS, SIN_COS_ERROR_ULPS, acos, asin, atan, atan2, cbrt, cos,
+    ACOS_ERROR_ULPS, ASIN_ERROR_ULPS, ATAN2_ERROR_ULPS, SIN_COS_ERROR_ULPS, acos, asin, asinh, atan, atan2, cbrt, cos,
     cos_sin_derivative, cos_sin_derivative_of, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sqrt, tan,
 };
 pub use matrix3::Mat3;

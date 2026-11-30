@@ -13,9 +13,9 @@ use std::sync::Arc;
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
     Box2, Box3, Comparison, MODEL_EXTENT, Placement, Range, SolveError, Transform, UpperBound, Vec2, Vec3, binomial,
-    clamp_exact, compare_exact, compare_parameters, compare_with_tolerance, is_finite_range, is_sliver, larger_exact,
-    largest_exact, parameter_resolution_at, part_at, part_bound, same_parameter, sin_cos, smaller_exact,
-    total_order_key,
+    clamp_exact, compare_exact, compare_parameters, compare_with_tolerance, hypotenuse_integral, is_finite_range,
+    is_sliver, larger_exact, largest_exact, parameter_resolution_at, part_at, part_bound, same_parameter, sin_cos,
+    smaller_exact, total_order_key,
 };
 
 use crate::approximation::{composed_surface_bounds, half_widths, second_derivative_bounds};
@@ -339,6 +339,36 @@ impl SurfaceCurve {
         match &self.surface {
             Surface::Plane(_) => Some(direction.length()),
             Surface::Cylinder(c) => Some(Vec2::new(c.radius() * direction.x, direction.y).length()),
+            _ => None,
+        }
+    }
+
+    /// The signed length over [t0, t1] where it has a closed form: along a straight line in the parameter plane of a
+    /// plane or a cylinder the constant speed times the range ([`SurfaceCurve::constant_speed`]); of a cone the integral
+    /// of the speed √((Δu·ρ(v))² + Δv²), whose radius ρ is linear along the line ([`hypotenuse_integral`]): |S_u| = ρ,
+    /// |S_v| = 1 and S_u · S_v = 0. Empty for every other curve, which [`CurveEval::length`] integrates.
+    ///
+    /// # Preconditions
+    /// `t0` and `t1` are finite.
+    ///
+    /// # Cost
+    /// O(1): on a cone two square roots and an inverse hyperbolic sine.
+    pub fn closed_length(&self, t0: f64, t1: f64) -> Option<f64> {
+        let direction = self.straight()?;
+        match &self.surface {
+            Surface::Plane(_) | Surface::Cylinder(_) => Some(self.constant_speed()? * (t1 - t0)),
+            Surface::Cone(cone) => {
+                let start = self.pcurve.eval(0.0);
+                let (sine, _) = sin_cos(cone.half_angle());
+                let (du, dv) = (direction.x, direction.y);
+                Some(hypotenuse_integral(
+                    du * cone.radius_at(start.y),
+                    du * dv * sine,
+                    dv,
+                    t0,
+                    t1,
+                ))
+            }
             _ => None,
         }
     }
@@ -1122,11 +1152,10 @@ impl CurveEval for SurfaceCurve {
         (spans, self.boxes_of(&pieces, CutEnds::Pieces))
     }
 
-    /// In closed form where the curve has a constant speed ([`SurfaceCurve::constant_speed`]): the speed times the
-    /// range; otherwise by quadrature.
+    /// In closed form where the curve has one ([`SurfaceCurve::closed_length`]); otherwise by quadrature.
     fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        match self.constant_speed() {
-            Some(speed) => Ok(speed * (t1 - t0)),
+        match self.closed_length(t0, t1) {
+            Some(length) => Ok(length),
             None => self.quadrature_length(t0, t1),
         }
     }
@@ -1315,6 +1344,40 @@ mod tests {
                 "{closed} against {quadrature}"
             );
         }
+    }
+
+    #[test]
+    fn a_straight_line_on_a_cone_has_its_length_in_closed_form() {
+        // A helix, a generator, a circle, and a line that passes the apex (the radius 2 + v · sin 0.3 vanishes at
+        // v = −6.77, which the line reaches at t = −10.95): the closed form against the quadrature it replaces, both
+        // ways along the range.
+        let cone = Surface::Cone(Cone::new(helix_frame(), 2.0, 0.3));
+        let lines = [
+            (Vec2::new(0.3, -0.2), Vec2::new(1.7, 0.6), (0.2, 4.4)),
+            (Vec2::new(0.3, -0.2), Vec2::new(0.0, 0.6), (0.2, 4.4)),
+            (Vec2::new(0.3, -0.2), Vec2::new(1.7, 0.0), (0.2, 4.4)),
+            (Vec2::new(0.3, -0.2), Vec2::new(1.7, 0.6), (-12.0, -10.0)),
+        ];
+        for (origin, direction, (t0, t1)) in lines {
+            let c = SurfaceCurve::new(cone.clone(), PCurve::Line2(Line2::new(origin, direction)));
+            let closed = c.closed_length(t0, t1).expect("a line on a cone");
+            let quadrature = c.quadrature_length(t0, t1).expect("converges");
+            assert!(
+                (closed - quadrature).abs() < 1e-9 * closed,
+                "{direction:?} over [{t0}, {t1}]: {closed} against {quadrature}"
+            );
+            assert_eq!(c.closed_length(t1, t0), Some(-closed), "signed");
+            assert_eq!(c.length(t0, t1), Ok(closed));
+        }
+        let curved = SurfaceCurve::new(
+            cone,
+            PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 1.0)),
+        );
+        assert_eq!(
+            curved.closed_length(0.0, 1.0),
+            None,
+            "a curve that is no line in the parameter plane"
+        );
     }
 
     #[test]

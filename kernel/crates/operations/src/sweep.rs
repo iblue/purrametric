@@ -399,6 +399,58 @@ impl SweepPath {
         Ok(mitres)
     }
 
+    /// The path with the least twist added that brings the profile back unturned by the frames of a closed path: the
+    /// angle they gather around it ([`SweepPath::holonomy`], in (−π, π]) taken away evenly over its length, so that the
+    /// path closes where its own twist makes whole turns. A turn within the angular resolution is none (a path in a
+    /// plane, whose frames turn about its normal alone), and so is every turn of a path with a corner, which takes no
+    /// twist at all: its mitres join straight pieces without twist only ([`SweepError::PathCorner`]). An open path is
+    /// returned as it is.
+    ///
+    /// # Errors
+    /// Those of [`SweepPath::holonomy`] for a closed path.
+    ///
+    /// # Cost
+    /// For a closed path the motions of all segments and the corners, O(segments); a clone of every curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, Frame};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::SweepPath;
+    ///
+    /// // A circle in a plane: its frames turn about its normal alone and come back as they left.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let ring = ChainPiece::new(Curve::Circle(Circle::new(frame, 2.0)), 0.0, TAU, false);
+    /// let path = SweepPath::planar(CurveChain::new(vec![ring], true), Vec3::Z, 0.0);
+    /// assert_eq!(path.frames_closed().expect("a circle").twist, 0.0);
+    /// ```
+    pub fn frames_closed(&self) -> Result<SweepPath, SweepError> {
+        if !self.chain.is_closed() || self.mitres()?.iter().any(Option::is_some) {
+            return Ok(self.clone());
+        }
+        let turned = self.holonomy()?;
+        // The angle against the angular resolution: within it the frames come back as they left.
+        match classify(turned, ANGULAR_RESOLUTION) {
+            Comparison::Within => return Ok(self.clone()),
+            Comparison::Less | Comparison::Greater => {}
+        }
+        let length: f64 = self
+            .chain
+            .pieces()
+            .iter()
+            .map(|s| {
+                s.length()
+                    .expect("a segment of a path is regular, so the quadrature of its speed converges")
+            })
+            .sum();
+        Ok(SweepPath {
+            twist: self.twist - turned / length,
+            ..self.clone()
+        })
+    }
+
     /// The angle by which a profile carried once around the closed path without twist comes back turned about the
     /// tangent at its start (the motions of its segments and the turns at its corners, [`SweepPath::place_at`]), in
     /// the sense of the twist, in (−π, π]: 0 within the rounding for a path in a plane, whose frames turn about its

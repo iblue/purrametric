@@ -17,12 +17,14 @@ use pm_sketch::{EntityId, SketchContour, SketchPath, SketchProfile};
 use pm_topology::BodyId;
 
 use crate::axis_choice::AxisChoice;
-use crate::error::{FeatureError, FeatureWarning, OperationError, ParameterError};
+use crate::error::{FeatureError, FeatureWarning, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
-use crate::tool::{ProfileNames, ProfileResult, Tool, ToolMotion, marker, resolve_profile, swept_sheets, swept_tool};
+use crate::tool::{
+    ProfileNames, ProfileResult, Tool, ToolMotion, marker, resolve_profile, sweep_failure, swept_sheets, swept_tool,
+};
 
 /// The profile of a planar sketch swept along a path of lines, arcs, ellipses and splines of a sketch, carried in the
 /// place relative to the path in which it is drawn and twisted about it, mitred at the corners between straight pieces.
@@ -183,7 +185,9 @@ impl SweepFeature {
     ///    linear resolution ([`pm_sketch::SketchPath::joined`]); each segment with the direction its frame takes its
     ///    binormal from (the normal of the plane of its curve, the axis of a helix; for a curve in space the direction
     ///    of [`SweepFeature::direction`], else none, the frame that does not turn about the path), and the twist as a
-    ///    rate: the whole angle over the length of the path, the sum of the lengths of its pieces.
+    ///    rate: the whole angle over the length of the path, the sum of the lengths of its pieces; on a closed path
+    ///    without corners on top of the least twist that brings the profile back unturned by the frames, which in space
+    ///    turn about the path as they go round ([`SweepPath::frames_closed`]).
     /// 4. **Start:** the profile begins its way where the path meets the plane of the profile nearest to the profile
     ///    (the middle of the box of its loops or contours): at an end of an open path or a point between two entities
     ///    of a closed path that lies in the plane within the linear resolution, the accuracy to which sketches are
@@ -438,7 +442,9 @@ impl SweepFeature {
     /// plane, at its end nearest to the profile ([`nearest_end_first`]). With the names of the entities by segment.
     ///
     /// # Errors
-    /// Those of [`SweepFeature::resolve_path`] and of [`SweepFeature::chosen_direction`].
+    /// Those of [`SweepFeature::resolve_path`] and of [`SweepFeature::chosen_direction`]; [`FeatureError::Operation`]
+    /// with the error of a segment that is no motion of the profile, on a closed path, whose frames are closed
+    /// ([`swept_path`]).
     fn placed_path(
         &self,
         ctx: &mut Regeneration<'_>,
@@ -448,7 +454,10 @@ impl SweepFeature {
     ) -> Result<PlacedPath, FeatureError> {
         let (path, place) = self.resolve_path(ctx, frame, bounds)?;
         let chosen = self.chosen_direction(ctx)?;
-        let sweep_path = swept_path(&path, &place, twist, chosen);
+        let failure = |ctx: &Regeneration<'_>, entities: &[Name], error: SweepError| {
+            sweep_failure(ctx.state().world(), OperationKind::Sweep, error, Some(entities))
+        };
+        let sweep_path = swept_path(&path, &place, twist, chosen).map_err(|e| failure(ctx, &path.entities, e))?;
         Ok(match crossing_of_profile(&sweep_path, frame, bounds) {
             Some(crossing) => PlacedPath {
                 path: sweep_path,
@@ -458,7 +467,7 @@ impl SweepFeature {
             None => {
                 let path = nearest_end_first(path, &place, frame, bounds);
                 PlacedPath {
-                    path: swept_path(&path, &place, twist, chosen),
+                    path: swept_path(&path, &place, twist, chosen).map_err(|e| failure(ctx, &path.entities, e))?,
                     entities: path.entities,
                     crossing: None,
                 }
@@ -698,8 +707,13 @@ fn united(ctx: &mut Regeneration<'_>, profile: &SketchProfile, bodies: &[BodyId]
 
 /// The path `path` in space, by the transform `place` from its coordinates, each segment carried by the direction of
 /// its own (the normal of its plane, the axis of a helix) or, a curve in space without one, by the direction `chosen`
-/// in space or else the frame that does not turn about the path, twisted by the whole angle `twist` over its length.
-fn swept_path(path: &SketchPath, place: &Transform, twist: f64, chosen: Option<Vec3>) -> SweepPath {
+/// in space or else the frame that does not turn about the path, twisted by the whole angle `twist` over its length;
+/// a closed path on top of the least twist that brings the profile back unturned by its frames, where it takes a twist
+/// ([`SweepPath::frames_closed`]), so that it closes where `twist` makes whole turns.
+///
+/// # Errors
+/// Those of [`SweepPath::frames_closed`]: a segment that is no motion of the profile.
+fn swept_path(path: &SketchPath, place: &Transform, twist: f64, chosen: Option<Vec3>) -> Result<SweepPath, SweepError> {
     let length = path
         .chain
         .length()
@@ -714,6 +728,7 @@ fn swept_path(path: &SketchPath, place: &Transform, twist: f64, chosen: Option<V
         directions,
         twist: twist / length,
     }
+    .frames_closed()
 }
 
 /// The box of the loops of `profiles`, in the coordinates of their sketch.

@@ -1001,6 +1001,51 @@ fn a_closed_path_in_space_closes_where_the_twist_makes_up_for_the_turn_of_its_fr
 }
 
 #[test]
+fn a_closed_path_in_space_without_corners_closes_by_the_least_twist_and_one_with_corners_takes_none() {
+    // The rounded loop: the least twist that makes up for the turn of its frames, spread evenly, closes it; a twist of
+    // a whole turn on top closes it as well.
+    let (path, holonomy) = rounded_skew_quadrilateral();
+    let length = path_length(&path);
+    let closed = path.frames_closed().expect("the loop has motions");
+    assert!(
+        (closed.twist + holonomy / length).abs() < 1e-15,
+        "{} against {}",
+        closed.twist,
+        -holonomy / length
+    );
+    let (volume, faces, ..) = sweep_checked(&[square()], &closed).expect("closed by its frames");
+    assert_volume(volume, length);
+    assert_eq!(faces, 4 * 8, "no caps");
+    let turned = SweepPath {
+        twist: TAU / length,
+        ..path.clone()
+    };
+    let more = turned.frames_closed().expect("the loop has motions");
+    assert!(sweep_checked(&[square()], &more).is_ok(), "a whole turn on top");
+    // A skew quadrilateral of lines: its corners turn the frames, but a twist would leave them unmitred.
+    let corners = [
+        Vec3::ZERO,
+        Vec3::new(0.0, 0.0, 10.0),
+        Vec3::new(5.0, 6.0, 10.0),
+        Vec3::new(8.0, 3.0, -2.0),
+    ];
+    let skew = SweepPath {
+        chain: CurveChain::new(
+            (0..4).map(|k| straight(corners[k], corners[(k + 1) % 4])).collect(),
+            true,
+        ),
+        directions: vec![None; 4],
+        twist: 0.0,
+    };
+    assert_eq!(skew.frames_closed().expect("lines have motions"), skew);
+    // An open path and one in a plane are left as they are.
+    let open = polyline(&[Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)], false);
+    assert_eq!(open.frames_closed().expect("lines have motions"), open);
+    let ring = in_xz(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true);
+    assert_eq!(ring.frames_closed().expect("a circle has a motion"), ring);
+}
+
+#[test]
 fn a_twisted_bend_tighter_than_the_profile_folds() {
     // The square turned by the twist reaches 0.71 from the path, beyond the radius 0.6 of the bend.
     let path = in_xz(

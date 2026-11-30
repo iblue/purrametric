@@ -285,6 +285,60 @@ pub fn log10(x: f64) -> f64 {
     logarithm(x, &DECIMAL)
 }
 
+/// Below this magnitude the inverse hyperbolic sine is its argument: asinh x = x − x³/6 + …, and x³/6 lies below half
+/// a unit in the last place of x where x² < 2⁻⁵², so from 2⁻²⁶ down. Depends on the precision of `f64`.
+const ASINH_LINEAR: f64 = 1.0 / (1u64 << 26) as f64;
+
+/// From this magnitude on √(x² + 1) is |x| within its rounding (x² > 2⁵⁶), and asinh x = ln(2|x|) = ln|x| + ln 2, taken
+/// so before x² overflows. Depends on the precision of `f64`.
+const ASINH_LOGARITHMIC: f64 = (1u64 << 28) as f64;
+
+/// The largest z the inverse hyperbolic sine takes as ln(1 + z) from the series of the logarithm near 1 itself
+/// ([`ln_near_one`]), without rounding 1 + z: the bound of that series. Depends on it.
+const ASINH_NEAR_ONE: f64 = 1.0 / 32.0;
+
+/// Inverse hyperbolic sine, odd: asinh x = ln(|x| + √(x² + 1)) with the sign of x; NaN for NaN, ±∞ at ±∞.
+///
+/// With a = |x|: a itself below [`ASINH_LINEAR`]; ln a + ln 2 from [`ASINH_LOGARITHMIC`] on; between, ln(1 + z) with
+/// z = a + a² / (1 + √(1 + a²)), the same number written without the difference that cancels for a small a: from the
+/// series of the logarithm near 1 up to [`ASINH_NEAR_ONE`], beyond as ln(u) · z / (u − 1) with u = 1 + z rounded, which
+/// takes the rounding of u back. Measured against the math library of the platform within two units in the last place.
+///
+/// # Cost
+/// A square root, a division and a logarithm.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::asinh;
+///
+/// // asinh(sinh 1) = 1, sinh 1 = (e − 1/e) / 2.
+/// let sinh_one = (std::f64::consts::E - 1.0 / std::f64::consts::E) / 2.0;
+/// assert!((asinh(sinh_one) - 1.0).abs() < 4.0 * f64::EPSILON);
+/// assert_eq!(asinh(-0.0).to_bits(), (-0.0f64).to_bits());
+/// ```
+#[inline]
+pub fn asinh(x: f64) -> f64 {
+    let a = x.abs();
+    if a.is_nan() || a.is_infinite() {
+        return x;
+    }
+    if a < ASINH_LINEAR {
+        return x;
+    }
+    if a >= ASINH_LOGARITHMIC {
+        return (ln(a) + LN_2_DOUBLE.0).copysign(x);
+    }
+    let z = a + a * a / (1.0 + super::sqrt(1.0 + a * a));
+    let r = if z <= ASINH_NEAR_ONE {
+        let (hi, lo) = ln_near_one(z);
+        hi + lo
+    } else {
+        let u = 1.0 + z;
+        ln(u) * (z / (u - 1.0))
+    };
+    r.copysign(x)
+}
+
 /// The largest integer exponent `pow` multiplies out instead of taking the exponential of the logarithm: 64, six
 /// squarings, which keep the double-double of a power of 10 up to 10²² exact. Depends on nothing else.
 const INTEGER_POWER_LIMIT: f64 = 64.0;

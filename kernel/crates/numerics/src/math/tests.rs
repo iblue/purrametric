@@ -212,6 +212,29 @@ fn arcsine_and_arccosine_are_within_two_ulps() {
 }
 
 #[test]
+fn the_inverse_hyperbolic_sine_is_within_two_ulps() {
+    // Across every branch: the linear one, the series near 1, the logarithm with its rounding taken back, and that of
+    // twice the magnitude; both signs.
+    for xs in [
+        samples(-4.0, 4.0, N),
+        magnitudes(-40, 40, N),
+        magnitudes(-30, -20, N),
+        magnitudes(25, 31, N),
+    ] {
+        check("asinh", &xs, 2, asinh, f64::asinh);
+    }
+    assert_eq!(asinh(0.0).to_bits(), 0.0f64.to_bits());
+    assert_eq!(asinh(-0.0).to_bits(), (-0.0f64).to_bits());
+    assert_eq!(asinh(f64::INFINITY), f64::INFINITY);
+    assert_eq!(asinh(f64::NEG_INFINITY), f64::NEG_INFINITY);
+    assert_eq!(asinh(f64::MAX), f64::MAX.asinh());
+    assert!(asinh(f64::NAN).is_nan());
+    for x in [1e-300, 0.25, 3.0, 1e10] {
+        assert_eq!(asinh(-x), -asinh(x), "odd at {x}");
+    }
+}
+
+#[test]
 fn exponentials_are_within_one_ulp() {
     for xs in [samples(-745.0, 709.7, N), samples(-1.0, 1.0, N), magnitudes(-60, 0, N)] {
         check("exp", &xs, 1, exp, f64::exp);
