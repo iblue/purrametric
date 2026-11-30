@@ -48,6 +48,9 @@ function recorder(): { readonly context: CanvasRenderingContext2D; readonly reco
   return { context: silentContext(target), recording };
 }
 
+/** The normal of a planar sketch, which also faces the viewer. */
+const Z = [0, 0, 1] as const;
+
 /** The view of the tests: the sketch's coordinates on the screen as they are, y down. */
 const project = (p: SketchPosition): ScreenPoint => ({ x: p[0], y: p[1] });
 
@@ -66,6 +69,7 @@ function paint(
     selected: false,
     outlined: false,
     opposite,
+    facing: Z,
   };
   const box = paintDimension(context, projection, 1, style);
   expect(box && box.right - box.left).toBe(3 + 2 * DIMENSION_BOX_PADDING);
@@ -78,6 +82,9 @@ function start(recording: Recording): ScreenPoint | undefined {
   return recording.lines[0]?.[0];
 }
 
+/** A view along y: x right and z down on the screen. */
+const side = (p: SketchPosition): ScreenPoint => ({ x: p[0], y: p[2] });
+
 /** The view of the tests where the points with y between 10 and 15 lie behind the camera. */
 const behindCamera = (p: SketchPosition): ScreenPoint | null => (p[1] > 10 && p[1] < 15 ? null : project(p));
 
@@ -85,9 +92,9 @@ describe('paintDimension', () => {
   it('draws a distance: extension lines past the dimension line, arrows at its ends, the text at the label', () => {
     const dimension = {
       value: 10,
-      geometry: { type: 'linear' as const, a: [0, 0] as const, b: [10, 0] as const, axis: null },
-      anchor: [5, 0] as const,
-      label: [0, 20] as const,
+      geometry: { type: 'linear' as const, a: [0, 0, 0] as const, b: [10, 0, 0] as const, axis: null },
+      anchor: [5, 0, 0] as const,
+      label: [0, 20, 0] as const,
     };
     const { lines, fills, texts } = paint(dimension, [5, 20, 0]);
     expect(lines).toEqual([
@@ -115,8 +122,8 @@ describe('paintDimension', () => {
   it('reaches the dimension line to a label beyond its end', () => {
     const dimension = {
       value: 10,
-      geometry: { type: 'linear' as const, a: [0, 0] as const, b: [10, 0] as const, axis: [1, 0] as const },
-      anchor: [5, 0] as const,
+      geometry: { type: 'linear' as const, a: [0, 0, 0] as const, b: [10, 0, 0] as const, axis: [1, 0, 0] as const },
+      anchor: [5, 0, 0] as const,
       label: null,
     };
     const { lines } = paint(dimension, [25, -8, 0]);
@@ -126,11 +133,36 @@ describe('paintDimension', () => {
     ]);
   });
 
+  it('draws a distance in space with its dimension line through the label and the extension lines to it', () => {
+    // Along z from (0, 0, 0) to (0, 0, 10), its label off it along x, seen along y.
+    const dimension = {
+      value: 10,
+      geometry: { type: 'linear' as const, a: [0, 0, 0] as const, b: [0, 0, 10] as const, axis: [0, 0, 1] as const },
+      anchor: [0, 0, 5] as const,
+      label: null,
+    };
+    const { lines } = paint(dimension, [20, 0, 5], false, side);
+    expect(lines).toEqual([
+      [
+        { x: 0, y: 0 },
+        { x: 20 + EXTENSION_OVERSHOOT_PX, y: 0 },
+      ],
+      [
+        { x: 0, y: 10 },
+        { x: 20 + EXTENSION_OVERSHOOT_PX, y: 10 },
+      ],
+      [
+        { x: 20, y: 0 },
+        { x: 20, y: 10 },
+      ],
+    ]);
+  });
+
   it('draws a diameter through the centre to a label outside, with an arrow on both rim points', () => {
     const dimension = {
       value: 8,
-      geometry: { type: 'radial' as const, center: [0, 0] as const, radius: 4, diameter: true },
-      anchor: [0, 0] as const,
+      geometry: { type: 'radial' as const, center: [0, 0, 0] as const, radius: 4, diameter: true, normal: Z },
+      anchor: [0, 0, 0] as const,
       label: null,
     };
     const { lines, fills } = paint(dimension, [10, 0, 0]);
@@ -149,8 +181,14 @@ describe('paintDimension', () => {
   it('draws an angle in the sector of its label, the opposite one where allowed', () => {
     const dimension = {
       value: Math.PI / 2,
-      geometry: { type: 'angular' as const, vertex: [0, 0] as const, from: [1, 0] as const, sweep: Math.PI / 2 },
-      anchor: [0, 0] as const,
+      geometry: {
+        type: 'angular' as const,
+        vertex: [0, 0, 0] as const,
+        from: [1, 0, 0] as const,
+        sweep: Math.PI / 2,
+        normal: Z,
+      },
+      anchor: [0, 0, 0] as const,
       label: null,
     };
     // The arc runs through the label, from the ray the sector starts at.
@@ -163,8 +201,14 @@ describe('paintDimension', () => {
   it('breaks the arc of an angle where it passes points the view cannot show, instead of bridging them', () => {
     const dimension = {
       value: Math.PI / 2,
-      geometry: { type: 'angular' as const, vertex: [0, 0] as const, from: [1, 0] as const, sweep: Math.PI / 2 },
-      anchor: [0, 0] as const,
+      geometry: {
+        type: 'angular' as const,
+        vertex: [0, 0, 0] as const,
+        from: [1, 0, 0] as const,
+        sweep: Math.PI / 2,
+        normal: Z,
+      },
+      anchor: [0, 0, 0] as const,
       label: null,
     };
     expect(paint(dimension, [30, 30, 0]).pieces[0]).toBe(1);

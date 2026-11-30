@@ -15,7 +15,7 @@ use pm_font::FontSource;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CubicEnds, Curve, Frame};
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, NearestPlace, Vec2, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, NearestPlace, Vec2, Vec3, compare_exact};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint};
@@ -377,7 +377,7 @@ impl<'a> Translation<'a> {
             },
             SketchOp::SetLabel { constraint, label } => SketchEdit::SetLabel {
                 constraint: r(constraint)?,
-                label: label_of(*label)?,
+                label: label_of(*label, self.scope.sketch.space())?,
             },
             SketchOp::RemoveDerivation { derivation } => SketchEdit::RemoveDerivation {
                 derivation: r(derivation)?,
@@ -641,34 +641,42 @@ fn kind_spec(kind: DerivationKind) -> DerivationKindSpec {
 }
 
 /// The wire form of a dimension as the sketch measures it, with the offset of its label, if placed.
-pub fn dimension_view(measured: &MeasuredDimension, label: Option<Vec2>) -> DimensionView {
-    let xy = <[f64; 2]>::from;
+pub fn dimension_view(measured: &MeasuredDimension, label: Option<Vec3>) -> DimensionView {
+    let xyz = <[f64; 3]>::from;
     let geometry = match measured.geometry {
         DimensionGeometry::Linear { a, b, axis } => DimensionGeometryView::Linear {
-            a: xy(a),
-            b: xy(b),
-            axis: axis.map(xy),
+            a: xyz(a),
+            b: xyz(b),
+            axis: axis.map(xyz),
         },
         DimensionGeometry::Radial {
             center,
             radius,
             diameter,
+            normal,
         } => DimensionGeometryView::Radial {
-            center: xy(center),
+            center: xyz(center),
             radius,
             diameter,
+            normal: xyz(normal),
         },
-        DimensionGeometry::Angular { vertex, from, sweep } => DimensionGeometryView::Angular {
-            vertex: xy(vertex),
-            from: xy(from),
+        DimensionGeometry::Angular {
+            vertex,
+            from,
             sweep,
+            normal,
+        } => DimensionGeometryView::Angular {
+            vertex: xyz(vertex),
+            from: xyz(from),
+            sweep,
+            normal: xyz(normal),
         },
     };
     DimensionView {
         value: measured.value,
         geometry,
-        anchor: xy(measured.geometry.anchor()),
-        label: label.map(xy),
+        anchor: xyz(measured.geometry.anchor()),
+        label: label.map(xyz),
     }
 }
 
@@ -837,13 +845,20 @@ fn creates(op: &SketchOp) -> Option<u32> {
     }
 }
 
-/// The place of the label of a dimension as it arrives, in the plane of the sketch.
+/// The place of the label of a dimension of a sketch of `space` as it arrives.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] if a coordinate is not finite.
-pub(crate) fn label_of(label: [f64; 2]) -> Result<Vec2, Refusal> {
-    let at = Vec2::from(label);
-    if at.is_finite() {
+/// [`Refusal::BadRequest`] if a coordinate is not finite, or z is not 0 in a planar sketch.
+pub(crate) fn label_of(label: [f64; 3], space: SketchSpace) -> Result<Vec3, Refusal> {
+    let at = Vec3::from(label);
+    let in_space = match space {
+        SketchSpace::Planar => {
+            compare_exact(at.z, 0.0, "a coordinate as it arrives, checked against the plane")
+                == std::cmp::Ordering::Equal
+        }
+        SketchSpace::Spatial => true,
+    };
+    if at.is_finite() && in_space {
         Ok(at)
     } else {
         Err(Refusal::BadRequest(format!("a label at {label:?}")))

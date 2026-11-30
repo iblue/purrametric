@@ -1,7 +1,7 @@
 // The tools that work on what exists: selecting and dragging, trimming, splitting, extending, and dimensioning.
 import type { NameId } from '@purrametric/protocol';
 import { named, SketchBatch, type SketchPosition } from '@purrametric/store';
-import { type ScreenPoint, staysClick } from '@purrametric/viewer/api';
+import { type ScreenPoint, staysClick, vec3 } from '@purrametric/viewer/api';
 
 import {
   type Candidate,
@@ -128,7 +128,7 @@ function moveLabel(constraint: NameId, label: SketchPosition, lookup: SketchLook
     return null;
   }
   const batch = new SketchBatch();
-  batch.add({ type: 'setLabel', constraint: named(constraint), label: sub(onPlane(label), anchor) });
+  batch.add({ type: 'setLabel', constraint: named(constraint), label: vec3.sub(label, anchor) });
   return send(batch);
 }
 
@@ -216,6 +216,8 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
   anchor: () => null,
   held: ({ pressed }, lookup) =>
     pressed?.kind === 'point' ? lookup.position(pressed.point) : pressed?.kind === 'curve' ? pressed.grab : null,
+  labelOf: ({ pressed }, lookup) =>
+    pressed?.kind === 'label' ? (lookup.constraint(pressed.constraint)?.dimension?.geometry ?? null) : null,
   excluded: ({ pressed }, lookup) => (pressed?.kind === 'point' ? hangingOn(pressed.point, lookup) : new Set()),
   // Only a dragged point is placed by what the pointer snaps to.
   marksSnap: ({ pressed, dragging }) => pressed?.kind === 'point' && dragging,
@@ -533,6 +535,8 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
     };
   },
   anchor: () => null,
+  // The label goes on the plane of the first candidate: all of one pick share the points or the normal it is laid by.
+  labelOf: ({ candidates }) => candidates[0]?.dimension.geometry ?? null,
   marksSnap: () => false,
 };
 

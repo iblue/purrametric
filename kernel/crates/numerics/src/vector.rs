@@ -679,6 +679,36 @@ impl Vec3 {
         self.is_parallel_within(other, size, tol) && self.dot(other) > 0.0
     }
 
+    /// The parameters (s, t) of the points `pa` + s · `da` and `pb` + t · `db` of two straight lines that lie nearest to
+    /// each other: of their crossing where they meet, as in the plane.
+    ///
+    /// # Preconditions
+    /// The directions are not parallel: da × db is not zero (whoever calls decides parallel with a tolerance first).
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The x axis and the line along y at z = 2 through x = 3 are nearest at x = 3 on both.
+    /// let (s, t) = Vec3::nearest_on_lines(Vec3::ZERO, Vec3::X, Vec3::new(3.0, -1.0, 2.0), Vec3::Y);
+    /// assert_eq!((s, t), (3.0, 1.0));
+    /// ```
+    pub fn nearest_on_lines(pa: Vec3, da: Vec3, pb: Vec3, db: Vec3) -> (f64, f64) {
+        // The offset between the points is perpendicular to both directions: (w + s·da − t·db) · da = 0 and · db = 0.
+        let w = pa - pb;
+        let (a, b, c) = (da.dot(da), da.dot(db), db.dot(db));
+        let (d, e) = (da.dot(w), db.dot(w));
+        let determinant = a * c - b * b;
+        assert!(
+            determinant.is_finite() && determinant.abs() > 0.0,
+            "the nearest points of two lines need directions that are not parallel, got {da:?} and {db:?}"
+        );
+        ((b * e - c * d) / determinant, (a * e - b * d) / determinant)
+    }
+
     /// A unit vector perpendicular to the direction `self`, e.g. the first axis of a basis of the plane with normal
     /// `self`: `self` × the coordinate axis along which `self` is smallest (the first of equals), normalized. That axis
     /// makes an angle of at least about 55° with `self`, so the cross product never comes close to zero. Deterministic,
@@ -843,6 +873,24 @@ impl From<Vec3> for [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_nearest_points_of_skew_lines_are_joined_across_both_and_crossing_lines_meet() {
+        let (pa, da) = (Vec3::new(1.0, 2.0, 0.0), Vec3::new(2.0, 1.0, 0.5));
+        let (pb, db) = (Vec3::new(-1.0, 4.0, 3.0), Vec3::new(0.0, -1.0, 2.0));
+        let (s, t) = Vec3::nearest_on_lines(pa, da, pb, db);
+        let join = (pb + db * t) - (pa + da * s);
+        assert!(join.dot(da).abs() < 1e-12 && join.dot(db).abs() < 1e-12, "{join:?}");
+        // Lines in a plane meet: the nearest points are their crossing.
+        let (s, t) = Vec3::nearest_on_lines(Vec3::ZERO, Vec3::new(1.0, 1.0, 0.0), Vec3::new(4.0, 0.0, 0.0), -Vec3::X);
+        assert_eq!((s, t), (0.0, 4.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "not parallel")]
+    fn parallel_lines_have_no_nearest_points() {
+        Vec3::nearest_on_lines(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::X * 2.0);
+    }
 
     #[test]
     fn indexing_is_the_component() {

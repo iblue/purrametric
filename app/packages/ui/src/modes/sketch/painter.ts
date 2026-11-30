@@ -3,7 +3,7 @@
 // screen, so the painter records the projected sketch as the screen index that hit tests and snapping use.
 import type { FrameView, NameId, Revived, SketchEntityView, SketchView, SnapPointView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { emphasisCssColor, ORIGIN_COLOR, paintOriginAxes, strokeScreenPath } from '@purrametric/viewer/api';
+import { emphasisCssColor, ORIGIN_COLOR, paintOriginAxes, strokeScreenPath, vec3 } from '@purrametric/viewer/api';
 import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { BADGE_SIZE, constraintSymbol, drawBadge, inferenceSymbol } from './badges';
@@ -23,7 +23,7 @@ import type {
   ScreenSnapPoint,
 } from './screen-index';
 import type { Snap, SnapTarget } from './snap';
-import { onWorkPlane, type WorkPlane } from './space';
+import { inPlane, type WorkPlane, workPlaneAt } from './space';
 import type { ToolPreview } from './tools';
 
 /**
@@ -125,6 +125,8 @@ export interface SketchPaint {
   readonly grid: PlaneBounds | null;
   /** The work plane at the pointer in a 3D sketch while a tool places positions on it; none otherwise. */
   readonly workPlane: WorkPlaneMark | null;
+  /** The unit direction towards the viewer in the sketch's coordinates: +z in a planar sketch (see `DimensionPaint`). */
+  readonly facing: SketchPosition;
 }
 
 /**
@@ -242,7 +244,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       const label: SketchPosition | null =
         moved?.constraint === constraint.name
           ? moved.label
-          : dimension.label && [dimension.anchor[0] + dimension.label[0], dimension.anchor[1] + dimension.label[1], 0];
+          : dimension.label && vec3.add(dimension.anchor, dimension.label);
       const box = paintDimension(context, project, overlay.pixel, {
         dimension,
         text: paint.labels.dimension(constraint.constraint),
@@ -251,6 +253,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         selected,
         outlined: lit || selected,
         opposite: constraint.constraint.type === 'angle',
+        facing: paint.facing,
       });
       if (box) {
         labels.push({ constraint: constraint.name, box });
@@ -298,6 +301,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       selected: false,
       outlined: true,
       opposite: placing.candidate.constraint.type === 'angle',
+      facing: paint.facing,
     });
   }
   context.restore();
@@ -578,7 +582,7 @@ function drawWorkPlane(
     [1, 1],
     [-1, 1],
     [-1, -1],
-  ].map(([u = 0, v = 0]) => project(onWorkPlane(plane, at, [u * half, v * half])));
+  ].map(([u = 0, v = 0]) => project(inPlane(workPlaneAt(plane, at), [u * half, v * half])));
   stroke(context, corners, SKETCH_COLORS.inference, SNAP_MARK_WIDTH, false);
   const corner = corners[2];
   if (corner) {

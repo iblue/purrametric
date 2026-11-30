@@ -3,12 +3,13 @@
 // and draws the sketch with the tool's preview on the overlay.
 import type { ComposedView, NameId, Revived, SketchView, SnapPointView } from '@purrametric/protocol';
 import { type Op, type SketchPosition, viewObjects, viewPolylines } from '@purrametric/store';
-import type { OverlayContext, PickKind, ScreenPoint } from '@purrametric/viewer/api';
+import { type OverlayContext, type PickKind, type ScreenPoint, vec3 } from '@purrametric/viewer/api';
 
 import { translate } from '../../i18n/i18n';
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
 import { PRIMARY_BUTTON } from '../controller';
 import type { PlaneBounds } from './grid';
+import { dimensionPlane } from './dimension-geometry';
 import { directionsAt, directionsOf, directionsOn, nearestLines, type OutsideCurves, pathsOf } from './guides';
 import { sketchLabels } from './labels';
 import { paintSketch } from './painter';
@@ -30,12 +31,14 @@ import {
   axisNear,
   axisVector,
   nextWorkPlane,
-  onWorkPlane,
+  inPlane,
+  planeFrame,
+  type SketchPlane,
   shownWorkPlane,
   sketchToWorld,
   sketchToWorldVector,
   type WorkPlane,
-  workFrame,
+  workPlaneAt,
   worldToSketch,
   worldToSketchVector,
 } from './space';
@@ -135,20 +138,32 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   const throughOf = (open: Revived<SketchView>): SketchPosition =>
     tool.anchor() ?? tool.held(lookupOf(open)) ?? [0, 0, 0];
 
+  /** The direction towards the viewer in the coordinates of the open sketch: +z in a planar one, which faces it. */
+  const facingOf = (open: Revived<SketchView>): SketchPosition =>
+    open.space === 'planar' ? [0, 0, 1] : vec3.scale(viewOf(open), -1);
+
   /**
-   * Turns a screen position into the open sketch's coordinates: onto its plane, or in a 3D sketch onto the work plane
-   * through the anchor (see `throughOf`).
+   * The plane a free position of a 3D sketch goes on: that of the dimension whose label the tool places (see
+   * `dimensionPlane`), else the work plane through the anchor (see `throughOf`).
+   */
+  const planeOf = (open: Revived<SketchView>): SketchPlane => {
+    const placing = tool.labelOf(lookupOf(open));
+    return placing === null ? workPlaneAt(workPlaneOf(open), throughOf(open)) : dimensionPlane(placing, facingOf(open));
+  };
+
+  /**
+   * Turns a screen position into the open sketch's coordinates: onto its plane, or in a 3D sketch onto the plane of
+   * the tool (see `planeOf`).
    */
   const toSketchOf = (open: Revived<SketchView>): ToSketch => {
     if (open.space === 'planar') {
       return (at: ScreenPoint) => viewer.pointInFrame(at, open.frame);
     }
-    const plane = workPlaneOf(open);
-    const through = throughOf(open);
-    const frame = workFrame(open.frame, plane, through);
+    const plane = planeOf(open);
+    const frame = planeFrame(open.frame, plane);
     return (at: ScreenPoint) => {
       const local = viewer.pointInFrame(at, frame);
-      return local && onWorkPlane(plane, through, [local[0], local[1]]);
+      return local && inPlane(plane, [local[0], local[1]]);
     };
   };
 
@@ -573,6 +588,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         snapPoints,
         snap: tool.marksSnap() ? cursor : null,
         grid: ui.getState().gridShown && open.space === 'planar' ? shownBounds(overlay, open) : null,
+        facing: facingOf(open),
         // A free position lies on the work plane, which the mark shows; on a point, an axis or a curve it does not.
         workPlane:
           open.space === 'spatial' && tool.marksSnap() && cursor?.target.kind === 'free' && cursor.inference === null

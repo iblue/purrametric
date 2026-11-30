@@ -1811,14 +1811,10 @@ enum SplineEndsFile {
 impl SplineEndsFile {
     /// The file form of the ends of a spline of a sketch of `space`.
     fn of(ends: CubicEnds<Vec3>, space: SketchSpace) -> SplineEndsFile {
-        let coordinates = |d: Vec3| match space {
-            SketchSpace::Planar => vec![d.x, d.y],
-            SketchSpace::Spatial => vec![d.x, d.y, d.z],
-        };
         match ends {
             CubicEnds::Open([start, end]) => SplineEndsFile::Open {
-                start: start.map(coordinates),
-                end: end.map(coordinates),
+                start: start.map(|d| sketch_coordinates(d, space)),
+                end: end.map(|d| sketch_coordinates(d, space)),
             },
             CubicEnds::Closed => SplineEndsFile::Closed,
         }
@@ -1827,25 +1823,35 @@ impl SplineEndsFile {
     /// The kernel's ends of a spline of a sketch of `space`: in a planar sketch the derivatives in its plane (z = 0).
     ///
     /// # Errors
-    /// [`Refusal::BadRequest`] for a derivative that has not two coordinates in a planar sketch and three in a
-    /// spatial one.
+    /// [`Refusal::BadRequest`] for a derivative that has not the coordinates of its sketch ([`sketch_vector`]).
     fn ends(&self, space: SketchSpace) -> Result<CubicEnds<Vec3>, Refusal> {
-        let derivative = |d: &Option<Vec<f64>>| -> Result<Option<Vec3>, Refusal> {
-            let Some(d) = d else {
-                return Ok(None);
-            };
-            match (space, d.as_slice()) {
-                (SketchSpace::Planar, &[x, y]) => Ok(Some(Vec3::new(x, y, 0.0))),
-                (SketchSpace::Spatial, &[x, y, z]) => Ok(Some(Vec3::new(x, y, z))),
-                _ => Err(Refusal::BadRequest(format!(
-                    "the derivative {d:?} at the end of a spline has not the coordinates of its sketch"
-                ))),
-            }
-        };
+        let derivative = |d: &Option<Vec<f64>>| d.as_deref().map(|d| sketch_vector(d, space)).transpose();
         Ok(match self {
             SplineEndsFile::Open { start, end } => CubicEnds::Open([derivative(start)?, derivative(end)?]),
             SplineEndsFile::Closed => CubicEnds::Closed,
         })
+    }
+}
+
+/// A vector of a sketch of `space` as the file keeps it: x and y in a planar sketch, x, y and z in a spatial one.
+fn sketch_coordinates(v: Vec3, space: SketchSpace) -> Vec<f64> {
+    match space {
+        SketchSpace::Planar => vec![v.x, v.y],
+        SketchSpace::Spatial => vec![v.x, v.y, v.z],
+    }
+}
+
+/// The vector of a sketch of `space` from its coordinates in the file, the inverse of [`sketch_coordinates`].
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for coordinates that are not two in a planar sketch and three in a spatial one.
+fn sketch_vector(coordinates: &[f64], space: SketchSpace) -> Result<Vec3, Refusal> {
+    match (space, coordinates) {
+        (SketchSpace::Planar, &[x, y]) => Ok(Vec3::new(x, y, 0.0)),
+        (SketchSpace::Spatial, &[x, y, z]) => Ok(Vec3::new(x, y, z)),
+        _ => Err(Refusal::BadRequest(format!(
+            "the vector {coordinates:?} of a sketch of the file has not the coordinates of its sketch"
+        ))),
     }
 }
 
@@ -1855,10 +1861,10 @@ impl SplineEndsFile {
 struct ConstraintFile {
     name: NameIndex,
     condition: ConditionFile,
-    /// Where its label is, relative to the anchor of the dimension; missing for a label never placed, and in files
-    /// written before labels were kept.
+    /// Where its label is, relative to the anchor of the dimension, in the coordinates of its sketch
+    /// ([`sketch_coordinates`]); missing for a label never placed, and in files written before labels were kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    label: Option<[f64; 2]>,
+    label: Option<Vec<f64>>,
 }
 
 /// The condition of a constraint, one variant per constraint of the kernel's sketch, on indices of names.
@@ -2958,7 +2964,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
             .map(|c| ConstraintFile {
                 name: table.name(&c.name),
                 condition: condition_file(&c.constraint, &mut |n| table.name(n)),
-                label: c.label.map(<[f64; 2]>::from),
+                label: c.label.map(|l| sketch_coordinates(l, content.space)),
             })
             .collect(),
     }
@@ -4371,7 +4377,11 @@ impl NameReader<'_> {
             .constraints
             .iter()
             .map(|c| {
-                let label = c.label.map(label_of).transpose()?;
+                let label = c
+                    .label
+                    .as_deref()
+                    .map(|l| label_of(sketch_vector(l, space)?.into(), space))
+                    .transpose()?;
                 Ok(ContentConstraint {
                     name: unique(self.at(c.name)?)?,
                     constraint: self.condition(&c.condition)?,

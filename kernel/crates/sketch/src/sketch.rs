@@ -4,7 +4,7 @@
 use pm_arena::{Arena, PersistentMap};
 use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::Vec3;
 
 use crate::analysis::SketchAnalysis;
 use crate::constraint::{Constraint, SketchConstraint};
@@ -547,7 +547,7 @@ impl Sketch {
     }
 
     /// Places the label of a constraint (see [`SketchConstraint::label`]).
-    pub(crate) fn set_label(&mut self, id: ConstraintId, label: Option<Vec2>) {
+    pub(crate) fn set_label(&mut self, id: ConstraintId, label: Option<Vec3>) {
         self.constraints.get_mut(id).label = label;
     }
 

@@ -5,11 +5,12 @@
 // chooses among them by where the pointer is, as it chooses what to hover.
 import type { DimensionCandidate, NameId, Revived, SketchDerivationView } from '@purrametric/protocol';
 import { named, type Op, type SketchPosition } from '@purrametric/store';
-import type { ScreenPoint } from '@purrametric/viewer/api';
+import { type ScreenPoint, vec3 } from '@purrametric/viewer/api';
 
 import type { ValueRange } from '../../features/expression';
 
-import { inSector, onPlane, scale, sub } from './planar';
+import { inSectorAbout } from './dimension-geometry';
+import { AXES } from './space';
 import type { OpConstraint, ViewConstraint } from './sketch-model';
 
 /** A dimension of the sketch as the kernel sends it. */
@@ -159,6 +160,9 @@ export function dimensionOps(draft: DimensionDraft, value: number): readonly Op[
 /** A dimension the kernel offers for a pick, measured. */
 export type Candidate = Revived<DimensionCandidate>;
 
+/** The distances along the x, y and z axis of the sketch, by the index of the axis. */
+const AXIS_DISTANCES = ['horizontalDistance', 'verticalDistance', 'depthDistance'] as const;
+
 /** Whether `at` lies strictly between `p` and `q`. */
 function between(p: number, q: number, at: number): boolean {
   return Math.min(p, q) < at && at < Math.max(p, q);
@@ -184,18 +188,21 @@ export function chooseCandidate(candidates: readonly Candidate[], cursor: Sketch
   const aligned = of('pointPointDistance');
   const linear = aligned?.dimension.geometry;
   if (aligned !== undefined && linear?.type === 'linear') {
-    const inX = between(linear.a[0], linear.b[0], cursor[0]);
-    const inY = between(linear.a[1], linear.b[1], cursor[1]);
-    const chosen = inX && !inY ? of('horizontalDistance') : inY && !inX ? of('verticalDistance') : aligned;
-    return chosen ?? aligned;
+    const inside = AXES.filter((axis) => between(linear.a[axis], linear.b[axis], cursor[axis])).map(
+      (axis) => AXIS_DISTANCES[axis],
+    );
+    const [only] = inside;
+    return (inside.length === 1 && only !== undefined ? of(only) : aligned) ?? aligned;
   }
   const angle = candidates.find((c) => c.constraint.type === 'angle' && !c.constraint.supplementary);
   const supplement = candidates.find((c) => c.constraint.type === 'angle' && c.constraint.supplementary);
   const sector = angle?.dimension.geometry;
   if (angle !== undefined && supplement !== undefined && sector?.type === 'angular') {
-    const w = sub(onPlane(cursor), sector.vertex);
-    const opposite = scale(sector.from, -1);
-    return inSector(w, sector.from, sector.sweep) || inSector(w, opposite, sector.sweep) ? angle : supplement;
+    const { vertex, from, sweep, normal } = sector;
+    const w = vec3.sub(cursor, vertex);
+    return inSectorAbout(w, from, sweep, normal) || inSectorAbout(w, vec3.scale(from, -1), sweep, normal)
+      ? angle
+      : supplement;
   }
   return first;
 }
@@ -239,7 +246,7 @@ export function placementOps(candidate: Candidate, label: SketchPosition): reado
     {
       type: 'setLabel',
       constraint: { type: 'created', op: 0, index: 0 },
-      label: sub(onPlane(label), dimension.anchor),
+      label: vec3.sub(label, dimension.anchor),
     },
   ];
 }

@@ -70,9 +70,9 @@ export const TEST_SKETCH: Revived<SketchView> = {
       constraint: { type: 'pointPointDistance', a: 1, b: 2, value: 10 },
       dimension: {
         value: 10,
-        geometry: { type: 'linear', a: [0, 0], b: [10, 0], axis: null },
-        anchor: [5, 0],
-        label: [0, -3],
+        geometry: { type: 'linear', a: [0, 0, 0], b: [10, 0, 0], axis: null },
+        anchor: [5, 0, 0],
+        label: [0, -3, 0],
       },
     },
   ],

@@ -7,55 +7,65 @@
 //! arc in its direction), through the same functions.
 
 use pm_naming::Name;
-use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, classify};
+use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify};
 
 use crate::PARALLEL_SINE;
 use crate::constraint::{Constraint, ValueConstraint};
+use crate::curve::arc_normal;
 use crate::entity::{EntityGeometry, RoundEntity};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, SketchObject, SketchPointId};
-use crate::quantity::{angle_between, arc_counterclockwise, opening};
-use crate::sketch::Sketch;
+use crate::quantity::{angle_about, angle_between, angle_in_space, arc_counterclockwise, opening};
+use crate::sketch::{Sketch, SketchSpace};
 
-/// Where a dimension lies, in the sketch's coordinates.
+/// Where a dimension lies, in the sketch's coordinates: in a planar sketch in its plane (z = 0), in a spatial one in
+/// space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DimensionGeometry {
-    /// A distance between the points `a` and `b`: along `axis` (the unit x or y axis of the sketch) for a horizontal
-    /// or vertical distance, along the line from `a` to `b` without one. For a distance from a line, `b` is the foot
+    /// A distance between the points `a` and `b`: along `axis` (the unit x, y or, in space, z axis of the sketch) for a
+    /// distance in x, y or z, along the line from `a` to `b` without one. For a distance from a line, `b` is the foot
     /// of `a` on it.
     Linear {
         /// The first point.
-        a: Vec2,
+        a: Vec3,
         /// The second point.
-        b: Vec2,
+        b: Vec3,
         /// The axis the distance is measured along, if not along a to b.
-        axis: Option<Vec2>,
+        axis: Option<Vec3>,
     },
-    /// The radius or diameter of a circle or an arc.
+    /// The radius or diameter of a circle or an arc, in the plane through `center` across `normal`.
     Radial {
         /// The centre.
-        center: Vec2,
+        center: Vec3,
         /// The radius.
         radius: f64,
         /// Whether the dimension is the diameter.
         diameter: bool,
+        /// The unit normal of the plane of the circle or the arc: +z of the sketch in a planar sketch, the normal of
+        /// the arc in space.
+        normal: Vec3,
     },
-    /// An angle at `vertex`: from the unit direction `from`, turning by `sweep` (counterclockwise if positive). The
-    /// opposite sector, from −`from` by the same sweep, has the same angle.
+    /// An angle at `vertex`: from the unit direction `from`, turning about `normal` by `sweep` (counterclockwise seen
+    /// from the normal if positive). The opposite sector, from −`from` by the same sweep, has the same angle. In a
+    /// planar sketch the normal is +z of the sketch and the sweep signed; in space the normal is that of the plane of
+    /// the angle, in which it turns by a positive sweep.
     Angular {
-        /// The vertex: the intersection of two lines, the centre of an arc.
-        vertex: Vec2,
+        /// The vertex: the intersection of two lines (in space, the middle between their nearest points), the centre
+        /// of an arc.
+        vertex: Vec3,
         /// The direction the sector starts at.
-        from: Vec2,
+        from: Vec3,
         /// The signed angle of the sector, in rad.
         sweep: f64,
+        /// The unit normal the sector turns about.
+        normal: Vec3,
     },
 }
 
 impl DimensionGeometry {
     /// The point the label of the dimension is placed relative to (see [`crate::SketchConstraint::label`]): the middle
     /// of a distance, the centre of a circle, the vertex of an angle.
-    pub fn anchor(&self) -> Vec2 {
+    pub fn anchor(&self) -> Vec3 {
         match *self {
             DimensionGeometry::Linear { a, b, .. } => (a + b) * 0.5,
             DimensionGeometry::Radial { center, .. } => center,
@@ -168,7 +178,7 @@ impl Sketch {
             // Lines within the sine a user takes for parallel are offered their distance, not their angle. A line
             // whose ends lie on each other has no direction and is offered the angles, as one at an angle.
             let parallel = match (self.direction(la).normalized(), self.direction(lb).normalized()) {
-                (Some(da), Some(db)) => match classify(da.cross(db), PARALLEL_SINE) {
+                (Some(da), Some(db)) => match classify(da.cross(db).length(), PARALLEL_SINE) {
                     Comparison::Within => true,
                     Comparison::Less | Comparison::Greater => false,
                 },
@@ -202,7 +212,8 @@ impl Sketch {
         }
     }
 
-    /// The aligned, horizontal and vertical distance between two points, those of no extent left out.
+    /// The aligned distance between two points and their distances in x, y and z, those of no extent left out (in a
+    /// planar sketch the one in z always).
     fn distances(&self, a: SketchPointId, b: SketchPointId) -> Vec<ValueConstraint<SketchPointId, EntityId>> {
         use ValueConstraint as V;
         let (p, q) = (self.at(a), self.at(b));
@@ -221,6 +232,9 @@ impl Sketch {
         }
         if extends(d.y) {
             candidates.push(V::VerticalDistance { a, b, value: 0.0 });
+        }
+        if extends(d.z) {
+            candidates.push(V::DepthDistance { a, b, value: 0.0 });
         }
         candidates
     }
@@ -251,7 +265,7 @@ impl Sketch {
     /// The points and entities of the dimension exist and have the kinds it needs.
     pub(crate) fn measure_value(&self, v: &ValueConstraint<SketchPointId, EntityId>) -> MeasuredDimension {
         use ValueConstraint as V;
-        let linear = |a: Vec2, b: Vec2, axis: Option<Vec2>| {
+        let linear = |a: Vec3, b: Vec3, axis: Option<Vec3>| {
             let value = match axis {
                 Some(axis) => (b - a).dot(axis).abs(),
                 None => (b - a).length(),
@@ -261,23 +275,12 @@ impl Sketch {
                 geometry: DimensionGeometry::Linear { a, b, axis },
             }
         };
+        let planar = self.space() == SketchSpace::Planar;
         match *v {
             V::PointPointDistance { a, b, .. } => linear(self.at(a), self.at(b), None),
-            V::HorizontalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec2::X)),
-            V::VerticalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec2::Y)),
-            V::DepthDistance { a, b, .. } => {
-                // The dimension lies along z, across the plane its geometry is drawn in: the value is the distance in
-                // z, the geometry that of the two points.
-                let (pa, pb) = (self.point(a).position, self.point(b).position);
-                MeasuredDimension {
-                    value: (pb.z - pa.z).abs(),
-                    geometry: DimensionGeometry::Linear {
-                        a: pa.xy(),
-                        b: pb.xy(),
-                        axis: None,
-                    },
-                }
-            }
+            V::HorizontalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec3::X)),
+            V::VerticalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec3::Y)),
+            V::DepthDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec3::Z)),
             V::PointLineDistance { point, line, .. } => {
                 let p = self.at(point);
                 linear(p, self.foot(p, line), None)
@@ -294,51 +297,76 @@ impl Sketch {
             } => {
                 let da = self.direction(line_a);
                 let db = self.direction(line_b) * if supplementary { -1.0 } else { 1.0 };
-                let (sweep, _, _) = angle_between(da, db);
+                let from = da * (1.0 / da.length());
+                let vertex = self.vertex(line_a, line_b);
+                let (value, sweep, normal) = if planar {
+                    let (sweep, _, _) = angle_between(da.xy(), db.xy());
+                    (sweep.abs(), sweep, Vec3::Z)
+                } else {
+                    let (angle, _, _) = angle_in_space(da, db);
+                    // Lines along one direction span no plane: any one through the first holds the angle of 0 or π.
+                    let normal = da.cross(db).normalized().unwrap_or_else(|| from.any_perpendicular());
+                    (angle, angle, normal)
+                };
                 MeasuredDimension {
-                    value: sweep.abs(),
+                    value,
                     geometry: DimensionGeometry::Angular {
-                        vertex: self.vertex(line_a, line_b),
-                        from: da * (1.0 / da.length()),
+                        vertex,
+                        from,
                         sweep,
+                        normal,
                     },
                 }
             }
             V::Radius { circle, .. } | V::Diameter { circle, .. } => {
                 let diameter = matches!(v, V::Diameter { .. });
-                let (center, radius) = self.round(circle);
+                let (center, radius, normal) = self.round(circle);
                 MeasuredDimension {
                     value: if diameter { 2.0 * radius } else { radius },
                     geometry: DimensionGeometry::Radial {
                         center,
                         radius,
                         diameter,
+                        normal,
                     },
                 }
             }
             V::ArcAngle { arc, .. } => {
                 let a = self.entity(arc).geometry.arc();
                 let (c, s, m, e) = (self.at(a.center), self.at(a.start), self.at(a.mid), self.at(a.end));
-                let sign = if arc_counterclockwise(s, m, e) { 1.0 } else { -1.0 };
-                let (beta, _, _) = angle_between(s - c, e - c);
-                let open = opening(sign * beta);
-                let from = s - c;
+                let from = (s - c) * (1.0 / (s - c).length());
+                let (open, sweep, normal) = if planar {
+                    let sign = if arc_counterclockwise(s.xy(), m.xy(), e.xy()) {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    let (beta, _, _) = angle_between((s - c).xy(), (e - c).xy());
+                    let open = opening(sign * beta);
+                    (open, sign * open, Vec3::Z)
+                } else {
+                    // The arc turns about its normal by its opening, from start through mid to end.
+                    let normal = arc_normal(s, m, e).expect("an arc of a solved sketch has three points off one line");
+                    let (beta, _, _, _) = angle_about(s - c, e - c, normal);
+                    let open = opening(beta);
+                    (open, open, normal)
+                };
                 MeasuredDimension {
                     value: open,
                     geometry: DimensionGeometry::Angular {
                         vertex: c,
-                        from: from * (1.0 / from.length()),
-                        sweep: sign * open,
+                        from,
+                        sweep,
+                        normal,
                     },
                 }
             }
         }
     }
 
-    /// The position of a point in the plane.
-    fn at(&self, p: SketchPointId) -> Vec2 {
-        let v = self.point(p).position;
-        v.xy()
+    /// The position of a point.
+    fn at(&self, p: SketchPointId) -> Vec3 {
+        self.point(p).position
     }
 
     /// The start and end of a line.
@@ -348,41 +376,48 @@ impl Sketch {
     }
 
     /// The direction of a line, from its start to its end.
-    fn direction(&self, e: EntityId) -> Vec2 {
+    fn direction(&self, e: EntityId) -> Vec3 {
         let (s, end) = self.line_ends(e);
         self.at(end) - self.at(s)
     }
 
     /// The foot of a point on the straight line through a line.
-    fn foot(&self, p: Vec2, line: EntityId) -> Vec2 {
+    fn foot(&self, p: Vec3, line: EntityId) -> Vec3 {
         let s = self.at(self.line_ends(line).0);
         let d = self.direction(line);
         s + d * ((p - s).dot(d) / d.dot(d))
     }
 
-    /// The intersection of the straight lines through two lines; the start of the first for parallel ones, i.e.
-    /// parallel within the linear resolution over the extent of their ends, where the measurement does not place the
-    /// intersection.
-    fn vertex(&self, a: EntityId, b: EntityId) -> Vec2 {
+    /// Where the straight lines through two lines meet; in space, where they pass each other, the middle between their
+    /// nearest points. For lines without a direction or parallel within the linear resolution over their extent, the
+    /// start of the first.
+    fn vertex(&self, a: EntityId, b: EntityId) -> Vec3 {
         let (pa, da) = (self.at(self.line_ends(a).0), self.direction(a));
         let (pb, db) = (self.at(self.line_ends(b).0), self.direction(b));
         let (Some(ua), Some(ub)) = (da.normalized(), db.normalized()) else {
             return pa;
         };
-        let extent = Box2::from_points([pa, pa + da, pb, pb + db]).diagonal();
+        let extent = Box3::from_points([pa, pa + da, pb, pb + db]).diagonal();
         if ua.is_parallel_within(ub, extent, LINEAR_RESOLUTION) {
             return pa;
         }
-        pa + da * ((pb - pa).cross(db) / da.cross(db))
+        let (s, t) = Vec3::nearest_on_lines(pa, da, pb, db);
+        (pa + da * s + pb + db * t) * 0.5
     }
 
-    /// The centre and the radius of a circle or an arc.
-    fn round(&self, e: EntityId) -> (Vec2, f64) {
+    /// The centre, the radius and the unit normal of the plane of a circle or an arc: +z of the sketch in a planar
+    /// sketch, the normal of an arc in space.
+    fn round(&self, e: EntityId) -> (Vec3, f64, Vec3) {
         match self.entity(e).geometry.round() {
-            RoundEntity::Circle(c) => (self.at(c.center), c.radius),
+            RoundEntity::Circle(c) => (self.at(c.center), c.radius, Vec3::Z),
             RoundEntity::Arc(a) => {
                 let center = self.at(a.center);
-                (center, (self.at(a.start) - center).length())
+                let normal = match self.space() {
+                    SketchSpace::Planar => Vec3::Z,
+                    SketchSpace::Spatial => arc_normal(self.at(a.start), self.at(a.mid), self.at(a.end))
+                        .expect("an arc of a solved sketch has three points off one line"),
+                };
+                (center, (self.at(a.start) - center).length(), normal)
             }
         }
     }
@@ -454,7 +489,7 @@ mod tests {
         let geometry = s.dimension_candidates(&[c[1][0].clone()]).expect("known")[0]
             .measured
             .geometry;
-        assert_eq!(geometry.anchor(), Vec2::new(1.0, 1.0));
+        assert_eq!(geometry.anchor(), Vec3::new(1.0, 1.0, 0.0));
     }
 
     #[test]
@@ -471,8 +506,8 @@ mod tests {
         assert_eq!(
             candidates[0].measured.geometry,
             DimensionGeometry::Linear {
-                a: Vec2::new(4.0, 3.0),
-                b: Vec2::new(4.0, 0.0),
+                a: Vec3::new(4.0, 3.0, 0.0),
+                b: Vec3::new(4.0, 0.0, 0.0),
                 axis: None
             }
         );
@@ -493,10 +528,16 @@ mod tests {
         let candidates = s
             .dimension_candidates(&[c[2][0].clone(), c[5][0].clone()])
             .expect("known");
-        let DimensionGeometry::Angular { vertex, from, sweep } = candidates[1].measured.geometry else {
+        let DimensionGeometry::Angular {
+            vertex,
+            from,
+            sweep,
+            normal,
+        } = candidates[1].measured.geometry
+        else {
             panic!("an angle");
         };
-        assert_eq!((vertex, from), (Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)));
+        assert_eq!((vertex, from, normal), (Vec3::ZERO, Vec3::X, Vec3::Z));
         // To the reverse of the second line: clockwise by 135°.
         assert!((sweep + 3.0 * PI / 4.0).abs() < 1e-12, "{sweep}");
         assert!(close(

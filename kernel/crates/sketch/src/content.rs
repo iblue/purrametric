@@ -7,7 +7,7 @@
 
 use pm_geometry::Frame;
 use pm_naming::{Name, NameCounters, Reference};
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::Vec3;
 
 use crate::constraint::Constraint;
 use crate::derivation::{Derivation, DerivationKind};
@@ -61,7 +61,7 @@ pub struct ContentConstraint {
     /// The condition.
     pub constraint: Constraint<Name, Name>,
     /// Where its label is (see [`crate::SketchConstraint::label`]).
-    pub label: Option<Vec2>,
+    pub label: Option<Vec3>,
 }
 
 /// Everything a sketch consists of besides its name and frame, by name.

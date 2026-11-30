@@ -681,3 +681,69 @@ fn the_content_of_a_spatial_sketch_keeps_its_space_and_its_heights() {
     assert_eq!(again.space(), SketchSpace::Spatial);
     assert!(position(&again, &c[1][0]).coincides(Vec3::new(4.0, 3.0, 7.0), SOLVED));
 }
+
+#[test]
+fn a_line_in_space_offers_its_length_and_its_distances_in_x_y_and_z() {
+    let (s, c) = build(&two_lines());
+    let candidates = s.dimension_candidates(&[c[2][0].clone()]).expect("known");
+    let values: Vec<f64> = candidates.iter().map(|d| d.measured.value).collect();
+    // From (1, 2, 3) to (4, 3, 7): aligned √26, then 3, 1 and 4.
+    assert_eq!(values.len(), 4);
+    assert!((values[0] - pm_numerics::sqrt(26.0)).abs() < SOLVED);
+    assert_eq!(&values[1..], &[3.0, 1.0, 4.0]);
+    let crate::dimension::DimensionGeometry::Linear { a, b, axis } = candidates[3].measured.geometry else {
+        panic!("a distance");
+    };
+    assert_eq!(
+        (a, b, axis),
+        (Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 3.0, 7.0), Some(Vec3::Z))
+    );
+}
+
+#[test]
+fn skew_lines_measure_their_angle_unsigned_at_the_middle_between_their_nearest_points() {
+    let mut edits = line_edits(0, Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 0.0, 0.0));
+    edits.extend(line_edits(3, Vec3::new(2.0, -1.0, 6.0), Vec3::new(2.0, 3.0, 6.0)));
+    let (s, c) = build(&edits);
+    let candidates = s
+        .dimension_candidates(&[c[2][0].clone(), c[5][0].clone()])
+        .expect("known");
+    let crate::dimension::DimensionGeometry::Angular {
+        vertex,
+        from,
+        sweep,
+        normal,
+    } = candidates[0].measured.geometry
+    else {
+        panic!("an angle");
+    };
+    assert!((candidates[0].measured.value - PI / 2.0).abs() < SOLVED);
+    assert!(vertex.coincides(Vec3::new(2.0, 0.0, 3.0), SOLVED), "{vertex:?}");
+    assert_eq!(from, Vec3::X);
+    assert!(
+        (sweep - PI / 2.0).abs() < SOLVED && normal.coincides(Vec3::Z, SOLVED),
+        "{sweep} {normal:?}"
+    );
+}
+
+#[test]
+fn an_arc_in_space_measures_its_opening_about_its_normal_and_its_radius_in_its_plane() {
+    let (s, c) = build(&tilted_arc_edits(0, 0.0, 2.0, None));
+    let candidates = s.dimension_candidates(&[c[4][0].clone()]).expect("known");
+    let normal = arc_normal(&s, &c[4][0]);
+    let crate::dimension::DimensionGeometry::Radial { normal: across, .. } = candidates[0].measured.geometry else {
+        panic!("a radius");
+    };
+    assert!(across.coincides(normal, SOLVED));
+    let crate::dimension::DimensionGeometry::Angular {
+        vertex,
+        sweep,
+        normal: about,
+        ..
+    } = candidates[2].measured.geometry
+    else {
+        panic!("an opening");
+    };
+    assert!((candidates[2].measured.value - 2.0).abs() < SOLVED && (sweep - 2.0).abs() < SOLVED);
+    assert!(about.coincides(normal, SOLVED) && vertex.coincides(Vec3::new(1.0, 2.0, 3.0), SOLVED));
+}

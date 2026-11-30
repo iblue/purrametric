@@ -14,7 +14,7 @@ use std::convert::Infallible;
 use std::f64::consts::{PI, TAU};
 
 use pm_naming::Name;
-use pm_numerics::{Vec2, compare_exact};
+use pm_numerics::{Vec3, compare_exact};
 
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
@@ -30,9 +30,9 @@ pub struct SketchConstraint {
     /// The condition.
     pub constraint: Constraint<SketchPointId, EntityId>,
     /// Where its label is, as the offset from the anchor of the dimension (see
-    /// [`crate::DimensionGeometry::anchor`]) in the sketch's coordinates, so that the label moves with the geometry;
-    /// none until the user places it. The solver ignores it.
-    pub label: Option<Vec2>,
+    /// [`crate::DimensionGeometry::anchor`]) in the sketch's coordinates (z = 0 in a planar sketch), so that the
+    /// label moves with the geometry; none until the user places it. The solver ignores it.
+    pub label: Option<Vec3>,
 }
 
 /// A condition between points and entities: geometric, or a dimension with a value.

@@ -793,11 +793,11 @@ const LINE_CANDIDATES: readonly Candidate[] = (
     value: [5, 4, 3][i] ?? 0,
     geometry: {
       type: 'linear',
-      a: [0, 0],
-      b: [4, 3],
-      axis: [null, [1, 0] as [number, number], [0, 1] as [number, number]][i] ?? null,
+      a: [0, 0, 0],
+      b: [4, 3, 0],
+      axis: [null, [1, 0, 0] as const, [0, 1, 0] as const][i] ?? null,
     },
-    anchor: [2, 1.5],
+    anchor: [2, 1.5, 0],
     label: null,
   },
 }));
@@ -807,8 +807,14 @@ const ANGLE_CANDIDATES: readonly Candidate[] = [false, true].map((supplementary)
   constraint: { type: 'angle', lineA: LINE_1, lineB: 4, value: Math.PI / 2, supplementary },
   dimension: {
     value: Math.PI / 2,
-    geometry: { type: 'angular', vertex: [0, 0], from: [1, 0], sweep: supplementary ? -Math.PI / 2 : Math.PI / 2 },
-    anchor: [0, 0],
+    geometry: {
+      type: 'angular',
+      vertex: [0, 0, 0],
+      from: [1, 0, 0],
+      sweep: supplementary ? -Math.PI / 2 : Math.PI / 2,
+      normal: [0, 0, 1],
+    },
+    anchor: [0, 0, 0],
     label: null,
   },
 }));
@@ -840,6 +846,28 @@ describe('chooseCandidate', () => {
     expect([chosenSupplement([1, -1]), chosenSupplement([-1, 1])]).toEqual([true, true]);
   });
 
+  it('chooses in space the distance along the one axis the pointer lies between the points in, else aligned', () => {
+    const spatial: readonly Candidate[] = (
+      ['pointPointDistance', 'horizontalDistance', 'verticalDistance', 'depthDistance'] as const
+    ).map((type, i) => ({
+      constraint: { type, a: 1, b: 2, value: 1 },
+      dimension: {
+        value: 1,
+        geometry: {
+          type: 'linear',
+          a: [0, 0, 0],
+          b: [4, 3, 6],
+          axis: [null, [1, 0, 0] as const, [0, 1, 0] as const, [0, 0, 1] as const][i] ?? null,
+        },
+        anchor: [2, 1.5, 3],
+        label: null,
+      },
+    }));
+    expect(kindOf(chooseCandidate(spatial, [9, 9, 2]))).toBe('depthDistance');
+    expect(kindOf(chooseCandidate(spatial, [2, 9, 9]))).toBe('horizontalDistance');
+    expect(kindOf(chooseCandidate(spatial, [2, 1, 9]))).toBe('pointPointDistance');
+  });
+
   it('has none without candidates', () => {
     expect(chooseCandidate([], [0, 0, 0])).toBeNull();
   });
@@ -858,7 +886,7 @@ describe('placementOps', () => {
           value: 5,
         },
       },
-      { type: 'setLabel', constraint: { type: 'created', op: 0, index: 0 }, label: [0, 4.5] },
+      { type: 'setLabel', constraint: { type: 'created', op: 0, index: 0 }, label: [0, 4.5, 0] },
     ]);
   });
 });

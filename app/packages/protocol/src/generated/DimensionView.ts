@@ -18,8 +18,8 @@ geometry: DimensionGeometryView,
  * The point its label is placed relative to: the middle of a distance, the centre of a circle, the vertex of an
  * angle.
  */
-anchor: [number, number], 
+anchor: [number, number, number], 
 /**
  * Where the user put its label, as the offset from `anchor`; none until placed.
  */
-label: [number, number] | null, };
+label: [number, number, number] | null, };

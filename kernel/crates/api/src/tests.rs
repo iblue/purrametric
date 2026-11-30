@@ -2001,7 +2001,7 @@ fn a_dimension_candidate_is_added_with_its_label_and_kept_in_the_file() {
     assert_eq!(candidates.len(), 2, "aligned and horizontal, no vertical extent");
     let aligned = &candidates[0];
     assert_eq!(aligned.dimension.value, 20.0);
-    assert_eq!(aligned.dimension.anchor, [10.0, 0.0]);
+    assert_eq!(aligned.dimension.anchor, [10.0, 0.0, 0.0]);
     let ConstraintSpec::PointPointDistance { a, b, value } = aligned.constraint else {
         panic!("the aligned distance first")
     };
@@ -2015,13 +2015,21 @@ fn a_dimension_candidate_is_added_with_its_label_and_kept_in_the_file() {
             SketchOp::AddConstraint { constraint },
             SketchOp::SetLabel {
                 constraint: created(0),
-                label: [0.0, -5.0],
+                label: [0.0, -5.0, 0.0],
             },
         ],
     }));
     let added = dimensioned.constraints.last().expect("the dimension");
     let dimension = added.dimension.as_ref().expect("a dimension");
-    assert_eq!((dimension.value, dimension.label), (20.0, Some([0.0, -5.0])));
+    assert_eq!((dimension.value, dimension.label), (20.0, Some([0.0, -5.0, 0.0])));
+    // A label off the plane of a planar sketch is no label of it.
+    let off_plane = ui.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::SetLabel {
+            constraint: SketchRef::Name { name: added.name },
+            label: [0.0, -5.0, 1.0],
+        }],
+    });
+    assert!(matches!(off_plane, RequestError::BadRequest { .. }), "{off_plane:?}");
     assert!(
         dimensioned.constraints[0].dimension.is_none(),
         "a horizontal constraint is no dimension"
@@ -2051,7 +2059,7 @@ fn a_dimension_candidate_is_added_with_its_label_and_kept_in_the_file() {
         .iter()
         .find_map(|c| c.dimension.as_ref())
         .and_then(|d| d.label);
-    assert_eq!(label, Some([0.0, -5.0]));
+    assert_eq!(label, Some([0.0, -5.0, 0.0]));
 }
 
 #[test]
@@ -3261,6 +3269,27 @@ fn a_spatial_sketch_keeps_its_points_in_space_through_the_file() {
         ],
     }));
     assert!(drawn.regions.is_empty(), "a spatial sketch bounds no regions");
+    // The distance in z lies along z, its label anywhere in space.
+    let depth = drawn.created[4][0];
+    let (labelled, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::SetLabel {
+            constraint: SketchRef::Name { name: depth },
+            label: [3.0, -2.0, 1.0],
+        }],
+    }));
+    let dimension_of = |view: &SketchView| {
+        view.constraints
+            .iter()
+            .find(|c| c.name == depth)
+            .and_then(|c| c.dimension.clone())
+            .expect("the distance in z is a dimension")
+    };
+    let measured = dimension_of(&labelled);
+    let pm_protocol::sketch::DimensionGeometryView::Linear { a, b, axis } = measured.geometry else {
+        panic!("a distance")
+    };
+    assert_eq!((axis, measured.label), (Some([0.0, 0.0, 1.0]), Some([3.0, -2.0, 1.0])));
+    assert!((b[2] - a[2] - 12.0).abs() < 1e-6 && (measured.anchor[2] - (a[2] + b[2]) / 2.0).abs() < 1e-12);
     let (bottom, top) = (drawn.created[0][0], drawn.created[1][0]);
     let at = |view: &SketchView, point: NameId| view.points.iter().find(|p| p.name == point).expect("a point").position;
     let (b, t) = (at(&drawn, bottom), at(&drawn, top));
@@ -3288,6 +3317,11 @@ fn a_spatial_sketch_keeps_its_points_in_space_through_the_file() {
         heights,
         vec![b[2], 0.0, t[2]],
         "the origin and both points, at their heights"
+    );
+    assert_eq!(
+        dimension_of(&reopened).label,
+        Some([3.0, -2.0, 1.0]),
+        "the label in space"
     );
 }
 

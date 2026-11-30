@@ -131,8 +131,8 @@ pub enum SketchOp {
         /// The dimension.
         constraint: SketchRef,
         /// The offset of the label from the anchor of the dimension (see [`DimensionView::anchor`]), in the sketch's
-        /// coordinates.
-        label: [f64; 2],
+        /// coordinates (z = 0 in a planar sketch).
+        label: [f64; 3],
     },
     /// Take geometry from outside the sketch into it: faces (their edges), edges and vertices of the model before the
     /// sketch, entities and points of earlier sketches. Creates the derivation, then its entities, then its points.
@@ -879,9 +879,9 @@ pub struct DimensionView {
     pub geometry: DimensionGeometryView,
     /// The point its label is placed relative to: the middle of a distance, the centre of a circle, the vertex of an
     /// angle.
-    pub anchor: [f64; 2],
+    pub anchor: [f64; 3],
     /// Where the user put its label, as the offset from `anchor`; none until placed.
-    pub label: Option<[f64; 2]>,
+    pub label: Option<[f64; 3]>,
 }
 
 /// Where a dimension lies, in the sketch's coordinates.
@@ -889,34 +889,39 @@ pub struct DimensionView {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum DimensionGeometryView {
-    /// A distance between `a` and `b`: along `axis` (the unit x or y axis) for a horizontal or vertical distance,
-    /// along a to b without one. For a distance from a line, `b` is the foot of `a` on it.
+    /// A distance between `a` and `b`: along `axis` (the unit x, y or z axis) for a distance in x, y or z, along a to
+    /// b without one. For a distance from a line, `b` is the foot of `a` on it.
     Linear {
         /// The first point.
-        a: [f64; 2],
+        a: [f64; 3],
         /// The second point.
-        b: [f64; 2],
+        b: [f64; 3],
         /// The axis, if not along a to b.
-        axis: Option<[f64; 2]>,
+        axis: Option<[f64; 3]>,
     },
-    /// The radius or diameter of a circle or an arc.
+    /// The radius or diameter of a circle or an arc, in the plane across `normal`.
     Radial {
         /// The centre.
-        center: [f64; 2],
+        center: [f64; 3],
         /// The radius.
         radius: f64,
         /// Whether it is the diameter.
         diameter: bool,
+        /// The unit normal of its plane: +z in a planar sketch.
+        normal: [f64; 3],
     },
-    /// An angle at `vertex` from the unit direction `from`, turning by `sweep` (counterclockwise if positive); the
-    /// opposite sector, from the reverse of `from`, has the same angle.
+    /// An angle at `vertex` from the unit direction `from`, turning about `normal` by `sweep` (counterclockwise seen
+    /// from the normal if positive); the opposite sector, from the reverse of `from`, has the same angle. In a planar
+    /// sketch the normal is +z and the sweep signed, in space the sweep is positive.
     Angular {
         /// The vertex.
-        vertex: [f64; 2],
+        vertex: [f64; 3],
         /// The direction the sector starts at.
-        from: [f64; 2],
+        from: [f64; 3],
         /// The signed angle of the sector, in radians.
         sweep: f64,
+        /// The unit normal the sector turns about.
+        normal: [f64; 3],
     },
 }
 

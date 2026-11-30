@@ -34,6 +34,7 @@ function indexOf(previewed: boolean) {
     snap: null,
     grid: null,
     workPlane: null,
+    facing: [0, 0, 1],
   });
 }
 
@@ -52,6 +53,7 @@ describe('paintSketch', () => {
       snap: null,
       grid: null,
       workPlane: null,
+      facing: [0, 0, 1],
     });
     expect(index.snapPoints).toEqual([{ offered, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
   });
@@ -72,6 +74,7 @@ describe('paintSketch', () => {
       snap: null,
       grid: null,
       workPlane: null,
+      facing: [0, 0, 1],
     });
     expect(index.snapPoints).toEqual([{ offered, screen: { x: 10, y: 4 }, position: [3, 4, 0] }]);
   });
@@ -112,6 +115,7 @@ describe('paintSketch', () => {
           snap,
           grid: { minX: -10, maxX: 10, minY: -10, maxY: 10 },
           workPlane: { plane: 'yz', at: [1, 5, 0] },
+          facing: [0, 0, 1],
         }),
       ).not.toThrow();
     }
@@ -155,6 +159,7 @@ describe('the labels of constraints', () => {
       snap: null,
       grid: null,
       workPlane: null,
+      facing: [0, 0, 1],
     });
     expect(labels.map((label) => label.constraint)).toEqual([13, 14, 15, 16]);
     for (const [i, a] of labels.entries()) {

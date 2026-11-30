@@ -7,6 +7,7 @@ import type { NameId, Revived, SketchView } from '@purrametric/protocol';
 import { named, type Op, type Ref, type SketchBatch, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
+import type { DimensionGeometry } from './dimension-geometry';
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
 import type { OutsideCurves } from './guides';
 import type { OpConstraint, SketchLookup } from './sketch-model';
@@ -188,6 +189,11 @@ export interface SketchTool<S> {
    */
   held?(state: S, lookup: SketchLookup): SketchPosition | null;
   /**
+   * The dimension whose label the tool places now: a free position of a 3D sketch goes on its plane (see
+   * `dimensionPlane`) instead of the work plane; none if it places none.
+   */
+  labelOf?(state: S, lookup: SketchLookup): DimensionGeometry | null;
+  /**
    * Whether the tool draws a line from its anchor now, so that the directions and the tangent points and feet from the
    * anchor mean something, and what the line starts on. None if it draws none.
    */
@@ -209,6 +215,7 @@ export interface ToolInstance {
   preview(cursor: Snap | null): ToolPreview;
   anchor(): SketchPosition | null;
   held(lookup: SketchLookup): SketchPosition | null;
+  labelOf(lookup: SketchLookup): DimensionGeometry | null;
   /** See `SketchTool.lineFrom`. */
   lineFrom(): LineOrigin | null;
   /** See `SketchTool.excluded`. */
@@ -241,6 +248,7 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     preview: (cursor) => tool.preview(state, cursor),
     anchor: () => tool.anchor(state),
     held: (lookup) => tool.held?.(state, lookup) ?? null,
+    labelOf: (lookup) => tool.labelOf?.(state, lookup) ?? null,
     lineFrom: () => tool.lineFrom?.(state) ?? null,
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
     marksSnap: () => tool.marksSnap?.(state) ?? true,

@@ -5,7 +5,7 @@ use pm_analysis::prelude::*;
 use pm_analysis::{Element, Shape};
 use pm_geometry::{Curve, Line};
 use pm_naming::{EntityKind, Name, Reference};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify};
 use pm_sketch::DimensionGeometry;
 
 use crate::error::{FeatureError, ParameterError};
@@ -221,9 +221,7 @@ fn dimension_axis(input: &State, dimension: &Name) -> Result<Option<ChosenAxis>,
         .map(|(id, _)| id)
         .ok_or_else(missing)?;
     let measured = sketch.measure(id).ok_or_else(missing)?;
-    let frame = sketch.frame();
-    let place = frame.to_world();
-    let at = |p: Vec2| place.apply_point(Vec3::new(p.x, p.y, 0.0));
+    let place = sketch.frame().to_world();
     Ok(match measured.geometry {
         DimensionGeometry::Linear { a, b, axis } => {
             let along = match axis {
@@ -234,13 +232,17 @@ fn dimension_axis(input: &State, dimension: &Name) -> Result<Option<ChosenAxis>,
                 None => b - a,
             };
             place
-                .apply_vector(Vec3::new(along.x, along.y, 0.0))
+                .apply_vector(along)
                 .normalized()
-                .map(|direction| ChosenAxis::Line(Line::new(at(a), direction)))
+                .map(|direction| ChosenAxis::Line(Line::new(place.apply_point(a), direction)))
         }
-        DimensionGeometry::Radial { center, .. } | DimensionGeometry::Angular { vertex: center, .. } => {
-            Some(ChosenAxis::Line(Line::new(at(center), frame.z())))
-        }
+        DimensionGeometry::Radial { center, normal, .. }
+        | DimensionGeometry::Angular {
+            vertex: center, normal, ..
+        } => place
+            .apply_vector(normal)
+            .normalized()
+            .map(|direction| ChosenAxis::Line(Line::new(place.apply_point(center), direction))),
     })
 }
 

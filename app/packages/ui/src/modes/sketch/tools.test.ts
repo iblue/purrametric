@@ -895,8 +895,8 @@ const LINE_CANDIDATES: readonly Candidate[] = (['pointPointDistance', 'horizonta
   constraint: { type, a: 1, b: 2, value: 10 },
   dimension: {
     value: 10,
-    geometry: { type: 'linear', a: [0, 0], b: [10, 0], axis: type === 'horizontalDistance' ? [1, 0] : null },
-    anchor: [5, 0],
+    geometry: { type: 'linear', a: [0, 0, 0], b: [10, 0, 0], axis: type === 'horizontalDistance' ? [1, 0, 0] : null },
+    anchor: [5, 0, 0],
     label: null,
   },
 }));
@@ -927,7 +927,7 @@ describe('DIMENSION_TOOL', () => {
         type: 'addConstraint',
         constraint: { type: 'pointPointDistance', a: name(1), b: name(2), value: 10 },
       },
-      { type: 'setLabel', constraint: created(0), label: [7, 3] },
+      { type: 'setLabel', constraint: created(0), label: [7, 3, 0] },
     ]);
     // Constraint 14 of the test sketch stands for the dimension the batch created.
     expect(instance.handle({ type: 'applied', created: [[14], []] }, context())).toEqual([
@@ -1058,7 +1058,7 @@ describe('SELECT_TOOL', () => {
     ]);
     expect(instance.preview(null).movedLabel).toEqual({ constraint: 14, label: [9, -6, 0] });
     const released = instance.handle(event('up', free(9, -6)), context());
-    expect(batch([...effects, ...released])).toEqual([{ type: 'setLabel', constraint: name(14), label: [4, -6] }]);
+    expect(batch([...effects, ...released])).toEqual([{ type: 'setLabel', constraint: name(14), label: [4, -6, 0] }]);
   });
 
   it('edits the value of a dimension on a double click on its label', () => {

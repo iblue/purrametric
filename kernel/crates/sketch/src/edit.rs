@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use pm_geometry::CubicEnds;
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec2, Vec3, compare_exact};
+use pm_numerics::{Vec3, compare_exact};
 
 use pm_naming::Reference;
 
@@ -204,8 +204,9 @@ pub enum SketchEdit {
     SetLabel {
         /// The constraint.
         constraint: SketchRef,
-        /// The offset of the label from the anchor of the dimension, in the sketch's coordinates.
-        label: Vec2,
+        /// The offset of the label from the anchor of the dimension, in the sketch's coordinates: finite, z = 0 in a
+        /// planar sketch.
+        label: Vec3,
     },
     /// A new derivation (e.g. Sketch 2 / Convert 1) with what it yields from its sources now, computed by whoever
     /// resolves them (see [`crate::derivation`]).
@@ -575,6 +576,13 @@ impl Sketch {
                 Ok(Vec::new())
             }
             SketchEdit::SetLabel { constraint, label } => {
+                assert!(
+                    label.is_finite()
+                        && (self.space() == SketchSpace::Spatial
+                            || compare_exact(label.z, 0.0, "a coordinate as given, checked against the precondition")
+                                == Ordering::Equal),
+                    "the label of a dimension lies in the space of its sketch, got {label:?}"
+                );
                 let id = self.constraint_id(&self.reference(constraint, created))?;
                 self.set_label(id, Some(*label));
                 Ok(Vec::new())

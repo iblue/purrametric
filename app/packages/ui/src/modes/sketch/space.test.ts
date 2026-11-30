@@ -1,6 +1,6 @@
 import type { FrameView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import type { ScreenPoint } from '@purrametric/viewer/api';
+import { type ScreenPoint, vec3 } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
@@ -11,13 +11,17 @@ import {
   axisNear,
   EDGE_ON,
   nextWorkPlane,
-  onWorkPlane,
   shownWorkPlane,
   sketchToWorld,
   WORK_PLANES,
-  workFrame,
+  inPlane,
+  planeAcross,
+  planeFrame,
+  workPlaneAt,
   worldToSketch,
 } from './space';
+
+const { cross, dot, length: vecLength, sub } = vec3;
 
 /** A frame turned a quarter about z and moved: its x is the world's y. */
 const TURNED: Revived<FrameView> = { origin: [10, 20, 30], x: [0, 1, 0], y: [-1, 0, 0], z: [0, 0, 1] };
@@ -43,13 +47,22 @@ describe('the work planes', () => {
 
   it('put a point of the plane through a position at its coordinates, and the frame through it in the world', () => {
     const through: SketchPosition = [1, 2, 3];
-    expect(onWorkPlane('yz', through, [4, 5])).toEqual([1, 6, 8]);
-    expect(onWorkPlane('zx', through, [4, 5])).toEqual([6, 2, 7]);
-    const frame = workFrame(TURNED, 'zx', through);
+    expect(inPlane(workPlaneAt('yz', through), [4, 5])).toEqual([1, 6, 8]);
+    expect(inPlane(workPlaneAt('zx', through), [4, 5])).toEqual([6, 2, 7]);
+    const frame = planeFrame(TURNED, workPlaneAt('zx', through));
     expect(frame.origin).toEqual(sketchToWorld(TURNED, through));
     // x of the plane zx is z of the sketch; its normal y of the sketch, the world's −x.
     expect(frame.x).toEqual([0, 0, 1]);
     expect(frame.z).toEqual([-1, 0, 0]);
+  });
+
+  it('have the same coordinates as any plane across their normal', () => {
+    const across = planeAcross([1, 2, 3], [0, 0, 1]);
+    expect(vecLength(sub(inPlane(across, [3, 4]), [1, 2, 3]))).toBeCloseTo(5);
+    expect(inPlane(across, [3, 4])[2]).toBeCloseTo(3);
+    const { x, y } = across;
+    expect(dot(x, y)).toBeCloseTo(0);
+    expect(cross(x, y)).toEqual([0, 0, 1].map((c) => expect.closeTo(c)));
   });
 
   it('turn positions into the world and back', () => {

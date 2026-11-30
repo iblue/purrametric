@@ -7,19 +7,19 @@ export type DimensionGeometryView = { "type": "linear",
 /**
  * The first point.
  */
-a: [number, number], 
+a: [number, number, number], 
 /**
  * The second point.
  */
-b: [number, number], 
+b: [number, number, number], 
 /**
  * The axis, if not along a to b.
  */
-axis: [number, number] | null, } | { "type": "radial", 
+axis: [number, number, number] | null, } | { "type": "radial", 
 /**
  * The centre.
  */
-center: [number, number], 
+center: [number, number, number], 
 /**
  * The radius.
  */
@@ -27,16 +27,24 @@ radius: number,
 /**
  * Whether it is the diameter.
  */
-diameter: boolean, } | { "type": "angular", 
+diameter: boolean, 
+/**
+ * The unit normal of its plane: +z in a planar sketch.
+ */
+normal: [number, number, number], } | { "type": "angular", 
 /**
  * The vertex.
  */
-vertex: [number, number], 
+vertex: [number, number, number], 
 /**
  * The direction the sector starts at.
  */
-from: [number, number], 
+from: [number, number, number], 
 /**
  * The signed angle of the sector, in radians.
  */
-sweep: number, };
+sweep: number, 
+/**
+ * The unit normal the sector turns about.
+ */
+normal: [number, number, number], };

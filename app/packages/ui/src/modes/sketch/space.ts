@@ -3,7 +3,7 @@
 // between the sketch's coordinates and the world. The UI computes no geometry of the model here, only pointing.
 import type { FrameView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import type { ScreenPoint } from '@purrametric/viewer/api';
+import { type ScreenPoint, vec3 } from '@purrametric/viewer/api';
 
 /** A work plane of a 3D sketch, by the axes of the sketch's frame it holds. */
 export type WorkPlane = 'xy' | 'yz' | 'zx';
@@ -94,30 +94,52 @@ export function worldToSketch(frame: Revived<FrameView>, w: SketchPosition): Ske
 }
 
 /**
- * The work plane `plane` through `through` (in the sketch's coordinates) as a frame in world coordinates: its origin
- * at `through`, its x and y the two axes of the sketch's frame in it, its z the one across it.
+ * A plane of the sketch's space with coordinates of its own, in the sketch's coordinates: (u, v) is the position
+ * `origin` + u · `x` + v · `y`; its normal is x × y.
+ *
+ * # Invariants
+ * `x` and `y` are perpendicular unit vectors; whoever makes the plane establishes it ([`workPlaneAt`], [`planeAcross`]).
  */
-export function workFrame(frame: Revived<FrameView>, plane: WorkPlane, through: SketchPosition): Revived<FrameView> {
-  const { first, second, normal } = PLANE_AXES[plane];
-  return {
-    origin: sketchToWorld(frame, through),
-    x: sketchToWorldVector(frame, axisVector(first)),
-    y: sketchToWorldVector(frame, axisVector(second)),
-    z: sketchToWorldVector(frame, axisVector(normal)),
-  };
+export interface SketchPlane {
+  readonly origin: SketchPosition;
+  readonly x: SketchPosition;
+  readonly y: SketchPosition;
 }
 
-/** The position of the sketch of a point (u, v) of the work plane `plane` through `through`, in its frame. */
-export function onWorkPlane(
-  plane: WorkPlane,
-  through: SketchPosition,
-  [u, v]: readonly [number, number],
-): SketchPosition {
+/** The work plane `plane` through `through`: its x and y the two axes of the sketch's frame in it, in its name's order. */
+export function workPlaneAt(plane: WorkPlane, through: SketchPosition): SketchPlane {
   const { first, second } = PLANE_AXES[plane];
-  const at: [number, number, number] = [through[0], through[1], through[2]];
-  at[first] += u;
-  at[second] += v;
-  return at;
+  return { origin: through, x: axisVector(first), y: axisVector(second) };
+}
+
+/**
+ * The plane through `origin` across the unit `normal`: its x the viewer's perpendicular of the normal (the same for the
+ * same normal), its y normal × x.
+ *
+ * # Preconditions
+ * `normal` has unit length.
+ */
+export function planeAcross(origin: SketchPosition, normal: SketchPosition): SketchPlane {
+  const x = vec3.perpendicular(normal);
+  return { origin, x, y: vec3.cross(normal, x) };
+}
+
+/** The position of the sketch at the coordinates (u, v) of a plane. */
+export function inPlane({ origin, x, y }: SketchPlane, [u, v]: readonly [number, number]): SketchPosition {
+  return vec3.addScaled(vec3.addScaled(origin, x, u), y, v);
+}
+
+/**
+ * A plane of the sketch as a frame in world coordinates, for picking on it: its origin, x and y those of the plane,
+ * its z the normal. The coordinates of a point in this frame are its (u, v) in the plane ([`inPlane`]) and 0.
+ */
+export function planeFrame(frame: Revived<FrameView>, plane: SketchPlane): Revived<FrameView> {
+  return {
+    origin: sketchToWorld(frame, plane.origin),
+    x: sketchToWorldVector(frame, plane.x),
+    y: sketchToWorldVector(frame, plane.y),
+    z: sketchToWorldVector(frame, vec3.cross(plane.x, plane.y)),
+  };
 }
 
 /**

@@ -118,9 +118,9 @@ font: string, } | { "type": "setLabel",
 constraint: SketchRef, 
 /**
  * The offset of the label from the anchor of the dimension (see [`DimensionView::anchor`]), in the sketch's
- * coordinates.
+ * coordinates (z = 0 in a planar sketch).
  */
-label: [number, number], } | { "type": "derive", 
+label: [number, number, number], } | { "type": "derive", 
 /**
  * What the derivation does with its sources.
  */

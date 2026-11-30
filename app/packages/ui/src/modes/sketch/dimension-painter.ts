@@ -1,28 +1,23 @@
 // Draws a dimension of the sketch as the kernel measured it: extension lines, the dimension line with an arrow at each
 // end and its text in a box at the label, a radius or diameter with its leader, an angle as an arc between its rays.
-// The layout is made in the sketch's coordinates from the points the kernel sent, with gaps and offsets of a size on
-// the screen (`pixel` per CSS pixel), and then projected, so that it holds in any view; arrows and text are drawn in
-// pixels.
+// The layout is made in the sketch's coordinates from the points the kernel sent (in a 3D sketch in the plane of each
+// dimension), with gaps and offsets of a size on the screen (`pixel` per CSS pixel), and then projected, so that it
+// holds in any view; arrows and text are drawn in pixels.
 import type { DimensionView, Revived } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { emphasisCssColor, fillArrowHead, strokeScreenPath } from '@purrametric/viewer/api';
+import { emphasisCssColor, fillArrowHead, strokeScreenPath, vec3 } from '@purrametric/viewer/api';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
 import {
-  add,
-  dot,
-  inSector,
-  inSketch,
-  norm,
-  onPlane,
-  type Planar,
-  rotate,
-  sampleArc,
-  scale,
-  sub,
-  unit,
-  X_DIRECTION,
-} from './planar';
+  across,
+  dimensionPlane,
+  inSectorAbout,
+  linearDirection,
+  linearOffset,
+  turnAbout,
+  unitOr,
+} from './dimension-geometry';
+import { sampleArc } from './planar';
 import type { ScreenBox } from './screen-index';
 
 /**
@@ -82,6 +77,11 @@ export interface DimensionPaint {
   readonly outlined: boolean;
   /** Whether an angle may be drawn in the sector opposite the measured one (an angle between lines, not of an arc). */
   readonly opposite: boolean;
+  /**
+   * The unit direction towards the viewer in the sketch's coordinates, which the plane of a distance without a label
+   * faces (see `linearOffset`): +z in a planar sketch.
+   */
+  readonly facing: SketchPosition;
 }
 
 type Project = (position: SketchPosition) => ScreenPoint | null;
@@ -106,42 +106,54 @@ export function paintDimension(
   context.lineJoin = 'round';
   const label = layout(context, project, pixel, paint);
   context.restore();
-  const screen = project(inSketch(label));
+  const screen = project(label);
   return screen && paintValueLabel(context, screen, paint);
 }
 
-/** Draws the lines and arrows of a dimension and returns where its label is, in the sketch's coordinates. */
-function layout(context: CanvasRenderingContext2D, project: Project, pixel: number, paint: DimensionPaint): Planar {
+/**
+ * Draws the lines and arrows of a dimension and returns where its label is, in the sketch's coordinates.
+ *
+ * A distance has its dimension line through the label along its direction, and an extension line from each point to
+ * it; without a label the label lies off its middle in the direction of [`linearOffset`]. A radius and an angle lie in
+ * the plane across their normal, with the label seen in it along the normal.
+ */
+function layout(
+  context: CanvasRenderingContext2D,
+  project: Project,
+  pixel: number,
+  paint: DimensionPaint,
+): SketchPosition {
   const { geometry } = paint.dimension;
-  const given: Planar | null = paint.label && onPlane(paint.label);
-  const line = (from: Planar, to: Planar) => strokeLine(context, project, from, to);
-  const arrow = (from: Planar, tip: Planar) => {
-    const [f, t] = [project(inSketch(from)), project(inSketch(tip))];
+  const given = paint.label;
+  const line = (from: SketchPosition, to: SketchPosition) => strokePolyline(context, project, [from, to]);
+  const arrow = (from: SketchPosition, tip: SketchPosition) => {
+    const [f, t] = [project(from), project(tip)];
     if (f && t) {
       fillArrowHead(context, f, t);
     }
   };
   switch (geometry.type) {
     case 'linear': {
-      const [a, b] = [geometry.a, geometry.b];
-      const u = geometry.axis ?? unit(sub(b, a), X_DIRECTION);
-      const n: Planar = [-u[1], u[0]];
-      const label = given ?? add(scale(add(a, b), 0.5), scale(n, DEFAULT_LABEL_PX * pixel));
-      const da = add(a, scale(n, dot(sub(label, a), n)));
-      const db = add(b, scale(n, dot(sub(label, b), n)));
+      const { a, b } = geometry;
+      const u = linearDirection(geometry);
+      const label =
+        given ?? vec3.addScaled(vec3.lerp(a, b, 0.5), linearOffset(geometry, paint.facing), DEFAULT_LABEL_PX * pixel);
+      const da = vec3.addScaled(label, u, vec3.dot(vec3.sub(a, label), u));
+      const db = vec3.addScaled(label, u, vec3.dot(vec3.sub(b, label), u));
       for (const [foot, end] of [
         [a, da],
         [b, db],
       ] as const) {
-        const reach = dot(sub(end, foot), n);
-        if (reach !== 0) {
-          line(foot, add(end, scale(n, Math.sign(reach) * EXTENSION_OVERSHOOT_PX * pixel)));
+        const reach = vec3.sub(end, foot);
+        const length = vec3.length(reach);
+        if (length !== 0) {
+          line(foot, vec3.addScaled(end, reach, (EXTENSION_OVERSHOOT_PX * pixel) / length));
         }
       }
       // The dimension line, reaching to the label where it lies beyond an end.
-      const t = dot(sub(label, da), u);
-      const span = dot(sub(db, da), u);
-      line(add(da, scale(u, Math.min(0, span, t))), add(da, scale(u, Math.max(0, span, t))));
+      const t = vec3.dot(vec3.sub(label, da), u);
+      const span = vec3.dot(vec3.sub(db, da), u);
+      line(vec3.addScaled(da, u, Math.min(0, span, t)), vec3.addScaled(da, u, Math.max(0, span, t)));
       if (span !== 0) {
         arrow(db, da);
         arrow(da, db);
@@ -149,34 +161,38 @@ function layout(context: CanvasRenderingContext2D, project: Project, pixel: numb
       return label;
     }
     case 'radial': {
-      const { center, radius, diameter } = geometry;
-      const label = given ?? add(center, scale(rotate(X_DIRECTION, Math.PI / 4), radius + DEFAULT_LABEL_PX * pixel));
-      const d = unit(sub(label, center), X_DIRECTION);
-      const rim = add(center, scale(d, radius));
-      const outside = norm(sub(label, center)) > radius;
+      const { center, radius, diameter, normal } = geometry;
+      const start = dimensionPlane(geometry, paint.facing).x;
+      const label =
+        given ?? vec3.addScaled(center, turnAbout(start, normal, Math.PI / 4), radius + DEFAULT_LABEL_PX * pixel);
+      const offset = across(vec3.sub(label, center), normal);
+      const d = unitOr(offset, start);
+      const rim = vec3.addScaled(center, d, radius);
+      const seen = vec3.add(center, offset);
+      const outside = vec3.length(offset) > radius;
       if (diameter) {
-        const opposite = sub(center, scale(d, radius));
-        line(opposite, outside ? label : rim);
+        const opposite = vec3.addScaled(center, d, -radius);
+        line(opposite, outside ? seen : rim);
         arrow(center, rim);
         arrow(center, opposite);
       } else {
-        line(center, outside ? label : rim);
+        line(center, outside ? seen : rim);
         arrow(center, rim);
       }
       return label;
     }
     case 'angular': {
-      const { vertex, sweep } = geometry;
-      const middle = rotate(geometry.from, sweep / 2);
-      const label = given ?? add(vertex, scale(middle, 2 * DEFAULT_LABEL_PX * pixel));
-      const w = sub(label, vertex);
-      const inMeasured = inSector(w, geometry.from, sweep);
-      const from = paint.opposite && !inMeasured ? scale(geometry.from, -1) : geometry.from;
-      const radius = Math.max(norm(w), DEFAULT_LABEL_PX * pixel);
-      const arc = sampleArc(sweep, (angle) => add(vertex, scale(rotate(from, angle), radius)));
+      const { vertex, sweep, normal } = geometry;
+      const middle = turnAbout(geometry.from, normal, sweep / 2);
+      const label = given ?? vec3.addScaled(vertex, middle, 2 * DEFAULT_LABEL_PX * pixel);
+      const w = across(vec3.sub(label, vertex), normal);
+      const inMeasured = inSectorAbout(w, geometry.from, sweep, normal);
+      const from = paint.opposite && !inMeasured ? vec3.scale(geometry.from, -1) : geometry.from;
+      const radius = Math.max(vec3.length(w), DEFAULT_LABEL_PX * pixel);
+      const arc = sampleArc(sweep, (angle) => vec3.addScaled(vertex, turnAbout(from, normal, angle), radius));
       strokePolyline(context, project, arc);
-      line(vertex, add(vertex, scale(from, radius * ANGLE_RAY_REACH)));
-      line(vertex, add(vertex, scale(rotate(from, sweep), radius * ANGLE_RAY_REACH)));
+      line(vertex, vec3.addScaled(vertex, from, radius * ANGLE_RAY_REACH));
+      line(vertex, vec3.addScaled(vertex, turnAbout(from, normal, sweep), radius * ANGLE_RAY_REACH));
       const [first, second] = [arc[0], arc[1]];
       const [last, beforeLast] = [arc.at(-1), arc.at(-2)];
       if (first && second && last && beforeLast) {
@@ -188,14 +204,10 @@ function layout(context: CanvasRenderingContext2D, project: Project, pixel: numb
   }
 }
 
-function strokeLine(context: CanvasRenderingContext2D, project: Project, from: Planar, to: Planar): void {
-  strokePolyline(context, project, [from, to]);
-}
-
-function strokePolyline(context: CanvasRenderingContext2D, project: Project, points: readonly Planar[]): void {
+function strokePolyline(context: CanvasRenderingContext2D, project: Project, points: readonly SketchPosition[]): void {
   strokeScreenPath(
     context,
-    points.map((p) => project(inSketch(p))),
+    points.map((p) => project(p)),
   );
 }
 
