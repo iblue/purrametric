@@ -111,7 +111,7 @@ export const POINT_FEATURE: FeatureModule<'point'> = {
       run: ({ app, ui, uiState }) => openPage(app, ui, POINT_FEATURE, newPoint(uiState.menu?.target ?? null), null),
     }),
     ...hideCommands(
-      'point',
+      ['point'],
       { id: 'hidePoint', label: 'command.hidePoint', tip: 'tip.hidePoint' },
       { id: 'showPoint', label: 'command.showPoint', tip: 'tip.showPoint' },
     ),

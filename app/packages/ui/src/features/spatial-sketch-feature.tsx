@@ -1,9 +1,8 @@
 // The 3D sketch: a sketch in the space of the part, whose points have three coordinates in the frame of the world. It
 // has no parameters: its command creates one and opens it in the sketcher, which places points on the work planes of
-// the frame; an existing one opens in the sketcher too.
+// the frame; an existing one opens in the sketcher too. Editing, hiding and showing it are the commands of a sketch.
 import { command, inModel } from '../commands/command';
 import { type FeatureModule, ghostPreview, ON_BOTH_TABS } from './feature-module';
-import { hideCommands, selectedOfKind } from './hiding';
 import { openSketcher } from './sketch-feature';
 
 /** The page of a 3D sketch: it has nothing to set. */
@@ -14,7 +13,7 @@ function SpatialSketchPage() {
 /** The 3D sketch in the registry. */
 export const SPATIAL_SKETCH_FEATURE: FeatureModule<'spatialSketch'> = {
   kind: 'spatialSketch',
-  icon: 'sketch',
+  icon: 'spatialSketch',
   label: 'token.SpatialSketch',
   fields: () => [],
   // Its geometry comes from its content, which no page changes; there is nothing to preview.
@@ -27,7 +26,7 @@ export const SPATIAL_SKETCH_FEATURE: FeatureModule<'spatialSketch'> = {
   commands: [
     command({
       id: 'spatialSketch',
-      icon: 'sketch',
+      icon: 'spatialSketch',
       label: 'token.SpatialSketch',
       tip: 'tip.spatialSketch',
       enabled: inModel,
@@ -38,29 +37,12 @@ export const SPATIAL_SKETCH_FEATURE: FeatureModule<'spatialSketch'> = {
         void app.actions.commitFeature();
       },
     }),
-    command({
-      id: 'editSpatialSketch',
-      icon: 'sketch',
-      label: 'command.editSketch',
-      tip: 'tip.editSketch',
-      enabled: (context) => inModel(context) && selectedOfKind(context.state, 'spatialSketch') !== null,
-      run({ app, ui, state }) {
-        const sketch = selectedOfKind(state, 'spatialSketch');
-        if (sketch) {
-          openSketcher(app, ui, sketch.name);
-        }
-      },
-    }),
-    ...hideCommands(
-      'spatialSketch',
-      { id: 'hideSpatialSketch', label: 'command.hideSketch', tip: 'tip.hideSketch' },
-      { id: 'showSpatialSketch', label: 'command.showSketch', tip: 'tip.showSketch' },
-    ),
   ],
   defaultPreview: ghostPreview,
   toolbar: ['spatialSketch'],
   tabs: ON_BOTH_TABS,
-  treeMenu: ['editSpatialSketch', 'hideSpatialSketch', 'showSpatialSketch'],
+  // Edit, hide and show are the commands of a sketch, which act on a sketch of either kind.
+  treeMenu: [],
   placement: null,
   open: openSketcher,
 };

@@ -17,7 +17,7 @@ import {
   type SpecOf,
   ON_BOTH_TABS,
 } from './feature-module';
-import { hideCommands, selectedOfKind } from './hiding';
+import { hideCommands, selectedOfKinds, SKETCH_KINDS } from './hiding';
 import { canStandOn, planeChoiceField, startingChoice } from './plane-choice';
 
 type SketchSpec = SpecOf<'sketch'>;
@@ -90,16 +90,16 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
       icon: 'sketch',
       label: 'command.editSketch',
       tip: 'tip.editSketch',
-      enabled: (context) => inModel(context) && selectedOfKind(context.state, 'sketch') !== null,
+      enabled: (context) => inModel(context) && selectedOfKinds(context.state, SKETCH_KINDS) !== null,
       run({ app, ui, state }) {
-        const sketch = selectedOfKind(state, 'sketch');
+        const sketch = selectedOfKinds(state, SKETCH_KINDS);
         if (sketch) {
           openSketcher(app, ui, sketch.name);
         }
       },
     }),
     ...hideCommands(
-      'sketch',
+      SKETCH_KINDS,
       { id: 'hideSketch', label: 'command.hideSketch', tip: 'tip.hideSketch' },
       { id: 'showSketch', label: 'command.showSketch', tip: 'tip.showSketch' },
     ),

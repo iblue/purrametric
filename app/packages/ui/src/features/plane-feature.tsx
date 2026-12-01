@@ -692,7 +692,7 @@ export const PLANE_FEATURE: FeatureModule<'plane'> = {
         openPage(app, ui, PLANE_FEATURE, newPlane(state, uiState.menu?.target ?? null), null),
     }),
     ...hideCommands(
-      'plane',
+      ['plane'],
       { id: 'hidePlane', label: 'command.hidePlane', tip: 'tip.hidePlane' },
       { id: 'showPlane', label: 'command.showPlane', tip: 'tip.showPlane' },
     ),

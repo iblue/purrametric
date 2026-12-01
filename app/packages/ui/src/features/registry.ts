@@ -43,10 +43,16 @@ import { SWEEP_FEATURE } from './sweep-feature';
 import { TRANSFORM_FEATURE } from './transform-feature';
 import { TRIM_SURFACE_FEATURE } from './trim-surface-feature';
 
-/** The module of every kind. */
+/**
+ * The module of every kind, in the order the command toolbar and the menus list their commands: a kind missing here
+ * is a type error, so no feature drops out of them.
+ */
 export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   sketch: SKETCH_FEATURE,
   spatialSketch: SPATIAL_SKETCH_FEATURE,
+  plane: PLANE_FEATURE,
+  point: POINT_FEATURE,
+  helix: HELIX_FEATURE,
   extrude: EXTRUDE_FEATURE,
   revolve: REVOLVE_FEATURE,
   sweep: SWEEP_FEATURE,
@@ -56,22 +62,19 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   chamfer: CHAMFER_FEATURE,
   hole: HOLE_FEATURE,
   hollow: HOLLOW_FEATURE,
-  plane: PLANE_FEATURE,
-  point: POINT_FEATURE,
-  helix: HELIX_FEATURE,
   mirror: MIRROR_FEATURE,
   linearPattern: LINEAR_PATTERN_FEATURE,
   circularPattern: CIRCULAR_PATTERN_FEATURE,
-  deleteFace: DELETE_FACE_FEATURE,
-  deleteBody: DELETE_BODY_FEATURE,
+  transform: TRANSFORM_FEATURE,
+  planarSurface: PLANAR_SURFACE_FEATURE,
+  meowNurbs: MEOW_NURBS_FEATURE,
   trimSurface: TRIM_SURFACE_FEATURE,
   extendSurface: EXTEND_SURFACE_FEATURE,
   offsetSurface: OFFSET_SURFACE_FEATURE,
-  planarSurface: PLANAR_SURFACE_FEATURE,
-  meowNurbs: MEOW_NURBS_FEATURE,
   knit: KNIT_FEATURE,
   thicken: THICKEN_FEATURE,
-  transform: TRANSFORM_FEATURE,
+  deleteFace: DELETE_FACE_FEATURE,
+  deleteBody: DELETE_BODY_FEATURE,
 };
 
 /** Works with parameters of any kind and the module of their kind. */
@@ -166,35 +169,8 @@ export const SPEC_NAMES: SpecNames = {
 /** A module of any kind. */
 type AnyFeatureModule = { readonly [K in FeatureKind]: FeatureModule<K> }[FeatureKind];
 
-/** The modules in the order the command toolbar and the menus list their commands. */
-const MODULES: readonly AnyFeatureModule[] = [
-  FEATURES.sketch,
-  FEATURES.plane,
-  FEATURES.point,
-  FEATURES.helix,
-  FEATURES.extrude,
-  FEATURES.revolve,
-  FEATURES.sweep,
-  FEATURES.loft,
-  FEATURES.boolean,
-  FEATURES.fillet,
-  FEATURES.chamfer,
-  FEATURES.hole,
-  FEATURES.hollow,
-  FEATURES.mirror,
-  FEATURES.linearPattern,
-  FEATURES.circularPattern,
-  FEATURES.transform,
-  FEATURES.planarSurface,
-  FEATURES.meowNurbs,
-  FEATURES.trimSurface,
-  FEATURES.extendSurface,
-  FEATURES.offsetSurface,
-  FEATURES.knit,
-  FEATURES.thicken,
-  FEATURES.deleteFace,
-  FEATURES.deleteBody,
-];
+/** The modules in the order the command toolbar and the menus list their commands: that of `FEATURES`. */
+const MODULES: readonly AnyFeatureModule[] = Object.values(FEATURES);
 
 /** The commands of every feature. */
 export const FEATURE_COMMANDS: readonly Command[] = MODULES.flatMap((module) => module.commands);

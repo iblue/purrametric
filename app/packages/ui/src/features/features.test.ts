@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ariaKeyShortcuts, matches, shortcutText } from '../commands/command';
 import { SEPARATOR } from '../commands/command';
-import { COMMAND_TABS, COMMANDS, commandById } from '../commands/registry';
+import { COMMAND_TABS, COMMANDS, commandById, FEATURE_MENU } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
 import {
   DEFAULT_OFFSET,
@@ -435,6 +435,26 @@ describe('the feature modules', () => {
 });
 
 describe('the commands', () => {
+  it('register every feature: its commands, its buttons on the tabs it names, its entries in the menu of the tree', () => {
+    for (const module of Object.values(FEATURES)) {
+      for (const command of module.commands) {
+        expect(commandById(command.id).id).toBe(command.id);
+      }
+      for (const id of module.toolbar) {
+        for (const tab of module.tabs) {
+          expect(COMMAND_TABS[tab]).toContain(id);
+        }
+      }
+      for (const id of module.treeMenu) {
+        expect(FEATURE_MENU).toContain(id);
+        expect(commandById(id).id).toBe(id);
+      }
+    }
+    // The 3D sketch, which the command toolbar once lacked, starts on both tabs of features.
+    expect(COMMAND_TABS.features).toContain('spatialSketch');
+    expect(COMMAND_TABS.surfaces).toContain('spatialSketch');
+  });
+
   it('list only commands of the registry in the tabs', () => {
     for (const ids of Object.values(COMMAND_TABS)) {
       for (const id of ids.filter((entry) => entry !== SEPARATOR)) {
@@ -1206,6 +1226,8 @@ describe('the registry of features', () => {
     expect(FEATURE_TOOLBAR).toEqual([
       'sketch',
       SEPARATOR,
+      'spatialSketch',
+      SEPARATOR,
       'plane',
       SEPARATOR,
       'constructionPoint',
@@ -1247,6 +1269,7 @@ describe('the registry of features', () => {
   it('lists on the Surfaces tab the commands of the features that work with sheets', () => {
     expect(SURFACE_TOOLBAR.filter((id) => id !== SEPARATOR)).toEqual([
       'sketch',
+      'spatialSketch',
       'plane',
       'constructionPoint',
       'helix',

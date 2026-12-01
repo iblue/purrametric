@@ -114,6 +114,14 @@ const BODIES = {
     `C14.46 16.58 12.14 16.58 10.7 15.75Z" fill="${ACCENT_LIGHT}" stroke="none" opacity="0.6"/>` +
     `<path d="M10.7 15.75L5.5 12.75L10.7 9.75L15.9 12.75L15.9 12.75C17.33 13.58 17.33 14.92 15.9 15.75` +
     `C14.46 16.58 12.14 16.58 10.7 15.75" stroke="${A}" stroke-width="${ACTION}"/>`,
+  // A plane of the part and a curve that leaves it into space, its height dropped to the plane.
+  spatialSketch:
+    `<path d="M12 11L21.53 16.5L12 22L2.47 16.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.6 14L14.6 3" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.2 1.2"/>` +
+    `<path d="M6.8 16.5C13.73 16.5 9.4 5 14.6 3" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="6.8" cy="16.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="14.6" cy="3" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   exitSketch:
     `<path d="M10.5 3L23.49 10.5L10.5 18L-2.49 10.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
     ` stroke-width="${OUTLINE}"/>` +

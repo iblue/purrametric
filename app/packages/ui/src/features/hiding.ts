@@ -18,33 +18,36 @@ export interface HideTexts {
   readonly tip: MessageKey;
 }
 
-/** The selected feature if it is of the kind. */
-export function selectedOfKind(state: AppState, kind: HideableKind) {
+/** The kinds of sketch features, planar and spatial, which the commands of a sketch edit, hide and show alike. */
+export const SKETCH_KINDS: readonly HideableKind[] = ['sketch', 'spatialSketch'];
+
+/** The selected feature if it is of one of the kinds. */
+export function selectedOfKinds(state: AppState, kinds: readonly HideableKind[]) {
   const feature = selectedFeature(state)?.feature;
-  return feature?.spec.type === kind ? feature : null;
+  return feature !== undefined && kinds.some((kind) => kind === feature.spec.type) ? feature : null;
 }
 
-/** Whether the selected feature is of the kind and hidden as `hidden` says. */
-function selectedHidden(context: CommandContext, kind: HideableKind, hidden: boolean): boolean {
-  return inModel(context) && selectedOfKind(context.state, kind)?.hidden === hidden;
+/** Whether the selected feature is of one of the kinds and hidden as `hidden` says. */
+function selectedHidden(context: CommandContext, kinds: readonly HideableKind[], hidden: boolean): boolean {
+  return inModel(context) && selectedOfKinds(context.state, kinds)?.hidden === hidden;
 }
 
 /**
- * The commands that hide the selected feature of the kind (enabled while it is shown) and show it again (enabled while
- * it is hidden), in this order.
+ * The commands that hide the selected feature of one of the kinds (enabled while it is shown) and show it again
+ * (enabled while it is hidden), in this order.
  *
  * # Preconditions
  * None.
  */
-export function hideCommands(kind: HideableKind, hide: HideTexts, show: HideTexts): readonly Command[] {
+export function hideCommands(kinds: readonly HideableKind[], hide: HideTexts, show: HideTexts): readonly Command[] {
   return ([true, false] as const).map((hidden) => {
     const texts = hidden ? hide : show;
     return command({
       ...texts,
       icon: hidden ? 'hide' : 'show',
-      enabled: (context) => selectedHidden(context, kind, !hidden),
+      enabled: (context) => selectedHidden(context, kinds, !hidden),
       run({ app, state }) {
-        const feature = selectedOfKind(state, kind);
+        const feature = selectedOfKinds(state, kinds);
         if (feature) {
           void app.actions.edit({ type: 'hide', feature: feature.name, hidden });
         }

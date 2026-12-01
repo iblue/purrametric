@@ -252,6 +252,18 @@ describe('Shell', () => {
     );
   });
 
+  it('starts a 3D sketch from its button on the Features tab', async () => {
+    const { transport } = renderShell();
+    await row(feature('Sketch', 1));
+    const tools = within(screen.getByRole('toolbar', { name: t('tab.features') }));
+    fireEvent.click(tools.getByRole('button', { name: t('token.SpatialSketch') }));
+    await waitFor(() =>
+      expect(transport.requestsOf('edit')).toEqual([
+        { type: 'edit', edit: { type: 'insert', spec: { type: 'spatialSketch' } }, quality: null },
+      ]),
+    );
+  });
+
   it('hides a sketch from its context menu, which offers it for sketches only', async () => {
     const { transport } = renderShell();
     fireEvent.contextMenu(await row(feature('Extrude', 1)));
@@ -505,6 +517,7 @@ describe('Shell', () => {
       (
         [
           'Sketch',
+          'SpatialSketch',
           'Plane',
           'ConstructionPoint',
           'Helix',

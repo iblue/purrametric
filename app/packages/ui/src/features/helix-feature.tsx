@@ -321,7 +321,7 @@ export const HELIX_FEATURE: FeatureModule<'helix'> = {
       run: ({ app, ui, uiState }) => openPage(app, ui, HELIX_FEATURE, newHelix(uiState.menu?.target ?? null), null),
     }),
     ...hideCommands(
-      'helix',
+      ['helix'],
       { id: 'hideHelix', label: 'command.hideHelix', tip: 'tip.hideHelix' },
       { id: 'showHelix', label: 'command.showHelix', tip: 'tip.showHelix' },
     ),
