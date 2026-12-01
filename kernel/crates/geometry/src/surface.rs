@@ -6,10 +6,10 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Bounded, Box2, Box3, Comparison, FIT_ACCURACY, Lipschitz, LowerBound, Mat3, Newton, Range, SolveError, Transform,
-    UpperBound, Vec2, Vec3, bernstein_product_of, bernstein_product_over, classify, compare_exact, compare_parameters,
-    larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter, sin_cos, smaller_exact,
-    total_order_key,
+    Bounded, Box2, Box3, Comparison, FIT_ACCURACY, Lipschitz, LowerBound, Mat3, Minimum, Newton, Range, SolveError,
+    Transform, UpperBound, Vec2, Vec3, bernstein_product_of, bernstein_product_over, classify, compare_exact,
+    compare_parameters, larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter, sin_cos,
+    smaller_exact, total_order_key,
 };
 use pm_trace::{Counter, Trace};
 
@@ -1236,9 +1236,10 @@ impl Surface {
     ///
     /// # Errors
     /// Only where Newton runs: [`SolveError::Singular`] where both derivatives vanish at the start (no scale to measure
-    /// along) or the Hessian is singular; [`SolveError::Beyond`] where the nearest point lies beyond `region` and
-    /// Newton ends on its rim, held there and converged along it ([`Newton::minimize`]);
-    /// [`SolveError::NotConverged`] if Newton does not converge.
+    /// along) or the Hessian restricted to the unknowns not held on the rim is singular; [`SolveError::Beyond`] where
+    /// the nearest point lies beyond `region` and Newton ends on its rim, held there and converged along it
+    /// ([`Newton::minimize`]; [`Surface::foot_within`] gives that place); [`SolveError::NotConverged`] if Newton does not
+    /// converge.
     ///
     /// # Cost
     /// On an analytic surface one closed form (an arc tangent or two, no evaluation of the surface). Where Newton runs,
@@ -1260,10 +1261,49 @@ impl Surface {
     /// assert!((uv.x - 3.0).abs() < 1e-9 && (uv.y - 4.0).abs() < 1e-9);
     /// ```
     pub fn foot(&self, p: Vec3, start: Vec2, region: Box2, accuracy: f64) -> Result<Vec2, SolveError> {
+        self.foot_within(p, start, region, accuracy)
+            .and_then(Minimum::or_beyond)
+    }
+
+    /// [`Surface::foot`] with the place where the nearest point within `region` lies on its rim: where the foot lies
+    /// beyond `region`, the place on its rim where Newton ends held, converged along it ([`Newton::minimum_from`]),
+    /// the nearest point within `region` to first order. E.g. the place of a point of a curve that runs along a side
+    /// the surface does not continue, a rounding beyond it.
+    ///
+    /// # Parameters
+    /// As for [`Surface::foot`].
+    ///
+    /// # Returns
+    /// [`Minimum::Stationary`] with the (u, v) of the foot where [`Surface::foot`] gives it, [`Minimum::OnBounds`] with
+    /// the (u, v) on the rim of `region` where it reports [`SolveError::Beyond`].
+    ///
+    /// # Preconditions
+    /// As for [`Surface::foot`].
+    ///
+    /// # Errors
+    /// Those of [`Surface::foot`] but [`SolveError::Beyond`].
+    ///
+    /// # Cost
+    /// As for [`Surface::foot`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Box2, LINEAR_RESOLUTION, Minimum, Vec2, Vec3};
+    ///
+    /// // A point beside the plane over x ≤ 2: its foot (3, 4) lies beyond, the nearest place within is (2, 4).
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// let region = Box2::new(Vec2::new(-10.0, -10.0), Vec2::new(2.0, 10.0));
+    /// let found = plane.foot_within(Vec3::new(3.0, 4.0, 7.0), Vec2::ZERO, region, LINEAR_RESOLUTION);
+    /// let Ok(Minimum::OnBounds(uv)) = found else { panic!("on the rim, got {found:?}") };
+    /// assert!((uv.x - 2.0).abs() < 1e-9 && (uv.y - 4.0).abs() < 1e-9);
+    /// ```
+    pub fn foot_within(&self, p: Vec3, start: Vec2, region: Box2, accuracy: f64) -> Result<Minimum<Vec2>, SolveError> {
         assert_foot_is_asked_well(region, accuracy);
         match self.uv_of(p, region.held(start)) {
-            Some(uv) if region.contains(uv) => Ok(uv),
-            Some(_) | None => foot(self, p, start, region, accuracy),
+            Some(uv) if region.contains(uv) => Ok(Minimum::Stationary(uv)),
+            Some(_) | None => foot_within(self, p, start, region, accuracy),
         }
     }
 
@@ -1382,6 +1422,27 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
     region: Box2,
     accuracy: f64,
 ) -> Result<Vec2, SolveError> {
+    foot_within(s, p, start, region, accuracy).and_then(Minimum::or_beyond)
+}
+
+/// The Newton of [`Surface::foot_within`] on any surface, as [`foot`] is that of [`Surface::foot`]: the foot, or the
+/// place on the rim of `region` where Newton ends held.
+///
+/// # Preconditions
+/// `region` is not empty; `accuracy` > 0.
+///
+/// # Errors
+/// As for [`Surface::foot_within`].
+///
+/// # Cost
+/// As for [`Surface::foot`] where Newton runs.
+fn foot_within<S: SurfaceEval + ?Sized>(
+    s: &S,
+    p: Vec3,
+    start: Vec2,
+    region: Box2,
+    accuracy: f64,
+) -> Result<Minimum<Vec2>, SolveError> {
     assert_foot_is_asked_well(region, accuracy);
     let start = region.held(start);
     let first = s.derivatives(start.x, start.y, 2);
@@ -1419,7 +1480,7 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
         }
         (f, j)
     };
-    let x = Newton::minimize_from(
+    let found = Newton::minimum_from(
         |x: &[f64; 2]| weighted(s.derivatives(x[0], x[1], 2).squared_distance_derivatives(p)),
         weighted(first.squared_distance_derivatives(p)),
         [start.x, start.y],
@@ -1427,7 +1488,7 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
         [region.max.x, region.max.y],
         accuracy,
     )?;
-    Ok(Vec2::new(x[0], x[1]))
+    Ok(found.map(|[u, v]| Vec2::new(u, v)))
 }
 
 /// The number of places of the coefficients of a level along a piece ([`Implicit::level_along`]): those of a quartic of
@@ -2232,6 +2293,35 @@ mod tests {
                 "{a} onto {b} by {d:?} at ({u}, {v}): {p:?} against {q:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_foot_beyond_its_region_is_the_nearest_place_on_its_rim() {
+        // A cylinder of radius 2 about z over the heights v ≤ 3. A point beside it at the height 5 has its foot beyond
+        // the region: Newton ends held on the rim v = 3, at the foot of the same point moved down to that height, the
+        // general case, a foot inside the region. Inside, both kinds of foot are the same.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        let region = Box2::new(Vec2::new(-PI, -10.0), Vec2::new(PI, 3.0));
+        let p = Vec3::new(3.0, 1.0, 5.0);
+        let start = Vec2::new(0.1, 2.0);
+        let found = cylinder.foot_within(p, start, region, 1e-12);
+        let Ok(Minimum::OnBounds(uv)) = found else {
+            panic!("on the rim, got {found:?}")
+        };
+        let general = cylinder
+            .foot(Vec3::new(p.x, p.y, 3.0), start, region, 1e-12)
+            .expect("a foot inside");
+        assert_eq!(uv.y, 3.0);
+        assert!((uv.x - general.x).abs() < 1e-12, "{uv:?} against {general:?}");
+        assert_eq!(cylinder.foot(p, start, region, 1e-12), Err(SolveError::Beyond));
+        let below = Vec3::new(3.0, 1.0, 1.0);
+        let inside = cylinder.foot_within(below, start, region, 1e-12);
+        assert_eq!(
+            inside,
+            cylinder.foot(below, start, region, 1e-12).map(Minimum::Stationary)
+        );
+        assert!(matches!(inside, Ok(Minimum::Stationary(_))), "{inside:?}");
     }
 
     #[test]

@@ -18,9 +18,9 @@ use pm_geometry::{
     SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, periods_between, representative_from,
 };
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Placement, Range, SolveError, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact, part_bound,
-    same_parameter, sin_cos, smaller_exact,
+    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Minimum, Placement, Range, SolveError, Vec2, Vec3, atan2,
+    classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact,
+    part_bound, same_parameter, sin_cos, smaller_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -1729,9 +1729,10 @@ fn nurbs_pole_limit(
     Some(foot(p).with_component(free, foot(curve.eval(far.1)).component(free)))
 }
 
-/// (u, v) of the foot of `p` on `surface` over its whole domain, sought by Newton ([`Surface::foot`] to
-/// [`PROJECTION_TARGET`]) from `start`, the nearest point of a range of the surface; `start` where Newton finds no
-/// foot.
+/// (u, v) of the nearest point of `surface` to `p` over its whole domain, sought by Newton ([`Surface::foot_within`] to
+/// [`PROJECTION_TARGET`]) from `start`, the nearest point of a range of the surface: the foot, or where it lies beyond
+/// a side the surface does not continue, the place on that side where Newton ends held; `start` where Newton does not
+/// converge.
 ///
 /// # Preconditions
 /// `start` lies in the domain of the surface.
@@ -1740,22 +1741,25 @@ fn nurbs_pole_limit(
 /// The domain of the surface and a Newton iteration.
 fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
     let domain = surface.domain(Box2::unbounded()).bounds();
-    surface.foot(p, start, domain, PROJECTION_TARGET).unwrap_or(start)
+    surface
+        .foot_within(p, start, domain, PROJECTION_TARGET)
+        .map_or(start, Minimum::point)
 }
 
 /// (u, v) on `surface` of the point of `curve` at t, unrolled nearest to `near`; at a pole the limit along the curve
-/// into the range [t0, t1]. An analytic surface inverts in closed form. A NURBS surface has none: the foot of the
-/// point is sought by Newton from `near` ([`Surface::foot`] to [`PROJECTION_TARGET`]), so that it follows the curve as
-/// the table of [`unrolled`] steps along it; without `near` (the start of the table) from the nearest point over the
-/// range of the knots, which may lie on the continuation of the surface ([`foot_on_continuation`]), or that nearest
-/// point itself at a pole; where Newton from `near` finds no foot in the domain (the point lies beside a side that
-/// the surface does not continue), the nearest point over the range of the knots. A loft, a blend, an extrusion, a
-/// sweep and an offset surface alike over the region their definitions give ([`SurfaceEval::defined_region`]); a sweep is searched
-/// there from its cross sections ([`surface_distance::project_sweep`]).
+/// into the range [t0, t1]. An analytic surface inverts in closed form. A NURBS surface has none: the nearest point
+/// within its domain is sought by Newton from `near` ([`Surface::foot_within`] to [`PROJECTION_TARGET`]), so that it
+/// follows the curve as the table of [`unrolled`] steps along it: the foot, or where the foot lies beyond a side the
+/// surface does not continue (a point of a curve along that side, a rounding beside it), the place on that side where
+/// Newton ends held. Without `near` (the start of the table) Newton starts from the nearest point over the range of
+/// the knots, and may end on the continuation of the surface ([`foot_on_continuation`]), or that nearest point is
+/// taken itself at a pole. Where Newton from `near` does not converge, the nearest point of the domain. A loft, a
+/// blend, an extrusion, a sweep and an offset surface alike over the region their definitions give
+/// ([`SurfaceEval::defined_region`]); a sweep is searched there from its cross sections
+/// ([`surface_distance::project_sweep`]).
 ///
 /// Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole plane), not by
-/// those of a search window about `near`: a foot beside a side the surface does not continue stops at that end or
-/// fails there for the fallback.
+/// those of a search window about `near`: a foot beside a side the surface does not continue stops at that end.
 ///
 /// # Preconditions
 /// None beyond the finite parameters of the curve: every type of surface inverts.
@@ -1796,12 +1800,12 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
             | Surface::Straight(_),
             Some(near),
         ) => {
-            match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
-                Ok(uv) => uv,
-                // The foot lies beyond the domain (a point beside a side the surface does not continue): the nearest
-                // point of the domain, unrolled nearest to `near`. Beyond the defined range where the other
-                // direction continues: a point beside the ruled side of a surface and near its end in the other
-                // direction would otherwise jump to the defined range, and the fit never close that jump.
+            match surface.foot_within(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
+                Ok(found) => found.point(),
+                // Newton does not converge from `near`: the nearest point of the domain, unrolled nearest to `near`.
+                // Beyond the defined range where the other direction continues: a point beside the ruled side of a
+                // surface and near its end in the other direction would otherwise jump to the defined range, and the
+                // fit never close that jump.
                 Err(_) => {
                     let defined = region_to_invert(surface);
                     let (reach_u, reach_v) = (defined.max.x - defined.min.x, defined.max.y - defined.min.y);
@@ -2389,6 +2393,7 @@ mod tests {
 
     use pm_geometry::{CubicEnds, KnotVector, Twist};
     use pm_numerics::Transform;
+    use pm_trace::{Counter, TraceLevel, monotonic_clock};
 
     use super::*;
     use crate::GeometricAlgorithmsCurve;
@@ -2552,6 +2557,53 @@ mod tests {
         let (pcurve, error) = pcurve_on(&beside, &surface, 0.0, end, false).expect("fitted");
         assert!(error < 1e-6, "{error}");
         assert!(pcurve.eval(0.5).x < 0.0, "beside the rim: {:?}", pcurve.eval(0.5));
+    }
+
+    #[test]
+    fn a_curve_along_an_end_that_does_not_continue_is_laid_on_that_end_without_a_search() {
+        // The rim at the end in v of the strip, moved 10⁻⁷ beyond it, where the surface has no points: the feet of its
+        // points lie beyond the domain. Their places are those on the rim where Newton ends held, the nearest points
+        // within the domain, found as the feet of the same rim moved 10⁻⁷ inside, the general case: no Newton fails,
+        // and no search over the domain is asked beyond those of the general case.
+        let surface = ruled_strip();
+        let Surface::Nurbs(strip) = &surface else {
+            unreachable!("a NURBS")
+        };
+        let moved = |by: f64| {
+            let end = |i: usize| {
+                let rim = strip.points()[i];
+                rim + (rim - strip.points()[i - 1]).normalized().expect("apart") * by
+            };
+            let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid"));
+            Curve::Nurbs(Arc::new(
+                NurbsCurve::new(knots, vec![end(3), end(7)], Vec::new()).expect("regular"),
+            ))
+        };
+        let laid = |curve: &Curve| {
+            let (laid, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+                pcurve_on(curve, &surface, 0.0, 1.0, false)
+            });
+            let counters = record.expect("recorded").counters;
+            let (pcurve, error) = laid.expect("fitted");
+            assert!(error < 1e-6, "{error}");
+            (
+                pcurve,
+                counters.get(Counter::Projections),
+                counters.get(Counter::NotConverged),
+            )
+        };
+        let (beyond, projections, failures) = laid(&moved(1e-7));
+        let (inside, general, _) = laid(&moved(-1e-7));
+        assert_eq!((projections, failures), (general, 0));
+        let (_, end) = STRIP_ENDS;
+        for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let (on, within) = (beyond.eval(t), inside.eval(t));
+            assert!(same_parameter(on.y, end), "on the rim at {t}: {on:?}");
+            assert!(
+                within.y < end && (on.x - within.x).abs() < 1e-9,
+                "at {t}: {on:?} against {within:?}"
+            );
+        }
     }
 
     #[test]

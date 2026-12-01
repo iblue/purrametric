@@ -11,7 +11,7 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 62,
+        "CurveEvaluations": 74,
         "Projections": 8
       }
     },
@@ -25,20 +25,20 @@
       "feature": "Sweep 1",
       "counters": {
         "CandidatePairs": 544,
-        "Classifications": 379,
-        "CurveEvaluations": 352545,
-        "CurveSurfaceIntersections": 286,
+        "Classifications": 330,
+        "CurveEvaluations": 245383,
+        "CurveSurfaceIntersections": 262,
         "FaceIntersections": 58,
-        "Fits": 14,
+        "Fits": 2,
         "IsolationParts": 6194,
         "MarchingSteps": 80,
-        "NewtonSolves": 17970,
-        "NewtonSteps": 35308,
-        "NotConverged": 318,
-        "Projections": 7541,
+        "NewtonSolves": 14638,
+        "NewtonSteps": 31616,
+        "NotConverged": 5,
+        "Projections": 6166,
         "RootSteps": 343,
         "SubdivisionPairs": 98,
-        "SurfaceEvaluations": 235028,
+        "SurfaceEvaluations": 200148,
         "SurfaceIntersections": 58
       }
     }

@@ -1,0 +1,51 @@
+description = "Bug report 2026-12-01-205821: an arc swept along a spline in space, its offset by 19 lengthened by 11 at one edge, and three meowNURBS fills (G0) between edges of these sheets and lines of 3D sketches. The third fill is filled over a rectangle, and one of its boundary edges, the side edge of the lengthened offset, runs along the side v = max of the fill, which the fill does not continue (its extension there is not proven regular): the feet of half the points of that edge lie a rounding beyond the domain. Laying the edge on the fill took 7.3 s: held on the rim, Newton stepped the other parameter by its share of the full step and measured its progress by the component it held, and failed (637 times), and every foot beyond the rim, also the 180 it found there, fell back to a search over the domain. Expected: five sheets, each fill one face with four edges, and every point of that edge placed on the rim where Newton ends held, without a search."
+# Checked against the result before the fix of 2026-12-01: the same bodies, the area of the third fill 1660.113363
+# within 5e-9 (the curve of that edge on the fill now ends on its rim).
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 835.5229401471265
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 4393.936834032104
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 518.1727735132008
+
+[[bodies]]
+name = "MeowNurbs 2 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 1963.0610397742669
+
+[[bodies]]
+name = "MeowNurbs 3 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 1660.1133633347313
+
+[budget.time_ms]
+"MeowNurbs 3" = 450

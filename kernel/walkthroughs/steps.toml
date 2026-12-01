@@ -174,8 +174,8 @@ key = "num.newton"
 title = "Newton of the corrector"
 text = "The residual per iteration, drawn on a logarithmic axis: quadratic convergence is the straight fall towards the target."
 file = "numerics/src/solve.rs"
-anchor = "let mut step = solve_small(jacobian, value.map(|v| -v)).ok_or(SolveError::Singular)?;"
-before = 6
+anchor = "solve_small_over(jacobian, value.map(|v| -v), pinned.map(|p| !p)).ok_or(SolveError::Singular)?;"
+before = 7
 after = 5
 
 [[step]]

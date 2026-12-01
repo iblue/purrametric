@@ -30,6 +30,71 @@ pub enum SolveError {
     Beyond,
 }
 
+/// Where the minimum of a function within a box that Newton found lies ([`Newton::minimum_from`]), with the point
+/// `P` there.
+///
+/// Invariant: a point that is [`Minimum::OnBounds`] lies on a bound in some unknown. Established by the solve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Minimum<P> {
+    /// A stationary point: every component of the gradient below the target, also of an unknown on a bound.
+    Stationary(P),
+    /// The minimum within the bounds, on them: some unknown on a bound with the gradient pointing out of the box across
+    /// it beyond the target, the function falling further beyond, and the gradient of every other unknown below the
+    /// target ([`SolveError::Beyond`] where only a stationary point is asked for).
+    OnBounds(P),
+}
+
+impl<P> Minimum<P> {
+    /// The point, wherever it lies.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Minimum;
+    ///
+    /// assert_eq!(Minimum::OnBounds(2.0).point(), 2.0);
+    /// assert_eq!(Minimum::Stationary(1.0).point(), 1.0);
+    /// ```
+    pub fn point(self) -> P {
+        match self {
+            Minimum::Stationary(p) | Minimum::OnBounds(p) => p,
+        }
+    }
+
+    /// The point of a stationary minimum.
+    ///
+    /// # Errors
+    /// [`SolveError::Beyond`] where the minimum lies on the bounds.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Minimum, SolveError};
+    ///
+    /// assert_eq!(Minimum::Stationary(1.0).or_beyond(), Ok(1.0));
+    /// assert_eq!(Minimum::OnBounds(2.0).or_beyond(), Err(SolveError::Beyond));
+    /// ```
+    pub fn or_beyond(self) -> Result<P, SolveError> {
+        match self {
+            Minimum::Stationary(p) => Ok(p),
+            Minimum::OnBounds(_) => Err(SolveError::Beyond),
+        }
+    }
+
+    /// The same place with the point mapped by `f`, e.g. from the unknowns of a solve to a place in a plane.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Minimum;
+    ///
+    /// assert_eq!(Minimum::OnBounds([2.0, 1.0]).map(|[x, y]| x + y), Minimum::OnBounds(3.0));
+    /// ```
+    pub fn map<Q>(self, f: impl FnOnce(P) -> Q) -> Minimum<Q> {
+        match self {
+            Minimum::Stationary(p) => Minimum::Stationary(f(p)),
+            Minimum::OnBounds(p) => Minimum::OnBounds(f(p)),
+        }
+    }
+}
+
 /// Most steps of each phase of Gauss-Newton: of restoring, and of sliding towards the anchor.
 ///
 /// The slides converge linearly, and every kept full slide at least halves the remaining way to the closest solution
@@ -170,6 +235,7 @@ impl Newton {
             (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
             System::Equations,
         )
+        .map(solution)
     }
 
     /// [`Newton::solve`] with at most `steps` steps instead of [`NEWTON_MAX_STEPS`], each shrunk at most `shrinks`
@@ -227,6 +293,7 @@ impl Newton {
             budget,
             System::Equations,
         )
+        .map(solution)
     }
 
     /// [`Newton::solve_within`] where every iterate must be held by the caller: `f` gives with the value and the
@@ -254,7 +321,7 @@ impl Newton {
             (1..=NEWTON_MAX_STEPS).contains(&steps) && shrinks <= GN_MAX_SHRINKS,
             "Newton takes 1 to NEWTON_MAX_STEPS steps and at most GN_MAX_SHRINKS shrinkings, got {budget:?}"
         );
-        Self::solve_traced(f, None, start, (lower, upper), target, budget, System::Equations)
+        Self::solve_traced(f, None, start, (lower, upper), target, budget, System::Equations).map(solution)
     }
 
     /// [`Newton::solve`] for a caller that already holds the system at `start`, because it needed the same evaluation
@@ -309,18 +376,24 @@ impl Newton {
             (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
             System::Equations,
         )
+        .map(solution)
     }
 
     /// The minimum of a function φ within the box [`lower`, `upper`] by Newton on its gradient: `f` returns the
     /// gradient (`gradient[i]` = ∂φ/∂xᵢ, each row possibly scaled by a positive factor of its own) and its Jacobian,
-    /// the Hessian scaled likewise. The iteration is that of [`Newton::solve`]; where it ends held on bounds with the
-    /// gradient pointing out of the box across each of them and the other components solved, that is the minimum
-    /// within the bounds, reported as [`SolveError::Beyond`] without counting a failure to converge. Each component
-    /// is judged three-valued against `target`: held on `upper` where it lies below −`target`, on `lower` where it
-    /// lies above `target`; within the target the point on the bound is stationary in that unknown, its equation
-    /// solved, and where every component lies within the target the solve has converged there (`Ok`, no `Beyond`).
-    /// A component pointing into the box beyond the target means that the function falls into the box, so that the
-    /// minimum lies inside, and an end held there is a failure to converge.
+    /// the Hessian scaled likewise.
+    ///
+    /// Each component of the gradient at an unknown on a bound is judged three-valued against `target`: the unknown is
+    /// held on `upper` where its component lies below −`target`, on `lower` where it lies above `target`, as φ falls
+    /// further beyond the bound; within the target the point on the bound is stationary in that unknown. A held
+    /// unknown stays where it is, and the step is the Newton step of the others alone, with the Hessian restricted to
+    /// them: the step of φ restricted to the face of the box the iterate is held on. It is shortened to the box and
+    /// shrunk as in [`Newton::solve`], and it improves where it lowers the largest component of the gradient over the
+    /// unknowns not held, the gradient of φ on that face. Done as soon as that lies below `target`: with no unknown
+    /// held a stationary point (`Ok`); with some held the minimum within the bounds to first order, reported as
+    /// [`SolveError::Beyond`] without counting a failure to converge ([`Newton::minimum_from`] gives that point). A
+    /// component pointing into the box beyond the target means that φ falls into the box, so that the minimum lies
+    /// inside, and an end held there is a failure to converge.
     ///
     /// # Parameters
     /// - `f`: the gradient and the Hessian of the function at an iterate, with `hessian[i][j]` = ∂²f/∂xᵢ∂xⱼ.
@@ -330,14 +403,16 @@ impl Newton {
     /// - `target`: the size of the largest component of the gradient that counts as zero, in its unit.
     ///
     /// # Returns
-    /// As for [`Newton::solve`]: a stationary point inside the box, every component of the gradient below `target`.
+    /// A stationary point inside the box, every component of the gradient below `target`.
     ///
     /// # Preconditions
     /// As for [`Newton::solve`]; equation i of `f` is ∂φ/∂xᵢ of one function φ up to a positive factor per row, and
     /// its Jacobian the Hessian of φ with the rows scaled alike.
     ///
     /// # Errors
-    /// As for [`Newton::solve`], and [`SolveError::Beyond`] where the solve ends held on bounds as above.
+    /// [`SolveError::Beyond`] where the minimum lies on the bounds as above; [`SolveError::Singular`] if the Hessian
+    /// restricted to the unknowns not held is singular at an iterate; [`SolveError::NotConverged`] after
+    /// [`NEWTON_MAX_STEPS`] steps or when no shrunk step improves.
     ///
     /// # Cost
     /// As for [`Newton::solve`].
@@ -352,6 +427,13 @@ impl Newton {
     /// // The same over [0, 4] has its minimum inside.
     /// let x = Newton::minimize(gradient, [1.0], [0.0], [4.0], 1e-12).expect("a minimum inside");
     /// assert!((x[0] - 3.0).abs() < 1e-12);
+    /// // φ = (x − 3)² + (y − 1)² + (x − 3)·(y − 1) over x ≤ 2: held on x = 2, the minimum in y is at 1.5.
+    /// let coupled = |x: &[f64; 2]| {
+    ///     let (a, b) = (x[0] - 3.0, x[1] - 1.0);
+    ///     ([2.0 * a + b, 2.0 * b + a], [[2.0, 1.0], [1.0, 2.0]])
+    /// };
+    /// let bounds = ([0.0, -10.0], [2.0, 10.0]);
+    /// assert_eq!(Newton::minimize(coupled, [1.0, 5.0], bounds.0, bounds.1, 1e-12), Err(SolveError::Beyond));
     /// ```
     pub fn minimize<const N: usize>(
         mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
@@ -372,6 +454,7 @@ impl Newton {
             (NEWTON_MAX_STEPS, GN_MAX_SHRINKS),
             System::Gradient,
         )
+        .and_then(Minimum::or_beyond)
     }
 
     /// [`Newton::minimize`] for a caller that already holds the gradient and the Hessian at `start`, as
@@ -407,13 +490,54 @@ impl Newton {
     /// assert!((x[0] - 1.0).abs() < 1e-12);
     /// ```
     pub fn minimize_from<const N: usize>(
-        mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
         first: ([f64; N], [[f64; N]; N]),
         start: [f64; N],
         lower: [f64; N],
         upper: [f64; N],
         target: f64,
     ) -> Result<[f64; N], SolveError> {
+        Self::minimum_from(f, first, start, lower, upper, target).and_then(Minimum::or_beyond)
+    }
+
+    /// [`Newton::minimize_from`] with the point where the minimum lies on the bounds: for a caller that takes the
+    /// minimum within the box wherever it lies, e.g. the nearest point of a surface within its domain to a point
+    /// beside a side that the surface does not continue.
+    ///
+    /// # Parameters
+    /// As for [`Newton::minimize_from`].
+    ///
+    /// # Returns
+    /// [`Minimum::Stationary`] where [`Newton::minimize_from`] gives a point, [`Minimum::OnBounds`] with the iterate
+    /// where it reports [`SolveError::Beyond`].
+    ///
+    /// # Preconditions
+    /// As for [`Newton::minimize_from`].
+    ///
+    /// # Errors
+    /// Those of [`Newton::minimize_from`] but [`SolveError::Beyond`].
+    ///
+    /// # Cost
+    /// As for [`Newton::minimize_from`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Minimum, Newton};
+    ///
+    /// // φ = (x − 3)² + (y − 1)² over [0, 2] × [0, 2]: the minimum within the box is (2, 1), on the bound x = 2.
+    /// let gradient = |x: &[f64; 2]| ([2.0 * (x[0] - 3.0), 2.0 * (x[1] - 1.0)], [[2.0, 0.0], [0.0, 2.0]]);
+    /// let first = gradient(&[0.5, 0.0]);
+    /// let found = Newton::minimum_from(gradient, first, [0.5, 0.0], [0.0, 0.0], [2.0, 2.0], 1e-12);
+    /// assert_eq!(found, Ok(Minimum::OnBounds([2.0, 1.0])));
+    /// ```
+    pub fn minimum_from<const N: usize>(
+        mut f: impl FnMut(&[f64; N]) -> ([f64; N], [[f64; N]; N]),
+        first: ([f64; N], [[f64; N]; N]),
+        start: [f64; N],
+        lower: [f64; N],
+        upper: [f64; N],
+        target: f64,
+    ) -> Result<Minimum<[f64; N]>, SolveError> {
         Self::solve_traced(
             |x: &[f64; N]| {
                 let (v, j) = f(x);
@@ -438,15 +562,20 @@ impl Newton {
         target: f64,
         budget: (usize, usize),
         system: System,
-    ) -> Result<[f64; N], SolveError> {
+    ) -> Result<Minimum<[f64; N]>, SolveError> {
         if !Trace::in_detail() {
             return Self::solve_quietly(f, first, start, (lower, upper), target, budget, system);
         }
-        let mut log: Vec<f64> = first.iter().map(|given| max_abs(&given.0)).collect();
+        // The residual the iteration judges, over the unknowns not held on a bound.
+        let bounds = (&lower, &upper);
+        let mut log: Vec<f64> = first
+            .iter()
+            .map(|given| system.left(&start, &given.0, bounds, target).1)
+            .collect();
         let result = Self::solve_quietly(
             |x| {
                 let r = f(x);
-                log.push(max_abs(&r.0));
+                log.push(system.left(x, &r.0, bounds, target).1);
                 r
             },
             first,
@@ -487,7 +616,7 @@ impl Newton {
         target: f64,
         (steps, shrinks): (usize, usize),
         system: System,
-    ) -> Result<[f64; N], SolveError> {
+    ) -> Result<Minimum<[f64; N]>, SolveError> {
         const {
             assert!(
                 N >= 1 && N <= SMALL_SYSTEM,
@@ -504,20 +633,29 @@ impl Newton {
         let (mut value, mut jacobian) = match first {
             Some(given) => given,
             None => {
-                let (v, j, held) = f(&x);
-                if !held {
+                let (v, j, holds) = f(&x);
+                if !holds {
                     return Err(SolveError::Unheld);
                 }
                 (v, j)
             }
         };
-        let mut norm = max_abs(&value);
+        let found = |x: [f64; N], pinned: [bool; N]| {
+            if pinned.contains(&true) {
+                Minimum::OnBounds(x)
+            } else {
+                Minimum::Stationary(x)
+            }
+        };
+        let left = |x: &[f64; N], value: &[f64; N]| system.left(x, value, (&lower, &upper), target);
+        let (mut pinned, mut norm) = left(&x, &value);
         for _ in 0..steps {
             if norm < target {
-                return Ok(x);
+                return Ok(found(x, pinned));
             }
             Trace::count(Counter::NewtonSteps, 1);
-            let mut step = solve_small(jacobian, value.map(|v| -v)).ok_or(SolveError::Singular)?;
+            let mut step =
+                solve_small_over(jacobian, value.map(|v| -v), pinned.map(|p| !p)).ok_or(SolveError::Singular)?;
             let mut fraction: f64 = 1.0;
             for i in 0..N {
                 let end = x[i] + step[i];
@@ -539,12 +677,12 @@ impl Newton {
                 for i in 0..N {
                     candidate[i] = (x[i] + step[i]).clamp(lower[i], upper[i]);
                 }
-                let (v, j, held) = f(&candidate);
-                let n = max_abs(&v);
+                let (v, j, holds) = f(&candidate);
+                let (p, n) = left(&candidate, &v);
                 // A candidate the caller does not hold (e.g. on another sheet of a surface) is refused like one that
                 // does not improve: the step is shrunk.
-                if held && n < norm {
-                    (x, value, jacobian, norm) = (candidate, v, j, n);
+                if holds && n < norm {
+                    (x, value, jacobian, pinned, norm) = (candidate, v, j, p, n);
                     improved = true;
                     break;
                 }
@@ -555,37 +693,47 @@ impl Newton {
             }
         }
         if norm < target {
-            return Ok(x);
-        }
-        match system {
-            System::Gradient if minimum_on_bounds(&x, &value, (&lower, &upper), target) => {
-                return Err(SolveError::Beyond);
-            }
-            System::Gradient | System::Equations => {}
+            return Ok(found(x, pinned));
         }
         Trace::count(Counter::NotConverged, 1);
         Err(SolveError::NotConverged)
     }
 }
 
-/// True if the iterate `x` of [`Newton::minimize`] with the gradient `gradient` there is the minimum within the box
-/// (`lower`, `upper`) to first order, held on it: some unknown lies on a bound with its component of the gradient
-/// pointing out of the box across it beyond `target` (negative on `upper`, where the function falls beyond it,
-/// positive on `lower`), and every other component lies below `target`. Within the target a component on a bound is
-/// solved, not held.
-///
-/// # Cost
-/// O(N), no evaluation, no allocation.
-fn minimum_on_bounds<const N: usize>(
-    x: &[f64; N],
-    gradient: &[f64; N],
-    (lower, upper): (&[f64; N], &[f64; N]),
-    target: f64,
-) -> bool {
-    let held: [bool; N] = std::array::from_fn(|i| {
-        (x[i] == upper[i] && gradient[i] < -target) || (x[i] == lower[i] && gradient[i] > target)
-    });
-    held.iter().any(|&h| h) && (0..N).all(|i| held[i] || gradient[i].abs() < target)
+impl System {
+    /// What is left to solve at the iterate `x` with the values `value` there: the unknowns those values hold on a
+    /// bound of the box (`lower`, `upper`), and the largest |value| over the others, the residual the iteration
+    /// judges. For a gradient, an unknown is held on `upper` with its component below −`target` and on `lower` with it
+    /// above `target`, as the function falls further beyond the bound ([`Newton::minimize`]); within the target a
+    /// component on a bound is solved, not held. For equations none, as their values say nothing about which side of
+    /// a bound is lower. A NaN value is never held and makes the residual NaN ([`max_abs`]).
+    ///
+    /// # Cost
+    /// O(N), no evaluation, no allocation.
+    fn left<const N: usize>(
+        self,
+        x: &[f64; N],
+        value: &[f64; N],
+        (lower, upper): (&[f64; N], &[f64; N]),
+        target: f64,
+    ) -> ([bool; N], f64) {
+        let pinned = match self {
+            System::Equations => [false; N],
+            System::Gradient => std::array::from_fn(|i| {
+                (x[i] == upper[i] && value[i] < -target) || (x[i] == lower[i] && value[i] > target)
+            }),
+        };
+        let free: [f64; N] = std::array::from_fn(|i| if pinned[i] { 0.0 } else { value[i] });
+        (pinned, max_abs(&free))
+    }
+}
+
+/// The point of a solve of equations, which holds no unknown on a bound by its values ([`System::left`]).
+fn solution<const N: usize>(found: Minimum<[f64; N]>) -> [f64; N] {
+    match found {
+        Minimum::Stationary(x) => x,
+        Minimum::OnBounds(_) => unreachable!("a solve of equations holds no unknown on a bound by its values"),
+    }
 }
 
 /// Solves the small system a·x = b by Gaussian elimination with partial pivoting, on the stack. Empty if a pivot is
@@ -594,36 +742,72 @@ fn minimum_on_bounds<const N: usize>(
 ///
 /// # Cost
 /// O(N³), no allocation.
-pub fn solve_small<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
-    let largest = max_abs(a.as_flattened());
-    for k in 0..N {
+pub fn solve_small<const N: usize>(a: [[f64; N]; N], b: [f64; N]) -> Option<[f64; N]> {
+    solve_small_over(a, b, [true; N])
+}
+
+/// [`solve_small`] over the unknowns marked in `free`: the equations and the unknowns of the others are left out, the
+/// system of the rest solved as by [`solve_small`], and the entries of x of the others are 0. E.g. the step of
+/// [`Newton::minimize`] with some unknowns held on their bounds. Empty if a pivot is at most [`SINGULAR_PIVOT`] times
+/// the largest entry of `a` among the rows and columns of the free unknowns, or if they contain a NaN; with no free
+/// unknown, x = 0.
+///
+/// # Cost
+/// O(N³), no allocation.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::solve_small_over;
+///
+/// // 2x + y = 4, x + 2y = 5 with y left out: 2x = 4.
+/// let a = [[2.0, 1.0], [1.0, 2.0]];
+/// assert_eq!(solve_small_over(a, [4.0, 5.0], [true, false]), Some([2.0, 0.0]));
+/// ```
+pub fn solve_small_over<const N: usize>(a: [[f64; N]; N], b: [f64; N], free: [bool; N]) -> Option<[f64; N]> {
+    // The free unknowns first, in their order: the system of the first m rows and columns.
+    let mut index = [0; N];
+    let mut m = 0;
+    for (i, _) in free.iter().enumerate().filter(|&(_, &f)| f) {
+        index[m] = i;
+        m += 1;
+    }
+    let mut c = [[0.0; N]; N];
+    let mut d = [0.0; N];
+    for r in 0..m {
+        d[r] = b[index[r]];
+        for k in 0..m {
+            c[r][k] = a[index[r]][index[k]];
+        }
+    }
+    let largest = max_abs(c.as_flattened());
+    for k in 0..m {
         let mut pivot = k;
-        for i in k + 1..N {
-            if a[i][k].abs() > a[pivot][k].abs() {
+        for i in k + 1..m {
+            if c[i][k].abs() > c[pivot][k].abs() {
                 pivot = i;
             }
         }
         // A NaN anywhere in the matrix makes `largest` NaN and counts as singular, like a NaN pivot.
-        if largest.is_nan() || a[pivot][k].is_nan() || a[pivot][k].abs() <= SINGULAR_PIVOT * largest {
+        if largest.is_nan() || c[pivot][k].is_nan() || c[pivot][k].abs() <= SINGULAR_PIVOT * largest {
             return None;
         }
-        a.swap(k, pivot);
-        b.swap(k, pivot);
-        for i in k + 1..N {
-            let factor = a[i][k] / a[k][k];
-            for j in k..N {
-                a[i][j] -= factor * a[k][j];
+        c.swap(k, pivot);
+        d.swap(k, pivot);
+        for i in k + 1..m {
+            let factor = c[i][k] / c[k][k];
+            for j in k..m {
+                c[i][j] -= factor * c[k][j];
             }
-            b[i] -= factor * b[k];
+            d[i] -= factor * d[k];
         }
     }
     let mut x = [0.0; N];
-    for i in (0..N).rev() {
-        let mut s = b[i];
-        for j in i + 1..N {
-            s -= a[i][j] * x[j];
+    for i in (0..m).rev() {
+        let mut s = d[i];
+        for j in i + 1..m {
+            s -= c[i][j] * x[index[j]];
         }
-        x[i] = s / a[i][i];
+        x[index[i]] = s / c[i][i];
     }
     Some(x)
 }
@@ -1081,9 +1265,8 @@ mod tests {
     #[test]
     fn newton_beyond_its_bounds_is_no_failure_to_converge_and_is_counted_as_none() {
         // The gradient of (x − 3)² + (y − 1)² over [0, 2]²: the nearest point within the box is (2, 1), held in x. From
-        // a start with y solved, the solve ends there beyond the bounds and counts no NotConverged. From a start with y
-        // off, the step in y does not lower the largest residual, that of x held on its bound, and the solve ends with
-        // y unsolved: a failure to converge, counted.
+        // a start with y solved, and from one with y off, whose step in y is that of the function on the bound x = 2,
+        // the solve ends there beyond the bounds and counts no NotConverged.
         // Solved as equations, the end held on the bound is a failure to converge, counted.
         let gradient = |x: &[f64; 2]| ([2.0 * (x[0] - 3.0), 2.0 * (x[1] - 1.0)], [[2.0, 0.0], [0.0, 2.0]]);
         let solve = |start: [f64; 2], minimum: bool| {
@@ -1097,8 +1280,55 @@ mod tests {
             (result, record.expect("recorded").counters.get(Counter::NotConverged))
         };
         assert_eq!(solve([0.5, 1.0], true), (Err(SolveError::Beyond), 0));
-        assert_eq!(solve([0.5, 0.0], true), (Err(SolveError::NotConverged), 1));
+        assert_eq!(solve([0.5, 0.0], true), (Err(SolveError::Beyond), 0));
         assert_eq!(solve([0.5, 1.0], false), (Err(SolveError::NotConverged), 1));
+        let first = gradient(&[0.5, 0.0]);
+        assert_eq!(
+            Newton::minimum_from(gradient, first, [0.5, 0.0], [0.0, 0.0], [2.0, 2.0], 1e-12),
+            Ok(Minimum::OnBounds([2.0, 1.0]))
+        );
+    }
+
+    #[test]
+    fn a_minimum_on_a_bound_is_the_minimum_of_the_function_restricted_to_it() {
+        // φ = (x − 3)² + (y − 1)² + c·(x − 3)·(y − 1) over [0, 2] × [−10, 10], c = 1: its minimum 3, 1 lies beyond x = 2.
+        // Held on x = 2, the others step by the Hessian restricted to them: the minimum within the box is that of
+        // φ(2, y), the general case, a solve of one unknown, at y = 1 + c / 2. From every start, also those whose full
+        // step would move x and so mislead the step of y.
+        let c = 1.0;
+        let gradient = |x: &[f64; 2]| {
+            let (a, b) = (x[0] - 3.0, x[1] - 1.0);
+            ([2.0 * a + c * b, 2.0 * b + c * a], [[2.0, c], [c, 2.0]])
+        };
+        let on_bound = |y: &[f64; 1]| ([2.0 * (y[0] - 1.0) + c * (2.0 - 3.0)], [[2.0]]);
+        let restricted = Newton::minimize(on_bound, [5.0], [-10.0], [10.0], 1e-12).expect("a minimum inside");
+        for start in [[2.0, 5.0], [1.0, 5.0], [1.9, -3.0], [0.0, 10.0]] {
+            let (result, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+                Newton::minimum_from(gradient, gradient(&start), start, [0.0, -10.0], [2.0, 10.0], 1e-12)
+            });
+            let Ok(Minimum::OnBounds([x, y])) = result else {
+                panic!("held on x = 2 from {start:?}, got {result:?}")
+            };
+            assert_eq!(x, 2.0, "{start:?}");
+            assert!(
+                (y - restricted[0]).abs() < 1e-12,
+                "{start:?}: {y} against {restricted:?}"
+            );
+            assert_eq!(record.expect("recorded").counters.get(Counter::NotConverged), 0);
+        }
+        // The minimum inside a larger box is stationary, and the same as without bounds.
+        let inside = Newton::minimum_from(
+            gradient,
+            gradient(&[1.0, 5.0]),
+            [1.0, 5.0],
+            [0.0, -10.0],
+            [4.0, 10.0],
+            1e-12,
+        );
+        let Ok(Minimum::Stationary([x, y])) = inside else {
+            panic!("a minimum inside, got {inside:?}")
+        };
+        assert!((x - 3.0).abs() < 1e-12 && (y - 1.0).abs() < 1e-12, "{x}, {y}");
     }
 
     #[test]
@@ -1285,6 +1515,40 @@ mod tests {
         let x = solve_small([[0.0, 1.0], [1.0, 0.0]], [2.0, 3.0]).expect("regular");
         assert_eq!(x, [3.0, 2.0]);
         assert_eq!(solve_small([[1.0, 2.0], [2.0, 4.0]], [1.0, 1.0]), None);
+    }
+
+    #[test]
+    fn a_small_solve_over_some_unknowns_leaves_out_the_others() {
+        // Over every unknown it is the general solve; over some, the solve of their rows and columns alone, the others 0.
+        let a = [[4.0, 1.0, 2.0], [1.0, 3.0, 0.5], [2.0, 0.5, 5.0]];
+        let b = [1.0, 2.0, 3.0];
+        assert_eq!(solve_small_over(a, b, [true; 3]), solve_small(a, b));
+        let x = solve_small_over(a, b, [true, false, true]).expect("regular");
+        let general = solve_small([[4.0, 2.0], [2.0, 5.0]], [1.0, 3.0]).expect("regular");
+        assert_eq!(x, [general[0], 0.0, general[1]]);
+        assert_eq!(solve_small_over(a, b, [false; 3]), Some([0.0; 3]));
+        // Singular as a whole and regular over a part, and the other way round.
+        let singular = [[1.0, 2.0], [2.0, 4.0]];
+        assert_eq!(solve_small_over(singular, [1.0, 1.0], [true, true]), None);
+        assert_eq!(solve_small_over(singular, [1.0, 1.0], [false, true]), Some([0.0, 0.25]));
+        let zero_corner = [[0.0, 1.0], [1.0, 0.0]];
+        assert!(solve_small_over(zero_corner, [1.0, 1.0], [true, true]).is_some());
+        assert_eq!(solve_small_over(zero_corner, [1.0, 1.0], [true, false]), None);
+        // A NaN outside the free rows and columns is left out with them.
+        assert_eq!(
+            solve_small_over([[1.0, f64::NAN], [f64::NAN, 1.0]], [2.0, 1.0], [true, false]),
+            Some([2.0, 0.0])
+        );
+    }
+
+    #[test]
+    fn a_minimum_gives_its_point_wherever_it_lies() {
+        assert_eq!(Minimum::Stationary([1.0]).point(), [1.0]);
+        assert_eq!(Minimum::OnBounds([2.0]).point(), [2.0]);
+        assert_eq!(Minimum::Stationary(1.0).or_beyond(), Ok(1.0));
+        assert_eq!(Minimum::OnBounds(2.0).or_beyond(), Err(SolveError::Beyond));
+        assert_eq!(Minimum::Stationary(1.0).map(|x| x * 2.0), Minimum::Stationary(2.0));
+        assert_eq!(Minimum::OnBounds(1.0).map(|x| x * 2.0), Minimum::OnBounds(2.0));
     }
 
     #[test]

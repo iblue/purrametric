@@ -121,7 +121,7 @@ pub use scatter::Scatter;
 pub use sets::DisjointSets;
 pub use solve::{
     GN_DAMPING, GN_MAX_SHRINKS, GN_MAX_STEPS, GN_SHRINK, GN_SLIDE_RATIO, GaussNewton, GaussNewtonResult, LeastSquares,
-    NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError, solve_small,
+    Minimum, NEWTON_MAX_STEPS, Newton, SMALL_SYSTEM, SolveError, solve_small, solve_small_over,
 };
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;
