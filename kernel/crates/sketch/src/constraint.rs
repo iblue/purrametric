@@ -286,8 +286,8 @@ pub enum ValueConstraint<P, E> {
         /// The opening angle in (0, 2π).
         value: f64,
     },
-    /// The distance from `a` to `b` as a multiple of the distance from `c` to `d`, e.g. the tension of an end of a
-    /// bridge: its first leg over the chord between its ends.
+    /// The distance from `a` to `b` as a multiple of a `parts`-th of the distance from `c` to `d`, e.g. the tension
+    /// of an end of a bridge: its first leg over the chord between its ends divided by its degree.
     DistanceRatio {
         /// The start of the measured distance.
         a: P,
@@ -297,6 +297,8 @@ pub enum ValueConstraint<P, E> {
         c: P,
         /// The end of the reference distance.
         d: P,
+        /// The number of equal parts of the reference distance the value counts in, ≥ 1.
+        parts: u32,
         /// The ratio, > 0.
         value: f64,
     },
@@ -441,11 +443,19 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                     arc: entity(arc)?,
                     value: *value,
                 },
-                V::DistanceRatio { a, b, c, d, value } => V::DistanceRatio {
+                V::DistanceRatio {
+                    a,
+                    b,
+                    c,
+                    d,
+                    parts,
+                    value,
+                } => V::DistanceRatio {
                     a: point(a)?,
                     b: point(b)?,
                     c: point(c)?,
                     d: point(d)?,
+                    parts: *parts,
                     value: *value,
                 },
             }),

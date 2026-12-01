@@ -1361,11 +1361,19 @@ fn constraint_of<R, Q: Clone, X>(
             circle: r(circle)?,
             value: *value,
         }),
-        S::DistanceRatio { a, b, c, d, value } => Constraint::Value(V::DistanceRatio {
+        S::DistanceRatio {
+            a,
+            b,
+            c,
+            d,
+            parts,
+            value,
+        } => Constraint::Value(V::DistanceRatio {
             a: r(a)?,
             b: r(b)?,
             c: r(c)?,
             d: r(d)?,
+            parts: *parts,
             value: *value,
         }),
         S::ArcAngle { arc, value } => Constraint::Value(V::ArcAngle {
@@ -1489,11 +1497,19 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
                 circle: r(circle),
                 value: *value,
             },
-            V::DistanceRatio { a, b, c, d, value } => S::DistanceRatio {
+            V::DistanceRatio {
+                a,
+                b,
+                c,
+                d,
+                parts,
+                value,
+            } => S::DistanceRatio {
                 a: r(a),
                 b: r(b),
                 c: r(c),
                 d: r(d),
+                parts: *parts,
                 value: *value,
             },
             V::ArcAngle { arc, value } => S::ArcAngle {

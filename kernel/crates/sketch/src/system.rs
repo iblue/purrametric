@@ -1803,12 +1803,19 @@ impl Builder<'_> {
                     b: self.column(b),
                     value,
                 },
-                V::DistanceRatio { a, b, c, d, value } => Equation::DistanceRatio {
+                V::DistanceRatio {
+                    a,
+                    b,
+                    c,
+                    d,
+                    parts,
+                    value,
+                } => Equation::DistanceRatio {
                     a: self.column(a),
                     b: self.column(b),
                     c: self.column(c),
                     d: self.column(d),
-                    value,
+                    value: value / f64::from(parts),
                 },
                 V::PointLineDistance { point, line, value } if self.dimension == 3 => Equation::GapFromLine {
                     line: self.line(line),

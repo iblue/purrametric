@@ -2124,12 +2124,14 @@ enum ConditionFile {
         arc: NameIndex,
         value: f64,
     },
-    /// Added without a new version of the format, as the spline by control points: |b − a| over |d − c|.
+    /// Added without a new version of the format, as the spline by control points: |b − a| over a `parts`-th of
+    /// |d − c|.
     DistanceRatio {
         a: NameIndex,
         b: NameIndex,
         c: NameIndex,
         d: NameIndex,
+        parts: u32,
         value: f64,
     },
 }
@@ -3253,11 +3255,19 @@ fn condition_file(c: &Constraint<Name, Name>, r: &mut impl FnMut(&Name) -> NameI
                 arc: r(arc),
                 value: *value,
             },
-            V::DistanceRatio { a, b, c, d, value } => F::DistanceRatio {
+            V::DistanceRatio {
+                a,
+                b,
+                c,
+                d,
+                parts,
+                value,
+            } => F::DistanceRatio {
                 a: r(a),
                 b: r(b),
                 c: r(c),
                 d: r(d),
+                parts: *parts,
                 value: *value,
             },
         },
@@ -4804,11 +4814,19 @@ impl NameReader<'_> {
                 arc: r(arc)?,
                 value: *value,
             }),
-            F::DistanceRatio { a, b, c, d, value } => Constraint::Value(V::DistanceRatio {
+            F::DistanceRatio {
+                a,
+                b,
+                c,
+                d,
+                parts,
+                value,
+            } => Constraint::Value(V::DistanceRatio {
                 a: r(a)?,
                 b: r(b)?,
                 c: r(c)?,
                 d: r(d)?,
+                parts: *parts,
                 value: *value,
             }),
         })

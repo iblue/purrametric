@@ -11,7 +11,7 @@
 //!
 //! The bridge is held by constraints of the sketch, which it follows on every solve: its end points are those of the
 //! curves; per end of G1 or more the constraint of its level with the curve (`Tangent`, `CurvatureContinuous`, `G3`)
-//! and its tension as the length of the first leg over the chord (`DistanceRatio`).
+//! and its tension as the length of the first leg over the chord in as many parts as its degree (`DistanceRatio`).
 
 use pm_geometry::{Continuity, CurveEval};
 use pm_naming::{Name, Token};
@@ -120,7 +120,8 @@ impl Sketch {
                 b: legs[k],
                 c: ends[0].end,
                 d: ends[1].end,
-                value: end.tension / degree as f64,
+                parts: u32::try_from(degree).expect("the degree of a bridge is at most 7"),
+                value: end.tension,
             };
             for constraint in [Constraint::Geometric(level), Constraint::Value(tension)] {
                 self.check_constraint(&constraint)?;

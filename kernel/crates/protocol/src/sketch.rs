@@ -836,8 +836,9 @@ pub enum ConstraintSpec<R> {
         /// The opening angle in radians.
         value: f64,
     },
-    /// The distance from `a` to `b` as a multiple of the distance from `c` to `d`, e.g. the tension of an end of a
-    /// bridge: its first leg over the chord between its ends. Its dimension lies along the measured distance.
+    /// The distance from `a` to `b` as a multiple of a `parts`-th of the distance from `c` to `d`, e.g. the tension
+    /// of an end of a bridge: its first leg over the chord between its ends divided by its degree. Its dimension lies
+    /// along the measured distance.
     DistanceRatio {
         /// The start of the measured distance.
         a: R,
@@ -847,6 +848,8 @@ pub enum ConstraintSpec<R> {
         c: R,
         /// The end of the reference distance.
         d: R,
+        /// The number of equal parts of the reference distance the value counts in, at least 1.
+        parts: u32,
         /// The ratio, above 0.
         value: f64,
     },

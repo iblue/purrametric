@@ -374,6 +374,35 @@ fn the_tension_sets_the_first_leg_over_the_chord_and_the_bridge_follows_its_curv
     // Tension 1 at the start, 1.5 at the end, over the degree 5.
     assert!((at(spline.points[0]).dist(at(spline.points[1])) - chord / 5.0).abs() < 1e-6);
     assert!((at(spline.points[n]).dist(at(spline.points[n - 1])) - 1.5 * chord / 5.0).abs() < 1e-6);
+    // The dimensions of the tensions measure the tensions themselves, the legs in parts of the chord by the degree.
+    let mut tensions: Vec<f64> = s
+        .constraints()
+        .filter(|(_, c)| {
+            matches!(
+                c.constraint,
+                Constraint::Value(crate::constraint::ValueConstraint::DistanceRatio { .. })
+            )
+        })
+        .map(|(id, _)| s.measure(id).expect("a dimension").value)
+        .collect();
+    tensions.sort_by(f64::total_cmp);
+    assert!(
+        (tensions[0] - 1.0).abs() < 1e-6 && (tensions[1] - 1.5).abs() < 1e-6,
+        "{tensions:?}"
+    );
+    // A ratio in no parts is refused.
+    let none = crate::test_support::dimension(crate::constraint::ValueConstraint::DistanceRatio {
+        a: named(&s.point(spline.points[0]).name),
+        b: named(&s.point(spline.points[1]).name),
+        c: named(&s.point(spline.points[0]).name),
+        d: named(&s.point(spline.points[n]).name),
+        parts: 0,
+        value: 1.0,
+    });
+    assert_eq!(
+        s.edit(&[none]).err(),
+        Some(SketchError::OutOfRange(crate::constraint::ValueRange::Positive))
+    );
     // The second line made longer: the bridge follows, still curvature continuous with it.
     let EntityGeometry::Line(line) = s.entity(second).geometry.clone() else {
         unreachable!("the second curve is a line")

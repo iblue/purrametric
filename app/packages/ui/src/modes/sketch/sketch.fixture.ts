@@ -98,7 +98,7 @@ export const RATIO_SKETCH: Revived<SketchView> = {
     ...TEST_SKETCH.constraints,
     {
       name: RATIO,
-      constraint: { type: 'distanceRatio', a: 1, b: 2, c: 3, d: 5, value: 0.5 },
+      constraint: { type: 'distanceRatio', a: 1, b: 2, c: 3, d: 5, parts: 3, value: 0.5 },
       dimension: {
         value: 0.5,
         geometry: { type: 'linear', a: [0, 0, 0], b: [10, 0, 0], axis: null },

@@ -290,6 +290,10 @@ c: R,
  */
 d: R, 
 /**
+ * The number of equal parts of the reference distance the value counts in, at least 1.
+ */
+parts: number, 
+/**
  * The ratio, above 0.
  */
 value: number, };

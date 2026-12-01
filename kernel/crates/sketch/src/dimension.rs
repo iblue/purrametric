@@ -283,11 +283,11 @@ impl Sketch {
         match *v {
             V::PointPointDistance { a, b, .. } => linear(self.at(a), self.at(b), None),
             // Along the measured distance, with the ratio as its value.
-            V::DistanceRatio { a, b, c, d, .. } => {
+            V::DistanceRatio { a, b, c, d, parts, .. } => {
                 let (a, b) = (self.at(a), self.at(b));
-                let reference = self.at(c).dist(self.at(d));
+                let part = self.at(c).dist(self.at(d)) / f64::from(parts);
                 MeasuredDimension {
-                    value: a.dist(b) * guarded_inverse(reference),
+                    value: a.dist(b) * guarded_inverse(part),
                     geometry: DimensionGeometry::Linear { a, b, axis: None },
                 }
             }

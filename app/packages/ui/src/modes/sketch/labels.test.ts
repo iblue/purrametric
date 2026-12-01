@@ -19,7 +19,7 @@ describe('sketchLabels', () => {
   });
 
   it('writes a distance ratio as a factor, without a unit of length', () => {
-    const text = labels.dimension({ type: 'distanceRatio', a: 1, b: 2, c: 3, d: 4, value: 0.25 });
+    const text = labels.dimension({ type: 'distanceRatio', a: 1, b: 2, c: 3, d: 4, parts: 3, value: 0.25 });
     expect(text).toBe(translate('en', 'dimension.ratio', { value: 0.25 }));
     expect(text).toBe('×0.25');
   });

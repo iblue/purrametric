@@ -22,7 +22,7 @@ use pm_naming::Reference;
 
 use crate::analysis::analyze;
 use crate::bridge::BridgeEnd;
-use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
+use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
@@ -1116,7 +1116,11 @@ impl Sketch {
                 }
                 V::Radius { circle, .. } | V::Diameter { circle, .. } => round(circle),
                 V::ArcAngle { arc: a, .. } => arc(a),
-                V::DistanceRatio { .. } => Ok(()),
+                // A reference distance in no parts has no part to count in.
+                V::DistanceRatio { parts, .. } => match parts {
+                    0 => Err(SketchError::OutOfRange(ValueRange::Positive)),
+                    _ => Ok(()),
+                },
             },
         }
     }
