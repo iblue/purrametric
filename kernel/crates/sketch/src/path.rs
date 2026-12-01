@@ -367,8 +367,8 @@ impl Sketch {
     /// `entity` exists in this sketch.
     ///
     /// # Errors
-    /// [`SketchError::WrongEntityKind`] for a point entity, a text or a plane; [`SketchError::Degenerate`] for a
-    /// curve of the sketch that has no valid curve.
+    /// [`SketchError::WrongEntityKind`] for a point entity, a text or a plane; [`SketchError::Degenerate`] where
+    /// `entity` has no valid curve. Another entity without a valid curve is no part of any chain.
     ///
     /// # Cost
     /// A curve per entity of the sketch, the joining of their ends, O(e log e); per entity of the chain the joints at
@@ -383,7 +383,8 @@ impl Sketch {
             if entry.construction != construction {
                 continue;
             }
-            if let Some(curve) = self.entity_curve(e)?
+            // An entity without a valid curve continues nothing: it is no part of a chain.
+            if let Ok(Some(curve)) = self.entity_curve(e)
                 && let Some(ends) = curve.start.zip(curve.end)
             {
                 runs.push((e, curve, ends));
@@ -660,6 +661,10 @@ mod tests {
         assert_eq!(s.tangent_chain(first), Ok(vec![first]));
         assert_eq!(s.tangent_chain(last), Ok(vec![first, bend, last]));
         assert_eq!(s.tangent_chain(straight), Ok(vec![first, straight]));
+        // A line whose ends are one point has no valid curve: it continues nothing, and the chain runs past it.
+        let collapsed = line(&mut s, p3, p3);
+        assert_eq!(s.tangent_chain(last), Ok(vec![first, bend, last]));
+        assert!(matches!(s.tangent_chain(collapsed), Err(SketchError::Degenerate(_))));
         // A point entity has no curve.
         let dot = crate::test_support::entity(
             &mut s,
