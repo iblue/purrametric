@@ -23,8 +23,8 @@
 //! (`Contains`).
 //!
 //! **Cost** for n curves, k cuts and e edges: that of the arrangement ([`Sketch::cut_curves`]), a box per piece and per
-//! entity with pieces a split group; the lists are allocated per call. Pieces are formed with the regions after a
-//! solve, not while dragging.
+//! entity with pieces a split group; the lists are allocated per call. Pieces are formed when asked for, not with every
+//! solve: whoever keeps a solved sketch keeps them once formed.
 
 use std::sync::Arc;
 

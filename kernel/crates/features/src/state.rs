@@ -515,12 +515,10 @@ impl State {
     /// be formed offers none of either ([`State::piece_failure`] tells why).
     ///
     /// # Cost
-    /// For pieces, the forming of the pieces of the named sketches on first use ([`SketchEntry::pieces`]).
-    ///
-    /// # Cost
     /// One lookup per root for faces, edges and vertices; O(bodies) for bodies; O(sketches) for sketches; O(planes)
     /// for planes; O(points) for points; O(curves) for curves; O(objects of the named sketches) for the objects of
-    /// sketches.
+    /// sketches; for pieces also the forming of the pieces of the named sketches on first use
+    /// ([`SketchEntry::pieces`]).
     pub fn candidates(&self, name: &Name, kind: EntityKind) -> Vec<Located> {
         let roots = name.roots();
         let shares = |other: &Name| other.roots().iter().any(|r| roots.contains(r));
