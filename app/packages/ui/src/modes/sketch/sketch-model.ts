@@ -174,6 +174,51 @@ export function splineHandles(geometry: SplineGeometry): readonly NameId[] {
 }
 
 /**
+ * The pairs of points the legs of a spline join: each end with its handle, the first end first. A leg is a construction
+ * line that joins such a pair; it belongs to the spline and goes with either of its points.
+ *
+ * # Cost
+ * O(1).
+ */
+export function splineLegPairs(geometry: SplineGeometry): readonly (readonly [NameId, NameId])[] {
+  const { ends, points } = geometry;
+  if (ends.type === 'closed') {
+    return [];
+  }
+  const first = points[0];
+  const last = points[points.length - 1];
+  const pairs: (readonly [NameId, NameId])[] = [];
+  if (ends.start !== null && first !== undefined) {
+    pairs.push([first, ends.start]);
+  }
+  if (ends.end !== null && last !== undefined) {
+    pairs.push([last, ends.end]);
+  }
+  return pairs;
+}
+
+/**
+ * Whether an entity is a leg of a spline of the sketch: a construction line that joins one of the pairs of
+ * {@link splineLegPairs}, in either direction.
+ *
+ * # Cost
+ * O(entities).
+ */
+export function isLeg(entity: Revived<SketchEntityView>, sketch: Revived<SketchView>): boolean {
+  const { geometry } = entity;
+  if (!entity.construction || geometry.type !== 'line') {
+    return false;
+  }
+  return sketch.entities.some(
+    (spline) =>
+      spline.geometry.type === 'interpolatingSpline' &&
+      splineLegPairs(spline.geometry).some(
+        ([a, b]) => (geometry.start === a && geometry.end === b) || (geometry.start === b && geometry.end === a),
+      ),
+  );
+}
+
+/**
  * The ends of an open spline that have no handle point, as the fit points there: the first, then the last; none for a
  * closed spline.
  *

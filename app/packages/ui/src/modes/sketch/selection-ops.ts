@@ -4,7 +4,15 @@
 import type { DerivationKindSpec, NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
-import { endsWithoutHandle, entityPoints, isPlane, letsGoOf, outsideKind, type SketchLookup } from './sketch-model';
+import {
+  endsWithoutHandle,
+  entityPoints,
+  isLeg,
+  isPlane,
+  letsGoOf,
+  outsideKind,
+  type SketchLookup,
+} from './sketch-model';
 
 /**
  * The operations that delete the entities, constraints and points of the open sketch among the selection. An entity or
@@ -12,7 +20,9 @@ import { endsWithoutHandle, entityPoints, isPlane, letsGoOf, outsideKind, type S
  * taken from: a projected vertex has no entity, only its point, and is deleted by it, also when what it was taken from
  * is lost. The points of the user that a deleted entity is built on go with it. A point is deleted by itself, with the
  * constraints on it, if every entity that stays lets go of it ({@link letsGoOf}), e.g. one that no entity is built on, a
- * fit point of a spline or the point of a point entity; a point that one of them needs stays. The origin and objects of the model are not deleted.
+ * fit point of a spline or the point of a point entity; a point that one of them needs stays. A leg of a spline
+ * ({@link isLeg}) needs neither of its points: it belongs to the spline and goes with them, so that a handle and the end
+ * it is on are deleted on their own. The origin and objects of the model are not deleted.
  *
  * What depends on others comes before them (constraints, entities, derivations, points): an operation takes what depends
  * on its object along, which a later one could not name any more.
@@ -44,7 +54,7 @@ export function deletionOps(selection: readonly NameId[], lookup: SketchLookup):
     derivation !== null ? derivations.has(derivation) : selected.has(name);
   const isDeletable = (point: NameId): boolean => {
     const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).includes(point));
-    const staying = on.filter(({ name, derivation }) => !goes(name, derivation));
+    const staying = on.filter((entity) => !goes(entity.name, entity.derivation) && !isLeg(entity, lookup.sketch));
     const goesAlong = on.length > 0 && staying.length === 0;
     return !goesAlong && staying.every(({ geometry }) => letsGoOf(points, geometry));
   };

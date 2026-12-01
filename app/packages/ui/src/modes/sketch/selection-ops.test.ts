@@ -267,9 +267,25 @@ describe('deletionOps of a handle', () => {
     ]);
   });
 
-  it('keeps a handle and the end it is on while its leg needs them, as both ends of a line', () => {
-    expect(deletionOps([503], withHandle())).toEqual([]);
-    expect(deletionOps([500], withHandle())).toEqual([]);
+  it('keeps a handle that a line of the user needs: only a construction line on the pair is a leg', () => {
+    const lookup = withHandle();
+    const line = lookup.entity(511);
+    if (line === null) {
+      throw new Error('the test sketch has the leg 511');
+    }
+    const drawn = lookupSketch(
+      {
+        ...lookup.sketch,
+        entities: [...lookup.sketch.entities.filter((e) => e.name !== 511), { ...line, construction: false }],
+      },
+      TEST_OUTSIDE,
+    );
+    expect(deletionOps([503], drawn)).toEqual([]);
+  });
+
+  it('deletes a handle or the end it is on alone: the leg goes with either of them', () => {
+    expect(deletionOps([503], withHandle())).toEqual([removed(503)]);
+    expect(deletionOps([500], withHandle())).toEqual([removed(500)]);
     expect(deletionOps([500, 511], withHandle())).toEqual([
       { type: 'removeEntity', entity: { type: 'name', name: 511 } },
       removed(500),
