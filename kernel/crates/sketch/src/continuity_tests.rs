@@ -358,7 +358,13 @@ fn a_bridge_has_the_degree_of_its_continuities_and_continues_both_curves() {
 fn the_tension_sets_the_first_leg_over_the_chord_and_the_bridge_follows_its_curves() {
     use pm_geometry::Continuity::G2;
 
-    let (s, [_, second, bridge], _) = bridged([G2, G2], false);
+    let (s, [_, second, bridge], made) = bridged([G2, G2], false);
+    // The first spline of the sketch: its number is the first.
+    assert!(
+        made[0].to_text().ends_with("ControlPointSpline 1"),
+        "{}",
+        made[0].to_text()
+    );
     let EntityGeometry::ControlPointSpline(spline) = &s.entity(bridge).geometry else {
         panic!("a bridge is a spline by control points")
     };

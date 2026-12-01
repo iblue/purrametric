@@ -52,16 +52,19 @@ impl Sketch {
         if ends.iter().any(|end| !ValueRange::Positive.contains(end.tension)) {
             return Err(SketchError::OutOfRange(ValueRange::Positive));
         }
-        let name = self.new_entity_name(Token::ControlPointSpline);
+        // The name the bridge would have, for a refusal: the edit is then undone with its counters.
+        let refused = |s: &mut Sketch| SketchError::Degenerate(s.new_entity_name(Token::ControlPointSpline));
         let [j0, j1] = ends.map(|end| self.point(end.end).position);
         let chord = j0.dist(j1);
         if !beyond_resolution(chord) {
-            return Err(SketchError::Degenerate(name));
+            return Err(refused(self));
         }
         let degree = ends[0].continuity.order() + ends[1].continuity.order() + 1;
         let mut set: [Vec<Vec3>; 2] = [Vec::new(), Vec::new()];
         for (k, end) in ends.iter().enumerate() {
-            let jet = self.continued(end, &name)?;
+            let Some(jet) = self.continued(end)? else {
+                return Err(refused(self));
+            };
             set[k] = bridge_points(self.point(end.end).position, jet, end, chord, degree);
         }
         // The control points: the first end, the points it sets, those the other sets in the order of the spline, the
@@ -133,12 +136,11 @@ impl Sketch {
     }
 
     /// The derivatives of the curve of `end` at its end point there, by arc length, running from that end into the
-    /// curve: its tangent, its curvature vector and the change of that.
+    /// curve: its tangent, its curvature vector and the change of that; none where the curve does not run on there.
     ///
     /// # Errors
-    /// As [`Sketch::bridge`]: [`SketchError::NotOnEntity`], [`SketchError::WrongEntityKind`], and
-    /// [`SketchError::Degenerate`] with `name` where the curve does not run on at its end.
-    fn continued(&self, end: &BridgeEnd<EntityId, SketchPointId>, name: &Name) -> Result<[Vec3; 3], SketchError> {
+    /// As [`Sketch::bridge`]: [`SketchError::NotOnEntity`] and [`SketchError::WrongEntityKind`].
+    fn continued(&self, end: &BridgeEnd<EntityId, SketchPointId>) -> Result<Option<[Vec3; 3]>, SketchError> {
         let e = self.entity(end.curve);
         let not_on = || SketchError::NotOnEntity {
             point: self.point(end.end).name.clone(),
@@ -160,7 +162,7 @@ impl Sketch {
         let (c1, c2, c3) = (d.at(1) * sign, d.at(2), d.at(3) * sign);
         let v = c1.length();
         if !beyond_resolution(v) {
-            return Err(SketchError::Degenerate(name.clone()));
+            return Ok(None);
         }
         // With the speed v = |c₁|, its changes v′ and v″, and x‴ = v″T + 3vv′K + v³X₃.
         let t_unit = c1 * (1.0 / v);
@@ -168,7 +170,7 @@ impl Sketch {
         let k = (c2 - t_unit * v1) * (1.0 / (v * v));
         let v2 = (c2.dot(c2) + c1.dot(c3)) / v - v1 * v1 / v;
         let x3 = (c3 - t_unit * v2 - k * (3.0 * v * v1)) * (1.0 / (v * v * v));
-        Ok([t_unit, k, x3])
+        Ok(Some([t_unit, k, x3]))
     }
 }
 
