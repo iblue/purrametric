@@ -272,7 +272,8 @@ impl SweepFeature {
             entities: names,
             crossing,
         } = self.placed_path(ctx, &frame, &bounds, self.twist)?;
-        let back = start_of_profile(&sweep_path, crossing);
+        let back = start_of_profile(&sweep_path, crossing)
+            .map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Sweep, e, Some(&names)))?;
         let to_world = frame.to_world().then(&back);
         let plane = Plane::new(frame.transformed(&back));
         let motion = ToolMotion::Path(&sweep_path, &names);
@@ -324,7 +325,8 @@ impl SweepFeature {
             entities: names,
             crossing,
         } = self.placed_path(ctx, &frame, &bounds, self.twist)?;
-        let back = start_of_profile(&sweep_path, crossing);
+        let back = start_of_profile(&sweep_path, crossing)
+            .map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Sweep, e, Some(&names)))?;
         let to_world = frame.to_world().then(&back);
         let plane = Plane::new(frame.transformed(&back));
         let motion = ToolMotion::Path(&sweep_path, &names);
@@ -403,13 +405,14 @@ impl SweepFeature {
         let bounds = contours_box(&contours);
         let PlacedPath {
             path: untwisted,
+            entities: names,
             crossing,
-            ..
         } = self.placed_path(ctx, &frame, &bounds, 0.0)?;
         let (untwisted, back) = if untwisted.chain.is_closed() {
             (untwisted.opened(crossing).0, Transform::IDENTITY)
         } else {
-            let back = start_of_profile(&untwisted, crossing);
+            let back = start_of_profile(&untwisted, crossing)
+                .map_err(|e| sweep_failure(ctx.state().world(), OperationKind::Sweep, e, Some(&names)))?;
             (untwisted, back)
         };
         let last = untwisted.chain.pieces().len() - 1;
@@ -844,13 +847,15 @@ fn nearest_end_first(path: SketchPath, place: &Transform, frame: &Frame, bounds:
 /// sweeping them along the path takes them through their plane: the identity if the path starts there, otherwise the
 /// way back from the crossing.
 ///
+/// # Errors
+/// Those of [`SweepPath::place_at`]: a segment before the crossing that is no motion of the profile, or a joint before
+/// it that cannot be mitred, which a path in space (of a 3D sketch) can hold.
+///
 /// # Cost
 /// O(segments of the path).
-fn start_of_profile(path: &SweepPath, crossing: Option<(usize, f64)>) -> Transform {
+fn start_of_profile(path: &SweepPath, crossing: Option<(usize, f64)>) -> Result<Transform, SweepError> {
     let Some((segment, t)) = crossing else {
-        return Transform::IDENTITY;
+        return Ok(Transform::IDENTITY);
     };
-    path.place_at(segment, t)
-        .expect("the segments of a path of sketch entities lie in the plane of their sketch")
-        .inverse()
+    path.place_at(segment, t).map(|place| place.inverse())
 }

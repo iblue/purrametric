@@ -1,0 +1,34 @@
+{
+  "test": "bugs/report-130316-sweep-of-an-arc-along-a-line-and-a-spline-in-space-that-turns-back",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Sweep 1",
+    "error": "Operation.Sweep.PathCorner"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 36,
+        "CurveSurfaceIntersections": 1,
+        "Projections": 1,
+        "QuadratureIntervals": 14,
+        "RootSteps": 2
+      }
+    }
+  ]
+}

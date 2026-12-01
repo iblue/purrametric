@@ -1,0 +1,5 @@
+description = "Bug report 2026-12-01-130316: an arc on Top swept along two lines and a spline by control points of a 3D sketch, whose last leg runs straight back along the first line: the path runs back the way it came at their joint. The sweep cannot mitre it and fails with PathCorner, where carrying the profile back to the start of the path panicked."
+
+[fails]
+feature = "Sweep 1"
+error = "Operation.Sweep.PathCorner"
