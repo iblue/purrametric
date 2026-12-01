@@ -1,0 +1,15 @@
+description = "Bug report 2026-12-01-130316: an arc on Top swept as a surface along a cubic spline by control points of a 3D sketch, whose legs run along y, x and z up to the rounding of the solver, with the frame that does not turn about the tangent. The sweep never came back: the box of the derivative of the spine over its one span passed within 1e-9 of the origin, the bound of the turn of the frame over it came out as 5e41, and the span was to be cut into 4.7e43 equal parts, which filled the memory. Expected: the span is halved until the bound over each piece is within a quarter turn, and the sweep builds at once."
+
+# Checked: the area against Pappus, which holds for a profile in the normal plane of the path carried by a frame that
+# does not turn about the tangent: the length of the arc, 10.488513225 (radius and angle from its points), times the
+# length of the path of its centroid, 79.660760465, integrated with a rotation-minimizing frame by double reflection
+# over 400000 steps in an independent script, gives 835.522940. One face, the profile at both ends and two side edges.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 835.5229401471265

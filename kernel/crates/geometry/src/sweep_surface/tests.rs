@@ -956,6 +956,49 @@ fn the_spans_in_v_of_a_space_sweep_bound_the_turn_of_the_frame() {
     }
 }
 
+/// The spine of bug report 2026-12-01-130316: a cubic in space whose legs run along y, x and z up to the rounding of
+/// the solver, so that the box of its derivative over its one span passes within 10⁻⁹ of the origin.
+fn axis_legs_spine() -> Curve {
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = vec![
+        Vec3::new(-13.142756131197327, 17.696871522557334, 46.726489449125516),
+        Vec3::new(-13.142756131197327, 49.93922449421731, 46.726489449125516),
+        Vec3::new(-43.812151318607796, 49.939224495153844, 46.726489449125516),
+        Vec3::new(-43.81215132402451, 49.939224496072164, 0.0),
+    ];
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ))
+}
+
+#[test]
+fn a_span_whose_bound_is_loose_over_the_whole_is_halved_until_each_piece_bounds_the_turn() {
+    let spine = axis_legs_spine();
+    let motion = SweepMotion::minimizing(spine.clone(), (0.0, 1.0), 1.0, Twist::Rate(0.0));
+    // Over the whole span the bound says nothing; over its halves the box of P′ stays off the origin.
+    let (whole, lower, upper) = (
+        motion.turn_bound(0.0, 1.0),
+        motion.turn_bound(0.0, 0.5),
+        motion.turn_bound(0.5, 1.0),
+    );
+    assert!(whole > 1e30, "{whole}");
+    assert!(
+        lower < whole && upper < whole && lower.is_finite() && upper.is_finite(),
+        "{lower}, {upper}"
+    );
+    let (_, binormal) = motion.axes(spine.derivative(1.0).normalized().expect("a tangent"));
+    let s = SweepSurface::along(ring_about(&spine, binormal, 1.0, 2.0), motion);
+    let (_, vs) = s.spans(Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)));
+    // The tangent turns by half a turn: a few spans, where the equal parts of the bound over the span were 10⁴³.
+    assert!(vs.len() <= 17, "{vs:?}");
+    for w in vs.windows(2) {
+        let (a, b) = (s.motion().moving(w[0], 0), s.motion().moving(w[1], 0));
+        assert!(turn_between(&a, &b) <= SWEEP_SPAN_ANGLE + 1e-12, "over {w:?}");
+        let mid = (w[0] + w[1]) / 2.0;
+        assert!((s.span_widths(0.5, mid).y - (w[1] - w[0])).abs() < 1e-12);
+    }
+}
+
 /// The velocity per arc length of the spine of the point with the local coordinates `local` carried by `m` at v, in
 /// the frame (N, B, T) without the twist: from the derivatives of the frame, S_v = P′ + ω × r.
 fn carried_velocity(m: &SweepMotion, local: Vec3, v: f64) -> Vec3 {

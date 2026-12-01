@@ -134,8 +134,10 @@ pub struct SweepSurface {
 ///
 /// # Cost
 /// The spine and 48 bytes; per span of a spine without a closed arc length an entry of 16 bytes and its arc length as
-/// polynomials, 160 bytes each, once evaluated there; for a rotation-minimizing frame as much again for ψ. A place on it costs the derivatives of the spine one order higher
-/// than asked and its arc length: O(1) on a line and a circle, a lookup and a polynomial on an ellipse or a NURBS curve.
+/// polynomials, 160 bytes each, once evaluated there; for a rotation-minimizing frame as much again for ψ; per bounded
+/// span asked for its spans in v the boundaries inside it, 8 bytes each. A place on it costs the derivatives of the
+/// spine one order higher than asked and its arc length: O(1) on a line and a circle, a lookup and a polynomial on an
+/// ellipse or a NURBS curve.
 #[derive(Clone, Debug)]
 pub struct SweepMotion {
     spine: Curve,
@@ -147,6 +149,9 @@ pub struct SweepMotion {
     length: SpineIntegral,
     /// The turn ψ of a rotation-minimizing frame against the frame by its reference direction, from `at`.
     turn: SpineIntegral,
+    /// Per bounded span of the spine, keyed by the bits of its start, the boundaries inside it where the surface
+    /// divides it ([`SweepMotion::division`]).
+    divisions: KeyedCache<i64, Arc<[f64]>>,
 }
 
 /// An integral of a function along the spine of a motion from its start `at` ([`SweepMotion::integral_to`]), kept at the
@@ -499,8 +504,8 @@ struct CarriedBox {
 
 /// How the span of the spine is divided into the spans of the surface in v.
 enum Division {
-    /// Into this many equal parts of the parameter.
-    Equal(usize),
+    /// At these boundaries inside the span, ascending; none for a span that stays whole.
+    Inside(Arc<[f64]>),
     /// At every whole step from the anchor, on a span without end along which the frame turns at a constant rate.
     Steps { anchor: f64, step: f64 },
 }
@@ -1009,6 +1014,7 @@ impl SweepMotion {
             twist,
             length: SpineIntegral::new(),
             turn: SpineIntegral::new(),
+            divisions: KeyedCache::new(),
         }
     }
 
@@ -1896,43 +1902,64 @@ impl SweepMotion {
         }
     }
 
-    /// How the span [a, b] of the spine is divided into spans of the surface: so that over each the twist turns the
-    /// frame by at most [`SWEEP_SPAN_ANGLE`] (at most |rate| · σ_max · width), and the frame by its own turn as well
-    /// (at most |r|_max · σ_max · width with r the rates of its turn, [`SweepMotion::turn_rates`]). Across the
+    /// The bound of the angle by which the frame turns over the bounded range [lo, hi] of one span of the spine, by the
+    /// twist (at most |rate| · σ_max · width) and by its own turn (at most |r|_max · σ_max · width with r the rates of
+    /// its turn, [`SweepMotion::turn_rates`]), σ_max the bound of the speed of the spine over the range. Across the
     /// direction the frame turns with the tangent: on a NURBS spine by |κ|_max, while a span of a line, a circle or an
     /// ellipse turns its tangent by a quarter period at most by its own division; a curve on a surface by the rates of
-    /// its turn, as every spine off the plane across the direction. A span without end turns the frame
-    /// at a constant rate, the spine being straight there: divided at whole steps from its finite end, or from `at` on
-    /// a line.
-    fn division(&self, a: f64, b: f64) -> Division {
-        let rate = self.rate().abs();
-        let bounded = a.is_finite() && b.is_finite();
+    /// its turn, as every spine off the plane across the direction. 0 where nothing turns; not finite where the spine
+    /// gives no bound of its speed or of those rates over the range.
+    ///
+    /// # Preconditions
+    /// lo < hi, both finite, within one span of the spine.
+    ///
+    /// # Cost
+    /// The bound of the speed and that of the rates over the range: of the curvature, or the box of P′, the bounds of
+    /// the derivatives of the spine and some fifty operations on ranges.
+    fn turn_bound(&self, lo: f64, hi: f64) -> f64 {
         let turning = match (&self.spine, self.binormal) {
-            _ if !bounded => 0.0,
             (Curve::Nurbs(_), Binormal::Fixed) => self
                 .spine
-                .signed_curvature_range(a, b, self.direction)
+                .signed_curvature_range(lo, hi, self.direction)
                 .map_or(f64::INFINITY, Range::largest_magnitude),
             (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_), Binormal::Fixed) => 0.0,
             (Curve::Surface(_), Binormal::Fixed) | (_, Binormal::Turning | Binormal::Minimizing) => self
-                .turn_rates(a, b)
+                .turn_rates(lo, hi)
                 .map_or(f64::INFINITY, |rates| UpperBound::length_over(rates).value()),
         };
         let fastest = larger_exact(
-            rate,
+            self.rate().abs(),
             turning,
-            "two rates of turning, the larger of which divides; a tie changes nothing",
+            "two rates of turning, the larger of which bounds the turn; a tie changes nothing",
         );
         if compare_exact(fastest, 0.0, "a rate of turning, exactly 0 where nothing turns") == Ordering::Equal {
-            return Division::Equal(1);
+            return 0.0;
         }
-        let speed = self.spine.derivative_bound(a, b).unwrap_or(f64::INFINITY);
-        if !speed.is_finite() {
-            // No bound of the speed, no division that bounds the turn: the span stays whole, as wide as the spine
-            // gives it.
-            return Division::Equal(1);
-        }
+        let speed = self.spine.derivative_bound(lo, hi).unwrap_or(f64::INFINITY);
+        fastest * speed * (hi - lo)
+    }
+
+    /// How the span [a, b] of the spine is divided into spans of the surface. A span without end turns the frame at a
+    /// constant rate, the spine being straight there: divided at whole steps of [`SWEEP_SPAN_ANGLE`] from its finite
+    /// end, or from `at` on a line, by the rate of the twist; one span where nothing turns there or the speed has no
+    /// bound.
+    /// A bounded span is halved until the bound of the turn over each piece ([`SweepMotion::turn_bound`]) is within
+    /// [`SWEEP_SPAN_ANGLE`], as long as halving tightens the bound ([`SweepMotion::halve`]): a bound over a wide range
+    /// may hold a divisor that never is 0 by a range that holds it (the box of P′ near the origin), which narrower
+    /// ranges no longer do. The boundaries of a bounded span are found on the first ask and kept per span.
+    ///
+    /// # Cost
+    /// On the first ask for a bounded span the bounds of the turn over the pieces visited, three per halving; after it
+    /// a lookup. For a span without end some operations.
+    fn division(&self, a: f64, b: f64) -> Division {
         if !(a.is_finite() && b.is_finite()) {
+            let rate = self.rate().abs();
+            let speed = self.spine.derivative_bound(a, b).unwrap_or(f64::INFINITY);
+            if compare_exact(rate, 0.0, "a rate of turning, exactly 0 where nothing turns") == Ordering::Equal
+                || !speed.is_finite()
+            {
+                return Division::Inside(Arc::from([]));
+            }
             let anchor = match (a.is_finite(), b.is_finite()) {
                 (true, _) => a,
                 (false, true) => b,
@@ -1940,13 +1967,51 @@ impl SweepMotion {
             };
             return Division::Steps {
                 anchor,
-                step: SWEEP_SPAN_ANGLE / (fastest * speed),
+                step: SWEEP_SPAN_ANGLE / (rate * speed),
             };
         }
-        let parts = (fastest * speed * (b - a) / SWEEP_SPAN_ANGLE).ceil();
-        // A span so short or so slowly turning that it needs no division gives 1; the number is a whole number of
-        // parts, finite for a bounded speed.
-        Division::Equal(if parts.is_finite() { (parts as usize).max(1) } else { 1 })
+        Division::Inside(self.divisions.get_or_build(total_order_key(a), || {
+            let mut inside = Vec::new();
+            self.halve(a, b, self.turn_bound(a, b), &mut inside);
+            Arc::from(inside)
+        }))
+    }
+
+    /// Appends to `out`, ascending, the boundaries inside [lo, hi] at which it is halved, `bound` the bound of the turn
+    /// over it: none where that is within [`SWEEP_SPAN_ANGLE`], where a half would be a sliver, or where the bound over
+    /// a half is not below `bound` (halving does not tighten it, as for a spine without bounds); otherwise the middle,
+    /// with the boundaries of each half by the same rule.
+    ///
+    /// # Cost
+    /// Two bounds of the turn per halving; the halvings end where the bounds, which converge with the width, are within
+    /// the angle, or at the slivers.
+    fn halve(&self, lo: f64, hi: f64, bound: f64, out: &mut Vec<f64>) {
+        if compare_exact(
+            bound,
+            SWEEP_SPAN_ANGLE,
+            "a bound of the turn against the largest a span may turn by; a tie is within",
+        ) != Ordering::Greater
+        {
+            return;
+        }
+        let middle = lo + (hi - lo) / 2.0;
+        if is_sliver(lo, middle) || is_sliver(middle, hi) {
+            return;
+        }
+        let (lower, upper) = (self.turn_bound(lo, middle), self.turn_bound(middle, hi));
+        let tighter = |half: f64| {
+            compare_exact(
+                half,
+                bound,
+                "two bounds of one turn, over a range and over its half; only a lower one is progress",
+            ) == Ordering::Less
+        };
+        if !(tighter(lower) && tighter(upper)) {
+            return;
+        }
+        self.halve(lo, middle, lower, out);
+        out.push(middle);
+        self.halve(middle, hi, upper, out);
     }
 
     /// The boundaries of the spans in v strictly inside (w0, w1), a piece of the span [a, b] of the spine, ascending:
@@ -1960,9 +2025,9 @@ impl SweepMotion {
             }
         };
         match self.division(a, b) {
-            Division::Equal(n) => {
-                for k in 1..n {
-                    push(a + (b - a) * (k as f64 / n as f64));
+            Division::Inside(boundaries) => {
+                for &x in boundaries.iter() {
+                    push(x);
                 }
             }
             // A piece without end has steps without end: it is not divided, as the precondition of the spans of a
@@ -1980,7 +2045,7 @@ impl SweepMotion {
         }
     }
 
-    /// The spans in v over [v0, v1] (see [`SweepSurface::division`]), with v0 and v1.
+    /// The spans in v over [v0, v1] (see [`SweepMotion::division`]), with v0 and v1.
     fn v_spans(&self, v0: f64, v1: f64) -> Vec<f64> {
         let natural = self.spine.spans(v0, v1);
         if natural.len() < 2 {
@@ -1995,16 +2060,17 @@ impl SweepMotion {
         out
     }
 
-    /// The span in v that holds v (see [`SweepSurface::division`]); on a boundary the one that begins there.
+    /// The span in v that holds v (see [`SweepMotion::division`]); on a boundary the one that begins there.
     fn v_span_at(&self, v: f64) -> (f64, f64) {
         let (a, b) = self.spine.span_at(v);
         match self.division(a, b) {
-            Division::Equal(1) => (a, b),
-            Division::Equal(n) => {
-                // A cast to a whole number saturates: a v a rounding before the span is part 0.
-                let k = ((((v - a) / (b - a)) * n as f64).floor() as usize).min(n - 1);
-                let at = |k: usize| a + (b - a) * (k as f64 / n as f64);
-                (at(k), at(k + 1))
+            Division::Inside(boundaries) => {
+                // The boundaries at or before v; on a boundary the span that begins there.
+                let k = boundaries.partition_point(|&x| {
+                    compare_exact(x, v, "a boundary of a span against a parameter in it") != Ordering::Greater
+                });
+                let lo = if k == 0 { a } else { boundaries[k - 1] };
+                (lo, boundaries.get(k).copied().unwrap_or(b))
             }
             Division::Steps { anchor, step } => {
                 let k = ((v - anchor) / step).floor();
@@ -2201,7 +2267,7 @@ impl SurfaceEval for SweepSurface {
         NormalCone::rounded(world, spread + axes.spread)
     }
     /// (the spans of the profile, the spans of the spine divided by the turning of the frame, see
-    /// [`SweepSurface::division`]).
+    /// [`SweepMotion::division`]).
     /// None: the surface is regular everywhere by its definition.
     fn poles(&self) -> Vec<Singularity> {
         Vec::new()
@@ -2301,7 +2367,7 @@ impl SurfaceEval for SweepSurface {
         }
     }
 
-    /// The span of the profile in u, the span in v ([`SweepSurface::division`]).
+    /// The span of the profile in u, the span in v ([`SweepMotion::division`]).
     fn span_widths(&self, u: f64, v: f64) -> Vec2 {
         let (u0, u1) = self.profile.span_at(u);
         let (v0, v1) = self.motion.v_span_at(v);
