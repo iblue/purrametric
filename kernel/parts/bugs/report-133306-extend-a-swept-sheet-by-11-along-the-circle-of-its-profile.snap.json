@@ -1,0 +1,75 @@
+{
+  "test": "bugs/report-133306-extend-a-swept-sheet-by-11-along-the-circle-of-its-profile",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1548.100408633998,
+      "centroid": [
+        -28.47745372761093,
+        33.81804800931476,
+        23.36324472426321
+      ],
+      "min": [
+        -71.94055369928972,
+        -10.431530852707862,
+        -28.128402375864315
+      ],
+      "max": [
+        14.985646244067869,
+        78.06762687133738,
+        74.85489182439073
+      ],
+      "faceNames": [
+        "Sweep 1 · Side(Sketch 1 / Arc 1, SpatialSketch 1 / ControlPointSpline 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 2321,
+        "CurveSurfaceIntersections": 1,
+        "Projections": 1,
+        "QuadratureIntervals": 37,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 562
+      }
+    },
+    {
+      "feature": "ExtendSurface 1",
+      "counters": {
+        "Classifications": 1,
+        "CurveEvaluations": 10641,
+        "LeafCopies": 4,
+        "NewtonSolves": 4,
+        "NewtonSteps": 6,
+        "Projections": 2,
+        "QuadratureIntervals": 43,
+        "SurfaceEvaluations": 4482
+      }
+    }
+  ]
+}

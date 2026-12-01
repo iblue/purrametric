@@ -1,0 +1,17 @@
+description = "Bug report 2026-12-01-133306: the side edge of the sheet of report 2026-12-01-130316 (an arc of a circle swept along a spline in space), extended by 11 mm, failed with CrossesItself, while 10 and 12 mm built. The extension finds where the moved edge meets the arcs at the ends of the sheet by Newton on their circles, whose parameter has a period: at 11 mm it converged to the place a turn on, and the face came out wider than a turn. Expected: the arcs grow beyond their ends by less than a turn, and the sheet is the sweep of the arc lengthened by 11 mm."
+
+# Checked: the area against Pappus. Each point of the edge moves 11 mm along the circle of the profile through it,
+# a geodesic of the surface perpendicular to the edge (the profiles lie in normal planes of the path, carried by a
+# frame that does not turn about the tangent), so the sheet is the sweep of the arc lengthened by 11 mm: its length,
+# 21.488513225, times the path of its centroid, 72.043160538, integrated with a rotation-minimizing frame by double
+# reflection in an independent script, gives 1548.100408. At 10 and 12 mm the same gives 1491.112812 and 1604.055491,
+# against 1491.1128129 and 1604.0554919 of the kernel.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 1548.100408633998

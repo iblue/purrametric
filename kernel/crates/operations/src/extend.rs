@@ -56,6 +56,7 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Foot, OffsetError, OffsetPoint, Offsets};
 use pm_geometry::{
     Curve, CurveContinuation, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval,
+    representative_from,
 };
 use pm_naming::Name;
 use pm_numerics::{
@@ -350,7 +351,8 @@ fn tracked<const N: usize>(
 
 /// Where the lane `other`, which joins the chosen lane at its end `end` and is not chosen, lies at the distance from
 /// the chosen lane on its own curve: the place of the chosen lane it lies opposite, its parameter there and the
-/// point.
+/// point. On a curve with a period the place is found modulo it; the other lane grows beyond its end by less than a
+/// turn (see the module), so its parameter is taken in the period that begins at its end and leads beyond it.
 ///
 /// # Errors
 /// [`ExtendError::EdgeEnds`] where the curve of the other lane ends before it lies at the distance;
@@ -383,7 +385,16 @@ fn meets_neighbour(
     };
     let start = [chosen.run.at(end), at];
     match tracked(system, start, start, [f64::NEG_INFINITY; 2], [f64::INFINITY; 2]) {
-        Ok([t, s]) => Ok((t, s, curve.eval(s))),
+        Ok([t, s]) => {
+            let s = match curve.period() {
+                Some(period) => {
+                    let beyond = other.beyond(other_end);
+                    at + beyond * representative_from(beyond * (s - at), 0.0, period)
+                }
+                None => s,
+            };
+            Ok((t, s, curve.eval(s)))
+        }
         Err(Some(error)) => Err(error),
         Err(None) => Err(ExtendError::SidesDoNotMeet(edge.id())),
     }
