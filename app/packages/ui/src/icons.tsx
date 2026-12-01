@@ -408,6 +408,52 @@ const BODIES = {
     `<circle cx="4" cy="17" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="20" cy="7" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  controlPointSpline:
+    `<path d="M3.5 19L7 4.5L17 19.5L20.5 5" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.4 1.4"/>` +
+    `<path d="M3.5 19C7 4.5 17 19.5 20.5 5" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="3.5" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="7" cy="4.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="17" cy="19.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="20.5" cy="5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  insertSplinePoint:
+    `<path d="M3.5 19L7 4.5L17 19.5L20.5 5" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}"` +
+    ` stroke-dasharray="1.4 1.4"/>` +
+    `<path d="M3.5 19C7 4.5 17 19.5 20.5 5" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<circle cx="3.5" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="7" cy="4.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="17" cy="19.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="20.5" cy="5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="12" cy="12" r="2.6" fill="${A}" stroke="${PAPER}" stroke-width="1"/>`,
+  raiseSplineDegree:
+    `<path d="M3 19L12 3L21 19" stroke="${GUIDE}" stroke-width="${GUIDE_WIDTH}" stroke-dasharray="1.4 1.4"/>` +
+    `<path d="M3 19Q12 3 21 19" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M3 19L9 8.33L15 8.33L21 19" stroke="${A}" stroke-width="1.3"/>` +
+    `<circle cx="3" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="21" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="9" cy="8.33" r="1.9" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="15" cy="8.33" r="1.9" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  convertSpline:
+    `<path d="M3.5 19C7 4.5 17 19.5 20.5 5" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M3.5 19L7 4.5L17 19.5L20.5 5" stroke="${A}" stroke-width="1.3"/>` +
+    `<circle cx="7" cy="4.5" r="1.9" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="17" cy="19.5" r="1.9" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="3.5" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="20.5" cy="5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  showHandles:
+    `<path d="M3 19C6.5 4 17.5 4 21 19" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M3 19L5.45 8.5M21 19L18.55 8.5" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<circle cx="3" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="12" cy="7.75" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="21" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="5.45" cy="8.5" r="1.9" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="18.55" cy="8.5" r="1.9" fill="${A}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  bridge:
+    `<path d="M2.5 18H8.5M15.5 6H21.5" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M8.5 18C13 18 11 6 15.5 6" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="8.5" cy="18" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="15.5" cy="6" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   sketchText:
     `<path d="M5 19h14" stroke="${REFERENCE}" stroke-width="1.3"/>` +
     `<path d="M7 6h10M12 6v13" stroke="${A}" stroke-width="${ACTION}"/>` +
@@ -525,6 +571,22 @@ const BODIES = {
     `<circle cx="10" cy="14" r="6" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M7.88 3.39L20.61 16.12" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="14.24" cy="9.76" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  curvatureContinuous:
+    `<path d="M4.5 7.38L3.67 7.93M7 10.5L5.82 11.68M9.5 12.38L7.86 15.65M12 13L12 20M14.5 12.38L16.14 15.65` +
+    `M17 10.5L18.18 11.68M19.5 7.38L20.33 7.93" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.67 7.93L5.82 11.68L7.86 15.65L12 20L16.14 15.65L18.18 11.68L20.33 7.93" stroke="${A}"` +
+    ` stroke-width="${ACTION}"/>` +
+    `<path d="M3 4.9Q7.5 13 12 13" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M12 13Q16.5 13 21 4.9" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="13" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  g3:
+    `<path d="M4.5 7.38L3.25 8.21M7 10.5L4.37 13.13M9.5 12.38L7.24 16.9M12 13L12 18.5M14.5 12.38L16.76 16.9` +
+    `M17 10.5L19.63 13.13M19.5 7.38L20.75 8.21" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.25 8.21L4.37 13.13L7.24 16.9L12 18.5L16.76 16.9L19.63 13.13L20.75 8.21" stroke="${A}"` +
+    ` stroke-width="${ACTION}"/>` +
+    `<path d="M3 4.9Q7.5 13 12 13" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M12 13Q16.5 13 21 4.9" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="12" cy="13" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   equalLength:
     `<path d="M4 8h16" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M4 16h16" stroke="${A}" stroke-width="${ACTION}"/>` +
