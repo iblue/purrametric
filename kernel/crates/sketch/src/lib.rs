@@ -1,5 +1,5 @@
 //! Sketches: points, entities and constraints in a plane, the solver that satisfies the constraints, and the regions
-//! and profiles the entities bound, the paths and contours they form.
+//! and profiles the entities bound, the paths and contours they form, and the pieces their curves are cut into.
 //!
 //! The sketch depends only on what it needs (geometric algorithms, geometry, numerics, names, arena, trace), not on
 //! topology or any layer above, so it can be compiled on its own and run e.g. as WebAssembly in the front end while
@@ -32,7 +32,7 @@
 //!
 //! # Interface
 //!
-//! Objects live in arenas under internal IDs; to the outside every point, entity, constraint and region has a
+//! Objects live in arenas under internal IDs; to the outside every point, entity, constraint, region and piece has a
 //! [`Name`](pm_naming::Name). Editing takes names and returns names. Every edit changes, solves and (except dragging)
 //! analyses in one step and returns a new sketch or an error; the old sketch stays as it was, a half-changed sketch
 //! does not exist. Edits arrive in batches ([`Sketch::edit`]) that apply completely or not at all.
@@ -64,6 +64,7 @@ mod loops;
 mod offset;
 mod order;
 mod path;
+mod pieces;
 mod profiles;
 mod quantity;
 mod regions;
@@ -80,6 +81,9 @@ mod test_support;
 
 #[cfg(test)]
 mod sketch_tests;
+
+#[cfg(test)]
+mod pieces_tests;
 
 #[cfg(test)]
 mod regions_tests;
@@ -120,6 +124,7 @@ pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 pub use loops::{SketchLoop, SketchSegment};
 pub use path::SketchPath;
+pub use pieces::SketchPiece;
 pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};

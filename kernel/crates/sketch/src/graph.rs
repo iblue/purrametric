@@ -1,26 +1,33 @@
 //! The arrangement of the curves of a sketch: the curves cut at their intersections into a plane graph of nodes and
-//! edges, without the edges that bound no area (bridges). The first five steps of the regions:
+//! edges. The regions take the graph without the edges that bound no area (bridges), the pieces of curves take every
+//! edge. The steps:
 //!
-//! 1. **Curves:** the curves of every entity that is no construction geometry ([`Sketch::entity_curves`]): one per
-//!    entity, none of a point entity, and of a text one per stroke, named after the stroke.
+//! 1. **Curves:** the curves the caller chooses, by entity; for the regions those of every entity that is no
+//!    construction geometry ([`Sketch::entity_curves`]): one per entity, none of a point entity, and of a text one per
+//!    stroke, named after the stroke. Besides the curves the caller may give marks: points that cut every curve they
+//!    lie on, as the point entities cut the curves into pieces.
 //! 2. **Intersections:** candidates are the pairs whose boxes (grown by the linear resolution) overlap, from a
 //!    [`BoxTree`], in the order of the entities. Every pair is intersected in the plane of the sketch
 //!    ([`GeometricAlgorithmsCurve::intersect_curve_in_plane`]: a line or a circle against another curve by the signed
 //!    distance) with the linear resolution as the tolerance; points (crossing or touching) and the ends of sections
 //!    lying on each other become intersection points with their parameter on both curves.
 //! 3. **Nodes:** the end points of the curves (points of the sketch, and the ends of the strokes of texts, which are
-//!    no points of the sketch) and the intersection points; two that lie at most the linear resolution apart are one
-//!    node (connected components). Its position is that of the sketch point with the smallest ID among them,
-//!    otherwise that of the first end of a stroke, otherwise that of the first intersection point. An intersection at the end of a curve thereby becomes its
-//!    end point. A member farther than the linear resolution from its node (a chain of close points) is `Crowded`.
+//!    no points of the sketch), the intersection points and the marks; two that lie at most the linear resolution
+//!    apart are one node (connected components). Its position is that of the sketch point with the smallest ID among
+//!    them, otherwise that of the first end of a stroke, otherwise that of the first intersection point, otherwise
+//!    that of the first mark. An intersection at the end of a curve thereby becomes its end point. A member farther
+//!    than the linear resolution from its node (a chain of close points) is `Crowded`. A curve passes every node
+//!    that lies on it within the linear resolution.
 //! 4. **Edges:** every curve is cut at the parameters of its nodes; each piece between consecutive nodes is an edge,
-//!    directed like the entity. A closed curve without nodes is one edge without nodes. Pieces lying on each other
-//!    are one edge with several entities; its direction and curve are those of the entity with the smallest name.
-//! 5. **Bridges:** an edge on no cycle of the graph (Tarjan, O(nodes + edges)) bounds no area; on both its sides lies
-//!    the same. All bridges go at once, which changes nothing for the other edges.
+//!    directed like the entity. A closed curve without nodes is one edge without nodes. For the regions, pieces lying
+//!    on each other are one edge with several entities; its direction and curve are those of the entity with the
+//!    smallest name.
+//! 5. **Bridges:** for the regions, an edge on no cycle of the graph (Tarjan, O(nodes + edges)) bounds no area; on
+//!    both its sides lies the same. All bridges go at once, which changes nothing for the other edges.
 
 use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
+use std::ops;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CurveOverlap, DistanceCheck};
@@ -136,15 +143,15 @@ impl Sketch {
         Ok(points)
     }
 
-    /// Steps 1 to 5 of the regions (see the module).
+    /// Steps 1 to 5 of the regions (see the module): the curves of every entity that is no construction geometry,
+    /// without marks.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve; [`SketchError::IntersectionFailed`] if the
     /// intersection of two curves fails; [`SketchError::Crowded`] for chains of close points.
     ///
     /// # Cost
-    /// O(n log n) for the candidates of n curves, one intersection per candidate pair, O(k log k) for k points, O(e)
-    /// for the bridges; the lists of curves, points and edges are allocated per call.
+    /// That of [`Sketch::cut_curves`] and O(e) for the bridges.
     pub(crate) fn arrangement(&self) -> Result<Arrangement, SketchError> {
         let mut curves = Vec::new();
         for (id, e) in self.entities() {
@@ -152,23 +159,62 @@ impl Sketch {
                 curves.extend(self.entity_curves(id)?);
             }
         }
+        let cuts = self.cut_curves(curves, &[])?;
+        let edges = merge_overlapping(&cuts.curves, cuts.edges, &cuts.edges_of, &cuts.overlaps);
+        let edges = without_bridges(edges, cuts.nodes.len());
+        Ok(Arrangement {
+            curves: cuts.curves,
+            nodes: cuts.nodes,
+            edges,
+        })
+    }
+
+    /// Steps 2 to 4 of the arrangement (see the module) for `curves` and the points `marks`, without joining the edges
+    /// lying on each other: every curve cut at every node it passes.
+    ///
+    /// # Errors
+    /// [`SketchError::IntersectionFailed`] if the intersection of two curves fails; [`SketchError::Crowded`] for chains
+    /// of close points.
+    ///
+    /// # Cost
+    /// O(n log n) for the candidates of n curves, one intersection per candidate pair, O(k log k) for k points and
+    /// marks, a query of a tree of the curves per node; the lists of curves, points and edges are allocated per call.
+    pub(crate) fn cut_curves(&self, curves: Vec<NamedCurve>, marks: &[Vec3]) -> Result<Cuts, SketchError> {
         let (hits, overlaps) = intersections(&curves, curves.len())?;
-        let (nodes, occurrences) = self.nodes(&curves, &hits)?;
+        let Passes {
+            nodes,
+            occurrences,
+            marks: mark_nodes,
+        } = self.nodes(&curves, &hits, marks)?;
+        let mut passing: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        for (c, list) in occurrences.iter().enumerate() {
+            for o in list {
+                if passing[o.item].last() != Some(&c) {
+                    passing[o.item].push(c);
+                }
+            }
+        }
         let mut edges = Vec::new();
-        let mut edges_of: Vec<Vec<usize>> = Vec::with_capacity(curves.len());
+        let mut edges_of: Vec<ops::Range<usize>> = Vec::with_capacity(curves.len());
         for (c, list) in occurrences.into_iter().enumerate() {
             let first = edges.len();
             cut_curve(c, &curves[c].curve, list, &nodes, &mut edges);
-            edges_of.push((first..edges.len()).collect());
+            edges_of.push(first..edges.len());
         }
-        let edges = merge_overlapping(&curves, edges, &edges_of, &overlaps);
-        let edges = without_bridges(edges, nodes.len());
-        Ok(Arrangement { curves, nodes, edges })
+        Ok(Cuts {
+            curves,
+            nodes,
+            edges,
+            edges_of,
+            overlaps,
+            passing,
+            marks: mark_nodes,
+        })
     }
 
-    /// Step 3: the nodes, and per curve where it passes them (with the node in place of the point).
-    #[allow(clippy::type_complexity, reason = "a private step of the regions")]
-    fn nodes(&self, curves: &[NamedCurve], hits: &[Hit]) -> Result<(Vec<Vec3>, Vec<Vec<Occurrence>>), SketchError> {
+    /// Step 3: the nodes, per curve where it passes them (with the node in place of the point), and the node of every
+    /// mark.
+    fn nodes(&self, curves: &[NamedCurve], hits: &[Hit], marks: &[Vec3]) -> Result<Passes, SketchError> {
         let mut ends: Vec<SketchPointId> = curves
             .iter()
             .flat_map(|c| [c.curve.start, c.curve.end])
@@ -189,6 +235,8 @@ impl Sketch {
         }
         let first_hit = positions.len();
         positions.extend(hits.iter().map(|h| h.position));
+        let first_mark = positions.len();
+        positions.extend_from_slice(marks);
         let item_of_end = |p: SketchPointId| ends.binary_search(&p).expect("every end point is an item");
         let mut occurrences: Vec<Vec<Occurrence>> = vec![Vec::new(); curves.len()];
         for (c, curve) in curves.iter().enumerate() {
@@ -249,8 +297,44 @@ impl Sketch {
             }
         }
         passes_through_nodes(curves, &nodes, &mut occurrences);
-        Ok((nodes, occurrences))
+        Ok(Passes {
+            marks: (first_mark..first_mark + marks.len()).map(|m| node_of[m]).collect(),
+            nodes,
+            occurrences,
+        })
     }
+}
+
+/// What step 3 gives: the nodes, where every curve passes them, and the node of every mark.
+///
+/// Invariant: every item of an occurrence and every mark indexes `nodes`. Established by [`Sketch::cut_curves`].
+struct Passes {
+    nodes: Vec<Vec3>,
+    occurrences: Vec<Vec<Occurrence>>,
+    marks: Vec<usize>,
+}
+
+/// Steps 2 to 4 of the arrangement: the curves cut at their nodes, before the edges lying on each other are joined.
+///
+/// Invariant: `edges_of` has one range per curve, the ranges follow each other and cover `edges`, and the edges of a
+/// curve run along it (an open curve from its start to its end, a closed one around from its first node); `passing`
+/// has one list per node, the curves passing it ascending and each once; `marks` has the node of every mark. Every
+/// curve passes the nodes its edges begin and end at. Established by [`Sketch::cut_curves`].
+pub(crate) struct Cuts {
+    /// The curves, in the order given.
+    pub(crate) curves: Vec<NamedCurve>,
+    /// The position of every node.
+    pub(crate) nodes: Vec<Vec3>,
+    /// The edges, by curve and along it, none joined with another.
+    pub(crate) edges: Vec<Edge>,
+    /// Per curve the range of its edges in `edges`.
+    pub(crate) edges_of: Vec<ops::Range<usize>>,
+    /// The sections where two curves lie on each other: the indices of both curves and the section.
+    pub(crate) overlaps: Vec<(usize, usize, CurveOverlap)>,
+    /// Per node the curves passing it.
+    pub(crate) passing: Vec<Vec<usize>>,
+    /// Per mark its node.
+    pub(crate) marks: Vec<usize>,
 }
 
 /// The boxes of the curves over their ranges, grown by the linear resolution: whatever lies on a curve within the
@@ -582,21 +666,21 @@ fn middle_in(edge: &Edge, curve: &EntityCurve, lo: f64, hi: f64) -> f64 {
 fn merge_overlapping(
     curves: &[NamedCurve],
     edges: Vec<Edge>,
-    edges_of: &[Vec<usize>],
+    edges_of: &[ops::Range<usize>],
     overlaps: &[(usize, usize, CurveOverlap)],
 ) -> Vec<Edge> {
     let mut sets = DisjointSets::new(edges.len());
     for &(a, b, o) in overlaps {
         let on_b = &curves[b].curve;
         let (lo, hi) = o.second_range(on_b.closed.then_some(on_b.t1 - on_b.t0));
-        for &ea in &edges_of[a] {
+        for ea in edges_of[a].clone() {
             // The middle of an edge within the parameter resolution of an end of the overlap lies in it.
             let ma = middle_in(&edges[ea], &curves[a].curve, o.t0, o.t1);
             match Range::new(o.t0, o.t1).holds(ma) {
                 Placement::Before | Placement::Beyond => continue,
                 Placement::Within => {}
             }
-            for &eb in &edges_of[b] {
+            for eb in edges_of[b].clone() {
                 let mb = middle_in(&edges[eb], &curves[b].curve, lo, hi);
                 match Range::new(lo, hi).holds(mb) {
                     Placement::Before | Placement::Beyond => continue,

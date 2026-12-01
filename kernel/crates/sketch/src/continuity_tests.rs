@@ -850,7 +850,12 @@ fn a_continuity_that_would_set_every_point_of_a_spline_raises_its_degree_first()
             "order {order}"
         );
         // The constraint first, then the new points (a raise moves every inner one) and the new legs between them.
-        assert_eq!(names[0].len(), 1 + degree + (degree + 1), "order {order}: {:?}", names[0]);
+        assert_eq!(
+            names[0].len(),
+            1 + degree + (degree + 1),
+            "order {order}: {:?}",
+            names[0]
+        );
         assert!(
             solved.entity_curve(spline).is_ok_and(|c| c.is_some()),
             "order {order}: a valid curve"
