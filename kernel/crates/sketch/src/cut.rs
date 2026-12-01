@@ -705,14 +705,24 @@ impl Sketch {
                 EntityGeometry::Arc(_) if pieces[0].shared_end(&pieces[1]).is_none() => {
                     Some(GeometricConstraint::EqualRadius { a, b })
                 }
-                // Two pieces of a spline that meet at one cut, where the curve runs on through their common point, keep
-                // their tangents there by their legs at the cut; two that meet where the curve crosses itself do not.
+                // Two pieces of a spline that meet at one cut, where the curve runs on through their common point,
+                // stay smooth there: by control points curvature continuous, through points tangent by their legs at
+                // the cut, as continuity of higher order does not take them. Two that meet where the curve crosses
+                // itself are not tied.
                 EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_) => {
                     pieces[0].shared_end(&pieces[1]).and_then(|at| {
                         let mut legs = created.legs.iter().filter(|(end, _, _, _)| *end == at);
                         match (legs.next(), legs.next()) {
-                            (Some(&(_, s, a, _)), Some(&(_, t, b, _))) if same_place(&curve, s, t) => {
-                                Some(GeometricConstraint::Collinear { line_a: a, line_b: b })
+                            (Some(&(_, s, leg_a, _)), Some(&(_, t, leg_b, _))) if same_place(&curve, s, t) => {
+                                Some(match &pieces[0] {
+                                    EntityGeometry::ControlPointSpline(_) => {
+                                        GeometricConstraint::CurvatureContinuous { curve_a: a, curve_b: b }
+                                    }
+                                    _ => GeometricConstraint::Collinear {
+                                        line_a: leg_a,
+                                        line_b: leg_b,
+                                    },
+                                })
                             }
                             _ => None,
                         }

@@ -84,6 +84,8 @@ mod sketch_tests;
 mod regions_tests;
 
 #[cfg(test)]
+mod continuity_tests;
+#[cfg(test)]
 mod control_point_tests;
 #[cfg(test)]
 mod fixed_curve_tests;

@@ -32,6 +32,8 @@ export function constraintKindKey(constraint: ViewConstraint): MessageKey {
     case 'perpendicular':
     case 'collinear':
     case 'tangent':
+    case 'curvatureContinuous':
+    case 'g3':
     case 'concentric':
     case 'equalLength':
     case 'equalRadius':

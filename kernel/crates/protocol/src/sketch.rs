@@ -669,8 +669,25 @@ pub enum ConstraintSpec<R> {
         /// The second line.
         line_b: R,
     },
-    /// Two curves tangent at their common point or anywhere.
+    /// Two curves tangent at their common point or anywhere; a spline by control points and a curve of the model only
+    /// at an end they share.
     Tangent {
+        /// The first curve.
+        curve_a: R,
+        /// The second curve.
+        curve_b: R,
+    },
+    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: two lines, two
+    /// arcs, or a spline by control points with a line, an arc, a curve of the model or another one.
+    CurvatureContinuous {
+        /// The first curve.
+        curve_a: R,
+        /// The second curve.
+        curve_b: R,
+    },
+    /// Two curves G3 continuous at their common end point (their curvature also changes alike there), which holds G2:
+    /// of the same pairs as `CurvatureContinuous`.
+    G3 {
         /// The first curve.
         curve_a: R,
         /// The second curve.

@@ -985,16 +985,35 @@ impl Sketch {
             EntityGeometry::Arc(_) => Ok(()),
             _ => wrong(e),
         };
-        // G2 and G3 exist for two lines or two arcs at a common end point: a line and an arc can never be curvature
-        // continuous, and a circle has no end point.
+        // The curves that take part in continuity at an end with a spline by control points, whose derivatives there
+        // the solver has: lines, arcs, fixed curves and splines by control points. A spline through points is none:
+        // its derivatives at an end follow from all its points.
+        let with_spline = |e: EntityId| {
+            matches!(
+                kind(e),
+                EntityGeometry::Line(_)
+                    | EntityGeometry::Arc(_)
+                    | EntityGeometry::FixedCurve(_)
+                    | EntityGeometry::ControlPointSpline(_)
+            )
+        };
+        let spline = |e: EntityId| matches!(kind(e), EntityGeometry::ControlPointSpline(_));
+        // G2 and G3 exist at a common end point for two lines, two arcs, and a spline by control points with any curve
+        // of `with_spline`: a line and an arc can never be curvature continuous, and a circle has no end point.
         let continuous = |a: EntityId, b: EntityId| {
-            let same_kind = match (kind(a), kind(b)) {
+            let pair = match (kind(a), kind(b)) {
                 (EntityGeometry::Line(_), EntityGeometry::Line(_))
                 | (EntityGeometry::Arc(_), EntityGeometry::Arc(_)) => true,
+                _ if spline(a) || spline(b) => {
+                    if !with_spline(a) {
+                        return wrong(a);
+                    }
+                    with_spline(b)
+                }
                 (EntityGeometry::Line(_) | EntityGeometry::Arc(_), _) => false,
                 _ => return wrong(a),
             };
-            if same_kind && kind(a).shared_end(kind(b)).is_some() {
+            if pair && kind(a).shared_end(kind(b)).is_some() {
                 Ok(())
             } else {
                 wrong(b)
@@ -1023,17 +1042,24 @@ impl Sketch {
                 | G::Collinear { line_a, line_b }
                 | G::EqualLength { line_a, line_b } => line(line_a).and(line(line_b)),
                 G::Tangent { curve_a, curve_b } => {
-                    // A fixed curve has its tangent only at its ends: tangent there to a line or an arc it shares
-                    // the end with.
-                    let fixed = |e: EntityId| matches!(kind(e), EntityGeometry::FixedCurve(_));
-                    let (fixed_a, fixed_b) = (fixed(curve_a), fixed(curve_b));
-                    if fixed_a || fixed_b {
-                        let (f, other) = if fixed_a {
+                    // A fixed curve and a spline by control points have their tangent only at their ends: tangent
+                    // there to a line, an arc or a spline by control points they share the end with (a fixed curve
+                    // also to a fixed curve, as both come from the model, no).
+                    let at_end = |e: EntityId| {
+                        matches!(
+                            kind(e),
+                            EntityGeometry::FixedCurve(_) | EntityGeometry::ControlPointSpline(_)
+                        )
+                    };
+                    if at_end(curve_a) || at_end(curve_b) {
+                        let (f, other) = if at_end(curve_a) {
                             (curve_a, curve_b)
                         } else {
                             (curve_b, curve_a)
                         };
-                        if !matches!(kind(other), EntityGeometry::Line(_) | EntityGeometry::Arc(_)) {
+                        let fixed = |e: EntityId| matches!(kind(e), EntityGeometry::FixedCurve(_));
+                        let both_fixed = fixed(f) && fixed(other);
+                        if !with_spline(other) || both_fixed {
                             return wrong(other);
                         }
                         if kind(f).shared_end(kind(other)).is_none() {

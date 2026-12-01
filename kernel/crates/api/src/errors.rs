@@ -1677,9 +1677,9 @@ mod tests {
     fn refusals_become_request_errors() {
         let mut names = NameTable::new();
         assert_eq!(
-            request_error(&Refusal::Unsupported("Sketch.Constraint"), &mut names),
+            request_error(&Refusal::Unsupported("Evaluate.View"), &mut names),
             RequestError::Unsupported {
-                code: "Sketch.Constraint".to_string()
+                code: "Evaluate.View".to_string()
             }
         );
         let RequestError::Refused { error } =

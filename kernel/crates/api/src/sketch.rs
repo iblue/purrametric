@@ -820,8 +820,7 @@ pub fn dimension_candidates(
     Ok(measured
         .iter()
         .map(|c| DimensionCandidate {
-            constraint: constraint_spec(&c.constraint, |n| names.id(&pick_of(n)))
-                .expect("the protocol expresses every dimension"),
+            constraint: constraint_spec(&c.constraint, |n| names.id(&pick_of(n))),
             dimension: dimension_view(&c.measured, None),
         })
         .collect())
@@ -1269,6 +1268,14 @@ fn constraint_of<R, Q: Clone, X>(
             curve_a: r(curve_a)?,
             curve_b: r(curve_b)?,
         }),
+        S::CurvatureContinuous { curve_a, curve_b } => Constraint::Geometric(G::CurvatureContinuous {
+            curve_a: r(curve_a)?,
+            curve_b: r(curve_b)?,
+        }),
+        S::G3 { curve_a, curve_b } => Constraint::Geometric(G::G3 {
+            curve_a: r(curve_a)?,
+            curve_b: r(curve_b)?,
+        }),
         S::Concentric { a, b } => Constraint::Geometric(G::Concentric { a: r(a)?, b: r(b)? }),
         S::EqualLength { line_a, line_b } => Constraint::Geometric(G::EqualLength {
             line_a: r(line_a)?,
@@ -1345,11 +1352,10 @@ fn constraint_of<R, Q: Clone, X>(
     })
 }
 
-/// The wire form of a constraint, with `r` translating each point and entity; empty for the constraints the protocol
-/// has no variant for (curvature continuity and G3, which the UI cannot create).
-pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q) -> R) -> Option<ConstraintSpec<R>> {
+/// The wire form of a constraint, with `r` translating each point and entity.
+pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q) -> R) -> ConstraintSpec<R> {
     use ConstraintSpec as S;
-    Some(match constraint {
+    match constraint {
         Constraint::Geometric(g) => match g {
             G::HorizontalLine { line } => S::HorizontalLine { line: r(line) },
             G::HorizontalPoints { a, b } => S::HorizontalPoints { a: r(a), b: r(b) },
@@ -1381,7 +1387,14 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
                 curve_a: r(curve_a),
                 curve_b: r(curve_b),
             },
-            G::CurvatureContinuous { .. } | G::G3 { .. } => return None,
+            G::CurvatureContinuous { curve_a, curve_b } => S::CurvatureContinuous {
+                curve_a: r(curve_a),
+                curve_b: r(curve_b),
+            },
+            G::G3 { curve_a, curve_b } => S::G3 {
+                curve_a: r(curve_a),
+                curve_b: r(curve_b),
+            },
             G::Concentric { a, b } => S::Concentric { a: r(a), b: r(b) },
             G::EqualLength { line_a, line_b } => S::EqualLength {
                 line_a: r(line_a),
@@ -1458,18 +1471,7 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
                 value: *value,
             },
         },
-    })
-}
-
-/// The name of the first constraint of the sketch the protocol cannot express (see [`constraint_spec`]), if any.
-///
-/// # Cost
-/// O(constraints).
-pub fn inexpressible(sketch: &Sketch) -> Option<Name> {
-    sketch
-        .constraints()
-        .find(|&(id, _)| constraint_spec(&sketch.named_constraint(id), |_| ()).is_none())
-        .map(|(_, c)| c.name.clone())
+    }
 }
 
 /// The wire form of a frame.
@@ -1502,10 +1504,6 @@ pub struct SketchViewParts<'a> {
 }
 
 /// The open sketch as the UI draws it, in the sketch's coordinates, its curves and regions at the default quality.
-///
-/// # Preconditions
-/// The protocol can express every constraint of the sketch ([`inexpressible`] is empty); the session refuses to open
-/// a part with a sketch that has others.
 ///
 /// # Cost
 /// O(objects) plus the sampling of every entity and, with regions, the regions and their triangulation.
@@ -1547,8 +1545,7 @@ pub fn sketch_view(
         .constraints()
         .map(|(id, c)| SketchConstraintView {
             name: names.id(&c.name),
-            constraint: constraint_spec(&sketch.named_constraint(id), |n| names.id(n))
-                .expect("the protocol expresses every constraint of a sketch of the session"),
+            constraint: constraint_spec(&sketch.named_constraint(id), |n| names.id(n)),
             dimension: sketch.measure(id).map(|m| dimension_view(&m, c.label)),
         })
         .collect();
@@ -1802,17 +1799,19 @@ mod tests {
     }
 
     #[test]
-    fn constraints_map_both_ways_except_the_inexpressible() {
-        let c: Constraint<u32, u32> = Constraint::Value(V::Angle {
+    fn constraints_map_both_ways() {
+        let angle: Constraint<u32, u32> = Constraint::Value(V::Angle {
             line_a: 1,
             line_b: 2,
             value: 0.5,
             supplementary: true,
         });
-        let spec = constraint_spec(&c, |&n| n).expect("expressible");
-        assert_eq!(constraint_of(&spec, |&n| Ok::<u32, ()>(n)), Ok(c));
+        let g2: Constraint<u32, u32> =
+            Constraint::Geometric(GeometricConstraint::CurvatureContinuous { curve_a: 1, curve_b: 2 });
         let g3: Constraint<u32, u32> = Constraint::Geometric(GeometricConstraint::G3 { curve_a: 1, curve_b: 2 });
-        assert_eq!(constraint_spec(&g3, |&n| n), None);
-        assert_eq!(inexpressible(&square(1.0)), None);
+        for c in [angle, g2, g3] {
+            let spec = constraint_spec(&c, |&n| n);
+            assert_eq!(constraint_of(&spec, |&n| Ok::<u32, ()>(n)), Ok(c));
+        }
     }
 }

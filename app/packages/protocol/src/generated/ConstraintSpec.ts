@@ -88,6 +88,22 @@ curveA: R,
 /**
  * The second curve.
  */
+curveB: R, } | { "type": "curvatureContinuous", 
+/**
+ * The first curve.
+ */
+curveA: R, 
+/**
+ * The second curve.
+ */
+curveB: R, } | { "type": "g3", 
+/**
+ * The first curve.
+ */
+curveA: R, 
+/**
+ * The second curve.
+ */
 curveB: R, } | { "type": "concentric", 
 /**
  * The first circle or arc.

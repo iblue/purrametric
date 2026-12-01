@@ -35,17 +35,19 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_numerics::{Matrix, Vec3, Vector, compare_exact, larger_exact};
+use pm_numerics::{LINEAR_RESOLUTION, Matrix, Vec3, Vector, compare_exact, larger_exact, smaller_exact};
 
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
-use pm_geometry::{Curve, CurveEval, unroll};
+use pm_geometry::{Curve, CurveEval, END_JET_ORDER, END_JET_POINTS, unroll};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{EntityGeometry, FixedCurveEntity, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::quantity::{
-    Axis, Grad, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space, arc_counterclockwise,
-    cross_over_length, distance_from_line, dot_over_length, on_ellipse, opening,
+    Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
+    arc_counterclockwise, binormal_curvature, binormal_curvature_along, binormal_curvature_change,
+    binormal_curvature_change_along, cross_over_length, distance_from_line, dot_over_length, guarded_inverse,
+    on_ellipse, opening,
 };
 use crate::sketch::Sketch;
 
@@ -184,6 +186,108 @@ impl RoundColumns {
         match *self {
             RoundColumns::Circle { radius, .. } => at.scalar(radius),
             RoundColumns::Arc { center, start } => at.point(start).minus(&at.point(center)).length(),
+        }
+    }
+}
+
+/// The derivatives of a curve at an end, by a parameter running from the end into the curve, as continuity of order 2
+/// and 3 there takes them ([`Equation::EndContinuity`]): the curvature binormal κB ([`binormal_curvature`]) and its
+/// change along the curve ([`binormal_curvature_change`]).
+#[derive(Clone, Copy, Debug)]
+enum Jet {
+    /// A spline by control points: derivative k by its parameter is Σᵢ `weights[k − 1][i]` · P(`columns[i]`), linear in
+    /// its first `count` points from that end ([`pm_geometry::KnotVector::end_weights`]).
+    Points {
+        columns: [usize; END_JET_POINTS],
+        count: usize,
+        weights: [[f64; END_JET_POINTS]; END_JET_ORDER],
+    },
+    /// An arc at its end in `point`: κB = `sense` · n / |point − centre| with n the normal of its plane, about which it
+    /// runs counterclockwise, `sense` 1 at its start and −1 at its end (where the parameter runs against it); its
+    /// curvature is constant, so its change is 0.
+    Arc { arc: ArcColumns, point: usize, sense: f64 },
+    /// A line or a fixed curve: κB and its change, constant (both 0 for a line), with its tangent there where signs
+    /// are taken from.
+    Constant {
+        binormal: Vec3,
+        change: Vec3,
+        tangent: Vec3,
+    },
+}
+
+impl Jet {
+    /// The derivative of order `order` (1, 2 or 3) by the parameter of a spline by control points at `at`.
+    fn derivative(columns: &[usize], weights: &[f64; END_JET_POINTS], at: At<'_>) -> Vec3 {
+        columns
+            .iter()
+            .zip(weights)
+            .fold(Vec3::ZERO, |sum, (&c, &w)| sum + at.point(c).value * w)
+    }
+
+    /// e · κB (`order` 2) or e · d(κB)/ds (`order` 3) at `at`.
+    fn along(&self, order: usize, at: At<'_>, e: Vec3) -> f64 {
+        match *self {
+            Jet::Points {
+                columns,
+                count,
+                weights,
+            } => {
+                let c: [Vec3; END_JET_ORDER] =
+                    std::array::from_fn(|k| Jet::derivative(&columns[..count], &weights[k], at));
+                match order {
+                    2 => binormal_curvature_along(c[0], c[1], e).0,
+                    _ => binormal_curvature_change_along(c[0], c[1], c[2], e).0,
+                }
+            }
+            Jet::Arc { arc, point, sense } => match order {
+                2 => {
+                    let (_, _, normal) = arc.plane(at);
+                    let radius = at.point(point).minus(&at.point(arc.center)).length();
+                    sense * e.dot(normal.value) * guarded_inverse(radius.value)
+                }
+                _ => 0.0,
+            },
+            Jet::Constant { binormal, change, .. } => e.dot(if order == 2 { binormal } else { change }),
+        }
+    }
+
+    /// Adds the derivatives of `factor` · [`Jet::along`] by the unknowns to `row`.
+    fn spread(&self, order: usize, at: At<'_>, e: Vec3, factor: f64, row: &mut RowRef<'_>) {
+        match *self {
+            Jet::Points {
+                columns,
+                count,
+                weights,
+            } => {
+                let c: [Vec3; END_JET_ORDER] =
+                    std::array::from_fn(|k| Jet::derivative(&columns[..count], &weights[k], at));
+                let d = match order {
+                    2 => {
+                        let (_, d1, d2) = binormal_curvature_along(c[0], c[1], e);
+                        [d1, d2, Vec3::ZERO]
+                    }
+                    _ => {
+                        let (_, d1, d2, d3) = binormal_curvature_change_along(c[0], c[1], c[2], e);
+                        [d1, d2, d3]
+                    }
+                };
+                for (i, &column) in columns[..count].iter().enumerate() {
+                    let g = d[0] * weights[0][i] + d[1] * weights[1][i] + d[2] * weights[2][i];
+                    row.spatial(g * factor, &at.point(column));
+                }
+            }
+            Jet::Arc { arc, point, sense } => {
+                if order == 2 {
+                    let (a, b, normal) = arc.plane(at);
+                    let radius = at.point(point).minus(&at.point(arc.center)).length();
+                    let k = guarded_inverse(radius.value);
+                    let (ga, gb) = normal.back(e * (sense * k * factor));
+                    row.spatial(ga, &a)
+                        .spatial(gb, &b)
+                        .scalar(-sense * e.dot(normal.value) * k * k * factor, &radius);
+                }
+            }
+            Jet::Constant { .. } => {}
         }
     }
 }
@@ -335,6 +439,18 @@ enum Equation {
         sign: f64,
         value: f64,
     },
+    /// Continuity of `order` (2 or 3) of two curves at their common end, by their jets there (`a` and `b` index the
+    /// jets of the system), both running from the end into their curves: the components across their tangent (along
+    /// the axes of `across`) of κB_a + κB_b (order 2; κB changes its sign with the sense of travel) or of
+    /// d(κB_a)/ds − d(κB_b)/ds (order 3), times `scale`, the Taylor factor L^order / order! of a length L, so that a row
+    /// is the length by which the curves part over L.
+    EndContinuity {
+        order: usize,
+        a: usize,
+        b: usize,
+        across: Across,
+        scale: f64,
+    },
 }
 
 impl Equation {
@@ -344,7 +460,8 @@ impl Equation {
             Equation::Arc { .. } => 3,
             Equation::Parallel { across, .. }
             | Equation::OnLine { across, .. }
-            | Equation::OnFixedCurve { across, .. } => across.count,
+            | Equation::OnFixedCurve { across, .. }
+            | Equation::EndContinuity { across, .. } => across.count,
             Equation::Symmetric { across, .. } => across.count + 1,
             Equation::ArcsTangentInSpace { across_radius, .. } => 1 + usize::from(*across_radius),
             Equation::SameCenter { .. } | Equation::Midpoint { .. } | Equation::Fix { .. } => dimension,
@@ -372,9 +489,10 @@ impl Equation {
         }
     }
 
-    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `curves` the fixed curves of the
+    /// Stage 2: writes the residuals and the rows of the Jacobian at `at`, with `jets` the jets of the system and
+    /// `curves` the fixed curves of the
     /// system.
-    fn evaluate(&self, at: At<'_>, curves: &[Arc<Curve>], rows: &mut Rows<'_>) {
+    fn evaluate(&self, at: At<'_>, curves: &[Arc<Curve>], jets: &[Jet], rows: &mut Rows<'_>) {
         match *self {
             Equation::Arc {
                 center,
@@ -674,6 +792,23 @@ impl Equation {
                     .planar(gu * lever, &u)
                     .planar(gw * lever, &w);
             }
+            Equation::EndContinuity {
+                order,
+                a,
+                b,
+                across,
+                scale,
+            } => {
+                let sign = if order == 2 { 1.0 } else { -1.0 };
+                let (a, b) = (&jets[a], &jets[b]);
+                for &axis in across.axes() {
+                    let e = axis.unit();
+                    let value = scale * (a.along(order, at, e) + sign * b.along(order, at, e));
+                    let mut row = rows.row(value);
+                    a.spread(order, at, e, scale, &mut row);
+                    b.spread(order, at, e, scale * sign, &mut row);
+                }
+            }
         }
     }
 }
@@ -710,6 +845,9 @@ pub(crate) struct System {
     owners: Vec<Option<ConstraintId>>,
     /// The fixed curves the equations hold points on, by the index in their equation.
     curves: Vec<Arc<Curve>>,
+    /// The jets of the conditions of continuity, by the index in their equation: two per condition, apart from the
+    /// equations, whose other kinds are far smaller.
+    jets: Vec<Jet>,
 }
 
 impl System {
@@ -774,6 +912,7 @@ impl System {
             equations: Vec::new(),
             owners: Vec::new(),
             curves: Vec::new(),
+            jets: Vec::new(),
         };
         for (id, e) in sketch.entities() {
             match &e.geometry {
@@ -857,7 +996,7 @@ impl System {
         for (id, c) in sketch.constraints() {
             builder.constraint(id, &c.constraint);
         }
-        let (equations, owners, curves) = (builder.equations, builder.owners, builder.curves);
+        let (equations, owners, curves, jets) = (builder.equations, builder.owners, builder.curves, builder.jets);
         System {
             dimension,
             start,
@@ -866,6 +1005,7 @@ impl System {
             equations,
             owners,
             curves,
+            jets,
         }
     }
 
@@ -934,7 +1074,7 @@ impl System {
             dimension: self.dimension,
         };
         for e in &self.equations {
-            e.evaluate(at, &self.curves, &mut rows);
+            e.evaluate(at, &self.curves, &self.jets, &mut rows);
         }
         assert_eq!(rows.written(), self.owners.len(), "every equation writes its rows");
         (residuals, jacobian)
@@ -958,6 +1098,8 @@ struct Builder<'a> {
     owners: Vec<Option<ConstraintId>>,
     /// The fixed curves of the equations so far.
     curves: Vec<Arc<Curve>>,
+    /// The jets of the equations so far.
+    jets: Vec<Jet>,
 }
 
 impl Builder<'_> {
@@ -1298,10 +1440,49 @@ impl Builder<'_> {
         }
     }
 
-    /// G2 and G3 at the common end point: two lines continue straight, two arcs share their centre, in space also
-    /// their plane (the tangent of the one in the plane of the other). For lines and arcs G3 is G2, because their
-    /// curvature is constant.
-    fn continuous(&mut self, owner: ConstraintId, a: EntityId, b: EntityId) {
+    /// Continuity of `order` (2 or 3) at the common end point. With a spline by control points: G1 as tangency (its
+    /// leg there its straight direction), then per order from 2 on the rows of [`Equation::EndContinuity`], scaled by
+    /// the length of the shorter curve where signs are taken from (at least the linear resolution). Otherwise two
+    /// lines continue straight, two arcs share their centre, in space also their plane (the tangent of the one in the
+    /// plane of the other); for them G3 is G2, because their curvature is constant.
+    fn continuous(&mut self, owner: ConstraintId, a: EntityId, b: EntityId, order: usize) {
+        let spline = |e: EntityId| matches!(self.geometry(e), EntityGeometry::ControlPointSpline(_));
+        if spline(a) || spline(b) {
+            self.tangent(owner, a, b);
+            let joint = self
+                .geometry(a)
+                .shared_end(self.geometry(b))
+                .expect("continuous curves share an end, as the kinds of a constraint are checked");
+            let (ja, jb) = (self.jet(a, joint), self.jet(b, joint));
+            let across = self.across_direction(self.jet_tangent(&ja));
+            self.jets.extend([ja, jb]);
+            let (ja, jb) = (self.jets.len() - 2, self.jets.len() - 1);
+            let length = smaller_exact(
+                self.curve_length(a),
+                self.curve_length(b),
+                "lengths of the state the system is built from, the scale of rows: at a tie either",
+            );
+            let length = larger_exact(
+                length,
+                LINEAR_RESOLUTION,
+                "a length of the state against its floor, the scale of rows: at a tie either",
+            );
+            for j in 2..=order {
+                let factorial: f64 = (1..=j).map(|k| k as f64).product();
+                let scale = (0..j).fold(1.0, |s, _| s * length) / factorial;
+                self.push(
+                    Some(owner),
+                    Equation::EndContinuity {
+                        order: j,
+                        a: ja,
+                        b: jb,
+                        across,
+                        scale,
+                    },
+                );
+            }
+            return;
+        }
         let equation = if self.is_line(a) {
             self.parallel(a, b)
         } else {
@@ -1353,13 +1534,110 @@ impl Builder<'_> {
         Equation::Parallel { a: sa, b: sb, across }
     }
 
-    /// The straight direction of `e` in a condition with `other`: of a line its own, of a fixed curve its unit tangent
-    /// at the end it shares with `other`.
+    /// The jet of the curve `e` at its end point `joint` ([`Jet`]), its parameter running from there into it.
     ///
     /// # Preconditions
-    /// `e` is a line, or a fixed curve that shares an end with `other`, as the kinds of a constraint are checked.
+    /// `e` is a line, an arc, a fixed curve or a spline by control points, and `joint` one of its ends, as the kinds
+    /// of a constraint are checked.
+    fn jet(&self, e: EntityId, joint: SketchPointId) -> Jet {
+        match self.geometry(e) {
+            EntityGeometry::ControlPointSpline(s) => {
+                let at_start = s.points.first() == Some(&joint);
+                let weights = s
+                    .knot_vector()
+                    .expect("a spline of a sketch has valid knots, as its entity is checked")
+                    .end_weights(at_start);
+                let n = s.points.len();
+                let count = n.min(END_JET_POINTS);
+                let mut columns = [0; END_JET_POINTS];
+                for (i, column) in columns.iter_mut().enumerate().take(count) {
+                    *column = self.column(if at_start { s.points[i] } else { s.points[n - 1 - i] });
+                }
+                Jet::Points {
+                    columns,
+                    count,
+                    weights,
+                }
+            }
+            EntityGeometry::Arc(a) => Jet::Arc {
+                arc: self.arc(e),
+                point: self.column(joint),
+                sense: if a.start == joint { 1.0 } else { -1.0 },
+            },
+            EntityGeometry::Line(l) => {
+                let other = if l.start == joint { l.end } else { l.start };
+                Jet::Constant {
+                    binormal: Vec3::ZERO,
+                    change: Vec3::ZERO,
+                    tangent: self.at(self.column(other)) - self.at(self.column(joint)),
+                }
+            }
+            EntityGeometry::FixedCurve(f) => {
+                let [start, _] = f.ends.as_ref().expect("a fixed curve with a shared end has ends");
+                let (t, sign) = if *start == joint { (f.t0, 1.0) } else { (f.t1, -1.0) };
+                let d = f.curve.derivatives(t, END_JET_ORDER);
+                let (c1, c2, c3) = (d.at(1) * sign, d.at(2), d.at(3) * sign);
+                Jet::Constant {
+                    binormal: binormal_curvature(c1, c2),
+                    change: binormal_curvature_change(c1, c2, c3),
+                    tangent: c1,
+                }
+            }
+            _ => unreachable!("continuity takes lines, arcs, fixed curves and splines by control points"),
+        }
+    }
+
+    /// The tangent of a jet where signs are taken from, in either sense: what the axes across it are chosen by.
+    fn jet_tangent(&self, jet: &Jet) -> Vec3 {
+        match *jet {
+            Jet::Points {
+                columns,
+                count,
+                weights,
+            } => Jet::derivative(&columns[..count], &weights[0], self.signs()),
+            Jet::Arc { arc, point, .. } => {
+                let (_, _, normal) = arc.plane(self.signs());
+                normal.value.cross(self.at(point) - self.at(arc.center))
+            }
+            Jet::Constant { tangent, .. } => tangent,
+        }
+    }
+
+    /// The length of the curve of `e` in the sketch the system is built from; 0 where it has none there.
+    fn curve_length(&self, e: EntityId) -> f64 {
+        self.sketch
+            .entity_curve(e)
+            .ok()
+            .flatten()
+            .and_then(|c| c.curve.length(c.t0, c.t1).ok())
+            .unwrap_or(0.0)
+    }
+
+    /// The straight direction of `e` in a condition with `other`: of a line its own, of a fixed curve its unit tangent
+    /// at the end it shares with `other`, of a spline by control points its leg there, from the end to the next point
+    /// (the tangent at a clamped end).
+    ///
+    /// # Preconditions
+    /// `e` is a line, or a fixed curve or a spline by control points that shares an end with `other`, as the kinds of
+    /// a constraint are checked.
     fn straight(&self, e: EntityId, other: EntityId) -> Straight {
         match self.geometry(e) {
+            EntityGeometry::ControlPointSpline(s) => {
+                let shared = self
+                    .geometry(e)
+                    .shared_end(self.geometry(other))
+                    .expect("a spline is tangent at an end it shares, as the kinds of a constraint are checked");
+                let n = s.points.len();
+                let (end, next) = if s.points[0] == shared {
+                    (s.points[0], s.points[1])
+                } else {
+                    (s.points[n - 1], s.points[n - 2])
+                };
+                Straight::Line(LineColumns {
+                    start: self.column(end),
+                    end: self.column(next),
+                })
+            }
             EntityGeometry::FixedCurve(f) => {
                 let shared = self
                     .geometry(e)
@@ -1374,11 +1652,12 @@ impl Builder<'_> {
         }
     }
 
-    /// Whether `e` takes part in tangency as a straight direction: a line, or a fixed curve at an end.
+    /// Whether `e` takes part in tangency as a straight direction: a line, or a fixed curve or a spline by control
+    /// points at an end.
     fn is_straight(&self, e: EntityId) -> bool {
         matches!(
             self.geometry(e),
-            EntityGeometry::Line(_) | EntityGeometry::FixedCurve(_)
+            EntityGeometry::Line(_) | EntityGeometry::FixedCurve(_) | EntityGeometry::ControlPointSpline(_)
         )
     }
 
@@ -1419,9 +1698,8 @@ impl Builder<'_> {
                 },
                 G::Collinear { line_a, line_b } => return self.collinear(id, line_a, line_b),
                 G::Tangent { curve_a, curve_b } => return self.tangent(id, curve_a, curve_b),
-                G::CurvatureContinuous { curve_a, curve_b } | G::G3 { curve_a, curve_b } => {
-                    return self.continuous(id, curve_a, curve_b);
-                }
+                G::CurvatureContinuous { curve_a, curve_b } => return self.continuous(id, curve_a, curve_b, 2),
+                G::G3 { curve_a, curve_b } => return self.continuous(id, curve_a, curve_b, 3),
                 G::Concentric { a, b } => Equation::SameCenter {
                     a: self.round(a).center_column(),
                     b: self.round(b).center_column(),

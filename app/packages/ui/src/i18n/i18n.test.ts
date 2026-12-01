@@ -423,8 +423,8 @@ describe('errorMessage', () => {
   });
 
   it('writes the refused requests', () => {
-    expect(messageText(requestErrorMessage('en', { type: 'unsupported', code: 'Sketch.Constraint' }, nameOf))).toBe(
-      DICTIONARIES.en['unsupported.Sketch.Constraint'],
+    expect(messageText(requestErrorMessage('en', { type: 'unsupported', code: 'Evaluate.View' }, nameOf))).toBe(
+      DICTIONARIES.en['requestError.unsupported'].replace('{code}', 'Evaluate.View'),
     );
     expect(messageText(requestErrorMessage('de', { type: 'wrongState', code: 'SketchOpen' }, nameOf))).toBe(
       DICTIONARIES.de['requestError.wrongState'].replace('{code}', 'SketchOpen'),

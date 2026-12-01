@@ -18,6 +18,8 @@ export type BadgeSymbol =
   | 'perpendicular'
   | 'collinear'
   | 'tangent'
+  | 'curvatureContinuous'
+  | 'g3'
   | 'concentric'
   | 'equal'
   | 'midpoint'
@@ -65,6 +67,32 @@ type Mark =
 const MARK_DASH: readonly number[] = [2, 1.5];
 
 /** The drawings of the symbols. */
+/** The letter G in straight strokes, in the left half of a badge: open at the upper right, its bar inward. */
+const LETTER_G: readonly Mark[] = [
+  { type: 'line', from: [-2, -4.5], to: [-7, -4.5] },
+  { type: 'line', from: [-7, -4.5], to: [-7, 4.5] },
+  { type: 'line', from: [-7, 4.5], to: [-2, 4.5] },
+  { type: 'line', from: [-2, 4.5], to: [-2, 0] },
+  { type: 'line', from: [-2, 0], to: [-4.5, 0] },
+];
+
+/** The digit 2 in straight strokes, in the right half of a badge. */
+const DIGIT_TWO: readonly Mark[] = [
+  { type: 'line', from: [1, -4.5], to: [6, -4.5] },
+  { type: 'line', from: [6, -4.5], to: [6, 0] },
+  { type: 'line', from: [6, 0], to: [1, 0] },
+  { type: 'line', from: [1, 0], to: [1, 4.5] },
+  { type: 'line', from: [1, 4.5], to: [6, 4.5] },
+];
+
+/** The digit 3 in straight strokes, in the right half of a badge. */
+const DIGIT_THREE: readonly Mark[] = [
+  { type: 'line', from: [1, -4.5], to: [6, -4.5] },
+  { type: 'line', from: [6, -4.5], to: [6, 4.5] },
+  { type: 'line', from: [2, 0], to: [6, 0] },
+  { type: 'line', from: [1, 4.5], to: [6, 4.5] },
+];
+
 const SYMBOLS: Readonly<Record<BadgeSymbol, readonly Mark[]>> = {
   horizontal: [{ type: 'line', from: [-5, 0], to: [5, 0] }],
   vertical: [{ type: 'line', from: [0, -5], to: [0, 5] }],
@@ -97,6 +125,9 @@ const SYMBOLS: Readonly<Record<BadgeSymbol, readonly Mark[]>> = {
     { type: 'circle', at: [0, -1.5], radius: 3.5 },
     { type: 'line', from: [-6, 2], to: [6, 2] },
   ],
+  // The letters G2 and G3 in straight strokes, as the orders of continuity are written.
+  curvatureContinuous: [...LETTER_G, ...DIGIT_TWO],
+  g3: [...LETTER_G, ...DIGIT_THREE],
   concentric: [
     { type: 'circle', at: [0, 0], radius: 5 },
     { type: 'circle', at: [0, 0], radius: 2 },
@@ -157,6 +188,8 @@ export function constraintSymbol(constraint: ViewConstraint): BadgeSymbol | null
     case 'perpendicular':
     case 'collinear':
     case 'tangent':
+    case 'curvatureContinuous':
+    case 'g3':
     case 'concentric':
     case 'midpoint':
     case 'symmetric':

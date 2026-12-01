@@ -166,8 +166,8 @@ pub use geodesic::PathEnd;
 pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftGuide};
 pub use interpolation::{CubicEnds, INTERPOLATION_DEGREE, centripetal_nodes};
 pub use knots::{
-    BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, clamp_ends, insert_knot,
-    remove_knot,
+    BASIS_SLOTS, Basis, END_JET_ORDER, END_JET_POINTS, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE,
+    clamp_ends, insert_knot, remove_knot,
 };
 pub use line::Line;
 pub use line2::Line2;

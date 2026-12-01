@@ -105,12 +105,8 @@ export function requestErrorMessage(locale: Locale, error: Revived<RequestError>
   switch (error.type) {
     case 'badRequest':
       return translateMessage(locale, 'requestError.badRequest');
-    case 'unsupported': {
-      const key = `unsupported.${error.code}`;
-      return isMessageKey(key)
-        ? translateMessage(locale, key)
-        : translateMessage(locale, 'requestError.unsupported', { code: error.code });
-    }
+    case 'unsupported':
+      return translateMessage(locale, 'requestError.unsupported', { code: error.code });
     case 'wrongState': {
       // A state the request needs may have its own text, e.g. `SketchPlaced`, which tells how to get there.
       const own = `wrongState.${error.code}`;

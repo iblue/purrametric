@@ -5,7 +5,7 @@ use std::sync::Arc;
 use pm_font::test_support::SampleFonts;
 use pm_geometry::{CubicEnds, Frame};
 use pm_naming::{Name, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec3, Vector};
 
 use crate::id::SketchObject;
 
@@ -14,6 +14,7 @@ use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::sketch::Sketch;
+use crate::system::System;
 use crate::text::{TextContent, TextEntity};
 
 /// The ground plane z = 0 of the world.
@@ -267,4 +268,34 @@ pub(crate) fn halved_rectangle() -> (Sketch, Vec<Vec<Name>>) {
         value: 10.0,
     }));
     build(&edits)
+}
+
+/// The step of the central difference quotients and how closely they match the rows: the error of the quotient is
+/// of the order of the step squared times the third derivative, far below the bound for curves of radii near 1.
+const STEP: f64 = 1e-6;
+
+/// How closely a row of the Jacobian matches its difference quotient, relative to 1 plus the quotient.
+const QUOTIENT_ERROR: f64 = 1e-6;
+
+/// Checks every row of the system of `s` against central difference quotients at its start.
+pub(crate) fn assert_rows_match_quotients(s: &Sketch) {
+    let system = System::new(s, s);
+    let x = system.start();
+    let (_, j) = system.evaluate(&x);
+    for k in 0..system.unknowns() {
+        let shifted = |d: f64| {
+            let mut y = x.clone();
+            y[k] += d;
+            system.evaluate(&y).0
+        };
+        let (plus, minus): (Vector, Vector) = (shifted(STEP), shifted(-STEP));
+        for row in 0..system.rows() {
+            let numeric = (plus[row] - minus[row]) / (2.0 * STEP);
+            assert!(
+                (j[(row, k)] - numeric).abs() <= QUOTIENT_ERROR * (1.0 + numeric.abs()),
+                "row {row}, unknown {k}: {} against {numeric}",
+                j[(row, k)]
+            );
+        }
+    }
 }

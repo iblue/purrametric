@@ -338,6 +338,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'constraint.parallel': 'Parallel',
   'constraint.perpendicular': 'Rechtwinklig',
   'constraint.tangent': 'Tangential',
+  'constraint.curvatureContinuous': 'Krümmungsstetig (G2)',
+  'constraint.g3': 'Krümmungsänderungsstetig (G3)',
   'constraint.equalLength': 'Gleich lang',
   'constraint.equalRadius': 'Gleicher Radius',
   'constraint.pointOnCurve': 'Punkt auf Kurve',
@@ -1118,8 +1120,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'requestError.wrongState': 'Gerade nicht möglich ({code}).',
   'requestError.sessionLost': 'Der Kernel kennt die Session nicht mehr.',
   'requestError.internal': 'Interner Fehler des Kernels: {error}',
-  'unsupported.Sketch.Constraint':
-    'Das Bauteil hat ein Constraint in einer Skizze, das diese Anwendung noch nicht zeigen kann.',
   'wrongState.SketchPlaced':
     'Die Skizze lässt sich nicht öffnen, weil ihre Fläche oder Ebene nicht zu finden oder nicht eben ist. Mit „Feature bearbeiten“ eine neue Lage wählen.',
 

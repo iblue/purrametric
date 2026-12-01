@@ -315,6 +315,51 @@ pub(crate) fn length(v: Vec3) -> (f64, Vec3) {
     (n, v * guarded_inverse(n))
 }
 
+/// The curvature binormal κB = (c₁ × c₂) / |c₁|³ of a curve whose first two derivatives by its parameter are `c1`
+/// and `c2`: the curvature vector κN turned by a quarter turn about the tangent, of the length of the curvature, in
+/// 1/mm. In the plane z = 0 it lies along z with the signed curvature, positive where the curve turns counterclockwise.
+/// It changes its sign with the sense of travel.
+pub(crate) fn binormal_curvature(c1: Vec3, c2: Vec3) -> Vec3 {
+    let k = guarded_inverse(c1.length());
+    c1.cross(c2) * (k * k * k)
+}
+
+/// r = e · κB ([`binormal_curvature`]) for the unit vector `e`, and its derivatives by `c1` and by `c2`.
+pub(crate) fn binormal_curvature_along(c1: Vec3, c2: Vec3, e: Vec3) -> (f64, Vec3, Vec3) {
+    let k = guarded_inverse(c1.length());
+    let (k3, eb) = (k * k * k, e.dot(c1.cross(c2)));
+    (
+        eb * k3,
+        c2.cross(e) * k3 - c1 * (3.0 * eb * k3 * k * k),
+        e.cross(c1) * k3,
+    )
+}
+
+/// The change of the curvature binormal along the curve, d(κB)/ds = (c₁ × c₃) / |c₁|⁴ − 3 (c₁ · c₂)(c₁ × c₂) / |c₁|⁶
+/// for the first three derivatives `c1`, `c2`, `c3` by its parameter: the components of d(κN)/ds across the tangent,
+/// (κ′ N + κτ B), turned by a quarter turn about it, in 1/mm². It keeps its sign with the sense of travel.
+pub(crate) fn binormal_curvature_change(c1: Vec3, c2: Vec3, c3: Vec3) -> Vec3 {
+    let k = guarded_inverse(c1.length());
+    let k2 = k * k;
+    c1.cross(c3) * (k2 * k2) - c1.cross(c2) * (3.0 * c1.dot(c2) * k2 * k2 * k2)
+}
+
+/// r = e · d(κB)/ds ([`binormal_curvature_change`]) for the unit vector `e`, and its derivatives by `c1`, `c2` and
+/// `c3`.
+pub(crate) fn binormal_curvature_change_along(c1: Vec3, c2: Vec3, c3: Vec3, e: Vec3) -> (f64, Vec3, Vec3, Vec3) {
+    let k = guarded_inverse(c1.length());
+    let k2 = k * k;
+    let (k4, k6) = (k2 * k2, k2 * k2 * k2);
+    let (ea, eb, a) = (e.dot(c1.cross(c3)), e.dot(c1.cross(c2)), c1.dot(c2));
+    let r = ea * k4 - 3.0 * a * eb * k6;
+    let d1 = c3.cross(e) * k4
+        - c1 * (4.0 * ea * k6)
+        - (c2 * (eb * k6) + c2.cross(e) * (a * k6) - c1 * (6.0 * a * eb * k6 * k2)) * 3.0;
+    let d2 = (c1 * (eb * k6) + e.cross(c1) * (a * k6)) * -3.0;
+    let d3 = e.cross(c1) * k4;
+    (r, d1, d2, d3)
+}
+
 /// r = (a × b) · e / |b| for the unit vector e of `axis`: a component of the distance of the tip of `a` from the
 /// straight line along `b`, in mm. For vectors in the plane z = 0 and the axis z it is the signed distance, positive
 /// where the tip lies to the right of `b`. Returns r and its derivatives by `a` and by `b`.
@@ -528,6 +573,44 @@ mod tests {
             -b.perpendicular() * k,
             a.perpendicular() * k - b * (c * k * k * k),
         )
+    }
+
+    #[test]
+    fn the_curvature_binormal_and_its_change_match_difference_quotients_and_the_circle() {
+        let (c1, c2, c3) = (
+            Vec3::new(1.3, -0.4, 0.8),
+            Vec3::new(-0.7, 2.1, 0.5),
+            Vec3::new(0.2, 0.9, -1.4),
+        );
+        for e in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let (r, d1, d2) = binormal_curvature_along(c1, c2, e);
+            assert!((r - e.dot(binormal_curvature(c1, c2))).abs() < 1e-15);
+            assert!(close(d1, numeric(|v| binormal_curvature_along(v, c2, e).0, c1)));
+            assert!(close(d2, numeric(|v| binormal_curvature_along(c1, v, e).0, c2)));
+            let (r, d1, d2, d3) = binormal_curvature_change_along(c1, c2, c3, e);
+            assert!((r - e.dot(binormal_curvature_change(c1, c2, c3))).abs() < 1e-15);
+            assert!(close(
+                d1,
+                numeric(|v| binormal_curvature_change_along(v, c2, c3, e).0, c1)
+            ));
+            assert!(close(
+                d2,
+                numeric(|v| binormal_curvature_change_along(c1, v, c3, e).0, c2)
+            ));
+            assert!(close(
+                d3,
+                numeric(|v| binormal_curvature_change_along(c1, c2, v, e).0, c3)
+            ));
+        }
+        // A circle of radius 2 counterclockwise in the plane, by its angle: κB = z / 2, constant along it.
+        let (c1, c2, c3) = (
+            Vec3::new(0.0, 2.0, 0.0),
+            Vec3::new(-2.0, 0.0, 0.0),
+            Vec3::new(0.0, -2.0, 0.0),
+        );
+        assert!(close(binormal_curvature(c1, c2), Vec3::new(0.0, 0.0, 0.5)));
+        assert!(close(binormal_curvature(c1 * -1.0, c2), Vec3::new(0.0, 0.0, -0.5)));
+        assert!(binormal_curvature_change(c1, c2, c3).length() < 1e-15);
     }
 
     #[test]

@@ -118,21 +118,24 @@ pub enum GeometricConstraint<P, E> {
         /// The second line.
         line_b: E,
     },
-    /// Two curves tangent (G1): at their common end point if they share one, otherwise anywhere.
+    /// Two curves tangent (G1): at their common end point if they share one, otherwise anywhere; a fixed curve and a
+    /// spline by control points only at an end they share.
     Tangent {
         /// The first curve.
         curve_a: E,
         /// The second curve.
         curve_b: E,
     },
-    /// Two curves curvature continuous (G2) at their common end point.
+    /// Two curves curvature continuous (G2) at their common end point, which holds their tangency: two lines, two arcs,
+    /// or a spline by control points with a line, an arc, a fixed curve or another one.
     CurvatureContinuous {
         /// The first curve.
         curve_a: E,
         /// The second curve.
         curve_b: E,
     },
-    /// Two curves G3 continuous at their common end point.
+    /// Two curves G3 continuous at their common end point, which holds G2: of the same pairs as
+    /// [`GeometricConstraint::CurvatureContinuous`].
     G3 {
         /// The first curve.
         curve_a: E,

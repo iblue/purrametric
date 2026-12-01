@@ -230,7 +230,7 @@ fn a_closed_spline_that_loses_its_knot_at_0_starts_at_the_next_one() {
 }
 
 #[test]
-fn the_pieces_of_a_split_spline_are_its_curve_and_stay_tangent_at_the_cut() {
+fn the_pieces_of_a_split_spline_are_its_curve_and_stay_curvature_continuous_at_the_cut() {
     let (s, c) = build(&spline_edits(&wave(), 3, false, None));
     let spline = c[6][0].clone();
     let at = curve_of(&s, &spline).curve.eval(0.45);
@@ -267,14 +267,14 @@ fn the_pieces_of_a_split_spline_are_its_curve_and_stay_tangent_at_the_cut() {
     assert_eq!((&first[0], &second[second.len() - 1]), (&c[0][0], &c[5][0]));
     assert_eq!(first[1], c[1][0]);
     assert_eq!(second[second.len() - 2], c[4][0]);
-    // The legs at the cut are collinear; the old legs no piece has are gone.
-    let collinear = cut.constraints().filter(|(_, k)| {
+    // The pieces are curvature continuous at the cut, which holds their tangents; the old legs no piece has are gone.
+    let continuous = cut.constraints().filter(|(_, k)| {
         matches!(
             k.constraint,
-            Constraint::Geometric(GeometricConstraint::Collinear { .. })
+            Constraint::Geometric(GeometricConstraint::CurvatureContinuous { .. })
         )
     });
-    assert_eq!(collinear.count(), 1);
+    assert_eq!(continuous.count(), 1);
     assert_eq!(
         legs(&cut).len(),
         first.len() - 1 + second.len() - 1,

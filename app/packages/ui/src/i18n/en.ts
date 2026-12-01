@@ -323,6 +323,8 @@ export const en = {
   'constraint.parallel': 'Parallel',
   'constraint.perpendicular': 'Perpendicular',
   'constraint.tangent': 'Tangent',
+  'constraint.curvatureContinuous': 'Curvature continuous (G2)',
+  'constraint.g3': 'Continuous in the change of curvature (G3)',
   'constraint.equalLength': 'Equal length',
   'constraint.equalRadius': 'Equal radius',
   'constraint.pointOnCurve': 'Point on curve',
@@ -1074,7 +1076,6 @@ export const en = {
   'requestError.wrongState': 'Not possible right now ({code}).',
   'requestError.sessionLost': 'The kernel no longer knows the session.',
   'requestError.internal': 'Internal error of the kernel: {error}',
-  'unsupported.Sketch.Constraint': 'The part has a sketch constraint this application cannot show yet.',
   'wrongState.SketchPlaced':
     'The sketch cannot be opened because its face or plane cannot be found or is not planar. Choose a new placement with “Edit feature”.',
 

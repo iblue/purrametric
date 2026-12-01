@@ -32,8 +32,7 @@ use crate::file::{read_part, write_part};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
-    SketchScope, SketchViewParts, dimension_candidates, inexpressible, known, sketch_edits, sketch_view,
-    snap_point_views,
+    SketchScope, SketchViewParts, dimension_candidates, known, sketch_edits, sketch_view, snap_point_views,
 };
 use crate::views::{ViewCache, mesh_quality};
 use pm_font::FontSet;
@@ -401,13 +400,6 @@ impl SessionState {
             RequestBody::OpenPart { content, quality } => {
                 let quality = mesh_quality(*quality)?;
                 let opened = read_part(content, self.fonts.as_ref())?;
-                for feature in &opened.features {
-                    if let Feature::Sketch(f) = feature
-                        && inexpressible(f.sketch()).is_some()
-                    {
-                        return Err(Refusal::Unsupported("Sketch.Constraint"));
-                    }
-                }
                 let mut part = Part::restore(config.sink.clone(), opened.features, opened.rollback, opened.counters);
                 part.replace_appearance(opened.appearance);
                 let failure = regenerate(&mut part);

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Circle, CubicEnds, Curve, Ellipse, Frame, NurbsCurve};
-use pm_numerics::{Vec3, Vector};
+use pm_numerics::Vec3;
 
 use pm_geometry::CurveEval;
 use pm_naming::{EntityKind, Name, Reference, Token};
@@ -18,13 +18,9 @@ use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::sketch::SketchSpace;
-use crate::system::System;
-use crate::test_support::{SOLVED, condition, constrain, created, empty, entity, ground, position, sketch_name};
-
-/// The step of the central difference quotients and how closely they match the rows: the error of the quotient is
-/// of the order of the step squared times the third derivative, far below the bound for curves of radii near 1.
-const STEP: f64 = 1e-6;
-const QUOTIENT_ERROR: f64 = 1e-6;
+use crate::test_support::{
+    SOLVED, assert_rows_match_quotients, condition, constrain, created, empty, entity, ground, position, sketch_name,
+};
 
 /// A circle of radius 3 around (1, 2, 4), its plane tilted about x and y.
 fn tilted_circle() -> Curve {
@@ -55,29 +51,6 @@ fn closed(s: &mut Sketch, curve: Curve) -> EntityId {
 /// The point `point` held on `curve` in `s`.
 fn on(s: &mut Sketch, point: SketchPointId, curve: EntityId) {
     constrain(s, Constraint::Geometric(G::PointOnCurve { point, curve }));
-}
-
-/// Checks every row of the system of `s` against central difference quotients at its start.
-fn assert_rows_match_quotients(s: &Sketch) {
-    let system = System::new(s, s);
-    let x = system.start();
-    let (_, j) = system.evaluate(&x);
-    for k in 0..system.unknowns() {
-        let shifted = |d: f64| {
-            let mut y = x.clone();
-            y[k] += d;
-            system.evaluate(&y).0
-        };
-        let (plus, minus): (Vector, Vector) = (shifted(STEP), shifted(-STEP));
-        for row in 0..system.rows() {
-            let numeric = (plus[row] - minus[row]) / (2.0 * STEP);
-            assert!(
-                (j[(row, k)] - numeric).abs() <= QUOTIENT_ERROR * (1.0 + numeric.abs()),
-                "row {row}, unknown {k}: {} against {numeric}",
-                j[(row, k)]
-            );
-        }
-    }
 }
 
 #[test]
