@@ -16,10 +16,11 @@
 
 use std::collections::BTreeMap;
 
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::{Extruded, Lofted, Revolved, SweptAlong};
-use pm_geometry::{CurveEval, PCurve, Plane, Surface};
+use pm_geometry::{CurveEval, JointKind, PCurve, Plane, Surface};
 use pm_naming::Name;
-use pm_numerics::{Box3, Comparison, Vec2, Vec3, classify, largest_tolerance, smaller_exact};
+use pm_numerics::{Box3, Vec2, Vec3, largest_tolerance};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopSpec, ShellId, VertexId, World,
@@ -321,9 +322,8 @@ pub(crate) fn tolerance(world: &World, p: &Profile) -> f64 {
     largest_tolerance(edges.chain(vertices))
 }
 
-/// True if the two edges of the profile at the vertex join tangentially: the angle between the tangents of the step
-/// that ends there and the step that starts there, times the length of the shorter edge, at most the tolerance of the
-/// vertex.
+/// True if the two edges of the profile at the vertex join tangentially, by the rule of joints within the tolerance of
+/// the vertex ([`FaceAlgorithmsVertexRef::joint`]).
 ///
 /// # Parameters
 /// - `world`: the world of the profile.
@@ -332,22 +332,10 @@ pub(crate) fn tolerance(world: &World, p: &Profile) -> f64 {
 /// - `outgoing`: the step that starts there.
 ///
 /// # Cost
-/// O(1) for lines and arcs; the lengths of both edges otherwise.
+/// Two derivatives and the lengths of both edges.
 pub(crate) fn is_smooth(world: &World, vertex: VertexId, (incoming, outgoing): (Step, Step)) -> bool {
-    let (a, b) = (world.edge(incoming.edge), world.edge(outgoing.edge));
-    let ta = a.tangent_along(incoming.direction, incoming.range(world).1);
-    let tb = b.tangent_along(outgoing.direction, outgoing.range(world).0);
-    let angle = ta.angle(tb);
-    let shorter = smaller_exact(
-        a.length(),
-        b.length(),
-        "lengths of two edges, the shorter of which is the lever; a tie changes nothing",
-    );
-    match classify(angle * shorter, world.vertex(vertex).tolerance()) {
-        // An angle is not negative; within the tolerance the edges join tangentially.
-        Comparison::Less | Comparison::Within => true,
-        Comparison::Greater => false,
-    }
+    let run = |step: Step| (world.edge(step.edge), step.direction);
+    world.vertex(vertex).joint(run(incoming), run(outgoing)) == JointKind::Tangent
 }
 
 /// The surface an edge sweeps in one segment, or a matched piece of a loft sweeps through its sections, with the curves

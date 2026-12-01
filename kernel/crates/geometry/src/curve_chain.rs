@@ -175,6 +175,60 @@ impl ChainPiece {
         self.curve.length(self.t0, self.t1)
     }
 
+    /// How this piece and `next`, which begins where this one ends, meet there: with θ the angle between the tangent
+    /// of this piece at its end and that of `next` at its start and L the length of the shorter of the two pieces,
+    /// [`JointKind::Tangent`] where θ · L lies within `tol`, [`JointKind::Reversal`] where (π − θ) · L does, a
+    /// [`JointKind::Corner`] otherwise: the rule for directions the kernel decides with everywhere, angle times lever.
+    /// A piece whose length does not converge is as long as any.
+    ///
+    /// # Parameters
+    /// - `next`: the piece that follows.
+    /// - `tol`: the tolerance of the joint, e.g. the linear resolution for entities of a sketch, the tolerance of the
+    ///   vertex for edges.
+    ///
+    /// # Preconditions
+    /// `next` begins where this piece ends; both have a tangent there.
+    ///
+    /// # Cost
+    /// Two derivatives and the lengths of both pieces.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Circle, Curve, Frame, JointKind, Line};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    ///
+    /// // A line along x into a circle of radius 3 that leaves along x: tangent; into a line along y: a corner.
+    /// let line = ChainPiece::new(Curve::Line(Line::new(Vec3::new(-2.0, 0.0, 0.0), Vec3::X)), 0.0, 2.0, false);
+    /// let frame = Frame::new(Vec3::new(0.0, 3.0, 0.0), Vec3::Z, -Vec3::Y).expect("a frame");
+    /// let arc = ChainPiece::new(Curve::Circle(Circle::new(frame, 3.0)), 0.0, 1.0, false);
+    /// let up = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::Y)), 0.0, 1.0, false);
+    /// assert_eq!(line.joint_with(&arc, LINEAR_RESOLUTION), JointKind::Tangent);
+    /// assert_eq!(line.joint_with(&up, LINEAR_RESOLUTION), JointKind::Corner);
+    /// ```
+    pub fn joint_with(&self, next: &ChainPiece, tol: f64) -> JointKind {
+        let angle = self
+            .tangent_at(self.end_parameter())
+            .angle(next.tangent_at(next.start_parameter()));
+        let length = |p: &ChainPiece| p.length().unwrap_or(f64::INFINITY);
+        let shorter = smaller_exact(
+            length(self),
+            length(next),
+            "lengths of two pieces, the shorter of which is the lever; a tie changes nothing",
+        );
+        // An angle lies in [0, π]; within the tolerance at either end the pieces run on, or back.
+        let near = |angle: f64| match classify(angle * shorter, tol) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        if near(angle) {
+            JointKind::Tangent
+        } else if near(PI - angle) {
+            JointKind::Reversal
+        } else {
+            JointKind::Corner
+        }
+    }
+
     /// The same piece under the similarity `t`: the image of the curve ([`CurveEval::similar`]), the range times its
     /// parameter factor, the direction kept. Empty where the curve has no image.
     pub fn similar(&self, t: &Transform) -> Option<ChainPiece> {
@@ -466,11 +520,8 @@ impl CurveChain {
             .find(|&j| self.joint(j, tol) != JointKind::Tangent)
     }
 
-    /// How the pieces meet at joint `joint`, between the piece before it and piece `joint`: with θ the angle between
-    /// the tangent of the piece before at its end and the tangent of piece `joint` at its start and L the length of
-    /// the shorter of the two pieces, [`JointKind::Tangent`] where θ · L lies within `tol`, [`JointKind::Reversal`]
-    /// where (π − θ) · L does, a [`JointKind::Corner`] otherwise: the rule for directions the kernel decides with
-    /// everywhere, angle times lever.
+    /// How the pieces meet at joint `joint`, between the piece before it and piece `joint`
+    /// ([`ChainPiece::joint_with`]).
     ///
     /// # Parameters
     /// - `joint`: the joint, 1 to pieces − 1 in an open chain, 0 to pieces − 1 in a closed chain of several pieces.
@@ -487,26 +538,7 @@ impl CurveChain {
             joint < n && (joint > 0 || (self.closed && n > 1)),
             "joint {joint} of a chain of {n} pieces lies between two of them"
         );
-        let (a, b) = (&self.pieces[(joint + n - 1) % n], &self.pieces[joint]);
-        let angle = a.tangent_at(a.end_parameter()).angle(b.tangent_at(b.start_parameter()));
-        let length = |p: &ChainPiece| p.length().unwrap_or(f64::INFINITY);
-        let shorter = smaller_exact(
-            length(a),
-            length(b),
-            "lengths of two pieces, the shorter of which is the lever; a tie changes nothing",
-        );
-        // An angle lies in [0, π]; within the tolerance at either end the pieces run on, or back.
-        let near = |angle: f64| match classify(angle * shorter, tol) {
-            Comparison::Less | Comparison::Within => true,
-            Comparison::Greater => false,
-        };
-        if near(angle) {
-            JointKind::Tangent
-        } else if near(PI - angle) {
-            JointKind::Reversal
-        } else {
-            JointKind::Corner
-        }
+        self.pieces[(joint + n - 1) % n].joint_with(&self.pieces[joint], tol)
     }
 
     /// The parameters of the chain at the joints where its curvature jumps, ascending: the second derivatives of the
@@ -1232,6 +1264,62 @@ pub struct ChainLinks {
 pub struct ChainBranch {
     /// The items at the end, ascending.
     pub items: Vec<usize>,
+}
+
+/// The chain that `first` continues into from both of its ends. `next(item, reversed)` gives the item that continues a
+/// run through `item` (against its own direction if `reversed`) beyond the end the run arrives at, with the direction
+/// it is run in; none where the chain ends there. A run that comes back to `first` closes the chain; one that comes to
+/// another item of the chain ends there (the chain runs into itself).
+///
+/// # Returns
+/// The items in the order of the chain, from the end reached running `first` backwards to the one reached running it
+/// forwards; for a closed chain from `first` on, forwards.
+///
+/// # Cost
+/// Per item one call of `next`, and O(chain) per item to see whether the chain runs into itself.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::continued_chain;
+///
+/// // Items 0 to 5 in a row, each continued by the next, the row ending at both ends: from 2 the whole row.
+/// let row = |item: usize, reversed: bool| match reversed {
+///     false => (item < 5).then(|| (item + 1, false)),
+///     true => (item > 0).then(|| (item - 1, true)),
+/// };
+/// assert_eq!(continued_chain(2, row), vec![0, 1, 2, 3, 4, 5]);
+/// // The same items in a ring: closed, from 2 on.
+/// let ring = |item: usize, reversed: bool| Some(((if reversed { item + 5 } else { item + 1 }) % 6, reversed));
+/// assert_eq!(continued_chain(2, ring), vec![2, 3, 4, 5, 0, 1]);
+/// ```
+pub fn continued_chain<T: Copy + PartialEq>(first: T, next: impl Fn(T, bool) -> Option<(T, bool)>) -> Vec<T> {
+    // The items met running from `first`, and whether the run came back to it.
+    let walk = |reversed: bool, taken: &[T]| -> (Vec<T>, bool) {
+        let mut met = Vec::new();
+        let mut at = (first, reversed);
+        while let Some((item, along)) = next(at.0, at.1) {
+            if item == first {
+                return (met, true);
+            }
+            if met.contains(&item) || taken.contains(&item) {
+                break;
+            }
+            met.push(item);
+            at = (item, along);
+        }
+        (met, false)
+    };
+    let (ahead, closed) = walk(false, &[]);
+    if closed {
+        return std::iter::once(first).chain(ahead).collect();
+    }
+    let (behind, _) = walk(true, &ahead);
+    behind
+        .into_iter()
+        .rev()
+        .chain(std::iter::once(first))
+        .chain(ahead)
+        .collect()
 }
 
 /// The chains that items form through the ends they share (see the module).

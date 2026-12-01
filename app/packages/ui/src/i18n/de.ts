@@ -147,6 +147,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.deleteFeature': 'Feature löschen',
   'command.fit': 'Alles zeigen',
   'command.normalTo': 'Senkrecht auf die Skizze',
+  'command.selectTangentChain': 'Tangentenzug auswählen',
   'command.lookAtPlane': 'Senkrecht auf die Ebene',
   'command.basePlanes': 'Grundebenen',
   'command.origin': 'Ursprung',
@@ -252,6 +253,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.deleteFeature': 'Das Feature löschen.',
   'tip.fit': 'Das ganze Modell zeigen.',
   'tip.normalTo': 'Senkrecht auf die Ebene der Skizze schauen.',
+  'tip.selectTangentChain':
+    'Die Kanten oder Kurven auswählen, die diese tangential fortsetzen, bis zu einer Ecke, einem freien Ende oder einer Verzweigung.',
   'tip.lookAtPlane': 'Senkrecht auf die Ebene schauen.',
   'tip.basePlanes':
     'Die Grundebenen immer zeigen. Sonst erscheinen sie, solange das Bauteil keinen Körper hat, wo eine Ebene gewählt wird, und beim Hover.',
@@ -1077,6 +1080,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.savePart': 'Bauteil speichern',
   'log.request.exportStep': 'STEP exportieren',
   'log.request.inspect': 'Inspizieren',
+  'log.request.tangentChain': 'Tangentenzug suchen',
   'log.request.dimensionCandidates': 'Bemaßungen messen',
   'log.request.snapPoints': 'Fangpunkte',
   'log.request.dragSketchEntity': 'Entity ziehen',

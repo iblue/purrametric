@@ -370,6 +370,12 @@ export interface AppActions {
    */
   dimensionCandidates(picks: readonly NameId[]): Promise<readonly Revived<DimensionCandidate>[] | null>;
   /**
+   * The tangent chain of an edge or a curve of a sketch, as the kernel finds it: the object and the edges (curves) that
+   * continue it tangentially, in the order of the chain; while a sketch is open among its curves, otherwise in the
+   * state the main view shows. None if the kernel refused or did not answer.
+   */
+  tangentChain(object: NameId): Promise<readonly NameId[] | null>;
+  /**
    * The points of the open sketch and of the model before it that the pointer snaps to, as the sketch's history has them
    * now, with the tangent points and feet from where a line starts. None if the kernel did not answer; a refusal is not
    * reported, as the pointer then only snaps to less.
@@ -1301,6 +1307,11 @@ export function createApp(dependencies: AppDependencies): App {
     async dimensionCandidates(picks) {
       const outcome = await send({ type: 'dimensionCandidates', picks: [...picks] });
       return outcome.kind === 'ok' && outcome.body.type === 'dimensionCandidates' ? outcome.body.candidates : null;
+    },
+
+    async tangentChain(object) {
+      const outcome = await send({ type: 'tangentChain', view: 'Main', object });
+      return outcome.kind === 'ok' && outcome.body.type === 'tangentChain' ? outcome.body.objects : null;
     },
 
     async snapPoints(anchor) {

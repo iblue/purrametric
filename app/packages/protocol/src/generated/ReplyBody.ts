@@ -151,7 +151,11 @@ properties: MassPropertiesView, } | { "type": "measure",
 /**
  * What the objects measure.
  */
-measure: MeasureView, } | { "type": "direction", 
+measure: MeasureView, } | { "type": "tangentChain", 
+/**
+ * The objects of the chain in its order, the one asked among them.
+ */
+objects: Array<NameId>, } | { "type": "direction", 
 /**
  * The direction.
  */

@@ -351,6 +351,8 @@ class FakeKernel {
         };
       case 'dimensionCandidates':
         return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
+      case 'tangentChain':
+        return { kind: 'ok', body: { type: 'tangentChain', objects: [body.object] } };
       case 'snapPoints':
         return this.failSnapPoints
           ? { kind: 'failed', error: { type: 'badRequest', detail: 'no snap points' } }

@@ -181,6 +181,74 @@ pub fn measure_view(state: &State, objects: &[NameId], names: &mut NameTable) ->
     Ok(MeasureView { items, pair })
 }
 
+/// The tangent chain of the curve `entity` of `sketch` ([`Sketch::tangent_chain`]), as names.
+///
+/// # Errors
+/// [`Refusal::Sketch`] for an entity without a curve.
+fn entity_chain(sketch: &Sketch, entity: EntityId, names: &mut NameTable) -> Result<Vec<NameId>, Refusal> {
+    let chain = sketch.tangent_chain(entity).map_err(Refusal::Sketch)?;
+    Ok(chain.into_iter().map(|e| names.id(&sketch.entity(e).name)).collect())
+}
+
+/// The tangent chain of the edge or the curve of a closed sketch `object` in `state`
+/// ([`RequestBody::TangentChain`]): an edge among the edges of its body ([`FaceAlgorithmsEdgeRef::tangent_chain`]), a
+/// curve among the curves of its sketch ([`Sketch::tangent_chain`]).
+///
+/// # Returns
+/// The names of the chain in its order, `object` among them.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number the session never gave, a name `state` does not have, or an object that is no
+/// edge and no curve of a sketch; [`Refusal::Sketch`] for an entity without a curve.
+///
+/// # Cost
+/// That of the tangent chain.
+///
+/// [`RequestBody::TangentChain`]: pm_protocol::RequestBody::TangentChain
+pub fn tangent_chain_view(state: &State, object: NameId, names: &mut NameTable) -> Result<Vec<NameId>, Refusal> {
+    let name = known(object, names)?;
+    let not_a_curve = || {
+        Refusal::BadRequest(format!(
+            "a tangent chain of {}, which is no edge and no curve",
+            name.to_text()
+        ))
+    };
+    match state.locate(&name).ok_or_else(not_a_curve)? {
+        Located::Edge(edge) => {
+            let world = state.world();
+            let chain = world.edge(edge).tangent_chain();
+            Ok(chain
+                .into_iter()
+                .filter_map(|e| world.edge(e).name().map(|n| names.id(n)))
+                .collect())
+        }
+        Located::SketchEntity(sketch, entity) => entity_chain(&state.sketch_at(sketch).sketch, entity, names),
+        _ => Err(not_a_curve()),
+    }
+}
+
+/// The tangent chain of the curve `object` of the open sketch `sketch` among its curves ([`Sketch::tangent_chain`],
+/// [`RequestBody::TangentChain`] while a sketch is open).
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number the session never gave or a name that is no entity of the sketch;
+/// [`Refusal::Sketch`] for an entity without a curve.
+///
+/// # Cost
+/// That of the tangent chain.
+///
+/// [`RequestBody::TangentChain`]: pm_protocol::RequestBody::TangentChain
+pub fn open_tangent_chain_view(sketch: &Sketch, object: NameId, names: &mut NameTable) -> Result<Vec<NameId>, Refusal> {
+    let name = known(object, names)?;
+    match sketch.object(&name) {
+        Ok(SketchObject::Entity(entity)) => entity_chain(sketch, entity, names),
+        _ => Err(Refusal::BadRequest(format!(
+            "a tangent chain of {}, which is no curve of the open sketch",
+            name.to_text()
+        ))),
+    }
+}
+
 /// The direction of a planar face, a straight edge, a construction plane, a straight line of a sketch or a base plane
 /// in `state`, with a point of it.
 ///

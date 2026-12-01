@@ -142,6 +142,7 @@ export const en = {
   'command.deleteFeature': 'Delete feature',
   'command.fit': 'Zoom to fit',
   'command.normalTo': 'Normal to sketch',
+  'command.selectTangentChain': 'Select tangent chain',
   'command.lookAtPlane': 'Normal to plane',
   'command.basePlanes': 'Base planes',
   'command.origin': 'Origin',
@@ -239,6 +240,8 @@ export const en = {
   'tip.deleteFeature': 'Delete the feature.',
   'tip.fit': 'Show the whole model.',
   'tip.normalTo': 'Look straight at the plane of the sketch.',
+  'tip.selectTangentChain':
+    'Select the edges or curves that continue this one tangentially, up to a corner, a free end or a branch.',
   'tip.lookAtPlane': 'Look straight at the plane.',
   'tip.basePlanes':
     'Show the base planes always. Otherwise they show while the part has no body, where a plane is picked, and when hovered.',
@@ -1040,6 +1043,7 @@ export const en = {
   'log.request.savePart': 'Save part',
   'log.request.exportStep': 'Export STEP',
   'log.request.inspect': 'Inspect',
+  'log.request.tangentChain': 'Find tangent chain',
   'log.request.dimensionCandidates': 'Measure dimensions',
   'log.request.snapPoints': 'Snap points',
   'log.request.dragSketchEntity': 'Drag entity',

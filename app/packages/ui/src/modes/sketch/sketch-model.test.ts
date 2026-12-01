@@ -11,6 +11,7 @@ import {
   framePlaneOf,
   framePlanesAsBase,
   hasTwoEnds,
+  isCurveEntity,
   isPlane,
   isSpline,
   legPairs,
@@ -382,5 +383,15 @@ describe('framePlanesAsBase', () => {
     expect(framePlanesAsBase(null, [FRAME_PLANES.Top])).toEqual([]);
     expect(framePlanesAsBase(TEST_SKETCH, [FRAME_PLANES.Top])).toEqual([]);
     expect(framePlanesAsBase(SPATIAL_SKETCH, [3, LINE_1])).toEqual([]);
+  });
+});
+
+describe('a curve entity', () => {
+  it('is a line or an arc of the sketch, not a fixed plane or a point', () => {
+    const lookup = lookupSketch(TEST_SKETCH);
+    expect(isCurveEntity(lookup, LINE_1)).toBe(true);
+    expect(isCurveEntity(lookup, 8)).toBe(true);
+    expect(isCurveEntity(lookup, 11)).toBe(false);
+    expect(isCurveEntity(SPATIAL_LOOKUP, FRAME_PLANES.Top)).toBe(false);
   });
 });

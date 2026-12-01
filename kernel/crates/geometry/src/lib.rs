@@ -144,7 +144,7 @@ pub use comb::{COMB_END_INSET, COMB_LENGTH_CHORDS, COMB_MIN_TEETH_PER_SPAN, Comb
 pub use cone::Cone;
 pub use continuity::Continuity;
 pub use curve::{Carrier, Continuation, Curve, CurveContinuation, CurvePlane};
-pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, link_chains};
+pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, continued_chain, link_chains};
 pub use curve_support::{CurveSupport, CurveSupportPoint};
 pub use cylinder::Cylinder;
 pub use derivatives::{

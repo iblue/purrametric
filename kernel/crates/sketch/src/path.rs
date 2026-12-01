@@ -15,14 +15,14 @@
 //!
 //! **Cost:** O(e log e) for e entities, one curve per entity.
 
-use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, CurvePlane, link_chains};
+use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, CurvePlane, JointKind, continued_chain, link_chains};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3};
 
 use crate::curve::EntityCurve;
 use crate::error::SketchError;
 use crate::graph::joined_points;
-use crate::id::EntityId;
+use crate::id::{EntityId, SketchPointId};
 use crate::sketch::{Sketch, SketchSpace};
 
 /// Chosen entities as a chain.
@@ -352,6 +352,76 @@ impl Sketch {
             })
             .collect())
     }
+
+    /// The tangent chain of the curve `entity`: the entity and, from each of its ends on, the curves of the sketch
+    /// that continue it tangentially where exactly one does, until the chain ends at a corner, a free end or a branch,
+    /// runs into itself or closes ([`continued_chain`]). Curves join at their ends as for the paths (see the module);
+    /// tangency is the rule of joints within the linear resolution ([`ChainPiece::joint_with`]). Only curves of the
+    /// kind of `entity` take part: construction geometry with construction geometry.
+    ///
+    /// # Returns
+    /// The entities in the order of the chain, from the end reached running `entity` backwards to the one reached
+    /// running it forwards; a closed curve (a circle) is its own chain.
+    ///
+    /// # Preconditions
+    /// `entity` exists in this sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] for a point entity, a text or a plane; [`SketchError::Degenerate`] for a
+    /// curve of the sketch that has no valid curve.
+    ///
+    /// # Cost
+    /// A curve per entity of the sketch, the joining of their ends, O(e log e); per entity of the chain the joints at
+    /// its ends.
+    pub fn tangent_chain(&self, entity: EntityId) -> Result<Vec<EntityId>, SketchError> {
+        if self.entity_curve(entity)?.is_none() {
+            return Err(SketchError::WrongEntityKind(self.entity(entity).name.clone()));
+        }
+        let construction = self.entity(entity).construction;
+        let mut runs: Vec<(EntityId, EntityCurve, (SketchPointId, SketchPointId))> = Vec::new();
+        for (e, entry) in self.entities() {
+            if entry.construction != construction {
+                continue;
+            }
+            if let Some(curve) = self.entity_curve(e)?
+                && let Some(ends) = curve.start.zip(curve.end)
+            {
+                runs.push((e, curve, ends));
+            }
+        }
+        let Some(first) = runs.iter().position(|(e, _, _)| *e == entity) else {
+            // A closed curve has no ends to go on from.
+            return Ok(vec![entity]);
+        };
+        let mut ids: Vec<SketchPointId> = runs.iter().flat_map(|(_, _, (s, e))| [*s, *e]).collect();
+        ids.sort();
+        ids.dedup();
+        let positions: Vec<Vec3> = ids.iter().map(|&p| self.point(p).position).collect();
+        let joined = joined_points(&positions);
+        let node = |p: SketchPointId| joined.node_of[ids.binary_search(&p).expect("an end of a curve of the sketch")];
+        let piece = |i: usize, reversed: bool| {
+            let c = &runs[i].1;
+            ChainPiece::new(c.curve.clone(), c.t0, c.t1, reversed)
+        };
+        let chain = continued_chain(first, |i, reversed| {
+            let (start, end) = runs[i].2;
+            let at = node(if reversed { start } else { end });
+            let arriving = piece(i, reversed);
+            let mut found = None;
+            for (j, (_, _, (s, e))) in runs.iter().enumerate() {
+                for (here, along) in [(node(*s) == at, false), (node(*e) == at, true)] {
+                    if here && arriving.joint_with(&piece(j, along), LINEAR_RESOLUTION) == JointKind::Tangent {
+                        if found.is_some() {
+                            return None;
+                        }
+                        found = Some((j, along));
+                    }
+                }
+            }
+            found
+        });
+        Ok(chain.into_iter().map(|i| runs[i].0).collect())
+    }
 }
 
 #[cfg(test)]
@@ -558,5 +628,43 @@ mod tests {
             Err(SketchError::NotAChain(at_branch)),
             "the entities at the point"
         );
+    }
+
+    #[test]
+    fn the_tangent_chain_runs_on_where_one_curve_continues_and_stops_at_a_corner_or_a_branch() {
+        // A line along x into a quarter arc up into a line along y, all tangent; a line down from the first joint.
+        let mut s = empty();
+        let (p0, p1, p2, p3) = (
+            point(&mut s, 0.0, 0.0),
+            point(&mut s, 2.0, 0.0),
+            point(&mut s, 3.0, 1.0),
+            point(&mut s, 3.0, 3.0),
+        );
+        let (centre, mid) = (point(&mut s, 2.0, 1.0), point(&mut s, 2.0 + sqrt(0.5), 1.0 - sqrt(0.5)));
+        let first = line(&mut s, p0, p1);
+        let bend = arc(&mut s, centre, p1, mid, p2);
+        let last = line(&mut s, p2, p3);
+        let below = point(&mut s, 2.0, -2.0);
+        let down = line(&mut s, p1, below);
+        assert_eq!(s.tangent_chain(bend), Ok(vec![first, bend, last]));
+        assert_eq!(s.tangent_chain(last), Ok(vec![first, bend, last]));
+        assert_eq!(s.tangent_chain(down), Ok(vec![down]), "it meets the chain at a corner");
+        // A circle has no ends: it is its own chain.
+        let ring = circle(&mut s, centre, 5.0);
+        assert_eq!(s.tangent_chain(ring), Ok(vec![ring]));
+        // A line that goes on straight from the first joint continues the first line as well: from it the chain ends
+        // at the branch, from the other end it still runs back through the arc to the first line. Back from the
+        // straight line only the first line goes on (the arc leaves the joint the other way).
+        let ahead = point(&mut s, 4.0, 0.0);
+        let straight = line(&mut s, p1, ahead);
+        assert_eq!(s.tangent_chain(first), Ok(vec![first]));
+        assert_eq!(s.tangent_chain(last), Ok(vec![first, bend, last]));
+        assert_eq!(s.tangent_chain(straight), Ok(vec![first, straight]));
+        // A point entity has no curve.
+        let dot = crate::test_support::entity(
+            &mut s,
+            crate::entity::EntityGeometry::Point(crate::entity::PointEntity { point: p0 }),
+        );
+        assert!(matches!(s.tangent_chain(dot), Err(SketchError::WrongEntityKind(_))));
     }
 }

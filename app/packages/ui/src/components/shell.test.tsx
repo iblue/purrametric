@@ -26,7 +26,7 @@ import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH } from '../features/chamfe
 import { DEFAULT_FILLET_RADIUS } from '../features/fillet-feature';
 import { DEFAULT_PLANE_DISTANCE } from '../features/plane-feature';
 import { keepView, recallView } from '../view-memory';
-import { answer, CREATED_NAMES, NAMES, renderShell, ViewerDouble } from './shell.fixture';
+import { answer, CREATED_NAMES, NAMES, renderShell, TANGENT_CHAIN, ViewerDouble } from './shell.fixture';
 
 afterEach(cleanup);
 
@@ -1627,6 +1627,40 @@ describe('Viewport', () => {
     fireEvent.pointerEnter(await row(t('plane.Front')));
     await waitFor(() => expect(hovered()?.basePlanes).toEqual(['Front']));
     expect(hovered()?.names).toEqual([]);
+  });
+
+  it('selects the tangent chain of an edge from its context menu', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    viewer.hit = { kind: 'edge', name: 18, point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    expect(app.store.getState().selection).toEqual([18]);
+    fireEvent.click(menuItem('command.selectTangentChain'));
+    await waitFor(() => expect(app.store.getState().selection).toEqual(TANGENT_CHAIN));
+  });
+
+  it('adds the tangent chain of an edge to the active field of a page, keeping what the field holds', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.surfaces') }));
+    fireEvent.click(screen.getByRole('button', { name: t('token.MeowNurbs') }));
+    const boundary = () => {
+      const mode = app.store.getState().mode;
+      const spec = mode.kind === 'editFeature' ? mode.draft.spec : null;
+      return spec?.type === 'meowNurbs' ? spec.boundary.map((piece) => piece.piece) : null;
+    };
+    await waitFor(() => expect(boundary()).toEqual([]));
+    // A click puts the first edge of the chain into the field of the boundary, which the page opened with.
+    viewer.hit = { kind: 'edge', name: 16, point: [0, 0, 0] };
+    fireEvent.pointerDown(overlayOf(container), { button: 0, clientX: 300, clientY: 300 });
+    fireEvent.pointerUp(overlayOf(container), { button: 0, clientX: 300, clientY: 300 });
+    await waitFor(() => expect(boundary()).toEqual([16]));
+    viewer.hit = { kind: 'edge', name: 18, point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    fireEvent.click(menuItem('command.selectTangentChain'));
+    await waitFor(() => expect(boundary()).toEqual(TANGENT_CHAIN));
   });
 
   it('offers a sketch on a planar face from its context menu', async () => {

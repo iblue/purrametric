@@ -203,6 +203,16 @@ pub enum RequestBody {
         /// One or two faces, edges or vertices, in the order the user picked them.
         objects: Vec<NameId>,
     },
+    /// The tangent chain of an edge or a curve of a sketch: the object and, from each of its ends on, the edges (the
+    /// curves of its sketch, of its kind) that continue it tangentially where exactly one does, until the chain ends at
+    /// a corner, a free end or a branch, runs into itself or closes. While a sketch is open among its curves, otherwise
+    /// in the state the view `view` shows. Changes nothing. The reply is [`ReplyBody::TangentChain`].
+    TangentChain {
+        /// The view whose state is asked while no sketch is open: `main` or `preview`.
+        view: ViewKind,
+        /// The edge or the curve.
+        object: NameId,
+    },
     /// The direction of a planar face, a straight edge, a construction plane, a line of a sketch or a base plane, e.g.
     /// the light of the zebra stripes or the pull direction of a draft analysis. Changes nothing. The reply is
     /// [`ReplyBody::Direction`].
@@ -534,6 +544,11 @@ pub enum ReplyBody {
     Measure {
         /// What the objects measure.
         measure: MeasureView,
+    },
+    /// The answer to [`RequestBody::TangentChain`].
+    TangentChain {
+        /// The objects of the chain in its order, the one asked among them.
+        objects: Vec<NameId>,
     },
     /// The answer to [`RequestBody::Direction`].
     Direction {

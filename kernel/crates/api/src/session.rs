@@ -22,6 +22,7 @@ use crate::debug::{inspection, inspection_fields};
 use crate::errors::{Refusal, error_view, request_error};
 use crate::evaluate::{
     comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view,
+    open_tangent_chain_view, tangent_chain_view,
 };
 use crate::export::step_file;
 use crate::features::{
@@ -546,6 +547,16 @@ impl SessionState {
                 let (state, _) = self.shown(*view)?;
                 let measure = measure_view(&state, objects, &mut self.names)?;
                 Ok(ReplyBody::Measure { measure })
+            }
+            RequestBody::TangentChain { view, object } => {
+                let objects = match self.sketch.as_ref() {
+                    Some(open) => open_tangent_chain_view(open.shown(), *object, &mut self.names)?,
+                    None => {
+                        let (state, _) = self.shown(*view)?;
+                        tangent_chain_view(&state, *object, &mut self.names)?
+                    }
+                };
+                Ok(ReplyBody::TangentChain { objects })
             }
             RequestBody::Direction { view, target } => {
                 let (state, _) = self.shown(*view)?;

@@ -1,11 +1,12 @@
 // Opening a feature's page and changing its draft, with the module of the feature's kind deciding about the preview
 // and the first active selection field.
+import type { NameId } from '@purrametric/protocol';
 import type { App, FeatureDraft, Mode, PreviewMode, Spec } from '@purrametric/store';
-import type { PickKind } from '@purrametric/viewer/api';
+import type { ModelPickKind, PickKind } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { UiState } from '../ui-store';
-import type { PickedObject } from './feature-module';
+import { itemName, type PickedObject } from './feature-module';
 import { withFeature } from './registry';
 
 /** The display mode of a page for the parameters `spec`, by the module of their kind. */
@@ -68,6 +69,47 @@ export function pickIntoDraft(app: App, ui: StoreApi<UiState>, hit: PickedObject
       mode.draft.awaiting.filter((id) => id !== active),
     );
     return true;
+  });
+}
+
+/**
+ * Passes the objects `names` of the kind `kind`, e.g. a chain the kernel found, into the active field of the open page:
+ * each the field does not hold yet, as if picked (a pick toggles, so one it holds would leave it). The draft no longer
+ * awaits the field then.
+ *
+ * # Errors
+ * Returns false if no field is active or none of the objects fits it.
+ */
+export function addIntoDraft(app: App, ui: StoreApi<UiState>, kind: ModelPickKind, names: readonly NameId[]): boolean {
+  const state = app.store.getState();
+  const { mode } = state;
+  const active = ui.getState().activeField;
+  if (mode.kind !== 'editFeature' || active === null) {
+    return false;
+  }
+  return withFeature(mode.draft.spec, (module, typed) => {
+    const field = module.fields(typed).find((candidate) => candidate.id === active);
+    if (!field) {
+      return false;
+    }
+    let next = typed;
+    let changed = false;
+    for (const name of names) {
+      const held = field.items(next).some((item) => itemName(item) === name);
+      const picked = held ? null : field.pick(next, { kind, name }, state);
+      if (picked) {
+        next = picked;
+        changed = true;
+      }
+    }
+    if (changed) {
+      app.actions.updateDraft(
+        next,
+        module.previewable(next),
+        mode.draft.awaiting.filter((id) => id !== active),
+      );
+    }
+    return changed;
   });
 }
 

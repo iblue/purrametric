@@ -503,3 +503,95 @@ fn a_spline_of_the_open_sketch_is_combed_as_it_is_now() {
     let peak = combs[0].peak.expect("the arch bends");
     assert!(peak.curvature > 0.01, "{peak:?}");
 }
+
+#[test]
+fn the_tangent_chain_of_a_slot_runs_round_its_outline_in_the_sketch_and_on_the_extruded_body() {
+    let mut ui = Ui::new();
+    let (_, sketch_view) = rectangle_on_top(&mut ui);
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: sketch_view.feature,
+        quality: None,
+    }));
+    // A slot beside the rectangle: two lines and two half circles, all tangent where they meet.
+    let p = |x: f64, y: f64| SketchOp::AddPoint { position: [x, y, 0.0] };
+    let mut ops = vec![
+        p(30.0, 0.0),
+        p(40.0, 0.0),
+        p(40.0, 4.0),
+        p(30.0, 4.0),
+        p(40.0, 2.0),
+        p(42.0, 2.0),
+        p(30.0, 2.0),
+        p(28.0, 2.0),
+    ];
+    let line = |a: u32, b: u32| SketchOp::AddEntity {
+        geometry: EntitySpec::Line {
+            start: created(a),
+            end: created(b),
+        },
+        construction: false,
+    };
+    let arc = |c: u32, a: u32, m: u32, b: u32| SketchOp::AddEntity {
+        geometry: EntitySpec::Arc {
+            center: created(c),
+            start: created(a),
+            mid: created(m),
+            end: created(b),
+        },
+        construction: false,
+    };
+    ops.extend([line(0, 1), arc(4, 1, 5, 2), line(2, 3), arc(6, 3, 7, 0)]);
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    let curves: Vec<NameId> = (8..12).map(|k| drawn.created[k][0]).collect();
+    let chain = |ui: &mut Ui, object: NameId| match ui.send(RequestBody::TangentChain {
+        view: ViewKind::Main,
+        object,
+    }) {
+        ReplyBody::TangentChain { objects } => objects,
+        other => panic!("not a tangent chain: {other:?}"),
+    };
+    // In the open sketch: closed, from the curve asked on.
+    assert_eq!(chain(&mut ui, curves[2]), [&curves[2..], &curves[..2]].concat());
+    // A line of the rectangle meets its neighbours at corners: a chain of its own.
+    let side = sketch_view.entities[0].name;
+    assert_eq!(chain(&mut ui, side), vec![side]);
+    // Extruded, the four edges of the outline of the slot on its lid form a closed chain of their own.
+    let (_, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let slot = drawn
+        .regions
+        .iter()
+        .find(|r| !sketch_view.regions.iter().any(|old| old.name == r.name))
+        .expect("the region of the slot")
+        .name;
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![slot], 3.0),
+        },
+        quality: None,
+    }));
+    let lid = face_named(&ui, &views[0], "· End(");
+    let rim: Vec<NameId> = views[0]
+        .faces
+        .iter()
+        .find(|f| f.face == lid)
+        .expect("the lid")
+        .edges
+        .iter()
+        .map(|e| e.edge)
+        .collect();
+    assert_eq!(rim.len(), 4);
+    let mut got = chain(&mut ui, rim[0]);
+    assert_eq!(got[0], rim[0], "closed, from the edge asked on");
+    got.sort_unstable();
+    let mut want = rim.clone();
+    want.sort_unstable();
+    assert_eq!(got, want);
+    // A face is no curve.
+    assert!(matches!(
+        ui.refused(RequestBody::TangentChain {
+            view: ViewKind::Main,
+            object: lid,
+        }),
+        RequestError::BadRequest { .. }
+    ));
+}

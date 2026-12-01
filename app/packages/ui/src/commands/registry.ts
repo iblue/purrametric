@@ -1,11 +1,11 @@
 // The registry of commands, and the tabs of the command toolbar that list them. Commands act on the state of the
 // application through the store's actions; none talks to the kernel itself.
 import { DOCS_PATH } from '@purrametric/kernel-client/debug-server';
-import type { DerivationKindSpec, FrameView, Revived } from '@purrametric/protocol';
+import type { DerivationKindSpec, FrameView, NameId, Revived } from '@purrametric/protocol';
 import { type AppState, basePlanesOf, isReady, type Op, selectedFeature, viewObjects } from '@purrametric/store';
 import type { DisplayStyle } from '@purrametric/viewer/api';
 
-import { draftComplete } from '../features/pages';
+import { addIntoDraft, draftComplete } from '../features/pages';
 import {
   FEATURE_COMMANDS,
   FEATURE_TOOLBAR,
@@ -593,6 +593,38 @@ function menuPlaneFrame({ state, uiState }: CommandContext): Revived<FrameView> 
   return null;
 }
 
+/** The edge or the curve of a sketch a context menu was opened on, or none. */
+function menuCurve({
+  uiState,
+}: CommandContext): { readonly kind: 'edge' | 'sketchCurve'; readonly name: NameId } | null {
+  const target = uiState.menu?.target;
+  return target?.kind === 'edge' || target?.kind === 'sketchCurve' ? { kind: target.kind, name: target.name } : null;
+}
+
+/** The commands that act on the selection itself. */
+const SELECTION_COMMANDS: readonly Command[] = [
+  command({
+    id: 'selectTangentChain',
+    icon: 'tangentChain',
+    label: 'command.selectTangentChain',
+    tip: 'tip.selectTangentChain',
+    enabled: (context) => menuCurve(context) !== null,
+    run(context) {
+      const curve = menuCurve(context);
+      if (!curve) {
+        return;
+      }
+      const { app, ui } = context;
+      void app.actions.tangentChain(curve.name).then((chain) => {
+        // On a page the chain goes into the active field; elsewhere it becomes the selection.
+        if (chain !== null && !addIntoDraft(app, ui, curve.kind, chain)) {
+          app.actions.select(chain);
+        }
+      });
+    },
+  }),
+];
+
 const VIEW_COMMANDS: readonly Command[] = [
   command({
     id: 'viewSelector',
@@ -877,6 +909,7 @@ export const COMMANDS: readonly Command[] = [
   ...PAGE_COMMANDS,
   ...SKETCH_COMMANDS,
   ...FEATURE_TREE_COMMANDS,
+  ...SELECTION_COMMANDS,
   ...VIEW_COMMANDS,
   ...EVALUATE_COMMANDS,
   ...DEBUG_COMMANDS,
@@ -1008,6 +1041,9 @@ export const FEATURE_MENU: readonly string[] = [
  * feature on it.
  */
 export const PLANE_MENU: readonly string[] = ['lookAtPlane'];
+
+/** The commands that act on an edge or a curve of a sketch in a context menu. */
+export const CURVE_MENU: readonly string[] = ['selectTangentChain'];
 
 /**
  * The commands of the context menu of the 3D view, in every mode: the fit, the view selector with all standard views,

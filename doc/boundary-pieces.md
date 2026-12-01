@@ -1,0 +1,70 @@
+# Pieces of boundaries: sketch curves cut at their intersections, edges split at sketch points, tangent chains
+
+**Status:** signed off by the user on 2026-12-01: edges are cut by the points sketches hold on them, without ceasing to be one edge (a reference that needs the edge still gets it); sketch curves are cut at crossings, ends of other curves and point entities; a tangent chain stops where it branches.
+
+## Goal
+
+A filled surface (meowNURBS, [meownurbs.md](meownurbs.md)) is bounded by what the user picks: today whole edges of bodies and whole entities of sketches. Three things are missing to bound it by what the model shows:
+
+1. **Pieces of sketch curves.** A region of a sketch is bounded by the pieces of its curves between their intersections ([surface-features.md](surface-features.md), the profile table), but a curve can only be picked as a whole. The user wants to pick the pieces, as the regions show them.
+2. **Edges cut at sketch points.** A curve of a sketch that ends on an edge of a body, or a point pierced through it, leaves nothing to pick between the point and the ends of the edge: the fill cannot run along it only up to that point.
+3. **Tangent chains.** A boundary often runs along a chain of edges or curves that continue each other tangentially. The user wants to select such a chain with one command from the context menu.
+
+## Principle
+
+**A boundary is made of the pieces its curves are cut into, and a curve is cut at every point where something meets it; the curve stays whole.** Sketch curves are cut where curves of the sketch meet them and where points of the sketch lie on them; edges of bodies are cut where points of sketches lie on them. A piece is the curve over a range: an object of its own, picked, named and referenced where a field takes pieces, while the entity or the edge stays one object for everything that takes it whole. A tangent chain is the set of curves (or pieces) that continue each other tangentially, decided by the kernel's rule of tangent joints.
+
+**What a pick yields follows from what is asked:** where a field takes pieces, the piece under the pointer; elsewhere the entity or the edge, as today. A curve without cuts has one piece, which is the curve itself.
+
+### 1. Pieces of sketch curves
+
+A curve of a sketch that is not construction geometry is cut at every point of the sketch that lies on it inside its range: where another curve crosses or touches it, where another curve ends on it, and where a point entity of the sketch lies on it. A piece runs between two neighbouring cuts, or a cut and an end of the curve. Construction geometry neither cuts nor is cut: it is not part of what the sketch yields. Centres of arcs and ellipses are no points drawn on a curve and cut nothing.
+
+| Curve | Pieces |
+|---|---|
+| no cut inside its range | one piece, which is the entity: picking it picks the entity, as today |
+| cut at k places | k + 1 pieces (k for a closed curve, cut at k ≥ 1 places) |
+| a closed curve cut at one place | one piece from the cut around to it |
+| two curves that overlap along a stretch | cut at both ends of the stretch; the stretch is a piece of each |
+
+A piece is named after its entity with a piece link whose evidence is what cuts it at its two ends, in the direction of the entity: the entity or the point entity at each cut, or the end of the entity itself (`Line 1 ‹Piece: start, Arc 2›`). Where one evidence occurs twice on one entity (a line that crosses a spline several times), the pieces are ranked along the entity, as twins are. A reference to the entity reaches all its pieces (`Contains`, as today for split entities); a reference to a piece whose cuts changed resolves as the naming resolves any piece.
+
+Pieces are found by the arrangement that finds the regions, keeping the dangling pieces that the regions drop. The kernel reports them with the sketch (their polylines and middles), the viewer picks the piece under the pointer, and the fill takes a piece as a curve over its range. Where else pieces are taken (the curves of a surface profile, a sweep path, a loft section) is an open point.
+
+### 2. Edges cut at points of sketches
+
+An edge of a body is cut at every point of a later sketch that the sketch derives from that edge and that lies on it within the tolerance of the edge: a point pierced through it, and a point held on the curve converted from it (also the end of a curve held there). The edge stays one edge of its body: no feature changes the world for it, and every reference to the edge gets the whole edge. Its pieces are objects of the state after the sketch, as the pieces of sketch curves are: the edge over the range between two neighbouring cuts or a cut and a vertex, with the faces of the edge (so that a fill meets them with its continuity).
+
+| Point of the sketch | Cuts |
+|---|---|
+| pierced through the edge | the edge, at the pierce point |
+| held on the curve converted from the edge, inside its range | the edge, at the point, where the point lies on the edge in space (always in a spatial sketch; in a planar sketch only where the edge lies in its plane) |
+| at a vertex of the edge, or within the tolerance of one | nothing: the edge already ends there |
+| only near the edge, not derived from it | nothing: a cut is decided by what the sketch says, not by a search for coincidences |
+| of several sketches on one edge | the edge at all of them, in the state after the last |
+
+A piece of an edge is named after the edge with a piece link whose evidence is what cuts it at its two ends, in the direction of the edge: the point of the sketch, or the end of the edge itself (`Edge ‹Piece: start, Point 3 of Sketch 2›`).
+
+### 3. Tangent chains
+
+The tangent chain of an edge is that edge and, from each of its ends on, every edge that continues it tangentially at a vertex where it is the only edge that does, until the chain branches, turns at a corner or closes. Tangency at a vertex is the kernel's rule of a tangent joint ([`CurveChain::joint`]): the angle between the arriving and the leaving tangent times the length of the shorter edge within the tolerance of the vertex. The same holds for a piece of a sketch curve among the pieces of its sketch, at their common points, within the linear resolution.
+
+| At an end of the chain | The chain |
+|---|---|
+| exactly one other edge continues it tangentially | goes on with it |
+| none does (a corner, a boundary that ends) | ends there |
+| two or more do | ends there: the branch is the user's choice |
+| it arrives at the first edge again | is closed |
+
+The kernel answers the question (a query of the protocol, `tangentChain`, with the picked object; the UI computes no geometry). The context menu of an edge, and of a curve of a sketch, offers "Select tangent chain"; in a page whose field takes edges or curves it fills the field with the chain.
+
+## Order of the work
+
+1. Tangent chains of edges and of sketch curves: the rule in the topology (one function, which the sweep's `is_smooth` uses too), the query, the context menu in the model and in pages. Small, and useful for every boundary.
+2. Pieces of sketch curves: the arrangement that keeps dangling pieces, their names and their object kind (`Located::SketchPiece`, `EntityKind::SketchPiece`), the report and the picking by what a field takes, the fill taking them; tangent chains of pieces.
+3. Pieces of edges: the cuts from the points of later sketches, their names and their object kind (`Located::EdgePiece`), the report and the picking, the fill taking a piece as the edge over its range.
+
+## Open points
+
+- Whether the curves of surface profiles, sweep paths and loft sections take pieces as well.
+- Whether a construction point entity cuts (here: every point entity cuts; construction curves do not).

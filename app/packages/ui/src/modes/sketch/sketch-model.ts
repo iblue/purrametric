@@ -286,6 +286,15 @@ export function isCorner(point: NameId, lookup: SketchLookup): boolean {
   return on.length === 2 && on.every(({ geometry, derivation }) => geometry.type === 'line' && derivation === null);
 }
 
+/** The entity types without a curve: a point, a text (whose strokes are no curve of the sketch) and a fixed plane. */
+const WITHOUT_CURVE: ReadonlySet<string> = new Set(['point', 'text', 'fixedPlane']);
+
+/** Whether `name` is an entity of the sketch that is a curve, e.g. for a tangent chain. */
+export function isCurveEntity(lookup: SketchLookup, name: NameId): boolean {
+  const entity = lookup.entity(name);
+  return entity !== null && !WITHOUT_CURVE.has(entity.geometry.type);
+}
+
 /** The text entity the selection is, if it is one alone. */
 export function selectedText(selection: readonly NameId[], lookup: SketchLookup): TextView | null {
   const [name] = selection;

@@ -15,6 +15,7 @@ import {
   type LoftConnectorsView,
   type ModelView,
   type ModelViews,
+  type NameId,
   type NameNode,
   type ParameterView,
   type PartView,
@@ -350,6 +351,10 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'sketch', sketch: SKETCH, views: [] } };
     case 'dimensionCandidates':
       return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
+    case 'tangentChain': {
+      const objects = TANGENT_CHAIN.includes(body.object) ? [...TANGENT_CHAIN] : [body.object];
+      return { kind: 'ok', body: { type: 'tangentChain', objects } };
+    }
     case 'snapPoints':
       return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
     case 'massProperties':
@@ -433,6 +438,9 @@ export const MEASURE: MeasureView = {
 };
 
 /** The continuity of the edges of the test part: edge 16 judged with a warning, a corner and an open edge. */
+/** The tangent chain the kernel finds of each of the edges 16, 18 and 19; any other object is a chain of its own. */
+export const TANGENT_CHAIN: readonly NameId[] = [16, 18, 19];
+
 export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
   {
     edge: 16,

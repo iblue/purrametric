@@ -154,7 +154,15 @@ view: ViewKind,
 /**
  * One or two faces, edges or vertices, in the order the user picked them.
  */
-objects: Array<NameId>, } | { "type": "direction", 
+objects: Array<NameId>, } | { "type": "tangentChain", 
+/**
+ * The view whose state is asked while no sketch is open: `main` or `preview`.
+ */
+view: ViewKind, 
+/**
+ * The edge or the curve.
+ */
+object: NameId, } | { "type": "direction", 
 /**
  * The view whose state the object is taken from: `main` or `preview`.
  */

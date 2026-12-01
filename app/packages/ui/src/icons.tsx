@@ -595,6 +595,12 @@ const BODIES = {
     `<path d="M3 4.9Q7.5 13 12 13" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
     `<path d="M12 13Q16.5 13 21 4.9" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="12" cy="13" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A chain of a line, an arc and a line, tangent where they meet, in the accent; a line meets its start at a corner.
+  tangentChain:
+    `<path d="M5 19V9" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M5 19H13A6 6 0 0 0 19 13V4" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="5" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="19" cy="4" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   equalLength:
     `<path d="M4 8h16" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M4 16h16" stroke="${A}" stroke-width="${ACTION}"/>` +

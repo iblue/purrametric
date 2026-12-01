@@ -650,3 +650,16 @@ fn a_chain_takes_taylor_pieces_where_the_curve_of_its_bounds_takes_them() {
         );
     }
 }
+
+#[test]
+fn a_continued_chain_that_runs_into_itself_ends_there_and_one_without_a_way_on_is_its_first_item() {
+    // A lasso: 0 → 1 → 2 → 3 → 1 again ahead; behind 0 nothing goes on. The chain ends where it meets 1 again.
+    let lasso = |item: usize, reversed: bool| match (item, reversed) {
+        (3, false) => Some((1, false)),
+        (_, false) => Some((item + 1, false)),
+        (_, true) => None,
+    };
+    assert_eq!(continued_chain(0, lasso), vec![0, 1, 2, 3]);
+    // Nothing continues the item at either end.
+    assert_eq!(continued_chain(7, |_: usize, _| None), vec![7]);
+}

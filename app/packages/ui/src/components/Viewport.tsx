@@ -2,7 +2,7 @@
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, tells the store the size of a pixel on the model, and passes
 // pointer, wheel and key events to the controller of the mode.
-import { activeView, basePlanesOf, hoveredObjects, markedErrors, shownAnswer } from '@purrametric/store';
+import { activeView, type AppState, basePlanesOf, hoveredObjects, markedErrors, shownAnswer } from '@purrametric/store';
 import { type EmphasisSet, type PickKind, type ScreenPoint, staysClick, type Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
@@ -17,16 +17,17 @@ import {
 
 import { currentCommandContext, runShortcut } from '../commands/current-context';
 import { SEPARATOR, SPACE_KEY } from '../commands/command';
-import { DISPLAY_STYLE_COMMANDS, displayStyleIcon, PLANE_MENU, VIEW_MENU } from '../commands/registry';
+import { CURVE_MENU, DISPLAY_STYLE_COMMANDS, displayStyleIcon, PLANE_MENU, VIEW_MENU } from '../commands/registry';
 import type { CommandContext } from '../commands/command';
 import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
+import type { PickedObject } from '../features/feature-module';
 import { fieldBasePlanes, placementCommands, SPEC_NAMES } from '../features/registry';
 import { pickableIn } from '../features/pages';
 import { MODES } from '../modes/registry';
 import { SketchComb } from '../modes/sketch/sketch-comb';
-import { framePlanesAsBase } from '../modes/sketch/sketch-model';
+import { framePlanesAsBase, isCurveEntity, lookupSketch } from '../modes/sketch/sketch-model';
 import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
 import { shownBasePlanes } from './base-planes';
@@ -541,6 +542,22 @@ const SECONDARY_BUTTON = 2;
  * or a planar face, the menu offers a sketch on it first; a face it is opened on becomes the selection, as a feature
  * does in the tree.
  */
+/**
+ * What a context menu opened at `at` acts on: in the model and on a page the object the 3D view picks there (of the
+ * kinds the mode lets it pick), in a sketch the curve of the sketch under the pointer; none on nothing.
+ */
+function menuTarget(state: AppState, viewer: Viewer | null, at: ScreenPoint): PickedObject | null {
+  if (state.mode.kind === 'sketch') {
+    const open = state.sketch;
+    const hover = state.hover;
+    return open !== null && hover !== null && isCurveEntity(lookupSketch(open), hover)
+      ? { kind: 'sketchCurve', name: hover }
+      : null;
+  }
+  const hit = viewer?.pick(at) ?? null;
+  return hit === null || hit.kind === 'debug' || hit.kind === 'origin' ? null : hit;
+}
+
 function useContextMenu(viewer: Viewer | null) {
   const { app, ui } = useUiContext();
   const pressed = useRef<{ readonly x: number; readonly y: number } | null>(null);
@@ -561,16 +578,20 @@ function useContextMenu(viewer: Viewer | null) {
         return;
       }
       const state = app.store.getState();
-      const hit = state.mode.kind === 'model' ? (viewer?.pick(pointerInput(event).screen) ?? null) : null;
-      const on = hit === null || hit.kind === 'debug' || hit.kind === 'origin' ? null : hit;
-      const offered = on === null ? [] : placementCommands(state, on);
-      const target = offered.length > 0 ? on : null;
-      if (target !== null && target.kind !== 'basePlane') {
+      const on = menuTarget(state, viewer, pointerInput(event).screen);
+      const offered = on === null || state.mode.kind !== 'model' ? [] : placementCommands(state, on);
+      const curve = on?.kind === 'edge' || on?.kind === 'sketchCurve';
+      const target = offered.length > 0 || curve ? on : null;
+      // In the model an object the menu acts on becomes the selection, as a feature does in the tree.
+      if (state.mode.kind === 'model' && target !== null && 'name' in target) {
         app.actions.select([target.name]);
       }
       const at = { x: event.clientX, y: event.clientY };
-      const acting = target?.kind === 'basePlane' || target?.kind === 'plane' ? PLANE_MENU : [];
-      const commands = target ? [...offered, SEPARATOR, ...acting, ...VIEW_MENU] : VIEW_MENU;
+      const acting = [
+        ...(target?.kind === 'basePlane' || target?.kind === 'plane' ? PLANE_MENU : []),
+        ...(curve ? CURVE_MENU : []),
+      ];
+      const commands = target ? [...offered, SEPARATOR, ...acting, SEPARATOR, ...VIEW_MENU] : VIEW_MENU;
       ui.setState({ menu: { at, commands, target } });
     },
   };

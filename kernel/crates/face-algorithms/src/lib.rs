@@ -21,6 +21,7 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod body;
+mod chains;
 mod classify;
 mod convexity;
 mod crossings;
@@ -48,10 +49,12 @@ use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, CurveSurfaceIntersection, GeometricAlgorithmsCurve, Hints,
     IntersectionBranch, IntersectionError, IntersectionPoint, Orientation, SearchRegion, UncertainRegion,
 };
-use pm_geometry::{Continuation, Curve, CurveContinuation, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface};
+use pm_geometry::{
+    Continuation, Curve, CurveContinuation, DomainLimit, JointKind, Line, PCurve, PCurveEval, Plane, Surface,
+};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
-use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
+use pm_topology::{BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
 
 use crate::source::Against;
 
@@ -755,10 +758,45 @@ pub trait FaceAlgorithmsVertexRef {
     /// O(lanes of the face) for the corners; otherwise a projection onto the surface and the classification of the
     /// point against the loops.
     fn on_face(self, face: FaceRef<'_>) -> Option<Vec2>;
+
+    /// How a run through the edge `arriving` that ends at the vertex goes on through the edge `leaving`, which starts
+    /// there: tangent, a corner or back, by the rule of joints within the tolerance of the vertex
+    /// ([`pm_geometry::ChainPiece::joint_with`]).
+    ///
+    /// # Parameters
+    /// - `arriving`: an edge and the direction in which it is run, ending at the vertex.
+    /// - `leaving`: an edge and the direction in which it is run, starting at the vertex.
+    ///
+    /// # Preconditions
+    /// The runs end and start at the vertex.
+    ///
+    /// # Cost
+    /// Two derivatives and the lengths of both edges.
+    fn joint(self, arriving: (EdgeRef<'_>, Direction), leaving: (EdgeRef<'_>, Direction)) -> JointKind;
+
+    /// The only run through an edge of the vertex that leaves it and continues the run `arriving` tangentially; none
+    /// where none does or several do.
+    ///
+    /// # Preconditions
+    /// The edge of `arriving` run in its direction ends at the vertex.
+    ///
+    /// # Cost
+    /// A joint per edge of the vertex.
+    fn continuation(self, arriving: (EdgeRef<'_>, Direction)) -> Option<(EdgeId, Direction)>;
 }
 
 /// The extension of [`EdgeRef`].
 pub trait FaceAlgorithmsEdgeRef {
+    /// The tangent chain of the edge: the edge and, from each of its ends on, the edges that continue it tangentially
+    /// where exactly one does ([`FaceAlgorithmsVertexRef::continuation`]), until the chain ends at a corner, a free end
+    /// or a branch, runs into itself or closes. In the order of the chain, from the end it reaches against the
+    /// direction of the edge to the one it reaches along it; a closed chain from the edge on. A ring edge is its own
+    /// chain.
+    ///
+    /// # Cost
+    /// Per edge of the chain the joints at its vertex.
+    fn tangent_chain(self) -> Vec<EdgeId>;
+
     /// The opening of the edge at t: `Smooth` if it is stored as smooth or the normals of its faces agree within the
     /// angular resolution; otherwise `Convex` if the direction into the first face points against the normal of the
     /// second, `Concave` if it points with it, with the angle between the normals.
@@ -1170,9 +1208,21 @@ impl FaceAlgorithmsVertexRef for VertexRef<'_> {
     fn on_face(self, face: FaceRef<'_>) -> Option<Vec2> {
         lower::on_face(self, face)
     }
+
+    fn joint(self, arriving: (EdgeRef<'_>, Direction), leaving: (EdgeRef<'_>, Direction)) -> JointKind {
+        chains::joint(self, arriving, leaving)
+    }
+
+    fn continuation(self, arriving: (EdgeRef<'_>, Direction)) -> Option<(EdgeId, Direction)> {
+        chains::continuation(self, arriving)
+    }
 }
 
 impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
+    fn tangent_chain(self) -> Vec<EdgeId> {
+        chains::tangent_chain(self)
+    }
+
     fn convexity(self, t: f64) -> Convexity {
         convexity::convexity(self, t)
     }
