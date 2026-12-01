@@ -1,5 +1,5 @@
-// The meowNURBS feature: a closed boundary of edges of bodies and curves of sketches filled with the fairest NURBS
-// surface, a surface body of its own. Each piece of the boundary has its own continuity with the face beside it (G0 to
+// The meowNURBS feature: a closed boundary of edges of bodies and curves of sketches, or pieces of them between the
+// points where other curves cut them, filled with the fairest NURBS surface, a surface body of its own. Each piece of the boundary has its own continuity with the face beside it (G0 to
 // G3), set in a list on the page, one row per piece, or for all pieces at once, or by a click on the tag with its
 // continuity at the middle of the piece in the 3D view; optional guide curves draw the fill toward them by a strength.
 // Which pieces join into a loop, which face lies beside a piece, whether a continuity can hold there and where the
@@ -47,12 +47,15 @@ const TAG_TEXTS: Readonly<Record<ContinuityLevel, MessageKey>> = {
 /** What the choice for all pieces shows while the pieces have different levels; choosing it changes nothing. */
 const MIXED = 'mixed';
 
-/** The kinds of objects that bound a fill or guide it: curves of sketches and edges of bodies. */
-const CURVE_KINDS = ['sketchCurve', 'edge'] as const;
+/**
+ * The kinds of objects that bound a fill or guide it: pieces of curves of sketches, where the curve under the pointer
+ * is cut, else the curve, and edges of bodies.
+ */
+const CURVE_KINDS = ['sketchPiece', 'sketchCurve', 'edge'] as const;
 
 /**
- * The field of the boundary: edges and curves of sketches, in the order picked; a pick toggles one. A piece picked
- * anew has `DEFAULT_CONTINUITY`, one that stays keeps its own.
+ * The field of the boundary: edges, curves of sketches and pieces of them, in the order picked; a pick toggles one. A
+ * piece picked anew has `DEFAULT_CONTINUITY`, one that stays keeps its own.
  */
 const BOUNDARY: SelectionField<'meowNurbs'> = {
   ...nameListField<MeowSpec>(
@@ -73,7 +76,7 @@ const BOUNDARY: SelectionField<'meowNurbs'> = {
   }),
 };
 
-/** The field of the guides: edges and curves of sketches; a pick toggles one. */
+/** The field of the guides: edges, curves of sketches and pieces of them; a pick toggles one. */
 const GUIDES = nameListField<MeowSpec>(
   { id: 'guides', label: 'meowNurbs.guides', hint: 'meowNurbs.guidesHint', kinds: CURVE_KINDS },
   (spec) => spec.guides,
@@ -136,9 +139,9 @@ export function nextContinuity(continuity: ContinuityLevel): ContinuityLevel {
 
 /**
  * The tags of the pieces of the boundary in the 3D view: each with the continuity of its piece, at the middle of the
- * edge or the curve of a sketch in the input of the page as the kernel reports it, standing for the piece; a click on
- * one steps the continuity of its piece to the next level (see `nextContinuity`). A piece the input does not show, or
- * a text of a sketch, which has no middle, has no tag.
+ * edge, the curve of a sketch or the piece of one in the input of the page as the kernel reports it, standing for the
+ * piece; a click on one steps the continuity of its piece to the next level (see `nextContinuity`). A piece the input
+ * does not show, or a text of a sketch, which has no middle, has no tag.
  *
  * # Preconditions
  * None.
@@ -168,8 +171,8 @@ export function continuityTags(
 }
 
 /**
- * The parameters of a new fill: what the selection holds of curves of sketches and edges as its boundary, in the order
- * selected, each at `DEFAULT_CONTINUITY`, no guides, `DEFAULT_MEOW_STRENGTH`.
+ * The parameters of a new fill: what the selection holds of curves of sketches, pieces of them and edges as its
+ * boundary, in the order selected, each at `DEFAULT_CONTINUITY`, no guides, `DEFAULT_MEOW_STRENGTH`.
  *
  * # Preconditions
  * None.
@@ -181,7 +184,7 @@ export function newMeowNurbs(state: AppState): MeowSpec {
     boundary: state.selection
       .filter((name) => {
         const kind = objects.get(name)?.kind;
-        return kind === 'sketchCurve' || kind === 'edge';
+        return kind === 'sketchCurve' || kind === 'sketchPiece' || kind === 'edge';
       })
       .map((piece) => ({ piece, continuity: DEFAULT_CONTINUITY })),
     guides: [],

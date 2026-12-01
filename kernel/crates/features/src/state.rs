@@ -4,10 +4,11 @@
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
+use pm_cache::Cache;
 use pm_geometry::{Curve, CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name};
 use pm_numerics::{Box3, Transform, Vec3, equal_exact};
-use pm_sketch::{Region, Sketch, SketchEdit, SketchError, SketchObject};
+use pm_sketch::{Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPiece};
 use pm_topology::{BodyId, World};
 
 use crate::error::{FeatureError, FeatureWarning};
@@ -18,10 +19,16 @@ use crate::thread::ThreadEntry;
 /// A curve in space with the range of its parameter that is meant, from its start to its end.
 pub(crate) type RangedCurve = (Curve, f64, f64);
 
-/// A solved sketch in a state, with its regions.
+/// A solved sketch in a state, with its regions and the pieces of its curves.
 ///
-/// Invariant: `sketch` is solved and its name is `name`; `regions` are the regions of `sketch`, sorted by name.
-/// Established by the sketch feature.
+/// Invariant: `sketch` is solved and its name is `name`; `regions` are the regions of `sketch`, sorted by name;
+/// `pieces`, once formed, are the pieces of the curves of `sketch` ([`Sketch::pieces`]), which lie in its coordinates
+/// and so stay with a sketch moved to another frame. Established by [`SketchEntry::new`]; whoever changes the geometry
+/// of `sketch` makes a new entry.
+///
+/// # Cost
+/// The sketch and its regions; the pieces are formed on first use ([`SketchEntry::pieces`]), so that a regeneration
+/// that takes no piece does not pay for a second arrangement of the curves.
 #[derive(Clone, Debug)]
 pub struct SketchEntry {
     /// The name of the sketch feature, e.g. Sketch 1.
@@ -30,6 +37,55 @@ pub struct SketchEntry {
     pub sketch: Sketch,
     /// The regions with their names.
     pub regions: Vec<Region>,
+    /// The pieces of the curves, by entity and along it, or why they cannot be formed; formed on first use.
+    pieces: Cache<Result<Vec<SketchPiece>, SketchError>>,
+}
+
+impl SketchEntry {
+    /// The entry of the solved sketch `sketch` of the sketch feature `name` with its regions; its pieces are formed
+    /// on first use.
+    ///
+    /// # Preconditions
+    /// `sketch` is solved; `regions` are its regions, sorted by name.
+    ///
+    /// # Cost
+    /// O(1) besides the moves.
+    pub fn new(name: Name, sketch: Sketch, regions: Vec<Region>) -> SketchEntry {
+        SketchEntry {
+            name,
+            sketch,
+            regions,
+            pieces: Cache::new(),
+        }
+    }
+
+    /// The pieces of the curves of the sketch ([`Sketch::pieces`]), by entity and along it.
+    ///
+    /// # Errors
+    /// The error of [`Sketch::pieces`]: the arrangement of the curves with the point entities cannot be formed.
+    ///
+    /// # Cost
+    /// On the first call that of [`Sketch::pieces`], afterwards one atomic load (and a clone of the error).
+    pub fn pieces(&self) -> Result<&[SketchPiece], SketchError> {
+        match self.pieces.get_or_build(|| self.sketch.pieces()) {
+            Ok(pieces) => Ok(pieces),
+            Err(error) => Err(error.clone()),
+        }
+    }
+
+    /// The piece `index` of [`SketchEntry::pieces`].
+    ///
+    /// # Preconditions
+    /// The pieces are formed and `index` is below their number: the index comes from this entry (a
+    /// [`Located::SketchPiece`] of its state).
+    fn piece(&self, index: u32) -> &SketchPiece {
+        let pieces = self
+            .pieces
+            .get()
+            .and_then(|p| p.as_ref().ok())
+            .expect("a located piece comes from the pieces formed in its entry");
+        &pieces[index as usize]
+    }
 }
 
 /// A construction plane in a state: a plane of its own with a name, on which sketches lie and from which further
@@ -251,7 +307,7 @@ impl State {
 
     /// Solves the sketch named `name` again with `edits` (e.g. a dimension with another value, for an instance of a
     /// pattern that varies it): the geometry derived from the model stays as it was derived, the regions are formed
-    /// again.
+    /// again; the pieces of its curves are formed again on first use.
     ///
     /// # Preconditions
     /// The state has a sketch named `name`.
@@ -269,11 +325,7 @@ impl State {
             .unwrap_or_else(|| panic!("the sketch {} to solve is in the state", name.to_text()));
         let (sketch, _) = entry.sketch.edit(edits)?;
         let regions = sketch.regions()?;
-        *entry = Arc::new(SketchEntry {
-            name: name.clone(),
-            sketch,
-            regions,
-        });
+        *entry = Arc::new(SketchEntry::new(name.clone(), sketch, regions));
         Ok(())
     }
 
@@ -456,8 +508,14 @@ impl State {
     }
 
     /// Every object of the kind `kind` that shares a root with `name`: faces, edges and vertices through the index,
-    /// bodies by walking the few bodies, sketches, planes, points and curves by walking them, entities and regions by
-    /// walking the sketches whose names occur in `name`. Sorted by [`Located`], without duplicates.
+    /// bodies by walking the few bodies, sketches, planes, points and curves by walking them, entities, points,
+    /// regions and pieces by walking the sketches whose names occur in `name`. Sorted by [`Located`], without
+    /// duplicates. The candidates of a piece are the pieces and the entities that are their own only piece: those cut
+    /// into pieces where they have cuts ([`Sketch::is_cut_into_pieces`]) that have none; a sketch whose pieces cannot
+    /// be formed offers none of either ([`State::piece_failure`] tells why).
+    ///
+    /// # Cost
+    /// For pieces, the forming of the pieces of the named sketches on first use ([`SketchEntry::pieces`]).
     ///
     /// # Cost
     /// One lookup per root for faces, edges and vertices; O(bodies) for bodies; O(sketches) for sketches; O(planes)
@@ -490,7 +548,7 @@ impl State {
                 .filter(|&c| shares(&self.curves[c].name))
                 .map(|c| Located::Curve(sketch_index(c)))
                 .collect(),
-            EntityKind::SketchEntity | EntityKind::SketchPoint | EntityKind::Region => {
+            EntityKind::SketchEntity | EntityKind::SketchPoint | EntityKind::Region | EntityKind::SketchPiece => {
                 let features = name.features();
                 let mut found = Vec::new();
                 for (s, entry) in self.sketches.iter().enumerate() {
@@ -504,6 +562,27 @@ impl State {
                                 .filter(|&r| shares(&entry.regions[r].name))
                                 .map(|r| Located::Region(s, sketch_index(r))),
                         ),
+                        EntityKind::SketchPiece => {
+                            let Ok(pieces) = entry.pieces() else {
+                                continue;
+                            };
+                            found.extend(
+                                (0..pieces.len())
+                                    .filter(|&p| shares(&pieces[p].name))
+                                    .map(|p| Located::SketchPiece(s, sketch_index(p))),
+                            );
+                            found.extend(
+                                entry
+                                    .sketch
+                                    .entities()
+                                    .filter(|&(e, entity)| {
+                                        shares(&entity.name)
+                                            && entry.sketch.is_cut_into_pieces(e)
+                                            && !pieces.iter().any(|p| p.entity == e)
+                                    })
+                                    .map(|(e, _)| Located::SketchEntity(s, e)),
+                            );
+                        }
                         EntityKind::SketchPoint => found.extend(
                             entry
                                 .sketch
@@ -524,6 +603,20 @@ impl State {
                 found
             }
         }
+    }
+
+    /// Why the pieces of a sketch whose name occurs in `name` cannot be formed, for the first such sketch in the order
+    /// of the sketches; none if they can be formed in all of them. A reference to a piece of such a sketch finds no
+    /// candidate; this is the cause a feature reports.
+    ///
+    /// # Cost
+    /// O(sketches), and the forming of the pieces of the named sketches on first use.
+    pub fn piece_failure(&self, name: &Name) -> Option<SketchError> {
+        let features = name.features();
+        self.sketches
+            .iter()
+            .filter(|entry| features.contains(&entry.name))
+            .find_map(|entry| entry.pieces().err())
     }
 
     /// The name of the object.
@@ -550,6 +643,7 @@ impl State {
             Located::SketchEntity(s, e) => self.sketch_at(s).sketch.entity(e).name.clone(),
             Located::SketchPoint(s, p) => self.sketch_at(s).sketch.point(p).name.clone(),
             Located::Region(s, r) => self.sketch_at(s).regions[r as usize].name.clone(),
+            Located::SketchPiece(s, p) => self.sketch_at(s).piece(p).name.clone(),
             Located::Plane(p) => self.plane_at(p).name.clone(),
             Located::Point(p) => self.point_at(p).name.clone(),
             Located::Curve(c) => self.curve_at(c).name.clone(),
@@ -560,7 +654,8 @@ impl State {
     ///
     /// # Cost
     /// One lookup in the index, else O(bodies), else O(planes + points + curves), else O(sketches) plus a lookup in the
-    /// named sketches.
+    /// named sketches; for a name of the form of a piece ([`SketchPiece::may_name`]) the forming of the pieces of the
+    /// named sketches on first use and O(pieces).
     pub fn locate(&self, name: &Name) -> Option<Located> {
         let root = name.root();
         let in_index = self
@@ -601,6 +696,13 @@ impl State {
             if let Some(r) = entry.regions.iter().position(|r| r.name == *name) {
                 return Some(Located::Region(s, sketch_index(r)));
             }
+            // Only a name of the form of a piece forms the pieces, so that looking for a lost region or entity does not.
+            if SketchPiece::may_name(name, &entry.name)
+                && let Ok(pieces) = entry.pieces()
+                && let Some(p) = pieces.iter().position(|p| p.name == *name)
+            {
+                return Some(Located::SketchPiece(s, sketch_index(p)));
+            }
         }
         None
     }
@@ -624,7 +726,8 @@ impl State {
     ///
     /// # Cost
     /// A box per face for a body (plus O(faces of the world) to find them), O(lanes) for a face, O(1) for an edge or
-    /// a vertex, a box per segment for a region, the box of the curve over its range for a construction curve.
+    /// a vertex, a box per segment for a region, the box of the curve over its range for a construction curve and a
+    /// piece.
     pub(crate) fn box_of(&self, object: Located, frame: &Transform) -> Option<Box3> {
         match object {
             Located::Body(b) => Some(self.world.body(b).bounding_box(frame)),
@@ -666,6 +769,12 @@ impl State {
                     b.union(&segment.curve.transformed(&into).bounding_box(segment.t0, segment.t1))
                 }))
             }
+            Located::SketchPiece(s, p) => {
+                let entry = self.sketch_at(s);
+                let into = entry.sketch.frame().to_world().then(frame);
+                let piece = entry.piece(p);
+                Some(piece.curve.transformed(&into).bounding_box(piece.t0, piece.t1))
+            }
         }
     }
 
@@ -685,8 +794,9 @@ impl State {
         }
     }
 
-    /// The curve of an edge, of an entity of a sketch or of a construction curve in space, with its range, from the
-    /// start of a line of a sketch to its end; none for another object and for a point entity.
+    /// The curve of an edge, of an entity of a sketch, of a piece of one or of a construction curve in space, with its
+    /// range, from the start of a line of a sketch to its end (of a piece over its range, in the direction of its
+    /// entity); none for another object and for a point entity.
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] if the entity gives no curve at its solved position.
@@ -699,6 +809,12 @@ impl State {
                 let sketch = &self.sketch_at(s).sketch;
                 let curve = sketch.entity_curve(e).map_err(FeatureError::Sketch)?;
                 Ok(curve.map(|c| (c.curve.transformed(&sketch.frame().to_world()), c.t0, c.t1)))
+            }
+            Located::SketchPiece(s, p) => {
+                let entry = self.sketch_at(s);
+                let piece = entry.piece(p);
+                let curve = piece.curve.transformed(&entry.sketch.frame().to_world());
+                Ok(Some((curve, piece.t0, piece.t1)))
             }
             Located::Edge(e) => {
                 let edge = self.world.edge(e);
@@ -757,7 +873,9 @@ impl Locator for State {
     }
 }
 
-/// An index into the sketches, the planes, the points or the regions of a sketch as `u32`; a state has far fewer.
+/// An index into the sketches, the planes, the points, or the regions or pieces of a sketch as `u32`; a state has far
+/// fewer.
 pub(crate) fn sketch_index(i: usize) -> u32 {
-    u32::try_from(i).expect("a state has fewer than u32::MAX sketches, planes and points, and a sketch fewer regions")
+    u32::try_from(i)
+        .expect("a state has fewer than u32::MAX sketches, planes and points, and a sketch fewer regions and pieces")
 }

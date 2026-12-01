@@ -609,10 +609,17 @@ const EDGE_MIDDLE: [number, number, number] = [1, 2, 3];
 /** The middle of the line 7 of a sketch of `stateWithFaces`, as the kernel reports it. */
 const LINE_MIDDLE: [number, number, number] = [4, 5, 6];
 
+/** A piece of the line 7 of a sketch of `stateWithFaces`, between two points of the sketch on it. */
+const LINE_PIECE = 13;
+
+/** The middle of the piece `LINE_PIECE`, as the kernel reports it. */
+const PIECE_MIDDLE: [number, number, number] = [4, 5, 7];
+
 /**
  * The state of an app whose main view has a planar face 1 with a straight edge 5 and a curved face 2, both of the
- * solid 9, a sketch 20 with a region 6, a line 7, an arc 8, an ellipse 10, a spline 11 and a text 12 (which has no
- * middle), and a construction plane 30, with a selection; with `sheet` also the surface body 11 of the planar face 3.
+ * solid 9, a sketch 20 with a region 6, a line 7 with its piece 13, an arc 8, an ellipse 10, a spline 11 and a text 12
+ * (which has no middle), and a construction plane 30, with a selection; with `sheet` also the surface body 11 of the
+ * planar face 3.
  */
 function stateWithFaces(selection: readonly number[], sheet = false): AppState {
   const initial = createApp({
@@ -647,6 +654,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
     sketches: [
       {
         feature: 20,
+        pieces: [{ name: LINE_PIECE, entity: 7, polyline: empty, middle: PIECE_MIDDLE }],
         frame,
         points: [],
         curves: [
@@ -2311,12 +2319,13 @@ describe('the meowNURBS feature', () => {
     strength: 0.5,
   };
 
-  it('starts from the selected curves of sketches and edges, each in position only, without guides', () => {
-    expect(newMeowNurbs(stateWithFaces([5, 1, 6, 8]))).toEqual({
+  it('starts from the selected curves of sketches, their pieces and edges, each in position only, without guides', () => {
+    expect(newMeowNurbs(stateWithFaces([5, 1, 6, 8, LINE_PIECE]))).toEqual({
       type: 'meowNurbs',
       boundary: [
         { piece: 5, continuity: DEFAULT_CONTINUITY },
         { piece: 8, continuity: DEFAULT_CONTINUITY },
+        { piece: LINE_PIECE, continuity: DEFAULT_CONTINUITY },
       ],
       guides: [],
       strength: DEFAULT_MEOW_STRENGTH,
@@ -2334,13 +2343,18 @@ describe('the meowNURBS feature', () => {
     expect(FEATURE_TOOLBAR).not.toContain('meowNurbs');
   });
 
-  it('picks curves of sketches and edges into the boundary, a new piece in position only, the others kept', () => {
+  it('picks curves of sketches, their pieces and edges into the boundary, a new piece in position only', () => {
     const state = stateWithFaces([]);
     const [boundary, guides] = FEATURES.meowNurbs.fields(meow);
-    expect(boundary?.kinds).toEqual(['sketchCurve', 'edge']);
-    expect(guides?.kinds).toEqual(['sketchCurve', 'edge']);
+    // Where a curve is cut, the viewer picks the piece under the pointer; elsewhere the curve.
+    expect(boundary?.kinds).toEqual(['sketchPiece', 'sketchCurve', 'edge']);
+    expect(guides?.kinds).toEqual(['sketchPiece', 'sketchCurve', 'edge']);
     const added = boundary?.pick(meow, { kind: 'sketchCurve', name: 10 }, state);
     expect(added?.boundary).toEqual([...meow.boundary, { piece: 10, continuity: DEFAULT_CONTINUITY }]);
+    const piece = boundary?.pick(meow, { kind: 'sketchPiece', name: LINE_PIECE }, state);
+    expect(piece?.boundary).toEqual([...meow.boundary, { piece: LINE_PIECE, continuity: DEFAULT_CONTINUITY }]);
+    expect(piece && boundary?.pick(piece, { kind: 'sketchPiece', name: LINE_PIECE }, state)).toEqual(meow);
+    expect(guides?.pick(meow, { kind: 'sketchPiece', name: LINE_PIECE }, state)?.guides).toEqual([8, LINE_PIECE]);
     expect(boundary?.pick(meow, { kind: 'sketchCurve', name: 7 }, state)?.boundary).toEqual([meow.boundary[1]]);
     expect(boundary?.pick(meow, { kind: 'region', name: 6 }, state)).toBeNull();
     expect(boundary?.pick(meow, { kind: 'face', name: 1 }, state)).toBeNull();
@@ -2379,6 +2393,16 @@ describe('the meowNURBS feature', () => {
       withPieceContinuity(meow, 5, 'G3'),
     ]);
     expect(FEATURES.meowNurbs.markers).toBe(continuityTags);
+  });
+
+  it('tags a piece of a curve at the middle of the piece, not of its curve', () => {
+    const tags = continuityTags(stateWithFaces([]), {
+      ...meow,
+      boundary: [{ piece: LINE_PIECE, continuity: 'G0' }],
+    });
+    expect(tags.map(({ position, object }) => ({ position, object }))).toEqual([
+      { position: PIECE_MIDDLE, object: LINE_PIECE },
+    ]);
   });
 
   it('tags no piece the input does not show and no text of a sketch, which has no middle', () => {

@@ -1,13 +1,14 @@
 //! The meowNURBS feature: a sheet of one face on the fairest NURBS surface through a closed boundary of edges of
-//! bodies and curves of sketches ([`OperationsWorld::meow_fill`]), meeting the face beside each boundary edge of a
-//! sheet with the continuity chosen for that piece, drawn toward optional guides by a strength. The fill is a new
-//! sheet; nothing is joined to the bodies whose edges were chosen.
+//! bodies, curves of sketches and pieces of them ([`OperationsWorld::meow_fill`]), meeting the face beside each
+//! boundary edge of a sheet with the continuity chosen for that piece, drawn toward optional guides by a strength. The
+//! fill is a new sheet; nothing is joined to the bodies whose edges were chosen.
 //!
 //! | Chosen | Adds |
 //! |---|---|
 //! | an edge of a body, in the boundary | the edge, with its continuity |
 //! | a curve of a sketch, in the boundary | the whole entity, met in position |
-//! | an edge or a curve of a sketch, as a guide | its curve between its ends |
+//! | a piece of a curve of a sketch, in the boundary | the curve over the range of the piece, met in position |
+//! | an edge, a curve of a sketch or a piece of one, as a guide | its curve between its ends |
 
 use std::cmp::Ordering;
 
@@ -52,8 +53,9 @@ pub struct MeowNurbsFeature {
 }
 
 impl MeowNurbsFeature {
-    /// The kinds a reference of the boundary or of a guide resolves to: curves of sketches and edges of bodies.
-    pub const KINDS: [EntityKind; 2] = [EntityKind::SketchEntity, EntityKind::Edge];
+    /// The kinds a reference of the boundary or of a guide resolves to: curves of sketches, pieces of them and edges
+    /// of bodies.
+    pub const KINDS: [EntityKind; 3] = [EntityKind::SketchEntity, EntityKind::SketchPiece, EntityKind::Edge];
 
     /// The feature named `name` (e.g. MeowNurbs 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
     ///
@@ -145,9 +147,10 @@ impl MeowNurbsFeature {
     /// Regenerates the feature:
     ///
     /// 1. **Checking** the strength: 0 to 1, a number.
-    /// 2. **The boundary:** every piece resolved with [`Need::Many`] to curves of sketches and edges, double hits
-    ///    removed (the first keeps its continuity). An edge becomes [`MeowSource::Edge`], a curve of a sketch its whole
-    ///    entity in space ([`MeowSource::Curve`], at the linear resolution).
+    /// 2. **The boundary:** every piece resolved with [`Need::Many`] to curves of sketches, pieces of them and edges,
+    ///    double hits removed (the first keeps its continuity). An edge becomes [`MeowSource::Edge`], a curve of a
+    ///    sketch its whole entity in space and a piece of one the curve over its range ([`MeowSource::Curve`] named
+    ///    after the entity or the piece, at the linear resolution).
     /// 3. **The guides:** every reference resolved the same way, each hit its curve between its ends.
     /// 4. **The fill** ([`OperationsWorld::meow_fill`]): a sheet `Body()` of one face `Face(sources of its boundary)`;
     ///    every edge is `Copy(source)`.
@@ -195,7 +198,7 @@ impl MeowNurbsFeature {
             let source = state.name_of(hit);
             let source = match hit {
                 Located::Edge(edge) => MeowSource::Edge { edge, source },
-                Located::SketchEntity(..) => {
+                Located::SketchEntity(..) | Located::SketchPiece(..) => {
                     let (curve, t0, t1) = state
                         .curve_of(hit)?
                         .ok_or_else(|| FeatureError::Sketch(SketchError::WrongEntityKind(source.clone())))?;
@@ -207,7 +210,7 @@ impl MeowNurbsFeature {
                         source,
                     })
                 }
-                _ => panic!("a piece of the boundary resolves to a curve of a sketch or an edge"),
+                _ => panic!("a piece of the boundary resolves to a curve of a sketch, a piece of one or an edge"),
             };
             pieces.push(MeowPiece { source, continuity });
         }

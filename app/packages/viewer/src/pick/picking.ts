@@ -292,7 +292,8 @@ const WORLD_ORIGIN: PickPoint = { name: 0, point: [0, 0, 0] };
 
 /**
  * The pickable object under a screen position, in this order: a debug shape (drawn over everything), a construction
- * point, a point of a sketch, the origin of the world, a vertex, a sketch curve, a construction curve, an edge (each
+ * point, a point of a sketch, the origin of the world, a vertex, a piece of a sketch curve (or a curve without pieces,
+ * as `sketchCurve`), a sketch curve, a construction curve, an edge (each
  * within its radius, vertices and edges only where no face hides them if `facesHide`), then the nearest of region,
  * face and plane along the ray. A region wins over a face it lies on; a plane (a base plane, or a construction plane,
  * each pickable as its kind says) wins over a face only near its border, else only where nothing else is hit. Without
@@ -358,6 +359,14 @@ export function pick(
       const hit = nearestPoint(projection, at, geometry.vertices, POINT_PICK_RADIUS, visible);
       if (hit !== null) {
         return { kind: 'vertex', name: hit.item.name, point: hit.point };
+      }
+    }
+    if (kinds.has('sketchPiece')) {
+      // Where pieces are taken, the piece under the pointer, or the curve without pieces, which is its own only piece;
+      // drawn over the model as the curves are.
+      const hit = nearestPolyline(projection, at, geometry.pieces, CURVE_PICK_RADIUS, kept);
+      if (hit !== null) {
+        return { kind: hit.item.kind, name: hit.item.name, point: hit.point };
       }
     }
     if (kinds.has('sketchCurve')) {

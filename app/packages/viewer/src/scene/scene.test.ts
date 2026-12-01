@@ -19,6 +19,7 @@ import {
   modelViews,
   quadFace,
   squareSketch,
+  straightPiece,
 } from '../testing/fixtures';
 import { near } from '../testing/matchers';
 import {
@@ -51,6 +52,7 @@ import {
   defaultLookRow,
   sameRows,
   SLOT_BODY_SHIFT,
+  SLOT_FLAG_EMPHASIZED_ONLY,
   SLOT_FLAG_SHEET,
   SLOT_STATE_COMPONENTS,
   SLOT_STATE_FLAGS,
@@ -373,6 +375,35 @@ describe('assembleViewGeometry', () => {
     expect(() => {
       geometry.slots.writeStates(states, () => EMPHASIS_NONE, new Uint16Array(1));
     }).toThrow(ViewerBug);
+  });
+
+  it('draws the pieces of sketch curves last, only while emphasized, and picks them with the curves without pieces', () => {
+    const square = squareSketch(100, 101, [102, 103, 104, 105], 5, 0);
+    const halves = [straightPiece(110, 102, [-5, -5, 0], [0, -5, 0]), straightPiece(111, 102, [0, -5, 0], [5, -5, 0])];
+    const view = new ViewState();
+    view.set(composedView({ sketches: [{ ...square, pieces: halves }] }));
+    expect(view.names.has(110) && view.names.has(111)).toBe(true);
+    const geometry = assembleViewGeometry(view);
+    // The region, the four sides, then the two pieces.
+    expect(geometry.slots.count).toBe(7);
+    expect(geometry.curveSegmentCount).toBe(6);
+    const states = new Uint16Array(geometry.slots.count * SLOT_STATE_COMPONENTS);
+    geometry.slots.writeStates(states, () => EMPHASIS_NONE, geometry.slots.lookRows(defaultLookRow));
+    const flags = (slot: number) => states[slot * SLOT_STATE_COMPONENTS + SLOT_STATE_FLAGS];
+    expect([0, 1, 2, 3, 4].map(flags)).toEqual([0, 0, 0, 0, 0]);
+    expect([5, 6].map(flags)).toEqual([SLOT_FLAG_EMPHASIZED_ONLY, SLOT_FLAG_EMPHASIZED_ONLY]);
+    // Picked where pieces are taken: the pieces, and the sides without pieces as their own only piece.
+    expect(geometry.pieces.map((p) => `${p.kind} ${p.name}`)).toEqual([
+      'sketchCurve 103',
+      'sketchCurve 104',
+      'sketchCurve 105',
+      'sketchPiece 110',
+      'sketchPiece 111',
+    ]);
+    // A selected piece is assembled alone, as an overlay draws it.
+    const selected = assembleViewGeometry(view, new Set([111]));
+    expect(selected.pieces.map((p) => p.name)).toEqual([111]);
+    expect(selected.curveSegmentCount).toBe(1);
   });
 
   it('takes the rows of the looks of the faces from the given function, and the solid default for the rest', () => {

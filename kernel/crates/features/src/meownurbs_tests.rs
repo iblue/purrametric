@@ -8,6 +8,7 @@ use pm_numerics::Vec3;
 use pm_operations::MEOW_STRENGTH_DEFAULT;
 use pm_sketch::{EntityGeometry, PointEntity, SketchEdit, SketchError};
 
+use crate::piece_tests::{hash, middles};
 use crate::planar_tests::{at_height, box_walls, edges_where, last, new_part};
 use crate::tests::{created, rectangle};
 use crate::tool_tests::{reference, sketch_on};
@@ -212,4 +213,42 @@ fn a_point_entity_bounds_nothing_and_guides_nothing() {
         matches!(&error, FeatureError::Parameter(ParameterError::GuideNotCurve { guide }) if *guide == point),
         "{error:?}"
     );
+}
+
+#[test]
+fn the_pieces_of_sides_that_run_on_beyond_the_corners_bound_the_fill_between_the_corners() {
+    let mut part = new_part();
+    sketch_on(&mut part, BasePlane::Top, &hash());
+    let middles = middles(&part);
+    let boundary = pieces(
+        middles.iter().map(|name| reference(&part, name)).collect(),
+        Continuity::G0,
+    );
+    assert!(boundary.iter().all(|b| b.piece.kind() == EntityKind::SketchPiece));
+    let at = meow(&mut part, boundary, Vec::new(), MEOW_STRENGTH_DEFAULT).expect("a fill between the corners");
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let fill = world.body(*state.bodies().last().expect("the fill"));
+    let face = fill.faces().next().expect("a face");
+    // The face is named after the pieces, each edge after one of them: two pieces of one side are no twins.
+    let text = face.name().to_text();
+    assert!(middles.iter().all(|piece| text.contains(&piece.to_text())), "{text}");
+    assert_eq!(fill.edges().count(), 4);
+    for edge in fill.edges() {
+        let text = edge.name().expect("named").to_text();
+        assert_eq!(
+            middles.iter().filter(|piece| text.contains(&piece.to_text())).count(),
+            1,
+            "{text}"
+        );
+    }
+    // The fill spans the square between the corners, not the sides beyond them: its corners are those of the square.
+    let frame = BasePlane::Top.frame(false);
+    let mut corners: Vec<Vec3> = fill.vertices().map(|v| frame.local(v.point())).collect();
+    corners.sort_by(|a, b| (a.x, a.y).partial_cmp(&(b.x, b.y)).expect("finite"));
+    let square = [(0.0, 0.0), (0.0, 10.0), (20.0, 0.0), (20.0, 10.0)];
+    assert_eq!(corners.len(), square.len());
+    for (corner, (x, y)) in corners.iter().zip(square) {
+        assert!(corner.coincides(Vec3::new(x, y, 0.0), 1e-9), "{corners:?}");
+    }
 }

@@ -18,6 +18,7 @@ import {
   debugValue,
   composedView,
   squareSketch,
+  straightPiece,
 } from '../testing/fixtures';
 import { near } from '../testing/matchers';
 import type { PickCamera } from './picking';
@@ -204,6 +205,24 @@ describe('pick', () => {
     expect(
       picked(pick(withSketch, [], null, new Set(['face', 'edge']), camera(TOP), screen(TOP, [1, 1, 20]), true)),
     ).toBe('face 11');
+  });
+
+  it('takes the piece under the pointer where pieces are asked for, a curve without pieces whole, else the curve', () => {
+    // The lower side 102 of the square is cut at its middle into the pieces 110 and 111.
+    const square = squareSketch(100, 101, [102, 103, 104, 105], 5, 20);
+    const halves = [
+      straightPiece(110, 102, [-5, -5, 20], [0, -5, 20]),
+      straightPiece(111, 102, [0, -5, 20], [5, -5, 20]),
+    ];
+    const cut = geometryOf({ bodies: [body], faces, sketches: [{ ...square, pieces: halves }] });
+    const pieces: ReadonlySet<PickKind> = new Set(['sketchPiece', 'sketchCurve', 'edge']);
+    const onPiece = screen(TOP, [2.5, -5.2, 20]);
+    expect(picked(pick(cut, [], null, pieces, camera(TOP), onPiece, true))).toBe('sketchPiece 111');
+    expect(picked(pick(cut, [], null, pieces, camera(TOP), screen(TOP, [-2.5, -5, 20]), true))).toBe('sketchPiece 110');
+    // The right side has no pieces: it is its own only piece.
+    expect(picked(pick(cut, [], null, pieces, camera(TOP), screen(TOP, [5.2, 0, 20]), true))).toBe('sketchCurve 103');
+    // Where curves are asked for, the curve, as without pieces.
+    expect(picked(pick(cut, [], null, ALL, camera(TOP), onPiece, true))).toBe('sketchCurve 102');
   });
 
   it('takes a region in front of a face and not one behind it', () => {

@@ -32,6 +32,8 @@ pub enum EntityKind {
     Point,
     /// A construction curve (a helix).
     Curve,
+    /// A piece of a curve of a sketch: the curve between two neighbouring points of the sketch on it.
+    SketchPiece,
 }
 
 /// A pointer at an object of a state: its kind and its name when it was chosen, or at its last refresh.

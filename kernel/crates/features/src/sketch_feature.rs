@@ -194,7 +194,8 @@ impl SketchFeature {
     /// 4. **Solve** from the stored state, in that frame, with the derivations brought up to date
     ///    ([`Sketch::with_derived`]).
     /// 5. **Regions** of the solved sketch.
-    /// 6. **State:** the sketch with its regions joins the sketches of the state; the world does not change.
+    /// 6. **State:** the sketch with its regions joins the sketches of the state; the world does not change. The
+    ///    pieces of its curves are formed when something first asks for them ([`crate::SketchEntry::pieces`]).
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for the placement or a source, with [`ReferenceError::WrongKind`] for a placement
@@ -224,11 +225,8 @@ impl SketchFeature {
             .with_derived(&derived)
             .map_err(FeatureError::Sketch)?;
         let regions = solved.regions().map_err(FeatureError::Sketch)?;
-        ctx.state_mut().push_sketch(SketchEntry {
-            name: self.header.name().clone(),
-            sketch: solved,
-            regions,
-        });
+        ctx.state_mut()
+            .push_sketch(SketchEntry::new(self.header.name().clone(), solved, regions));
         Ok(())
     }
 

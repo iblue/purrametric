@@ -7,7 +7,7 @@ import type { NameId } from "./NameId";
  */
 export type MeowPieceSpec = { 
 /**
- * An edge of a body or a curve of a sketch.
+ * An edge of a body, a curve of a sketch or a piece of one.
  */
 piece: NameId, 
 /**

@@ -91,6 +91,7 @@ const VIEW = composeView(EMPTY_VIEW, {
   sketches: [
     {
       feature: SKETCH,
+      pieces: [],
       frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
       points: [{ point: SKETCH_POINT, position: [0, 0, 0] }],
       curves: [{ entity: LINE, curve: 'line', polylines: [new Float32Array(0)], middle: [0, 0, 0] }],

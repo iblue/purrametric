@@ -275,12 +275,13 @@ pub enum FeatureSpec {
         boundary: Vec<NameId>,
     },
     /// A meowNURBS fill: a new surface body of one face on the fairest NURBS surface through a closed boundary of
-    /// edges of bodies and curves of sketches, meeting the face beside each boundary edge of a surface body with the
-    /// continuity chosen for it, drawn toward the guides. Nothing is joined to the bodies whose edges are named.
+    /// edges of bodies, curves of sketches and pieces of them, meeting the face beside each boundary edge of a surface
+    /// body with the continuity chosen for it, drawn toward the guides. Nothing is joined to the bodies whose edges are
+    /// named.
     MeowNurbs {
         /// The pieces of the boundary, in the order chosen; at least one.
         boundary: Vec<MeowPieceSpec>,
-        /// The edges and curves of sketches the fill is drawn toward, not through; empty for none.
+        /// The edges, curves of sketches and pieces of them the fill is drawn toward, not through; empty for none.
         guides: Vec<NameId>,
         /// How strongly the guides draw the fill, 0 (not at all) to 1.
         strength: f64,
@@ -1222,7 +1223,7 @@ pub enum BooleanOperation {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct MeowPieceSpec {
-    /// An edge of a body or a curve of a sketch.
+    /// An edge of a body, a curve of a sketch or a piece of one.
     pub piece: NameId,
     /// The continuity with the face beside the piece; above G0 it holds only along a boundary edge of a surface body.
     pub continuity: ContinuityLevel,

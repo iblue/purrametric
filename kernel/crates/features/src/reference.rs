@@ -34,6 +34,8 @@ pub enum Located {
     SketchPoint(u32, SketchPointId),
     /// A region: the index of the sketch, the index of the region in its entry.
     Region(u32, u32),
+    /// A piece of a curve of a sketch: the index of the sketch, the index of the piece in its entry.
+    SketchPiece(u32, u32),
     /// A construction plane, by its index in the planes of the state.
     Plane(u32),
     /// A construction point, by its index in the points of the state.
@@ -54,6 +56,7 @@ impl Located {
             Located::SketchEntity(..) => EntityKind::SketchEntity,
             Located::SketchPoint(..) => EntityKind::SketchPoint,
             Located::Region(..) => EntityKind::Region,
+            Located::SketchPiece(..) => EntityKind::SketchPiece,
             Located::Plane(_) => EntityKind::Plane,
             Located::Point(_) => EntityKind::Point,
             Located::Curve(_) => EntityKind::Curve,

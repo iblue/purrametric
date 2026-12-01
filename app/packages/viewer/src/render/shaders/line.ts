@@ -1,7 +1,8 @@
 // GLSL of lines: every line of the view (edges, borders of base planes, debug values, sketch curves, the marks of
 // analyses) as screen space quads, one per segment, coloured and sized by the object's emphasis and antialiased by
 // their coverage of each pixel, as a 2D canvas strokes a path with round caps and joins, solid or dashed.
-import { EMPHASIS_LEVELS } from '../../emphasis';
+import { EMPHASIS_LEVELS, EMPHASIS_NONE } from '../../emphasis';
+import { SLOT_FLAG_EMPHASIZED_ONLY } from '../../scene/view-geometry';
 import { ATTRIBUTE_SEGMENT_END, ATTRIBUTES, HEADER, SECTION, SLOT_STATE } from './common';
 
 /**
@@ -28,7 +29,9 @@ export const LINE_LAYER_DEPTH = 1 / EMPHASIS_LEVELS;
  *
  * The depth is the segment's own, pulled towards the viewer by `uPull` (a share of the depth range), so that lines on
  * faces are drawn over them; with `uLayered` it is instead the emphasis code, for lines over everything, emphasized
- * ones on top. The camera is orthographic: `w` is 1, and the depth along the segment is linear on the screen.
+ * ones on top. The camera is orthographic: `w` is 1, and the depth along the segment is linear on the screen. A segment
+ * of a slot drawn only while emphasized (see `SLOT_FLAG_EMPHASIZED_ONLY`) without emphasis collapses to a point outside
+ * the clip volume and draws nothing.
  */
 export const LINE_VERTEX = `${HEADER}
 ${ATTRIBUTES}
@@ -38,6 +41,10 @@ const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
 const float FRINGE = float(${LINE_FRINGE_PIXELS});
 const float MIN_WIDTH = float(${LINE_MIN_WIDTH_PIXELS});
 const float LAYER_DEPTH = ${LINE_LAYER_DEPTH};
+const int EMPHASIS_NONE = ${EMPHASIS_NONE};
+const uint SLOT_FLAG_EMPHASIZED_ONLY = ${SLOT_FLAG_EMPHASIZED_ONLY}u;
+// A point beyond the far plane: a quad whose corners all lie there is clipped away.
+const vec4 CLIPPED = vec4(0.0, 0.0, 2.0, 1.0);
 uniform mat4 uViewProjection;
 uniform vec4 uColors[EMPHASIS_LEVELS];
 // Widths in CSS pixels by emphasis.
@@ -54,7 +61,12 @@ flat out float vLength;
 flat out float vHalfWidth;
 flat out vec4 vColor;
 void main() {
-  int code = int(slotState(aSlot).x);
+  uvec4 state = slotState(aSlot);
+  int code = int(state.x);
+  if (code == EMPHASIS_NONE && (state.w & SLOT_FLAG_EMPHASIZED_ONLY) != 0u) {
+    gl_Position = CLIPPED;
+    return;
+  }
   float width = uWidths[code] * uPixelRatio;
   vColor = uColors[code];
   vColor.a *= min(width / MIN_WIDTH, 1.0);

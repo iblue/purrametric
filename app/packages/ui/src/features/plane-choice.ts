@@ -50,6 +50,7 @@ export function canStandOn(state: AppState, on: PickedObject): boolean {
     case 'vertex':
     case 'region':
     case 'sketchCurve':
+    case 'sketchPiece':
     case 'sketchPoint':
     case 'point':
     case 'curve':

@@ -56,36 +56,39 @@ export function sketchProfile(view: ComposedView, sketch: NameId): readonly Name
 
 /**
  * What an object of a view is: a face with whether its surface is a plane, a vertex, a point of a sketch, an edge or a
- * curve of a sketch with the kind of its curve, a construction plane, or a construction curve (e.g. a helix). A face,
- * an edge or a vertex names the bodies it belongs to: one, or for an edge or a vertex where bodies touch, each of them.
+ * curve of a sketch with the kind of its curve, a piece of a curve of a sketch with its entity, a construction plane,
+ * or a construction curve (e.g. a helix). A face, an edge or a vertex names the bodies it belongs to: one, or for an
+ * edge or a vertex where bodies touch, each of them.
  */
 export type ViewObject =
   | { readonly kind: 'face'; readonly planar: boolean; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'vertex'; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'edge'; readonly curve: CurveKind; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null }
+  | { readonly kind: 'sketchPiece'; readonly entity: NameId }
   | { readonly kind: 'sketchPoint' }
   | { readonly kind: 'plane' }
   | { readonly kind: 'curve' };
 
-/** Where an edge, a curve of a sketch, a vertex or a point of a sketch lies: its polylines and its middle. */
+/** Where an edge, a curve of a sketch or a piece of one, a vertex or a point of a sketch lies: polylines and middle. */
 interface ViewShape {
   readonly polylines: readonly (readonly number[])[];
   readonly middle: Vec3 | null;
 }
 
 /**
- * The shapes of the edges, sketch curves, points and construction curves of every view asked for so far; a view never
- * changes.
+ * The shapes of the edges, sketch curves and their pieces, points and construction curves of every view asked for so
+ * far; a view never changes.
  */
 const SHAPES_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, ViewShape>>();
 
 /**
- * The shapes of the edges, sketch curves, vertices, points of sketches and construction curves of a view by name.
+ * The shapes of the edges, sketch curves and their pieces, vertices, points of sketches and construction curves of a
+ * view by name.
  *
  * # Cost
- * O(faces + points of their edges and vertices + sketch curves and points + points of construction curves) the first
- * time for a view, O(1) after.
+ * O(faces + points of their edges and vertices + sketch curves, their pieces and points + points of construction
+ * curves) the first time for a view, O(1) after.
  */
 function viewShapes(view: ComposedView): ReadonlyMap<NameId, ViewShape> {
   const known = SHAPES_OF_VIEWS.get(view);
@@ -117,6 +120,9 @@ function viewShapes(view: ComposedView): ReadonlyMap<NameId, ViewShape> {
     for (const { point, position } of sketch.points) {
       found.set(point, { polylines: [position], middle: position });
     }
+    for (const piece of sketch.pieces) {
+      found.set(piece.name, { polylines: [Array.from(piece.polyline)], middle: piece.middle });
+    }
   }
   for (const curve of view.curves) {
     found.set(curve.name, { polylines: [Array.from(curve.polyline)], middle: curve.middle });
@@ -126,9 +132,10 @@ function viewShapes(view: ComposedView): ReadonlyMap<NameId, ViewShape> {
 }
 
 /**
- * The polylines of an edge, a curve of a sketch, a construction curve, or a vertex or a point of a sketch (a single point
- * each) of a view in world coordinates, `x, y, z` per point, one per connected piece (one for an edge, a point, a
- * construction curve and most curves of a sketch, one per contour of a text), or none if the view has no such object.
+ * The polylines of an edge, a curve of a sketch or a piece of one, a construction curve, or a vertex or a point of a
+ * sketch (a single point each) of a view in world coordinates, `x, y, z` per point, one per connected piece (one for an
+ * edge, a piece, a point, a construction curve and most curves of a sketch, one per contour of a text), or none if the
+ * view has no such object.
  * An edge on several faces has the same polyline on each.
  *
  * # Cost
@@ -139,9 +146,10 @@ export function viewPolylines(view: ComposedView, name: NameId): readonly (reado
 }
 
 /**
- * Where a label of an edge, a curve of a sketch, or a vertex or a point of a sketch of a view can stand, in world
- * coordinates: the middle of an edge or a curve as the kernel reports it (a point on it away from its ends), a vertex
- * or a point itself; none for a text, which has no curve of its own, and if the view has no such object.
+ * Where a label of an edge, a curve of a sketch or a piece of one, or a vertex or a point of a sketch of a view can
+ * stand, in world coordinates: the middle of an edge, a curve or a piece as the kernel reports it (a point on it away
+ * from its ends), a vertex or a point itself; none for a text, which has no curve of its own, and if the view has no
+ * such object.
  *
  * # Cost
  * That of `viewPolylines`: O(1) once the view is indexed.
@@ -154,13 +162,13 @@ export function viewMiddle(view: ComposedView, name: NameId): Vec3 | null {
 const OBJECTS_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, ViewObject>>();
 
 /**
- * The faces, edges, vertices, sketch curves, points of sketches, construction planes and construction curves of a view
- * by name, with the bodies of the faces, edges and vertices, e.g. for what an open sketch can take from the model before
- * it, or the body a hovered edge belongs to.
+ * The faces, edges, vertices, sketch curves and their pieces, points of sketches, construction planes and construction
+ * curves of a view by name, with the bodies of the faces, edges and vertices, e.g. for what an open sketch can take
+ * from the model before it, or the body a hovered edge belongs to.
  *
  * # Cost
- * O(faces + edges and vertices of their meshes + sketch curves and points + planes + curves) the first time for a view,
- * O(1) after.
+ * O(faces + edges and vertices of their meshes + sketch curves, their pieces and points + planes + curves) the first
+ * time for a view, O(1) after.
  */
 export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject> {
   const known = OBJECTS_OF_VIEWS.get(view);
@@ -191,6 +199,9 @@ export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject>
     }
     for (const { point } of sketch.points) {
       objects.set(point, { kind: 'sketchPoint' });
+    }
+    for (const { name, entity } of sketch.pieces) {
+      objects.set(name, { kind: 'sketchPiece', entity });
     }
   }
   for (const { name } of view.planes) {

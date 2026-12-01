@@ -173,6 +173,8 @@ mod offset_surface_tests;
 #[cfg(test)]
 mod pattern_tests;
 #[cfg(test)]
+mod piece_tests;
+#[cfg(test)]
 mod planar_tests;
 #[cfg(test)]
 mod plane_tests;

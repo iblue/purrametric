@@ -40,10 +40,16 @@ export const SLOT_STATE_FLAGS = 3;
 export const SLOT_FLAG_SHEET = 1;
 
 /**
+ * The flag of a line drawn only while it is emphasized: a piece of a sketch curve, which lies on its curve and shows
+ * only where it is hovered or chosen, while the curve shows everywhere else.
+ */
+export const SLOT_FLAG_EMPHASIZED_ONLY = 2;
+
+/**
  * The bit from which the flags component of a face's state holds the number of its body (see [`bodyNumber`]): the one
  * above the flags.
  */
-export const SLOT_BODY_SHIFT = 1;
+export const SLOT_BODY_SHIFT = 2;
 
 /**
  * How many numbers the bodies of a view share: those a 16-bit float holds exactly (the integers up to 2¹¹), in which
@@ -109,9 +115,17 @@ export interface PickFace extends PickMesh {
   readonly solid: boolean;
 }
 
-/** A polyline to pick: an edge, a sketch curve or a construction curve. */
+/** A polyline to pick: an edge, a sketch curve, a piece of one or a construction curve. */
 export interface PickPolyline extends PolylineShape {
   readonly name: NameId;
+}
+
+/**
+ * A polyline to pick where pieces of sketch curves are pickable: a piece, or a curve without pieces, which is its own
+ * only piece, with the kind its pick yields.
+ */
+export interface PiecePolyline extends PickPolyline {
+  readonly kind: 'sketchPiece' | 'sketchCurve';
 }
 
 /** A point to pick: a vertex. */
@@ -153,14 +167,15 @@ export class SlotTable {
    * Creates the table of the names in slot order.
    *
    * # Preconditions
-   * The names are distinct, the faces' names come first, and `sheets`, `threads` and `bodies` hold one entry per name.
+   * The names are distinct, the faces' names come first, and `flags`, `threads` and `bodies` hold one entry per name;
+   * only a face has [`SLOT_FLAG_SHEET`].
    */
   constructor(
     private readonly names: readonly NameId[],
     /** The number of faces, whose slots come first. */
     readonly faceCount: number,
-    /** 1 for a face of a sheet, else 0. */
-    private readonly sheets: Uint8Array,
+    /** The flags of every slot: [`SLOT_FLAG_SHEET`] for a face of a sheet, [`SLOT_FLAG_EMPHASIZED_ONLY`]. */
+    private readonly flags: Uint8Array,
     /** The number of the hole of a thread per slot (see [`SLOT_STATE_COMPONENTS`]); 0 for objects without one. */
     private readonly threads: Uint16Array,
     /** The number of the body of a face per slot (see [`bodyNumber`]); 0 for objects that are no faces. */
@@ -182,7 +197,7 @@ export class SlotTable {
   lookRows(rowOf: LookRowOf): Uint16Array<ArrayBuffer> {
     const rows = new Uint16Array(this.names.length).fill(SOLID_LOOK_ROW);
     for (let slot = 0; slot < this.faceCount; slot++) {
-      rows[slot] = rowOf(this.nameAt(slot), element(this.sheets, slot) === 1);
+      rows[slot] = rowOf(this.nameAt(slot), (element(this.flags, slot) & SLOT_FLAG_SHEET) !== 0);
     }
     return rows;
   }
@@ -212,8 +227,7 @@ export class SlotTable {
       target[base] = codeOf(name);
       target[base + SLOT_STATE_LOOK] = element(rows, slot);
       target[base + SLOT_STATE_THREAD] = element(this.threads, slot);
-      const sheet = slot < this.faceCount && element(this.sheets, slot) === 1 ? SLOT_FLAG_SHEET : 0;
-      target[base + SLOT_STATE_FLAGS] = (element(this.bodies, slot) << SLOT_BODY_SHIFT) | sheet;
+      target[base + SLOT_STATE_FLAGS] = (element(this.bodies, slot) << SLOT_BODY_SHIFT) | element(this.flags, slot);
     });
   }
 }
@@ -228,8 +242,9 @@ export interface ViewGeometry {
   readonly edgeSegments: Float32Array<ArrayBuffer>;
   readonly edgeSegmentCount: number;
   /**
-   * The sketches' curves and then the construction curves as line segments, laid out as `edgeSegments`: both are
-   * drawn alike, over the model.
+   * The sketches' curves, then the construction curves, then the pieces of the sketches' curves as line segments, laid
+   * out as `edgeSegments`: all are drawn alike, over the model, the pieces only while emphasized (see
+   * [`SLOT_FLAG_EMPHASIZED_ONLY`]), on their curves.
    */
   readonly curveSegments: Float32Array<ArrayBuffer>;
   readonly curveSegmentCount: number;
@@ -247,6 +262,10 @@ export interface ViewGeometry {
   readonly vertices: readonly PickPoint[];
   readonly regions: readonly PickMesh[];
   readonly curves: readonly PickPolyline[];
+  /**
+   * What a pick of pieces of sketch curves takes: the pieces, and the curves without pieces, each its own only piece.
+   */
+  readonly pieces: readonly PiecePolyline[];
   /** The points of the sketches, also of construction geometry, which other features may pass through. */
   readonly sketchPoints: readonly PickPoint[];
   readonly slots: SlotTable;
@@ -370,12 +389,13 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
  * The geometry of a view for drawing and picking.
  *
  * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves, then the
- * construction curves. An edge comes from the first face that has it; the polylines of its other face lie at the same
+ * construction curves, then the pieces of the sketch curves. An edge comes from the first face that has it; the
+ * polylines of its other face lie at the same
  * place within the edge's tolerance. A vertex likewise. A face that carries a cosmetic thread refers to its hole in
  * the thread table; a face of two holes (merged by a later feature) to the first.
  *
  * With `selected`, only the named objects are assembled; a named face includes its boundary and a named sketch its
- * curves and regions. This selects received geometry, without recomputing any model geometry.
+ * curves, their pieces and its regions. This selects received geometry, without recomputing any model geometry.
  *
  * # Preconditions
  * Every face's body is among the view's bodies, and the edge and vertex indices lie within their face's points.
@@ -384,7 +404,7 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
  * Throws `ViewerBug` when a face's body is missing.
  *
  * # Cost
- * O(c + e + r) for c corner records, e points of edges, sketch curves and construction curves and r region
+ * O(c + e + r) for c corner records, e points of edges, sketch curves, their pieces and construction curves and r region
  * triangles: one copy of the corner records (76 bytes per corner), 32 bytes per segment, and a few allocations per
  * object; 48 bytes per hole of a thread and a map of their faces.
  */
@@ -394,7 +414,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
   );
   const { holes: threadHoles, count: threadHoleCount, ofFace: holeOf } = threadTable(view);
   const names: NameId[] = [];
-  const sheets: number[] = [];
+  const flags: number[] = [];
   const threads: number[] = [];
   const bodies: number[] = [];
   const shownBodies = new Set<NameId>();
@@ -421,7 +441,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     if (faceShown) {
       const slot = names.length;
       names.push(mesh.face);
-      sheets.push(isSolid ? 0 : 1);
+      flags.push(isSolid ? 0 : SLOT_FLAG_SHEET);
       threads.push(holeOf.get(mesh.face) ?? 0);
       bodies.push(body.number);
       shownBodies.add(mesh.body);
@@ -464,6 +484,8 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
   }
   const regions: PickMesh[] = [];
   const curves: PickPolyline[] = [];
+  const pieceLines: PickPolyline[] = [];
+  const pieces: PiecePolyline[] = [];
   const sketchPoints: PickPoint[] = [];
   let regionCorners = 0;
   for (const sketch of view.sketches) {
@@ -481,6 +503,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       bounds.addBounds(regionBounds);
       regionCorners += region.triangles.length;
     }
+    const cut = new Set(sketch.pieces.map((piece) => piece.entity));
     for (const curve of sketch.curves) {
       if (selected !== undefined && !selected.has(sketch.feature) && !selected.has(curve.entity)) {
         continue;
@@ -488,8 +511,19 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       // A curve of several pieces (the contours of a text) is drawn piece by piece under its one name.
       for (const polyline of curve.polylines) {
         curves.push({ name: curve.entity, points: polyline });
+        if (!cut.has(curve.entity)) {
+          pieces.push({ kind: 'sketchCurve', name: curve.entity, points: polyline });
+        }
         bounds.addPoints(polyline);
       }
+    }
+    for (const piece of sketch.pieces) {
+      if (selected !== undefined && !selected.has(sketch.feature) && !selected.has(piece.name)) {
+        continue;
+      }
+      pieceLines.push({ name: piece.name, points: piece.polyline });
+      pieces.push({ kind: 'sketchPiece', name: piece.name, points: piece.polyline });
+      bounds.addPoints(piece.polyline);
     }
     if (selected === undefined || selected.has(sketch.feature)) {
       for (const { point, position } of sketch.points) {
@@ -526,7 +560,9 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       regionVertex++;
     }
   }
-  const curveLines = polylineSegments([...curves, ...constructionCurves], names);
+  const curveLines = polylineSegments([...curves, ...constructionCurves, ...pieceLines], names);
+  const slotFlags = perSlot(flags, new Uint8Array(names.length));
+  slotFlags.fill(SLOT_FLAG_EMPHASIZED_ONLY, names.length - pieceLines.length);
 
   return {
     corners,
@@ -544,11 +580,12 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     vertices,
     regions,
     curves,
+    pieces,
     sketchPoints,
     slots: new SlotTable(
       names,
       faceCount,
-      perSlot(sheets, new Uint8Array(names.length)),
+      slotFlags,
       perSlot(threads, new Uint16Array(names.length)),
       perSlot(bodies, new Uint16Array(names.length)),
     ),

@@ -115,6 +115,7 @@ class FakeKernel {
     const u32 = { $buffer: 'u32', offset: 0, len: 0 } as const;
     return {
       feature,
+      pieces: [],
       frame: FRAME,
       curves: [],
       points: [],

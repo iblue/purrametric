@@ -159,6 +159,7 @@ export * from './SketchDisplay';
 export * from './SketchDisplayPoint';
 export * from './SketchEntityView';
 export * from './SketchOp';
+export * from './SketchPieceView';
 export * from './SketchPointView';
 export * from './SketchRef';
 export * from './SketchSpaceView';

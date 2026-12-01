@@ -241,6 +241,27 @@ pub struct SketchDisplay {
     pub regions: Vec<RegionView>,
     /// The points, also of construction geometry, which other features may pass through.
     pub points: Vec<SketchDisplayPoint>,
+    /// The pieces of the curves between the points of the sketch on them, by entity and along it; none of a curve
+    /// without such a point inside its range, which is its own only piece.
+    pub pieces: Vec<SketchPieceView>,
+}
+
+/// A piece of a curve of a solved sketch: the curve of an entity between two neighbouring points of the sketch on it,
+/// or such a point and an end of the entity, which a field that takes pieces picks in place of the entity.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SketchPieceView {
+    /// The piece.
+    pub name: NameId,
+    /// The entity it is a piece of.
+    pub entity: NameId,
+    /// Points along the piece from its start to its end in the direction of the entity: `x, y, z` per point, in world
+    /// coordinates.
+    pub polyline: F32Buffer,
+    /// The point of the piece in the middle of its range by parameter, in world coordinates, where the UI can show a
+    /// label of it.
+    pub middle: [f64; 3],
 }
 
 /// A point of a solved sketch, as the model view shows it.

@@ -565,8 +565,8 @@ impl Feature {
     /// extrusion, the plane of a mirror, the base of a construction plane, the source of a derivation) leaves its
     /// object a feature of its own, which other features go on using as the user sees it.
     ///
-    /// The answer comes from the names of the references, not from what they resolve to: a region, an entity and a
-    /// point name their sketch ([`Name::owning_feature`]), and a construction plane is named as its feature. It holds
+    /// The answer comes from the names of the references, not from what they resolve to: a region, an entity, a piece
+    /// and a point name their sketch ([`Name::owning_feature`]), and a construction plane is named as its feature. It holds
     /// for a feature that failed or lies behind the rollback marker as well.
     ///
     /// # Returns
@@ -633,7 +633,11 @@ impl Feature {
             .filter(|r| {
                 matches!(
                     r.kind(),
-                    EntityKind::Sketch | EntityKind::SketchEntity | EntityKind::SketchPoint | EntityKind::Region
+                    EntityKind::Sketch
+                        | EntityKind::SketchEntity
+                        | EntityKind::SketchPoint
+                        | EntityKind::Region
+                        | EntityKind::SketchPiece
                 )
             })
             .filter_map(|r| r.name().owning_feature())

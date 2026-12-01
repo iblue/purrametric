@@ -297,6 +297,7 @@ version = "0.1.0"
 dependencies = [
  "pm-analysis",
  "pm-arena",
+ "pm-cache",
  "pm-errors",
  "pm-face-algorithms",
  "pm-geometric-algorithms",

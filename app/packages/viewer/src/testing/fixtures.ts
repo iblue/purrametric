@@ -21,6 +21,7 @@ import {
   type PointDisplay,
   type Revived,
   type SketchDisplay,
+  type SketchPieceView,
   type ThreadView,
   type ViewKind,
 } from '@purrametric/protocol';
@@ -135,6 +136,7 @@ export function squareSketch(
   ];
   return {
     feature,
+    pieces: [],
     frame: { ...WORLD_FRAME, origin: [0, 0, z] },
     points: [],
     curves: curves.map((entity, i) => ({
@@ -152,6 +154,11 @@ export function squareSketch(
       },
     ],
   };
+}
+
+/** A piece `name` of the entity `entity` that runs straight from `from` to `to`, with its middle between them. */
+export function straightPiece(name: NameId, entity: NameId, from: Vec3, to: Vec3): Revived<SketchPieceView> {
+  return { name, entity, polyline: Float32Array.from([...from, ...to]), middle: lerp(from, to, 0.5) };
 }
 
 /** The base planes as the kernel defines them: Top (normal z), Front (normal −y), Right (normal x). */

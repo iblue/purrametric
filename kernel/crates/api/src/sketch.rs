@@ -19,7 +19,7 @@ use pm_numerics::{LINEAR_RESOLUTION, NearestPlace, Vec2, Vec3, compare_exact};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
 use pm_protocol::feature::BasePlane;
-use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint};
+use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint, SketchPieceView};
 use pm_protocol::sketch::{
     BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate,
     DimensionGeometryView, DimensionView, EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView,
@@ -1657,10 +1657,13 @@ pub fn sketch_view(
 }
 
 /// A solved sketch of a state as a model view shows it, in world coordinates: the entities that are not
-/// construction geometry as polylines with the middle of each, and the regions, both at `quality`.
+/// construction geometry as polylines with the middle of each, the regions, and the pieces of the curves as polylines
+/// with the middle of each, all at `quality`. Pieces that cannot be formed leave none to pick; a feature that takes
+/// one reports why.
 ///
 /// # Cost
-/// The sampling of every entity and the triangulation of every region.
+/// The sampling of every entity and every piece, the forming of the pieces on first use
+/// ([`SketchEntry::pieces`]), and the triangulation of every region.
 pub fn sketch_display(
     entry: &SketchEntry,
     quality: MeshQuality,
@@ -1701,6 +1704,22 @@ pub fn sketch_display(
                 SketchDisplayPoint {
                     point: names.id(&p.name),
                     position: [at.x, at.y, at.z],
+                }
+            })
+            .collect(),
+        pieces: entry
+            .pieces()
+            .unwrap_or_default()
+            .iter()
+            .map(|piece| {
+                let polyline = piece
+                    .curve
+                    .polyline(piece.t0, piece.t1, quality.chord(), Some(quality.angle()));
+                SketchPieceView {
+                    name: names.id(&piece.name),
+                    entity: names.id(&sketch.entity(piece.entity).name),
+                    polyline: writer.push_f32(&flat(&polyline, Some(frame))),
+                    middle: frame.global(piece.middle()).into(),
                 }
             })
             .collect(),

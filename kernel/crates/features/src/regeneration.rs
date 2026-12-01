@@ -383,7 +383,8 @@ pub(crate) fn impossible(error: OperationError) -> ! {
 ///
 /// # Errors
 /// [`FeatureError::Reference`] with `index` and [`ReferenceError::WrongKind`] if the reference has none of the kinds,
-/// otherwise with the error of [`Reference::resolve`].
+/// otherwise with the error of [`Reference::resolve`]; for a reference to a piece of a curve of a sketch whose pieces
+/// cannot be formed, [`FeatureError::Sketch`] with the reason ([`State::piece_failure`]).
 ///
 /// # Cost
 /// That of [`Reference::resolve`], plus O(kinds).
@@ -396,6 +397,11 @@ pub(crate) fn resolve_parameter(
 ) -> Result<Resolution, FeatureError> {
     if !kinds.contains(&reference.kind()) {
         return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+    }
+    if reference.kind() == EntityKind::SketchPiece
+        && let Some(failure) = input.piece_failure(reference.name())
+    {
+        return Err(FeatureError::Sketch(failure));
     }
     reference
         .resolve(input, need)

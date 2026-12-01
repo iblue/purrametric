@@ -41,10 +41,12 @@ export interface ArrowHeadShape {
 /**
  * The kinds of named objects of the model the viewer can pick. A construction plane (`plane`) is named by its plane
  * feature, a construction point (`point`) by its point feature, a construction curve (`curve`) by its feature, e.g. a
- * helix.
+ * helix. A piece of a curve of a sketch (`sketchPiece`) is the curve between two neighbouring points of the sketch on
+ * it; where pieces are pickable, a curve without such a point inside its range is its own only piece and is picked as
+ * `sketchCurve`.
  */
 export type ModelPickKind =
-  'face' | 'edge' | 'vertex' | 'region' | 'sketchCurve' | 'sketchPoint' | 'plane' | 'point' | 'curve';
+  'face' | 'edge' | 'vertex' | 'region' | 'sketchCurve' | 'sketchPiece' | 'sketchPoint' | 'plane' | 'point' | 'curve';
 
 /**
  * The kinds of objects the viewer can pick: objects of the model, the base planes, the origin of the world, and the

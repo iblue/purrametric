@@ -396,7 +396,7 @@ boundary: Array<NameId>, } | { "type": "meowNurbs",
  */
 boundary: Array<MeowPieceSpec>, 
 /**
- * The edges and curves of sketches the fill is drawn toward, not through; empty for none.
+ * The edges, curves of sketches and pieces of them the fill is drawn toward, not through; empty for none.
  */
 guides: Array<NameId>, 
 /**

@@ -634,7 +634,11 @@ impl State {
             }
             Located::Region(s, r) => self.region_sources(s, r),
             Located::Curve(c) => vec![Source::Curve(Box::new(self.construction_curve_source(c)))],
-            Located::Body(_) | Located::Sketch(_) | Located::Plane(_) | Located::Point(_) => {
+            Located::Body(_)
+            | Located::Sketch(_)
+            | Located::Plane(_)
+            | Located::Point(_)
+            | Located::SketchPiece(..) => {
                 panic!(
                     "a derivation takes faces, edges, vertices, regions, the entities and points of sketches and \
                      construction curves"

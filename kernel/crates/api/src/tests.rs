@@ -5139,6 +5139,101 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
 }
 
 #[test]
+fn a_sketch_reports_the_pieces_of_its_curves_and_a_fill_takes_them_through_the_file() {
+    // The sides of the square from (0, 0) to (20, 10) on Top, each running on by 5 beyond the corners.
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    });
+    let sides = [
+        ([-5.0, 0.0, 0.0], [25.0, 0.0, 0.0]),
+        ([20.0, -5.0, 0.0], [20.0, 15.0, 0.0]),
+        ([25.0, 10.0, 0.0], [-5.0, 10.0, 0.0]),
+        ([0.0, 15.0, 0.0], [0.0, -5.0, 0.0]),
+    ];
+    let mut ops = Vec::new();
+    for (i, (start, end)) in sides.into_iter().enumerate() {
+        let first = 3 * i as u32;
+        ops.push(SketchOp::AddPoint { position: start });
+        ops.push(SketchOp::AddPoint { position: end });
+        ops.push(SketchOp::AddEntity {
+            geometry: EntitySpec::Line {
+                start: created(first),
+                end: created(first + 1),
+            },
+            construction: false,
+        });
+    }
+    ui.send(RequestBody::EditSketch { ops });
+    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let shown = &views[0].sketches[0];
+    // Every side is cut at two corners into three pieces, by entity and along it.
+    assert_eq!(shown.pieces.len(), 12);
+    for (side, curve) in shown.curves.iter().enumerate() {
+        assert!(
+            shown.pieces[3 * side..3 * side + 3]
+                .iter()
+                .all(|p| p.entity == curve.entity)
+        );
+    }
+    assert!(
+        shown.pieces.iter().all(|p| ui.text(p.name).contains("Piece Around")),
+        "{}",
+        ui.text(shown.pieces[0].name)
+    );
+    // The middle pieces run between the corners; their middles are the middles of the sides of the square.
+    let middles: Vec<NameId> = (0..4).map(|side| shown.pieces[3 * side + 1].name).collect();
+    let centres: Vec<[f64; 3]> = (0..4).map(|side| shown.pieces[3 * side + 1].middle).collect();
+    assert_middles_of_sides(&centres);
+
+    let spec = FeatureSpec::MeowNurbs {
+        boundary: middles
+            .iter()
+            .map(|&piece| MeowPieceSpec {
+                piece,
+                continuity: ContinuityLevel::G0,
+            })
+            .collect(),
+        guides: Vec::new(),
+        strength: 0.5,
+    };
+    let (built, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_eq!(
+        built.features[1].status,
+        FeatureStatus::Ok,
+        "{:?}",
+        built.features[1].status
+    );
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(
+        content.contains(r#""kind":"SketchPiece""#),
+        "the boundary refers to pieces"
+    );
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features[1].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
+#[test]
 fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
     // The contour of the 20 × 10 rectangle as a sheet of four sides, 10 high: an open box.
     let mut ui = Ui::new();

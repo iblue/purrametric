@@ -73,6 +73,7 @@ const ALL_PICK_KINDS: readonly PickKind[] = [
   'vertex',
   'region',
   'sketchCurve',
+  'sketchPiece',
   'sketchPoint',
   'point',
   'curve',

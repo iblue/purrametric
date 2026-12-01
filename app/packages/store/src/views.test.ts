@@ -36,6 +36,7 @@ describe('the questions about a view', () => {
         sketches: [
           {
             feature: 20,
+            pieces: [],
             frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
             curves: [],
             points: [],
@@ -65,6 +66,7 @@ describe('sketchProfile', () => {
     curves: [],
     points: [],
     regions,
+    pieces: [],
   });
   const view = composeView(
     EMPTY_VIEW,
@@ -135,6 +137,7 @@ describe('viewObjects', () => {
       curves: [{ entity: 50, curve: null, polylines: [empty], middle: null }],
       points: [{ point: 60, position: [1, 2, 3] as const }],
       regions: [],
+      pieces: [{ name: 55, entity: 50, polyline: empty, middle: [0, 0, 0] as const }],
     };
     const curved = { ...mesh(2, 9), planar: false };
     const plane = { name: 70, frame };
@@ -150,11 +153,15 @@ describe('viewObjects', () => {
     expect(objects.get(40)).toEqual({ kind: 'vertex', bodies: new Set([9]) });
     expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null });
     expect(objects.get(60)).toEqual({ kind: 'sketchPoint' });
+    expect(objects.get(55)).toEqual({ kind: 'sketchPiece', entity: 50 });
     expect(objects.has(9)).toBe(false);
   });
 });
 
-/** A view with the edge 30 and the vertex 40 of a face, the line 50, the text 51 and the point 60 of a sketch. */
+/**
+ * A view with the edge 30 and the vertex 40 of a face, the line 50, its piece 52, the text 51 and the point 60 of a
+ * sketch.
+ */
 function shapes(): ComposedView {
   const empty = new Float32Array(0);
   const face = {
@@ -186,6 +193,14 @@ function shapes(): ComposedView {
     ],
     points: [{ point: 60, position: [10, 11, 12] as const }],
     regions: [],
+    pieces: [
+      {
+        name: 52,
+        entity: 50,
+        polyline: new Float32Array([7, 8, 9, 8, 8, 8]),
+        middle: [7.5, 8, 8.5] as [number, number, number],
+      },
+    ],
   };
   return composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] }));
 }
@@ -197,13 +212,15 @@ describe('viewPolylines and viewMiddle', () => {
     expect(viewPolylines(view, 40)).toEqual([[4, 5, 6]]);
     expect(viewPolylines(view, 50)).toEqual([[7, 8, 9, 9, 8, 7]]);
     expect(viewPolylines(view, 60)).toEqual([[10, 11, 12]]);
+    expect(viewPolylines(view, 52)).toEqual([[7, 8, 9, 8, 8, 8]]);
     expect(viewPolylines(view, 1)).toBeNull();
   });
 
-  it('gives the middle the kernel reports of an edge and a sketch curve, and a vertex or a point itself', () => {
+  it('gives the middle the kernel reports of an edge, a sketch curve and a piece, and a vertex or a point itself', () => {
     const view = shapes();
     expect(viewMiddle(view, 30)).toEqual([2.5, 3.5, 4.5]);
     expect(viewMiddle(view, 50)).toEqual([8, 8, 8]);
+    expect(viewMiddle(view, 52)).toEqual([7.5, 8, 8.5]);
     expect(viewMiddle(view, 40)).toEqual(viewPolylines(view, 40)?.[0]);
     expect(viewMiddle(view, 60)).toEqual(viewPolylines(view, 60)?.[0]);
   });

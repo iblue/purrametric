@@ -16,6 +16,7 @@ verify-special-cases = []
 [dependencies]
 pm-analysis = { path = "../analysis" }
 pm-arena = { path = "../arena" }
+pm-cache = { path = "../cache" }
 pm-face-algorithms = { path = "../face-algorithms" }
 pm-errors = { path = "../errors" }
 pm-geometric-algorithms = { path = "../geometric-algorithms" }

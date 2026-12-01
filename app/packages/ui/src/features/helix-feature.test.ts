@@ -55,6 +55,7 @@ function stateWithCircles(): AppState {
       sketches: [
         {
           feature: SKETCH,
+          pieces: [],
           frame,
           points: [],
           curves: [
