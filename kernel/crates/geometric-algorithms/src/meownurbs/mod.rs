@@ -40,7 +40,7 @@ mod support;
 
 use std::sync::Arc;
 
-use pm_geometry::{Curve, CurveEval, KnotVector, NurbsSurface, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Continuity, Curve, CurveEval, KnotVector, NurbsSurface, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, asin};
 
 use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width};
@@ -71,32 +71,6 @@ pub enum MeowFailure {
     Invalid,
     /// The fill lies farther from its boundary than the largest tolerance an edge of the model may have.
     OffEdges,
-}
-
-/// The continuity a piece asks for with the surface beside it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub enum MeowContinuity {
-    /// Position.
-    #[default]
-    G0,
-    /// Tangent.
-    G1,
-    /// Curvature.
-    G2,
-    /// Rate of curvature.
-    G3,
-}
-
-impl MeowContinuity {
-    /// The order of the derivatives the continuity holds, 0 to 3.
-    pub fn order(self) -> usize {
-        match self {
-            MeowContinuity::G0 => 0,
-            MeowContinuity::G1 => 1,
-            MeowContinuity::G2 => 2,
-            MeowContinuity::G3 => 3,
-        }
-    }
 }
 
 /// The surface beside an edge of a fill's source: the one face the edge bounds there.
@@ -211,7 +185,7 @@ pub struct FillEdge {
     /// Whether the chain runs along the edge's curve.
     pub forward: bool,
     /// The continuity asked for with the face beside.
-    pub continuity: MeowContinuity,
+    pub continuity: Continuity,
     /// Whether the fill is joined to the face beside.
     pub joins: bool,
 }
@@ -288,7 +262,7 @@ struct Sample {
     uv: Vec2,
     p: Vec3,
     d: Vec2,
-    g: MeowContinuity,
+    g: Continuity,
     /// The face beside: the edge, the point's parameters there, its normal.
     nb: Option<(usize, Vec2, Vec3)>,
     /// +1 where the fill, joined to the face beside, uses the edge opposite to it (their outward sides then agree),
@@ -413,7 +387,7 @@ struct Setup<'a> {
     poly: Loops2,
     lo: Vec2,
     hi: Vec2,
-    top: MeowContinuity,
+    top: Continuity,
     p: usize,
     kinks: Vec<Vec2>,
 }
@@ -455,10 +429,10 @@ impl<'a> Setup<'a> {
         }
         // the degree: the third derivatives' energy, so degree 5; over a plane the edges run oblique to the grid,
         // and the curvature and its rate need a degree more each to be carried along them
-        let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(MeowContinuity::G0);
+        let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(Continuity::G0);
         let p = match (sides.is_some(), top) {
-            (false, MeowContinuity::G2) => 6,
-            (false, MeowContinuity::G3) => 7,
+            (false, Continuity::G2) => 6,
+            (false, Continuity::G3) => 7,
             _ => 5,
         };
         let poly: Loops2 = match &sides {
@@ -587,12 +561,12 @@ impl<'a> Setup<'a> {
     /// held to its faces beyond position over the plane only where the grid gives its width as many spans as one of
     /// the fill's functions covers (see `ring_width`), and from the first grid on that does.
     fn first_spans(&self) -> Result<usize, MeowFailure> {
-        let mut spans = if self.sides.is_none() && self.top >= MeowContinuity::G2 {
+        let mut spans = if self.sides.is_none() && self.top >= Continuity::G2 {
             SPANS_START * 3 / 2
         } else {
             SPANS_START
         };
-        if self.loops.len() == 2 && self.sides.is_none() && self.top > MeowContinuity::G0 {
+        if self.loops.len() == 2 && self.sides.is_none() && self.top > Continuity::G0 {
             let (w, h) = (self.hi.x - self.lo.x, self.hi.y - self.lo.y);
             let n0 = self.loops[0].len() * CHAIN_SAMPLES;
             let width = ring_width(&self.dm, &self.pts[..n0], &self.pts[n0..]);
@@ -714,7 +688,7 @@ fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
 /// before that does not bear it), or where it is far off its edges or not tangent where asked.
 fn accept(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> {
     if folds(grid, &out.x, &s.poly) {
-        return Err(if s.top > MeowContinuity::G0 {
+        return Err(if s.top > Continuity::G0 {
             MeowFailure::ContinuityNotMet
         } else {
             MeowFailure::Folds
@@ -851,7 +825,7 @@ fn samples_of(
         let (a, b) = range(src, fe);
         let len = src.length(fe.edge, a, b);
         let m = ((len / hs * Policy::DEFAULT.samples_per_span).ceil() as usize).max(4);
-        let nb = if fe.continuity > MeowContinuity::G0 {
+        let nb = if fe.continuity > Continuity::G0 {
             src.beside(fe.edge)
         } else {
             None
@@ -882,7 +856,7 @@ fn samples_of(
                 p: pt,
                 d,
                 g,
-                nb: if g > MeowContinuity::G0 { nbx } else { None },
+                nb: if g > Continuity::G0 { nbx } else { None },
                 sigma,
                 piece: pi,
             });

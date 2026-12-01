@@ -21,7 +21,7 @@ use std::cmp::Ordering;
 
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{CurveEval, MAX_DERIVATIVE_ORDER, PCurveEval, SurfaceEval};
+use pm_geometry::{Continuity, CurveEval, MAX_DERIVATIVE_ORDER, PCurveEval, SurfaceEval};
 use pm_numerics::{Extremum, SolveError, Vec3, atan2, compare_exact, larger_exact, largest_exact};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, LaneRef, World};
@@ -59,39 +59,6 @@ pub const CONTINUITY_NEAR_SMOOTH_PROBES: usize = 9;
 /// of the edge: a millionth, far below the spacing of samples that a user tells apart.
 pub const CONTINUITY_REFINEMENT: f64 = 1e-6;
 
-/// A level of geometric continuity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ContinuityLevel {
-    /// The faces meet: no gap.
-    G0,
-    /// The faces are tangent: no kink.
-    G1,
-    /// The curvatures across the edge agree.
-    G2,
-    /// The rates of the curvatures across the edge agree.
-    G3,
-}
-
-impl ContinuityLevel {
-    /// The levels from G0 to G3.
-    pub const ALL: [ContinuityLevel; 4] = [
-        ContinuityLevel::G0,
-        ContinuityLevel::G1,
-        ContinuityLevel::G2,
-        ContinuityLevel::G3,
-    ];
-
-    /// The place of the level, G0 at 0.
-    pub fn index(self) -> usize {
-        match self {
-            ContinuityLevel::G0 => 0,
-            ContinuityLevel::G1 => 1,
-            ContinuityLevel::G2 => 2,
-            ContinuityLevel::G3 => 3,
-        }
-    }
-}
-
 /// The tolerances of the levels.
 ///
 /// Invariant (checked by whoever takes them from a user, a precondition here): every tolerance is above 0 and finite.
@@ -109,12 +76,12 @@ pub struct ContinuityTolerances {
 
 impl ContinuityTolerances {
     /// The tolerance of `level`.
-    pub fn of(&self, level: ContinuityLevel) -> f64 {
+    pub fn of(&self, level: Continuity) -> f64 {
         match level {
-            ContinuityLevel::G0 => self.gap,
-            ContinuityLevel::G1 => self.angle,
-            ContinuityLevel::G2 => self.curvature,
-            ContinuityLevel::G3 => self.rate,
+            Continuity::G0 => self.gap,
+            Continuity::G1 => self.angle,
+            Continuity::G2 => self.curvature,
+            Continuity::G3 => self.rate,
         }
     }
 }
@@ -171,12 +138,12 @@ pub struct ContinuitySample {
 
 impl ContinuitySample {
     /// The value of `level`: the gap, the angle, the relative differences; none where it is not computed.
-    pub fn value(&self, level: ContinuityLevel) -> Option<f64> {
+    pub fn value(&self, level: Continuity) -> Option<f64> {
         match level {
-            ContinuityLevel::G0 => Some(self.gap),
-            ContinuityLevel::G1 => Some(self.angle),
-            ContinuityLevel::G2 => self.g2,
-            ContinuityLevel::G3 => self.g3,
+            Continuity::G0 => Some(self.gap),
+            Continuity::G1 => Some(self.angle),
+            Continuity::G2 => self.g2,
+            Continuity::G3 => self.g3,
         }
     }
 }
@@ -189,7 +156,7 @@ pub struct Worst {
     /// The point of the edge there.
     pub point: Vec3,
     /// The level that decides there.
-    pub level: ContinuityLevel,
+    pub level: Continuity,
     /// Its value there.
     pub value: f64,
 }
@@ -276,11 +243,11 @@ fn exceeds(value: f64, tolerance: f64) -> bool {
 /// value (no curvature at a pole) is not judged.
 fn judge(
     sample: &ContinuitySample,
-    required: ContinuityLevel,
+    required: Continuity,
     tolerances: &ContinuityTolerances,
-) -> (ContinuityStatus, ContinuityLevel, f64) {
-    let mut largest = (ContinuityLevel::G0, 0.0);
-    for level in ContinuityLevel::ALL.into_iter().filter(|l| *l <= required) {
+) -> (ContinuityStatus, Continuity, f64) {
+    let mut largest = (Continuity::G0, 0.0);
+    for level in Continuity::ALL.into_iter().filter(|l| *l <= required) {
         let Some(value) = sample.value(level) else {
             continue;
         };
@@ -309,7 +276,7 @@ fn judge(
 /// The continuity of one edge: see [`crate::AnalysisWorld::continuity`].
 fn edge_continuity(
     edge: EdgeRef<'_>,
-    required: ContinuityLevel,
+    required: Continuity,
     tolerances: &ContinuityTolerances,
     segments: usize,
 ) -> Result<EdgeContinuity, SolveError> {
@@ -358,7 +325,7 @@ fn edge_continuity(
             samples,
         });
     }
-    let judged: Vec<(ContinuityStatus, ContinuityLevel, f64)> =
+    let judged: Vec<(ContinuityStatus, Continuity, f64)> =
         samples.iter().map(|s| judge(s, required, tolerances)).collect();
     for (sample, (status, _, _)) in samples.iter_mut().zip(&judged) {
         sample.status = Some(*status);
@@ -366,12 +333,12 @@ fn edge_continuity(
     let refinement = (t1 - t0) * CONTINUITY_REFINEMENT;
     // The bracket of the neighbours of sample k.
     let around = |k: usize| (at(k.saturating_sub(1)), at((k + 1).min(segments)));
-    let value_at = |level: ContinuityLevel, t: f64| measure(edge, lanes, t).value(level).unwrap_or(0.0);
+    let value_at = |level: Continuity, t: f64| measure(edge, lanes, t).value(level).unwrap_or(0.0);
     let mut max = [None; 4];
-    for level in ContinuityLevel::ALL {
+    for level in Continuity::ALL {
         // The samples where every lower level holds.
         let holding = samples.iter().enumerate().filter(|(_, s)| {
-            ContinuityLevel::ALL
+            Continuity::ALL
                 .into_iter()
                 .filter(|l| *l < level)
                 .all(|l| s.value(l).is_none_or(|v| !exceeds(v, tolerances.of(l))))
@@ -387,7 +354,7 @@ fn edge_continuity(
                 _ => Some((k, v)),
             },
         );
-        max[level.index()] = best.map(|(k, v)| {
+        max[level.order()] = best.map(|(k, v)| {
             let (lo, hi) = around(k);
             let (_, refined) = Extremum::maximize(|t| value_at(level, t), lo, hi, refinement);
             larger_exact(refined, v, "a sampled value and its refinement, the larger holds")
@@ -438,12 +405,12 @@ fn edge_continuity(
 pub(crate) fn continuity(
     world: &World,
     edges: &[EdgeId],
-    required: ContinuityLevel,
+    required: Continuity,
     tolerances: &ContinuityTolerances,
     segments: usize,
 ) -> Vec<Result<EdgeContinuity, SolveError>> {
     assert!(segments >= 1, "an edge is sampled in at least one segment");
-    for level in ContinuityLevel::ALL {
+    for level in Continuity::ALL {
         let tolerance = tolerances.of(level);
         assert!(
             tolerance.is_finite() && exceeds(tolerance, 0.0),

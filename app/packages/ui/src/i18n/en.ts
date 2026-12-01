@@ -347,6 +347,7 @@ export const en = {
   'constraint.radius': 'Radius',
   'constraint.diameter': 'Diameter',
   'constraint.arcAngle': 'Arc angle',
+  'constraint.distanceRatio': 'Distance ratio',
 
   'view.front': 'Front',
   'view.back': 'Back',
@@ -1002,8 +1003,10 @@ export const en = {
 
   'dimension.title.length': 'Length (mm)',
   'dimension.title.angle': 'Angle (°)',
+  'dimension.title.factor': 'Ratio',
   'dimension.title.offset': 'Distance (mm)',
   'dimension.length': '{value}',
+  'dimension.ratio': '×{value}',
   'dimension.diameter': '⌀{value}',
   'dimension.radius': 'R{value}',
   'dimension.angle': '{value}°',

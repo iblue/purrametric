@@ -21,7 +21,7 @@ fn segment(a: Vec3, b: Vec3) -> MeowEdge {
 }
 
 /// The pieces of one chain over the edges in order, each along its curve, all at `continuity`.
-fn chain(n: usize, continuity: MeowContinuity) -> Vec<FillEdge> {
+fn chain(n: usize, continuity: Continuity) -> Vec<FillEdge> {
     (0..n)
         .map(|edge| FillEdge {
             edge,
@@ -56,7 +56,7 @@ fn a_square_of_lines_held_in_position_is_filled_flat() {
     let src = MeowSource {
         edges: (0..4).map(|k| segment(p[k], p[(k + 1) % 4])).collect(),
     };
-    let fill = meow_fill(&src, &[chain(4, MeowContinuity::G0)], &Guides::NONE).expect("a fill");
+    let fill = meow_fill(&src, &[chain(4, Continuity::G0)], &Guides::NONE).expect("a fill");
     assert!(fill.deviation <= fill.tolerance, "off its edges by {}", fill.deviation);
     for q in net(&fill.surface, 8) {
         assert!(q.z.abs() < 1e-6, "the fill leaves the plane at {q:?}");
@@ -87,7 +87,7 @@ fn a_square_of_bounded_curves_is_filled_without_evaluating_them_beyond_their_end
     let src = MeowSource {
         edges: (0..4).map(|k| side(p[k], p[(k + 1) % 4])).collect(),
     };
-    let fill = meow_fill(&src, &[chain(4, MeowContinuity::G0)], &Guides::NONE).expect("a fill");
+    let fill = meow_fill(&src, &[chain(4, Continuity::G0)], &Guides::NONE).expect("a fill");
     assert!(fill.deviation <= fill.tolerance, "off its edges by {}", fill.deviation);
     for q in net(&fill.surface, 8) {
         assert!(q.z.abs() < 1e-6, "the fill leaves the plane at {q:?}");
@@ -105,7 +105,7 @@ fn a_circle_held_in_position_is_filled_flat() {
             beside: None,
         }],
     };
-    let fill = meow_fill(&src, &[chain(1, MeowContinuity::G0)], &Guides::NONE).expect("a fill");
+    let fill = meow_fill(&src, &[chain(1, Continuity::G0)], &Guides::NONE).expect("a fill");
     assert!(fill.deviation < 1e-3, "off its edge by {}", fill.deviation);
     for q in net(&fill.surface, 8) {
         assert!((q.z - 3.0).abs() < 1e-6, "the fill leaves the plane at {q:?}");
@@ -133,7 +133,7 @@ fn the_tangent_cap_of_a_tube_is_a_dome() {
             }),
         }],
     };
-    let fill = meow_fill(&src, &[chain(1, MeowContinuity::G1)], &Guides::NONE).expect("a fill");
+    let fill = meow_fill(&src, &[chain(1, Continuity::G1)], &Guides::NONE).expect("a fill");
     assert!(fill.deviation < 1e-2, "off its edge by {}", fill.deviation);
     let top = net(&fill.surface, 16)
         .into_iter()
@@ -197,7 +197,7 @@ fn guided_square(size: f64, h: f64, strength: f64) -> f64 {
         curves: &curves,
         strength,
     };
-    let fill = meow_fill(&src, &[chain(4, MeowContinuity::G0)], &guides).expect("a fill");
+    let fill = meow_fill(&src, &[chain(4, Continuity::G0)], &guides).expect("a fill");
     net(&fill.surface, 32).iter().fold(0.0, |m: f64, q| m.max(q.z))
 }
 

@@ -362,6 +362,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'constraint.radius': 'Radius',
   'constraint.diameter': 'Durchmesser',
   'constraint.arcAngle': 'Bogenwinkel',
+  'constraint.distanceRatio': 'Abstandsverhältnis',
 
   'view.front': 'Vorne',
   'view.back': 'Hinten',
@@ -1039,8 +1040,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'dimension.title.length': 'Länge (mm)',
   'dimension.title.angle': 'Winkel (°)',
+  'dimension.title.factor': 'Verhältnis',
   'dimension.title.offset': 'Abstand (mm)',
   'dimension.length': '{value}',
+  'dimension.ratio': '×{value}',
   'dimension.diameter': '⌀{value}',
   'dimension.radius': 'R{value}',
   'dimension.angle': '{value}°',

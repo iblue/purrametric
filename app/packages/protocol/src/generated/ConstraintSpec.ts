@@ -272,4 +272,24 @@ arc: R,
 /**
  * The opening angle in radians.
  */
+value: number, } | { "type": "distanceRatio", 
+/**
+ * The start of the measured distance.
+ */
+a: R, 
+/**
+ * The end of the measured distance.
+ */
+b: R, 
+/**
+ * The start of the reference distance.
+ */
+c: R, 
+/**
+ * The end of the reference distance.
+ */
+d: R, 
+/**
+ * The ratio, above 0.
+ */
 value: number, };

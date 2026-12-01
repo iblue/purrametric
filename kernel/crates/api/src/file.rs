@@ -25,7 +25,6 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pm_analysis::ContinuityLevel;
 use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
@@ -42,6 +41,7 @@ use pm_features::{
     Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
+use pm_geometry::Continuity;
 use pm_geometry::{Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve};
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -2124,6 +2124,14 @@ enum ConditionFile {
         arc: NameIndex,
         value: f64,
     },
+    /// Added without a new version of the format, as the spline by control points: |b − a| over |d − c|.
+    DistanceRatio {
+        a: NameIndex,
+        b: NameIndex,
+        c: NameIndex,
+        d: NameIndex,
+        value: f64,
+    },
 }
 
 /// A reproduction file of a bug: everything to build the model from the start and run the failed feature again.
@@ -2699,10 +2707,10 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 .map(|b| MeowPieceFile {
                     piece: reference(&b.piece, table),
                     continuity: match b.continuity {
-                        ContinuityLevel::G0 => ContinuityFile::G0,
-                        ContinuityLevel::G1 => ContinuityFile::G1,
-                        ContinuityLevel::G2 => ContinuityFile::G2,
-                        ContinuityLevel::G3 => ContinuityFile::G3,
+                        Continuity::G0 => ContinuityFile::G0,
+                        Continuity::G1 => ContinuityFile::G1,
+                        Continuity::G2 => ContinuityFile::G2,
+                        Continuity::G3 => ContinuityFile::G3,
                     },
                 })
                 .collect(),
@@ -3243,6 +3251,13 @@ fn condition_file(c: &Constraint<Name, Name>, r: &mut impl FnMut(&Name) -> NameI
             },
             V::ArcAngle { arc, value } => F::ArcAngle {
                 arc: r(arc),
+                value: *value,
+            },
+            V::DistanceRatio { a, b, c, d, value } => F::DistanceRatio {
+                a: r(a),
+                b: r(b),
+                c: r(c),
+                d: r(d),
                 value: *value,
             },
         },
@@ -4302,10 +4317,10 @@ impl NameReader<'_> {
                         Ok(MeowBoundary {
                             piece: self.reference(&p.piece)?,
                             continuity: match p.continuity {
-                                ContinuityFile::G0 => ContinuityLevel::G0,
-                                ContinuityFile::G1 => ContinuityLevel::G1,
-                                ContinuityFile::G2 => ContinuityLevel::G2,
-                                ContinuityFile::G3 => ContinuityLevel::G3,
+                                ContinuityFile::G0 => Continuity::G0,
+                                ContinuityFile::G1 => Continuity::G1,
+                                ContinuityFile::G2 => Continuity::G2,
+                                ContinuityFile::G3 => Continuity::G3,
                             },
                         })
                     })
@@ -4787,6 +4802,13 @@ impl NameReader<'_> {
             }),
             F::ArcAngle { arc, value } => Constraint::Value(V::ArcAngle {
                 arc: r(arc)?,
+                value: *value,
+            }),
+            F::DistanceRatio { a, b, c, d, value } => Constraint::Value(V::DistanceRatio {
+                a: r(a)?,
+                b: r(b)?,
+                c: r(c)?,
+                d: r(d)?,
                 value: *value,
             }),
         })

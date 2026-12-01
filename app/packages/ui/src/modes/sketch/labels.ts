@@ -48,6 +48,7 @@ export function constraintKindKey(constraint: ViewConstraint): MessageKey {
     case 'radius':
     case 'diameter':
     case 'arcAngle':
+    case 'distanceRatio':
       return `constraint.${constraint.type}`;
   }
 }
@@ -69,6 +70,8 @@ function dimensionKey(constraint: ValueConstraint): MessageKey {
     case 'verticalDistance':
     case 'depthDistance':
       return 'dimension.length';
+    case 'distanceRatio':
+      return 'dimension.ratio';
   }
 }
 

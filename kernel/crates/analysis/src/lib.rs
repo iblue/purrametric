@@ -31,8 +31,8 @@ mod traced;
 pub use check::DeepCheckError;
 pub use continuity::{
     CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES,
-    CONTINUITY_RATE_FLOOR, CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR, ContinuityLevel, ContinuitySample,
-    ContinuityStatus, ContinuityTolerances, EdgeContinuity, EdgeKind, Worst,
+    CONTINUITY_RATE_FLOOR, CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR, ContinuitySample, ContinuityStatus,
+    ContinuityTolerances, EdgeContinuity, EdgeKind, Worst,
 };
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
 pub use inquiry::{PairMeasure, Shape};
@@ -46,7 +46,7 @@ pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CombTooth, ParameterAxis};
+use pm_geometry::{CombTooth, Continuity, ParameterAxis};
 use pm_numerics::{Box3, QuadratureTarget, SolveError, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexRef, World};
@@ -599,7 +599,7 @@ pub trait AnalysisWorld {
     fn continuity(
         &self,
         edges: &[EdgeId],
-        required: ContinuityLevel,
+        required: Continuity,
         tolerances: &ContinuityTolerances,
         segments: usize,
     ) -> Vec<Result<EdgeContinuity, SolveError>>;
@@ -766,7 +766,7 @@ impl AnalysisWorld for World {
     fn continuity(
         &self,
         edges: &[EdgeId],
-        required: ContinuityLevel,
+        required: Continuity,
         tolerances: &ContinuityTolerances,
         segments: usize,
     ) -> Vec<Result<EdgeContinuity, SolveError>> {

@@ -206,6 +206,7 @@ export function constraintSymbol(constraint: ViewConstraint): BadgeSymbol | null
     case 'radius':
     case 'diameter':
     case 'arcAngle':
+    case 'distanceRatio':
       return null;
   }
 }

@@ -439,6 +439,14 @@ enum Equation {
         sign: f64,
         value: f64,
     },
+    /// |b − a| = `value` · |d − c|: the ratio of two distances, in mm as the first distance's gap.
+    DistanceRatio {
+        a: usize,
+        b: usize,
+        c: usize,
+        d: usize,
+        value: f64,
+    },
     /// Continuity of `order` (2 or 3) of two curves at their common end, by their jets there (`a` and `b` index the
     /// jets of the system), both running from the end into their curves: the components across their tangent (along
     /// the axes of `across`) of κB_a + κB_b (order 2; κB changes its sign with the sense of travel) or of
@@ -485,7 +493,8 @@ impl Equation {
             | Equation::Angle { .. }
             | Equation::AngleInSpace { .. }
             | Equation::Radius { .. }
-            | Equation::ArcAngle { .. } => 1,
+            | Equation::ArcAngle { .. }
+            | Equation::DistanceRatio { .. } => 1,
         }
     }
 
@@ -791,6 +800,13 @@ impl Equation {
                     .scalar(opening - value, &radius)
                     .planar(gu * lever, &u)
                     .planar(gw * lever, &w);
+            }
+            Equation::DistanceRatio { a, b, c, d, value } => {
+                let measured = at.point(b).minus(&at.point(a)).length();
+                let reference = at.point(d).minus(&at.point(c)).length();
+                rows.row(measured.value - value * reference.value)
+                    .scalar(1.0, &measured)
+                    .scalar(-value, &reference);
             }
             Equation::EndContinuity {
                 order,
@@ -1785,6 +1801,13 @@ impl Builder<'_> {
                 V::PointPointDistance { a, b, value } => Equation::Distance {
                     a: self.column(a),
                     b: self.column(b),
+                    value,
+                },
+                V::DistanceRatio { a, b, c, d, value } => Equation::DistanceRatio {
+                    a: self.column(a),
+                    b: self.column(b),
+                    c: self.column(c),
+                    d: self.column(d),
                     value,
                 },
                 V::PointLineDistance { point, line, value } if self.dimension == 3 => Equation::GapFromLine {

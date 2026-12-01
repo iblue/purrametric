@@ -15,7 +15,7 @@ use crate::curve::arc_normal;
 use crate::entity::{EntityGeometry, RoundEntity};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, EntityId, SketchObject, SketchPointId};
-use crate::quantity::{angle_about, angle_between, angle_in_space, arc_counterclockwise, opening};
+use crate::quantity::{angle_about, angle_between, angle_in_space, arc_counterclockwise, guarded_inverse, opening};
 use crate::sketch::{Sketch, SketchSpace};
 
 /// Where a dimension lies, in the sketch's coordinates: in a planar sketch in its plane (z = 0), in a spatial one in
@@ -282,6 +282,15 @@ impl Sketch {
         let planar = self.space() == SketchSpace::Planar;
         match *v {
             V::PointPointDistance { a, b, .. } => linear(self.at(a), self.at(b), None),
+            // Along the measured distance, with the ratio as its value.
+            V::DistanceRatio { a, b, c, d, .. } => {
+                let (a, b) = (self.at(a), self.at(b));
+                let reference = self.at(c).dist(self.at(d));
+                MeasuredDimension {
+                    value: a.dist(b) * guarded_inverse(reference),
+                    geometry: DimensionGeometry::Linear { a, b, axis: None },
+                }
+            }
             V::HorizontalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec3::X)),
             V::VerticalDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec3::Y)),
             V::DepthDistance { a, b, .. } => linear(self.at(a), self.at(b), Some(Vec3::Z)),
@@ -448,6 +457,7 @@ mod tests {
                     Constraint::Value(ValueConstraint::VerticalDistance { .. }) => "vertical",
                     Constraint::Value(ValueConstraint::DepthDistance { .. }) => "depth",
                     Constraint::Value(ValueConstraint::PointLineDistance { .. }) => "pointLine",
+                    Constraint::Value(ValueConstraint::DistanceRatio { .. }) => "ratio",
                     Constraint::Value(ValueConstraint::LineLineDistance { .. }) => "lineLine",
                     Constraint::Value(ValueConstraint::Angle {
                         supplementary: false, ..

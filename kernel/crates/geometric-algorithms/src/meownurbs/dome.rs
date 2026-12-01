@@ -31,7 +31,7 @@ pub(super) fn ribbon(src: &MeowSource, fe: &FillEdge, t: f64, nrm: Vec3) -> Opti
 pub(super) fn dome_walls(src: &MeowSource, chain: &[FillEdge], nrm: Vec3) -> bool {
     let tangent: Vec<&FillEdge> = chain
         .iter()
-        .filter(|fe| fe.continuity > MeowContinuity::G0 && src.beside(fe.edge).is_some())
+        .filter(|fe| fe.continuity > Continuity::G0 && src.beside(fe.edge).is_some())
         .collect();
     !tangent.is_empty()
         && tangent.iter().all(|fe| {

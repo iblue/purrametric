@@ -4,9 +4,9 @@
 
 use std::f64::consts::TAU;
 
+use pm_analysis::ContinuityTolerances;
 use pm_analysis::prelude::*;
-use pm_analysis::{ContinuityLevel, ContinuityTolerances};
-use pm_geometry::{Circle, Curve, Frame, Line, Surface};
+use pm_geometry::{Circle, Continuity, Curve, Frame, Line, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_oriented_geometry::prelude::*;
@@ -38,7 +38,7 @@ fn edge_near(world: &World, body: BodyId, point: Vec3) -> EdgeId {
 }
 
 /// An edge of a body as a piece at `continuity`.
-fn piece(edge: EdgeId, continuity: ContinuityLevel) -> MeowPiece {
+fn piece(edge: EdgeId, continuity: Continuity) -> MeowPiece {
     MeowPiece {
         source: MeowSource::Edge {
             edge,
@@ -60,7 +60,7 @@ fn line(a: Vec3, b: Vec3, n: u32) -> MeowPiece {
             tol: LINEAR_RESOLUTION,
             source: Name::numbered(None, Token::Line, n),
         }),
-        continuity: ContinuityLevel::G0,
+        continuity: Continuity::G0,
     }
 }
 
@@ -80,7 +80,7 @@ fn the_tangent_cap_of_a_tube_knits_to_it_tangent() {
     let body = tube(&mut world, 1, 10.0, -20.0, 20.0);
     let rim = edge_near(&world, body, Vec3::new(10.0, 0.0, 0.0));
     let cap = world
-        .meow_fill(&[piece(rim, ContinuityLevel::G1)], &[], 0.0, named)
+        .meow_fill(&[piece(rim, Continuity::G1)], &[], 0.0, named)
         .expect("a cap");
     let sheet = world.body(cap);
     assert_eq!((sheet.kind(), sheet.faces().count()), (BodyKind::Sheet, 1));
@@ -93,7 +93,7 @@ fn the_tangent_cap_of_a_tube_knits_to_it_tangent() {
     let knitted = world.knit(&[body, cap], false).expect("the cap shares the rim");
     assert_eq!(knitted.joined.len(), 1);
     let joined = knitted.joined[0];
-    let measured = world.continuity(&[joined], ContinuityLevel::G1, &tolerances(), 64);
+    let measured = world.continuity(&[joined], Continuity::G1, &tolerances(), 64);
     let measured = measured[0].as_ref().expect("measured");
     let angle = measured.max[1].expect("the angle is measured");
     assert!(angle < tolerances().angle, "the cap leaves the tube at {angle} rad");
@@ -148,7 +148,7 @@ fn an_open_chain_is_closed_by_a_line_between_its_ends() {
             tol: LINEAR_RESOLUTION,
             source: Name::numbered(None, Token::Arc, 1),
         }),
-        continuity: ContinuityLevel::G0,
+        continuity: Continuity::G0,
     };
     let sheet = world.meow_fill(&[half], &[], 0.0, named).expect("a half disc");
     assert_eq!(world.body(sheet).edges().count(), 2);

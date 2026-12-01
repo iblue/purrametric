@@ -221,7 +221,7 @@ pub(super) fn solve_meow(
     let misfit = m.misfits();
     let mut z: Vec<(f64, f64)> = vec![(0.0, 0.0); samples.len()];
     let mut relieved: Vec<bool> = vec![false; samples.len()];
-    let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(MeowContinuity::G0);
+    let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(Continuity::G0);
     for j in 1..=top.order() {
         let blend = m.reliefs(j, &misfit);
         let laid = Laid {
@@ -249,7 +249,7 @@ pub(super) fn solve_meow(
                 uv: s.uv,
                 p: s.p,
                 d: s.d,
-                g: if free { MeowContinuity::G0 } else { s.g },
+                g: if free { Continuity::G0 } else { s.g },
                 nb: if free { None } else { s.nb },
                 sigma: s.sigma,
                 piece: s.piece,
@@ -400,7 +400,7 @@ impl<'a> Meow<'a> {
     /// for continuity: the face, the point's parameters there, its normal.
     fn face_at(&self, pi: usize, end: bool) -> Option<(usize, Vec2, Vec3)> {
         let (src, fe) = (self.f.src, &self.chain[pi]);
-        if fe.continuity == MeowContinuity::G0 {
+        if fe.continuity == Continuity::G0 {
             return None;
         }
         let b = src.beside(fe.edge)?;

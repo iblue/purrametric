@@ -21,6 +21,7 @@ use pm_numerics::{Vec3, compare_exact};
 use pm_naming::Reference;
 
 use crate::analysis::analyze;
+use crate::bridge::BridgeEnd;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
@@ -206,6 +207,13 @@ pub enum SketchEdit {
     ConvertSpline {
         /// The spline.
         entity: SketchRef,
+    },
+    /// Join two ends of curves by a bridge, a spline by control points with a continuity and a tension at each end
+    /// ([`Sketch::bridge`]). Creates the spline, its new points, its legs and its constraints. The same in the planar
+    /// and the spatial sketch.
+    Bridge {
+        /// The two ends, each a curve and one of its end points.
+        ends: [BridgeEnd<SketchRef, SketchRef>; 2],
     },
     /// Round the corner where two lines end by an arc of `radius` tangent to both; the lines end where it touches
     /// them, and the corner stays on both straight lines. Creates the arc, its centre, its start (on the line with the
@@ -613,6 +621,19 @@ impl Sketch {
                 let e = entity(self, e)?;
                 self.convert_spline(e)
             }
+            SketchEdit::Bridge { ends } => {
+                let mut resolved = Vec::with_capacity(ends.len());
+                for end in ends {
+                    resolved.push(BridgeEnd {
+                        curve: entity(self, &end.curve)?,
+                        end: point(self, &end.end)?,
+                        continuity: end.continuity,
+                        tension: end.tension,
+                    });
+                }
+                let [a, b] = [resolved[0], resolved[1]];
+                self.bridge([a, b])
+            }
             SketchEdit::SetValue { constraint, value } => {
                 let name = self.reference(constraint, created);
                 let id = self.constraint_id(&name)?;
@@ -680,7 +701,7 @@ impl Sketch {
     }
 
     /// Adds an entity with a new name after checking that it is not degenerate.
-    fn add_checked_entity(
+    pub(crate) fn add_checked_entity(
         &mut self,
         geometry: EntityGeometry<SketchPointId>,
         construction: bool,
@@ -1095,6 +1116,7 @@ impl Sketch {
                 }
                 V::Radius { circle, .. } | V::Diameter { circle, .. } => round(circle),
                 V::ArcAngle { arc: a, .. } => arc(a),
+                V::DistanceRatio { .. } => Ok(()),
             },
         }
     }

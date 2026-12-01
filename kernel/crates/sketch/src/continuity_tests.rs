@@ -269,3 +269,214 @@ fn continuity_refuses_a_spline_through_points_and_curves_without_a_common_end() 
         Some(SketchError::WrongEntityKind(line.clone()))
     );
 }
+
+/// Two lines, from (−8, 1) to (0, 0) and from (10, 3) to (16, 6), lifted out of the plane in a spatial sketch, and a
+/// bridge from the end of the first to the start of the second with the continuities `levels`; solved. The lines and
+/// the bridge, and the names the bridge made.
+fn bridged(levels: [pm_geometry::Continuity; 2], spatial: bool) -> (Sketch, [EntityId; 3], Vec<Name>) {
+    use crate::bridge::BridgeEnd;
+
+    let lift = |x: f64, y: f64| Vec3::new(x, y, if spatial { 0.3 * x - 0.2 * y } else { 0.0 });
+    let mut edits: Vec<SketchEdit> = [lift(-8.0, 1.0), lift(0.0, 0.0), lift(10.0, 3.0), lift(16.0, 6.0)]
+        .into_iter()
+        .map(|position| SketchEdit::AddPoint { position })
+        .collect();
+    for (start, end) in [(0, 1), (2, 3)] {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(start, 0),
+                end: created(end, 0),
+            }),
+            construction: false,
+        });
+    }
+    edits.push(SketchEdit::Bridge {
+        ends: [
+            BridgeEnd {
+                curve: created(4, 0),
+                end: created(1, 0),
+                continuity: levels[0],
+                tension: 1.0,
+            },
+            BridgeEnd {
+                curve: created(5, 0),
+                end: created(2, 0),
+                continuity: levels[1],
+                tension: 1.5,
+            },
+        ],
+    });
+    let space = if spatial {
+        Sketch::new_spatial(sketch_name(), ground())
+    } else {
+        empty()
+    };
+    let (s, c) = space.edit(&edits).expect("bridges and solves");
+    let ids = [&c[4][0], &c[5][0], &c[6][0]].map(|name| crate::test_support::entity_id(&s, name));
+    (s, ids, c[6].clone())
+}
+
+#[test]
+fn a_bridge_has_the_degree_of_its_continuities_and_continues_both_curves() {
+    use pm_geometry::Continuity::{G0, G1, G2, G3};
+
+    for spatial in [false, true] {
+        for levels in [[G0, G0], [G1, G1], [G2, G1], [G2, G2], [G3, G0], [G3, G3]] {
+            let (s, [first, second, bridge], _) = bridged(levels, spatial);
+            let EntityGeometry::ControlPointSpline(spline) = &s.entity(bridge).geometry else {
+                panic!("a bridge is a spline by control points")
+            };
+            let degree = levels[0].order() + levels[1].order() + 1;
+            let case = format!("{levels:?}, spatial {spatial}");
+            assert_eq!((spline.degree, spline.points.len()), (degree, degree + 1), "{case}");
+            for (k, partner) in [first, second].into_iter().enumerate() {
+                let joint = if k == 0 {
+                    spline.points[0]
+                } else {
+                    spline.points[degree]
+                };
+                let ([ta, ka, ca], [tb, kb, cb]) = (jet_at(&s, bridge, joint), jet_at(&s, partner, joint));
+                let order = levels[k].order();
+                if order >= 1 {
+                    assert!((ta + tb).length() < 1e-6, "{case}, end {k}: tangents {ta:?} and {tb:?}");
+                }
+                if order >= 2 {
+                    assert!(
+                        (ka + kb).length() < 1e-6,
+                        "{case}, end {k}: curvatures {ka:?} and {kb:?}"
+                    );
+                }
+                if order >= 3 {
+                    assert!((ca - cb).length() < 1e-6, "{case}, end {k}: changes {ca:?} and {cb:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_tension_sets_the_first_leg_over_the_chord_and_the_bridge_follows_its_curves() {
+    use pm_geometry::Continuity::G2;
+
+    let (s, [_, second, bridge], _) = bridged([G2, G2], false);
+    let EntityGeometry::ControlPointSpline(spline) = &s.entity(bridge).geometry else {
+        panic!("a bridge is a spline by control points")
+    };
+    let at = |p: SketchPointId| s.point(p).position;
+    let n = spline.points.len() - 1;
+    let chord = at(spline.points[0]).dist(at(spline.points[n]));
+    // Tension 1 at the start, 1.5 at the end, over the degree 5.
+    assert!((at(spline.points[0]).dist(at(spline.points[1])) - chord / 5.0).abs() < 1e-6);
+    assert!((at(spline.points[n]).dist(at(spline.points[n - 1])) - 1.5 * chord / 5.0).abs() < 1e-6);
+    // The second line made longer: the bridge follows, still curvature continuous with it.
+    let EntityGeometry::Line(line) = s.entity(second).geometry.clone() else {
+        unreachable!("the second curve is a line")
+    };
+    let longer = crate::test_support::dimension(crate::constraint::ValueConstraint::PointPointDistance {
+        a: named(&s.point(line.start).name),
+        b: named(&s.point(line.end).name),
+        value: 10.0,
+    });
+    let (moved, _) = s.edit(&[longer]).expect("solves");
+    let joint = line.start;
+    let ([ta, ka, _], [tb, kb, _]) = (jet_at(&moved, bridge, joint), jet_at(&moved, second, joint));
+    assert!((ta + tb).length() < 1e-6 && (ka + kb).length() < 1e-6);
+}
+
+#[test]
+fn a_bridge_refuses_no_tension_a_point_off_the_ends_and_one_end_twice() {
+    use crate::bridge::BridgeEnd;
+    use pm_geometry::Continuity::G1;
+
+    let (s, [first, second, _], _) = bridged([G1, G1], false);
+    let name = |e: EntityId| s.entity(e).name.clone();
+    let (a, b) = (
+        s.entity(first).geometry.ends().expect("a line"),
+        s.entity(second).geometry.ends().expect("a line"),
+    );
+    let end = |curve: EntityId, point: SketchPointId, tension: f64| BridgeEnd {
+        curve: named(&name(curve)),
+        end: named(&s.point(point).name),
+        continuity: G1,
+        tension,
+    };
+    let bridge = |ends| s.edit(&[SketchEdit::Bridge { ends }]).err();
+    assert_eq!(
+        bridge([end(first, a.1, 0.0), end(second, b.0, 1.0)]),
+        Some(SketchError::OutOfRange(crate::constraint::ValueRange::Positive))
+    );
+    assert!(matches!(
+        bridge([end(first, b.0, 1.0), end(second, b.1, 1.0)]),
+        Some(SketchError::NotOnEntity { .. })
+    ));
+    assert!(matches!(
+        bridge([end(first, a.1, 1.0), end(first, a.1, 1.0)]),
+        Some(SketchError::Degenerate(_))
+    ));
+}
+
+#[test]
+fn the_start_of_a_bridge_already_continues_an_arc_and_a_spline_so_that_the_solve_moves_neither() {
+    use crate::bridge::BridgeEnd;
+    use pm_geometry::Continuity::{G2, G3};
+
+    // An arc around (0, −5) of radius 5 ending at (0, 0), and a cubic spline by control points from (12, 2) on.
+    let points = [
+        Vec3::new(0.0, -5.0, 0.0),
+        Vec3::new(-4.330127018922193, -2.5, 0.0),
+        Vec3::new(-2.5, -0.669872981077807, 0.0),
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(12.0, 2.0, 0.0),
+        Vec3::new(14.0, 4.0, 0.0),
+        Vec3::new(17.0, 4.5, 0.0),
+        Vec3::new(20.0, 3.0, 0.0),
+    ];
+    let mut edits: Vec<SketchEdit> = points
+        .iter()
+        .map(|&position| SketchEdit::AddPoint { position })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(0, 0),
+            start: created(1, 0),
+            mid: created(2, 0),
+            end: created(3, 0),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points: (4..8).map(|i| created(i, 0)).collect(),
+            degree: 3,
+            closed: false,
+            knots: None,
+        }),
+        construction: false,
+    });
+    let (s, c) = empty().edit(&edits).expect("solves");
+    let bridge = SketchEdit::Bridge {
+        ends: [
+            BridgeEnd {
+                curve: named(&c[8][0]),
+                end: named(&c[3][0]),
+                continuity: G3,
+                tension: 1.0,
+            },
+            BridgeEnd {
+                curve: named(&c[9][0]),
+                end: named(&c[4][0]),
+                continuity: G2,
+                tension: 1.0,
+            },
+        ],
+    };
+    let (bridged, _) = s.edit(&[bridge]).expect("bridges");
+    for (k, made) in c[..8].iter().enumerate() {
+        let at = |sketch: &Sketch| crate::test_support::position(sketch, &made[0]);
+        assert!(
+            at(&s).dist(at(&bridged)) < 1e-9,
+            "point {k} moved: {:?}",
+            at(&s) - at(&bridged)
+        );
+    }
+}

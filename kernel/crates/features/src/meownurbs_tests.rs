@@ -2,7 +2,7 @@
 //! the operation (the strength, a point entity in the boundary or as a guide), and that a failure of the fill reaches
 //! the part as the error of the operation.
 
-use pm_analysis::ContinuityLevel;
+use pm_geometry::Continuity;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::Vec3;
 use pm_operations::MEOW_STRENGTH_DEFAULT;
@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// Every reference of `references` with the continuity `continuity`.
-fn pieces(references: Vec<Reference>, continuity: ContinuityLevel) -> Vec<MeowBoundary> {
+fn pieces(references: Vec<Reference>, continuity: Continuity) -> Vec<MeowBoundary> {
     references
         .into_iter()
         .map(|piece| MeowBoundary { piece, continuity })
@@ -52,11 +52,11 @@ fn the_feature_holds_its_pieces_with_their_continuity_then_its_guides() {
     let boundary = vec![
         MeowBoundary {
             piece: edge(1),
-            continuity: ContinuityLevel::G2,
+            continuity: Continuity::G2,
         },
         MeowBoundary {
             piece: edge(2),
-            continuity: ContinuityLevel::G0,
+            continuity: Continuity::G0,
         },
     ];
     let mut feature = Feature::MeowNurbs(MeowNurbsFeature::new(
@@ -75,7 +75,7 @@ fn the_feature_holds_its_pieces_with_their_continuity_then_its_guides() {
         panic!("a meowNURBS feature");
     };
     assert_eq!(meow.boundary()[1].piece, edge(4));
-    assert_eq!(meow.boundary()[1].continuity, ContinuityLevel::G0);
+    assert_eq!(meow.boundary()[1].continuity, Continuity::G0);
     assert_eq!(meow.boundary()[0], boundary[0]);
     assert_eq!(meow.guides(), &[edge(5)][..]);
     assert_eq!(meow.strength(), 0.25);
@@ -88,10 +88,7 @@ fn the_rim_of_open_walls_gets_a_curved_cap_of_its_own() {
     let mut part = box_walls();
     let rim = rim(&part);
     let bodies = last(&part).bodies().len();
-    let boundary = pieces(
-        rim.iter().map(|name| reference(&part, name)).collect(),
-        ContinuityLevel::G1,
-    );
+    let boundary = pieces(rim.iter().map(|name| reference(&part, name)).collect(), Continuity::G1);
     let at = meow(&mut part, boundary, Vec::new(), MEOW_STRENGTH_DEFAULT).expect("a cap");
     let state = part.state_after(at).expect("computed");
     assert_eq!(state.bodies().len(), bodies + 1, "the cap is a sheet of its own");
@@ -113,7 +110,7 @@ fn a_boundary_that_branches_fails_in_the_operation_with_the_names_it_reports() {
             .chain([&upright])
             .map(|name| reference(&part, name))
             .collect(),
-        ContinuityLevel::G0,
+        Continuity::G0,
     );
     let error = meow(&mut part, boundary, Vec::new(), MEOW_STRENGTH_DEFAULT).expect_err("the boundary branches");
     let FeatureError::Operation(failure) = error else {
@@ -141,10 +138,7 @@ fn a_strength_outside_zero_to_one_fails_before_the_operation() {
     for strength in [-0.1, 1.5, f64::NAN, f64::INFINITY] {
         let mut part = box_walls();
         let rim = rim(&part);
-        let boundary = pieces(
-            rim.iter().map(|name| reference(&part, name)).collect(),
-            ContinuityLevel::G0,
-        );
+        let boundary = pieces(rim.iter().map(|name| reference(&part, name)).collect(), Continuity::G0);
         let error = meow(&mut part, boundary, Vec::new(), strength).expect_err("out of range");
         assert!(
             matches!(
@@ -158,10 +152,7 @@ fn a_strength_outside_zero_to_one_fails_before_the_operation() {
     for strength in [0.0, 1.0] {
         let mut part = box_walls();
         let rim = rim(&part);
-        let boundary = pieces(
-            rim.iter().map(|name| reference(&part, name)).collect(),
-            ContinuityLevel::G0,
-        );
+        let boundary = pieces(rim.iter().map(|name| reference(&part, name)).collect(), Continuity::G0);
         if let Err(error) = meow(&mut part, boundary, Vec::new(), strength) {
             assert!(matches!(error, FeatureError::Operation(_)), "{strength}: {error:?}");
         }
@@ -176,7 +167,7 @@ fn the_curves_of_a_sketch_bound_the_fill_and_their_sketch_is_consumed() {
         .iter()
         .map(|created| reference(&part, &created[0]))
         .collect();
-    let result = meow(&mut part, pieces(lines, ContinuityLevel::G0), Vec::new(), 0.5);
+    let result = meow(&mut part, pieces(lines, Continuity::G0), Vec::new(), 0.5);
     if let Err(error) = &result {
         assert!(matches!(error, FeatureError::Operation(_)), "{error:?}");
     }
@@ -203,10 +194,10 @@ fn a_point_entity_bounds_nothing_and_guides_nothing() {
         .map(|created| reference(&part, &created[0]))
         .collect();
     // In the boundary.
-    let mut boundary = pieces(lines.clone(), ContinuityLevel::G0);
+    let mut boundary = pieces(lines.clone(), Continuity::G0);
     boundary.push(MeowBoundary {
         piece: reference(&part, &point),
-        continuity: ContinuityLevel::G0,
+        continuity: Continuity::G0,
     });
     let error = meow(&mut part, boundary, Vec::new(), 0.5).expect_err("a point");
     assert!(
@@ -216,7 +207,7 @@ fn a_point_entity_bounds_nothing_and_guides_nothing() {
     part.remove(part.features().len() - 1);
     // As a guide.
     let guides = vec![reference(&part, &point)];
-    let error = meow(&mut part, pieces(lines, ContinuityLevel::G0), guides, 0.5).expect_err("a point");
+    let error = meow(&mut part, pieces(lines, Continuity::G0), guides, 0.5).expect_err("a point");
     assert!(
         matches!(&error, FeatureError::Parameter(ParameterError::GuideNotCurve { guide }) if *guide == point),
         "{error:?}"

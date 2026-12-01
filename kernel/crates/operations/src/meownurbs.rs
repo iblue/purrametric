@@ -27,12 +27,12 @@
 
 use std::cmp::Ordering;
 
-use pm_analysis::ContinuityLevel;
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    FillEdge, GuideCurve, Guides, MeowBeside, MeowContinuity, MeowEdge, MeowFailure, MeowSource as SolverSource,
+    FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowSource as SolverSource,
 };
+use pm_geometry::Continuity;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact};
@@ -52,7 +52,7 @@ pub struct MeowPiece {
     pub source: MeowSource,
     /// The continuity with the face beside the piece. Above G0 only where the piece is a boundary edge of a sheet
     /// (an edge with one face); elsewhere it is met in position only.
-    pub continuity: ContinuityLevel,
+    pub continuity: Continuity,
 }
 
 /// What a piece of the boundary of a meowNURBS fill is.
@@ -153,7 +153,7 @@ struct Part {
     t1: f64,
     tol: f64,
     source: Name,
-    continuity: MeowContinuity,
+    continuity: Continuity,
     /// The start and the end along the curve.
     ends: [End; 2],
     /// The edge, where the piece is one, and its lane where it bounds exactly one face.
@@ -237,7 +237,7 @@ pub(crate) fn meow_fill(
                     continuity: if parts[part].lane.is_some() {
                         parts[part].continuity
                     } else {
-                        MeowContinuity::G0
+                        Continuity::G0
                     },
                     joins: true,
                 })
@@ -250,12 +250,7 @@ pub(crate) fn meow_fill(
 
 /// The part of a piece.
 fn part_of(world: &World, piece: &MeowPiece) -> Part {
-    let continuity = match piece.continuity {
-        ContinuityLevel::G0 => MeowContinuity::G0,
-        ContinuityLevel::G1 => MeowContinuity::G1,
-        ContinuityLevel::G2 => MeowContinuity::G2,
-        ContinuityLevel::G3 => MeowContinuity::G3,
-    };
+    let continuity = piece.continuity;
     match &piece.source {
         MeowSource::Edge { edge, source } => edge_part(world, *edge, source.clone(), continuity),
         MeowSource::Curve(c) => {
@@ -280,7 +275,7 @@ fn part_of(world: &World, piece: &MeowPiece) -> Part {
 }
 
 /// The part of an edge of the world.
-fn edge_part(world: &World, edge: EdgeId, source: Name, continuity: MeowContinuity) -> Part {
+fn edge_part(world: &World, edge: EdgeId, source: Name, continuity: Continuity) -> Part {
     let e = world.edge(edge);
     let end = |vertex: Option<pm_topology::VertexRef<'_>>, t: f64| match vertex {
         Some(v) => End {
@@ -429,7 +424,7 @@ fn chains_of(parts: &mut Vec<Part>) -> Result<Vec<Chain>, MeowError> {
                 t1: len,
                 tol: LINEAR_RESOLUTION,
                 source,
-                continuity: MeowContinuity::G0,
+                continuity: Continuity::G0,
                 ends: [p, q],
                 edge: None,
                 lane: None,
@@ -529,11 +524,11 @@ fn planar(
     let keeps = chain.iter().all(|&(part, _)| {
         let p = &parts[part];
         let Some((face, _, pcurve)) = &p.lane else { return true };
-        if p.continuity == MeowContinuity::G0 {
+        if p.continuity == Continuity::G0 {
             return true;
         }
         let f = world.face(*face);
-        if p.continuity >= MeowContinuity::G2 && !matches!(f.surface(), Surface::Plane(_)) {
+        if p.continuity >= Continuity::G2 && !matches!(f.surface(), Surface::Plane(_)) {
             return false;
         }
         (0..=NORMAL_SAMPLES).all(|i| {

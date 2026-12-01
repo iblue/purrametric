@@ -209,17 +209,17 @@ pub struct DirectionView {
     pub origin: [f64; 3],
 }
 
-/// A level of geometric continuity.
+/// A level of geometric continuity where two faces or two curves meet; each holds the ones below it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub enum ContinuityLevel {
-    /// The faces meet.
+    /// They meet.
     G0,
-    /// The faces are tangent.
+    /// They are tangent.
     G1,
-    /// The curvatures across the edge agree.
+    /// Their curvatures agree (across the edge of two faces).
     G2,
-    /// The rates of the curvatures across the edge agree.
+    /// The rates of their curvatures agree.
     G3,
 }
 

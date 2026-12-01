@@ -11,7 +11,7 @@
 
 use std::cmp::Ordering;
 
-use pm_analysis::ContinuityLevel;
+use pm_geometry::Continuity;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, compare_exact};
 use pm_operations::prelude::*;
@@ -32,7 +32,7 @@ pub struct MeowBoundary {
     /// The edge or the curve of a sketch.
     pub piece: Reference,
     /// The continuity with the face beside the piece; above G0 it holds only along a boundary edge of a sheet.
-    pub continuity: ContinuityLevel,
+    pub continuity: Continuity,
 }
 
 /// A meowNURBS fill through chosen edges and curves.
@@ -72,13 +72,13 @@ impl MeowNurbsFeature {
     ///
     /// # Examples
     /// ```
-    /// use pm_analysis::ContinuityLevel;
+    /// use pm_geometry::Continuity;
     /// use pm_features::{MeowBoundary, MeowNurbsFeature};
     /// use pm_naming::{EntityKind, Name, Reference, Token};
     ///
     /// let name = Name::numbered(None, Token::MeowNurbs, 1);
     /// let edge = Reference::restore(EntityKind::Edge, Name::numbered(None, Token::Line, 1));
-    /// let piece = MeowBoundary { piece: edge, continuity: ContinuityLevel::G1 };
+    /// let piece = MeowBoundary { piece: edge, continuity: Continuity::G1 };
     /// let meow = MeowNurbsFeature::new(name.clone(), vec![piece.clone()], Vec::new(), 0.5);
     /// assert_eq!(meow.header().name(), &name);
     /// assert_eq!((meow.boundary(), meow.guides(), meow.strength()), (&[piece][..], &[][..], 0.5));
@@ -170,7 +170,7 @@ impl MeowNurbsFeature {
         if !in_range {
             return Err(FeatureError::Parameter(ParameterError::StrengthOutOfRange { strength }));
         }
-        let mut hits: Vec<(Located, ContinuityLevel)> = Vec::new();
+        let mut hits: Vec<(Located, Continuity)> = Vec::new();
         for (index, piece) in self.boundary.iter().enumerate() {
             for hit in ctx.resolve_among(index, &Self::KINDS, Need::Many)?.hits {
                 if !hits.iter().any(|&(h, _)| h == hit) {

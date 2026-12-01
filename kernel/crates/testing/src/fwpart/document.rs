@@ -1,7 +1,7 @@
 //! Reading the features of a part file of the earlier code base: the values of a feature, its references and the
 //! block `located` that the earlier code base adds to it (see the parent module).
 
-use pm_analysis::ContinuityLevel;
+use pm_geometry::Continuity;
 use pm_numerics::Vec3;
 use serde_json::Value;
 
@@ -28,7 +28,7 @@ pub(super) struct OldEdge {
     /// regeneration only takes to choose among the edges of its faces and which may lie off the edge.
     pub at: Vec3,
     /// The continuity a fill asks for along the edge, if the reference gives one.
-    pub continuity: Option<ContinuityLevel>,
+    pub continuity: Option<Continuity>,
 }
 
 impl<'a> OldFeature<'a> {
@@ -193,12 +193,12 @@ pub(super) fn vec3(value: &Value) -> Option<Vec3> {
 ///
 /// # Errors
 /// [`TranslationError::Unsupported`] for another name.
-pub(super) fn continuity(name: &str) -> Result<ContinuityLevel, TranslationError> {
+pub(super) fn continuity(name: &str) -> Result<Continuity, TranslationError> {
     match name {
-        "G0" => Ok(ContinuityLevel::G0),
-        "G1" => Ok(ContinuityLevel::G1),
-        "G2" => Ok(ContinuityLevel::G2),
-        "G3" => Ok(ContinuityLevel::G3),
+        "G0" => Ok(Continuity::G0),
+        "G1" => Ok(Continuity::G1),
+        "G2" => Ok(Continuity::G2),
+        "G3" => Ok(Continuity::G3),
         other => Err(TranslationError::Unsupported(format!("the continuity {other}"))),
     }
 }
@@ -241,7 +241,7 @@ mod tests {
         let edge = old_edge(&value).expect("an edge reference");
         assert_eq!(edge.faces, ["F2.C1", "F2.S.e1"]);
         assert_eq!(edge.at, Vec3::new(1.0, 2.0, 3.0));
-        assert_eq!(edge.continuity, Some(ContinuityLevel::G2));
+        assert_eq!(edge.continuity, Some(Continuity::G2));
         let plain = old_edge(&serde_json::json!({"faces": ["F2.C1"], "at": [0, 0, 0]})).expect("an edge reference");
         assert_eq!(plain.continuity, None);
         // The middle of the edge the old regeneration resolved goes before the point of the reference.

@@ -5,7 +5,6 @@
 //! need not orient a sheet alike, so the side is carried by the normals: the block `located` gives the old normal at
 //! points of the sheet or the face, and where the face of this kernel there faces the other way, the side is turned.
 
-use pm_analysis::ContinuityLevel;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::FaceAlgorithmsEdgeRef;
 use pm_features::Located;
@@ -15,6 +14,7 @@ use pm_features::{
     PlanarSurfaceFeature, ThickenFeature, ThickenSide, TrimKeep, TrimSurfaceFeature, TrimTool,
 };
 use pm_geometric_algorithms::GeometricAlgorithmsSurface;
+use pm_geometry::Continuity;
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance};
 use pm_operations::MEOW_STRENGTH_DEFAULT;
@@ -175,8 +175,8 @@ impl Builder {
     }
 
     /// The continuity of the old feature `f` as a whole: `continuity`, G0 where it gives none.
-    fn feature_continuity(f: &OldFeature<'_>) -> Result<ContinuityLevel, TranslationError> {
-        f.text("continuity").map_or(Ok(ContinuityLevel::G0), continuity)
+    fn feature_continuity(f: &OldFeature<'_>) -> Result<Continuity, TranslationError> {
+        f.text("continuity").map_or(Ok(Continuity::G0), continuity)
     }
 
     /// An old `fill` as a meowNURBS through its edges (each with its continuity, else the feature's) and curves of
@@ -189,7 +189,7 @@ impl Builder {
             let piece = self.curve(f, entry)?;
             let is_curve = entry.get("kind").and_then(Value::as_str) == Some("sketchCurve");
             let continuity = match entry.get("continuity").and_then(Value::as_str) {
-                _ if is_curve => ContinuityLevel::G0,
+                _ if is_curve => Continuity::G0,
                 Some(c) => continuity(c)?,
                 None => default,
             };
@@ -380,7 +380,7 @@ impl Builder {
         let default = Builder::feature_continuity(f)?;
         let spec = f.edges("edges")?;
         let (guides, strength) = self.guides(f)?;
-        let continuity_of = |state: &pm_features::State, e: EdgeId| -> ContinuityLevel {
+        let continuity_of = |state: &pm_features::State, e: EdgeId| -> Continuity {
             let reach = locate::reach(state);
             spec.iter()
                 .filter(|s| s.continuity.is_some())

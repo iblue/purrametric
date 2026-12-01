@@ -1,14 +1,14 @@
 //! Tests of the continuity across edges on two squares hinged at a shared edge: flat, kinked a little, folded to a
 //! corner, and the open edges of one square.
 
-use pm_geometry::{Curve, Frame, Line, Line2, PCurve, Plane, Surface};
+use pm_geometry::{Continuity, Curve, Frame, Line, Line2, PCurve, Plane, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, cos, sin};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
-use crate::{ContinuityLevel, ContinuityStatus, ContinuityTolerances, EdgeKind};
+use crate::{ContinuityStatus, ContinuityTolerances, EdgeKind};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -110,7 +110,7 @@ fn hinge(fold: f64) -> (World, EdgeId, EdgeId) {
 #[test]
 fn a_flat_sheet_joins_continuously_at_every_level() {
     let (world, shared, _) = hinge(0.0);
-    let result = world.continuity(&[shared], ContinuityLevel::G3, &tolerances(), 8);
+    let result = world.continuity(&[shared], Continuity::G3, &tolerances(), 8);
     let edge = result[0].as_ref().expect("measured");
     assert_eq!(edge.kind, EdgeKind::Judged);
     assert_eq!(edge.status, Some(ContinuityStatus::Ok));
@@ -130,17 +130,17 @@ fn a_slight_kink_warns_or_fails_at_g1_by_its_angle() {
     // 0.2° is twice the tolerance: a warning; 1° is ten times: a failure. G0 holds either way.
     for (fold, status) in [(0.2_f64, ContinuityStatus::Warn), (1.0, ContinuityStatus::Fail)] {
         let (world, shared, _) = hinge(fold.to_radians());
-        let result = world.continuity(&[shared], ContinuityLevel::G2, &tolerances(), 4);
+        let result = world.continuity(&[shared], Continuity::G2, &tolerances(), 4);
         let edge = result[0].as_ref().expect("measured");
         assert_eq!(edge.kind, EdgeKind::Judged);
         assert_eq!(edge.status, Some(status));
         let worst = edge.worst.expect("judged");
-        assert_eq!(worst.level, ContinuityLevel::G1);
+        assert_eq!(worst.level, Continuity::G1);
         assert!((worst.value - fold.to_radians()).abs() < 1e-9);
         assert!((edge.max[1].expect("G0 holds") - fold.to_radians()).abs() < 1e-9);
         assert!(edge.max[0].expect("a gap") < 1e-12);
         // Judged only up to G0, the kink passes.
-        let lenient = world.continuity(&[shared], ContinuityLevel::G0, &tolerances(), 4);
+        let lenient = world.continuity(&[shared], Continuity::G0, &tolerances(), 4);
         assert_eq!(
             lenient[0].as_ref().expect("measured").status,
             Some(ContinuityStatus::Ok)
@@ -152,7 +152,7 @@ fn a_slight_kink_warns_or_fails_at_g1_by_its_angle() {
 #[test]
 fn a_fold_is_a_corner_and_a_single_face_leaves_its_edge_open() {
     let (world, shared, open) = hinge(std::f64::consts::FRAC_PI_2);
-    let result = world.continuity(&[shared, open], ContinuityLevel::G1, &tolerances(), 4);
+    let result = world.continuity(&[shared, open], Continuity::G1, &tolerances(), 4);
     let corner = result[0].as_ref().expect("measured");
     assert_eq!(
         (corner.kind, corner.status, corner.worst),

@@ -319,7 +319,7 @@ pub(super) fn corners_of(
     (0..chain.len())
         .filter(|&i| {
             let (a, b) = (&chain[prev[i]], &chain[i]);
-            a.continuity != MeowContinuity::G0 && b.continuity != MeowContinuity::G0 && matches!((normal_at(a, false), normal_at(b, true)), (Some(na), Some(nb)) if na.dot(nb).abs() < cos(Policy::DEFAULT.corner_angle))
+            a.continuity != Continuity::G0 && b.continuity != Continuity::G0 && matches!((normal_at(a, false), normal_at(b, true)), (Some(na), Some(nb)) if na.dot(nb).abs() < cos(Policy::DEFAULT.corner_angle))
         })
         .map(|i| uv_at(i, range(src, &chain[i]).0))
         .collect()

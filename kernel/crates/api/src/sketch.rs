@@ -21,20 +21,21 @@ use pm_protocol::NameId;
 use pm_protocol::feature::BasePlane;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint};
 use pm_protocol::sketch::{
-    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionView,
-    EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView,
-    SketchOp, SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView,
-    SnapPointView, SplineEndsSpec, SplitPlaceSpec,
+    BridgeEndSpec, ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate, DimensionGeometryView,
+    DimensionView, EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView,
+    SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView,
+    SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, Constraint, ControlPointSplineEntity, Derivation, DerivationKind, Derived, DerivedKey,
-    DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FILLET_CREATES,
-    FIRST_YIELDED, FramePlane, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension,
-    PointEntity, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve,
-    SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
+    ArcEntity, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, Derivation, DerivationKind, Derived,
+    DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId,
+    FILLET_CREATES, FIRST_YIELDED, FramePlane, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity,
+    MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis,
+    SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
+use crate::evaluate::kernel_level;
 use crate::names::NameTable;
 use crate::views::default_quality;
 
@@ -168,6 +169,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             | SketchOp::RaiseSplineDegree { entity: r }
             | SketchOp::ConvertSpline { entity: r } => nested.push(*r),
             SketchOp::MergePoints { keep, remove } => nested.extend([*keep, *remove]),
+            SketchOp::Bridge { ends } => nested.extend(ends.iter().flat_map(|end| [end.curve, end.end])),
             SketchOp::Split { entity, at } => {
                 let (Ok(()), Ok(_)) = (collect(entity), split_place_of(at, &mut collect));
             }
@@ -418,6 +420,19 @@ impl<'a> Translation<'a> {
                 near: Vec3::from(*position),
             },
             SketchOp::RaiseSplineDegree { entity } => SketchEdit::RaiseSplineDegree { entity: r(entity)? },
+            SketchOp::Bridge { ends } => {
+                let end = |spec: &BridgeEndSpec| -> Result<BridgeEnd<SketchRef, SketchRef>, Refusal> {
+                    Ok(BridgeEnd {
+                        curve: r(&spec.curve)?,
+                        end: r(&spec.end)?,
+                        continuity: kernel_level(spec.continuity),
+                        tension: spec.tension,
+                    })
+                };
+                SketchEdit::Bridge {
+                    ends: [end(&ends[0])?, end(&ends[1])?],
+                }
+            }
             SketchOp::ConvertSpline { entity } => SketchEdit::ConvertSpline { entity: r(entity)? },
             SketchOp::SetValue { constraint, value } => SketchEdit::SetValue {
                 constraint: r(constraint)?,
@@ -935,7 +950,8 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::ShowHandle { .. }
         | SketchOp::InsertSplinePoint { .. }
         | SketchOp::RaiseSplineDegree { .. }
-        | SketchOp::ConvertSpline { .. } => None,
+        | SketchOp::ConvertSpline { .. }
+        | SketchOp::Bridge { .. } => None,
     }
 }
 
@@ -1345,6 +1361,13 @@ fn constraint_of<R, Q: Clone, X>(
             circle: r(circle)?,
             value: *value,
         }),
+        S::DistanceRatio { a, b, c, d, value } => Constraint::Value(V::DistanceRatio {
+            a: r(a)?,
+            b: r(b)?,
+            c: r(c)?,
+            d: r(d)?,
+            value: *value,
+        }),
         S::ArcAngle { arc, value } => Constraint::Value(V::ArcAngle {
             arc: r(arc)?,
             value: *value,
@@ -1464,6 +1487,13 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
             },
             V::Diameter { circle, value } => S::Diameter {
                 circle: r(circle),
+                value: *value,
+            },
+            V::DistanceRatio { a, b, c, d, value } => S::DistanceRatio {
+                a: r(a),
+                b: r(b),
+                c: r(c),
+                d: r(d),
                 value: *value,
             },
             V::ArcAngle { arc, value } => S::ArcAngle {

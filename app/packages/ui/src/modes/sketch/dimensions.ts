@@ -50,7 +50,7 @@ export const DEFAULT_OFFSET = 5;
 /** A dimension about to be added or changed, with its current value. */
 export interface DimensionDraft {
   readonly target: DimensionTarget;
-  readonly unit: 'length' | 'angle';
+  readonly unit: 'length' | 'angle' | 'factor';
   /** The values the editor accepts (the size of a distance of an offset, whose sign is its side). */
   readonly range: ValueRange;
   /** The current value on the wire: millimetres or radians. */
@@ -62,9 +62,24 @@ export function isDimension(constraint: ViewConstraint): constraint is ValueCons
   return 'value' in constraint;
 }
 
-/** The unit a kind of dimension is entered in. */
+/** The unit a kind of dimension is entered in: an angle, a ratio of two lengths as a factor, else a length. */
 export function unitOf(type: ValueConstraint['type']): DimensionDraft['unit'] {
-  return type === 'angle' || type === 'arcAngle' ? 'angle' : 'length';
+  switch (type) {
+    case 'angle':
+    case 'arcAngle':
+      return 'angle';
+    case 'distanceRatio':
+      return 'factor';
+    case 'pointPointDistance':
+    case 'horizontalDistance':
+    case 'verticalDistance':
+    case 'depthDistance':
+    case 'pointLineDistance':
+    case 'lineLineDistance':
+    case 'radius':
+    case 'diameter':
+      return 'length';
+  }
 }
 
 /**
@@ -86,6 +101,7 @@ export function rangeOf(type: ValueConstraint['type']): ValueRange {
     case 'lineLineDistance':
     case 'radius':
     case 'diameter':
+    case 'distanceRatio':
       return 'positive';
   }
 }
@@ -226,6 +242,8 @@ export function dimensionOnRefs(constraint: ValueConstraint): NewDimension {
       return { ...constraint, circle: r(constraint.circle) };
     case 'arcAngle':
       return { ...constraint, arc: r(constraint.arc) };
+    case 'distanceRatio':
+      return { ...constraint, a: r(constraint.a), b: r(constraint.b), c: r(constraint.c), d: r(constraint.d) };
   }
 }
 

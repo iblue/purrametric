@@ -286,6 +286,20 @@ pub enum ValueConstraint<P, E> {
         /// The opening angle in (0, 2π).
         value: f64,
     },
+    /// The distance from `a` to `b` as a multiple of the distance from `c` to `d`, e.g. the tension of an end of a
+    /// bridge: its first leg over the chord between its ends.
+    DistanceRatio {
+        /// The start of the measured distance.
+        a: P,
+        /// The end of the measured distance.
+        b: P,
+        /// The start of the reference distance.
+        c: P,
+        /// The end of the reference distance.
+        d: P,
+        /// The ratio, > 0.
+        value: f64,
+    },
 }
 
 impl<P: Clone, E: Clone> Constraint<P, E> {
@@ -427,6 +441,13 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                     arc: entity(arc)?,
                     value: *value,
                 },
+                V::DistanceRatio { a, b, c, d, value } => V::DistanceRatio {
+                    a: point(a)?,
+                    b: point(b)?,
+                    c: point(c)?,
+                    d: point(d)?,
+                    value: *value,
+                },
             }),
         })
     }
@@ -481,7 +502,8 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                 | ValueConstraint::Angle { value, .. }
                 | ValueConstraint::Radius { value, .. }
                 | ValueConstraint::Diameter { value, .. }
-                | ValueConstraint::ArcAngle { value, .. } => *value,
+                | ValueConstraint::ArcAngle { value, .. }
+                | ValueConstraint::DistanceRatio { value, .. } => *value,
             }),
         }
     }
@@ -503,7 +525,8 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
             | ValueConstraint::Angle { value: slot, .. }
             | ValueConstraint::Radius { value: slot, .. }
             | ValueConstraint::Diameter { value: slot, .. }
-            | ValueConstraint::ArcAngle { value: slot, .. } => *slot = value,
+            | ValueConstraint::ArcAngle { value: slot, .. }
+            | ValueConstraint::DistanceRatio { value: slot, .. } => *slot = value,
         }
         Some(changed)
     }
@@ -520,7 +543,9 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
             | ValueConstraint::HorizontalDistance { .. }
             | ValueConstraint::VerticalDistance { .. }
             | ValueConstraint::DepthDistance { .. } => ValueRange::NonNegative,
-            ValueConstraint::Radius { .. } | ValueConstraint::Diameter { .. } => ValueRange::Positive,
+            ValueConstraint::Radius { .. }
+            | ValueConstraint::Diameter { .. }
+            | ValueConstraint::DistanceRatio { .. } => ValueRange::Positive,
             ValueConstraint::Angle { .. } => ValueRange::HalfTurn,
             ValueConstraint::ArcAngle { .. } => ValueRange::BelowFullTurn,
         })

@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::envelope::{F32Buffer, U32Buffer};
+use crate::measure::ContinuityLevel;
 use crate::name::NameId;
 
 /// An operation on the open sketch, one per structural editing method of the kernel's sketch. Dragging is not an
@@ -139,6 +140,13 @@ pub enum SketchOp {
     ConvertSpline {
         /// The spline.
         entity: SketchRef,
+    },
+    /// Join two ends of curves by a bridge: a spline by control points of the degree k₀ + k₁ + 1 for the continuities
+    /// Gk₀ and Gk₁ at its ends, which continues the curves there and is held to them by constraints (per end of G1 or
+    /// more that of its continuity and its tension). Creates the spline, its new points, its legs and its constraints.
+    Bridge {
+        /// The two ends.
+        ends: [BridgeEndSpec; 2],
     },
     /// Change the value of a dimension; the constraint keeps its name.
     SetValue {
@@ -828,6 +836,20 @@ pub enum ConstraintSpec<R> {
         /// The opening angle in radians.
         value: f64,
     },
+    /// The distance from `a` to `b` as a multiple of the distance from `c` to `d`, e.g. the tension of an end of a
+    /// bridge: its first leg over the chord between its ends. Its dimension lies along the measured distance.
+    DistanceRatio {
+        /// The start of the measured distance.
+        a: R,
+        /// The end of the measured distance.
+        b: R,
+        /// The start of the reference distance.
+        c: R,
+        /// The end of the reference distance.
+        d: R,
+        /// The ratio, above 0.
+        value: f64,
+    },
 }
 
 /// The space a sketch lies in.
@@ -944,6 +966,23 @@ pub struct SketchEntityView {
     pub polylines: Vec<F32Buffer>,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
+}
+
+/// One end of a bridge.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BridgeEndSpec {
+    /// The curve the bridge continues: a line, an arc, a curve taken from the model or a spline by control points (of
+    /// G0 any curve with ends).
+    pub curve: SketchRef,
+    /// The end point of the curve the bridge starts at.
+    pub end: SketchRef,
+    /// The continuity with the curve there.
+    pub continuity: ContinuityLevel,
+    /// The tension of an end of G1 or more, above 0: its first leg over the chord between the ends of the bridge,
+    /// times its degree, so that 1 spreads the control points of a straight bridge evenly; a G0 end takes none.
+    pub tension: f64,
 }
 
 /// A constraint of the open sketch.

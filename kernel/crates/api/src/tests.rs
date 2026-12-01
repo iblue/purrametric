@@ -8978,6 +8978,93 @@ fn a_spline_by_control_points_arrives_with_its_polygon_and_its_pieces_survive_th
 }
 
 #[test]
+fn a_bridge_arrives_over_the_wire_and_its_constraints_survive_the_part_file() {
+    use pm_protocol::measure::ContinuityLevel;
+    use pm_protocol::sketch::BridgeEndSpec;
+
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    }));
+    let mut ops: Vec<SketchOp> = [[-8.0, 1.0], [0.0, 0.0], [10.0, 3.0], [16.0, 6.0]]
+        .iter()
+        .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
+        .collect();
+    for (start, end) in [(0, 1), (2, 3)] {
+        ops.push(SketchOp::AddEntity {
+            geometry: EntitySpec::Line {
+                start: created(start),
+                end: created(end),
+            },
+            construction: false,
+        });
+    }
+    let end = |curve, end, continuity| BridgeEndSpec {
+        curve: created(curve),
+        end: created(end),
+        continuity,
+        tension: 1.0,
+    };
+    ops.push(SketchOp::Bridge {
+        ends: [end(4, 1, ContinuityLevel::G1), end(5, 2, ContinuityLevel::G2)],
+    });
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    // A spline of degree 1 + 2 + 1 = 4, tangent at one end and curvature continuous at the other, each with its tension.
+    let degree = drawn.entities.iter().find_map(|e| match &e.geometry {
+        EntitySpec::ControlPointSpline { degree, .. } => Some(*degree),
+        _ => None,
+    });
+    assert_eq!(degree, Some(4));
+    let kinds = |view: &SketchView| {
+        let mut kinds: Vec<String> = view
+            .constraints
+            .iter()
+            .map(|c| {
+                format!("{:?}", c.constraint)
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
+        kinds.sort();
+        kinds
+    };
+    assert_eq!(
+        kinds(&drawn),
+        ["CurvatureContinuous", "DistanceRatio", "DistanceRatio", "Tangent"].map(String::from)
+    );
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    fresh.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+    let (again, _) = sketch(fresh.send(RequestBody::OpenSketch {
+        feature: opened.features[0].name,
+        quality: None,
+    }));
+    assert_eq!(kinds(&again), kinds(&drawn));
+}
+
+#[test]
 fn a_file_with_a_derivative_at_the_end_of_a_spline_opens_with_a_handle_there() {
     // A file written before a spline had handles keeps the derivative at its end: read, it is a handle a third of it
     // before the end, with its leg, and the spline keeps its shape.
