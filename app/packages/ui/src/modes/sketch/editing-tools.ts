@@ -1,5 +1,5 @@
-// The tools that work on what exists: selecting and dragging, trimming, splitting, extending, inserting a point into a
-// spline, and dimensioning.
+// The tools that work on what exists: selecting and dragging, trimming, splitting, extending, bridging the ends of two
+// curves, inserting a point into a spline, and dimensioning.
 import type { NameId } from '@purrametric/protocol';
 import { named, type Op, type Ref, SketchBatch, type SketchPosition } from '@purrametric/store';
 import { type ScreenPoint, staysClick, vec3 } from '@purrametric/viewer/api';
@@ -13,8 +13,8 @@ import {
   OFFSET_PAGE,
   placementOps,
 } from './dimensions';
-import { norm, onPlane, sub } from './planar';
 import {
+  curveEnds,
   entityPoints,
   hasTwoEnds,
   isCorner,
@@ -26,6 +26,7 @@ import {
 } from './sketch-model';
 import type { SketchHit, Snap } from './snap';
 import {
+  type BridgeEndOptions,
   NO_PREVIEW,
   relate,
   send,
@@ -384,7 +385,7 @@ export const FILLET_TOOL: SketchTool<FilletState> = {
   marksSnap: ({ corner }) => corner,
 };
 
-/** An end of a line or an arc of the sketch. */
+/** An end of a curve of the sketch. */
 interface PickedEnd {
   readonly entity: NameId;
   /** The point at that end. */
@@ -400,14 +401,21 @@ export interface ExtendState {
 const NO_END: ExtendState = { picked: null, target: null };
 
 /**
- * The end of a line or an arc that is meant under the pointer: of a curve its end nearer to the pointer; at a point of
- * the sketch that of the only line or arc that ends there. None if no end is meant.
+ * The end of a curve of the sketch of a kind `takes` that is meant under the pointer (see `curveEnds`): of a curve hit
+ * its end nearer to where it is hit; at a point of the sketch that of the only such curve that ends there. None if no
+ * end is meant.
+ *
+ * # Cost
+ * O(entities) for a point, O(1) for a curve.
  */
-function pickedEnd(hit: SketchHit | null, lookup: SketchLookup): PickedEnd | null {
+function pickedEnd(
+  hit: SketchHit | null,
+  lookup: SketchLookup,
+  takes: (geometry: ViewGeometry) => boolean,
+): PickedEnd | null {
+  const endsOf = (geometry: ViewGeometry) => (takes(geometry) ? curveEnds(geometry) : null);
   if (hit?.kind === 'point') {
-    const ending = lookup.sketch.entities.filter(
-      ({ geometry }) => isExtendable(geometry) && (geometry.start === hit.name || geometry.end === hit.name),
-    );
+    const ending = lookup.sketch.entities.filter(({ geometry }) => endsOf(geometry)?.includes(hit.name) === true);
     const [entity] = ending;
     return entity && ending.length === 1 ? { entity: entity.name, end: hit.name } : null;
   }
@@ -415,14 +423,16 @@ function pickedEnd(hit: SketchHit | null, lookup: SketchLookup): PickedEnd | nul
     return null;
   }
   const geometry = lookup.entity(hit.name)?.geometry;
-  if (!geometry || !isExtendable(geometry)) {
+  const ends = geometry && endsOf(geometry);
+  if (!ends) {
     return null;
   }
   const distance = (point: NameId) => {
     const at = lookup.position(point);
-    return at ? norm(sub(onPlane(at), onPlane(hit.position))) : Infinity;
+    return at ? vec3.length(vec3.sub(at, hit.position)) : Infinity;
   };
-  return { entity: hit.name, end: distance(geometry.start) < distance(geometry.end) ? geometry.start : geometry.end };
+  const [start, end] = ends;
+  return { entity: hit.name, end: distance(start) < distance(end) ? start : end };
 }
 
 /**
@@ -471,7 +481,7 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
         const batch = extendBatch(next);
         return batch
           ? { state: next, effects: [send(batch)] }
-          : { state: { picked: pickedEnd(hit, lookup) ?? state.picked, target: null }, effects: [] };
+          : { state: { picked: pickedEnd(hit, lookup, isExtendable) ?? state.picked, target: null }, effects: [] };
       }
       case 'up':
       case 'doubleClick':
@@ -483,6 +493,90 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
   },
   draft: (state) => extendBatch(state),
   preview: ({ picked }) => (picked ? { ...NO_PREVIEW, picked: [picked.entity, picked.end] } : NO_PREVIEW),
+  anchor: () => null,
+  marksSnap: () => false,
+};
+
+/**
+ * The state of the bridge tool: the end picked first, and the end under the pointer that a click would pick second.
+ */
+export interface BridgeState {
+  readonly first: PickedEnd | null;
+  readonly second: PickedEnd | null;
+}
+
+const NO_BRIDGE: BridgeState = { first: null, second: null };
+
+/** Whether two picks are the same end of the same curve. */
+function sameEnd(a: PickedEnd, b: PickedEnd): boolean {
+  return a.entity === b.entity && a.end === b.end;
+}
+
+/**
+ * The second end of a bridge the pointer means: an end of a curve with two ends (see `pickedEnd`) other than the first
+ * end; none before the first end is picked.
+ */
+function secondEnd(first: PickedEnd | null, hit: SketchHit | null, lookup: SketchLookup): PickedEnd | null {
+  if (first === null) {
+    return null;
+  }
+  const end = pickedEnd(hit, lookup, hasTwoEnds);
+  return end && !sameEnd(end, first) ? end : null;
+}
+
+/** A picked end of a bridge with the options of the page for it, as the operation takes it. */
+function bridgeEndSpec({ entity, end }: PickedEnd, { continuity, tension }: BridgeEndOptions) {
+  return { curve: named(entity), end: named(end), continuity, tension };
+}
+
+/** The batch of the bridge between the two picked ends, with the options of the page; none before both are known. */
+function bridgeBatch({ first, second }: BridgeState, context: ToolContext): SketchBatch | null {
+  if (first === null || second === null) {
+    return null;
+  }
+  const [firstOptions, secondOptions] = context.bridgeEnds;
+  const batch = new SketchBatch();
+  batch.add({ type: 'bridge', ends: [bridgeEndSpec(first, firstOptions), bridgeEndSpec(second, secondOptions)] });
+  return batch;
+}
+
+/**
+ * Bridges the ends of two curves of the sketch: the first click picks an end of a curve with two ends (see
+ * `pickedEnd`), the second click the other, with a preview of the kernel of the bridge to the end under the pointer;
+ * the second click makes the bridge with the continuity and the tension of each end that the page sets, and the tool
+ * is ready for the next. The kernel decides which curves take which continuity and refuses the others. A click on the
+ * first end again, or on nothing, picks nothing. Escape drops the first end, then the tool.
+ */
+export const BRIDGE_TOOL: SketchTool<BridgeState> = {
+  id: 'bridge',
+  initial: () => NO_BRIDGE,
+  handle(state, event, context): ToolStep<BridgeState> {
+    switch (event.type) {
+      case 'escape':
+        return { state: NO_BRIDGE, effects: state.first ? [] : [{ type: 'exitTool' }] };
+      case 'applied':
+        return { state: NO_BRIDGE, effects: [] };
+      case 'move':
+        return { state: { ...state, second: secondEnd(state.first, event.input.hit, context.lookup) }, effects: [] };
+      case 'down': {
+        const { hit } = event.input;
+        if (state.first === null) {
+          return { state: { first: pickedEnd(hit, context.lookup, hasTwoEnds), second: null }, effects: [] };
+        }
+        const next = { ...state, second: secondEnd(state.first, hit, context.lookup) };
+        const batch = bridgeBatch(next, context);
+        return { state: next, effects: batch ? [send(batch)] : [] };
+      }
+      case 'up':
+      case 'doubleClick':
+      case 'enter':
+      case 'refused':
+      case 'candidates':
+        return { state, effects: [] };
+    }
+  },
+  draft: (state, _cursor, context) => bridgeBatch(state, context),
+  preview: ({ first }) => (first ? { ...NO_PREVIEW, picked: [first.entity, first.end] } : NO_PREVIEW),
   anchor: () => null,
   marksSnap: () => false,
 };

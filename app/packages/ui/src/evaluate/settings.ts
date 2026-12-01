@@ -11,6 +11,8 @@ import {
 } from '@purrametric/viewer/api';
 
 import { RIGHT_ANGLE, wireValue } from '../features/expression';
+import type { ChoiceOption } from '../features/fields';
+import type { MessageKey } from '../i18n/i18n';
 
 /** A range of whole numbers a setting may take, both ends included. */
 export interface CountRange {
@@ -219,6 +221,20 @@ export const CURVATURE_QUANTITIES: readonly CurvatureQuantity[] = ['gaussian', '
 
 /** The levels of continuity, lowest first. */
 export const CONTINUITY_LEVELS: readonly ContinuityLevel[] = ['G0', 'G1', 'G2', 'G3'];
+
+/** The name of each level of continuity with what it holds (e.g. `G1 – tangent`), as a choice of it shows it. */
+export const CONTINUITY_NAMES: Readonly<Record<ContinuityLevel, MessageKey>> = {
+  G0: 'continuity.name.G0',
+  G1: 'continuity.name.G1',
+  G2: 'continuity.name.G2',
+  G3: 'continuity.name.G3',
+};
+
+/** The options of a choice of a level of continuity, lowest first. */
+export const CONTINUITY_OPTIONS: readonly ChoiceOption<ContinuityLevel>[] = CONTINUITY_LEVELS.map((value) => ({
+  value,
+  label: CONTINUITY_NAMES[value],
+}));
 
 /** The stored display settings, each field checked; a number of the lighting must lie in its range. */
 function displayOf(stored: unknown): DisplaySettings {

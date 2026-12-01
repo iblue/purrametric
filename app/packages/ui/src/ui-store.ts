@@ -18,6 +18,8 @@ import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
 import type { WorkPlane } from './modes/sketch/space';
 import {
+  type BridgeEndOptions,
+  DEFAULT_BRIDGE_END,
   DEFAULT_FILLET_RADIUS,
   DEFAULT_POLYGON_SIDES,
   DEFAULT_SPLINE_DEGREE,
@@ -132,6 +134,8 @@ export interface UiState {
   readonly splineDegree: number;
   /** The radius of the fillet tool, in mm. */
   readonly filletRadius: number;
+  /** The options of the first and the second end of the bridge tool. */
+  readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
   /** The work plane new positions of a 3D sketch go on, unless it is seen edge-on; Tab steps through them. */
   readonly workPlane: WorkPlane;
   /** Whether the open sketch shows its grid. */
@@ -426,6 +430,7 @@ export function createUiStore(
     polygonSides: DEFAULT_POLYGON_SIDES,
     splineDegree: DEFAULT_SPLINE_DEGREE,
     filletRadius: DEFAULT_FILLET_RADIUS,
+    bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
     workPlane: 'xy',
     gridShown: false,
     gridSnap: false,

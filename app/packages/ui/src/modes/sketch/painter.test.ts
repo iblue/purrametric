@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 
 import { hoveredNames, paintSketch, type SketchLabels } from './painter';
 import { boxesOverlap } from './screen-index';
-import { TEST_SKETCH } from './sketch.fixture';
+import { translate } from '../../i18n/i18n';
+import { sketchLabels } from './labels';
+import { RATIO, RATIO_SKETCH, TEST_SKETCH } from './sketch.fixture';
 import type { Snap, SnapTarget } from './snap';
 import { NO_PREVIEW } from './tools';
 
@@ -167,6 +169,48 @@ describe('the labels of constraints', () => {
         expect(boxesOverlap(a.box, b.box)).toBe(false);
       }
     }
+  });
+});
+
+describe('a distance ratio', () => {
+  it('is drawn as a dimension along its measured distance, with its factor in the label at its place', () => {
+    const texts: string[] = [];
+    const lines: { x: number; y: number }[][] = [];
+    let path: { x: number; y: number }[] = [];
+    const context = silentContext({
+      measureText: () => ({ width: 0 }),
+      fillText: (text: string) => texts.push(text),
+      beginPath: () => {
+        path = [];
+      },
+      moveTo: (x: number, y: number) => path.push({ x, y }),
+      lineTo: (x: number, y: number) => path.push({ x, y }),
+      stroke: () => lines.push(path),
+    });
+    const { labels } = paintSketch(
+      { ...OVERLAY, context },
+      {
+        sketch: RATIO_SKETCH,
+        frame: RATIO_SKETCH.frame,
+        selection: new Set(),
+        hover: null,
+        preview: NO_PREVIEW,
+        labels: sketchLabels('en'),
+        originShown: false,
+        snapPoints: [],
+        snap: null,
+        grid: null,
+        workPlane: null,
+        facing: [0, 0, 1],
+      },
+    );
+    expect(texts).toContain(translate('en', 'dimension.ratio', { value: 0.5 }));
+    // The label lies at its anchor and offset, (5, -3), and the dimension line runs along y = -3 from x = 0 to 10.
+    const box = labels.find((label) => label.constraint === RATIO)?.box;
+    expect(box && box.left <= 5 && 5 <= box.right && box.top <= -3 && -3 <= box.bottom).toBe(true);
+    expect(lines.some((line) => line.some(({ x, y }) => x === 0 && y === -3) && line.some(({ x }) => x === 10))).toBe(
+      true,
+    );
   });
 });
 

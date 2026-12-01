@@ -287,6 +287,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'mehr. Der Spline behält seine Form.',
   'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
   'tip.tool.fillet': 'Die Ecke zweier Linien durch einen Bogen abrunden, der beide berührt.',
+  'tip.tool.bridge':
+    'Die Enden zweier Kurven durch einen Spline verbinden, der beide mit gewählter Stetigkeit und Spannung fortsetzt.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
   'tip.constraint.vertical': 'Linien senkrecht machen oder Punkte übereinander bringen.',
   'tip.constraint.depth': 'Linien entlang z legen oder Punkte entlang z hintereinander bringen (3D-Skizze).',
@@ -334,6 +336,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.insertSplinePoint': 'Splinepunkt einfügen',
   'tool.extend': 'Verlängern',
   'tool.fillet': 'Skizzenverrundung',
+  'tool.bridge': 'Brückenkurve',
 
   'constraint.horizontal': 'Waagerecht',
   'constraint.vertical': 'Senkrecht',
@@ -446,6 +449,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.polygonSides': 'Seiten',
   'sketch.splineDegree': 'Grad',
   'sketch.filletRadius': 'Radius',
+  'sketch.bridgeContinuity1': 'Stetigkeit an Ende 1',
+  'sketch.bridgeTension1': 'Spannung an Ende 1',
+  'sketch.bridgeContinuity2': 'Stetigkeit an Ende 2',
+  'sketch.bridgeTension2': 'Spannung an Ende 2',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Schrift',
   'sketch.textHeight': 'Höhe',
@@ -784,10 +791,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'meowNurbs.continuity': 'Stetigkeit',
   'meowNurbs.allEdges': 'Alle Kanten',
   'meowNurbs.mixed': 'Gemischt',
-  'meowNurbs.cont.G0': 'G0 – Position',
-  'meowNurbs.cont.G1': 'G1 – Tangente',
-  'meowNurbs.cont.G2': 'G2 – Krümmung',
-  'meowNurbs.cont.G3': 'G3 – Krümmungsverlauf',
+  'continuity.name.G0': 'G0 – Position',
+  'continuity.name.G1': 'G1 – Tangente',
+  'continuity.name.G2': 'G2 – Krümmung',
+  'continuity.name.G3': 'G3 – Krümmungsverlauf',
   'meowNurbs.tag.G0': 'G0',
   'meowNurbs.tag.G1': 'G1',
   'meowNurbs.tag.G2': 'G2',
@@ -947,6 +954,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.fillet': 'Eine Ecke klicken, an der zwei Linien enden. Die Ecke bleibt als Punkt auf beiden Linien.',
   'hint.tool.extend':
     'Eine Linie oder einen Bogen nahe dem Ende klicken, das verlängert wird, dann die Kurve, bis zu der es reichen soll.',
+  'hint.tool.bridge':
+    'Eine Kurve nahe dem Ende klicken, an dem die Brücke beginnt, dann eine Kurve nahe dem Ende, zu dem sie führt. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'busy.working': 'Rechnet… {seconds} s',

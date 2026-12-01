@@ -518,6 +518,27 @@ describe('hitTest', () => {
     expect(hitTest({ x: 30, y: 60 }, INDEX, toSketch)).toBeNull();
   });
 
+  it('puts a curve hit on the point of the curve under the pointer where the drawn curve has its positions', () => {
+    // A line of a 3D sketch at the height 5 above the plane the pointer meets, seen from above.
+    const raised: ScreenIndex = {
+      ...INDEX,
+      curves: [
+        {
+          name: LINE_1,
+          screen: [
+            { x: 0, y: 0 },
+            { x: 100, y: 0 },
+          ],
+          positions: [
+            [0, 0, 5],
+            [100, 0, 5],
+          ],
+        },
+      ],
+    };
+    expect(hitTest({ x: 30, y: 1 }, raised, toSketch)).toEqual({ kind: 'curve', name: LINE_1, position: [30, 0, 5] });
+  });
+
   it('finds the origin by its axes, also where a point lies on it', () => {
     expect(hitTest({ x: 1, y: -15 }, INDEX, toSketch)).toEqual({ kind: 'point', name: 50 });
     expect(hitTest({ x: 0, y: 0 }, INDEX, toSketch)).toEqual({ kind: 'point', name: 1 });

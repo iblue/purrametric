@@ -16,6 +16,7 @@ import {
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
 import {
+  BRIDGE_TOOL,
   DIMENSION_TOOL,
   EXTEND_TOOL,
   FILLET_TOOL,
@@ -46,8 +47,8 @@ export const DRAWING_TOOLS: ReadonlySet<SketchToolId> = new Set([
 
 /**
  * The tools a 3D sketch has: those that make what a sketch holds in space (lines, splines of both kinds, points, the
- * fillet of two lines), inserting a point into a spline, and selecting, dragging and dimensioning. The others make or
- * cut shapes of a plane.
+ * fillet of two lines, the bridge of two ends), inserting a point into a spline, and selecting, dragging and
+ * dimensioning. The others make or cut shapes of a plane.
  */
 export const SPATIAL_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'select',
@@ -58,6 +59,7 @@ export const SPATIAL_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'point',
   'dimension',
   'fillet',
+  'bridge',
 ]);
 
 /**
@@ -110,5 +112,7 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(EXTEND_TOOL);
     case 'fillet':
       return instantiate(FILLET_TOOL);
+    case 'bridge':
+      return instantiate(BRIDGE_TOOL);
   }
 }

@@ -85,6 +85,30 @@ export const TEST_SKETCH: Revived<SketchView> = {
   revision: 0,
 };
 
+/** The distance ratio of `RATIO_SKETCH`. */
+export const RATIO = 15;
+
+/**
+ * The test sketch with a distance ratio 15 of 0.5 between the distance from point 1 to point 2 and that from point 3
+ * to point 5, drawn along the first, as the kernel measures it, with its label 3 below its middle.
+ */
+export const RATIO_SKETCH: Revived<SketchView> = {
+  ...TEST_SKETCH,
+  constraints: [
+    ...TEST_SKETCH.constraints,
+    {
+      name: RATIO,
+      constraint: { type: 'distanceRatio', a: 1, b: 2, c: 3, d: 5, value: 0.5 },
+      dimension: {
+        value: 0.5,
+        geometry: { type: 'linear', a: [0, 0, 0], b: [10, 0, 0], axis: null },
+        anchor: [5, 0, 0],
+        label: [0, -3, 0],
+      },
+    },
+  ],
+};
+
 /** The name of the first line (its number differs from its points', so that tests tell them apart). */
 export const LINE_1 = 1000;
 

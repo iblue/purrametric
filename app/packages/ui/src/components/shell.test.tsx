@@ -544,7 +544,7 @@ describe('Shell', () => {
     fireEvent.click(tools.getByRole('button', { name: t('token.MeowNurbs') }));
     expect(draft()).toMatchObject({ spec: { type: 'meowNurbs', boundary: [], guides: [] }, previewMode: 'full' });
     const all = screen.getByRole('combobox', { name: t('meowNurbs.allEdges') });
-    expect(all.querySelector('option:checked')?.textContent).toBe(t('meowNurbs.cont.G0'));
+    expect(all.querySelector('option:checked')?.textContent).toBe(t('continuity.name.G0'));
   });
 
   it('returns to the Surfaces tab when a sketch opened from it closes', async () => {

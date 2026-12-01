@@ -9,9 +9,10 @@ import { useValueEntry } from '../../components/DimensionEditor';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
 import { useNameLabel, useOwnNameLabel, useTranslate, useUi, useUiContext } from '../../context';
-import { CheckField, MeasureField, Section, WholeNumberField } from '../../features/fields';
+import { CONTINUITY_OPTIONS } from '../../evaluate/settings';
+import { CheckField, ChoiceField, MeasureField, Section, WholeNumberField } from '../../features/fields';
 import { requestErrorMessage } from '../../i18n/errors';
-import { formatNumber } from '../../i18n/i18n';
+import { formatNumber, type MessageKey } from '../../i18n/i18n';
 import { Icon } from '../../icons';
 import type { DimensionEditing } from '../../ui-store';
 import type { ModeConfirmation, ModePageProps } from '../mode';
@@ -21,7 +22,54 @@ import { constraintKindKey } from './labels';
 import { constrainedNames, lookupSketch, selectedText } from './sketch-model';
 import { SelectedTextFields, TextDraftFields } from './text-section';
 import { DRAWING_TOOLS } from './tool-registry';
-import { MAX_POLYGON_SIDES, MAX_SPLINE_DEGREE, MIN_POLYGON_SIDES, MIN_SPLINE_DEGREE } from './tools';
+import {
+  type BridgeEndOptions,
+  MAX_POLYGON_SIDES,
+  MAX_SPLINE_DEGREE,
+  MIN_POLYGON_SIDES,
+  MIN_SPLINE_DEGREE,
+} from './tools';
+
+/** The labels of the fields of one end of the bridge. */
+interface BridgeEndLabels {
+  readonly continuity: MessageKey;
+  readonly tension: MessageKey;
+}
+
+/** The labels of the fields of the first and the second end of the bridge. */
+const BRIDGE_END_LABELS: readonly [BridgeEndLabels, BridgeEndLabels] = [
+  { continuity: 'sketch.bridgeContinuity1', tension: 'sketch.bridgeTension1' },
+  { continuity: 'sketch.bridgeContinuity2', tension: 'sketch.bridgeTension2' },
+];
+
+/** Properties of the fields of one end of the bridge. */
+interface BridgeEndFieldsProps {
+  readonly labels: BridgeEndLabels;
+  readonly value: BridgeEndOptions;
+  readonly change: (value: BridgeEndOptions) => void;
+}
+
+/** The continuity of an end of the bridge, and its tension, which only an end of G1 or more has. */
+function BridgeEndFields({ labels, value, change }: BridgeEndFieldsProps) {
+  return (
+    <>
+      <ChoiceField
+        label={labels.continuity}
+        value={value.continuity}
+        options={CONTINUITY_OPTIONS}
+        change={(continuity) => change({ ...value, continuity })}
+      />
+      {value.continuity !== 'G0' && (
+        <MeasureField
+          label={labels.tension}
+          unit="factor"
+          value={value.tension}
+          change={(tension) => change({ ...value, tension })}
+        />
+      )}
+    </>
+  );
+}
 
 function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation }) {
   const t = useTranslate();
@@ -99,6 +147,20 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
             value={uiState.filletRadius}
             change={(filletRadius) => ui.setState({ filletRadius })}
           />
+        )}
+        {tool === 'bridge' && (
+          <>
+            <BridgeEndFields
+              labels={BRIDGE_END_LABELS[0]}
+              value={uiState.bridgeEnds[0]}
+              change={(end) => ui.setState({ bridgeEnds: [end, uiState.bridgeEnds[1]] })}
+            />
+            <BridgeEndFields
+              labels={BRIDGE_END_LABELS[1]}
+              value={uiState.bridgeEnds[1]}
+              change={(end) => ui.setState({ bridgeEnds: [uiState.bridgeEnds[0], end] })}
+            />
+          </>
         )}
         {DRAWING_TOOLS.has(tool) && (
           <CheckField

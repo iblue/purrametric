@@ -344,6 +344,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     polygonSides: ui.getState().polygonSides,
     splineDegree: ui.getState().splineDegree,
     filletRadius: ui.getState().filletRadius,
+    bridgeEnds: ui.getState().bridgeEnds,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), toSketchOf(open)),
   });

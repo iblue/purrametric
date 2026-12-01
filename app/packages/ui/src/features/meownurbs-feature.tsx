@@ -10,7 +10,7 @@ import { useId } from 'react';
 
 import { command, inModel } from '../commands/command';
 import { useAppState, useNameLabel, useTranslate, useUiContext } from '../context';
-import { CONTINUITY_LEVELS } from '../evaluate/settings';
+import { CONTINUITY_LEVELS, CONTINUITY_NAMES, CONTINUITY_OPTIONS } from '../evaluate/settings';
 import type { MessageKey } from '../i18n/i18n';
 import { ChoiceField, MeasureField, Section, SelectionBox } from './fields';
 import {
@@ -36,14 +36,6 @@ export const DEFAULT_MEOW_STRENGTH = 0.5;
 /** The code of the error of a strength outside 0 to 1. */
 const STRENGTH_FAILURE = 'Parameter.StrengthOutOfRange';
 
-/** The text of each level of continuity. */
-const LEVEL_LABELS: Readonly<Record<ContinuityLevel, MessageKey>> = {
-  G0: 'meowNurbs.cont.G0',
-  G1: 'meowNurbs.cont.G1',
-  G2: 'meowNurbs.cont.G2',
-  G3: 'meowNurbs.cont.G3',
-};
-
 /** The text of the tag of each level of continuity in the 3D view. */
 const TAG_TEXTS: Readonly<Record<ContinuityLevel, MessageKey>> = {
   G0: 'meowNurbs.tag.G0',
@@ -51,9 +43,6 @@ const TAG_TEXTS: Readonly<Record<ContinuityLevel, MessageKey>> = {
   G2: 'meowNurbs.tag.G2',
   G3: 'meowNurbs.tag.G3',
 };
-
-/** The options of a choice of a level of continuity. */
-const LEVEL_OPTIONS = CONTINUITY_LEVELS.map((value) => ({ value, label: LEVEL_LABELS[value] }));
 
 /** What the choice for all pieces shows while the pieces have different levels; choosing it changes nothing. */
 const MIXED = 'mixed';
@@ -241,7 +230,7 @@ function PieceRow({ piece, continuity, change }: PieceRowProps) {
         >
           {CONTINUITY_LEVELS.map((level) => (
             <option key={level} value={level}>
-              {t(LEVEL_LABELS[level])}
+              {t(CONTINUITY_NAMES[level])}
             </option>
           ))}
         </select>
@@ -262,7 +251,9 @@ function MeowNurbsPage({ spec, failure, change }: FeaturePageProps<'meowNurbs'>)
         <ChoiceField<ContinuityLevel | typeof MIXED>
           label="meowNurbs.allEdges"
           value={common}
-          options={common === MIXED ? [{ value: MIXED, label: 'meowNurbs.mixed' }, ...LEVEL_OPTIONS] : LEVEL_OPTIONS}
+          options={
+            common === MIXED ? [{ value: MIXED, label: 'meowNurbs.mixed' }, ...CONTINUITY_OPTIONS] : CONTINUITY_OPTIONS
+          }
           change={(level) => {
             if (level !== MIXED) {
               change(withContinuity(spec, level));

@@ -3,7 +3,7 @@
 // call the store or the viewer, so that they are tested by feeding events. Everything one gesture creates (a
 // rectangle with its constraints, a line with the relations its snaps implied) is one batch, one step of the
 // sketch's history.
-import type { NameId, Revived, SketchView } from '@purrametric/protocol';
+import type { ContinuityLevel, NameId, Revived, SketchView } from '@purrametric/protocol';
 import { named, type Op, type Ref, type SketchBatch, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
@@ -35,7 +35,8 @@ export type SketchToolId =
   | 'split'
   | 'insertSplinePoint'
   | 'extend'
-  | 'fillet';
+  | 'fillet'
+  | 'bridge';
 
 /** What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on. */
 export interface LineOrigin {
@@ -137,6 +138,19 @@ export const MAX_SPLINE_DEGREE = 11;
  */
 export const DEFAULT_SPLINE_DEGREE = SPANNING_DEGREE;
 
+/** What the page of the bridge sets for one of its ends: the continuity with the curve there, and the tension. */
+export interface BridgeEndOptions {
+  readonly continuity: ContinuityLevel;
+  /** The tension as the kernel takes it for an end of G1 or more: above 0, 1 its natural value. */
+  readonly tension: number;
+}
+
+/**
+ * The options of an end of a bridge until the user chooses others: tangent, the lowest continuity that makes the bridge
+ * continue the curve, with the natural tension, which spreads the control points of a straight bridge evenly.
+ */
+export const DEFAULT_BRIDGE_END: BridgeEndOptions = { continuity: 'G1', tension: 1 };
+
 /** The height a new text has until the user chooses another, in mm. */
 export const DEFAULT_TEXT_HEIGHT = 10;
 
@@ -152,6 +166,8 @@ export interface ToolContext {
   readonly splineDegree: number;
   /** The radius of the arc the fillet tool rounds a corner with, in mm. */
   readonly filletRadius: number;
+  /** The options of the first and the second end of the bridge the bridge tool makes. */
+  readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
   /** The selected objects. */
   readonly selection: readonly NameId[];
   readonly lookup: SketchLookup;

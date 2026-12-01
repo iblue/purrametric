@@ -20,6 +20,7 @@ import {
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
 import {
+  BRIDGE_TOOL,
   DIMENSION_TOOL,
   EXTEND_TOOL,
   FILLET_TOOL,
@@ -28,12 +29,14 @@ import {
   SPLIT_TOOL,
   TRIM_TOOL,
 } from './editing-tools';
+import { dimensionBatch } from '../../components/DimensionEditor';
 import { NO_OUTSIDE_CURVES } from './guides';
 import { type Candidate, OFFSET_PAGE } from './dimensions';
 import { lookupSketch, type ViewGeometry } from './sketch-model';
-import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
+import { LINE_1, MODEL, MODEL_LOOKUP, RATIO, RATIO_SKETCH, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import {
+  DEFAULT_BRIDGE_END,
   DEFAULT_FILLET_RADIUS,
   DEFAULT_POLYGON_SIDES,
   DEFAULT_SPLINE_DEGREE,
@@ -57,6 +60,7 @@ function context(construction = false): ToolContext {
     polygonSides: DEFAULT_POLYGON_SIDES,
     splineDegree: DEFAULT_SPLINE_DEGREE,
     filletRadius: DEFAULT_FILLET_RADIUS,
+    bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
     lookup: TEST_LOOKUP,
     outside: NO_OUTSIDE_CURVES,
   };
@@ -64,16 +68,7 @@ function context(construction = false): ToolContext {
 
 /** The tools' context with the model before the sketch. */
 function modelContext(): ToolContext {
-  return {
-    construction: false,
-    text: NEW_TEXT,
-    selection: [],
-    polygonSides: DEFAULT_POLYGON_SIDES,
-    splineDegree: DEFAULT_SPLINE_DEGREE,
-    filletRadius: DEFAULT_FILLET_RADIUS,
-    lookup: MODEL_LOOKUP,
-    outside: NO_OUTSIDE_CURVES,
-  };
+  return { ...context(), lookup: MODEL_LOOKUP };
 }
 
 function free(x: number, y: number, inference: Snap['inference'] = null): Snap {
@@ -1027,6 +1022,118 @@ describe('EXTEND_TOOL', () => {
   });
 });
 
+/** A click on line 4, which runs along y = 5 from point 3 at x = 0 to point 5 at x = 10, at x. */
+const nearLine4 = (x: number): ToolEvent => event('down', free(x, 5), { kind: 'curve', name: 4, position: [x, 5, 0] });
+
+/** An end of a bridge as the operation names it. */
+const bridgeEnd = (entity: number, end: number, continuity: 'G0' | 'G1' | 'G2' | 'G3', tension: number) => ({
+  curve: name(entity),
+  end: name(end),
+  continuity,
+  tension,
+});
+
+/** The tools' context with other options of the bridge than the defaults: G2 with tension 1.5, then G0. */
+function bridgeContext(): ToolContext {
+  return {
+    ...context(),
+    bridgeEnds: [
+      { continuity: 'G2', tension: 1.5 },
+      { continuity: 'G0', tension: 1 },
+    ],
+  };
+}
+
+describe('BRIDGE_TOOL', () => {
+  it('bridges the ends nearer to two clicks with the continuity and the tension of the page', () => {
+    const { effects } = run(BRIDGE_TOOL, [near(8), nearLine4(1)], bridgeContext());
+    expect(batch(effects)).toEqual([
+      { type: 'bridge', ends: [bridgeEnd(LINE_1, 2, 'G2', 1.5), bridgeEnd(4, 3, 'G0', 1)] },
+    ]);
+    // The defaults: tangent with the natural tension at both ends.
+    expect(batch(run(BRIDGE_TOOL, [near(1), nearLine4(9)]).effects)).toEqual([
+      {
+        type: 'bridge',
+        ends: [
+          bridgeEnd(LINE_1, 1, DEFAULT_BRIDGE_END.continuity, DEFAULT_BRIDGE_END.tension),
+          bridgeEnd(4, 5, DEFAULT_BRIDGE_END.continuity, DEFAULT_BRIDGE_END.tension),
+        ],
+      },
+    ]);
+  });
+
+  it('picks an end by its point where only one curve with ends ends there, and none of a circle', () => {
+    const arcEnd = event('down', free(28, 0), point(12));
+    expect(batch(run(BRIDGE_TOOL, [arcEnd, near(8)]).effects)).toEqual([
+      { type: 'bridge', ends: [bridgeEnd(8, 12, 'G1', 1), bridgeEnd(LINE_1, 2, 'G1', 1)] },
+    ]);
+    const shared = lookupSketch({
+      ...TEST_SKETCH,
+      entities: TEST_SKETCH.entities.map((entity) =>
+        entity.name === 4 ? { ...entity, geometry: { type: 'line', start: 2, end: 5 } } : entity,
+      ),
+    });
+    const tools = { ...context(), lookup: shared };
+    expect(run(BRIDGE_TOOL, [event('down', free(10, 0), point(2))], tools).instance.preview(null)).toEqual(NO_PREVIEW);
+    for (const hit of [curve(6), curve(MODEL.line)]) {
+      const { instance } = run(BRIDGE_TOOL, [event('down', free(20, 3), hit)], modelContext());
+      expect(instance.preview(null)).toEqual(NO_PREVIEW);
+    }
+  });
+
+  it('measures the nearer end in space, where a 3D sketch has its points', () => {
+    const raised = lookupSketch({
+      ...TEST_SKETCH,
+      points: TEST_SKETCH.points.map((p) => (p.name === 2 ? { ...p, position: [3, 0, 8] } : p)),
+    });
+    const { instance } = run(BRIDGE_TOOL, [near(4)], { ...context(), lookup: raised });
+    // In the plane point 2 lies nearer to the click; in space point 1 does.
+    expect(instance.preview(null).picked).toEqual([LINE_1, 1]);
+  });
+
+  it('refuses a second pick of the same end, and takes the other end of the same curve', () => {
+    const { instance, effects } = run(BRIDGE_TOOL, [near(8), near(9), event('down', free(10, 0), point(2))]);
+    expect(effects).toEqual([]);
+    expect(instance.preview(null)).toEqual({ ...NO_PREVIEW, picked: [LINE_1, 2] });
+    expect(batch(instance.handle(near(1), context()))).toEqual([
+      { type: 'bridge', ends: [bridgeEnd(LINE_1, 2, 'G1', 1), bridgeEnd(LINE_1, 1, 'G1', 1)] },
+    ]);
+  });
+
+  it('keeps the first end on a click on nothing', () => {
+    const { instance, effects } = run(BRIDGE_TOOL, [near(8), event('down', free(5, 9))]);
+    expect(effects).toEqual([]);
+    expect(instance.preview(null).picked).toEqual([LINE_1, 2]);
+  });
+
+  it('offers the bridge to the end under the pointer as a draft, with the options of the page', () => {
+    const { instance } = run(BRIDGE_TOOL, [near(8)], bridgeContext());
+    const draft = () => instance.draft(free(5, 5), bridgeContext());
+    expect(draft()).toBeNull();
+    instance.handle(event('move', free(1, 5), { kind: 'curve', name: 4, position: [1, 5, 0] }), bridgeContext());
+    expect(draft()).toEqual([{ type: 'bridge', ends: [bridgeEnd(LINE_1, 2, 'G2', 1.5), bridgeEnd(4, 3, 'G0', 1)] }]);
+    instance.handle(event('move', free(9, 0), { kind: 'curve', name: LINE_1, position: [9, 0, 0] }), bridgeContext());
+    expect(draft()).toBeNull();
+    instance.handle(event('move', free(5, 9)), bridgeContext());
+    expect(draft()).toBeNull();
+    // Nothing before the first end is picked.
+    const fresh = run(BRIDGE_TOOL, [event('move', free(1, 5), curve(4))]).instance;
+    expect(fresh.draft(free(1, 5), context())).toBeNull();
+  });
+
+  it('keeps the first end when the kernel refuses, is ready for the next once applied, and is left on Escape', () => {
+    const { instance } = run(BRIDGE_TOOL, [near(8), nearLine4(1)]);
+    instance.handle({ type: 'refused' }, context());
+    expect(instance.preview(null).picked).toEqual([LINE_1, 2]);
+    instance.handle({ type: 'applied', created: [[70]] }, context());
+    expect(instance.preview(null)).toEqual(NO_PREVIEW);
+    instance.handle(near(8), context());
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([]);
+    expect(instance.preview(null)).toEqual(NO_PREVIEW);
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
+  });
+});
+
 /** The kernel's candidates of line 1000 from (0, 0) to (10, 0): its aligned and horizontal length. */
 const LINE_CANDIDATES: readonly Candidate[] = (['pointPointDistance', 'horizontalDistance'] as const).map((type) => ({
   constraint: { type, a: 1, b: 2, value: 10 },
@@ -1209,6 +1316,23 @@ describe('SELECT_TOOL', () => {
     ]);
   });
 
+  it('edits a distance ratio on a double click on its label like any other dimension, as a factor', () => {
+    const tools = { ...context(), lookup: lookupSketch(RATIO_SKETCH) };
+    const click = event('doubleClick', free(5, -3), { kind: 'label', constraint: RATIO });
+    const draft = { target: { kind: 'existing', constraint: RATIO }, unit: 'factor', range: 'positive', value: 0.5 };
+    expect(run(SELECT_TOOL, [click], tools).effects).toEqual([
+      { type: 'dimension', place: { kind: 'view', at: { x: 5, y: -3 } }, draft },
+    ]);
+    const [effect] = run(SELECT_TOOL, [click], tools).effects;
+    if (effect?.type !== 'dimension') {
+      throw new Error('a double click on a dimension edits it');
+    }
+    expect(dimensionBatch(effect.draft, '1.5')).toEqual([{ type: 'setValue', constraint: name(RATIO), value: 1.5 }]);
+    // A ratio has no unit of length and is above 0.
+    expect(dimensionBatch(effect.draft, '2 mm')).toBeNull();
+    expect(dimensionBatch(effect.draft, '0')).toBeNull();
+  });
+
   it('edits the distance of an offset on its page on a double click on one of its entities, and nothing else', () => {
     const derivation = 50;
     const line = TEST_SKETCH.entities.find((e) => e.name === LINE_1);
@@ -1223,18 +1347,7 @@ describe('SELECT_TOOL', () => {
       ],
     });
     const click = event('doubleClick', free(5, 0), { kind: 'curve', name: LINE_1, position: [5, 0, 0] });
-    expect(
-      run(SELECT_TOOL, [click], {
-        construction: false,
-        text: NEW_TEXT,
-        selection: [],
-        polygonSides: DEFAULT_POLYGON_SIDES,
-        splineDegree: DEFAULT_SPLINE_DEGREE,
-        filletRadius: DEFAULT_FILLET_RADIUS,
-        lookup: offset,
-        outside: NO_OUTSIDE_CURVES,
-      }).effects,
-    ).toEqual([
+    expect(run(SELECT_TOOL, [click], { ...context(), lookup: offset }).effects).toEqual([
       {
         type: 'dimension',
         place: OFFSET_PAGE,

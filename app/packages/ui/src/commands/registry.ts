@@ -358,6 +358,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
   toolCommand('insertSplinePoint', 'pointOnCurve', 'tool.insertSplinePoint', 'tip.tool.insertSplinePoint'),
   toolCommand('extend', 'extend', 'tool.extend', 'tip.tool.extend'),
   toolCommand('fillet', 'sketchFillet', 'tool.fillet', 'tip.tool.fillet'),
+  toolCommand('bridge', 'tangent', 'tool.bridge', 'tip.tool.bridge'),
   command({
     id: 'construction',
     icon: 'construction',
@@ -960,6 +961,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'tool.split',
     'tool.extend',
     'tool.fillet',
+    'tool.bridge',
     'convertEntities',
     'offsetEntities',
     'silhouetteEntities',

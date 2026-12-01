@@ -17,7 +17,7 @@ import { DEFAULT_EVALUATE_SETTINGS } from '../../evaluate/settings';
 import { type MessageKey, translate } from '../../i18n/i18n';
 import { SKETCH_COMB, sketchCombQuery } from './sketch-comb';
 import { TEST_SKETCH } from './sketch.fixture';
-import { DEFAULT_SPLINE_DEGREE } from './tools';
+import { DEFAULT_BRIDGE_END, DEFAULT_SPLINE_DEGREE } from './tools';
 
 afterEach(cleanup);
 
@@ -194,6 +194,36 @@ describe('the tools of splines', () => {
     fireEvent.click(commandButton('tool.insertSplinePoint'));
     await screen.findAllByText(t('hint.tool.insertSplinePoint'));
     expect(screen.queryByLabelText(t('sketch.splineDegree'))).toBeNull();
+  });
+});
+
+describe('the tool of the bridge', () => {
+  it('shows the continuity and the tension of each end on its page, the tension only of an end of G1 or more', async () => {
+    await openSketch();
+    fireEvent.click(commandButton('tool.bridge'));
+    await screen.findAllByText(t('hint.tool.bridge'));
+    const field = (key: MessageKey) => screen.getByLabelText(t(key));
+    for (const key of ['sketch.bridgeContinuity1', 'sketch.bridgeContinuity2'] as const) {
+      expect(field(key)).toHaveProperty('value', DEFAULT_BRIDGE_END.continuity);
+    }
+    expect(field('sketch.bridgeTension2')).toHaveProperty('value', String(DEFAULT_BRIDGE_END.tension));
+    fireEvent.change(field('sketch.bridgeContinuity1'), { target: { value: 'G3' } });
+    fireEvent.change(field('sketch.bridgeTension1'), { target: { value: '1.5' } });
+    fireEvent.change(field('sketch.bridgeContinuity2'), { target: { value: 'G0' } });
+    expect(field('sketch.bridgeContinuity1')).toHaveProperty('value', 'G3');
+    expect(field('sketch.bridgeTension1')).toHaveProperty('value', '1.5');
+    expect(field('sketch.bridgeTension1').getAttribute('aria-invalid')).toBe('false');
+    // A G0 end takes no tension.
+    expect(screen.queryByLabelText(t('sketch.bridgeTension2'))).toBeNull();
+    // A tension not above 0 is marked and not taken.
+    fireEvent.change(field('sketch.bridgeTension1'), { target: { value: '0' } });
+    expect(field('sketch.bridgeTension1').getAttribute('aria-invalid')).toBe('true');
+    // The page keeps what was taken when the tool is chosen again.
+    fireEvent.click(commandButton('tool.line'));
+    fireEvent.click(commandButton('tool.bridge'));
+    await screen.findAllByText(t('hint.tool.bridge'));
+    expect(field('sketch.bridgeTension1')).toHaveProperty('value', '1.5');
+    expect(field('sketch.bridgeContinuity2')).toHaveProperty('value', 'G0');
   });
 });
 

@@ -129,6 +129,10 @@ export type ToSketch = (at: ScreenPoint) => SketchPosition | null;
  */
 export type SketchHit =
   | { readonly kind: 'point'; readonly name: NameId }
+  /**
+   * A curve, with the position of the hit: the point of the curve under the pointer where the drawn curve has its
+   * positions (in a 3D sketch off the work plane), else where the pointer meets the plane positions go on.
+   */
   | { readonly kind: 'curve'; readonly name: NameId; readonly position: SketchPosition }
   | { readonly kind: 'label'; readonly constraint: NameId }
   | { readonly kind: 'face'; readonly name: NameId }
@@ -738,7 +742,7 @@ export function hitTest(
     return { kind: 'point', name: picked.name };
   }
   const curve = nearestCurve(index, at, CURVE_PICK_RADIUS);
-  const position = curve && toSketch(curve.point);
+  const position = curve && (curve.position ?? toSketch(curve.point));
   if (curve && position) {
     return { kind: 'curve', name: curve.name, position };
   }
