@@ -342,6 +342,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     text: { ...ui.getState().textDraft, text: translate(ui.getState().locale, 'sketch.newText') },
     selection: app.store.getState().selection,
     polygonSides: ui.getState().polygonSides,
+    splineDegree: ui.getState().splineDegree,
     filletRadius: ui.getState().filletRadius,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), toSketchOf(open)),

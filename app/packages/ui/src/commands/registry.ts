@@ -24,7 +24,14 @@ import {
 } from '../modes/sketch/constraints';
 import { SPATIAL_TOOLS } from '../modes/sketch/tool-registry';
 import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
-import { derivationOps, derivationSources, deletionOps, handleOps } from '../modes/sketch/selection-ops';
+import {
+  convertSplineOps,
+  derivationOps,
+  derivationSources,
+  deletionOps,
+  handleOps,
+  raiseDegreeOps,
+} from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
 import {
@@ -285,6 +292,16 @@ function handles({ state }: CommandContext): readonly Op[] {
   return state.sketch ? handleOps(state.selection, lookupSketch(state.sketch)) : [];
 }
 
+/** The operations that raise the degree of the splines by control points among the open sketch's selection. */
+function raisedDegrees({ state }: CommandContext): readonly Op[] {
+  return state.sketch ? raiseDegreeOps(state.selection, lookupSketch(state.sketch)) : [];
+}
+
+/** The operations that convert the splines among the open sketch's selection into the other kind. */
+function convertedSplines({ state }: CommandContext): readonly Op[] {
+  return state.sketch ? convertSplineOps(state.selection, lookupSketch(state.sketch)) : [];
+}
+
 /** The operation that takes the objects of the model among the open sketch's selection into it by a derivation. */
 function derivation(kind: DerivationKindSpec, { state, uiState }: CommandContext): readonly Op[] {
   const lookup = openLookup(state);
@@ -326,11 +343,13 @@ const SKETCH_COMMANDS: readonly Command[] = [
   toolCommand('threePointArc', 'threePointArc', 'tool.threePointArc', 'tip.tool.threePointArc'),
   toolCommand('tangentArc', 'tangentArc', 'tool.tangentArc', 'tip.tool.tangentArc'),
   toolCommand('spline', 'spline', 'tool.spline', 'tip.tool.spline'),
+  toolCommand('controlPointSpline', 'spline', 'tool.controlPointSpline', 'tip.tool.controlPointSpline'),
   toolCommand('text', 'sketchText', 'tool.text', 'tip.tool.text'),
   toolCommand('point', 'point', 'tool.point', 'tip.tool.point', key('p')),
   toolCommand('dimension', 'dimension', 'tool.dimension', 'tip.tool.dimension', key('d')),
   toolCommand('trim', 'trim', 'tool.trim', 'tip.tool.trim', key('t')),
   toolCommand('split', 'split', 'tool.split', 'tip.tool.split'),
+  toolCommand('insertSplinePoint', 'pointOnCurve', 'tool.insertSplinePoint', 'tip.tool.insertSplinePoint'),
   toolCommand('extend', 'extend', 'tool.extend', 'tip.tool.extend'),
   toolCommand('fillet', 'sketchFillet', 'tool.fillet', 'tip.tool.fillet'),
   command({
@@ -378,6 +397,24 @@ const SKETCH_COMMANDS: readonly Command[] = [
     enabled: (context) => inSketch(context) && handles(context).length > 0,
     // All handles of one command are one batch: one step of the sketch's history.
     run: (context) => void context.app.actions.editSketch(handles(context)),
+  }),
+  command({
+    id: 'raiseSplineDegree',
+    icon: 'spline',
+    label: 'command.raiseSplineDegree',
+    tip: 'tip.raiseSplineDegree',
+    enabled: (context) => inSketch(context) && raisedDegrees(context).length > 0,
+    // All splines of one command are one batch: one step of the sketch's history.
+    run: (context) => void context.app.actions.editSketch(raisedDegrees(context)),
+  }),
+  command({
+    id: 'convertSpline',
+    icon: 'convert',
+    label: 'command.convertSpline',
+    tip: 'tip.convertSpline',
+    enabled: (context) => inSketch(context) && convertedSplines(context).length > 0,
+    // All splines of one command are one batch: one step of the sketch's history.
+    run: (context) => void context.app.actions.editSketch(convertedSplines(context)),
   }),
   ...CONSTRAINT_COMMANDS,
   command({
@@ -906,6 +943,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'tool.threePointArc',
     'tool.tangentArc',
     'tool.spline',
+    'tool.controlPointSpline',
     'tool.text',
     'tool.point',
     SEPARATOR,
@@ -921,6 +959,9 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'silhouetteEntities',
     'intersectionPoints',
     'showHandles',
+    'tool.insertSplinePoint',
+    'raiseSplineDegree',
+    'convertSpline',
     'construction',
     'grid',
     'angleRaster',

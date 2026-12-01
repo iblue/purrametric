@@ -262,12 +262,15 @@ export const en = {
   'tip.tool.arc': 'Draw an arc from its centre, its start and its end.',
   'tip.tool.tangentArc': 'Continue a curve with an arc that leaves along its tangent.',
   'tip.tool.spline': 'Draw a smooth curve through points.',
+  'tip.tool.controlPointSpline': 'Draw a smooth curve shaped by control points, of a chosen degree.',
   'tip.tool.text': 'Place a text set in a font.',
   'tip.tool.threePointArc': 'Draw an arc from its start and its end through a third point.',
   'tip.tool.point': 'Place a point.',
   'tip.tool.dimension': 'Add a distance, radius, diameter or angle with its value.',
   'tip.tool.trim': 'Remove the piece of an entity between its intersections.',
   'tip.tool.split': 'Split a curve with two ends into two pieces.',
+  'tip.tool.insertSplinePoint':
+    'Add a point to a spline where it is clicked: a fit point, or one control point more. The spline keeps its shape.',
   'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
   'tip.tool.fillet': 'Round the corner of two lines by an arc tangent to both.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
@@ -303,12 +306,14 @@ export const en = {
   'tool.arc': 'Arc',
   'tool.tangentArc': 'Tangent arc',
   'tool.spline': 'Spline',
+  'tool.controlPointSpline': 'Spline by control points',
   'tool.text': 'Text',
   'tool.threePointArc': '3-point arc',
   'tool.point': 'Point',
   'tool.dimension': 'Dimension',
   'tool.trim': 'Trim',
   'tool.split': 'Split',
+  'tool.insertSplinePoint': 'Insert spline point',
   'tool.extend': 'Extend',
   'tool.fillet': 'Sketch Fillet',
 
@@ -407,8 +412,16 @@ export const en = {
   'tip.showHandles':
     'Give the ends of the selected splines handles: points that set the direction and size of the tangent there, ' +
     'joined to the end by a construction line. The spline keeps its shape.',
+  'command.raiseSplineDegree': 'Raise degree',
+  'tip.raiseSplineDegree':
+    'Raise the degree of the selected splines by control points by one. They gain control points and keep their shape.',
+  'command.convertSpline': 'Convert spline',
+  'tip.convertSpline':
+    'Turn the selected splines through points into cubic splines by control points, and cubic splines by control ' +
+    'points into splines through points. They keep their shape.',
   'sketch.grid': 'Show the grid',
   'sketch.polygonSides': 'Sides',
+  'sketch.splineDegree': 'Degree',
   'sketch.filletRadius': 'Radius',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Font',
@@ -882,6 +895,9 @@ export const en = {
   'hint.tool.spline':
     'Click the points the curve runs through; a double click, Enter or Esc ends it, a click on the first point ' +
     'closes it.',
+  'hint.tool.controlPointSpline':
+    'Click the control points; a double click, Enter or Esc ends the spline, a click on the first point closes it. ' +
+    'The degree is set below; while there are few points it is their number less one.',
   'hint.tool.text': 'Click where the text begins, then type. The point above the start turns and scales the text.',
   'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',
@@ -890,6 +906,7 @@ export const en = {
     'beside it.',
   'hint.tool.trim': 'Click the piece of an entity to remove.',
   'hint.tool.split': 'Click a line, an arc or an open spline where to split it, or a point to split what it lies on.',
+  'hint.tool.insertSplinePoint': 'Click a spline where to add a point.',
   'hint.tool.fillet': 'Click a corner where two lines end. The corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
 

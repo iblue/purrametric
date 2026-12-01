@@ -1,6 +1,6 @@
 // The tools that draw: line (as a chain), rectangle (from two corners, or from its centre), straight slot, circle,
 // ellipse, arc (from its centre, through three points, or continuing a curve along its tangent), spline through fit
-// points, text, and point.
+// points or by control points, text, and point.
 // Each collects clicks and says which batch a click at the pointer would send: the points the snaps stand for, the
 // entity or the shape the kernel constructs from them, and the relations the snaps implied. The kernel previews that
 // batch at every position of the pointer and applies it on the last click, so that what the tool shows is what it
@@ -10,7 +10,14 @@ import { named, type Ref, resolveRef, SketchBatch, type SketchPosition } from '@
 
 import { leavingCurves, leavingPoint, type Leaving } from './guides';
 import { dot, norm, onPlane, type Planar, signedAngle, sub, X_DIRECTION } from './planar';
-import { CLOSED_SPLINE_POINTS, OPEN_SPLINE_POINTS, selectedText } from './sketch-model';
+import {
+  CLOSED_CONTROL_POINTS,
+  CLOSED_SPLINE_POINTS,
+  controlPointDegree,
+  mostControlPoints,
+  OPEN_SPLINE_POINTS,
+  selectedText,
+} from './sketch-model';
 import type { OpConstraint, OpGeometry, OpShape } from './sketch-model';
 import { type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
 import {
@@ -604,79 +611,134 @@ export const THREE_POINT_ARC_TOOL = shapeTool<readonly [Snap, Snap]>(
   },
 );
 
+/** What distinguishes the tools that draw a spline point by point: its kind of entity and how many points it takes. */
+interface SplineKind {
+  readonly id: SketchToolId;
+  /** The fewest points of a closed spline of the kind: a click on the first point closes it only after as many. */
+  readonly closedPoints: number;
+  /** The most points a spline of the kind takes with the settings of the context. */
+  mostPoints(context: ToolContext): number;
+  /** The entity on its points, in their order, closed or open. */
+  geometry(points: Ref[], closed: boolean, context: ToolContext): OpGeometry;
+}
+
+/** The spline through fit points, of as many as the user clicks, its ends natural when open. */
+const THROUGH_POINTS: SplineKind = {
+  id: 'spline',
+  closedPoints: CLOSED_SPLINE_POINTS,
+  mostPoints: () => Infinity,
+  geometry: (points, closed) => ({
+    type: 'interpolatingSpline',
+    points,
+    ends: closed ? { type: 'closed' } : { type: 'open', start: null, end: null },
+    nodes: null,
+  }),
+};
+
 /**
- * The batch of a spline through the clicks `fit`, closed or open with natural ends: a point per click (or the point it
- * snapped to), then the spline.
+ * The spline by control points of the degree of the context, at most as its points allow (see `controlPointDegree`),
+ * over uniform knots; of degree 1 or 2 it takes no more points than one span has (see `mostControlPoints`).
  */
-function splineBatch(fit: Clicks, closed: boolean, context: ToolContext): SketchBatch {
+const BY_CONTROL_POINTS: SplineKind = {
+  id: 'controlPointSpline',
+  closedPoints: CLOSED_CONTROL_POINTS,
+  mostPoints: (context) => mostControlPoints(context.splineDegree),
+  geometry: (points, closed, context) => ({
+    type: 'controlPointSpline',
+    points,
+    degree: controlPointDegree(context.splineDegree, points.length),
+    closed,
+    knots: null,
+  }),
+};
+
+/**
+ * The batch of a spline of a kind on the clicks `points`, closed or open: a point per click (or the point it snapped
+ * to), then the spline.
+ */
+function splineBatch(kind: SplineKind, points: Clicks, closed: boolean, context: ToolContext): SketchBatch {
   const batch = new SketchBatch();
-  const points = fit.map((click) => pointRef(click, batch));
-  const ends = closed ? ({ type: 'closed' } as const) : ({ type: 'open', start: null, end: null } as const);
-  addEntity(batch, { type: 'interpolatingSpline', points, ends, nodes: null }, context);
+  const refs = points.map((click) => pointRef(click, batch));
+  addEntity(batch, kind.geometry(refs, closed, context), context);
   return batch;
 }
 
-/** Whether a click at `cursor` closes the spline through `clicks`: it lies on the first of enough fit points. */
-function closesSpline(clicks: Clicks, cursor: Snap): boolean {
+/** Whether a click at `cursor` closes the spline on `clicks`: it lies on the first of enough points. */
+function closesSpline(kind: SplineKind, clicks: Clicks, cursor: Snap): boolean {
   const first = clicks[0];
-  return first !== undefined && clicks.length >= CLOSED_SPLINE_POINTS && samePosition(first.position, cursor.position);
+  return first !== undefined && clicks.length >= kind.closedPoints && samePosition(first.position, cursor.position);
 }
 
 /**
- * The batch that ends the spline through `clicks` at `cursor`: closed where the cursor lies on the first fit point,
- * otherwise open with the cursor as its last fit point; none before the first click or on the last one.
+ * A tool that draws a spline of a kind point by point: every click adds a point; a double click, Enter or Escape ends
+ * it at the last one, as they end a chain of lines, the click that places the most points the kind takes ends it there,
+ * and a click on the first point closes it. What follows the pointer is never kept: with fewer clicks than an open
+ * spline has points, Escape drops them and Enter or a double click waits for more; Escape without clicks leaves the
+ * tool. The kernel previews the spline that would end at the pointer, as the kernel defines the curve; the tool draws
+ * nothing of its own.
  */
-function splineDraft(clicks: Clicks, cursor: Snap, context: ToolContext): SketchBatch | null {
-  if (clicks.length === 0 || repeats(clicks, cursor.position)) {
-    return null;
-  }
-  return closesSpline(clicks, cursor)
-    ? splineBatch(clicks, true, context)
-    : splineBatch([...clicks, cursor], false, context);
-}
-
-/**
- * A spline through fit points: every click adds a fit point; a double click, Enter or Escape ends it at the last one, as
- * they end a chain of lines, and a click on the first fit point closes it. What follows the pointer is never kept: with
- * fewer clicks than an open spline has fit points, Escape drops them and Enter or a double click waits for more; Escape
- * without clicks leaves the tool. The kernel previews the spline that would end at the pointer, as the kernel defines
- * the curve; the tool draws nothing of its own. Its ends are natural: the kernel's spline takes end derivatives, which
- * this tool does not set.
- */
-export const SPLINE_TOOL: SketchTool<Clicks> = {
-  id: 'spline',
-  initial: () => [],
-  handle(state, event, context) {
-    const ends = state.length >= OPEN_SPLINE_POINTS;
-    switch (event.type) {
-      case 'escape':
-        return ends ? { state, effects: [send(splineBatch(state, false, context))] } : escape(state.length > 0, []);
-      case 'applied':
-        return stay([]);
-      case 'enter':
-      case 'doubleClick':
-        return ends ? { state, effects: [send(splineBatch(state, false, context))] } : stay(state);
-      case 'refused':
-      case 'move':
-      case 'up':
-      case 'candidates':
+function splineTool(kind: SplineKind): SketchTool<Clicks> {
+  // The batch that ends the spline on `clicks` at `cursor`: closed on the first point, else open with the cursor as its
+  // last point; none before the first click or on the last one.
+  const draft = (clicks: Clicks, cursor: Snap, context: ToolContext): SketchBatch | null => {
+    if (clicks.length === 0 || repeats(clicks, cursor.position)) {
+      return null;
+    }
+    return closesSpline(kind, clicks, cursor)
+      ? splineBatch(kind, clicks, true, context)
+      : splineBatch(kind, [...clicks, cursor], false, context);
+  };
+  return {
+    id: kind.id,
+    initial: () => [],
+    handle(state, event, context) {
+      const ends = state.length >= OPEN_SPLINE_POINTS;
+      switch (event.type) {
+        case 'escape':
+          return ends
+            ? { state, effects: [send(splineBatch(kind, state, false, context))] }
+            : escape(state.length > 0, []);
+        case 'applied':
+          return stay([]);
+        case 'enter':
+        case 'doubleClick':
+          return ends ? { state, effects: [send(splineBatch(kind, state, false, context))] } : stay(state);
+        case 'refused':
+        case 'move':
+        case 'up':
+        case 'candidates':
+          return stay(state);
+        case 'down':
+          break;
+      }
+      const snapped = event.input.snap;
+      if (!snapped || repeats(state, snapped.position)) {
         return stay(state);
-      case 'down':
-        break;
-    }
-    const snapped = event.input.snap;
-    if (!snapped || repeats(state, snapped.position)) {
-      return stay(state);
-    }
-    if (closesSpline(state, snapped)) {
-      return { state, effects: [send(splineBatch(state, true, context))] };
-    }
-    return stay([...state, snapped]);
-  },
-  draft: splineDraft,
-  preview: () => NO_PREVIEW,
-  anchor: (state) => state.at(-1)?.position ?? null,
-};
+      }
+      const batch = draft(state, snapped, context);
+      const clicks = [...state, snapped];
+      const last = closesSpline(kind, state, snapped) || clicks.length >= kind.mostPoints(context);
+      return batch && last ? { state, effects: [send(batch)] } : stay(clicks);
+    },
+    draft,
+    preview: () => NO_PREVIEW,
+    anchor: (state) => state.at(-1)?.position ?? null,
+  };
+}
+
+/**
+ * A spline through fit points (see `splineTool`). Its ends are natural: the kernel's spline takes end derivatives,
+ * which this tool does not set.
+ */
+export const SPLINE_TOOL = splineTool(THROUGH_POINTS);
+
+/**
+ * A spline by control points (see `splineTool`), clamped to its first and its last point when open, periodic when
+ * closed, of the degree of the page of the tool as far as its points allow: while it has few points its degree is
+ * their number less one, and of degree 1 or 2 it ends with the point that completes its one span. A closed one has at
+ * least four points, and so the degree 3 or more.
+ */
+export const CONTROL_POINT_SPLINE_TOOL = splineTool(BY_CONTROL_POINTS);
 
 /** The batch of the text of the context that begins at `origin` (see `ShapeSpec`). */
 function textBatch(origin: Snap, context: ToolContext): SketchBatch {

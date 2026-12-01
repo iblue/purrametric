@@ -21,7 +21,7 @@ import { constraintKindKey } from './labels';
 import { constrainedNames, lookupSketch, selectedText } from './sketch-model';
 import { SelectedTextFields, TextDraftFields } from './text-section';
 import { DRAWING_TOOLS } from './tool-registry';
-import { MAX_POLYGON_SIDES, MIN_POLYGON_SIDES } from './tools';
+import { MAX_POLYGON_SIDES, MAX_SPLINE_DEGREE, MIN_POLYGON_SIDES, MIN_SPLINE_DEGREE } from './tools';
 
 function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation }) {
   const t = useTranslate();
@@ -81,6 +81,15 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
             min={MIN_POLYGON_SIDES}
             max={MAX_POLYGON_SIDES}
             change={(polygonSides) => ui.setState({ polygonSides })}
+          />
+        )}
+        {tool === 'controlPointSpline' && (
+          <WholeNumberField
+            label="sketch.splineDegree"
+            value={uiState.splineDegree}
+            min={MIN_SPLINE_DEGREE}
+            max={MAX_SPLINE_DEGREE}
+            change={(splineDegree) => ui.setState({ splineDegree })}
           />
         )}
         {tool === 'fillet' && (

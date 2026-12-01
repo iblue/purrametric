@@ -1,6 +1,6 @@
 // The operations on a selection of the open sketch besides its constraints: deleting what can be deleted, showing the
-// handles of splines, and taking objects of the model before the sketch into it (Convert Entities, Offset Entities,
-// Intersection).
+// handles of splines, raising the degree of splines and converting them, and taking objects of the model before the
+// sketch into it (Convert Entities, Offset Entities, Intersection).
 import type { DerivationKindSpec, NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
@@ -9,6 +9,7 @@ import {
   entityPoints,
   isLeg,
   isPlane,
+  isSpline,
   letsGoOf,
   outsideKind,
   type SketchLookup,
@@ -80,6 +81,36 @@ export function handleOps(selection: readonly NameId[], lookup: SketchLookup): r
     return geometry?.type === 'interpolatingSpline'
       ? endsWithoutHandle(geometry).map((end): Op => ({ type: 'showHandle', entity: named(name), end: named(end) }))
       : [];
+  });
+}
+
+/**
+ * The operations that raise the degree of the splines by control points among the selection by one, one per spline;
+ * the kernel keeps their curves and refuses a spline of the highest degree. None if the selection holds no such spline.
+ *
+ * # Cost
+ * O(selection).
+ */
+export function raiseDegreeOps(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
+  return selection.flatMap((name): Op[] =>
+    lookup.entity(name)?.geometry.type === 'controlPointSpline'
+      ? [{ type: 'raiseSplineDegree', entity: named(name) }]
+      : [],
+  );
+}
+
+/**
+ * The operations that convert the splines among the selection into the other kind, one per spline: one through points
+ * into the cubic by control points it is, a cubic by control points into one through points; the kernel keeps their
+ * curves and refuses a spline by control points of another degree. None if the selection holds no spline.
+ *
+ * # Cost
+ * O(selection).
+ */
+export function convertSplineOps(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
+  return selection.flatMap((name): Op[] => {
+    const geometry = lookup.entity(name)?.geometry;
+    return geometry && isSpline(geometry) ? [{ type: 'convertSpline', entity: named(name) }] : [];
   });
 }
 

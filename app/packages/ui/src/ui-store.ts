@@ -20,6 +20,7 @@ import type { WorkPlane } from './modes/sketch/space';
 import {
   DEFAULT_FILLET_RADIUS,
   DEFAULT_POLYGON_SIDES,
+  DEFAULT_SPLINE_DEGREE,
   DEFAULT_TEXT_FONT,
   DEFAULT_TEXT_HEIGHT,
   type SketchToolId,
@@ -127,6 +128,8 @@ export interface UiState {
   readonly editedText: NameId | null;
   /** The number of sides of the polygon the polygon tool draws. */
   readonly polygonSides: number;
+  /** The degree the tool of the spline by control points draws with. */
+  readonly splineDegree: number;
   /** The radius of the fillet tool, in mm. */
   readonly filletRadius: number;
   /** The work plane new positions of a 3D sketch go on, unless it is seen edge-on; Tab steps through them. */
@@ -421,6 +424,7 @@ export function createUiStore(
     textDraft: { font: DEFAULT_TEXT_FONT, height: DEFAULT_TEXT_HEIGHT },
     editedText: null,
     polygonSides: DEFAULT_POLYGON_SIDES,
+    splineDegree: DEFAULT_SPLINE_DEGREE,
     filletRadius: DEFAULT_FILLET_RADIUS,
     workPlane: 'xy',
     gridShown: false,

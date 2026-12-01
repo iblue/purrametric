@@ -1,8 +1,8 @@
 import type { NameId, Revived, SketchView, SplineEndsSpec } from '@purrametric/protocol';
-import type { Op } from '@purrametric/store';
+import { named, type Op } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import { derivationOps, deletionOps, handleOps } from './selection-ops';
+import { convertSplineOps, derivationOps, deletionOps, handleOps, raiseDegreeOps } from './selection-ops';
 import { lookupSketch, type SketchLookup } from './sketch-model';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_OUTSIDE, TEST_SKETCH } from './sketch.fixture';
 
@@ -256,6 +256,54 @@ describe('handleOps', () => {
     const lookup = withSpline({ type: 'open', start: null, end: null });
     expect(handleOps([LINE_1, 500, 13, MODEL.line], lookup)).toEqual([]);
     expect(handleOps([LINE_1, 510], lookup)).toEqual([shown(500), shown(5)]);
+  });
+});
+
+/** The spline 510 through points with a spline 512 by the control points 500, 501, 502 and 5 beside it. */
+function withBothSplines(): SketchLookup {
+  const lookup = withSpline({ type: 'open', start: null, end: null });
+  return lookupSketch(
+    {
+      ...lookup.sketch,
+      entities: [
+        ...lookup.sketch.entities,
+        {
+          name: 512,
+          geometry: { type: 'controlPointSpline', points: [500, 501, 502, 5], degree: 3, closed: false, knots: null },
+          construction: false,
+          defined: false,
+          polylines: [],
+          derivation: null,
+        },
+      ],
+    },
+    TEST_OUTSIDE,
+  );
+}
+
+describe('raiseDegreeOps', () => {
+  it('raises each selected spline by control points, in the order of the selection', () => {
+    expect(raiseDegreeOps([512], withBothSplines())).toEqual([{ type: 'raiseSplineDegree', entity: named(512) }]);
+  });
+
+  it('takes splines by control points only: no spline through points, no other entity, no point, no object of the model', () => {
+    expect(raiseDegreeOps([510, LINE_1, 500, 13, MODEL.line], withBothSplines())).toEqual([]);
+    expect(raiseDegreeOps([510, 512, LINE_1], withBothSplines())).toEqual([
+      { type: 'raiseSplineDegree', entity: named(512) },
+    ]);
+  });
+});
+
+describe('convertSplineOps', () => {
+  it('converts each selected spline of either kind, in the order of the selection', () => {
+    expect(convertSplineOps([512, 510], withBothSplines())).toEqual([
+      { type: 'convertSpline', entity: named(512) },
+      { type: 'convertSpline', entity: named(510) },
+    ]);
+  });
+
+  it('takes splines only: no other entity, no point, no object of the model', () => {
+    expect(convertSplineOps([LINE_1, 500, 13, MODEL.line], withBothSplines())).toEqual([]);
   });
 });
 

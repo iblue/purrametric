@@ -11,6 +11,7 @@ import { combQuery, useCombDisplay, useCombEvaluation } from '../../components/e
 import { useAppState, useUi } from '../../context';
 import { type CombSettings, DEFAULT_EVALUATE_SETTINGS } from '../../evaluate/settings';
 import { shownEvaluateTool } from '../../ui-store';
+import { isSpline } from './sketch-model';
 
 /** The settings of the sketch's comb: those the Evaluate tab's comb starts with (its density, the factor 1). */
 export const SKETCH_COMB: CombSettings = DEFAULT_EVALUATE_SETTINGS.comb;
@@ -22,9 +23,7 @@ export const SKETCH_COMB: CombSettings = DEFAULT_EVALUATE_SETTINGS.comb;
  * O(entities).
  */
 export function sketchCombQuery(mode: Mode, sketch: Revived<SketchView>): EvaluationQuery<'comb'> | null {
-  const splines = sketch.entities
-    .filter((entity) => entity.geometry.type === 'interpolatingSpline' || entity.geometry.type === 'controlPointSpline')
-    .map((entity) => entity.name);
+  const splines = sketch.entities.filter((entity) => isSpline(entity.geometry)).map((entity) => entity.name);
   return splines.length === 0 ? null : combQuery(mode, splines, SKETCH_COMB);
 }
 

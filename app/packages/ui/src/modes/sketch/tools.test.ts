@@ -1,4 +1,4 @@
-import type { Revived, SnapKindView } from '@purrametric/protocol';
+import type { Revived, SketchEntityView, SnapKindView } from '@purrametric/protocol';
 import { named, type Op, type SketchPosition } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
@@ -7,6 +7,7 @@ import {
   CENTER_RECTANGLE_TOOL,
   type Clicks,
   CIRCLE_TOOL,
+  CONTROL_POINT_SPLINE_TOOL,
   ELLIPSE_TOOL,
   LINE_TOOL,
   POINT_TOOL,
@@ -18,15 +19,24 @@ import {
   TEXT_TOOL,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
-import { DIMENSION_TOOL, EXTEND_TOOL, FILLET_TOOL, SELECT_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
+import {
+  DIMENSION_TOOL,
+  EXTEND_TOOL,
+  FILLET_TOOL,
+  INSERT_SPLINE_POINT_TOOL,
+  SELECT_TOOL,
+  SPLIT_TOOL,
+  TRIM_TOOL,
+} from './editing-tools';
 import { NO_OUTSIDE_CURVES } from './guides';
 import { type Candidate, OFFSET_PAGE } from './dimensions';
-import { lookupSketch } from './sketch-model';
+import { lookupSketch, type ViewGeometry } from './sketch-model';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import {
   DEFAULT_FILLET_RADIUS,
   DEFAULT_POLYGON_SIDES,
+  DEFAULT_SPLINE_DEGREE,
   DEFAULT_TEXT_FONT,
   instantiate,
   NO_PREVIEW,
@@ -45,6 +55,7 @@ function context(construction = false): ToolContext {
     text: NEW_TEXT,
     selection: [],
     polygonSides: DEFAULT_POLYGON_SIDES,
+    splineDegree: DEFAULT_SPLINE_DEGREE,
     filletRadius: DEFAULT_FILLET_RADIUS,
     lookup: TEST_LOOKUP,
     outside: NO_OUTSIDE_CURVES,
@@ -58,6 +69,7 @@ function modelContext(): ToolContext {
     text: NEW_TEXT,
     selection: [],
     polygonSides: DEFAULT_POLYGON_SIDES,
+    splineDegree: DEFAULT_SPLINE_DEGREE,
     filletRadius: DEFAULT_FILLET_RADIUS,
     lookup: MODEL_LOOKUP,
     outside: NO_OUTSIDE_CURVES,
@@ -602,6 +614,87 @@ describe('SPLINE_TOOL', () => {
   });
 });
 
+/** The tools' context with a chosen degree of a spline by control points. */
+const ofDegree = (splineDegree: number): ToolContext => ({ ...context(), splineDegree });
+/** The spline by control points on the points created by the first `n` operations. */
+const byControlPoints = (n: number, degree: number, closed: boolean) => ({
+  type: 'addEntity',
+  geometry: {
+    type: 'controlPointSpline',
+    points: Array.from({ length: n }, (_, op) => created(op)),
+    degree,
+    closed,
+    knots: null,
+  },
+  construction: false,
+});
+/** Clicks at distinct free positions, zigzagging along x. */
+const zigzag = (n: number) => Array.from({ length: n }, (_, i) => event('down', free(4 * i, i % 2)));
+
+/** The last operation of the spline by control points on `n` zigzag clicks ended by Enter, of a chosen degree. */
+const ended = (n: number, chosen: number) =>
+  batch(run(CONTROL_POINT_SPLINE_TOOL, [...zigzag(n), { type: 'enter' }], ofDegree(chosen)).effects).at(-1);
+
+describe('CONTROL_POINT_SPLINE_TOOL', () => {
+  it('ends an open spline on its clicks on a double click, of the chosen degree', () => {
+    const { effects } = run(CONTROL_POINT_SPLINE_TOOL, [...zigzag(5), event('doubleClick', free(16, 0))]);
+    expect(batch(effects)).toEqual([
+      ...[0, 4, 8, 12, 16].map((x, i) => ({ type: 'addPoint', position: [x, i % 2, 0] })),
+      byControlPoints(5, DEFAULT_SPLINE_DEGREE, false),
+    ]);
+  });
+
+  it('gives a spline of few points their number less one as its degree: a line, a parabola, a cubic', () => {
+    expect(ended(2, DEFAULT_SPLINE_DEGREE)).toEqual(byControlPoints(2, 1, false));
+    expect(ended(3, DEFAULT_SPLINE_DEGREE)).toEqual(byControlPoints(3, 2, false));
+    expect(ended(4, 7)).toEqual(byControlPoints(4, 3, false));
+    expect(ended(9, 7)).toEqual(byControlPoints(9, 7, false));
+  });
+
+  it('ends a spline of degree 1 or 2 with the click that completes its one span, as Enter would there', () => {
+    for (const degree of [1, 2]) {
+      const { effects } = run(CONTROL_POINT_SPLINE_TOOL, zigzag(degree + 1), ofDegree(degree));
+      const entered = run(CONTROL_POINT_SPLINE_TOOL, [...zigzag(degree + 1), { type: 'enter' }], ofDegree(3));
+      expect(batch(effects)).toEqual(batch(entered.effects));
+      expect(batch(effects).at(-1)).toEqual(byControlPoints(degree + 1, degree, false));
+    }
+    // A cubic takes more points.
+    expect(run(CONTROL_POINT_SPLINE_TOOL, zigzag(4), ofDegree(3)).effects).toEqual([]);
+  });
+
+  it('closes on a click on its first point after four points, with the degree they allow', () => {
+    const closing = [...zigzag(4), event('down', free(0, 0))];
+    expect(batch(run(CONTROL_POINT_SPLINE_TOOL, closing).effects).at(-1)).toEqual(byControlPoints(4, 3, true));
+    expect(batch(run(CONTROL_POINT_SPLINE_TOOL, closing, ofDegree(5)).effects).at(-1)).toEqual(
+      byControlPoints(4, 3, true),
+    );
+  });
+
+  it('takes a click on its first point as one more point before four points, as the spline tool does before three', () => {
+    const { effects, instance } = run(CONTROL_POINT_SPLINE_TOOL, [...zigzag(3), event('down', free(0, 0))]);
+    expect(effects).toEqual([]);
+    expect(batch(instance.handle({ type: 'enter' }, context())).at(-1)).toEqual(byControlPoints(4, 3, false));
+  });
+
+  it('drafts the spline that would end at the pointer, and sends nothing before two points', () => {
+    const instance = instantiate<Clicks>(CONTROL_POINT_SPLINE_TOOL);
+    expect(instance.draft(free(1, 1), context())).toBeNull();
+    expect(instance.handle({ type: 'enter' }, context())).toEqual([]);
+    instance.handle(event('down', free(0, 0)), context());
+    expect(instance.draft(free(5, 2), context())?.at(-1)).toEqual(byControlPoints(2, 1, false));
+    expect(instance.draft(free(0, 0), context())).toBeNull();
+  });
+
+  it('ends on Escape as on Enter, and leaves without clicks', () => {
+    const escaped = run(CONTROL_POINT_SPLINE_TOOL, [...zigzag(3), { type: 'escape' }]);
+    expect(batch(escaped.effects)).toEqual(
+      batch(run(CONTROL_POINT_SPLINE_TOOL, [...zigzag(3), { type: 'enter' }]).effects),
+    );
+    escaped.instance.handle({ type: 'applied', created: [] }, context());
+    expect(escaped.instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
+  });
+});
+
 describe('TEXT_TOOL', () => {
   /** The test sketch with a text 530. */
   const lookup = lookupSketch({
@@ -689,6 +782,50 @@ describe('TRIM_TOOL', () => {
   it('trims no edge of the model, which is no entity of the sketch', () => {
     const hit: SketchHit = { kind: 'curve', name: MODEL.line, position: [3, 9, 0] };
     expect(run(TRIM_TOOL, [event('down', free(3, 9), hit)], modelContext()).effects).toEqual([]);
+  });
+});
+
+/** An entity of the user on a geometry, as the kernel sends it. */
+const splineEntity = (entity: number, geometry: ViewGeometry): Revived<SketchEntityView> => ({
+  name: entity,
+  geometry,
+  construction: false,
+  defined: false,
+  polylines: [],
+  derivation: null,
+});
+
+describe('INSERT_SPLINE_POINT_TOOL', () => {
+  /** The test sketch with a spline 520 through points 1, 2 and 5 and a spline 521 by control points 3, 7, 9 and 12. */
+  const lookup = lookupSketch({
+    ...TEST_SKETCH,
+    entities: [
+      ...TEST_SKETCH.entities,
+      splineEntity(520, { type: 'interpolatingSpline', points: [1, 2, 5], ends: { type: 'closed' }, nodes: null }),
+      splineEntity(521, { type: 'controlPointSpline', points: [3, 7, 9, 12], degree: 3, closed: false, knots: null }),
+    ],
+  });
+  const withSplines = (): ToolContext => ({ ...context(), lookup });
+  const clickOn = (entity: number) =>
+    run(
+      INSERT_SPLINE_POINT_TOOL,
+      [event('down', free(4, 1), { kind: 'curve', name: entity, position: [4, 1, 0] })],
+      withSplines(),
+    );
+
+  it('inserts a point into the spline of either kind under the pointer, where it is clicked', () => {
+    for (const spline of [520, 521]) {
+      expect(batch(clickOn(spline).effects)).toEqual([
+        { type: 'insertSplinePoint', entity: name(spline), position: [4, 1, 0] },
+      ]);
+    }
+  });
+
+  it('inserts none into another curve, a point or beside the entities, and leaves on Escape', () => {
+    expect(clickOn(LINE_1).effects).toEqual([]);
+    expect(run(INSERT_SPLINE_POINT_TOOL, [event('down', free(0, 0), point(1))], withSplines()).effects).toEqual([]);
+    expect(run(INSERT_SPLINE_POINT_TOOL, [event('down', free(3, 9))], withSplines()).effects).toEqual([]);
+    expect(run(INSERT_SPLINE_POINT_TOOL, [{ type: 'escape' }], withSplines()).effects).toEqual([{ type: 'exitTool' }]);
   });
 });
 
@@ -1092,6 +1229,7 @@ describe('SELECT_TOOL', () => {
         text: NEW_TEXT,
         selection: [],
         polygonSides: DEFAULT_POLYGON_SIDES,
+        splineDegree: DEFAULT_SPLINE_DEGREE,
         filletRadius: DEFAULT_FILLET_RADIUS,
         lookup: offset,
         outside: NO_OUTSIDE_CURVES,

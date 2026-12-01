@@ -1,6 +1,7 @@
-// The tools that work on what exists: selecting and dragging, trimming, splitting, extending, and dimensioning.
+// The tools that work on what exists: selecting and dragging, trimming, splitting, extending, inserting a point into a
+// spline, and dimensioning.
 import type { NameId } from '@purrametric/protocol';
-import { named, SketchBatch, type SketchPosition } from '@purrametric/store';
+import { named, type Op, type Ref, SketchBatch, type SketchPosition } from '@purrametric/store';
 import { type ScreenPoint, staysClick, vec3 } from '@purrametric/viewer/api';
 
 import {
@@ -13,13 +14,23 @@ import {
   placementOps,
 } from './dimensions';
 import { norm, onPlane, sub } from './planar';
-import { entityPoints, hasTwoEnds, isCorner, isExtendable, piecesThrough, type SketchLookup } from './sketch-model';
+import {
+  entityPoints,
+  hasTwoEnds,
+  isCorner,
+  isExtendable,
+  isSpline,
+  piecesThrough,
+  type SketchLookup,
+  type ViewGeometry,
+} from './sketch-model';
 import type { SketchHit, Snap } from './snap';
 import {
   NO_PREVIEW,
   relate,
   send,
   type SketchTool,
+  type SketchToolId,
   snapPoint,
   type ToolContext,
   type ToolEffect,
@@ -225,28 +236,53 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
 };
 
 /**
- * Trims the entity of the sketch under the pointer: the kernel removes the piece between its intersections nearest the
- * click. An edge of the model is no entity to trim.
+ * A tool that does an operation on the entity of the sketch under the pointer that it takes, at the place of the entity
+ * that is clicked (in the sketch's coordinates). An edge of the model is no entity of the sketch.
  */
-export const TRIM_TOOL: SketchTool<null> = {
-  id: 'trim',
-  initial: () => null,
-  handle(state, event, context) {
-    if (event.type === 'escape') {
-      return { state, effects: [{ type: 'exitTool' }] };
-    }
-    if (event.type !== 'down' || event.input.hit?.kind !== 'curve' || !context.lookup.entity(event.input.hit.name)) {
-      return { state, effects: [] };
-    }
-    const { name, position } = event.input.hit;
-    const batch = new SketchBatch();
-    batch.add({ type: 'trim', entity: named(name), pick: position });
-    return { state, effects: [send(batch)] };
-  },
-  preview: () => NO_PREVIEW,
-  anchor: () => null,
-  marksSnap: () => false,
-};
+function pickTool(
+  id: SketchToolId,
+  takes: (geometry: ViewGeometry) => boolean,
+  op: (entity: Ref, position: SketchPosition) => Op,
+): SketchTool<null> {
+  return {
+    id,
+    initial: () => null,
+    handle(state, event, context) {
+      if (event.type === 'escape') {
+        return { state, effects: [{ type: 'exitTool' }] };
+      }
+      const hit = event.type === 'down' ? event.input.hit : null;
+      const entity = hit?.kind === 'curve' ? context.lookup.entity(hit.name) : null;
+      if (hit?.kind !== 'curve' || !entity || !takes(entity.geometry)) {
+        return { state, effects: [] };
+      }
+      const batch = new SketchBatch();
+      batch.add(op(named(hit.name), hit.position));
+      return { state, effects: [send(batch)] };
+    },
+    preview: () => NO_PREVIEW,
+    anchor: () => null,
+    marksSnap: () => false,
+  };
+}
+
+/** Trims the entity under the pointer: the kernel removes the piece between its intersections nearest the click. */
+export const TRIM_TOOL = pickTool(
+  'trim',
+  () => true,
+  (entity, pick) => ({ type: 'trim', entity, pick }),
+);
+
+/**
+ * Inserts a point into the spline under the pointer (through points or by control points), at the point of its curve
+ * nearest the click: the kernel gives a spline through points a fit point there and one by control points a control
+ * point more, and the curve stays.
+ */
+export const INSERT_SPLINE_POINT_TOOL = pickTool('insertSplinePoint', isSpline, (entity, position) => ({
+  type: 'insertSplinePoint',
+  entity,
+  position,
+}));
 
 /** How many pieces a split creates; the new point between them is the next object it creates. */
 const SPLIT_PIECES = 2;

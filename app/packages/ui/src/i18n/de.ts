@@ -275,12 +275,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.arc': 'Einen Bogen aus Mittelpunkt, Anfang und Ende zeichnen.',
   'tip.tool.tangentArc': 'Eine Kurve mit einem Bogen fortsetzen, der entlang ihrer Tangente abgeht.',
   'tip.tool.spline': 'Eine glatte Kurve durch Punkte zeichnen.',
+  'tip.tool.controlPointSpline': 'Eine glatte Kurve zeichnen, die Kontrollpunkte formen, in einem gewählten Grad.',
   'tip.tool.text': 'Einen Text in einer Schrift setzen.',
   'tip.tool.threePointArc': 'Einen Bogen aus Anfang und Ende durch einen dritten Punkt zeichnen.',
   'tip.tool.point': 'Einen Punkt setzen.',
   'tip.tool.dimension': 'Einen Abstand, Radius, Durchmesser oder Winkel mit seinem Wert hinzufügen.',
   'tip.tool.trim': 'Das Stück eines Elements zwischen seinen Schnittpunkten entfernen.',
   'tip.tool.split': 'Eine Kurve mit zwei Enden in zwei Stücke teilen.',
+  'tip.tool.insertSplinePoint':
+    'Einem Spline an der geklickten Stelle einen Punkt hinzufügen: einen Durchgangspunkt oder einen Kontrollpunkt ' +
+    'mehr. Der Spline behält seine Form.',
   'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
   'tip.tool.fillet': 'Die Ecke zweier Linien durch einen Bogen abrunden, der beide berührt.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
@@ -317,12 +321,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.arc': 'Bogen',
   'tool.tangentArc': 'Tangentialbogen',
   'tool.spline': 'Spline',
+  'tool.controlPointSpline': 'Spline über Kontrollpunkte',
   'tool.text': 'Text',
   'tool.threePointArc': '3-Punkt-Bogen',
   'tool.point': 'Punkt',
   'tool.dimension': 'Bemaßung',
   'tool.trim': 'Trimmen',
   'tool.split': 'Teilen',
+  'tool.insertSplinePoint': 'Splinepunkt einfügen',
   'tool.extend': 'Verlängern',
   'tool.fillet': 'Skizzenverrundung',
 
@@ -422,8 +428,17 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.showHandles':
     'Den Enden der gewählten Splines Griffe geben: Punkte, die Richtung und Betrag der Tangente dort festlegen, ' +
     'mit dem Ende durch eine Konstruktionslinie verbunden. Der Spline behält seine Form.',
+  'command.raiseSplineDegree': 'Grad erhöhen',
+  'tip.raiseSplineDegree':
+    'Den Grad der gewählten Splines über Kontrollpunkte um eins erhöhen. Sie erhalten Kontrollpunkte dazu und ' +
+    'behalten ihre Form.',
+  'command.convertSpline': 'Spline umwandeln',
+  'tip.convertSpline':
+    'Die gewählten Splines durch Punkte in kubische Splines über Kontrollpunkte umwandeln und kubische Splines über ' +
+    'Kontrollpunkte in Splines durch Punkte. Sie behalten ihre Form.',
   'sketch.grid': 'Raster zeigen',
   'sketch.polygonSides': 'Seiten',
+  'sketch.splineDegree': 'Grad',
   'sketch.filletRadius': 'Radius',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Schrift',
@@ -912,6 +927,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.spline':
     'Die Punkte klicken, durch die die Kurve läuft; Doppelklick, Enter oder Esc beendet sie, ein Klick auf den ' +
     'ersten Punkt schließt sie.',
+  'hint.tool.controlPointSpline':
+    'Die Kontrollpunkte klicken; Doppelklick, Enter oder Esc beendet den Spline, ein Klick auf den ersten Punkt ' +
+    'schließt ihn. Der Grad steht unten; solange es wenige Punkte sind, ist er ihre Zahl weniger eins.',
   'hint.tool.point': 'Klicken, um einen Punkt zu setzen.',
   'hint.tool.dimension':
     'Kreis oder Bogen, zwei Punkte, Punkt und Linie oder zwei Linien klicken; für die Länge einer Linie sie und dann ' +
@@ -919,6 +937,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.trim': 'Das Stück eines Elements klicken, das entfernt wird.',
   'hint.tool.split':
     'Eine Linie oder einen Bogen an der Teilungsstelle klicken, oder einen Punkt, um zu teilen, worauf er liegt.',
+  'hint.tool.insertSplinePoint': 'Einen Spline an der Stelle klicken, an der ein Punkt hinzukommt.',
   'hint.tool.fillet': 'Eine Ecke klicken, an der zwei Linien enden. Die Ecke bleibt als Punkt auf beiden Linien.',
   'hint.tool.extend':
     'Eine Linie oder einen Bogen nahe dem Ende klicken, das verlängert wird, dann die Kurve, bis zu der es reichen soll.',

@@ -2,16 +2,20 @@ import type { NameId, SplineEndsSpec } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CLOSED_CONTROL_POINTS,
   constrainedNames,
+  controlPointDegree,
   endsWithoutHandle,
   entityPoints,
   framePlaneOf,
   framePlanesAsBase,
   hasTwoEnds,
   isPlane,
+  isSpline,
   legPairs,
   letsGoOf,
   lookupSketch,
+  mostControlPoints,
   outsideKind,
   piecesThrough,
   splineHandles,
@@ -209,6 +213,57 @@ describe('letsGoOf a spline by control points', () => {
     expect(letsGoOf(new Set([1, 2, 3]), polygon([1, 2, 3, 4], false))).toBe(false);
     expect(letsGoOf(new Set([1]), polygon([1, 2, 3, 4, 5], true))).toBe(true);
     expect(letsGoOf(new Set([1]), polygon([1, 2, 3, 4], true))).toBe(false);
+  });
+});
+
+describe('mostControlPoints', () => {
+  it('gives a spline of degree 1 or 2 one span of degree + 1 points, and one of a higher degree any number', () => {
+    expect(mostControlPoints(1)).toBe(2);
+    expect(mostControlPoints(2)).toBe(3);
+    expect(mostControlPoints(3)).toBe(Infinity);
+    expect(mostControlPoints(11)).toBe(Infinity);
+  });
+
+  it('lets a closed spline have the points it needs exactly from the degree on that may close', () => {
+    expect(mostControlPoints(CLOSED_CONTROL_POINTS - 1)).toBeGreaterThanOrEqual(CLOSED_CONTROL_POINTS);
+    expect(mostControlPoints(CLOSED_CONTROL_POINTS - 2)).toBeLessThan(CLOSED_CONTROL_POINTS);
+  });
+});
+
+describe('controlPointDegree', () => {
+  it('takes the chosen degree where the points allow it', () => {
+    expect(controlPointDegree(3, 4)).toBe(3);
+    expect(controlPointDegree(3, 9)).toBe(3);
+    expect(controlPointDegree(1, 2)).toBe(1);
+  });
+
+  it('gives few points their number less one: a line of two, a parabola of three', () => {
+    expect(controlPointDegree(3, 2)).toBe(1);
+    expect(controlPointDegree(3, 3)).toBe(2);
+    expect(controlPointDegree(11, 5)).toBe(4);
+  });
+
+  it('gives the points the tool takes a degree they are enough for and not too many for', () => {
+    const drawn = [1, 2, 3, 7].flatMap((chosen) =>
+      Array.from({ length: 11 }, (_, i) => ({ chosen, points: i + 2 })).filter(
+        ({ points }) => points <= mostControlPoints(chosen),
+      ),
+    );
+    for (const { chosen, points } of drawn) {
+      const degree = controlPointDegree(chosen, points);
+      expect(points).toBeGreaterThanOrEqual(degree + 1);
+      expect(points).toBeLessThanOrEqual(mostControlPoints(degree));
+    }
+  });
+});
+
+describe('isSpline', () => {
+  it('holds for splines of both kinds, not for other curves', () => {
+    expect(isSpline(spline(OPEN))).toBe(true);
+    expect(isSpline(spline({ type: 'closed' }))).toBe(true);
+    expect(isSpline(polygon([1, 2, 3, 4], true))).toBe(true);
+    expect(isSpline({ type: 'line', start: 1, end: 2 })).toBe(false);
+    expect(isSpline({ type: 'circle', center: 1, radius: 3 })).toBe(false);
   });
 });
 

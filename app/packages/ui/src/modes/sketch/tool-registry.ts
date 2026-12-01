@@ -3,6 +3,7 @@ import {
   ARC_TOOL,
   CENTER_RECTANGLE_TOOL,
   CIRCLE_TOOL,
+  CONTROL_POINT_SPLINE_TOOL,
   ELLIPSE_TOOL,
   LINE_TOOL,
   POINT_TOOL,
@@ -14,7 +15,15 @@ import {
   TEXT_TOOL,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
-import { DIMENSION_TOOL, EXTEND_TOOL, FILLET_TOOL, SELECT_TOOL, SPLIT_TOOL, TRIM_TOOL } from './editing-tools';
+import {
+  DIMENSION_TOOL,
+  EXTEND_TOOL,
+  FILLET_TOOL,
+  INSERT_SPLINE_POINT_TOOL,
+  SELECT_TOOL,
+  SPLIT_TOOL,
+  TRIM_TOOL,
+} from './editing-tools';
 import { instantiate, type SketchToolId, type ToolInstance } from './tools';
 
 /** The tools that create geometry, whose entities can be construction geometry. */
@@ -30,18 +39,22 @@ export const DRAWING_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'threePointArc',
   'tangentArc',
   'spline',
+  'controlPointSpline',
   'text',
   'point',
 ]);
 
 /**
- * The tools a 3D sketch has: those that make what a sketch holds in space (lines, splines through points, points, the
- * fillet of two lines), and selecting, dragging and dimensioning. The others make or cut shapes of a plane.
+ * The tools a 3D sketch has: those that make what a sketch holds in space (lines, splines of both kinds, points, the
+ * fillet of two lines), inserting a point into a spline, and selecting, dragging and dimensioning. The others make or
+ * cut shapes of a plane.
  */
 export const SPATIAL_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'select',
   'line',
   'spline',
+  'controlPointSpline',
+  'insertSplinePoint',
   'point',
   'dimension',
   'fillet',
@@ -79,6 +92,8 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(TANGENT_ARC_TOOL);
     case 'spline':
       return instantiate(SPLINE_TOOL);
+    case 'controlPointSpline':
+      return instantiate(CONTROL_POINT_SPLINE_TOOL);
     case 'text':
       return instantiate(TEXT_TOOL);
     case 'point':
@@ -89,6 +104,8 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(TRIM_TOOL);
     case 'split':
       return instantiate(SPLIT_TOOL);
+    case 'insertSplinePoint':
+      return instantiate(INSERT_SPLINE_POINT_TOOL);
     case 'extend':
       return instantiate(EXTEND_TOOL);
     case 'fillet':

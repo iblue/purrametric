@@ -10,7 +10,7 @@ import type { ScreenPoint } from '@purrametric/viewer/api';
 import type { DimensionGeometry } from './dimension-geometry';
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
 import type { OutsideCurves } from './guides';
-import type { OpConstraint, SketchLookup } from './sketch-model';
+import { type OpConstraint, type SketchLookup, SPANNING_DEGREE } from './sketch-model';
 import { type SketchHit, type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
 
 /** The tools of the sketcher. */
@@ -27,11 +27,13 @@ export type SketchToolId =
   | 'threePointArc'
   | 'tangentArc'
   | 'spline'
+  | 'controlPointSpline'
   | 'text'
   | 'point'
   | 'dimension'
   | 'trim'
   | 'split'
+  | 'insertSplinePoint'
   | 'extend'
   | 'fillet';
 
@@ -123,6 +125,18 @@ export const MAX_POLYGON_SIDES = 100;
 /** The sides a polygon has until the user chooses another number: a hexagon, as bolt heads and nuts have. */
 export const DEFAULT_POLYGON_SIDES = 6;
 
+/** The lowest degree of a spline by control points: a line, its control polygon itself. */
+export const MIN_SPLINE_DEGREE = 1;
+
+/** The highest degree of a spline by control points: that of every curve of the kernel. */
+export const MAX_SPLINE_DEGREE = 11;
+
+/**
+ * The degree a spline by control points is drawn with until the user chooses another: cubic, the lowest degree of a
+ * spline of more than one span, and the one a spline through points has.
+ */
+export const DEFAULT_SPLINE_DEGREE = SPANNING_DEGREE;
+
 /** The height a new text has until the user chooses another, in mm. */
 export const DEFAULT_TEXT_HEIGHT = 10;
 
@@ -134,6 +148,8 @@ export interface ToolContext {
   readonly text: TextDraft;
   /** The number of sides of the polygon the polygon tool draws. */
   readonly polygonSides: number;
+  /** The degree of the spline the tool of the spline by control points draws, at most as its points allow. */
+  readonly splineDegree: number;
   /** The radius of the arc the fillet tool rounds a corner with, in mm. */
   readonly filletRadius: number;
   /** The selected objects. */

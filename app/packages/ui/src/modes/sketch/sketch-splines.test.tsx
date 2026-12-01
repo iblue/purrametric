@@ -17,6 +17,7 @@ import { DEFAULT_EVALUATE_SETTINGS } from '../../evaluate/settings';
 import { type MessageKey, translate } from '../../i18n/i18n';
 import { SKETCH_COMB, sketchCombQuery } from './sketch-comb';
 import { TEST_SKETCH } from './sketch.fixture';
+import { DEFAULT_SPLINE_DEGREE } from './tools';
 
 afterEach(cleanup);
 
@@ -51,36 +52,52 @@ function point(name: number, x: number): SketchPointView {
   return { name, position: [x, 0, 0], defined: false, derivation: null };
 }
 
-/** The test kernel, whose opened sketch holds the two splines and the line. */
-function withSplines(request: Request): ScriptedAnswer {
-  const answered = answer(request);
-  if (request.body.type !== 'openSketch' || answered.kind !== 'ok' || answered.body.type !== 'sketch') {
-    return answered;
-  }
-  const sketch: SketchView = answered.body.sketch;
-  return {
-    ...answered,
-    body: {
-      ...answered.body,
-      sketch: {
-        ...sketch,
-        points: [...sketch.points, point(61, 0), point(62, 5), point(63, 10), point(64, -1), point(67, 11)],
-        entities: [
-          spline(SPLINE, [61, 62, 63], { type: 'open', start: 64, end: null }),
-          {
-            name: LINE,
-            geometry: { type: 'line', start: 61, end: 63 },
-            construction: false,
-            defined: false,
-            polylines: [],
-            derivation: null,
-          },
-          spline(HANDLED_SPLINE, [61, 63], { type: 'open', start: 64, end: 67 }),
-        ],
+/** The spline by control points 61, 62, 63 and 67 that `openSketch` adds when asked to. */
+const CONTROL_SPLINE = 68;
+
+/** The spline by control points of the opened sketch, cubic, as the kernel sends it. */
+const CONTROL_SPLINE_VIEW: SketchEntityView = {
+  name: CONTROL_SPLINE,
+  geometry: { type: 'controlPointSpline', points: [61, 62, 63, 67], degree: 3, closed: false, knots: null },
+  construction: false,
+  defined: false,
+  polylines: [],
+  derivation: null,
+};
+
+/** The test kernel, whose opened sketch holds the two splines and the line, and the entities `more` after them. */
+const withSplines =
+  (more: readonly SketchEntityView[]) =>
+  (request: Request): ScriptedAnswer => {
+    const answered = answer(request);
+    if (request.body.type !== 'openSketch' || answered.kind !== 'ok' || answered.body.type !== 'sketch') {
+      return answered;
+    }
+    const sketch: SketchView = answered.body.sketch;
+    return {
+      ...answered,
+      body: {
+        ...answered.body,
+        sketch: {
+          ...sketch,
+          points: [...sketch.points, point(61, 0), point(62, 5), point(63, 10), point(64, -1), point(67, 11)],
+          entities: [
+            spline(SPLINE, [61, 62, 63], { type: 'open', start: 64, end: null }),
+            {
+              name: LINE,
+              geometry: { type: 'line', start: 61, end: 63 },
+              construction: false,
+              defined: false,
+              polylines: [],
+              derivation: null,
+            },
+            spline(HANDLED_SPLINE, [61, 63], { type: 'open', start: 64, end: 67 }),
+            ...more,
+          ],
+        },
       },
-    },
+    };
   };
-}
 
 /** Chooses a tool of the Evaluate tab by its command, and goes back to the Features tab, which hides its panel. */
 function chooseEvaluateTool(label: MessageKey): void {
@@ -90,15 +107,19 @@ function chooseEvaluateTool(label: MessageKey): void {
 }
 
 /**
- * Opens the sketch with the splines in the shell, with a viewer double, after doing `before` in the model, if given.
+ * Opens the sketch with the splines in the shell, with a viewer double, after doing `before` in the model, if given;
+ * with the entities `more` besides them.
  */
-async function openSketch({ before }: { readonly before?: () => void } = {}) {
+async function openSketch({
+  before,
+  more = [],
+}: { readonly before?: () => void; readonly more?: readonly SketchEntityView[] } = {}) {
   const viewer = new ViewerDouble();
-  const rendered = renderShell({ languages: ['en'], viewer, answer: withSplines });
+  const rendered = renderShell({ languages: ['en'], viewer, answer: withSplines(more) });
   await waitFor(() => expect(rendered.app.store.getState().part).not.toBeNull());
   before?.();
   fireEvent.doubleClick(await screen.findByText(`${t('token.Sketch')} 1`));
-  await waitFor(() => expect(rendered.app.store.getState().sketch?.entities).toHaveLength(3));
+  await waitFor(() => expect(rendered.app.store.getState().sketch?.entities).toHaveLength(3 + more.length));
   return { ...rendered, viewer };
 }
 
@@ -126,6 +147,53 @@ describe('Show handles', () => {
     expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
       { type: 'showHandle', entity: { type: 'name', name: SPLINE }, end: { type: 'name', name: 63 } },
     ]);
+  });
+});
+
+describe('Raise degree', () => {
+  it('is enabled for selected splines by control points, and raises each in one batch', async () => {
+    const { app, transport } = await openSketch({ more: [CONTROL_SPLINE_VIEW] });
+    const raise = commandButton('command.raiseSplineDegree');
+    expect(raise.hasAttribute('disabled')).toBe(true);
+    // A spline through points has no degree to raise.
+    await act(async () => app.actions.select([LINE, SPLINE]));
+    expect(raise.hasAttribute('disabled')).toBe(true);
+    await act(async () => app.actions.select([LINE, SPLINE, CONTROL_SPLINE]));
+    await waitFor(() => expect(raise.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(raise);
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
+      { type: 'raiseSplineDegree', entity: { type: 'name', name: CONTROL_SPLINE } },
+    ]);
+  });
+});
+
+describe('Convert spline', () => {
+  it('is enabled for selected splines of either kind, and converts each in one batch', async () => {
+    const { app, transport } = await openSketch({ more: [CONTROL_SPLINE_VIEW] });
+    const convert = commandButton('command.convertSpline');
+    await act(async () => app.actions.select([LINE]));
+    expect(convert.hasAttribute('disabled')).toBe(true);
+    await act(async () => app.actions.select([SPLINE, LINE, CONTROL_SPLINE]));
+    await waitFor(() => expect(convert.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(convert);
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
+      { type: 'convertSpline', entity: { type: 'name', name: SPLINE } },
+      { type: 'convertSpline', entity: { type: 'name', name: CONTROL_SPLINE } },
+    ]);
+  });
+});
+
+describe('the tools of splines', () => {
+  it('chooses the tool of the spline by control points with its degree, and the tool that inserts a point', async () => {
+    await openSketch();
+    fireEvent.click(commandButton('tool.controlPointSpline'));
+    await screen.findAllByText(t('hint.tool.controlPointSpline'));
+    expect(screen.getByLabelText(t('sketch.splineDegree'))).toHaveProperty('value', String(DEFAULT_SPLINE_DEGREE));
+    fireEvent.click(commandButton('tool.insertSplinePoint'));
+    await screen.findAllByText(t('hint.tool.insertSplinePoint'));
+    expect(screen.queryByLabelText(t('sketch.splineDegree'))).toBeNull();
   });
 });
 

@@ -300,10 +300,44 @@ export const OPEN_SPLINE_POINTS = 2;
 export const CLOSED_SPLINE_POINTS = 3;
 
 /**
- * The fewest control points of a closed spline: a periodic B-spline is C2 at every knot from the degree 3 on, with
- * degree + 1 points.
+ * The lowest degree of a spline by control points with more than one span: every curve of the kernel is C2, which a
+ * B-spline is at a simple inner knot only from the degree 3 on, so that one of degree 1 or 2 is a single span.
  */
-export const CLOSED_CONTROL_POINTS = 4;
+export const SPANNING_DEGREE = 3;
+
+/**
+ * The fewest control points of a closed spline: a periodic B-spline is C2 at every knot from the spanning degree on,
+ * with degree + 1 points.
+ */
+export const CLOSED_CONTROL_POINTS = SPANNING_DEGREE + 1;
+
+/**
+ * The most control points a spline by control points of a degree has, as the kernel takes it: degree + 1 below the
+ * spanning degree (a single span), any number from it on.
+ *
+ * # Preconditions
+ * `degree` ≥ 1.
+ */
+export function mostControlPoints(degree: number): number {
+  return degree < SPANNING_DEGREE ? degree + 1 : Infinity;
+}
+
+/**
+ * The degree of a spline by `points` control points that is drawn with the degree `chosen`: the chosen one, but at
+ * most the number of points less one, the most one span of a B-spline over them has (two points give a line, three a
+ * parabola), as the kernel lowers the degree of a spline that loses points.
+ *
+ * # Preconditions
+ * `chosen` ≥ 1, `points` ≥ 2.
+ */
+export function controlPointDegree(chosen: number, points: number): number {
+  return Math.min(chosen, points - 1);
+}
+
+/** Whether an entity is a spline, through points or by control points. */
+export function isSpline(geometry: ViewGeometry): boolean {
+  return geometry.type === 'interpolatingSpline' || geometry.type === 'controlPointSpline';
+}
 
 /**
  * Whether an entity lets go of points that are deleted, as the kernel decides it for `removePoint`: a spline does as
