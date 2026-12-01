@@ -100,7 +100,7 @@ mod spline_tests;
 mod text_tests;
 
 pub use analysis::SketchAnalysis;
-pub use bridge::BridgeEnd;
+pub use bridge::{BridgeContact, BridgeEnd};
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint, ValueRange};
 pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentPoint, SketchContent};
 pub use contours::SketchContour;

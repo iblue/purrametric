@@ -905,6 +905,7 @@ impl Coded for SketchError {
                     ValueRange::Positive => "Positive",
                     ValueRange::HalfTurn => "HalfTurn",
                     ValueRange::BelowFullTurn => "BelowFullTurn",
+                    ValueRange::Fraction => "Fraction",
                 });
             }
             SketchError::NoShape => {

@@ -296,4 +296,16 @@ parts: number,
 /**
  * The ratio, above 0.
  */
+value: number, } | { "type": "curveFraction", 
+/**
+ * The point.
+ */
+point: R, 
+/**
+ * The curve.
+ */
+curve: R, 
+/**
+ * The fraction, above 0 and below 1.
+ */
 value: number, };

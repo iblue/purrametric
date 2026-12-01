@@ -498,38 +498,72 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
 };
 
 /**
- * The state of the bridge tool: the end picked first, and the end under the pointer that a click would pick second.
+ * Where a bridge touches a curve of the sketch with two ends: at an end point, or inside it at a place the kernel holds
+ * at its fraction of the curve.
+ */
+export interface BridgeTouch {
+  readonly entity: NameId;
+  readonly contact:
+    { readonly type: 'end'; readonly point: NameId } | { readonly type: 'near'; readonly at: SketchPosition };
+}
+
+/**
+ * The state of the bridge tool: the contact picked first, and the contact under the pointer that a click would pick
+ * second.
  */
 export interface BridgeState {
-  readonly first: PickedEnd | null;
-  readonly second: PickedEnd | null;
+  readonly first: BridgeTouch | null;
+  readonly second: BridgeTouch | null;
 }
 
 const NO_BRIDGE: BridgeState = { first: null, second: null };
 
-/** Whether two picks are the same end of the same curve. */
-function sameEnd(a: PickedEnd, b: PickedEnd): boolean {
-  return a.entity === b.entity && a.end === b.end;
+/**
+ * The contact the pointer means: at a point of the sketch the end of the only curve with two ends that ends there (see
+ * `pickedEnd`); on such a curve elsewhere the place it is hit, inside it. None for anything else.
+ */
+function touched(hit: SketchHit | null, lookup: SketchLookup): BridgeTouch | null {
+  if (hit?.kind === 'point') {
+    const end = pickedEnd(hit, lookup, hasTwoEnds);
+    return end ? { entity: end.entity, contact: { type: 'end', point: end.end } } : null;
+  }
+  if (hit?.kind !== 'curve') {
+    return null;
+  }
+  const geometry = lookup.entity(hit.name)?.geometry;
+  return geometry && hasTwoEnds(geometry) ? { entity: hit.name, contact: { type: 'near', at: hit.position } } : null;
 }
 
-/**
- * The second end of a bridge the pointer means: an end of a curve with two ends (see `pickedEnd`) other than the first
- * end; none before the first end is picked.
- */
-function secondEnd(first: PickedEnd | null, hit: SketchHit | null, lookup: SketchLookup): PickedEnd | null {
+/** Whether two contacts are the same end of the same curve; two places inside a curve are never the same. */
+function sameEnd(a: BridgeTouch, b: BridgeTouch): boolean {
+  return (
+    a.entity === b.entity && a.contact.type === 'end' && b.contact.type === 'end' && a.contact.point === b.contact.point
+  );
+}
+
+/** The second contact of a bridge the pointer means, other than the first end; none before the first is picked. */
+function secondTouch(first: BridgeTouch | null, hit: SketchHit | null, lookup: SketchLookup): BridgeTouch | null {
   if (first === null) {
     return null;
   }
-  const end = pickedEnd(hit, lookup, hasTwoEnds);
-  return end && !sameEnd(end, first) ? end : null;
+  const touch = touched(hit, lookup);
+  return touch && !sameEnd(touch, first) ? touch : null;
 }
 
-/** A picked end of a bridge with the options of the page for it, as the operation takes it. */
-function bridgeEndSpec({ entity, end }: PickedEnd, { continuity, tension }: BridgeEndOptions) {
-  return { curve: named(entity), end: named(end), continuity, tension };
+/** A contact of a bridge with the options of the page for it, as the operation takes it. */
+function bridgeEndSpec({ entity, contact }: BridgeTouch, { continuity, tension, flip }: BridgeEndOptions) {
+  return {
+    curve: named(entity),
+    contact:
+      contact.type === 'end'
+        ? { type: 'end' as const, point: named(contact.point) }
+        : { type: 'near' as const, position: [...contact.at] as [number, number, number], flip },
+    continuity,
+    tension,
+  };
 }
 
-/** The batch of the bridge between the two picked ends, with the options of the page; none before both are known. */
+/** The batch of the bridge between the two picked contacts, with the options of the page; none before both are known. */
 function bridgeBatch({ first, second }: BridgeState, context: ToolContext): SketchBatch | null {
   if (first === null || second === null) {
     return null;
@@ -541,11 +575,12 @@ function bridgeBatch({ first, second }: BridgeState, context: ToolContext): Sket
 }
 
 /**
- * Bridges the ends of two curves of the sketch: the first click picks an end of a curve with two ends (see
- * `pickedEnd`), the second click the other, with a preview of the kernel of the bridge to the end under the pointer;
- * the second click makes the bridge with the continuity and the tension of each end that the page sets, and the tool
- * is ready for the next. The kernel decides which curves take which continuity and refuses the others. A click on the
- * first end again, or on nothing, picks nothing. Escape drops the first end, then the tool.
+ * Bridges two curves of the sketch: the first click picks a contact on a curve with two ends (see `touched`: an end
+ * point, or a place inside it), the second click the other, with a preview of the kernel of the bridge to the contact
+ * under the pointer; the second click makes the bridge with the continuity, the tension and the flip of each end that
+ * the page sets, and the tool is ready for the next. The kernel decides which curves take which continuity and refuses
+ * the others. A click on the first end again, or on nothing, picks nothing. Escape drops the first contact, then the
+ * tool.
  */
 export const BRIDGE_TOOL: SketchTool<BridgeState> = {
   id: 'bridge',
@@ -557,13 +592,13 @@ export const BRIDGE_TOOL: SketchTool<BridgeState> = {
       case 'applied':
         return { state: NO_BRIDGE, effects: [] };
       case 'move':
-        return { state: { ...state, second: secondEnd(state.first, event.input.hit, context.lookup) }, effects: [] };
+        return { state: { ...state, second: secondTouch(state.first, event.input.hit, context.lookup) }, effects: [] };
       case 'down': {
         const { hit } = event.input;
         if (state.first === null) {
-          return { state: { first: pickedEnd(hit, context.lookup, hasTwoEnds), second: null }, effects: [] };
+          return { state: { first: touched(hit, context.lookup), second: null }, effects: [] };
         }
-        const next = { ...state, second: secondEnd(state.first, hit, context.lookup) };
+        const next = { ...state, second: secondTouch(state.first, hit, context.lookup) };
         const batch = bridgeBatch(next, context);
         return { state: next, effects: batch ? [send(batch)] : [] };
       }
@@ -576,7 +611,13 @@ export const BRIDGE_TOOL: SketchTool<BridgeState> = {
     }
   },
   draft: (state, _cursor, context) => bridgeBatch(state, context),
-  preview: ({ first }) => (first ? { ...NO_PREVIEW, picked: [first.entity, first.end] } : NO_PREVIEW),
+  preview: ({ first }) =>
+    first
+      ? {
+          ...NO_PREVIEW,
+          picked: first.contact.type === 'end' ? [first.entity, first.contact.point] : [first.entity],
+        }
+      : NO_PREVIEW,
   anchor: () => null,
   marksSnap: () => false,
 };

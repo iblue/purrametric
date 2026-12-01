@@ -34,12 +34,13 @@ import {
 interface BridgeEndLabels {
   readonly continuity: MessageKey;
   readonly tension: MessageKey;
+  readonly flip: MessageKey;
 }
 
 /** The labels of the fields of the first and the second end of the bridge. */
 const BRIDGE_END_LABELS: readonly [BridgeEndLabels, BridgeEndLabels] = [
-  { continuity: 'sketch.bridgeContinuity1', tension: 'sketch.bridgeTension1' },
-  { continuity: 'sketch.bridgeContinuity2', tension: 'sketch.bridgeTension2' },
+  { continuity: 'sketch.bridgeContinuity1', tension: 'sketch.bridgeTension1', flip: 'sketch.bridgeFlip1' },
+  { continuity: 'sketch.bridgeContinuity2', tension: 'sketch.bridgeTension2', flip: 'sketch.bridgeFlip2' },
 ];
 
 /** Properties of the fields of one end of the bridge. */
@@ -49,7 +50,10 @@ interface BridgeEndFieldsProps {
   readonly change: (value: BridgeEndOptions) => void;
 }
 
-/** The continuity of an end of the bridge, and its tension, which only an end of G1 or more has. */
+/**
+ * The continuity of an end of the bridge, its tension, which only an end of G1 or more has, and whether it leaves a curve
+ * it touches inside against the other end.
+ */
 function BridgeEndFields({ labels, value, change }: BridgeEndFieldsProps) {
   return (
     <>
@@ -67,6 +71,7 @@ function BridgeEndFields({ labels, value, change }: BridgeEndFieldsProps) {
           change={(tension) => change({ ...value, tension })}
         />
       )}
+      <CheckField label={labels.flip} checked={value.flip} change={(flip) => change({ ...value, flip })} />
     </>
   );
 }

@@ -302,6 +302,16 @@ pub enum ValueConstraint<P, E> {
         /// The ratio, > 0.
         value: f64,
     },
+    /// The point on the curve at the fraction `value` of its range, by its parameter: the contact of a bridge inside a
+    /// curve. A line, an arc, a spline by control points or a fixed curve with ends.
+    CurveFraction {
+        /// The point.
+        point: P,
+        /// The curve.
+        curve: E,
+        /// The fraction, in (0, 1).
+        value: f64,
+    },
 }
 
 impl<P: Clone, E: Clone> Constraint<P, E> {
@@ -458,6 +468,11 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                     parts: *parts,
                     value: *value,
                 },
+                V::CurveFraction { point: p, curve, value } => V::CurveFraction {
+                    point: point(p)?,
+                    curve: entity(curve)?,
+                    value: *value,
+                },
             }),
         })
     }
@@ -513,7 +528,8 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
                 | ValueConstraint::Radius { value, .. }
                 | ValueConstraint::Diameter { value, .. }
                 | ValueConstraint::ArcAngle { value, .. }
-                | ValueConstraint::DistanceRatio { value, .. } => *value,
+                | ValueConstraint::DistanceRatio { value, .. }
+                | ValueConstraint::CurveFraction { value, .. } => *value,
             }),
         }
     }
@@ -536,7 +552,8 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
             | ValueConstraint::Radius { value: slot, .. }
             | ValueConstraint::Diameter { value: slot, .. }
             | ValueConstraint::ArcAngle { value: slot, .. }
-            | ValueConstraint::DistanceRatio { value: slot, .. } => *slot = value,
+            | ValueConstraint::DistanceRatio { value: slot, .. }
+            | ValueConstraint::CurveFraction { value: slot, .. } => *slot = value,
         }
         Some(changed)
     }
@@ -558,6 +575,7 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
             | ValueConstraint::DistanceRatio { .. } => ValueRange::Positive,
             ValueConstraint::Angle { .. } => ValueRange::HalfTurn,
             ValueConstraint::ArcAngle { .. } => ValueRange::BelowFullTurn,
+            ValueConstraint::CurveFraction { .. } => ValueRange::Fraction,
         })
     }
 
@@ -586,6 +604,8 @@ pub enum ValueRange {
     HalfTurn,
     /// The opening angle of an arc: in (0, 2π), an arc of no or of a full turn is no arc.
     BelowFullTurn,
+    /// A fraction of the range of a curve inside it: in (0, 1), its ends are points of their own.
+    Fraction,
 }
 
 impl ValueRange {
@@ -605,6 +625,7 @@ impl ValueRange {
                 ValueRange::Positive => against(0.0) == Ordering::Greater,
                 ValueRange::HalfTurn => against(0.0) != Ordering::Less && against(PI) != Ordering::Greater,
                 ValueRange::BelowFullTurn => against(0.0) == Ordering::Greater && against(TAU) == Ordering::Less,
+                ValueRange::Fraction => against(0.0) == Ordering::Greater && against(1.0) == Ordering::Less,
             }
     }
 }

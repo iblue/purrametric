@@ -69,6 +69,7 @@ export function unitOf(type: ValueConstraint['type']): DimensionDraft['unit'] {
     case 'arcAngle':
       return 'angle';
     case 'distanceRatio':
+    case 'curveFraction':
       return 'factor';
     case 'pointPointDistance':
     case 'horizontalDistance':
@@ -103,6 +104,8 @@ export function rangeOf(type: ValueConstraint['type']): ValueRange {
     case 'diameter':
     case 'distanceRatio':
       return 'positive';
+    case 'curveFraction':
+      return 'fraction';
   }
 }
 
@@ -244,6 +247,8 @@ export function dimensionOnRefs(constraint: ValueConstraint): NewDimension {
       return { ...constraint, arc: r(constraint.arc) };
     case 'distanceRatio':
       return { ...constraint, a: r(constraint.a), b: r(constraint.b), c: r(constraint.c), d: r(constraint.d) };
+    case 'curveFraction':
+      return { ...constraint, point: r(constraint.point), curve: r(constraint.curve) };
   }
 }
 

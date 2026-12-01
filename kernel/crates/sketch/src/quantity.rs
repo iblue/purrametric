@@ -315,6 +315,19 @@ pub(crate) fn length(v: Vec3) -> (f64, Vec3) {
     (n, v * guarded_inverse(n))
 }
 
+/// r = e · (a × b) / (|a| |b|) for the unit vector `e`, a component of the sine of the angle between `a` and `b` (the
+/// tangents of two curves), and its derivatives by `a` and by `b`.
+pub(crate) fn sine_along(a: Vec3, b: Vec3, e: Vec3) -> (f64, Vec3, Vec3) {
+    let (ka, kb) = (guarded_inverse(a.length()), guarded_inverse(b.length()));
+    let ec = e.dot(a.cross(b));
+    let k = ka * kb;
+    (
+        ec * k,
+        b.cross(e) * k - a * (ec * k * ka * ka),
+        e.cross(a) * k - b * (ec * k * kb * kb),
+    )
+}
+
 /// The curvature binormal κB = (c₁ × c₂) / |c₁|³ of a curve whose first two derivatives by its parameter are `c1`
 /// and `c2`: the curvature vector κN turned by a quarter turn about the tangent, of the length of the curvature, in
 /// 1/mm. In the plane z = 0 it lies along z with the signed curvature, positive where the curve turns counterclockwise.
@@ -329,7 +342,7 @@ pub(crate) fn binormal_curvature_along(c1: Vec3, c2: Vec3, e: Vec3) -> (f64, Vec
     let k = guarded_inverse(c1.length());
     let (k3, eb) = (k * k * k, e.dot(c1.cross(c2)));
     (
-        eb * k3,
+        e.dot(binormal_curvature(c1, c2)),
         c2.cross(e) * k3 - c1 * (3.0 * eb * k3 * k * k),
         e.cross(c1) * k3,
     )
@@ -351,7 +364,7 @@ pub(crate) fn binormal_curvature_change_along(c1: Vec3, c2: Vec3, c3: Vec3, e: V
     let k2 = k * k;
     let (k4, k6) = (k2 * k2, k2 * k2 * k2);
     let (ea, eb, a) = (e.dot(c1.cross(c3)), e.dot(c1.cross(c2)), c1.dot(c2));
-    let r = ea * k4 - 3.0 * a * eb * k6;
+    let r = e.dot(binormal_curvature_change(c1, c2, c3));
     let d1 = c3.cross(e) * k4
         - c1 * (4.0 * ea * k6)
         - (c2 * (eb * k6) + c2.cross(e) * (a * k6) - c1 * (6.0 * a * eb * k6 * k2)) * 3.0;
@@ -583,6 +596,10 @@ mod tests {
             Vec3::new(0.2, 0.9, -1.4),
         );
         for e in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let (r, da, db) = sine_along(c1, c2, e);
+            assert!((r - e.dot(c1.cross(c2)) / (c1.length() * c2.length())).abs() < 1e-12);
+            assert!(close(da, numeric(|v| sine_along(v, c2, e).0, c1)));
+            assert!(close(db, numeric(|v| sine_along(c1, v, e).0, c2)));
             let (r, d1, d2) = binormal_curvature_along(c1, c2, e);
             assert!((r - e.dot(binormal_curvature(c1, c2))).abs() < 1e-15);
             assert!(close(d1, numeric(|v| binormal_curvature_along(v, c2, e).0, c1)));

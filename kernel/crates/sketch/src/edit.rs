@@ -21,7 +21,7 @@ use pm_numerics::{Vec3, compare_exact};
 use pm_naming::Reference;
 
 use crate::analysis::analyze;
-use crate::bridge::BridgeEnd;
+use crate::bridge::{BridgeContact, BridgeEnd};
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
@@ -559,6 +559,7 @@ impl Sketch {
             SketchEdit::AddConstraint { constraint } => {
                 let constraint = constraint.try_map(|r| point(self, r), |r| entity(self, r))?;
                 self.check_constraint(&constraint)?;
+                self.start_continuity(&constraint);
                 Ok(vec![self.insert_constraint(constraint).1])
             }
             SketchEdit::RemoveConstraint { constraint } => {
@@ -626,7 +627,10 @@ impl Sketch {
                 for end in ends {
                     resolved.push(BridgeEnd {
                         curve: entity(self, &end.curve)?,
-                        end: point(self, &end.end)?,
+                        contact: match &end.contact {
+                            BridgeContact::End(p) => BridgeContact::End(point(self, p)?),
+                            &BridgeContact::Near { near, flip } => BridgeContact::Near { near, flip },
+                        },
                         continuity: end.continuity,
                         tension: end.tension,
                     });
@@ -1021,6 +1025,21 @@ impl Sketch {
         let spline = |e: EntityId| matches!(kind(e), EntityGeometry::ControlPointSpline(_));
         // G2 and G3 exist at a common end point for two lines, two arcs, and a spline by control points with any curve
         // of `with_spline`: a line and an arc can never be curvature continuous, and a circle has no end point.
+        // Whether two curves meet where continuity takes them: at an end they share, or at an end of the one that a
+        // `CurveFraction` holds inside the other (the contact of a bridge there).
+        let held = |p: SketchPointId, c: EntityId| {
+            self.constraints().any(|(_, k)| {
+                matches!(k.constraint, Constraint::Value(V::CurveFraction { point, curve, .. }) if point == p && curve == c)
+            })
+        };
+        let meet = |a: EntityId, b: EntityId| {
+            kind(a).shared_end(kind(b)).is_some()
+                || [(a, b), (b, a)].into_iter().any(|(x, y)| {
+                    kind(x)
+                        .ends()
+                        .is_some_and(|(start, end)| held(start, y) || held(end, y))
+                })
+        };
         let continuous = |a: EntityId, b: EntityId| {
             let pair = match (kind(a), kind(b)) {
                 (EntityGeometry::Line(_), EntityGeometry::Line(_))
@@ -1034,11 +1053,7 @@ impl Sketch {
                 (EntityGeometry::Line(_) | EntityGeometry::Arc(_), _) => false,
                 _ => return wrong(a),
             };
-            if pair && kind(a).shared_end(kind(b)).is_some() {
-                Ok(())
-            } else {
-                wrong(b)
-            }
+            if pair && meet(a, b) { Ok(()) } else { wrong(b) }
         };
         // A plane, which only a spatial sketch has.
         let plane = |e: EntityId| match kind(e) {
@@ -1083,7 +1098,7 @@ impl Sketch {
                         if !with_spline(other) || both_fixed {
                             return wrong(other);
                         }
-                        if kind(f).shared_end(kind(other)).is_none() {
+                        if !meet(f, other) {
                             return wrong(f);
                         }
                         return Ok(());
@@ -1116,6 +1131,12 @@ impl Sketch {
                 }
                 V::Radius { circle, .. } | V::Diameter { circle, .. } => round(circle),
                 V::ArcAngle { arc: a, .. } => arc(a),
+                V::CurveFraction { curve, .. } => match kind(curve) {
+                    EntityGeometry::Line(_) | EntityGeometry::Arc(_) => Ok(()),
+                    EntityGeometry::ControlPointSpline(s) if !s.closed => Ok(()),
+                    EntityGeometry::FixedCurve(f) if f.ends.is_some() => Ok(()),
+                    _ => wrong(curve),
+                },
                 // A reference distance in no parts has no part to count in.
                 V::DistanceRatio { parts, .. } => match parts {
                     0 => Err(SketchError::OutOfRange(ValueRange::Positive)),

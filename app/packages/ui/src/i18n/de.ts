@@ -366,6 +366,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'constraint.diameter': 'Durchmesser',
   'constraint.arcAngle': 'Bogenwinkel',
   'constraint.distanceRatio': 'Abstandsverhältnis',
+  'constraint.curveFraction': 'Stelle auf einer Kurve',
 
   'view.front': 'Vorne',
   'view.back': 'Hinten',
@@ -451,6 +452,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.filletRadius': 'Radius',
   'sketch.bridgeContinuity1': 'Stetigkeit an Ende 1',
   'sketch.bridgeTension1': 'Spannung an Ende 1',
+  'sketch.bridgeFlip1': 'Kurve an Ende 1 von Ende 2 weg verlassen',
+  'sketch.bridgeFlip2': 'Kurve an Ende 2 von Ende 1 weg verlassen',
   'sketch.bridgeContinuity2': 'Stetigkeit an Ende 2',
   'sketch.bridgeTension2': 'Spannung an Ende 2',
   'sketch.textString': 'Text',
@@ -1702,6 +1705,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.OutOfRange.Positive': 'Ein Radius oder ein Durchmesser muss größer als 0 sein.',
   'error.Sketch.OutOfRange.HalfTurn': 'Der Winkel zwischen zwei Linien muss zwischen 0° und 180° liegen.',
   'error.Sketch.OutOfRange.BelowFullTurn': 'Der Öffnungswinkel eines Bogens muss zwischen 0° und 360° liegen.',
+  'error.Sketch.OutOfRange.Fraction':
+    'Eine Stelle auf einer Kurve muss zwischen ihren Enden liegen, über 0 und unter 1.',
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
   'error.Sketch.NoIntersection': '{o0} trifft dort auf nichts, woran getrimmt oder bis wohin verlängert werden könnte.',

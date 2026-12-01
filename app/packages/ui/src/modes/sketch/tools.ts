@@ -143,13 +143,15 @@ export interface BridgeEndOptions {
   readonly continuity: ContinuityLevel;
   /** The tension as the kernel takes it for an end of G1 or more: above 0, 1 its natural value. */
   readonly tension: number;
+  /** Whether the bridge leaves a curve it touches inside against the other end instead of towards it. */
+  readonly flip: boolean;
 }
 
 /**
  * The options of an end of a bridge until the user chooses others: tangent, the lowest continuity that makes the bridge
  * continue the curve, with the natural tension, which spreads the control points of a straight bridge evenly.
  */
-export const DEFAULT_BRIDGE_END: BridgeEndOptions = { continuity: 'G1', tension: 1 };
+export const DEFAULT_BRIDGE_END: BridgeEndOptions = { continuity: 'G1', tension: 1, flip: false };
 
 /** The height a new text has until the user chooses another, in mm. */
 export const DEFAULT_TEXT_HEIGHT = 10;

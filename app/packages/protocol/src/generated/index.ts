@@ -11,6 +11,7 @@ export * from './BodySnapshot';
 export * from './BodyView';
 export * from './BooleanOperation';
 export * from './BoundsView';
+export * from './BridgeContactSpec';
 export * from './BridgeEndSpec';
 export * from './BuildDirection';
 export * from './Bytes';

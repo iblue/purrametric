@@ -6,6 +6,8 @@
 //! The quantities are measured as the solver's equations measure them (the angle between directions, the opening of an
 //! arc in its direction), through the same functions.
 
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify};
 
@@ -282,6 +284,28 @@ impl Sketch {
         let planar = self.space() == SketchSpace::Planar;
         match *v {
             V::PointPointDistance { a, b, .. } => linear(self.at(a), self.at(b), None),
+            // From the start of the curve to the point, with the fraction of the range at the point's foot; the value
+            // held where the curve is degenerate.
+            V::CurveFraction { point, curve, value } => {
+                let p = self.at(point);
+                match self.entity_curve(curve).ok().flatten() {
+                    Some(c) => {
+                        let (t, _) = c.curve.project(p, c.t0, c.t1);
+                        MeasuredDimension {
+                            value: (t - c.t0) / (c.t1 - c.t0),
+                            geometry: DimensionGeometry::Linear {
+                                a: c.curve.eval(c.t0),
+                                b: p,
+                                axis: None,
+                            },
+                        }
+                    }
+                    None => MeasuredDimension {
+                        value,
+                        geometry: DimensionGeometry::Linear { a: p, b: p, axis: None },
+                    },
+                }
+            }
             // Along the measured distance, with the ratio as its value.
             V::DistanceRatio { a, b, c, d, parts, .. } => {
                 let (a, b) = (self.at(a), self.at(b));
@@ -458,6 +482,7 @@ mod tests {
                     Constraint::Value(ValueConstraint::DepthDistance { .. }) => "depth",
                     Constraint::Value(ValueConstraint::PointLineDistance { .. }) => "pointLine",
                     Constraint::Value(ValueConstraint::DistanceRatio { .. }) => "ratio",
+                    Constraint::Value(ValueConstraint::CurveFraction { .. }) => "fraction",
                     Constraint::Value(ValueConstraint::LineLineDistance { .. }) => "lineLine",
                     Constraint::Value(ValueConstraint::Angle {
                         supplementary: false, ..

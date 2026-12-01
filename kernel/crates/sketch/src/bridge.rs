@@ -1,36 +1,61 @@
-//! The bridge: a spline by control points that joins two ends of curves with a continuity and a tension at each.
+//! The bridge, and the start a continuity gives its spline (principles 4 and 10 of the space curves).
 //!
-//! An end of continuity Gk sets k + 1 control points, its end point and k more along the derivatives of the curve it
-//! continues there, so the bridge has (k₀ + 1) + (k₁ + 1) control points and the degree k₀ + k₁ + 1, one Bézier span:
-//! G0/G0 a line, G1/G1 a cubic, G2/G2 a quintic, G3/G3 one of degree 7. The control points of an end come from the
-//! derivatives the bridge must have there to continue its curve: its tangent T, its curvature vector K and the change
-//! of that X₃ (by arc length, running from the end into the bridge), at the speed v = n·a of a Bézier span of degree n
-//! whose first leg is a long (with v′ = v″ = 0): Q₁ = Q₀ + a·T, Q₂ = Q₀ + 2a·T + n·a² / (n − 1) · K,
-//! Q₃ = Q₀ − 3Q₁ + 3Q₂ + v³ / (n (n − 1)(n − 2)) · X₃. The leg a is the tension times the chord between the ends over
-//! the degree, so that a tension of 1 spreads the control points of a straight bridge evenly along its chord.
+//! A spline that continues a curve at its end gets the points the continuity sets from the derivatives its end must
+//! have there: C′ = v·T, C″ = v²·K, C‴ = v³·X₃, with T, K and X₃ the tangent, the curvature vector and its change by
+//! arc length of the curve it continues, turned to run into the spline (T and X₃ change their sign, K stays), at the
+//! speed v of the spline there with v′ = v″ = 0. Through the weights of its basis at that end the k-th derivative is a
+//! sum of its first k + 1 points, solved one after the other for P₁ … P_k ([`continuing_points`]).
 //!
-//! The bridge is held by constraints of the sketch, which it follows on every solve: its end points are those of the
-//! curves; per end of G1 or more the constraint of its level with the curve (`Tangent`, `CurvatureContinuous`, `G3`)
-//! and its tension as the length of the first leg over the chord in as many parts as its degree (`DistanceRatio`).
+//! The bridge is one Bézier span: an end of continuity Gk sets k + 1 control points, so the bridge has
+//! (k₀ + 1) + (k₁ + 1) control points and the degree k₀ + k₁ + 1 (G0/G0 a line, G1/G1 a cubic, G2/G2 a quintic,
+//! G3/G3 one of degree 7). It takes its speed from its tension, v = tension · chord, so that its first leg is the
+//! tension times the chord over the degree and a tension of 1 spreads the control points of a straight bridge evenly.
+//! It touches a curve at an end point or inside it; inside, at the point nearest to where the user pointed, held there
+//! at its fraction of the range (`CurveFraction`), it leaves towards the other contact, against it when flipped.
+//!
+//! The bridge is held by constraints of the sketch, which it follows on every solve: its ends on the curves, per end of
+//! G1 or more the constraint of its level with the curve (`Tangent`, `CurvatureContinuous`, `G3`) and its tension as
+//! the length of the first leg over the chord in as many parts as its degree (`DistanceRatio`). A continuity added to
+//! a spline by control points starts the spline the same way at its own speed ([`Sketch::start_continuity`]), so that
+//! the solve begins on the smooth continuation and not on the cusp that tangency alone cannot tell from it.
 
-use pm_geometry::{Continuity, CurveEval};
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{Continuity, CurveEval, KnotVector};
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
-use crate::curve::beyond_resolution;
+use crate::curve::{EntityCurve, beyond_resolution};
+use crate::cut::same_place;
 use crate::entity::{ControlPointSplineEntity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
+use crate::system::sign_of;
+
+/// Where a bridge touches a curve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BridgeContact<P> {
+    /// At an end point of the curve.
+    End(P),
+    /// Inside the curve, at its point nearest to `near` (in the sketch's coordinates, taken into the plane of a planar
+    /// sketch), which a `CurveFraction` holds there; the bridge leaves towards the other contact, against it if `flip`.
+    /// A place within the linear resolution of an end of the curve is that end.
+    Near {
+        /// Where the user pointed.
+        near: Vec3,
+        /// Whether the bridge leaves against the other contact.
+        flip: bool,
+    },
+}
 
 /// One end of a bridge (see the module).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BridgeEnd<E, P> {
     /// The curve the bridge continues there.
     pub curve: E,
-    /// The end point of the curve the bridge starts at.
-    pub end: P,
+    /// Where it touches the curve.
+    pub contact: BridgeContact<P>,
     /// The continuity of the bridge with the curve there.
     pub continuity: Continuity,
     /// The tension of an end of G1 or more: its first leg over the chord between the ends of the bridge, times its
@@ -38,40 +63,87 @@ pub struct BridgeEnd<E, P> {
     pub tension: f64,
 }
 
+/// A contact of a bridge found on its curve.
+struct Touch {
+    /// The place.
+    at: Vec3,
+    /// The parameter of the curve there.
+    t: f64,
+    /// The end point of the curve there, if the contact is an end.
+    end: Option<SketchPointId>,
+    /// The fraction of the range of the curve there, for a contact inside it.
+    fraction: f64,
+    /// The sense into the curve at an end (1 at its start, −1 at its end); inside it, the flip asked.
+    sense: f64,
+    /// Whether the bridge leaves against the other contact (inside a curve only).
+    flip: bool,
+}
+
 impl Sketch {
-    /// Builds a bridge between the two ends `ends` (see the module): its new control points, the spline with its
-    /// control polygon, and per end of G1 or more the constraint of its continuity and that of its tension. Returns the
-    /// name of the spline, then of its new points, of its legs and of its constraints.
+    /// Builds a bridge between the two ends `ends` (see the module): its new points (the contacts inside curves, then
+    /// its control points), the spline with its control polygon, and per end the constraint that holds a contact inside
+    /// its curve, and of G1 or more the constraint of its continuity and that of its tension. Returns the name of the
+    /// spline, then of its new points, of its legs and of its constraints.
     ///
     /// # Errors
     /// [`SketchError::OutOfRange`] for a tension not above 0 and finite; [`SketchError::NotOnEntity`] for a point that
-    /// is no end of its curve; [`SketchError::WrongEntityKind`] for a curve without a curve where it was solved, or one
-    /// that does not take the continuity asked (as the constraint checks it); [`SketchError::Degenerate`] with the name
-    /// the bridge would have where its ends coincide or a curve does not run on at its end.
+    /// is no end of its curve; [`SketchError::WrongEntityKind`] for a curve without a curve where it was solved, a
+    /// contact inside a curve that holds no point at a fraction, or a curve that does not take the continuity asked (as
+    /// the constraint checks it); [`SketchError::Degenerate`] with the name the bridge would have where its contacts
+    /// coincide or a curve does not run on at its contact.
     pub(crate) fn bridge(&mut self, ends: [BridgeEnd<EntityId, SketchPointId>; 2]) -> Result<Vec<Name>, SketchError> {
         if ends.iter().any(|end| !ValueRange::Positive.contains(end.tension)) {
             return Err(SketchError::OutOfRange(ValueRange::Positive));
         }
         // The name the bridge would have, for a refusal: the edit is then undone with its counters.
         let refused = |s: &mut Sketch| SketchError::Degenerate(s.new_entity_name(Token::ControlPointSpline));
-        let [j0, j1] = ends.map(|end| self.point(end.end).position);
-        let chord = j0.dist(j1);
+        let touches = [self.touch(&ends[0])?, self.touch(&ends[1])?];
+        let chord = touches[0].at.dist(touches[1].at);
         if !beyond_resolution(chord) {
             return Err(refused(self));
         }
         let degree = ends[0].continuity.order() + ends[1].continuity.order() + 1;
+        let bezier = KnotVector::new(degree, [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat(), false)
+            .expect("a Bézier span of a degree of at most 7 has valid knots");
         let mut set: [Vec<Vec3>; 2] = [Vec::new(), Vec::new()];
-        for (k, end) in ends.iter().enumerate() {
-            let Some(jet) = self.continued(end)? else {
+        for k in 0..2 {
+            let (touch, other) = (&touches[k], touches[1 - k].at);
+            let curve = self.contact_curve(ends[k].curve)?;
+            // Inside a curve the bridge leaves towards the other contact, so the curve runs away from it.
+            let sense = match touch.end {
+                Some(_) => touch.sense,
+                None => {
+                    let forward = curve.curve.derivative(touch.t);
+                    let away = -sign_of(forward.dot(other - touch.at));
+                    if touch.flip { -away } else { away }
+                }
+            };
+            let order = ends[k].continuity.order();
+            let Some(jet) = arc_length_jet(&curve, touch.t, sense) else {
                 return Err(refused(self));
             };
-            set[k] = bridge_points(self.point(end.end).position, jet, end, chord, degree);
+            let weights = end_basis(&bezier, k == 0);
+            let speed = ends[k].tension * chord;
+            set[k] = continuing_points(touch.at, targets(jet, speed), &weights, order);
         }
-        // The control points: the first end, the points it sets, those the other sets in the order of the spline, the
-        // other end.
+        // The contacts: the end points of the curves, or new points inside them.
         let mut names = Vec::new();
-        let mut points = vec![ends[0].end];
-        let mut legs = [ends[0].end, ends[1].end];
+        let mut placed = Vec::with_capacity(touches.len());
+        for touch in &touches {
+            placed.push(match touch.end {
+                Some(end) => end,
+                None => {
+                    let (point, name) = self.insert_point(touch.at);
+                    names.push(name);
+                    point
+                }
+            });
+        }
+        let contacts = [placed[0], placed[1]];
+        // The control points: the first contact, the points it sets, those the other sets in the order of the
+        // spline, the other contact.
+        let mut points = vec![contacts[0]];
+        let mut legs = contacts;
         for (k, positions) in set.iter().enumerate() {
             let mut made: Vec<SketchPointId> = positions
                 .iter()
@@ -90,7 +162,7 @@ impl Sketch {
             }
             points.extend(made);
         }
-        points.push(ends[1].end);
+        points.push(contacts[1]);
         let spline = EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
             points,
             degree,
@@ -100,30 +172,41 @@ impl Sketch {
         let mut made = self.add_checked_entity(spline, false)?;
         let id = self.entity_id(&made[0])?;
         for (k, end) in ends.iter().enumerate() {
+            let mut constraints = Vec::new();
+            if touches[k].end.is_none() {
+                constraints.push(Constraint::Value(ValueConstraint::CurveFraction {
+                    point: contacts[k],
+                    curve: end.curve,
+                    value: touches[k].fraction,
+                }));
+            }
             let level = match end.continuity {
-                Continuity::G0 => continue,
-                Continuity::G1 => GeometricConstraint::Tangent {
+                Continuity::G0 => None,
+                Continuity::G1 => Some(GeometricConstraint::Tangent {
                     curve_a: id,
                     curve_b: end.curve,
-                },
-                Continuity::G2 => GeometricConstraint::CurvatureContinuous {
+                }),
+                Continuity::G2 => Some(GeometricConstraint::CurvatureContinuous {
                     curve_a: id,
                     curve_b: end.curve,
-                },
-                Continuity::G3 => GeometricConstraint::G3 {
+                }),
+                Continuity::G3 => Some(GeometricConstraint::G3 {
                     curve_a: id,
                     curve_b: end.curve,
-                },
+                }),
             };
-            let tension = ValueConstraint::DistanceRatio {
-                a: end.end,
-                b: legs[k],
-                c: ends[0].end,
-                d: ends[1].end,
-                parts: u32::try_from(degree).expect("the degree of a bridge is at most 7"),
-                value: end.tension,
-            };
-            for constraint in [Constraint::Geometric(level), Constraint::Value(tension)] {
+            if let Some(level) = level {
+                constraints.push(Constraint::Geometric(level));
+                constraints.push(Constraint::Value(ValueConstraint::DistanceRatio {
+                    a: contacts[k],
+                    b: legs[k],
+                    c: contacts[0],
+                    d: contacts[1],
+                    parts: u32::try_from(degree).expect("the degree of a bridge is at most 7"),
+                    value: end.tension,
+                }));
+            }
+            for constraint in constraints {
                 self.check_constraint(&constraint)?;
                 made.push(self.insert_constraint(constraint).1);
             }
@@ -136,68 +219,236 @@ impl Sketch {
         Ok(all)
     }
 
-    /// The derivatives of the curve of `end` at its end point there, by arc length, running from that end into the
-    /// curve: its tangent, its curvature vector and the change of that; none where the curve does not run on there.
+    /// Starts the spline of a continuity about to be added (principle 10): where `constraint` is a tangency, G2 or G3
+    /// with a spline by control points that ends at the common point, the points of that spline the continuity sets,
+    /// its first k after that end (of the first of the constraint where both are), go where the derivatives of the
+    /// other curve put them at the spline's own speed there ([`continuing_points`]). A point a derivation or the origin
+    /// holds stays, as does the other end of the spline; nothing happens for any other constraint, or where a curve has
+    /// no curve or does not run on there.
+    ///
+    /// # Preconditions
+    /// The constraint passed [`Sketch::check_constraint`].
+    pub(crate) fn start_continuity(&mut self, constraint: &Constraint<SketchPointId, EntityId>) {
+        use GeometricConstraint as G;
+        let (a, b, order) = match *constraint {
+            Constraint::Geometric(G::Tangent { curve_a, curve_b }) => (curve_a, curve_b, 1),
+            Constraint::Geometric(G::CurvatureContinuous { curve_a, curve_b }) => (curve_a, curve_b, 2),
+            Constraint::Geometric(G::G3 { curve_a, curve_b }) => (curve_a, curve_b, 3),
+            _ => return,
+        };
+        let Some((spline, partner, joint)) = [(a, b), (b, a)]
+            .into_iter()
+            .find_map(|(s, p)| self.spline_end_at(s, p).map(|joint| (s, p, joint)))
+        else {
+            return;
+        };
+        let EntityGeometry::ControlPointSpline(entity) = self.entity(spline).geometry.clone() else {
+            unreachable!("the spline of a continuity is one by control points")
+        };
+        let (Some(own), Some(other)) = (
+            self.entity_curve(spline).ok().flatten(),
+            self.entity_curve(partner).ok().flatten(),
+        ) else {
+            return;
+        };
+        let at_start = entity.points[0] == joint;
+        let (t_own, own_sense) = if at_start { (own.t0, 1.0) } else { (own.t1, -1.0) };
+        let leaving = own.curve.derivative(t_own) * own_sense;
+        let (t, sense) = match other.start.zip(other.end) {
+            Some((start, _)) if start == joint => (other.t0, 1.0),
+            Some((_, end)) if end == joint => (other.t1, -1.0),
+            _ => {
+                let Some(fraction) = self.fraction_of(joint, partner) else {
+                    return;
+                };
+                let t = other.t0 + fraction * (other.t1 - other.t0);
+                // The other curve runs to the side opposite the spline's tangent, the branch the state decides.
+                (t, -sign_of(other.curve.derivative(t).dot(leaving)))
+            }
+        };
+        let Some(jet) = arc_length_jet(&other, t, sense) else {
+            return;
+        };
+        let knots = entity
+            .knot_vector()
+            .expect("a spline of a sketch has valid knots, as its entity is checked");
+        let weights = end_basis(&knots, at_start);
+        let n = entity.points.len();
+        // The other end of the spline stays where it is: it is the joint of its own other end.
+        let k = order.min(entity.degree).min(n.saturating_sub(2));
+        let from_end = |r: usize| {
+            if at_start {
+                entity.points[r]
+            } else {
+                entity.points[n - 1 - r]
+            }
+        };
+        let at = self.point(joint).position;
+        let positions = continuing_points(at, targets(jet, leaving.length()), &weights, k);
+        for (r, &position) in positions.iter().enumerate().skip(1) {
+            let point = from_end(r);
+            if !self.is_held(point) {
+                self.set_position(point, position);
+            }
+        }
+    }
+
+    /// The end of the spline by control points `spline` at its common point with `partner`: an end it shares with an
+    /// end of `partner`, or one that a `CurveFraction` holds inside `partner`; none for any other entity.
+    fn spline_end_at(&self, spline: EntityId, partner: EntityId) -> Option<SketchPointId> {
+        let EntityGeometry::ControlPointSpline(_) = &self.entity(spline).geometry else {
+            return None;
+        };
+        let (first, last) = self.entity(spline).geometry.ends()?;
+        let other = &self.entity(partner).geometry;
+        [first, last].into_iter().find(|&end| {
+            other.ends().is_some_and(|(s, e)| s == end || e == end) || self.fraction_of(end, partner).is_some()
+        })
+    }
+
+    /// The fraction at which a `CurveFraction` holds `point` on `curve`, if one does.
+    pub(crate) fn fraction_of(&self, point: SketchPointId, curve: EntityId) -> Option<f64> {
+        self.constraints().find_map(|(_, c)| match c.constraint {
+            Constraint::Value(ValueConstraint::CurveFraction {
+                point: p,
+                curve: e,
+                value,
+            }) if p == point && e == curve => Some(value),
+            _ => None,
+        })
+    }
+
+    /// The curve of an entity a bridge touches.
     ///
     /// # Errors
-    /// As [`Sketch::bridge`]: [`SketchError::NotOnEntity`] and [`SketchError::WrongEntityKind`].
-    fn continued(&self, end: &BridgeEnd<EntityId, SketchPointId>) -> Result<Option<[Vec3; 3]>, SketchError> {
+    /// [`SketchError::WrongEntityKind`] for one without a curve where it was solved.
+    fn contact_curve(&self, curve: EntityId) -> Result<EntityCurve, SketchError> {
+        self.entity_curve(curve)?
+            .ok_or_else(|| SketchError::WrongEntityKind(self.entity(curve).name.clone()))
+    }
+
+    /// Where the end `end` of a bridge touches its curve; the sense into the curve at an end, the flip inside it.
+    ///
+    /// # Errors
+    /// As [`Sketch::bridge`]: [`SketchError::NotOnEntity`] for a point that is no end of the curve,
+    /// [`SketchError::WrongEntityKind`] for a curve without a curve, or with a contact inside it where it holds no
+    /// point at a fraction (a curve without ends, a spline through points).
+    fn touch(&self, end: &BridgeEnd<EntityId, SketchPointId>) -> Result<Touch, SketchError> {
         let e = self.entity(end.curve);
-        let not_on = || SketchError::NotOnEntity {
-            point: self.point(end.end).name.clone(),
-            entity: e.name.clone(),
+        let curve = self.contact_curve(end.curve)?;
+        let at_end = |point: SketchPointId| -> Result<Touch, SketchError> {
+            let not_on = || SketchError::NotOnEntity {
+                point: self.point(point).name.clone(),
+                entity: e.name.clone(),
+            };
+            let (first, last) = e.geometry.ends().ok_or_else(not_on)?;
+            let (t, sense) = if point == first {
+                (curve.t0, 1.0)
+            } else if point == last {
+                (curve.t1, -1.0)
+            } else {
+                return Err(not_on());
+            };
+            Ok(Touch {
+                at: self.point(point).position,
+                t,
+                end: Some(point),
+                fraction: 0.0,
+                sense,
+                flip: false,
+            })
         };
-        let (first, last) = e.geometry.ends().ok_or_else(not_on)?;
-        if end.end != first && end.end != last {
-            return Err(not_on());
+        match end.contact {
+            BridgeContact::End(point) => at_end(point),
+            BridgeContact::Near { near, flip } => {
+                let (t, _) = curve.curve.project(self.placed(near), curve.t0, curve.t1);
+                if let Some((first, last)) = e.geometry.ends() {
+                    if same_place(&curve, t, curve.t0) {
+                        return at_end(first);
+                    }
+                    if same_place(&curve, t, curve.t1) {
+                        return at_end(last);
+                    }
+                }
+                let takes = match &e.geometry {
+                    EntityGeometry::Line(_) | EntityGeometry::Arc(_) => true,
+                    EntityGeometry::ControlPointSpline(s) => !s.closed,
+                    EntityGeometry::FixedCurve(f) => f.ends.is_some(),
+                    _ => false,
+                };
+                if !takes {
+                    return Err(SketchError::WrongEntityKind(e.name.clone()));
+                }
+                Ok(Touch {
+                    at: curve.curve.eval(t),
+                    t,
+                    end: None,
+                    fraction: (t - curve.t0) / (curve.t1 - curve.t0),
+                    sense: 0.0,
+                    flip,
+                })
+            }
         }
-        let curve = self
-            .entity_curve(end.curve)?
-            .ok_or_else(|| SketchError::WrongEntityKind(e.name.clone()))?;
-        let (t, sign) = if end.end == first {
-            (curve.t0, 1.0)
-        } else {
-            (curve.t1, -1.0)
-        };
-        let d = curve.curve.derivatives(t, 3);
-        let (c1, c2, c3) = (d.at(1) * sign, d.at(2), d.at(3) * sign);
-        let v = c1.length();
-        if !beyond_resolution(v) {
-            return Ok(None);
-        }
-        // With the speed v = |c₁|, its changes v′ and v″, and x‴ = v″T + 3vv′K + v³X₃.
-        let t_unit = c1 * (1.0 / v);
-        let v1 = c1.dot(c2) / v;
-        let k = (c2 - t_unit * v1) * (1.0 / (v * v));
-        let v2 = (c2.dot(c2) + c1.dot(c3)) / v - v1 * v1 / v;
-        let x3 = (c3 - t_unit * v2 - k * (3.0 * v * v1)) * (1.0 / (v * v * v));
-        Ok(Some([t_unit, k, x3]))
     }
 }
 
-/// The control points an end of a bridge of `degree` sets (see the module), from the end point `at` on: as many as its
-/// continuity has orders and one; `jet` the derivatives of its curve there running into that curve, which the bridge
-/// continues backwards (its tangent and the change of its curvature vector turned, its curvature vector the same).
-fn bridge_points(
-    at: Vec3,
-    [t, k, x3]: [Vec3; 3],
-    end: &BridgeEnd<EntityId, SketchPointId>,
-    chord: f64,
-    degree: usize,
-) -> Vec<Vec3> {
-    let n = degree as f64;
-    let a = end.tension * chord / n;
-    let (t, x3) = (t * -1.0, x3 * -1.0);
-    let q1 = at + t * a;
-    let mut points = vec![at, q1];
-    if end.continuity.order() >= 2 {
-        points.push(at + t * (2.0 * a) + k * (n * a * a / (n - 1.0)));
+/// The tangent, the curvature vector and its change by arc length of `curve` at its parameter `t`, running along it
+/// (`sense` 1) or against it (−1); none where its derivative vanishes within the linear resolution.
+fn arc_length_jet(curve: &EntityCurve, t: f64, sense: f64) -> Option<[Vec3; 3]> {
+    let d = curve.curve.derivatives(t, 3);
+    let (c1, c2, c3) = (d.at(1) * sense, d.at(2), d.at(3) * sense);
+    let v = c1.length();
+    if !beyond_resolution(v) {
+        return None;
     }
-    if end.continuity.order() >= 3 {
-        let v = n * a;
-        let q2 = points[2];
-        points.push(at - q1 * 3.0 + q2 * 3.0 + x3 * (v * v * v / (n * (n - 1.0) * (n - 2.0))));
+    // With the speed v = |c₁|, its changes v′ and v″, and x‴ = v″T + 3vv′K + v³X₃.
+    let t_unit = c1 * (1.0 / v);
+    let v1 = c1.dot(c2) / v;
+    let k = (c2 - t_unit * v1) * (1.0 / (v * v));
+    let v2 = (c2.dot(c2) + c1.dot(c3)) / v - v1 * v1 / v;
+    let x3 = (c3 - t_unit * v2 - k * (3.0 * v * v1)) * (1.0 / (v * v * v));
+    Some([t_unit, k, x3])
+}
+
+/// The derivatives a spline's end must have, by its parameter running into it, at the speed `speed` there, to continue
+/// a curve with the jet `jet` (running into that curve): C′ = v·(−T), C″ = v²·K, C‴ = v³·(−X₃).
+fn targets([t, k, x3]: [Vec3; 3], speed: f64) -> [Vec3; 3] {
+    let v = speed;
+    [t * -v, k * (v * v), x3 * -(v * v * v)]
+}
+
+/// The weights of the basis at an end of an open curve over `knots`, per control point counted from that end: weight
+/// k of point r is the k-th derivative (0 the value) of its basis function there, by the parameter running into the
+/// curve.
+fn end_basis(knots: &KnotVector, at_start: bool) -> Vec<[f64; 4]> {
+    let (lo, hi) = knots.range();
+    let basis = knots.basis(if at_start { lo } else { hi }, 3);
+    let p = knots.degree();
+    let sense = if at_start { 1.0 } else { -1.0 };
+    (0..=p)
+        .map(|r| {
+            let i = if at_start { r } else { p - r };
+            [
+                basis.at(0, i),
+                sense * basis.at(1, i),
+                basis.at(2, i),
+                sense * basis.at(3, i),
+            ]
+        })
+        .collect()
+}
+
+/// The points P₀ = `at`, P₁ … P_k of a spline's end with the derivatives `targets` there, through the weights of its
+/// basis there (`weights[r][j]`, derivative j of the function of the r-th point from that end): at a clamped end the
+/// j-th derivative takes the first j + 1 points, so P_j = (D_j − Σ_{r<j} w_rj P_r) / w_jj.
+///
+/// # Preconditions
+/// `k` ≤ the degree of the spline (so w_jj is not 0) and ≤ 3.
+fn continuing_points(at: Vec3, targets: [Vec3; 3], weights: &[[f64; 4]], k: usize) -> Vec<Vec3> {
+    let mut points = vec![at];
+    for j in 1..=k {
+        let known = (0..j).fold(Vec3::ZERO, |sum, r| sum + points[r] * weights[r][j]);
+        points.push((targets[j - 1] - known) * (1.0 / weights[j][j]));
     }
-    points.truncate(end.continuity.order() + 1);
     points
 }

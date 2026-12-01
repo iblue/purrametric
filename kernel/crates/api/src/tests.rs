@@ -8980,7 +8980,7 @@ fn a_spline_by_control_points_arrives_with_its_polygon_and_its_pieces_survive_th
 #[test]
 fn a_bridge_arrives_over_the_wire_and_its_constraints_survive_the_part_file() {
     use pm_protocol::measure::ContinuityLevel;
-    use pm_protocol::sketch::BridgeEndSpec;
+    use pm_protocol::sketch::{BridgeContactSpec, BridgeEndSpec};
 
     let mut ui = Ui::new();
     ui.send(RequestBody::Hello {
@@ -9015,7 +9015,7 @@ fn a_bridge_arrives_over_the_wire_and_its_constraints_survive_the_part_file() {
     }
     let end = |curve, end, continuity| BridgeEndSpec {
         curve: created(curve),
-        end: created(end),
+        contact: BridgeContactSpec::End { point: created(end) },
         continuity,
         tension: 1.0,
     };

@@ -264,7 +264,8 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
  * whole, 1 on the wire (where a construction point lies along its curve). Whether a value of the range is valid for the
  * model is the kernel's decision.
  */
-export type ValueRange = 'positive' | 'nonNegative' | 'any' | 'acute' | 'belowHalfTurn' | 'belowFullTurn' | 'share';
+export type ValueRange =
+  'positive' | 'nonNegative' | 'any' | 'acute' | 'belowHalfTurn' | 'belowFullTurn' | 'share' | 'fraction';
 
 /** A right angle on the wire: the end of the `acute` range, by the definition of an acute angle. */
 export const RIGHT_ANGLE = Math.PI / 2;
@@ -309,6 +310,10 @@ export function enteredWireValue(text: string, unit: ExpressionUnit, range: Valu
     case 'share': {
       const value = wireValue(unit, entered);
       return value >= 0 && value <= 1 ? value : null;
+    }
+    case 'fraction': {
+      const value = wireValue(unit, entered);
+      return value > 0 && value < 1 ? value : null;
     }
   }
 }

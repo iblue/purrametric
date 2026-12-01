@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Circle, Curve, CurveEval, Frame};
 use pm_naming::Name;
 use pm_numerics::Vec3;
@@ -294,13 +295,13 @@ fn bridged(levels: [pm_geometry::Continuity; 2], spatial: bool) -> (Sketch, [Ent
         ends: [
             BridgeEnd {
                 curve: created(4, 0),
-                end: created(1, 0),
+                contact: crate::bridge::BridgeContact::End(created(1, 0)),
                 continuity: levels[0],
                 tension: 1.0,
             },
             BridgeEnd {
                 curve: created(5, 0),
-                end: created(2, 0),
+                contact: crate::bridge::BridgeContact::End(created(2, 0)),
                 continuity: levels[1],
                 tension: 1.5,
             },
@@ -431,7 +432,7 @@ fn a_bridge_refuses_no_tension_a_point_off_the_ends_and_one_end_twice() {
     );
     let end = |curve: EntityId, point: SketchPointId, tension: f64| BridgeEnd {
         curve: named(&name(curve)),
-        end: named(&s.point(point).name),
+        contact: crate::bridge::BridgeContact::End(named(&s.point(point).name)),
         continuity: G1,
         tension,
     };
@@ -493,13 +494,13 @@ fn the_start_of_a_bridge_already_continues_an_arc_and_a_spline_so_that_the_solve
         ends: [
             BridgeEnd {
                 curve: named(&c[8][0]),
-                end: named(&c[3][0]),
+                contact: crate::bridge::BridgeContact::End(named(&c[3][0])),
                 continuity: G3,
                 tension: 1.0,
             },
             BridgeEnd {
                 curve: named(&c[9][0]),
-                end: named(&c[4][0]),
+                contact: crate::bridge::BridgeContact::End(named(&c[4][0])),
                 continuity: G2,
                 tension: 1.0,
             },
@@ -513,5 +514,298 @@ fn the_start_of_a_bridge_already_continues_an_arc_and_a_spline_so_that_the_solve
             "point {k} moved: {:?}",
             at(&s) - at(&bridged)
         );
+    }
+}
+
+/// A sketch, planar or spatial, with the partner `partner` and a cubic spline by control points that starts at a point
+/// held at the fraction 0.4 of the partner, near but off it, with continuity of `order` (none for 0); without solving.
+fn held_inside(partner: Partner, spatial: bool, order: usize) -> (Sketch, EntityId, EntityId) {
+    use crate::constraint::ValueConstraint;
+
+    let mut s = if spatial {
+        Sketch::new_spatial(sketch_name(), ground())
+    } else {
+        empty()
+    };
+    let other = match partner {
+        Partner::Line => {
+            let start = point(&mut s, Vec3::new(-6.0, -1.0, 0.0), spatial);
+            let end = point(&mut s, Vec3::new(4.0, 1.0, 0.0), spatial);
+            entity(&mut s, EntityGeometry::Line(LineEntity { start, end }))
+        }
+        Partner::Arc => {
+            let center = point(&mut s, Vec3::new(0.0, -6.0, 0.0), spatial);
+            let start = point(&mut s, Vec3::new(-6.0, -6.0, 0.0), spatial);
+            let mid = point(&mut s, Vec3::new(-4.2, -1.8, 0.0), spatial);
+            let end = point(&mut s, Vec3::new(0.0, 0.0, 0.0), spatial);
+            entity(
+                &mut s,
+                EntityGeometry::Arc(ArcEntity {
+                    center,
+                    start,
+                    mid,
+                    end,
+                }),
+            )
+        }
+        Partner::Fixed => {
+            let normal = if spatial { Vec3::new(0.2, -0.1, 1.0) } else { Vec3::Z };
+            let frame = Frame::new(Vec3::new(-1.0, -4.0, 0.0), normal, Vec3::X).expect("a frame");
+            let curve = Curve::Circle(Circle::new(frame, 4.0));
+            let (start, end) = (s.insert_point(curve.eval(0.3)).0, s.insert_point(curve.eval(1.9)).0);
+            entity(
+                &mut s,
+                EntityGeometry::FixedCurve(FixedCurveEntity {
+                    curve: Arc::new(curve),
+                    t0: 0.3,
+                    t1: 1.9,
+                    ends: Some([start, end]),
+                }),
+            )
+        }
+        Partner::Spline => {
+            let around = [
+                Vec3::new(-8.0, 0.0, 0.0),
+                Vec3::new(-5.0, 3.0, 0.0),
+                Vec3::new(-1.0, -1.0, 0.0),
+                Vec3::new(3.0, 2.0, 0.0),
+                Vec3::new(6.0, 0.0, 0.0),
+            ];
+            let points: Vec<SketchPointId> = around.iter().map(|&p| point(&mut s, p, spatial)).collect();
+            entity(
+                &mut s,
+                EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                    points,
+                    degree: 3,
+                    closed: false,
+                    knots: None,
+                }),
+            )
+        }
+    };
+    // The contact near the partner at 0.4 of its range, and the spline from there.
+    let place = s.entity_curve(other).expect("valid").expect("a curve");
+    let near = place.curve.eval(place.t0 + 0.4 * (place.t1 - place.t0)) + Vec3::new(0.05, 0.08, 0.0);
+    let contact = s.insert_point(near).0;
+    let rest = [
+        Vec3::new(2.0, 3.0, 0.0),
+        Vec3::new(5.0, 5.0, 0.0),
+        Vec3::new(8.0, 4.0, 0.0),
+    ];
+    let mut points = vec![contact];
+    points.extend(rest.iter().map(|&p| point(&mut s, near + p, spatial)));
+    let spline = entity(
+        &mut s,
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points,
+            degree: 3,
+            closed: false,
+            knots: None,
+        }),
+    );
+    let held = Constraint::Value(ValueConstraint::CurveFraction {
+        point: contact,
+        curve: other,
+        value: 0.4,
+    });
+    s.check_constraint(&held)
+        .expect("the curve takes a point at a fraction");
+    constrain(&mut s, held);
+    let level = match order {
+        0 => None,
+        1 => Some(G::Tangent {
+            curve_a: spline,
+            curve_b: other,
+        }),
+        2 => Some(G::CurvatureContinuous {
+            curve_a: spline,
+            curve_b: other,
+        }),
+        _ => Some(G::G3 {
+            curve_a: spline,
+            curve_b: other,
+        }),
+    };
+    if let Some(level) = level {
+        s.check_constraint(&Constraint::Geometric(level.clone()))
+            .expect("the kinds take continuity at a point held inside");
+        constrain(&mut s, Constraint::Geometric(level));
+    }
+    (s, spline, other)
+}
+
+#[test]
+fn the_rows_of_a_point_at_a_fraction_and_of_continuity_there_match_difference_quotients() {
+    for partner in [Partner::Line, Partner::Arc, Partner::Fixed, Partner::Spline] {
+        for spatial in [false, true] {
+            for order in [0, 1, 2, 3] {
+                let (s, _, _) = held_inside(partner, spatial, order);
+                assert_rows_match_quotients(&s);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_spline_held_inside_a_curve_continues_it_there_to_the_order_asked() {
+    for partner in [Partner::Line, Partner::Arc, Partner::Fixed, Partner::Spline] {
+        for spatial in [false, true] {
+            for order in [0, 1, 2, 3] {
+                // The point held at its fraction, then the continuity added as the sketcher adds it, by an edit, which
+                // starts the spline on the smooth branch.
+                let (s, spline, other) = held_inside(partner, spatial, 0);
+                let case = format!("{partner:?}, spatial {spatial}, order {order}");
+                let (a, b) = (named(&s.entity(spline).name), named(&s.entity(other).name));
+                let level = match order {
+                    0 => None,
+                    1 => Some(G::Tangent { curve_a: a, curve_b: b }),
+                    2 => Some(G::CurvatureContinuous { curve_a: a, curve_b: b }),
+                    _ => Some(G::G3 { curve_a: a, curve_b: b }),
+                };
+                let edits: Vec<SketchEdit> = level.into_iter().map(condition).collect();
+                let (s, _) = s.edit(&edits).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                let contact = s.entity(spline).geometry.ends().expect("open").0;
+                // The contact at 0.4 of the partner's range.
+                let place = s.entity_curve(other).expect("valid").expect("a curve");
+                let at = s.point(contact).position;
+                let (t, distance) = place.curve.project(at, place.t0, place.t1);
+                assert!(distance < 1e-6, "{case}: {distance}");
+                assert!(
+                    ((t - place.t0) / (place.t1 - place.t0) - 0.4).abs() < 1e-6,
+                    "{case}: {t}"
+                );
+                if order == 0 {
+                    continue;
+                }
+                // The partner's derivatives there, by its parameter, against the spline's leaving tangent.
+                let d = place.curve.derivatives(t, 3);
+                let [ts, ks, cs] = jet_at(&s, spline, contact);
+                let sense = if d.at(1).dot(ts) > 0.0 { -1.0 } else { 1.0 };
+                let (c1, c2, c3) = (d.at(1) * sense, d.at(2), d.at(3) * sense);
+                let (tp, kp, cp) = (
+                    c1 * (1.0 / c1.length()),
+                    crate::quantity::binormal_curvature(c1, c2),
+                    crate::quantity::binormal_curvature_change(c1, c2, c3),
+                );
+                assert!((ts + tp).length() < 1e-6, "{case}: tangents {ts:?} and {tp:?}");
+                if order >= 2 {
+                    assert!((ks + kp).length() < 1e-6, "{case}: curvatures {ks:?} and {kp:?}");
+                }
+                if order >= 3 {
+                    assert!((cs - cp).length() < 1e-6, "{case}: changes {cs:?} and {cp:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_continuity_added_to_a_spline_turned_against_its_partner_continues_it_instead_of_curling() {
+    // The case of a fixed curve that arrives at the joint heading away from the spline: G1 alone would find the cusp.
+    // Added by an edit, the continuity first starts the spline on the smooth branch.
+    let mut s = empty();
+    let joint = s.insert_point(Vec3::ZERO).0;
+    let rest = [
+        Vec3::new(2.0, 1.0, 0.0),
+        Vec3::new(4.0, 3.0, 0.0),
+        Vec3::new(7.0, 2.0, 0.0),
+    ];
+    let mut points = vec![joint];
+    points.extend(rest.iter().map(|&p| s.insert_point(p).0));
+    let spline = entity(
+        &mut s,
+        EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points,
+            degree: 3,
+            closed: false,
+            knots: None,
+        }),
+    );
+    let around = |center| Curve::Circle(Circle::new(Frame::new(center, Vec3::Z, Vec3::X).expect("a frame"), 4.0));
+    let curve = around(Vec3::ZERO - around(Vec3::ZERO).eval(1.2));
+    let start = s.insert_point(curve.eval(0.0)).0;
+    let fixed = entity(
+        &mut s,
+        EntityGeometry::FixedCurve(FixedCurveEntity {
+            curve: Arc::new(curve),
+            t0: 0.0,
+            t1: 1.2,
+            ends: Some([start, joint]),
+        }),
+    );
+    let (spline_name, fixed_name) = (s.entity(spline).name.clone(), s.entity(fixed).name.clone());
+    for level in [
+        G::CurvatureContinuous {
+            curve_a: named(&spline_name),
+            curve_b: named(&fixed_name),
+        },
+        G::G3 {
+            curve_a: named(&spline_name),
+            curve_b: named(&fixed_name),
+        },
+    ] {
+        let (solved, _) = s.edit(&[condition(level.clone())]).expect("continues the curve");
+        let ([ta, ka, _], [tb, kb, _]) = (jet_at(&solved, spline, joint), jet_at(&solved, fixed, joint));
+        assert!((ta + tb).length() < 1e-6, "smooth, not a cusp: {ta:?} and {tb:?}");
+        assert!((ka + kb).length() < 1e-6, "{ka:?} and {kb:?}");
+    }
+}
+
+#[test]
+fn a_bridge_touches_a_line_inside_and_leaves_towards_the_other_contact_or_against_it() {
+    use crate::bridge::{BridgeContact, BridgeEnd};
+    use pm_geometry::Continuity::{G1, G2};
+
+    let mut edits: Vec<SketchEdit> = [
+        Vec3::new(-8.0, 0.0, 0.0),
+        Vec3::new(8.0, 0.0, 0.0),
+        Vec3::new(10.0, 6.0, 0.0),
+        Vec3::new(14.0, 9.0, 0.0),
+    ]
+    .into_iter()
+    .map(|position| SketchEdit::AddPoint { position })
+    .collect();
+    for (start, end) in [(0, 1), (2, 3)] {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(start, 0),
+                end: created(end, 0),
+            }),
+            construction: false,
+        });
+    }
+    let (s, c) = empty().edit(&edits).expect("solves");
+    for flip in [false, true] {
+        let bridge = SketchEdit::Bridge {
+            ends: [
+                BridgeEnd {
+                    curve: named(&c[4][0]),
+                    contact: BridgeContact::Near {
+                        near: Vec3::new(1.5, 0.3, 0.0),
+                        flip,
+                    },
+                    continuity: G2,
+                    tension: 1.0,
+                },
+                BridgeEnd {
+                    curve: named(&c[5][0]),
+                    contact: BridgeContact::End(named(&c[2][0])),
+                    continuity: G1,
+                    tension: 1.0,
+                },
+            ],
+        };
+        let (bridged, made) = s.edit(&[bridge]).expect("bridges");
+        let id = crate::test_support::entity_id(&bridged, &made[0][0]);
+        let EntityGeometry::ControlPointSpline(spline) = &bridged.entity(id).geometry else {
+            panic!("a bridge is a spline by control points")
+        };
+        // The contact lies on the line at its fraction, where the line was picked.
+        let contact = bridged.point(spline.points[0]).position;
+        assert!(contact.dist(Vec3::new(1.5, 0.0, 0.0)) < 1e-6, "{contact:?}");
+        // It leaves along the line, towards the other contact (+x), or against it when flipped.
+        let leaving = bridged.point(spline.points[1]).position - contact;
+        assert!(leaving.y.abs() < 1e-6, "{leaving:?}");
+        assert_eq!(leaving.x > 0.0, !flip, "{leaving:?}");
     }
 }

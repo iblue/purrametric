@@ -2134,6 +2134,12 @@ enum ConditionFile {
         parts: u32,
         value: f64,
     },
+    /// Added without a new version of the format, as the spline by control points: a point at a fraction of a curve.
+    CurveFraction {
+        point: NameIndex,
+        curve: NameIndex,
+        value: f64,
+    },
 }
 
 /// A reproduction file of a bug: everything to build the model from the start and run the failed feature again.
@@ -3253,6 +3259,11 @@ fn condition_file(c: &Constraint<Name, Name>, r: &mut impl FnMut(&Name) -> NameI
             },
             V::ArcAngle { arc, value } => F::ArcAngle {
                 arc: r(arc),
+                value: *value,
+            },
+            V::CurveFraction { point, curve, value } => F::CurveFraction {
+                point: r(point),
+                curve: r(curve),
                 value: *value,
             },
             V::DistanceRatio {
@@ -4812,6 +4823,11 @@ impl NameReader<'_> {
             }),
             F::ArcAngle { arc, value } => Constraint::Value(V::ArcAngle {
                 arc: r(arc)?,
+                value: *value,
+            }),
+            F::CurveFraction { point, curve, value } => Constraint::Value(V::CurveFraction {
+                point: r(point)?,
+                curve: r(curve)?,
                 value: *value,
             }),
             F::DistanceRatio {

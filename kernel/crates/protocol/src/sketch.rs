@@ -853,6 +853,17 @@ pub enum ConstraintSpec<R> {
         /// The ratio, above 0.
         value: f64,
     },
+    /// The point on the curve at the fraction `value` of its range, by its parameter: the contact of a bridge inside a
+    /// curve. A line, an arc, a spline by control points or a curve taken from the model with ends. Its dimension lies
+    /// from the start of the curve to the point.
+    CurveFraction {
+        /// The point.
+        point: R,
+        /// The curve.
+        curve: R,
+        /// The fraction, above 0 and below 1.
+        value: f64,
+    },
 }
 
 /// The space a sketch lies in.
@@ -979,13 +990,33 @@ pub struct BridgeEndSpec {
     /// The curve the bridge continues: a line, an arc, a curve taken from the model or a spline by control points (of
     /// G0 any curve with ends).
     pub curve: SketchRef,
-    /// The end point of the curve the bridge starts at.
-    pub end: SketchRef,
+    /// Where the bridge touches the curve.
+    pub contact: BridgeContactSpec,
     /// The continuity with the curve there.
     pub continuity: ContinuityLevel,
     /// The tension of an end of G1 or more, above 0: its first leg over the chord between the ends of the bridge,
     /// times its degree, so that 1 spreads the control points of a straight bridge evenly; a G0 end takes none.
     pub tension: f64,
+}
+
+/// Where a bridge touches a curve.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum BridgeContactSpec {
+    /// At an end point of the curve.
+    End {
+        /// The end point.
+        point: SketchRef,
+    },
+    /// Inside the curve, at its point nearest to `position`, which a `CurveFraction` holds there (a place within the
+    /// linear resolution of an end is that end); the bridge leaves towards the other contact, against it if `flip`.
+    Near {
+        /// Where the user pointed, in the sketch's coordinates.
+        position: [f64; 3],
+        /// Whether the bridge leaves against the other contact.
+        flip: bool,
+    },
 }
 
 /// A constraint of the open sketch.

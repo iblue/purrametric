@@ -1025,47 +1025,63 @@ describe('EXTEND_TOOL', () => {
 /** A click on line 4, which runs along y = 5 from point 3 at x = 0 to point 5 at x = 10, at x. */
 const nearLine4 = (x: number): ToolEvent => event('down', free(x, 5), { kind: 'curve', name: 4, position: [x, 5, 0] });
 
-/** An end of a bridge as the operation names it. */
-const bridgeEnd = (entity: number, end: number, continuity: 'G0' | 'G1' | 'G2' | 'G3', tension: number) => ({
+/** An end of a bridge at an end point of its curve, as the operation names it. */
+const endAt = (entity: number, end: number, continuity: 'G0' | 'G1' | 'G2' | 'G3', tension: number) => ({
   curve: name(entity),
-  end: name(end),
+  contact: { type: 'end', point: name(end) },
   continuity,
   tension,
 });
 
-/** The tools' context with other options of the bridge than the defaults: G2 with tension 1.5, then G0. */
+/** An end of a bridge inside its curve where it was hit, as the operation names it. */
+const inside = (
+  entity: number,
+  position: [number, number, number],
+  flip: boolean,
+  continuity: 'G0' | 'G1' | 'G2' | 'G3',
+  tension: number,
+) => ({ curve: name(entity), contact: { type: 'near', position, flip }, continuity, tension });
+
+/** A click on point `n`, at (x, y). */
+const at = (n: number, x: number, y: number): ToolEvent => event('down', free(x, y), point(n));
+
+/** The tools' context with other options of the bridge than the defaults: G2 with tension 1.5 flipped, then G0. */
 function bridgeContext(): ToolContext {
   return {
     ...context(),
     bridgeEnds: [
-      { continuity: 'G2', tension: 1.5 },
-      { continuity: 'G0', tension: 1 },
+      { continuity: 'G2', tension: 1.5, flip: true },
+      { continuity: 'G0', tension: 1, flip: false },
     ],
   };
 }
 
 describe('BRIDGE_TOOL', () => {
-  it('bridges the ends nearer to two clicks with the continuity and the tension of the page', () => {
-    const { effects } = run(BRIDGE_TOOL, [near(8), nearLine4(1)], bridgeContext());
-    expect(batch(effects)).toEqual([
-      { type: 'bridge', ends: [bridgeEnd(LINE_1, 2, 'G2', 1.5), bridgeEnd(4, 3, 'G0', 1)] },
-    ]);
+  it('bridges two end points with the continuity and the tension of the page', () => {
+    const { effects } = run(BRIDGE_TOOL, [at(2, 10, 0), at(3, 0, 5)], bridgeContext());
+    expect(batch(effects)).toEqual([{ type: 'bridge', ends: [endAt(LINE_1, 2, 'G2', 1.5), endAt(4, 3, 'G0', 1)] }]);
     // The defaults: tangent with the natural tension at both ends.
-    expect(batch(run(BRIDGE_TOOL, [near(1), nearLine4(9)]).effects)).toEqual([
-      {
-        type: 'bridge',
-        ends: [
-          bridgeEnd(LINE_1, 1, DEFAULT_BRIDGE_END.continuity, DEFAULT_BRIDGE_END.tension),
-          bridgeEnd(4, 5, DEFAULT_BRIDGE_END.continuity, DEFAULT_BRIDGE_END.tension),
-        ],
-      },
+    const { continuity, tension } = DEFAULT_BRIDGE_END;
+    expect(batch(run(BRIDGE_TOOL, [at(1, 0, 0), at(5, 10, 5)]).effects)).toEqual([
+      { type: 'bridge', ends: [endAt(LINE_1, 1, continuity, tension), endAt(4, 5, continuity, tension)] },
     ]);
   });
 
-  it('picks an end by its point where only one curve with ends ends there, and none of a circle', () => {
+  it('touches a curve inside where a click hits it, with the flip of the page', () => {
+    const { effects } = run(BRIDGE_TOOL, [near(8), nearLine4(1)], bridgeContext());
+    expect(batch(effects)).toEqual([
+      { type: 'bridge', ends: [inside(LINE_1, [8, 0, 0], true, 'G2', 1.5), inside(4, [1, 5, 0], false, 'G0', 1)] },
+    ]);
+    // Inside the first curve, at an end point of the second.
+    expect(batch(run(BRIDGE_TOOL, [near(4), at(5, 10, 5)]).effects)).toEqual([
+      { type: 'bridge', ends: [inside(LINE_1, [4, 0, 0], false, 'G1', 1), endAt(4, 5, 'G1', 1)] },
+    ]);
+  });
+
+  it('picks an end by its point where only one curve with ends ends there, and nothing on a circle', () => {
     const arcEnd = event('down', free(28, 0), point(12));
-    expect(batch(run(BRIDGE_TOOL, [arcEnd, near(8)]).effects)).toEqual([
-      { type: 'bridge', ends: [bridgeEnd(8, 12, 'G1', 1), bridgeEnd(LINE_1, 2, 'G1', 1)] },
+    expect(batch(run(BRIDGE_TOOL, [arcEnd, at(2, 10, 0)]).effects)).toEqual([
+      { type: 'bridge', ends: [endAt(8, 12, 'G1', 1), endAt(LINE_1, 2, 'G1', 1)] },
     ]);
     const shared = lookupSketch({
       ...TEST_SKETCH,
@@ -1074,63 +1090,68 @@ describe('BRIDGE_TOOL', () => {
       ),
     });
     const tools = { ...context(), lookup: shared };
-    expect(run(BRIDGE_TOOL, [event('down', free(10, 0), point(2))], tools).instance.preview(null)).toEqual(NO_PREVIEW);
+    expect(run(BRIDGE_TOOL, [at(2, 10, 0)], tools).instance.preview(null)).toEqual(NO_PREVIEW);
     for (const hit of [curve(6), curve(MODEL.line)]) {
       const { instance } = run(BRIDGE_TOOL, [event('down', free(20, 3), hit)], modelContext());
       expect(instance.preview(null)).toEqual(NO_PREVIEW);
     }
   });
 
+  it('refuses a second pick of the same end, and takes the other end of the same curve', () => {
+    const { instance, effects } = run(BRIDGE_TOOL, [at(2, 10, 0), at(2, 10, 0)]);
+    expect(effects).toEqual([]);
+    expect(instance.preview(null)).toEqual({ ...NO_PREVIEW, picked: [LINE_1, 2] });
+    expect(batch(instance.handle(at(1, 0, 0), context()))).toEqual([
+      { type: 'bridge', ends: [endAt(LINE_1, 2, 'G1', 1), endAt(LINE_1, 1, 'G1', 1)] },
+    ]);
+  });
+
+  it('keeps the first contact on a click on nothing, and marks the curve of a contact inside it', () => {
+    const { instance, effects } = run(BRIDGE_TOOL, [at(2, 10, 0), event('down', free(5, 9))]);
+    expect(effects).toEqual([]);
+    expect(instance.preview(null).picked).toEqual([LINE_1, 2]);
+    expect(run(BRIDGE_TOOL, [near(4)]).instance.preview(null).picked).toEqual([LINE_1]);
+  });
+
+  it('offers the bridge to the contact under the pointer as a draft, with the options of the page', () => {
+    const { instance } = run(BRIDGE_TOOL, [at(2, 10, 0)], bridgeContext());
+    const draft = () => instance.draft(free(5, 5), bridgeContext());
+    expect(draft()).toBeNull();
+    instance.handle(event('move', free(1, 5), { kind: 'curve', name: 4, position: [1, 5, 0] }), bridgeContext());
+    expect(draft()).toEqual([
+      { type: 'bridge', ends: [endAt(LINE_1, 2, 'G2', 1.5), inside(4, [1, 5, 0], false, 'G0', 1)] },
+    ]);
+    instance.handle(event('move', free(10, 0), point(2)), bridgeContext());
+    expect(draft()).toBeNull();
+    instance.handle(event('move', free(5, 9)), bridgeContext());
+    expect(draft()).toBeNull();
+    // Nothing before the first contact is picked.
+    const fresh = run(BRIDGE_TOOL, [event('move', free(1, 5), curve(4))]).instance;
+    expect(fresh.draft(free(1, 5), context())).toBeNull();
+  });
+
+  it('keeps the first contact when the kernel refuses, is ready for the next once applied, and is left on Escape', () => {
+    const { instance } = run(BRIDGE_TOOL, [at(2, 10, 0), at(3, 0, 5)]);
+    instance.handle({ type: 'refused' }, context());
+    expect(instance.preview(null).picked).toEqual([LINE_1, 2]);
+    instance.handle({ type: 'applied', created: [[70]] }, context());
+    expect(instance.preview(null)).toEqual(NO_PREVIEW);
+    instance.handle(at(2, 10, 0), context());
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([]);
+    expect(instance.preview(null)).toEqual(NO_PREVIEW);
+    expect(instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
+  });
+});
+
+describe('EXTEND_TOOL in space', () => {
   it('measures the nearer end in space, where a 3D sketch has its points', () => {
     const raised = lookupSketch({
       ...TEST_SKETCH,
       points: TEST_SKETCH.points.map((p) => (p.name === 2 ? { ...p, position: [3, 0, 8] } : p)),
     });
-    const { instance } = run(BRIDGE_TOOL, [near(4)], { ...context(), lookup: raised });
+    const { instance } = run(EXTEND_TOOL, [near(4)], { ...context(), lookup: raised });
     // In the plane point 2 lies nearer to the click; in space point 1 does.
     expect(instance.preview(null).picked).toEqual([LINE_1, 1]);
-  });
-
-  it('refuses a second pick of the same end, and takes the other end of the same curve', () => {
-    const { instance, effects } = run(BRIDGE_TOOL, [near(8), near(9), event('down', free(10, 0), point(2))]);
-    expect(effects).toEqual([]);
-    expect(instance.preview(null)).toEqual({ ...NO_PREVIEW, picked: [LINE_1, 2] });
-    expect(batch(instance.handle(near(1), context()))).toEqual([
-      { type: 'bridge', ends: [bridgeEnd(LINE_1, 2, 'G1', 1), bridgeEnd(LINE_1, 1, 'G1', 1)] },
-    ]);
-  });
-
-  it('keeps the first end on a click on nothing', () => {
-    const { instance, effects } = run(BRIDGE_TOOL, [near(8), event('down', free(5, 9))]);
-    expect(effects).toEqual([]);
-    expect(instance.preview(null).picked).toEqual([LINE_1, 2]);
-  });
-
-  it('offers the bridge to the end under the pointer as a draft, with the options of the page', () => {
-    const { instance } = run(BRIDGE_TOOL, [near(8)], bridgeContext());
-    const draft = () => instance.draft(free(5, 5), bridgeContext());
-    expect(draft()).toBeNull();
-    instance.handle(event('move', free(1, 5), { kind: 'curve', name: 4, position: [1, 5, 0] }), bridgeContext());
-    expect(draft()).toEqual([{ type: 'bridge', ends: [bridgeEnd(LINE_1, 2, 'G2', 1.5), bridgeEnd(4, 3, 'G0', 1)] }]);
-    instance.handle(event('move', free(9, 0), { kind: 'curve', name: LINE_1, position: [9, 0, 0] }), bridgeContext());
-    expect(draft()).toBeNull();
-    instance.handle(event('move', free(5, 9)), bridgeContext());
-    expect(draft()).toBeNull();
-    // Nothing before the first end is picked.
-    const fresh = run(BRIDGE_TOOL, [event('move', free(1, 5), curve(4))]).instance;
-    expect(fresh.draft(free(1, 5), context())).toBeNull();
-  });
-
-  it('keeps the first end when the kernel refuses, is ready for the next once applied, and is left on Escape', () => {
-    const { instance } = run(BRIDGE_TOOL, [near(8), nearLine4(1)]);
-    instance.handle({ type: 'refused' }, context());
-    expect(instance.preview(null).picked).toEqual([LINE_1, 2]);
-    instance.handle({ type: 'applied', created: [[70]] }, context());
-    expect(instance.preview(null)).toEqual(NO_PREVIEW);
-    instance.handle(near(8), context());
-    expect(instance.handle({ type: 'escape' }, context())).toEqual([]);
-    expect(instance.preview(null)).toEqual(NO_PREVIEW);
-    expect(instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
   });
 });
 

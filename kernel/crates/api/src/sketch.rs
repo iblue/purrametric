@@ -21,17 +21,18 @@ use pm_protocol::NameId;
 use pm_protocol::feature::BasePlane;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint};
 use pm_protocol::sketch::{
-    BridgeEndSpec, ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate, DimensionGeometryView,
-    DimensionView, EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView,
-    SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView,
-    SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec,
+    BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate,
+    DimensionGeometryView, DimensionView, EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView,
+    SketchDerivationView, SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef, SketchSpaceView,
+    SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec,
 };
 use pm_sketch::{
-    ArcEntity, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, Derivation, DerivationKind, Derived,
-    DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId,
-    FILLET_CREATES, FIRST_YIELDED, FramePlane, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity,
-    MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis,
-    SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
+    ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, Derivation,
+    DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve,
+    EntityGeometry, EntityId, FILLET_CREATES, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
+    InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
+    SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
+    ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -169,7 +170,14 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             | SketchOp::RaiseSplineDegree { entity: r }
             | SketchOp::ConvertSpline { entity: r } => nested.push(*r),
             SketchOp::MergePoints { keep, remove } => nested.extend([*keep, *remove]),
-            SketchOp::Bridge { ends } => nested.extend(ends.iter().flat_map(|end| [end.curve, end.end])),
+            SketchOp::Bridge { ends } => {
+                for end in ends {
+                    nested.push(end.curve);
+                    if let BridgeContactSpec::End { point } = end.contact {
+                        nested.push(point);
+                    }
+                }
+            }
             SketchOp::Split { entity, at } => {
                 let (Ok(()), Ok(_)) = (collect(entity), split_place_of(at, &mut collect));
             }
@@ -424,7 +432,13 @@ impl<'a> Translation<'a> {
                 let end = |spec: &BridgeEndSpec| -> Result<BridgeEnd<SketchRef, SketchRef>, Refusal> {
                     Ok(BridgeEnd {
                         curve: r(&spec.curve)?,
-                        end: r(&spec.end)?,
+                        contact: match spec.contact {
+                            BridgeContactSpec::End { point } => BridgeContact::End(r(&point)?),
+                            BridgeContactSpec::Near { position, flip } => BridgeContact::Near {
+                                near: Vec3::from(position),
+                                flip,
+                            },
+                        },
                         continuity: kernel_level(spec.continuity),
                         tension: spec.tension,
                     })
@@ -1376,6 +1390,11 @@ fn constraint_of<R, Q: Clone, X>(
             parts: *parts,
             value: *value,
         }),
+        S::CurveFraction { point, curve, value } => Constraint::Value(V::CurveFraction {
+            point: r(point)?,
+            curve: r(curve)?,
+            value: *value,
+        }),
         S::ArcAngle { arc, value } => Constraint::Value(V::ArcAngle {
             arc: r(arc)?,
             value: *value,
@@ -1510,6 +1529,11 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
                 c: r(c),
                 d: r(d),
                 parts: *parts,
+                value: *value,
+            },
+            V::CurveFraction { point, curve, value } => S::CurveFraction {
+                point: r(point),
+                curve: r(curve),
                 value: *value,
             },
             V::ArcAngle { arc, value } => S::ArcAngle {

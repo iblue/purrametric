@@ -23,14 +23,6 @@ use crate::periodic::representative_from;
 /// per span stay valid.
 pub const SPAN_REFERENCE_DEGREE: usize = 3;
 
-/// The highest order of a derivative at an end of a curve that [`KnotVector::end_weights`] gives: the third, which
-/// G3 continuity takes.
-pub const END_JET_ORDER: usize = 3;
-
-/// The number of control points the derivatives up to [`END_JET_ORDER`] at an end of a curve take: the first or the
-/// last four.
-pub const END_JET_POINTS: usize = END_JET_ORDER + 1;
-
 /// The highest degree of a NURBS per direction. Common tools produce up to 11 (surface modellers rebuild with degree 1
 /// to 11); class A surfaces lie below as Bézier patches with one span, mechanical CAD mostly at 3. Higher degrees add
 /// little to the shape but cost quadratically in the buffers and the evaluation; the import approximates them.
@@ -475,56 +467,6 @@ impl KnotVector {
             knots.push(self.knots[last]);
         }
         KnotVector::new(self.degree + 1, knots, self.periodic)
-    }
-
-    /// The first three derivatives at an end of an open curve over these knots as weights of its control points there:
-    /// the k-th derivative by the parameter running from that end into the curve is Σᵢ w[k − 1][i] · Pᵢ, P₀ the control
-    /// point at the end, P₁ the next and so on (at the end of the range counted backwards). The control points of the
-    /// derivative curves (The NURBS Book, eq. 3.8), Dⱼ,ᵢ = (p − j + 1) / (k_{i+p+1} − k_{i+j}) · (Dⱼ₋₁,ᵢ₊₁ − Dⱼ₋₁,ᵢ),
-    /// of which the first is the derivative at a clamped end; a derivative above the degree is 0, and weights of points
-    /// beyond the degree are 0.
-    ///
-    /// # Preconditions
-    /// The vector is open (clamped).
-    ///
-    /// # Cost
-    /// O(1), no allocation.
-    ///
-    /// # Examples
-    /// ```
-    /// use pm_geometry::KnotVector;
-    ///
-    /// // A cubic Bézier span over [0, 1]: C′(0) = 3 (P₁ − P₀), C″(0) = 6 (P₂ − 2P₁ + P₀).
-    /// let bezier = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid");
-    /// let w = bezier.end_weights(true);
-    /// assert_eq!(w[0], [-3.0, 3.0, 0.0, 0.0]);
-    /// assert_eq!(w[1], [6.0, -12.0, 6.0, 0.0]);
-    /// ```
-    pub fn end_weights(&self, at_start: bool) -> [[f64; END_JET_POINTS]; END_JET_ORDER] {
-        assert!(!self.periodic, "only an open curve has ends");
-        let p = self.degree;
-        let last = self.knots.len() - 1;
-        // From the end of the range the knots are mirrored, so that the parameter runs into the curve.
-        let k = |i: usize| if at_start { self.knots[i] } else { -self.knots[last - i] };
-        let top = p.min(END_JET_ORDER);
-        // Level 0: the control points themselves; level j: those of the j-th derivative curve, as many as the levels
-        // above need.
-        let mut level = [[0.0; END_JET_POINTS]; END_JET_POINTS];
-        for (i, row) in level.iter_mut().enumerate().take(top + 1) {
-            row[i] = 1.0;
-        }
-        let mut weights = [[0.0; END_JET_POINTS]; END_JET_ORDER];
-        for j in 1..=top {
-            for i in 0..=top - j {
-                let factor = (p - j + 1) as f64 / (k(i + p + 1) - k(i + j));
-                let next = level[i + 1];
-                for (w, n) in level[i].iter_mut().zip(next) {
-                    *w = factor * (n - *w);
-                }
-            }
-            weights[j - 1] = level[0];
-        }
-        weights
     }
 
     /// The same knots with each knot interval divided into `parts` spans instead of the parts the rule of the degree
@@ -1040,49 +982,6 @@ mod tests {
     /// A periodic cubic with the knots 0, 1, 2.5, 3, 4 over one period: four control points.
     fn periodic() -> KnotVector {
         KnotVector::new(3, vec![0.0, 1.0, 2.5, 3.0, 4.0], true).expect("valid knots")
-    }
-
-    #[test]
-    fn the_weights_at_an_end_give_the_derivatives_of_the_curve_there() {
-        use std::sync::Arc;
-
-        use crate::nurbs::Nurbs;
-
-        // Quartic, cubic, quadratic and linear curves with uneven inner knots; the derivatives at both ends from the
-        // weights against those the curve evaluates, by the parameter running into it (at the end backwards).
-        let points: Vec<Vec3> = (0..7)
-            .map(|i| {
-                let t = i as f64;
-                Vec3::new(t * 2.0, pm_numerics::sin(t * 1.3) * 3.0, t * t * 0.2)
-            })
-            .collect();
-        for (degree, knots) in [
-            (4, vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.7, 1.0, 1.0, 1.0, 1.0, 1.0]),
-            (3, vec![0.0, 0.0, 0.0, 0.0, 0.2, 0.45, 0.8, 1.0, 1.0, 1.0, 1.0]),
-            (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
-            (1, vec![0.0, 0.0, 1.0, 1.0]),
-        ] {
-            let n = knots.len() - degree - 1;
-            let knots = KnotVector::new(degree, knots, false).expect("valid");
-            let curve = Nurbs::new(Arc::new(knots.clone()), points[..n].to_vec(), Vec::new()).expect("regular");
-            for at_start in [true, false] {
-                let w = knots.end_weights(at_start);
-                let d = curve.derivatives_at(if at_start { 0.0 } else { 1.0 }, 3);
-                for k in 1..=3 {
-                    let from_weights = (0..END_JET_POINTS.min(n)).fold(Vec3::ZERO, |sum, i| {
-                        let p = if at_start { points[i] } else { points[n - 1 - i] };
-                        sum + p * w[k - 1][i]
-                    });
-                    // Backwards from the end every odd derivative changes its sign.
-                    let sign = if at_start || k % 2 == 0 { 1.0 } else { -1.0 };
-                    assert!(
-                        from_weights.dist(d[k] * sign) < 1e-9 * (1.0 + d[k].length()),
-                        "degree {degree}, start {at_start}, derivative {k}: {from_weights:?} against {:?}",
-                        d[k] * sign
-                    );
-                }
-            }
-        }
     }
 
     #[test]
