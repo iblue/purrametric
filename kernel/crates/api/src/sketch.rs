@@ -27,11 +27,11 @@ use pm_protocol::sketch::{
     SnapPointView, SplineEndsSpec, SplitPlaceSpec,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, Constraint, Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry,
-    EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FILLET_CREATES, FIRST_YIELDED,
-    FramePlane, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity,
-    Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace,
-    TextContent, TextEntity, ValueConstraint as V, snap_points,
+    ArcEntity, CircleEntity, Constraint, ControlPointSplineEntity, Derivation, DerivationKind, Derived, DerivedKey,
+    DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FILLET_CREATES,
+    FIRST_YIELDED, FramePlane, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension,
+    PointEntity, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve,
+    SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -1020,6 +1020,17 @@ fn entity_of<R, Q, X>(
                 nodes: nodes.clone(),
             })
         }
+        EntitySpec::ControlPointSpline {
+            points,
+            degree,
+            closed,
+            knots,
+        } => EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+            points: points.iter().map(&mut r).collect::<Result<_, _>>()?,
+            degree: *degree as usize,
+            closed: *closed,
+            knots: knots.clone(),
+        }),
         EntitySpec::Text {
             origin,
             top,
@@ -1180,6 +1191,12 @@ fn entity_spec<Q, R>(
             points: s.points.iter().map(&mut r).collect(),
             ends: spline_ends_spec(&s.ends, &mut r),
             nodes: s.nodes.clone(),
+        },
+        EntityGeometry::ControlPointSpline(s) => EntitySpec::ControlPointSpline {
+            points: s.points.iter().map(&mut r).collect(),
+            degree: u32::try_from(s.degree).expect("the degree of a spline is at most the highest degree of a NURBS"),
+            closed: s.closed,
+            knots: s.knots.clone(),
         },
         EntityGeometry::Text(t) => EntitySpec::Text {
             origin: r(&t.origin),

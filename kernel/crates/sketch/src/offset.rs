@@ -176,6 +176,7 @@ impl Derived {
                 EntityGeometry::Ellipse(_)
                     | EntityGeometry::EllipticalArc(_)
                     | EntityGeometry::InterpolatingSpline(_)
+                    | EntityGeometry::ControlPointSpline(_)
                     | EntityGeometry::Text(_)
                     | EntityGeometry::FixedCurve(_)
             )
@@ -210,6 +211,7 @@ impl Derived {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => None,
@@ -366,6 +368,7 @@ impl Derived {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => {
@@ -512,6 +515,7 @@ impl Derived {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => {

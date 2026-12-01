@@ -51,9 +51,9 @@ use pm_numerics::{Box3, Vec2, Vec3, compare_exact};
 use pm_operations::Propagation;
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
-    DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity, FixedPlaneEntity,
-    GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, PointEntity, Sketch, SketchContent, SketchSpace,
-    TextEntity, ValueConstraint as V,
+    ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity,
+    FixedPlaneEntity, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, PointEntity, Sketch,
+    SketchContent, SketchSpace, TextEntity, ValueConstraint as V,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1665,6 +1665,15 @@ enum GeometryFile {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         nodes: Option<Vec<f64>>,
     },
+    /// Added without a new version of the format, as the spline through points. The control points, the degree, the
+    /// periodicity and the knots of a spline that has its own; the control polygon is kept as the lines it is.
+    ControlPointSpline {
+        points: Vec<NameIndex>,
+        degree: usize,
+        closed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        knots: Option<Vec<f64>>,
+    },
     /// Added without a new version of the format, as the spline. The string and the name of the font; the outline is
     /// set again from the font when the file is read.
     Text {
@@ -3078,6 +3087,12 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                         points: s.points.iter().map(|p| table.name(p)).collect(),
                         ends: SplineEndsFile::of(&s.ends, |h| table.name(h)),
                         nodes: s.nodes.clone(),
+                    },
+                    EntityGeometry::ControlPointSpline(s) => GeometryFile::ControlPointSpline {
+                        points: s.points.iter().map(|p| table.name(p)).collect(),
+                        degree: s.degree,
+                        closed: s.closed,
+                        knots: s.knots.clone(),
                     },
                     EntityGeometry::Text(t) => GeometryFile::Text {
                         origin: table.name(&t.origin),
@@ -4547,6 +4562,17 @@ impl NameReader<'_> {
                                 nodes: nodes.clone(),
                             })
                         }
+                        GeometryFile::ControlPointSpline {
+                            points,
+                            degree,
+                            closed,
+                            knots,
+                        } => EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                            points: points.iter().map(r).collect::<Result<_, _>>()?,
+                            degree: *degree,
+                            closed: *closed,
+                            knots: knots.clone(),
+                        }),
                         GeometryFile::Text {
                             origin,
                             top,

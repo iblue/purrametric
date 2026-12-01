@@ -92,7 +92,26 @@ ends: SplineEndsSpec<R>,
  * The parameters at the fit points of an open spline that has its own, e.g. a piece of another spline: one per
  * point, ascending from 0 to 1.
  */
-nodes: Array<number> | null, } | { "type": "text", 
+nodes: Array<number> | null, } | { "type": "controlPointSpline", 
+/**
+ * The control points in their order, at least degree + 1, none twice.
+ */
+points: Array<R>, 
+/**
+ * The degree, from 1 to the highest degree of a curve of the kernel (11); 3 or more for a closed spline, and
+ * a spline of degree 1 or 2 has degree + 1 points (one span), as every curve of the kernel is C2.
+ */
+degree: number, 
+/**
+ * True for a periodic spline, which closes on itself.
+ */
+closed: boolean, 
+/**
+ * The knots of a spline that has its own (from an edit that kept its shape): of an open one the n + degree + 1
+ * of its clamped knot vector from 0 to 1, of a closed one the n + 1 of one period from 0 to 1, for n points;
+ * none for the uniform ones.
+ */
+knots: Array<number> | null, } | { "type": "text", 
 /**
  * The start of the baseline of the first line.
  */

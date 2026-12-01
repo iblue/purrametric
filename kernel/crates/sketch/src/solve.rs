@@ -260,6 +260,7 @@ impl Sketch {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => {

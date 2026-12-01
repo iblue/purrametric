@@ -83,6 +83,8 @@ mod sketch_tests;
 mod regions_tests;
 
 #[cfg(test)]
+mod control_point_tests;
+#[cfg(test)]
 mod fixed_curve_tests;
 #[cfg(test)]
 mod spatial_tests;
@@ -102,9 +104,9 @@ pub use derivation::{Derivation, DerivationKind, Derived, DerivedEntity, Derived
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{FIRST_YIELDED, SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
 pub use entity::{
-    ArcEntity, CLOSED_SPLINE_POINTS, CircleEntity, EllipseEntity, EllipticalArcEntity, Entity, EntityGeometry,
-    FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity, LineEntity, OPEN_SPLINE_POINTS, PointEntity,
-    RoundEntity, SketchPoint,
+    ArcEntity, CLOSED_CONTROL_POINTS, CLOSED_SPLINE_POINTS, CircleEntity, ControlPointSplineEntity, EllipseEntity,
+    EllipticalArcEntity, Entity, EntityGeometry, FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity,
+    LineEntity, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint,
 };
 pub use error::SketchError;
 pub use fillet::FILLET_CREATES;

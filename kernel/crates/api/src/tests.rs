@@ -8848,6 +8848,98 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
 }
 
 #[test]
+fn a_spline_by_control_points_arrives_with_its_polygon_and_its_pieces_survive_the_part_file() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    }));
+    let corners = [
+        [0.0, 0.0],
+        [2.0, 4.0],
+        [5.0, 5.0],
+        [8.0, -1.0],
+        [11.0, 0.0],
+        [13.0, 3.0],
+    ];
+    let mut ops: Vec<SketchOp> = corners
+        .iter()
+        .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
+        .collect();
+    ops.push(SketchOp::AddEntity {
+        geometry: EntitySpec::ControlPointSpline {
+            points: (0..6).map(created).collect(),
+            degree: 3,
+            closed: false,
+            knots: None,
+        },
+        construction: false,
+    });
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    // Per spline its number of points, its degree and its knots; the construction lines of the polygons.
+    type Spline = (usize, u32, Option<Vec<f64>>);
+    let splines = |view: &SketchView| -> Vec<Spline> {
+        view.entities
+            .iter()
+            .filter_map(|e| match &e.geometry {
+                EntitySpec::ControlPointSpline {
+                    points, degree, knots, ..
+                } => Some((points.len(), *degree, knots.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    let legs = |view: &SketchView| view.entities.iter().filter(|e| e.construction).count();
+    assert_eq!(splines(&drawn), vec![(6, 3, None)]);
+    assert_eq!(legs(&drawn), 5);
+    let entity = drawn
+        .entities
+        .iter()
+        .find(|e| matches!(e.geometry, EntitySpec::ControlPointSpline { .. }))
+        .expect("the spline")
+        .name;
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::Split {
+            entity: SketchRef::Name { name: entity },
+            at: SplitPlaceSpec::Nearest {
+                position: [6.0, 2.5, 0.0],
+            },
+        }],
+    }));
+    let pieces = splines(&drawn);
+    assert_eq!(pieces.len(), 2);
+    assert!(pieces.iter().all(|(_, degree, knots)| *degree == 3 && knots.is_some()));
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    fresh.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+    let (again, _) = sketch(fresh.send(RequestBody::OpenSketch {
+        feature: opened.features[0].name,
+        quality: None,
+    }));
+    assert_eq!(splines(&again), splines(&drawn));
+    assert_eq!(legs(&again), legs(&drawn));
+}
+
+#[test]
 fn a_file_with_a_derivative_at_the_end_of_a_spline_opens_with_a_handle_there() {
     // A file written before a spline had handles keeps the derivative at its end: read, it is a handle a third of it
     // before the end, with its leg, and the spline keeps its shape.

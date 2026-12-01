@@ -815,6 +815,7 @@ impl System {
                 | EntityGeometry::Line(_)
                 | EntityGeometry::Circle(_)
                 | EntityGeometry::InterpolatingSpline(_)
+                | EntityGeometry::ControlPointSpline(_)
                 | EntityGeometry::Text(_)
                 | EntityGeometry::FixedCurve(_)
                 | EntityGeometry::FixedPlane(_) => {}
@@ -1457,6 +1458,7 @@ impl Builder<'_> {
                         self.on_fixed_curve(self.column(point), &f)
                     }
                     EntityGeometry::InterpolatingSpline(_)
+                    | EntityGeometry::ControlPointSpline(_)
                     | EntityGeometry::Text(_)
                     | EntityGeometry::FixedPlane(_) => {
                         panic!(

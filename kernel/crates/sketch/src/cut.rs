@@ -27,7 +27,7 @@
 use std::f64::consts::TAU;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{CubicEnds, CurveEval, representative_from};
+use pm_geometry::{CubicEnds, Curve, CurveEval, representative_from};
 use pm_naming::Name;
 use std::cmp::Ordering;
 
@@ -40,8 +40,8 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::curve::{EntityCurve, NamedCurve, spline_nodes};
 use crate::edit::SplitPlace;
 use crate::entity::{
-    ArcEntity, CircleEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity,
-    unit_nodes,
+    ArcEntity, CircleEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, Entity, EntityGeometry,
+    InterpolatingSplineEntity, LineEntity, unit_nodes,
 };
 use crate::error::SketchError;
 use crate::graph::intersections;
@@ -81,7 +81,8 @@ struct PieceEnd {
 #[derive(Default)]
 struct Created {
     points: Vec<Name>,
-    /// The legs of new handles, with the end point each starts at and the parameter of the original there.
+    /// The legs at the cuts, of new handles and of the control polygons at their ends, with the end point each starts
+    /// at and the parameter of the original there.
     legs: Vec<(SketchPointId, f64, EntityId, Name)>,
     constraints: Vec<Name>,
     /// The points of the cuts so far, new and existing ones.
@@ -146,8 +147,8 @@ impl Sketch {
                 PieceEnd { t, point, cut: true }
             }
         };
-        let first = self.piece(&e.geometry, &curve, [start, middle], &mut created);
-        let second = self.piece(&e.geometry, &curve, [middle, end], &mut created);
+        let first = self.piece(&e, &curve, [start, middle], &mut created)?;
+        let second = self.piece(&e, &curve, [middle, end], &mut created)?;
         self.replace_with_pieces(entity, vec![first, second], created)
     }
 
@@ -199,11 +200,11 @@ impl Sketch {
             Some([start, end]) => {
                 if picked > 0 {
                     let cut = self.cut_end(&e.geometry, &curve, &cuts[picked - 1], &mut created);
-                    pieces.push(self.piece(&e.geometry, &curve, [start, cut], &mut created));
+                    pieces.push(self.piece(&e, &curve, [start, cut], &mut created)?);
                 }
                 if picked < cuts.len() {
                     let cut = self.cut_end(&e.geometry, &curve, &cuts[picked], &mut created);
-                    pieces.push(self.piece(&e.geometry, &curve, [cut, end], &mut created));
+                    pieces.push(self.piece(&e, &curve, [cut, end], &mut created)?);
                 }
             }
             None => {
@@ -222,7 +223,7 @@ impl Sketch {
                 {
                     to.t += period;
                 }
-                pieces.push(self.piece(&e.geometry, &curve, [from, to], &mut created));
+                pieces.push(self.piece(&e, &curve, [from, to], &mut created)?);
             }
         }
         self.replace_with_pieces(entity, pieces, created)
@@ -247,7 +248,10 @@ impl Sketch {
             e.geometry.ends(),
             matches!(
                 e.geometry,
-                EntityGeometry::EllipticalArc(_) | EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_)
+                EntityGeometry::EllipticalArc(_)
+                    | EntityGeometry::InterpolatingSpline(_)
+                    | EntityGeometry::ControlPointSpline(_)
+                    | EntityGeometry::Text(_)
             ),
         ) else {
             return Err(SketchError::WrongEntityKind(e.name));
@@ -297,6 +301,7 @@ impl Sketch {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => unreachable!("only lines and arcs are extended"),
@@ -399,6 +404,7 @@ impl Sketch {
     /// | arc, circle | an arc around the same centre, with a new point in its middle |
     /// | ellipse, arc of one | an arc of the ellipse on the same centre and ends of its semi-axes, with a new point in its middle |
     /// | spline | an open spline through the ends and the fit points between them, at the parameters they have |
+    /// | spline by control points | an open spline of the same curve over that part ([`Sketch::control_point_piece`]) |
     ///
     /// A clamped cubic spline is the only one through its points at its nodes with its derivatives at the ends, and the
     /// piece has those of the original: so it is the original there. At a cut the piece gets a handle with its leg
@@ -408,15 +414,20 @@ impl Sketch {
     ///
     /// # Preconditions
     /// `from` lies before `to` on the curve, of a closed curve at most a period before it.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the entity where the piece of a spline by control points cannot be proven
+    /// regular.
     fn piece(
         &mut self,
-        geometry: &EntityGeometry<SketchPointId>,
+        entity: &Entity,
         curve: &EntityCurve,
         [from, to]: [PieceEnd; 2],
         created: &mut Created,
-    ) -> EntityGeometry<SketchPointId> {
+    ) -> Result<EntityGeometry<SketchPointId>, SketchError> {
+        let geometry = &entity.geometry;
         let (start, end) = (from.point, to.point);
-        match geometry {
+        Ok(match geometry {
             EntityGeometry::Line(_) => EntityGeometry::Line(LineEntity { start, end }),
             EntityGeometry::Arc(ArcEntity { center, .. }) | EntityGeometry::Circle(CircleEntity { center, .. }) => {
                 EntityGeometry::Arc(ArcEntity {
@@ -462,6 +473,10 @@ impl Sketch {
                 piece.ends = CubicEnds::Open(handles);
                 EntityGeometry::InterpolatingSpline(piece)
             }
+            EntityGeometry::ControlPointSpline(spline) => {
+                let piece = self.control_point_piece(spline, curve, [from, to], created);
+                EntityGeometry::ControlPointSpline(piece.map_err(|_| SketchError::Degenerate(entity.name.clone()))?)
+            }
             EntityGeometry::Point(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
@@ -470,7 +485,77 @@ impl Sketch {
                     "a point entity, a text and a plane have no curve to cut, and a fixed curve is never cut on its own"
                 )
             }
+        })
+    }
+
+    /// The piece of a spline by control points from `from` to `to` ([`Sketch::piece`]): the same curve over that part
+    /// ([`pm_geometry::NurbsCurve::piece`]), its knots scaled to [0, 1], its control points the points of its ends and
+    /// between them a control point of the spline where one lies (within the linear resolution) and a new point
+    /// elsewhere. At a cut the piece gets its leg there, from the end to its neighbour, for the tie of two pieces.
+    ///
+    /// # Errors
+    /// The error of the piece of the curve where it cannot be proven regular.
+    ///
+    /// # Preconditions
+    /// The curve is that of the spline; `from` lies before `to` on it, as for [`Sketch::piece`].
+    fn control_point_piece(
+        &mut self,
+        spline: &ControlPointSplineEntity<SketchPointId>,
+        curve: &EntityCurve,
+        [from, to]: [PieceEnd; 2],
+        created: &mut Created,
+    ) -> Result<ControlPointSplineEntity<SketchPointId>, pm_geometry::NurbsError> {
+        let Curve::Nurbs(nurbs) = &curve.curve else {
+            unreachable!("the curve of a spline by control points is a NURBS curve")
+        };
+        let part = nurbs.piece(from.t, to.t)?;
+        let degree = part.knots().degree();
+        let all = part.knots().knots();
+        let size = to.t - from.t;
+        // The clamped ends exactly at 0 and 1, the knots between scaled.
+        let knots: Vec<f64> = all
+            .iter()
+            .enumerate()
+            .map(|(i, k)| match (i <= degree, i + degree + 1 >= all.len()) {
+                (true, _) => 0.0,
+                (false, true) => 1.0,
+                (false, false) => (k - from.t) / size,
+            })
+            .collect();
+        let last = part.points().len() - 1;
+        let mut points: Vec<SketchPointId> = Vec::with_capacity(last + 1);
+        for (i, &at) in part.points().iter().enumerate() {
+            let point = if i == 0 {
+                from.point
+            } else if i == last {
+                to.point
+            } else {
+                let lying = spline.points.iter().copied().find(|&q| {
+                    ![from.point, to.point].contains(&q)
+                        && !points.contains(&q)
+                        && self.point(q).position.coincides(at, LINEAR_RESOLUTION)
+                });
+                lying.unwrap_or_else(|| {
+                    let (q, name) = self.insert_point(at);
+                    created.points.push(name);
+                    q
+                })
+            };
+            points.push(point);
         }
+        // In the order of the polygon, as every leg of it.
+        for (end, pair) in [(from, [from.point, points[1]]), (to, [points[last - 1], to.point])] {
+            if end.cut {
+                let (leg, name) = self.insert_leg(pair);
+                created.legs.push((end.point, end.t, leg, name));
+            }
+        }
+        Ok(ControlPointSplineEntity {
+            points,
+            degree,
+            closed: false,
+            knots: Some(knots),
+        })
     }
 
     /// The points where every other curve entity cuts `entity`, ascending by parameter (for a closed curve within
@@ -606,9 +691,12 @@ impl Sketch {
         }
         let mut ids = Vec::with_capacity(pieces.len());
         let mut names = Vec::with_capacity(pieces.len());
+        let mut legs = Vec::new();
         for geometry in pieces.iter().cloned() {
             let name = self.piece_name(&e.name);
-            ids.push(self.insert_entity(name.clone(), geometry, e.construction));
+            let id = self.insert_entity(name.clone(), geometry, e.construction);
+            legs.extend(self.add_legs(id));
+            ids.push(id);
             names.push(name);
         }
         if let [a, b] = ids[..] {
@@ -618,17 +706,18 @@ impl Sketch {
                     Some(GeometricConstraint::EqualRadius { a, b })
                 }
                 // Two pieces of a spline that meet at one cut, where the curve runs on through their common point, keep
-                // their tangents there by the legs of their handles; two that meet where the curve crosses itself do
-                // not.
-                EntityGeometry::InterpolatingSpline(_) => pieces[0].shared_end(&pieces[1]).and_then(|at| {
-                    let mut legs = created.legs.iter().filter(|(end, _, _, _)| *end == at);
-                    match (legs.next(), legs.next()) {
-                        (Some(&(_, s, a, _)), Some(&(_, t, b, _))) if same_place(&curve, s, t) => {
-                            Some(GeometricConstraint::Collinear { line_a: a, line_b: b })
+                // their tangents there by their legs at the cut; two that meet where the curve crosses itself do not.
+                EntityGeometry::InterpolatingSpline(_) | EntityGeometry::ControlPointSpline(_) => {
+                    pieces[0].shared_end(&pieces[1]).and_then(|at| {
+                        let mut legs = created.legs.iter().filter(|(end, _, _, _)| *end == at);
+                        match (legs.next(), legs.next()) {
+                            (Some(&(_, s, a, _)), Some(&(_, t, b, _))) if same_place(&curve, s, t) => {
+                                Some(GeometricConstraint::Collinear { line_a: a, line_b: b })
+                            }
+                            _ => None,
                         }
-                        _ => None,
-                    }
-                }),
+                    })
+                }
                 EntityGeometry::Arc(_)
                 | EntityGeometry::Point(_)
                 | EntityGeometry::Circle(_)
@@ -693,18 +782,20 @@ impl Sketch {
         }
         let points = e.geometry.points();
         self.remove_entity_only(original);
-        // A handle of the original on no piece kept goes with its leg: it shapes nothing else.
-        if let EntityGeometry::InterpolatingSpline(spline) = &e.geometry {
-            for &h in spline.handles().into_iter().flatten() {
-                if self.has_point(h) && !pieces.iter().any(|piece| piece.points().contains(&h)) {
-                    self.delete_point(h)
-                        .expect("a handle of a spline is a point of the user, neither held nor derived");
-                }
-            }
-        }
+        // A leg of the original that no piece has goes, and the points of the original that nothing uses: they shape
+        // nothing else.
+        let kept: Vec<[SketchPointId; 2]> = pieces.iter().flat_map(EntityGeometry::leg_pairs).collect();
+        let gone: Vec<[SketchPointId; 2]> = e
+            .geometry
+            .leg_pairs()
+            .into_iter()
+            .filter(|&[a, b]| !kept.iter().any(|&k| k == [a, b] || k == [b, a]))
+            .collect();
+        self.delete_legs(&gone);
         self.remove_unused(&points);
         names.extend(created.points);
         names.extend(created.legs.into_iter().map(|(_, _, _, leg)| leg));
+        names.extend(legs);
         names.extend(created.constraints);
         Ok(names)
     }

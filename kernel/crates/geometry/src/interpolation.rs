@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 use pm_numerics::{SymmetricEnvelope, Vector, compare_exact, sqrt};
 
+use crate::bernstein::Segment;
 use crate::fit::FitPoint;
 use crate::knots::{KnotVector, NurbsError};
 use crate::nurbs::Nurbs;
@@ -329,18 +330,7 @@ fn blossom_of<P: FitPoint>(nodes: &[f64], pieces: &[[P; 4]], closed: bool, at: [
         ) != Ordering::Greater
     });
     let piece = above.saturating_sub(1).min(pieces.len() - 1);
-    let (a, b) = (nodes[piece], nodes[piece + 1]);
-    let local = at.map(|t| (t - shift - a) / (b - a));
-    blossom(&pieces[piece], local)
-}
-
-/// The blossom of the cubic with the Bézier points `b` at the local parameters `s`: de Casteljau with one parameter
-/// per level.
-fn blossom<P: FitPoint>(b: &[P; 4], s: [f64; 3]) -> P {
-    let lerp = |p: P, q: P, t: f64| p + (q - p) * t;
-    let one = [lerp(b[0], b[1], s[0]), lerp(b[1], b[2], s[0]), lerp(b[2], b[3], s[0])];
-    let two = [lerp(one[0], one[1], s[1]), lerp(one[1], one[2], s[1])];
-    lerp(two[0], two[1], s[2])
+    Segment::polynomial(nodes[piece], nodes[piece + 1], &pieces[piece]).blossom(&at.map(|t| t - shift))
 }
 
 #[cfg(test)]

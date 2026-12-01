@@ -387,6 +387,22 @@ pub enum EntitySpec<R> {
         /// point, ascending from 0 to 1.
         nodes: Option<Vec<f64>>,
     },
+    /// A spline by control points: the B-spline of `degree` over `points`, clamped from the first point to the last
+    /// (open) or periodic (closed), its parameter over [0, 1], over the uniform knots or `knots`. Adding one adds its
+    /// control polygon, a construction line between each two neighbouring control points.
+    ControlPointSpline {
+        /// The control points in their order, at least degree + 1, none twice.
+        points: Vec<R>,
+        /// The degree, from 1 to the highest degree of a curve of the kernel (11); 3 or more for a closed spline, and
+        /// a spline of degree 1 or 2 has degree + 1 points (one span), as every curve of the kernel is C2.
+        degree: u32,
+        /// True for a periodic spline, which closes on itself.
+        closed: bool,
+        /// The knots of a spline that has its own (from an edit that kept its shape): of an open one the n + degree + 1
+        /// of its clamped knot vector from 0 to 1, of a closed one the n + 1 of one period from 0 to 1, for n points;
+        /// none for the uniform ones.
+        knots: Option<Vec<f64>>,
+    },
     /// A text set in a font: its curves are the pieces of the outlines of its glyphs. `origin` lies on the baseline of
     /// the first line at the start of the first character, `top` above it by the height of the text, perpendicular to
     /// the baseline; the em of the font is 1 / 0.72 of the height.

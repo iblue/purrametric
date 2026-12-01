@@ -164,8 +164,8 @@ describe('the comb of the open sketch', () => {
   });
 });
 
-/** The test sketch with the open splines 90 and 91 through its points 1 and 2. */
-const TWO_SPLINES: Revived<SketchView> = {
+/** The test sketch with the splines 90 (open) and 91 (closed) through its points 1 and 2, and 92 by them. */
+const SPLINES: Revived<SketchView> = {
   ...TEST_SKETCH,
   entities: [
     ...TEST_SKETCH.entities,
@@ -190,15 +190,23 @@ const TWO_SPLINES: Revived<SketchView> = {
       polylines: [],
       derivation: null,
     },
+    {
+      name: 92,
+      geometry: { type: 'controlPointSpline', points: [1, 2], degree: 1, closed: false, knots: null },
+      construction: false,
+      defined: false,
+      polylines: [],
+      derivation: null,
+    },
   ],
 };
 
 describe('sketchCombQuery', () => {
-  it('asks the combs of the splines of the sketch alone, open or closed, with the default settings of the comb', () => {
-    expect(sketchCombQuery(MODEL_MODE, TWO_SPLINES)).toEqual({
+  it('asks the combs of the splines of the sketch alone, of both kinds, with the default settings of the comb', () => {
+    expect(sketchCombQuery(MODEL_MODE, SPLINES)).toEqual({
       type: 'comb',
       view: 'Main',
-      objects: [90, 91],
+      objects: [90, 91, 92],
       density: DEFAULT_EVALUATE_SETTINGS.comb.density,
       lines: DEFAULT_EVALUATE_SETTINGS.comb.lines,
       directions: DEFAULT_EVALUATE_SETTINGS.comb.directions,

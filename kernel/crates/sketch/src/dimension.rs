@@ -162,6 +162,7 @@ impl Sketch {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => Vec::new(),
@@ -253,6 +254,7 @@ impl Sketch {
                 EntityGeometry::EllipticalArc(e) => Some(e.center),
                 EntityGeometry::Line(_)
                 | EntityGeometry::InterpolatingSpline(_)
+                | EntityGeometry::ControlPointSpline(_)
                 | EntityGeometry::Text(_)
                 | EntityGeometry::FixedCurve(_)
                 | EntityGeometry::FixedPlane(_) => None,

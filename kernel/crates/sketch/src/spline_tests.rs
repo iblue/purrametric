@@ -656,6 +656,14 @@ fn a_handle_deleted_leaves_the_end_natural_and_goes_with_its_end_point_and_its_s
         .edit(&[SketchEdit::RemoveEntity { entity: named(spline) }])
         .expect("deletes");
     assert!(empty_again.object(&handle).is_err() && empty_again.object(&leg).is_err());
+    // A handle that a constraint holds stays as a point, as a fit point does; its leg goes with the spline.
+    let (fixed, _) = with
+        .edit(&[condition(GeometricConstraint::Fix { point: named(&handle) })])
+        .expect("fixes");
+    let (left, _) = fixed
+        .edit(&[SketchEdit::RemoveEntity { entity: named(spline) }])
+        .expect("deletes");
+    assert!(left.object(&handle).is_ok() && left.object(&leg).is_err());
 }
 
 #[test]

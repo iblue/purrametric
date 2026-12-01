@@ -1,5 +1,6 @@
-// The curvature comb of the open sketch: while the user has it on, the splines of the sketch are combed as they are now,
-// again after every change of the sketch, and drawn as the Evaluate tab's comb draws them, with its default settings.
+// The curvature comb of the open sketch: while the user has it on, the splines of the sketch (through points and by
+// control points) are combed as they are now, again after every change of the sketch, and drawn as the Evaluate tab's
+// comb draws them, with its default settings.
 // An open panel of the Evaluate tab owns the marks of the view and the comb evaluation, so the sketch's comb gives way
 // while one is shown.
 import type { Revived, SketchView } from '@purrametric/protocol';
@@ -22,7 +23,7 @@ export const SKETCH_COMB: CombSettings = DEFAULT_EVALUATE_SETTINGS.comb;
  */
 export function sketchCombQuery(mode: Mode, sketch: Revived<SketchView>): EvaluationQuery<'comb'> | null {
   const splines = sketch.entities
-    .filter((entity) => entity.geometry.type === 'interpolatingSpline')
+    .filter((entity) => entity.geometry.type === 'interpolatingSpline' || entity.geometry.type === 'controlPointSpline')
     .map((entity) => entity.name);
   return splines.length === 0 ? null : combQuery(mode, splines, SKETCH_COMB);
 }

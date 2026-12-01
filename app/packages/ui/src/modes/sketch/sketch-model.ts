@@ -174,47 +174,55 @@ export function splineHandles(geometry: SplineGeometry): readonly NameId[] {
 }
 
 /**
- * The pairs of points the legs of a spline join: each end with its handle, the first end first. A leg is a construction
- * line that joins such a pair; it belongs to the spline and goes with either of its points.
+ * The pairs of points the legs of a spline join, as the kernel defines them: of a spline through points each end with
+ * its handle, the first end first; of a spline by control points each two neighbours, of a closed one the last and the
+ * first too (its control polygon); none of any other kind. A leg is a construction line that joins such a pair; it
+ * belongs to the spline and goes with either of its points.
  *
  * # Cost
- * O(1).
+ * O(points of the entity).
  */
-export function splineLegPairs(geometry: SplineGeometry): readonly (readonly [NameId, NameId])[] {
-  const { ends, points } = geometry;
-  if (ends.type === 'closed') {
-    return [];
-  }
-  const first = points[0];
-  const last = points[points.length - 1];
+export function legPairs(geometry: ViewGeometry): readonly (readonly [NameId, NameId])[] {
   const pairs: (readonly [NameId, NameId])[] = [];
-  if (ends.start !== null && first !== undefined) {
-    pairs.push([first, ends.start]);
-  }
-  if (ends.end !== null && last !== undefined) {
-    pairs.push([last, ends.end]);
+  if (geometry.type === 'interpolatingSpline') {
+    const { ends, points } = geometry;
+    const first = points[0];
+    const last = points[points.length - 1];
+    if (ends.type === 'open' && ends.start !== null && first !== undefined) {
+      pairs.push([first, ends.start]);
+    }
+    if (ends.type === 'open' && ends.end !== null && last !== undefined) {
+      pairs.push([last, ends.end]);
+    }
+  } else if (geometry.type === 'controlPointSpline') {
+    const { points, closed } = geometry;
+    const around = closed ? points.length : points.length - 1;
+    for (let i = 0; i < around; i++) {
+      const [a, b] = [points[i], points[(i + 1) % points.length]];
+      if (a !== undefined && b !== undefined) {
+        pairs.push([a, b]);
+      }
+    }
   }
   return pairs;
 }
 
 /**
  * Whether an entity is a leg of a spline of the sketch: a construction line that joins one of the pairs of
- * {@link splineLegPairs}, in either direction.
+ * {@link legPairs}, in either direction.
  *
  * # Cost
- * O(entities).
+ * O(entities with their points).
  */
 export function isLeg(entity: Revived<SketchEntityView>, sketch: Revived<SketchView>): boolean {
   const { geometry } = entity;
   if (!entity.construction || geometry.type !== 'line') {
     return false;
   }
-  return sketch.entities.some(
-    (spline) =>
-      spline.geometry.type === 'interpolatingSpline' &&
-      splineLegPairs(spline.geometry).some(
-        ([a, b]) => (geometry.start === a && geometry.end === b) || (geometry.start === b && geometry.end === a),
-      ),
+  return sketch.entities.some((spline) =>
+    legPairs(spline.geometry).some(
+      ([a, b]) => (geometry.start === a && geometry.end === b) || (geometry.start === b && geometry.end === a),
+    ),
   );
 }
 
@@ -237,7 +245,7 @@ export function endsWithoutHandle(geometry: SplineGeometry): readonly NameId[] {
 
 /**
  * The points an entity is built on, in the order of its geometry: of a spline its fit points, then its handle points,
- * as the kernel counts them.
+ * as the kernel counts them; of a spline by control points its control points.
  */
 export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
   switch (geometry.type) {
@@ -255,6 +263,8 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
       return [geometry.center, geometry.major, geometry.minor, geometry.start, geometry.mid, geometry.end];
     case 'interpolatingSpline':
       return [...geometry.points, ...splineHandles(geometry)];
+    case 'controlPointSpline':
+      return geometry.points;
     case 'text':
       return [geometry.origin, geometry.top];
     case 'fixedCurve':
@@ -290,9 +300,16 @@ export const OPEN_SPLINE_POINTS = 2;
 export const CLOSED_SPLINE_POINTS = 3;
 
 /**
+ * The fewest control points of a closed spline: a periodic B-spline is C2 at every knot from the degree 3 on, with
+ * degree + 1 points.
+ */
+export const CLOSED_CONTROL_POINTS = 4;
+
+/**
  * Whether an entity lets go of points that are deleted, as the kernel decides it for `removePoint`: a spline does as
  * long as enough fit points are left to go on through, and always of its handles, without which its ends are natural;
- * a point entity is nothing besides its point and is deleted with it; every other kind needs each of its points.
+ * a spline by control points as long as enough of them are left (its degree drops where they are too few for it); a
+ * point entity is nothing besides its point and is deleted with it; every other kind needs each of its points.
  *
  * # Cost
  * O(points of the entity).
@@ -307,6 +324,8 @@ export function letsGoOf(points: ReadonlySet<NameId>, geometry: ViewGeometry): b
       const fitLeft = geometry.points.filter((point) => !points.has(point)).length;
       return fitLeft >= (geometry.ends.type === 'closed' ? CLOSED_SPLINE_POINTS : OPEN_SPLINE_POINTS);
     }
+    case 'controlPointSpline':
+      return left >= (geometry.closed ? CLOSED_CONTROL_POINTS : OPEN_SPLINE_POINTS);
     case 'line':
     case 'circle':
     case 'arc':
@@ -335,6 +354,8 @@ export function hasTwoEnds(geometry: ViewGeometry): boolean {
       return true;
     case 'interpolatingSpline':
       return geometry.ends.type === 'open';
+    case 'controlPointSpline':
+      return !geometry.closed;
     case 'fixedCurve':
       return geometry.ends !== null;
     case 'point':
@@ -354,6 +375,7 @@ function pointsBetweenEnds(geometry: ViewGeometry): readonly NameId[] {
       return [geometry.mid];
     case 'interpolatingSpline':
       return geometry.points.slice(1, -1);
+    case 'controlPointSpline':
     case 'point':
     case 'line':
     case 'circle':

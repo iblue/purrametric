@@ -573,6 +573,88 @@ impl<P: VectorSpace> Segment<P> {
         seg
     }
 
+    /// The blossom of the piece at `args`, one argument per degree: de Casteljau with the local parameter of one
+    /// argument per level. At (t, …, t) it is the point at t; at the knots after the first of a control point of a
+    /// B-spline that has this polynomial over one of its intervals around that point, it is that control point (the
+    /// dual functional of the basis). Arguments outside [t0, t1] continue the polynomial.
+    ///
+    /// # Preconditions
+    /// The piece is not rational; `args` has `degree` entries.
+    ///
+    /// # Cost
+    /// O(degree²), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Segment;
+    ///
+    /// // The parabola t² over [0, 1], Bernstein coefficients 0, 0, 1: its blossom is s·t.
+    /// let parabola = Segment::polynomial(0.0, 1.0, &[0.0, 0.0, 1.0]);
+    /// assert!((parabola.blossom(&[0.5, 0.5]) - 0.25).abs() < 1e-15);
+    /// assert!((parabola.blossom(&[2.0, 3.0]) - 6.0).abs() < 1e-14);
+    /// ```
+    pub fn blossom(&self, args: &[f64]) -> P {
+        assert!(
+            !self.rational,
+            "the blossom of a rational piece is that of its homogeneous form"
+        );
+        assert_eq!(
+            args.len(),
+            self.degree,
+            "a blossom takes one argument per degree, {}",
+            self.degree
+        );
+        let mut b = self.points;
+        let width = self.t1 - self.t0;
+        for (level, &x) in args.iter().enumerate() {
+            let s = (x - self.t0) / width;
+            for i in 0..self.degree - level {
+                b[i] = b[i] * (1.0 - s) + b[i + 1] * s;
+            }
+        }
+        b[0]
+    }
+
+    /// The same piece one degree higher: Q₀ = P₀, Qᵢ = i/(n + 1)·Pᵢ₋₁ + (1 − i/(n + 1))·Pᵢ, Qₙ₊₁ = Pₙ for the degree n,
+    /// the weights alike (homogeneous points stay homogeneous).
+    ///
+    /// # Preconditions
+    /// degree + 2 ≤ [`SEGMENT_CAPACITY`].
+    ///
+    /// # Cost
+    /// O(degree), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Segment;
+    ///
+    /// // The line from 1 to 3, raised to a parabola: the same values.
+    /// let line = Segment::polynomial(0.0, 1.0, &[1.0, 3.0]);
+    /// let raised = line.elevated();
+    /// assert!((raised.value(0.25) - line.value(0.25)).abs() < 1e-15);
+    /// assert!((raised.blossom(&[0.0, 1.0]) - 2.0).abs() < 1e-15);
+    /// ```
+    pub fn elevated(&self) -> Segment<P> {
+        let n = self.degree;
+        assert!(
+            n + 2 <= SEGMENT_CAPACITY,
+            "a segment of degree {n} raised needs {} places",
+            n + 2
+        );
+        let mut raised = Segment::empty(n + 1, self.t0, self.t1, self.rational);
+        let order = (n + 1) as f64;
+        raised.points[0] = self.points[0];
+        raised.weights[0] = self.weights[0];
+        for i in 1..=n {
+            let a = i as f64 / order;
+            raised.points[i] = self.points[i - 1] * a + self.points[i] * (1.0 - a);
+            raised.weights[i] = self.weights[i - 1] * a + self.weights[i] * (1.0 - a);
+        }
+        raised.points[n + 1] = self.points[n];
+        raised.weights[n + 1] = self.weights[n];
+        raised
+    }
+
     /// The same piece over [a, b] ⊆ [t0, t1], with de Casteljau: split at a, keep the right part, split it at b, keep
     /// the left part.
     pub fn subdivided(&self, a: f64, b: f64) -> Segment<P> {

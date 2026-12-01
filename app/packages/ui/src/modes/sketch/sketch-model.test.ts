@@ -9,12 +9,14 @@ import {
   framePlanesAsBase,
   hasTwoEnds,
   isPlane,
+  legPairs,
   letsGoOf,
   lookupSketch,
   outsideKind,
   piecesThrough,
   splineHandles,
   type ViewConstraint,
+  type ViewGeometry,
 } from './sketch-model';
 import { FRAME_PLANES, LINE_1, MODEL, SPATIAL_LOOKUP, SPATIAL_SKETCH, TEST_SKETCH } from './sketch.fixture';
 
@@ -167,6 +169,49 @@ describe('letsGoOf', () => {
   });
 });
 
+/** A spline by the control points `points`, cubic. */
+function polygon(points: readonly NameId[], closed: boolean): ViewGeometry {
+  return { type: 'controlPointSpline', points: [...points], degree: 3, closed, knots: null };
+}
+
+describe('legPairs', () => {
+  it('joins each end of a spline through points with its handle, the start first', () => {
+    expect(legPairs(spline(HANDLED))).toEqual([
+      [1, 8],
+      [3, 9],
+    ]);
+    expect(legPairs(spline(OPEN))).toEqual([]);
+    expect(legPairs(spline({ type: 'closed' }))).toEqual([]);
+  });
+
+  it('joins the neighbouring control points of a spline by them, of a closed one around', () => {
+    expect(legPairs(polygon([1, 2, 3, 4], false))).toEqual([
+      [1, 2],
+      [2, 3],
+      [3, 4],
+    ]);
+    expect(legPairs(polygon([1, 2, 3, 4], true))).toEqual([
+      [1, 2],
+      [2, 3],
+      [3, 4],
+      [4, 1],
+    ]);
+  });
+
+  it('joins nothing of any other kind', () => {
+    expect(legPairs({ type: 'line', start: 1, end: 2 })).toEqual([]);
+  });
+});
+
+describe('letsGoOf a spline by control points', () => {
+  it('lets go while two control points are left of an open one and four of a closed one', () => {
+    expect(letsGoOf(new Set([1, 2]), polygon([1, 2, 3, 4], false))).toBe(true);
+    expect(letsGoOf(new Set([1, 2, 3]), polygon([1, 2, 3, 4], false))).toBe(false);
+    expect(letsGoOf(new Set([1]), polygon([1, 2, 3, 4, 5], true))).toBe(true);
+    expect(letsGoOf(new Set([1]), polygon([1, 2, 3, 4], true))).toBe(false);
+  });
+});
+
 describe('hasTwoEnds', () => {
   it('holds for lines, arcs and open splines, not for closed curves, points and texts', () => {
     expect(hasTwoEnds({ type: 'line', start: 1, end: 2 })).toBe(true);
@@ -174,6 +219,8 @@ describe('hasTwoEnds', () => {
     expect(hasTwoEnds({ type: 'ellipticalArc', center: 1, major: 2, minor: 3, start: 4, mid: 5, end: 6 })).toBe(true);
     expect(hasTwoEnds(spline(OPEN))).toBe(true);
     expect(hasTwoEnds(spline({ type: 'closed' }))).toBe(false);
+    expect(hasTwoEnds(polygon([1, 2, 3, 4], false))).toBe(true);
+    expect(hasTwoEnds(polygon([1, 2, 3, 4], true))).toBe(false);
     expect(hasTwoEnds({ type: 'point', point: 1 })).toBe(false);
     expect(hasTwoEnds({ type: 'circle', center: 1, radius: 3 })).toBe(false);
     expect(hasTwoEnds({ type: 'ellipse', center: 1, major: 2, minor: 3 })).toBe(false);

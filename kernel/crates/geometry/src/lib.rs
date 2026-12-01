@@ -82,6 +82,7 @@ mod normal_cone;
 mod nurbs;
 mod nurbs_axis;
 mod nurbs_piece;
+mod nurbs_refine;
 mod nurbs_surface;
 #[cfg(test)]
 mod nurbs_surface_tests;

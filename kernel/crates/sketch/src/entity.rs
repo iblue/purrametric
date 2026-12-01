@@ -8,9 +8,9 @@ use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use pm_geometry::{CubicEnds, Curve};
+use pm_geometry::{CubicEnds, Curve, KnotVector, NurbsError};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, compare_exact, equal_exact};
+use pm_numerics::{Vec3, compare_exact, equal_exact, smaller_exact};
 
 use crate::curve::beyond_resolution;
 use crate::id::{DerivationId, SketchPointId};
@@ -71,6 +71,8 @@ pub enum EntityGeometry<P> {
     EllipticalArc(EllipticalArcEntity<P>),
     /// A spline through fit points.
     InterpolatingSpline(InterpolatingSplineEntity<P>),
+    /// A spline by control points.
+    ControlPointSpline(ControlPointSplineEntity<P>),
     /// A text set in a font: its curves are the strokes of its outline.
     Text(TextEntity<P>),
     /// A curve taken from outside the sketch as it is, which its points do not define.
@@ -316,6 +318,218 @@ impl<P> InterpolatingSplineEntity<P> {
     }
 }
 
+/// A spline by control points: the B-spline of degree `degree` over `points`, clamped from the first point to the last
+/// (open) or periodic (closed), its parameter over [0, 1], over the uniform knots or its own.
+///
+/// The control points are points of the sketch like any other; the spline adds no equation of its own to the solver,
+/// it follows its points. Its control polygon is made of legs, construction lines between neighbouring control points
+/// (and from the last to the first of a closed spline), which ordinary relations hold.
+///
+/// Invariant, checked by [`EntityGeometry::is_degenerate`] where an entity enters a sketch: the degree, the points and
+/// the knots make a knot vector of the kernel ([`ControlPointSplineEntity::has_valid_knots`]): 1 ≤ degree ≤
+/// [`pm_geometry::MAX_NURBS_DEGREE`], degree + 1 points at least, every inner knot at most degree − 2 times (C2
+/// everywhere), so that a spline of degree 1 or 2 is one Bézier span and a closed one has the degree 3 or more; no point
+/// twice.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControlPointSplineEntity<P> {
+    /// The control points in their order.
+    pub points: Vec<P>,
+    /// The degree of the B-spline.
+    pub degree: usize,
+    /// True for a periodic spline, which closes on itself; false for one clamped at its first and its last point.
+    pub closed: bool,
+    /// The knots as the curve takes them, of a spline that has its own: of an open spline the n + degree + 1 of its
+    /// clamped knot vector from 0 to 1, of a closed one the n + 1 of one period from 0 to 1, for n points; empty for the
+    /// uniform ones ([`ControlPointSplineEntity::knot_vector`]), which follow the number of points.
+    pub knots: Option<Vec<f64>>,
+}
+
+impl<P> ControlPointSplineEntity<P> {
+    /// The knot vector of the curve: its own knots, or the uniform ones, of an open spline degree + 1 at 0 and at 1 and
+    /// n − degree − 1 evenly between, of a closed one the n + 1 of one period evenly from 0 to 1, for n points.
+    ///
+    /// # Errors
+    /// The invariant of the knots that the degree, the number of points and the knots break ([`KnotVector::new`]).
+    ///
+    /// # Cost
+    /// One allocation of the knots.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::ControlPointSplineEntity;
+    ///
+    /// let spline = ControlPointSplineEntity { points: vec![1, 2, 3, 4, 5], degree: 3, closed: false, knots: None };
+    /// let knots = spline.knot_vector().expect("valid");
+    /// assert_eq!(knots.knots(), [0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0]);
+    /// ```
+    pub fn knot_vector(&self) -> Result<KnotVector, NurbsError> {
+        let knots = match &self.knots {
+            Some(own) => own.clone(),
+            None => uniform_knots(self.points.len(), self.degree, self.closed),
+        };
+        KnotVector::new(self.degree, knots, self.closed)
+    }
+
+    /// True if the knots fit the degree and the points: a knot vector of the kernel ([`Self::knot_vector`]) with one
+    /// control point per point, over [0, 1].
+    ///
+    /// # Cost
+    /// O(knots), one allocation of them.
+    pub fn has_valid_knots(&self) -> bool {
+        self.knot_vector().is_ok_and(|knots| {
+            let (lo, hi) = knots.range();
+            knots.count() == self.points.len()
+                && equal_exact(
+                    &lo,
+                    &0.0,
+                    "the start of the knots as given, checked against the invariant",
+                )
+                && equal_exact(
+                    &hi,
+                    &1.0,
+                    "the end of the knots as given, checked against the invariant",
+                )
+        })
+    }
+
+    /// The fewest control points of a spline of its kind: [`OPEN_SPLINE_POINTS`] for an open one (a line),
+    /// [`CLOSED_CONTROL_POINTS`] for a closed one.
+    pub fn fewest_points(&self) -> usize {
+        if self.closed {
+            CLOSED_CONTROL_POINTS
+        } else {
+            OPEN_SPLINE_POINTS
+        }
+    }
+}
+
+impl<P: Clone> ControlPointSplineEntity<P> {
+    /// The spline without its control point `index`, as long as the points left are enough for its kind
+    /// ([`Self::fewest_points`]): the same degree over one knot less, of its own knots the one nearest to where the point
+    /// acts most (its Greville abscissa, the mean of the degree knots after its first; around a closed spline the
+    /// shorter way), of two equally near the earlier; uniform knots stay uniform. Where the points left are too few for
+    /// the degree, it drops to their number less one, over uniform knots. A closed spline whose knot at 0 goes starts
+    /// at the next knot: its knots are moved to start at 0 again, and its points to start with the one of that knot.
+    ///
+    /// # Preconditions
+    /// `index` < the number of points; the knots are valid ([`Self::has_valid_knots`]).
+    ///
+    /// # Cost
+    /// O(n) for n points; allocations of the points and the knots.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_sketch::ControlPointSplineEntity;
+    ///
+    /// let spline = |points: Vec<u32>, degree| ControlPointSplineEntity { points, degree, closed: false, knots: None };
+    /// assert_eq!(spline(vec![1, 2, 3, 4, 5], 3).without(2), Some(spline(vec![1, 2, 4, 5], 3)));
+    /// // A cubic of four points is one span; without one, a parabola of three.
+    /// assert_eq!(spline(vec![1, 2, 4, 5], 3).without(0), Some(spline(vec![2, 4, 5], 2)));
+    /// assert_eq!(spline(vec![1, 2], 1).without(0), None);
+    /// ```
+    pub fn without(&self, index: usize) -> Option<ControlPointSplineEntity<P>> {
+        let n = self.points.len();
+        assert!(index < n, "the spline has no control point {index}, only {n}");
+        if n - 1 < self.fewest_points() {
+            return None;
+        }
+        let degree = self.degree.min(n - 2);
+        let mut points = self.points.clone();
+        let knots = match &self.knots {
+            Some(own) if degree == self.degree => {
+                let (knots, moved) = knots_without(own, self.degree, self.closed, index);
+                if moved {
+                    points.rotate_left(1);
+                }
+                points.remove(if moved { (index + n - 1) % n } else { index });
+                Some(knots)
+            }
+            Some(_) | None => {
+                points.remove(index);
+                None
+            }
+        };
+        Some(ControlPointSplineEntity {
+            points,
+            degree,
+            closed: self.closed,
+            knots,
+        })
+    }
+}
+
+/// The uniform knots of a spline by `n` control points of `degree` ([`ControlPointSplineEntity::knot_vector`]); as
+/// many as an open spline of fewer points than degree + 1 would need for one span, which its knot vector refuses.
+fn uniform_knots(n: usize, degree: usize, closed: bool) -> Vec<f64> {
+    if closed {
+        return (0..=n).map(|i| i as f64 / n as f64).collect();
+    }
+    let spans = n.saturating_sub(degree).max(1);
+    let mut knots = vec![0.0; degree + 1];
+    knots.extend((1..spans).map(|i| i as f64 / spans as f64));
+    knots.extend(std::iter::repeat_n(1.0, degree + 1));
+    knots
+}
+
+/// The own knots `knots` of a spline of `degree` without the one nearest to the Greville abscissa of its control point
+/// `index` ([`ControlPointSplineEntity::without`]), and whether a closed spline lost its knot at 0 and starts at the
+/// next one.
+fn knots_without(knots: &[f64], degree: usize, closed: bool, index: usize) -> (Vec<f64>, bool) {
+    let n = knots.len() - if closed { 1 } else { degree + 1 };
+    // Of a closed spline the knots of the next period are those of the first one later by the period 1.
+    let knot = |j: usize| if closed && j >= n { knots[j - n] + 1.0 } else { knots[j] };
+    let greville = (1..=degree).map(|r| knot(index + r)).sum::<f64>() / degree as f64;
+    let (candidates, greville) = if closed {
+        let reduced = match compare_exact(
+            greville,
+            1.0,
+            "a mean of knots against the end of the period, both knots",
+        ) {
+            Ordering::Less => greville,
+            Ordering::Equal | Ordering::Greater => greville - 1.0,
+        };
+        (0..n, reduced)
+    } else {
+        (degree + 1..n, greville)
+    };
+    let distance = |r: usize| {
+        let d = (knots[r] - greville).abs();
+        if closed {
+            smaller_exact(
+                d,
+                1.0 - d,
+                "the two ways around a period between two of its knots: the shorter",
+            )
+        } else {
+            d
+        }
+    };
+    let mut nearest = candidates.start;
+    for r in candidates {
+        if compare_exact(
+            distance(r),
+            distance(nearest),
+            "distances of knots of one spline from a mean of its knots: of two equally near the earlier",
+        ) == Ordering::Less
+        {
+            nearest = r;
+        }
+    }
+    if closed && nearest == 0 {
+        let start = knots[1];
+        let mut moved: Vec<f64> = knots[1..n].iter().map(|k| k - start).collect();
+        moved.push(1.0);
+        return (moved, true);
+    }
+    let mut left = knots.to_vec();
+    left.remove(nearest);
+    (left, false)
+}
+
+/// The fewest control points of a closed spline: four, as a periodic B-spline is C2 at every knot only from the degree
+/// 3 on, which needs degree + 1 control points.
+pub const CLOSED_CONTROL_POINTS: usize = 4;
+
 /// Parameters of a part of a spline as nodes of a spline of its own, from 0 at the first to 1 at the last, and the size
 /// of their range, by which a derivative by the parameters becomes one by the nodes.
 ///
@@ -363,6 +577,7 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => {
@@ -385,6 +600,7 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => {
@@ -407,6 +623,7 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => {
@@ -426,6 +643,7 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Arc(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => None,
@@ -444,6 +662,7 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::Ellipse(_) => Token::Ellipse,
             EntityGeometry::EllipticalArc(_) => Token::EllipticalArc,
             EntityGeometry::InterpolatingSpline(_) => Token::InterpolatingSpline,
+            EntityGeometry::ControlPointSpline(_) => Token::ControlPointSpline,
             EntityGeometry::Text(_) => Token::Text,
             EntityGeometry::FixedCurve(_) => Token::FixedCurve,
             EntityGeometry::FixedPlane(_) => Token::FixedPlane,
@@ -451,7 +670,7 @@ impl<P: Clone> EntityGeometry<P> {
     }
 
     /// The points the entity refers to, in the order of its fields; the fit points of a spline in their order, then its
-    /// handles; the origin and the top of a text.
+    /// handles; the control points of a spline by them in their order; the origin and the top of a text.
     ///
     /// # Cost
     /// One allocation of at most six references, or of the fit points and the handles of a spline.
@@ -476,14 +695,16 @@ impl<P: Clone> EntityGeometry<P> {
                 .chain(s.handles().into_iter().flatten())
                 .cloned()
                 .collect(),
+            EntityGeometry::ControlPointSpline(s) => s.points.clone(),
             EntityGeometry::Text(t) => vec![t.origin.clone(), t.top.clone()],
             EntityGeometry::FixedCurve(f) => f.ends.iter().flatten().cloned().collect(),
             EntityGeometry::FixedPlane(_) => Vec::new(),
         }
     }
 
-    /// The start and end point of a line, an arc of a circle or an ellipse, or an open spline; empty for a closed
-    /// curve, a point entity and a text, whose strokes end at no point of the sketch.
+    /// The start and end point of a line, an arc of a circle or an ellipse, or an open spline (by control points its
+    /// first and its last, where it is clamped); empty for a closed curve, a point entity and a text, whose strokes end
+    /// at no point of the sketch.
     pub fn ends(&self) -> Option<(P, P)> {
         match self {
             EntityGeometry::Line(l) => Some((l.start.clone(), l.end.clone())),
@@ -492,8 +713,12 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::InterpolatingSpline(s) if !s.is_closed() => {
                 Some((s.points.first()?.clone(), s.points.last()?.clone()))
             }
+            EntityGeometry::ControlPointSpline(s) if !s.closed => {
+                Some((s.points.first()?.clone(), s.points.last()?.clone()))
+            }
             EntityGeometry::FixedCurve(f) => f.ends.as_ref().map(|[a, b]| (a.clone(), b.clone())),
             EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Point(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
@@ -505,7 +730,8 @@ impl<P: Clone> EntityGeometry<P> {
     /// The points of the entity that lie on its curve by its definition, the ends first: start and end of a line;
     /// start, end and mid of an arc of a circle or an ellipse; the ends of the semi-axes of an ellipse; the point of a
     /// point entity; none of a circle, whose only point is its centre, and of a text, whose points lie off its
-    /// strokes; the fit points of a spline, of an open one its first and its last before the others.
+    /// strokes; the fit points of a spline, of an open one its first and its last before the others; the ends of an
+    /// open spline by control points, whose other control points lie off its curve.
     ///
     /// # Cost
     /// No allocation; at most three references, or the fit points of a spline.
@@ -526,12 +752,66 @@ impl<P: Clone> EntityGeometry<P> {
                 Some((first, last)) => ([Some(first), Some(last), None], &s.points[1..s.points.len() - 1]),
                 None => ([None, None, None], &s.points[..]),
             },
+            EntityGeometry::ControlPointSpline(_) => match self.ends() {
+                Some((first, last)) => ([Some(first), Some(last), None], none),
+                None => ([None, None, None], none),
+            },
             EntityGeometry::FixedCurve(f) => match &f.ends {
                 Some([a, b]) => ([Some(a.clone()), Some(b.clone()), None], none),
                 None => ([None, None, None], none),
             },
         };
         points.into_iter().flatten().chain(inner.iter().cloned())
+    }
+
+    /// The pairs of points the legs of a spline join, the construction lines that ordinary relations hold its shape by:
+    /// of a spline through points each end with its handle, the start first; of a spline by control points each two
+    /// neighbours in their order, of a closed one the last and the first too (its control polygon); none of any other
+    /// kind.
+    ///
+    /// # Cost
+    /// One allocation of a pair per leg.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::CubicEnds;
+    /// use pm_sketch::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity};
+    ///
+    /// let through = EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+    ///     points: vec![1, 2, 3],
+    ///     ends: CubicEnds::Open([None, Some(9)]),
+    ///     nodes: None,
+    /// });
+    /// assert_eq!(through.leg_pairs(), [[3, 9]]);
+    /// let polygon = ControlPointSplineEntity { points: vec![1, 2, 3, 4], degree: 3, closed: true, knots: None };
+    /// assert_eq!(EntityGeometry::ControlPointSpline(polygon).leg_pairs(), [[1, 2], [2, 3], [3, 4], [4, 1]]);
+    /// ```
+    pub fn leg_pairs(&self) -> Vec<[P; 2]> {
+        match self {
+            EntityGeometry::InterpolatingSpline(s) => {
+                let ends = [s.points.first(), s.points.last()];
+                ends.into_iter()
+                    .zip(s.handles())
+                    .filter_map(|(end, handle)| Some([end?.clone(), handle?.clone()]))
+                    .collect()
+            }
+            EntityGeometry::ControlPointSpline(s) => {
+                let mut pairs: Vec<[P; 2]> = s.points.windows(2).map(|w| [w[0].clone(), w[1].clone()]).collect();
+                if let (true, Some(last), Some(first)) = (s.closed, s.points.last(), s.points.first()) {
+                    pairs.push([last.clone(), first.clone()]);
+                }
+                pairs
+            }
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::Text(_)
+            | EntityGeometry::FixedCurve(_)
+            | EntityGeometry::FixedPlane(_) => Vec::new(),
+        }
     }
 
     /// The common end point of two lines or arcs: the start of `self` if `other` begins or ends there, otherwise
@@ -587,6 +867,12 @@ impl<P: Clone> EntityGeometry<P> {
                 },
                 nodes: s.nodes.clone(),
             }),
+            EntityGeometry::ControlPointSpline(s) => EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                points: s.points.iter().map(&mut f).collect::<Result<_, _>>()?,
+                degree: s.degree,
+                closed: s.closed,
+                knots: s.knots.clone(),
+            }),
             EntityGeometry::Text(t) => EntityGeometry::Text(TextEntity {
                 origin: f(&t.origin)?,
                 top: f(&t.top)?,
@@ -617,10 +903,11 @@ impl<P: Clone> EntityGeometry<P> {
 impl<P: Clone + PartialEq> EntityGeometry<P> {
     /// True if two points that must differ for the kind are the same (the ends of a line, any two of centre, start,
     /// mid and end of an arc, the centre and the ends of the semi-axes of an ellipse, or start, mid and end of an arc
-    /// of it, any two of the fit points and the handles of a spline, the origin and the top of a text), a spline has
-    /// fewer fit points than its kind needs
-    /// ([`InterpolatingSplineEntity::fewest_points`]) or nodes it cannot have
-    /// ([`InterpolatingSplineEntity::has_valid_nodes`]), or a circle has no radius above the linear resolution.
+    /// of it, any two of the fit points and the handles of a spline or of the control points of one, the origin and the
+    /// top of a text), a spline has fewer points than its kind needs ([`InterpolatingSplineEntity::fewest_points`],
+    /// [`ControlPointSplineEntity::fewest_points`]), nodes it cannot have
+    /// ([`InterpolatingSplineEntity::has_valid_nodes`]) or knots that do not fit its degree and its points
+    /// ([`ControlPointSplineEntity::has_valid_knots`]), or a circle has no radius above the linear resolution.
     ///
     /// # Cost
     /// O(1); for a spline of n fit points O(n²) comparisons of references and one allocation of n + 2 references.
@@ -647,12 +934,18 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
                             .collect::<Vec<_>>(),
                     )
             }
+            EntityGeometry::ControlPointSpline(s) => {
+                s.points.len() < s.fewest_points()
+                    || !s.has_valid_knots()
+                    || repeats(&s.points.iter().collect::<Vec<_>>())
+            }
         }
     }
 
     /// The entity that remains when one of its points is taken away: a spline goes on through its other fit points as
     /// long as they are enough for its kind ([`InterpolatingSplineEntity::fewest_points`]), and without a handle with a
-    /// natural end there; every other kind needs each of its points. The handle of an end goes with the fit point at
+    /// natural end there; a spline by control points goes on by its other ones as long as they are enough
+    /// ([`ControlPointSplineEntity::without`]); every other kind needs each of its points. The handle of an end goes with the fit point at
     /// that end: the new end is natural. Nodes of its own the spline keeps at the other points; after an end they run
     /// from 0 to 1 over less of the curve.
     ///
@@ -730,6 +1023,14 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
                     ends,
                     nodes,
                 }))
+            }
+            EntityGeometry::ControlPointSpline(s) => {
+                let index = s
+                    .points
+                    .iter()
+                    .position(|p| p == point)
+                    .expect("the point is one of the spline");
+                s.without(index).map(EntityGeometry::ControlPointSpline)
             }
             EntityGeometry::Point(_)
             | EntityGeometry::Line(_)

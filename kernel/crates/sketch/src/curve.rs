@@ -8,6 +8,7 @@
 //! | ellipse | `Ellipse` around `center`, x along the longer of the semi-axes to `major` and `minor`, z that of the sketch | [0, 2π], counterclockwise |
 //! | arc of an ellipse | `Ellipse` as for the ellipse, z as for an arc | [t(start), t(end)] with t the parameter of a point, the end within a period after the start |
 //! | spline | `Nurbs`: the cubic B-spline through the fit points at their centripetal nodes ([`NurbsCurve::interpolating`]), its ends as given, or periodic | [0, 1], from the first fit point to the last (of a closed one back to the first) |
+//! | spline by control points | `Nurbs`: the B-spline of its degree over the control points and its knots ([`ControlPointSplineEntity::knot_vector`]), clamped or periodic | [0, 1], from the first control point to the last (of a closed one around) |
 //! | text | no single curve: one curve per stroke, a `Line` or a quadratic Bézier `Nurbs` (see the texts) | a line over its length, a quadratic piece over [0, 1], in the direction of the outline |
 //! | fixed curve | the curve of its source as it is | the range of its source, from its start to its end |
 //!
@@ -29,7 +30,7 @@ use pm_numerics::{
 };
 
 use crate::area_sense;
-use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
+use crate::entity::{ControlPointSplineEntity, EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
@@ -140,6 +141,7 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
             closed: f.ends.is_none(),
         })),
         EntityGeometry::InterpolatingSpline(s) => spline_curve(s).map(Some),
+        EntityGeometry::ControlPointSpline(s) => control_point_curve(s).map(Some),
         EntityGeometry::Line(l) => {
             if l.start.coincides(l.end, LINEAR_RESOLUTION) {
                 return Err(Degenerate);
@@ -257,6 +259,22 @@ fn spline_curve(spline: &InterpolatingSplineEntity<Vec3>) -> Result<PlacedCurve,
         t0: 0.0,
         t1: 1.0,
         closed: spline.is_closed(),
+    })
+}
+
+/// The curve of a spline by control points that lie at the given positions, by the table of the module.
+///
+/// # Errors
+/// [`Degenerate`] for a curve that is not regular, e.g. at an end whose control point lies on the next one, or knots
+/// that do not fit its degree and its points, which a spline of a sketch does not have.
+fn control_point_curve(spline: &ControlPointSplineEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
+    let knots = spline.knot_vector().map_err(|_| Degenerate)?;
+    let curve = NurbsCurve::new(Arc::new(knots), spline.points.clone(), Vec::new()).map_err(|_| Degenerate)?;
+    Ok(PlacedCurve {
+        curve: Curve::Nurbs(Arc::new(curve)),
+        t0: 0.0,
+        t1: 1.0,
+        closed: spline.closed,
     })
 }
 

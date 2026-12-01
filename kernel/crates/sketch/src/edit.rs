@@ -517,6 +517,7 @@ impl Sketch {
                     | EntityGeometry::Ellipse(_)
                     | EntityGeometry::EllipticalArc(_)
                     | EntityGeometry::InterpolatingSpline(_)
+                    | EntityGeometry::ControlPointSpline(_)
                     | EntityGeometry::Text(_) => {}
                 }
                 self.add_checked_entity(geometry, *construction)
@@ -652,8 +653,10 @@ impl Sketch {
         construction: bool,
     ) -> Result<Vec<Name>, SketchError> {
         let name = self.new_entity_name(geometry.token());
-        self.insert_checked_entity(name.clone(), geometry, construction)?;
-        Ok(vec![name])
+        let id = self.insert_checked_entity(name.clone(), geometry, construction)?;
+        let mut names = vec![name];
+        names.extend(self.add_legs(id));
+        Ok(names)
     }
 
     /// Appends an entity with this name after checking that it is not degenerate ([`EntityGeometry::is_degenerate`]):
@@ -683,6 +686,7 @@ impl Sketch {
                 | EntityGeometry::Line(_)
                 | EntityGeometry::Arc(_)
                 | EntityGeometry::InterpolatingSpline(_)
+                | EntityGeometry::ControlPointSpline(_)
                 | EntityGeometry::FixedCurve(_)
                 | EntityGeometry::FixedPlane(_),
             ) => {}
@@ -731,13 +735,58 @@ impl Sketch {
     /// `at` is finite and lies off `end` by more than the linear resolution.
     pub(crate) fn put_handle(&mut self, end: SketchPointId, at: Vec3) -> (SketchPointId, EntityId, [Name; 2]) {
         let (handle, point) = self.insert_point(at);
+        let (leg, name) = self.insert_leg([end, handle]);
+        (handle, leg, [point, name])
+    }
+
+    /// Inserts a leg from `pair[0]` to `pair[1]`: a construction line between them. Returns it and its name.
+    ///
+    /// # Preconditions
+    /// The points differ.
+    pub(crate) fn insert_leg(&mut self, pair: [SketchPointId; 2]) -> (EntityId, Name) {
         let name = self.new_entity_name(Token::Line);
         let geometry = EntityGeometry::Line(LineEntity {
-            start: end,
-            end: handle,
+            start: pair[0],
+            end: pair[1],
         });
-        let leg = self.insert_entity(name.clone(), geometry, true);
-        (handle, leg, [point, name])
+        (self.insert_entity(name.clone(), geometry, true), name)
+    }
+
+    /// The leg on `pair`: a construction line that joins its two points, in either direction; the first of several.
+    ///
+    /// # Cost
+    /// O(points of all entities), as [`Sketch::entities_on_point`].
+    pub(crate) fn leg(&self, [a, b]: [SketchPointId; 2]) -> Option<EntityId> {
+        self.entities_on_point(a).into_iter().find(|&e| {
+            let entity = self.entity(e);
+            entity.construction
+                && matches!(&entity.geometry, EntityGeometry::Line(l) if (l.start, l.end) == (a, b) || (l.start, l.end) == (b, a))
+        })
+    }
+
+    /// Adds the legs the spline `entity` lacks ([`EntityGeometry::leg_pairs`]): a construction line on each of its pairs
+    /// that no construction line joins yet. Returns their names; none for any other kind.
+    ///
+    /// # Cost
+    /// O(legs · entities on a point).
+    pub(crate) fn add_legs(&mut self, entity: EntityId) -> Vec<Name> {
+        let pairs = self.entity(entity).geometry.leg_pairs();
+        let mut names = Vec::new();
+        for pair in pairs {
+            if self.leg(pair).is_none() {
+                names.push(self.insert_leg(pair).1);
+            }
+        }
+        names
+    }
+
+    /// Deletes the legs on `pairs` (as [`Sketch::delete_entity`] deletes an entity), each pair's first one.
+    pub(crate) fn delete_legs(&mut self, pairs: &[[SketchPointId; 2]]) {
+        for &pair in pairs {
+            if let Some(leg) = self.leg(pair) {
+                self.delete_entity(leg);
+            }
+        }
     }
 
     /// Shows the handle of the open spline `entity` at its end point `end` ([`SketchEdit::ShowHandle`]): returns the
@@ -785,17 +834,12 @@ impl Sketch {
         Ok(names.to_vec())
     }
 
-    /// Deletes an entity, its constraints and its points that nothing uses afterwards. The handles of a spline go with
-    /// it, with their legs: they shape nothing else; a handle that is a held point stays as it is.
+    /// Deletes an entity, its constraints and its points that nothing uses afterwards. The legs of a spline go with it
+    /// ([`EntityGeometry::leg_pairs`]): they shape nothing else; so do its handles and control points, where nothing
+    /// else uses them.
     pub(crate) fn delete_entity(&mut self, id: EntityId) {
-        if let EntityGeometry::InterpolatingSpline(spline) = &self.entity(id).geometry {
-            let handles: Vec<SketchPointId> = spline.handles().into_iter().flatten().copied().collect();
-            for h in handles {
-                if !self.is_held(h) {
-                    self.delete_point(h).expect("a point that is not held can be deleted");
-                }
-            }
-        }
+        let legs = self.entity(id).geometry.leg_pairs();
+        self.delete_legs(&legs);
         for c in self.constraints_on_entity(id) {
             self.delete_constraint(c);
         }
@@ -822,7 +866,11 @@ impl Sketch {
             }
             touched.extend(self.entity(e).geometry.points());
             match self.entity(e).geometry.without_point(&id) {
-                Some(rest) => self.set_geometry(e, rest),
+                // The legs on the point go with it as lines without it; the spline gets those of its new pairs.
+                Some(rest) => {
+                    self.set_geometry(e, rest);
+                    self.add_legs(e);
+                }
                 None => self.delete_entity(e),
             }
         }
@@ -896,6 +944,7 @@ impl Sketch {
             | EntityGeometry::FixedCurve(_) => Ok(()),
             EntityGeometry::Point(_)
             | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
             | EntityGeometry::FixedPlane(_) => wrong(e),
         };

@@ -379,6 +379,96 @@ impl KnotVector {
         })
     }
 
+    /// The knots with `u` once more: a knot within the parameter resolution of `u` once more, else `u` as a new knot;
+    /// on a periodic vector `u` taken into one period first. The space of the B-splines over it holds every curve of
+    /// this one ([`Nurbs::refined`](crate::Nurbs::refined) is knot insertion there).
+    ///
+    /// # Preconditions
+    /// `u` lies in the range within the parameter resolution.
+    ///
+    /// # Errors
+    /// The invariant that the knot would break ([`KnotVector::new`]): [`NurbsError::Multiplicity`] where it would be
+    /// more often than degree − 2 (C2 everywhere), [`NurbsError::NotClamped`] at an end of an open range.
+    ///
+    /// # Cost
+    /// A copy of the knots.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::KnotVector;
+    ///
+    /// let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid");
+    /// assert_eq!(knots.with_knot(0.25).expect("simple").knots(), [0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 1.0, 1.0, 1.0, 1.0]);
+    /// // A cubic is C2 at its knots: an inner knot once more would leave it C1.
+    /// assert!(knots.with_knot(0.5).is_err());
+    /// ```
+    pub fn with_knot(&self, u: f64) -> Result<KnotVector, NurbsError> {
+        let u = self.reduce(u);
+        let mut knots = self.knots.clone();
+        let at = match knots.iter().find(|&&k| same_parameter(k, u)) {
+            Some(&k) => k,
+            None => u,
+        };
+        let place = knots.partition_point(|&k| {
+            compare_exact(k, at, "knots against the knot inserted; equal ones before it") != Ordering::Greater
+        });
+        // At the end of a period the knot is the one at its start.
+        let (place, at) = if self.periodic && place == knots.len() {
+            (1, knots[0])
+        } else {
+            (place, at)
+        };
+        knots.insert(place, at);
+        KnotVector::new(self.degree, knots, self.periodic)
+    }
+
+    /// The knots of the degree one higher with every knot once more: of an open vector its ends too, of a periodic one
+    /// every knot of one period. The space of the B-splines over it holds every curve of this one with the same
+    /// continuity at every knot ([`Nurbs::refined`](crate::Nurbs::refined) is degree elevation there).
+    ///
+    /// # Errors
+    /// [`NurbsError::Degree`] above [`MAX_NURBS_DEGREE`].
+    ///
+    /// # Cost
+    /// A copy of the knots with one more per distinct knot.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::KnotVector;
+    ///
+    /// let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("valid");
+    /// let raised = knots.elevated().expect("below the highest degree");
+    /// assert_eq!(raised.degree(), 4);
+    /// assert_eq!(raised.knots(), [0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0]);
+    /// ```
+    pub fn elevated(&self) -> Result<KnotVector, NurbsError> {
+        // A periodic vector closes its period with the knot at its start, which is counted there.
+        let last = if self.periodic {
+            self.knots.len() - 1
+        } else {
+            self.knots.len()
+        };
+        let mut knots = Vec::with_capacity(2 * self.knots.len());
+        for (i, &k) in self.knots[..last].iter().enumerate() {
+            knots.push(k);
+            let next = self.knots[..last].get(i + 1).copied();
+            let ends_run = next.is_none_or(|n| {
+                compare_exact(
+                    k,
+                    n,
+                    "knots of one vector, exact: equal knots are one knot of higher multiplicity",
+                ) != Ordering::Equal
+            });
+            if ends_run {
+                knots.push(k);
+            }
+        }
+        if self.periodic {
+            knots.push(self.knots[last]);
+        }
+        KnotVector::new(self.degree + 1, knots, self.periodic)
+    }
+
     /// The same knots with each knot interval divided into `parts` spans instead of the parts the rule of the degree
     /// gives ([`KnotVector::parts_for_degree`]): for a creator that knows its pieces have fewer extrema than that rule
     /// assumes, e.g. the pieces of a traced branch, each of which turns by at most a tenth of a radian, as one span.
