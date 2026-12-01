@@ -17,7 +17,7 @@ use pm_features::{
 };
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact};
-use pm_sketch::EntityGeometry;
+use pm_sketch::{EntityGeometry, SketchSpace};
 use pm_topology::BodyKind;
 use serde_json::Value;
 
@@ -132,6 +132,20 @@ impl Builder {
     fn old_sketch(&self, id: Option<&str>) -> Result<&OldSketch, TranslationError> {
         id.and_then(|id| self.sketches.get(id))
             .ok_or_else(|| TranslationError::Query(format!("no sketch {id:?}")))
+    }
+
+    /// The kernel's sketch of the old sketch `id` as the profile of a feature that sweeps it.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if the old part has no such sketch; [`TranslationError::Unsupported`] for an old 3D
+    /// sketch, whose curves the old part extruded along the plane they happen to lie in or along a direction, which the
+    /// kernel does not: its profiles lie in the plane of a sketch.
+    fn profile_sketch(&self, id: Option<&str>) -> Result<OldSketch, TranslationError> {
+        let sketch = self.old_sketch(id)?;
+        match sketch.space {
+            SketchSpace::Planar => Ok(sketch.clone()),
+            SketchSpace::Spatial => Err(unsupported("a profile of a 3D sketch")),
+        }
     }
 
     /// The references to the regions of the profile of the old sketch: those the even-odd rule takes.
@@ -300,7 +314,7 @@ impl Builder {
                 return Err(unsupported(format!("an extrude with {key}")));
             }
         }
-        let sketch = self.old_sketch(f.text("sketch"))?.clone();
+        let sketch = self.profile_sketch(f.text("sketch"))?;
         let cut = !surface && f.text("op") == Some("cut");
         let sign = if cut != f.flag("flip") { -1.0 } else { 1.0 };
         let old_direction = sketch.old.z() * sign;
@@ -358,7 +372,7 @@ impl Builder {
         if f.get("thin").is_some_and(|t| t.as_bool() != Some(false)) {
             return Err(unsupported("a thin revolve"));
         }
-        let sketch = self.old_sketch(f.text("sketch"))?.clone();
+        let sketch = self.profile_sketch(f.text("sketch"))?;
         let axis_id = f
             .text("axis")
             .ok_or_else(|| TranslationError::Syntax("the axis of a revolve".into()))?;
@@ -408,7 +422,7 @@ impl Builder {
         }
         let path = self.old_sketch(path.get("id").and_then(Value::as_str))?.clone();
         let path = self.curves(&path, None)?;
-        let sketch = self.old_sketch(f.text("sketch"))?.clone();
+        let sketch = self.profile_sketch(f.text("sketch"))?;
         let twist = f.number("twist", 0.0)?.to_radians();
         let surface = f.flag("surface");
         let profile = if surface {

@@ -71,6 +71,8 @@ pub enum FeatureError {
 pub enum ParameterError {
     /// The resolved regions and curves of a profile lie in more than one sketch. The sketches, sorted by name.
     ProfileFromDifferentSketches(Vec<Name>),
+    /// The profile of a feature that sweeps it lies in this spatial sketch, which spans no plane and has no profile.
+    ProfileInSpace(Name),
     /// Extrude with an end up to a vertex: the vertex or the point of a sketch lies behind the sketch, not on the side
     /// the extrusion goes to.
     EndOnWrongSide {

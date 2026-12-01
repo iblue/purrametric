@@ -5,6 +5,7 @@ use std::sync::Arc;
 use pm_features::Feature;
 use pm_numerics::{Box3, Vec3};
 use pm_oriented_geometry::prelude::*;
+use pm_sketch::EntityGeometry;
 use serde_json::{Value, json};
 
 use super::*;
@@ -187,6 +188,96 @@ fn a_face_without_a_located_point_fails_the_translation() {
     let mut features = block();
     features.push(json!({"id": "F3", "type": "deleteFace", "faces": ["F2.C1"], "mode": "delete"}));
     assert!(matches!(translate(features), Err(TranslationError::Query(_))));
+}
+
+/// An old 3D sketch `F1`: a line from the origin up z to p2, the minor arc about p2 from p2 + 5 x to p2 + 5 y, and a
+/// cubic by five control points from p2 + 5 y on, its legs lines marked `leg`, and a point entity.
+fn sketch3d() -> Value {
+    json!({
+        "id": "F1", "type": "sketch3d",
+        "points": [
+            {"id": "O", "x": 0, "y": 0, "z": 0, "fixed": true}, {"id": "p1", "x": 0, "y": 0, "z": 0},
+            {"id": "p2", "x": 0, "y": 0, "z": 10}, {"id": "p3", "x": 5, "y": 0, "z": 10},
+            {"id": "p4", "x": 0, "y": 5, "z": 10}, {"id": "p5", "x": 0, "y": 10, "z": 12},
+            {"id": "p6", "x": 4, "y": 14, "z": 15}, {"id": "p7", "x": 8, "y": 14, "z": 12},
+            {"id": "p8", "x": 12, "y": 10, "z": 10}, {"id": "p9", "x": 3, "y": 3, "z": 3}
+        ],
+        "entities": [
+            {"id": "e1", "type": "line", "p1": "p1", "p2": "p2"},
+            {"id": "e2", "type": "arc", "c": "p2", "p1": "p3", "p2": "p4"},
+            {"id": "e3", "type": "cvspline", "pts": ["p4", "p5", "p6", "p7", "p8"], "degree": 3,
+             "knots": [0, 0, 0, 0, 2, 4, 4, 4, 4]},
+            {"id": "e4", "type": "line", "p1": "p4", "p2": "p5", "construction": true, "leg": "e3"},
+            {"id": "e5", "type": "line", "p1": "p5", "p2": "p6", "construction": true, "leg": "e3"},
+            {"id": "e6", "type": "line", "p1": "p6", "p2": "p7", "construction": true, "leg": "e3"},
+            {"id": "e7", "type": "line", "p1": "p7", "p2": "p8", "construction": true, "leg": "e3"},
+            {"id": "e8", "type": "point", "p": "p9", "construction": true}
+        ],
+        "constraints": [{"id": "k1", "type": "g2", "refs": ["e3", "e2"], "at": "p4"}]
+    })
+}
+
+#[test]
+fn an_old_3d_sketch_is_a_spatial_sketch_of_its_curves_where_it_has_them() {
+    let translation = translate(vec![sketch3d()]).expect("translated");
+    let state = translation.part.current();
+    let entry = state.sketches().last().expect("a sketch");
+    let sketch = &entry.sketch;
+    assert_eq!(sketch.space(), pm_sketch::SketchSpace::Spatial);
+    let at = |p| sketch.point(p).position;
+    let mut kinds = Vec::new();
+    for (_, entity) in sketch.entities() {
+        match &entity.geometry {
+            EntityGeometry::Arc(arc) => {
+                kinds.push("arc");
+                let mid = at(arc.mid);
+                let half = std::f64::consts::FRAC_1_SQRT_2 * 5.0;
+                assert!(mid.dist(Vec3::new(half, half, 10.0)) < 1e-9, "the minor arc: {mid:?}");
+            }
+            EntityGeometry::ControlPointSpline(spline) => {
+                kinds.push("spline");
+                assert_eq!(spline.degree, 3);
+                assert_eq!(
+                    spline.knots.as_deref(),
+                    Some(&[0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0][..])
+                );
+                let corner = at(spline.points[2]);
+                assert!(
+                    corner.dist(Vec3::new(4.0, 14.0, 15.0)) < 1e-9,
+                    "a control point in space: {corner:?}"
+                );
+            }
+            EntityGeometry::Line(_) if entity.construction => kinds.push("leg"),
+            EntityGeometry::Line(_) => kinds.push("line"),
+            EntityGeometry::Point(_) => kinds.push("point"),
+            EntityGeometry::FixedPlane(_) => kinds.push("plane"),
+            other => panic!("no entity of the old sketch: {other:?}"),
+        }
+    }
+    kinds.sort_unstable();
+    // Besides the planes of its frame, which every spatial sketch has.
+    assert_eq!(
+        kinds,
+        [
+            "arc", "leg", "leg", "leg", "leg", "line", "plane", "plane", "plane", "point", "spline"
+        ]
+    );
+    // The line ends at the centre of the arc, the arc at the start of the spline, whose legs run between its control
+    // points: besides the origin of the sketch ten points (the ends of the line, the centre, the ends and the middle of
+    // the arc, the three inner control points and the end of the spline, the point entity).
+    assert_eq!(sketch.points().count(), 1 + 10);
+}
+
+#[test]
+fn a_profile_of_an_old_3d_sketch_is_unsupported() {
+    let extrude = json!({"id": "F2", "type": "surfaceExtrude", "sketch": "F1", "end": "blind", "depth": 10});
+    let error = translate(vec![sketch3d(), extrude])
+        .map(|_| ())
+        .expect_err("no profile in space");
+    assert!(
+        matches!(&error, TranslationError::Unsupported(what) if what.contains("3D sketch")),
+        "{error:?}"
+    );
 }
 
 #[test]

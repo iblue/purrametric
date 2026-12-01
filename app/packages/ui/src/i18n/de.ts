@@ -1265,6 +1265,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Sweep von {objects} durchdringt sich selbst: Das Ergebnis ist die Vereinigung dessen, was das Profil überstreicht.',
   'error.Parameter.ProfileFromDifferentSketches':
     'Das Profil liegt in mehr als einer Skizze ({objects}). Bereiche und Kurven einer Skizze wählen.',
+  'error.Parameter.ProfileInSpace':
+    'Die Kurven der 3D-Skizze {objects} liegen in keiner Ebene und ergeben kein Profil. Bereiche oder Kurven einer 2D-Skizze wählen.',
   'error.Parameter.EndTrimsSurface':
     'Eine Fläche kann noch nicht an dieser Fläche oder diesem Körper enden: Sie müsste dort beschnitten werden. ' +
     'Eine Länge angeben oder an einem Eckpunkt oder einer Ebene parallel zur Skizze enden.',

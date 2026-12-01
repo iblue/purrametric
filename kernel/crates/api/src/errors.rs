@@ -135,6 +135,9 @@ impl Coded for FeatureError {
 impl Coded for ParameterError {
     fn describe(&self, data: &mut ErrorData) {
         match self {
+            ParameterError::ProfileInSpace(sketch) => {
+                data.segment("ProfileInSpace").objects([sketch]);
+            }
             ParameterError::ProfileFromDifferentSketches(sketches) => {
                 data.segment("ProfileFromDifferentSketches").objects(sketches);
             }

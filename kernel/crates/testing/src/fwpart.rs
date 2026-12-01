@@ -5,7 +5,8 @@
 //! | Old feature | Feature of the kernel |
 //! |---|---|
 //! | `sketch` | Sketch: its points and entities at the positions the old regeneration solved them to, no constraints |
-//! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface |
+//! | `sketch3d` | 3D Sketch: likewise, its points where it has them; a reference to the model in it is unsupported |
+//! | `extrude`, `revolve`, `surfaceExtrude`, `surfaceRevolve` | Extrude, Revolve: solid or surface, not of a 3D sketch |
 //! | `sweep`, `loft` | Sweep, Loft |
 //! | `fillet`, `chamfer` | Fillet, Chamfer |
 //! | `plane` | Plane: offset from a plane, or through three points of the edges and points it is made of |
@@ -184,6 +185,7 @@ impl Builder {
     fn translate(&mut self, f: &OldFeature<'_>) -> Step {
         match f.kind() {
             "sketch" => self.sketch(f),
+            "sketch3d" => self.sketch3d(f),
             "extrude" => self.extrude(f, false),
             "surfaceExtrude" => self.extrude(f, true),
             "revolve" => self.revolve(f, false),

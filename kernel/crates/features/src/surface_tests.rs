@@ -20,8 +20,8 @@ use crate::tool_tests::{
 };
 use crate::{
     BasePlane, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureParameter,
-    OperationError, ParameterError, Part, PlaneChoice, ProfileResult, RevolveExtent, RevolveFeature, State,
-    SweepFeature, ToolOperation,
+    OperationError, ParameterError, Part, PlaneChoice, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature,
+    State, SweepFeature, ToolOperation,
 };
 
 fn new_part() -> Part {
@@ -409,6 +409,40 @@ fn the_profile_of_a_surface_lies_in_one_sketch_and_its_handle_at_the_middle_of_i
     assert_eq!(locations.len(), 1);
     assert_eq!(locations[0].parameter, FeatureParameter::Extent);
     assert!(locations[0].geometry.point(3.0).dist(Vec3::new(5.0, 0.0, 3.0)) < 1e-9);
+}
+
+#[test]
+fn the_curves_of_a_spatial_sketch_are_no_profile() {
+    // A line along z and one along x, the first along the normal the frame of the spatial sketch has.
+    let mut part = new_part();
+    let mut edits: Vec<SketchEdit> = [(0.0, 0.0, 0.0), (0.0, 0.0, 5.0), (4.0, 0.0, 5.0)]
+        .iter()
+        .map(|&(x, y, z)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, z),
+        })
+        .collect();
+    for i in 0..2 {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(i),
+                end: created(i + 1),
+            }),
+            construction: false,
+        });
+    }
+    let name = part.new_feature_name(Token::SpatialSketch);
+    let world = pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world");
+    let (sketch, names) = pm_sketch::Sketch::new_spatial(name.clone(), world)
+        .edit(&edits)
+        .expect("the sketch solves");
+    let at = part.insert(Feature::Sketch(SketchFeature::spatial(name.clone(), sketch)));
+    part.regenerate(at).expect("the spatial sketch regenerates");
+    let profile = vec![reference(&part, &names[3][0]), reference(&part, &names[4][0])];
+    let error = extruded(&mut part, profile, blind(3.0), ProfileResult::Surface).expect_err("no profile");
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::ProfileInSpace(sketch)) if *sketch == name),
+        "{error:?}"
+    );
 }
 
 /// Inserts a revolution of `profile` about `axis` by `extent` that builds `result` and regenerates it.

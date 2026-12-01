@@ -20,7 +20,7 @@ use pm_operations::prelude::*;
 use pm_operations::{
     BoolOp, KnitError, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
 };
-use pm_sketch::{EntityId, SketchContour, SketchLoop, SketchProfile, SketchSegment};
+use pm_sketch::{EntityId, SketchContour, SketchLoop, SketchProfile, SketchSegment, SketchSpace};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceRef, World};
 
 use crate::copies::Creator;
@@ -591,7 +591,8 @@ pub(crate) fn resolve_profiles(
 ///
 /// # Errors
 /// Those of [`resolve_profiles`]; [`ParameterError::ProfileFromDifferentSketches`] if the regions and curves lie in
-/// more than one sketch.
+/// more than one sketch; [`ParameterError::ProfileInSpace`] if they are curves of a spatial sketch, which spans no plane
+/// that a profile could lie in.
 ///
 /// # Cost
 /// The resolutions.
@@ -607,7 +608,13 @@ pub(crate) fn resolve_profile(
     );
     let mut groups = chosen.sketches;
     if groups.len() == 1 {
-        return Ok(groups.remove(0));
+        let entry = ctx.input().sketch_at(groups[0].sketch);
+        return match entry.sketch.space() {
+            SketchSpace::Planar => Ok(groups.remove(0)),
+            SketchSpace::Spatial => Err(FeatureError::Parameter(ParameterError::ProfileInSpace(
+                entry.name.clone(),
+            ))),
+        };
     }
     assert!(!groups.is_empty(), "a profile has at least one region or curve");
     let sketches = groups.iter().map(|group| group.sketch).collect();

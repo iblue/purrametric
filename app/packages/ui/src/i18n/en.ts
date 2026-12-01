@@ -1220,6 +1220,8 @@ export const en = {
     'The sweep of {objects} runs through itself: the result is the union of what the profile passes.',
   'error.Parameter.ProfileFromDifferentSketches':
     'The profile lies in more than one sketch ({objects}). Choose regions and curves of one sketch.',
+  'error.Parameter.ProfileInSpace':
+    'The curves of the 3D sketch {objects} lie in no plane and give no profile. Choose regions or curves of a 2D sketch.',
   'error.Parameter.EndTrimsSurface':
     'A surface cannot end at this face or body yet: it would have to be cut there. Give a length, or end it at a ' +
     'vertex or a plane parallel to the sketch.',
