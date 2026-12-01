@@ -122,7 +122,9 @@ pub enum SketchEdit {
         /// Whether its entities are construction geometry; the diagonals of a centred rectangle always are.
         construction: bool,
     },
-    /// A new constraint (e.g. Sketch 1 / Constraint 12), after checking that its entities have the kinds it needs.
+    /// A new constraint (e.g. Sketch 1 / Constraint 12), after checking that its entities have the kinds it needs. A
+    /// continuity with a spline by control points starts the spline first ([`Sketch::start_continuity`]), raising its
+    /// degree where its points are too few: the names of the points and legs that makes follow that of the constraint.
     AddConstraint {
         /// The condition.
         constraint: Constraint<SketchRef, SketchRef>,
@@ -559,8 +561,10 @@ impl Sketch {
             SketchEdit::AddConstraint { constraint } => {
                 let constraint = constraint.try_map(|r| point(self, r), |r| entity(self, r))?;
                 self.check_constraint(&constraint)?;
-                self.start_continuity(&constraint);
-                Ok(vec![self.insert_constraint(constraint).1])
+                let raised = self.start_continuity(&constraint);
+                let mut made = vec![self.insert_constraint(constraint).1];
+                made.extend(raised);
+                Ok(made)
             }
             SketchEdit::RemoveConstraint { constraint } => {
                 let id = self.constraint_id(&self.reference(constraint, created))?;

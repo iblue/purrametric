@@ -809,3 +809,60 @@ fn a_bridge_touches_a_line_inside_and_leaves_towards_the_other_contact_or_agains
         assert_eq!(leaving.x > 0.0, !flip, "{leaving:?}");
     }
 }
+
+#[test]
+fn a_continuity_that_would_set_every_point_of_a_spline_raises_its_degree_first() {
+    // A cubic of four points from the end of a line: G3 sets three points after the joint, which would reach its other
+    // end, so the cubic becomes a quartic of the same curve first, and G2 with a parabola of three points a cubic.
+    for (order, degree) in [(3, 3), (2, 2)] {
+        let mut s = empty();
+        let joint = s.insert_point(Vec3::ZERO).0;
+        let far = s.insert_point(Vec3::new(14.0, 11.0, 0.0)).0;
+        let line = entity(&mut s, EntityGeometry::Line(LineEntity { start: far, end: joint }));
+        let rest = [
+            Vec3::new(-6.0, 6.0, 0.0),
+            Vec3::new(-8.0, 16.0, 0.0),
+            Vec3::new(-4.0, 24.0, 0.0),
+        ];
+        let mut points = vec![joint];
+        points.extend(rest[..degree].iter().map(|&p| s.insert_point(p).0));
+        let spline = entity(
+            &mut s,
+            EntityGeometry::ControlPointSpline(ControlPointSplineEntity {
+                points,
+                degree,
+                closed: false,
+                knots: None,
+            }),
+        );
+        let (curve_a, curve_b) = (named(&s.entity(spline).name), named(&s.entity(line).name));
+        let constraint = match order {
+            2 => G::CurvatureContinuous { curve_a, curve_b },
+            _ => G::G3 { curve_a, curve_b },
+        };
+        let (solved, names) = s.edit(&[condition(constraint)]).expect("continues the line");
+        let EntityGeometry::ControlPointSpline(raised) = &solved.entity(spline).geometry else {
+            unreachable!("still a spline by control points")
+        };
+        assert_eq!(
+            (raised.degree, raised.points.len()),
+            (degree + 1, degree + 2),
+            "order {order}"
+        );
+        // The constraint first, then the new points (a raise moves every inner one) and the new legs between them.
+        assert_eq!(names[0].len(), 1 + degree + (degree + 1), "order {order}: {:?}", names[0]);
+        assert!(
+            solved.entity_curve(spline).is_ok_and(|c| c.is_some()),
+            "order {order}: a valid curve"
+        );
+        let ([ta, ka, ca], [tb, kb, _]) = (jet_at(&solved, spline, joint), jet_at(&solved, line, joint));
+        assert!((ta + tb).length() < 1e-6, "order {order}: tangents {ta:?} and {tb:?}");
+        assert!(
+            ka.length() < 1e-6 && kb.length() < 1e-6,
+            "order {order}: no curvature at a line"
+        );
+        if order == 3 {
+            assert!(ca.length() < 1e-6, "no change of curvature at a line: {ca:?}");
+        }
+    }
+}

@@ -226,22 +226,41 @@ impl Sketch {
     /// holds stays, as does the other end of the spline; nothing happens for any other constraint, or where a curve has
     /// no curve or does not run on there.
     ///
+    /// A continuity of order k sets k points after the end. Where the spline has fewer than k besides its two ends, or
+    /// a degree below k, those would reach its other end or be too few: its degree is raised first, the curve the
+    /// same ([`Sketch::raise_spline_degree`]), until they are not, or no higher degree is left.
+    ///
+    /// # Returns
+    /// The names of the points and legs a raise of the degree made, in that order per raise; empty without a raise.
+    ///
     /// # Preconditions
     /// The constraint passed [`Sketch::check_constraint`].
-    pub(crate) fn start_continuity(&mut self, constraint: &Constraint<SketchPointId, EntityId>) {
+    pub(crate) fn start_continuity(&mut self, constraint: &Constraint<SketchPointId, EntityId>) -> Vec<Name> {
         use GeometricConstraint as G;
         let (a, b, order) = match *constraint {
             Constraint::Geometric(G::Tangent { curve_a, curve_b }) => (curve_a, curve_b, 1),
             Constraint::Geometric(G::CurvatureContinuous { curve_a, curve_b }) => (curve_a, curve_b, 2),
             Constraint::Geometric(G::G3 { curve_a, curve_b }) => (curve_a, curve_b, 3),
-            _ => return,
+            _ => return Vec::new(),
         };
         let Some((spline, partner, joint)) = [(a, b), (b, a)]
             .into_iter()
             .find_map(|(s, p)| self.spline_end_at(s, p).map(|joint| (s, p, joint)))
         else {
-            return;
+            return Vec::new();
         };
+        let placed = |s: &Sketch| match &s.entity(spline).geometry {
+            EntityGeometry::ControlPointSpline(c) => order.min(c.degree).min(c.points.len().saturating_sub(2)),
+            _ => unreachable!("the spline of a continuity is one by control points"),
+        };
+        let mut raised = Vec::new();
+        while placed(self) < order {
+            // A raise keeps the ends of the spline, the joint among them.
+            match self.raise_spline_degree(spline) {
+                Ok(names) => raised.extend(names),
+                Err(_) => break,
+            }
+        }
         let EntityGeometry::ControlPointSpline(entity) = self.entity(spline).geometry.clone() else {
             unreachable!("the spline of a continuity is one by control points")
         };
@@ -249,7 +268,7 @@ impl Sketch {
             self.entity_curve(spline).ok().flatten(),
             self.entity_curve(partner).ok().flatten(),
         ) else {
-            return;
+            return raised;
         };
         let at_start = entity.points[0] == joint;
         let (t_own, own_sense) = if at_start { (own.t0, 1.0) } else { (own.t1, -1.0) };
@@ -259,7 +278,7 @@ impl Sketch {
             Some((_, end)) if end == joint => (other.t1, -1.0),
             _ => {
                 let Some(fraction) = self.fraction_of(joint, partner) else {
-                    return;
+                    return raised;
                 };
                 let t = other.t0 + fraction * (other.t1 - other.t0);
                 // The other curve runs to the side opposite the spline's tangent, the branch the state decides.
@@ -267,7 +286,7 @@ impl Sketch {
             }
         };
         let Some(jet) = arc_length_jet(&other, t, sense) else {
-            return;
+            return raised;
         };
         let knots = entity
             .knot_vector()
@@ -291,6 +310,7 @@ impl Sketch {
                 self.set_position(point, position);
             }
         }
+        raised
     }
 
     /// The end of the spline by control points `spline` at its common point with `partner`: an end it shares with an
