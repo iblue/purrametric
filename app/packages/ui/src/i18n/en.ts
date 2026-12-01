@@ -280,6 +280,9 @@ export const en = {
   'tip.constraint.perpendicular': 'Make two lines perpendicular.',
   'tip.constraint.collinear': 'Put lines on one straight line.',
   'tip.constraint.tangent': 'Make two curves tangent.',
+  'tip.constraint.curvatureContinuous':
+    'Make two curves curvature continuous where they meet, which includes tangency.',
+  'tip.constraint.g3': 'Make the curvature of two curves change continuously where they meet, which includes G2.',
   'tip.constraint.equalLength': 'Give lines the same length.',
   'tip.constraint.equalRadius': 'Give circles or arcs the same radius.',
   'tip.constraint.pointOnCurve': 'Put points on a curve.',

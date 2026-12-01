@@ -7,7 +7,16 @@
 import type { NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
-import { isElliptical, isPlane, isRound, type OpConstraint, outsideKind, type SketchLookup } from './sketch-model';
+import {
+  isElliptical,
+  isPlane,
+  isRound,
+  type OpConstraint,
+  outsideKind,
+  sharedEnd,
+  type SketchLookup,
+  type ViewGeometry,
+} from './sketch-model';
 
 /** The constraints the sketcher offers on a selection. */
 export type ConstraintKind =
@@ -19,6 +28,8 @@ export type ConstraintKind =
   | 'perpendicular'
   | 'collinear'
   | 'tangent'
+  | 'curvatureContinuous'
+  | 'g3'
   | 'equalLength'
   | 'equalRadius'
   | 'pointOnCurve'
@@ -48,6 +59,8 @@ export const CONSTRAINT_KINDS: readonly ConstraintKind[] = [
   'perpendicular',
   'collinear',
   'tangent',
+  'curvatureContinuous',
+  'g3',
   'equalLength',
   'equalRadius',
   'pointOnCurve',
@@ -118,7 +131,12 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  *   (e.g. a point and the origin: the point on an axis);
  * - parallel, collinear, equal length: two or more lines, each related to one of them;
  * - perpendicular: two lines;
- * - tangent: two curves, at least one of them round;
+ * - tangent: two curves, at least one of them round; or, at an end they share, two curves of the sketch that have
+ *   their tangent only at their ends (a spline by control points or a fixed curve) with one of the curves that continue
+ *   there (see `continuesAtEnd`), never two fixed curves, which both come from the model;
+ * - curvature continuous (G2), G3: two curves of the sketch at an end they share, two lines, two arcs, or a spline by
+ *   control points with any curve that continues there (see `continuesAtEnd`); G3 includes G2,
+ *   and G2 includes tangency, so the user picks one level;
  * - equal radius, concentric: two or more circles or arcs, each related to one of them;
  * - point on curve: one or more points and a curve, an ellipse or a fixed curve among them (which take no other
  *   constraint), each point on the curve;
@@ -147,7 +165,72 @@ export function constraintOps(kind: ConstraintKind, selection: readonly NameId[]
   if (kind === 'pierce') {
     return piercing(selection, lookup);
   }
-  return conditions(kind, selection, lookup).map((constraint): Op => ({ type: 'addConstraint', constraint }));
+  if (kind === 'curvatureContinuous' || kind === 'g3') {
+    return added(smoothAtEnd(kind, selection, lookup));
+  }
+  const general = conditions(kind, selection, lookup);
+  // Tangency of round curves is general, tangency at an end applies to the curves that have their tangent only there:
+  // the two never both hold for one selection.
+  return added(kind === 'tangent' ? [...general, ...smoothAtEnd(kind, selection, lookup)] : general);
+}
+
+/** The operations that add constraints. */
+function added(constraints: readonly OpConstraint[]): readonly Op[] {
+  return constraints.map((constraint) => ({ type: 'addConstraint', constraint }));
+}
+
+/** The relations that make two curves smooth where they meet, by level: tangency, curvature, change of curvature. */
+type Smoothness = Extract<ConstraintKind, 'tangent' | 'curvatureContinuous' | 'g3'>;
+
+/**
+ * Whether a curve continues another at a common end by a relation of smoothness: a line, an arc, a fixed curve and a
+ * spline by control points, whose derivatives at an end the solver has; not a spline through points, whose derivatives
+ * at an end follow from all its points.
+ */
+function continuesAtEnd(geometry: ViewGeometry): boolean {
+  return (
+    geometry.type === 'line' ||
+    geometry.type === 'arc' ||
+    geometry.type === 'fixedCurve' ||
+    geometry.type === 'controlPointSpline'
+  );
+}
+
+/** Whether a curve has a tangent the sketch relates only at its ends: a spline by control points and a fixed curve. */
+function tangentOnlyAtEnds(geometry: ViewGeometry): boolean {
+  return geometry.type === 'fixedCurve' || geometry.type === 'controlPointSpline';
+}
+
+/**
+ * The relation of smoothness of a level at the end two curves of the sketch share, in the order of the selection, or
+ * none if the selection is not two such curves or the pair does not take the level (see `constraintOps`). A line and an
+ * arc can never be curvature continuous, so G2 and G3 relate them only through a spline.
+ *
+ * # Cost
+ * O(1).
+ */
+function smoothAtEnd(kind: Smoothness, selection: readonly NameId[], lookup: SketchLookup): readonly OpConstraint[] {
+  const [curveA, curveB] = selection;
+  const a = curveA === undefined ? undefined : lookup.entity(curveA)?.geometry;
+  const b = curveB === undefined ? undefined : lookup.entity(curveB)?.geometry;
+  if (
+    selection.length !== 2 ||
+    curveA === undefined ||
+    curveB === undefined ||
+    a === undefined ||
+    b === undefined ||
+    sharedEnd(a, b) === null
+  ) {
+    return [];
+  }
+  const pair = [a, b];
+  const continuing = pair.every(continuesAtEnd);
+  const takes =
+    kind === 'tangent'
+      ? continuing && pair.some(tangentOnlyAtEnds) && !pair.every((curve) => curve.type === 'fixedCurve')
+      : (a.type === b.type && (a.type === 'line' || a.type === 'arc')) ||
+        (continuing && pair.some((curve) => curve.type === 'controlPointSpline'));
+  return takes ? [{ type: kind, curveA: named(curveA), curveB: named(curveB) }] : [];
 }
 
 /**
@@ -223,7 +306,7 @@ function pivotPairs(names: readonly NameId[], lookup: SketchLookup): readonly Pi
 
 /** The constraints of a kind that adds constraints on a selection. */
 function conditions(
-  kind: Exclude<ConstraintKind, 'coincident' | 'pierce'>,
+  kind: Exclude<ConstraintKind, 'coincident' | 'pierce' | 'curvatureContinuous' | 'g3'>,
   selection: readonly NameId[],
   lookup: SketchLookup,
 ): readonly OpConstraint[] {

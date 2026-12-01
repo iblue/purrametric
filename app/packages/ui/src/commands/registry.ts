@@ -245,6 +245,12 @@ const CONSTRAINT_LOOK: { readonly [K in ConstraintKind]: { icon: IconName; label
   perpendicular: { icon: 'perpendicular', label: 'constraint.perpendicular', tip: 'tip.constraint.perpendicular' },
   collinear: { icon: 'collinear', label: 'constraint.collinear', tip: 'tip.constraint.collinear' },
   tangent: { icon: 'tangent', label: 'constraint.tangent', tip: 'tip.constraint.tangent' },
+  curvatureContinuous: {
+    icon: 'comb',
+    label: 'constraint.curvatureContinuous',
+    tip: 'tip.constraint.curvatureContinuous',
+  },
+  g3: { icon: 'curvature', label: 'constraint.g3', tip: 'tip.constraint.g3' },
   equalLength: { icon: 'equalLength', label: 'constraint.equalLength', tip: 'tip.constraint.equalLength' },
   equalRadius: { icon: 'equalRadius', label: 'constraint.equalRadius', tip: 'tip.constraint.equalRadius' },
   pointOnCurve: { icon: 'pointOnCurve', label: 'constraint.pointOnCurve', tip: 'tip.constraint.pointOnCurve' },

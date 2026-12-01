@@ -294,6 +294,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.constraint.perpendicular': 'Zwei Linien rechtwinklig zueinander machen.',
   'tip.constraint.collinear': 'Linien auf eine gemeinsame Gerade legen.',
   'tip.constraint.tangent': 'Zwei Kurven tangential machen.',
+  'tip.constraint.curvatureContinuous':
+    'Zwei Kurven dort krümmungsstetig machen, wo sie sich treffen; schließt Tangentialität ein.',
+  'tip.constraint.g3': 'Die Krümmung zweier Kurven dort stetig ändern lassen, wo sie sich treffen; schließt G2 ein.',
   'tip.constraint.equalLength': 'Linien gleich lang machen.',
   'tip.constraint.equalRadius': 'Kreisen oder Bögen denselben Radius geben.',
   'tip.constraint.pointOnCurve': 'Punkte auf eine Kurve legen.',

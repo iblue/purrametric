@@ -5,6 +5,7 @@ import {
   CLOSED_CONTROL_POINTS,
   constrainedNames,
   controlPointDegree,
+  curveEnds,
   endsWithoutHandle,
   entityPoints,
   framePlaneOf,
@@ -18,6 +19,7 @@ import {
   mostControlPoints,
   outsideKind,
   piecesThrough,
+  sharedEnd,
   splineHandles,
   type ViewConstraint,
   type ViewGeometry,
@@ -280,6 +282,38 @@ describe('hasTwoEnds', () => {
     expect(hasTwoEnds({ type: 'circle', center: 1, radius: 3 })).toBe(false);
     expect(hasTwoEnds({ type: 'ellipse', center: 1, major: 2, minor: 3 })).toBe(false);
     expect(hasTwoEnds({ type: 'text', origin: 1, top: 2, text: 'a', font: 'f' })).toBe(false);
+  });
+});
+
+describe('curveEnds', () => {
+  it('gives the start and the end of a curve with two ends, of a spline its first and its last point', () => {
+    expect(curveEnds({ type: 'line', start: 1, end: 2 })).toEqual([1, 2]);
+    expect(curveEnds({ type: 'arc', center: 1, start: 2, mid: 3, end: 4 })).toEqual([2, 4]);
+    expect(curveEnds(spline(OPEN))).toEqual([1, 3]);
+    expect(curveEnds(polygon([1, 2, 3, 4], false))).toEqual([1, 4]);
+    expect(curveEnds({ type: 'fixedCurve', ends: [5, 6] })).toEqual([5, 6]);
+  });
+
+  it('gives none for a closed curve, a point or a text', () => {
+    expect(curveEnds(spline({ type: 'closed' }))).toBeNull();
+    expect(curveEnds(polygon([1, 2, 3, 4], true))).toBeNull();
+    expect(curveEnds({ type: 'fixedCurve', ends: null })).toBeNull();
+    expect(curveEnds({ type: 'circle', center: 1, radius: 3 })).toBeNull();
+    expect(curveEnds({ type: 'point', point: 1 })).toBeNull();
+    expect(curveEnds({ type: 'text', origin: 1, top: 2, text: 'a', font: 'f' })).toBeNull();
+  });
+});
+
+describe('sharedEnd', () => {
+  it('gives the end two curves share, the start of the first before its end', () => {
+    expect(sharedEnd({ type: 'line', start: 1, end: 2 }, polygon([2, 5, 6, 7], false))).toBe(2);
+    expect(sharedEnd({ type: 'line', start: 1, end: 2 }, { type: 'line', start: 2, end: 1 })).toBe(1);
+  });
+
+  it('gives none for curves apart, or where one has no ends, even through a point they share', () => {
+    expect(sharedEnd({ type: 'line', start: 1, end: 2 }, { type: 'line', start: 3, end: 4 })).toBeNull();
+    expect(sharedEnd({ type: 'line', start: 1, end: 2 }, polygon([2, 5, 6, 7], true))).toBeNull();
+    expect(sharedEnd({ type: 'line', start: 1, end: 2 }, polygon([5, 2, 6, 7], false))).toBeNull();
   });
 });
 

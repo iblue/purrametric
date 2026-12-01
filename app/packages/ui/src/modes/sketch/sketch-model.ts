@@ -379,26 +379,49 @@ export function isExtendable(
   return geometry.type === 'line' || geometry.type === 'arc';
 }
 
-/** Whether an entity is a curve with two ends, between which it can be split. */
-export function hasTwoEnds(geometry: ViewGeometry): boolean {
+/**
+ * The start and end point of a curve with two ends, as the kernel counts them: of a line, an arc of a circle or an
+ * ellipse, an open spline (through points its first and last fit point, by control points its first and last control
+ * point, where it is clamped) and an open fixed curve; none of a closed curve, a point entity, a text and a plane.
+ */
+export function curveEnds(geometry: ViewGeometry): readonly [NameId, NameId] | null {
   switch (geometry.type) {
     case 'line':
     case 'arc':
     case 'ellipticalArc':
-      return true;
+      return [geometry.start, geometry.end];
     case 'interpolatingSpline':
-      return geometry.ends.type === 'open';
-    case 'controlPointSpline':
-      return !geometry.closed;
+    case 'controlPointSpline': {
+      const { points } = geometry;
+      const closed = geometry.type === 'interpolatingSpline' ? geometry.ends.type === 'closed' : geometry.closed;
+      const [first] = points;
+      const last = points.at(-1);
+      return closed || first === undefined || last === undefined ? null : [first, last];
+    }
     case 'fixedCurve':
-      return geometry.ends !== null;
+      return geometry.ends;
     case 'point':
     case 'circle':
     case 'ellipse':
     case 'text':
     case 'fixedPlane':
-      return false;
+      return null;
   }
+}
+
+/** Whether an entity is a curve with two ends, between which it can be split. */
+export function hasTwoEnds(geometry: ViewGeometry): boolean {
+  return curveEnds(geometry) !== null;
+}
+
+/**
+ * The end point two curves share: the start of `a` if `b` begins or ends there, otherwise the end of `a` if it does;
+ * none if they share no end point or one of them has no ends (see `curveEnds`).
+ */
+export function sharedEnd(a: ViewGeometry, b: ViewGeometry): NameId | null {
+  const endsOfA = curveEnds(a);
+  const endsOfB = curveEnds(b);
+  return endsOfA?.find((end) => endsOfB?.includes(end) === true) ?? null;
 }
 
 /** The points of the geometry of a curve with two ends that lie on it between them. */
