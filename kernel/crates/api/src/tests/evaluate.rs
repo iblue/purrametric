@@ -441,3 +441,65 @@ fn a_feature_look_reaches_the_faces_it_created() {
     assert_eq!(views[0].face_looks.len(), 6);
     assert!(materials(&views[0]).iter().all(|(_, m)| m == "abs"));
 }
+
+#[test]
+fn a_spline_of_the_open_sketch_is_combed_as_it_is_now() {
+    // A spline drawn in a sketch that is still open, which the state does not hold yet: its comb from the open sketch,
+    // bending into its arch.
+    use pm_protocol::sketch::SplineEndsSpec;
+
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    }));
+    let mut ops: Vec<SketchOp> = [[0.0, 0.0], [5.0, 4.0], [10.0, 0.0]]
+        .iter()
+        .map(|&[x, y]| SketchOp::AddPoint { position: [x, y, 0.0] })
+        .collect();
+    ops.push(SketchOp::AddEntity {
+        geometry: EntitySpec::InterpolatingSpline {
+            points: vec![created(0), created(1), created(2)],
+            ends: SplineEndsSpec::Open { start: None, end: None },
+            nodes: None,
+        },
+        construction: false,
+    });
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    let spline = drawn
+        .entities
+        .iter()
+        .find(|e| matches!(e.geometry, EntitySpec::InterpolatingSpline { .. }))
+        .expect("the spline")
+        .name;
+    let (reply, _, _) = ui.send_raw(RequestBody::Comb {
+        view: ViewKind::Main,
+        objects: vec![spline],
+        density: 20,
+        lines: 1,
+        directions: IsolineDirections::Both,
+    });
+    let ReplyResult::Ok {
+        body: ReplyBody::Comb { combs },
+    } = reply.result
+    else {
+        panic!("a comb of the open sketch")
+    };
+    assert_eq!(combs.len(), 1);
+    assert!(!combs[0].runs.is_empty());
+    let peak = combs[0].peak.expect("the arch bends");
+    assert!(peak.curvature > 0.01, "{peak:?}");
+}

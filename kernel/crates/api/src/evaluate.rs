@@ -21,6 +21,7 @@ use pm_protocol::measure::{
     IsolineDirections, MeasureItemView, MeasurePairView, MeasureView, SurfaceKind,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
+use pm_sketch::{EntityId, Sketch, SketchObject};
 use pm_topology::EdgeId;
 
 use crate::errors::{InspectError, Refusal};
@@ -448,7 +449,8 @@ fn comb_view(object: NameId, runs: &[Vec<CombTooth>], writer: &mut EnvelopeWrite
 /// The curvature combs of edges, faces and entities of sketches of `state`: an edge along its curve
 /// ([`pm_analysis::AnalysisEdgeRef::comb`]), a face along its parameter lines
 /// ([`pm_analysis::AnalysisFaceRef::isoline_combs`]), an entity of a sketch along its curve carried into the world;
-/// a point of a sketch, or an entity that is degenerate where it was solved, has no teeth.
+/// a point of a sketch, or an entity that is degenerate where it was solved, has no teeth. An entity or a point of the
+/// sketch `open` that is being edited is taken from it as it is now, before `state` holds it.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a density outside 1 to [`COMB_MAX_DENSITY`], a number of lines outside 1 to
@@ -457,8 +459,13 @@ fn comb_view(object: NameId, runs: &[Vec<CombTooth>], writer: &mut EnvelopeWrite
 ///
 /// # Cost
 /// One evaluation with second derivatives per tooth; per line of a face its crossings with the boundary.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the state and the open sketch, the objects, the three settings of the comb, the names and the envelope"
+)]
 pub fn comb_views(
     state: &State,
+    open: Option<&Sketch>,
     objects: &[NameId],
     density: u32,
     lines: u32,
@@ -481,9 +488,12 @@ pub fn comb_views(
     let mut combs = Vec::with_capacity(objects.len());
     for &id in objects {
         let name = known(id, names)?;
-        let runs = match state.locate(&name) {
-            Some(Located::Edge(e)) => world.edge(e).comb(density),
-            Some(Located::Face(f)) => {
+        let in_open = open.and_then(|sketch| sketch.object(&name).ok().map(|object| (sketch, object)));
+        let runs = match (in_open, state.locate(&name)) {
+            (Some((sketch, SketchObject::Entity(entity))), _) => entity_comb(sketch, entity, density),
+            (Some((_, _)), _) => Vec::new(),
+            (None, Some(Located::Edge(e))) => world.edge(e).comb(density),
+            (None, Some(Located::Face(f))) => {
                 world
                     .face(f)
                     .isoline_combs(axes, lines, density)
@@ -492,18 +502,8 @@ pub fn comb_views(
                         error: InspectError::Crossings,
                     })?
             }
-            Some(Located::SketchEntity(i, entity)) => {
-                let sketch = &state.sketch_at(i).sketch;
-                match sketch.entity_curve(entity) {
-                    Ok(Some(curve)) => curve
-                        .curve
-                        .transformed(&sketch.frame().to_world())
-                        .comb(curve.t0, curve.t1, density),
-                    // A point has no curvature; a degenerate entity no curve to comb.
-                    Ok(None) | Err(_) => Vec::new(),
-                }
-            }
-            Some(Located::SketchPoint(..)) => Vec::new(),
+            (None, Some(Located::SketchEntity(i, entity))) => entity_comb(&state.sketch_at(i).sketch, entity, density),
+            (None, Some(Located::SketchPoint(..))) => Vec::new(),
             _ => {
                 return Err(Refusal::BadRequest(format!(
                     "{} is no edge, face or entity of a sketch of the state shown",
@@ -514,6 +514,18 @@ pub fn comb_views(
         combs.push(comb_view(id, &runs, writer));
     }
     Ok(combs)
+}
+
+/// The comb of the entity `entity` of `sketch` along its curve carried into the world, `density` teeth; none for a
+/// point, which has no curvature, and for an entity that is degenerate where it was solved, which has no curve.
+fn entity_comb(sketch: &Sketch, entity: EntityId, density: usize) -> Vec<Vec<CombTooth>> {
+    match sketch.entity_curve(entity) {
+        Ok(Some(curve)) => curve
+            .curve
+            .transformed(&sketch.frame().to_world())
+            .comb(curve.t0, curve.t1, density),
+        Ok(None) | Err(_) => Vec::new(),
+    }
 }
 
 /// The principal curvatures at the points of the meshes the UI holds of the faces of `state` (all of them where

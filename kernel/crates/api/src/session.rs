@@ -580,7 +580,17 @@ impl SessionState {
                 directions,
             } => {
                 let (state, _) = self.shown(*view)?;
-                let combs = comb_views(&state, objects, *density, *lines, *directions, &self.names, writer)?;
+                let open = self.sketch.as_ref().map(OpenSketch::shown);
+                let combs = comb_views(
+                    &state,
+                    open,
+                    objects,
+                    *density,
+                    *lines,
+                    *directions,
+                    &self.names,
+                    writer,
+                )?;
                 Ok(ReplyBody::Comb { combs })
             }
             RequestBody::CurvatureMap { view, faces } => {
