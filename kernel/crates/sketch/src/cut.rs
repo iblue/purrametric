@@ -377,7 +377,7 @@ impl Sketch {
     ///
     /// # Preconditions
     /// The entity has a curve at the positions of its points.
-    fn fit_points(&self, geometry: &EntityGeometry<SketchPointId>) -> Vec<(f64, SketchPointId)> {
+    pub(crate) fn fit_points(&self, geometry: &EntityGeometry<SketchPointId>) -> Vec<(f64, SketchPointId)> {
         let EntityGeometry::InterpolatingSpline(spline) = geometry else {
             return Vec::new();
         };
@@ -780,19 +780,8 @@ impl Sketch {
                 None => self.delete_constraint(c),
             }
         }
-        let points = e.geometry.points();
         self.remove_entity_only(original);
-        // A leg of the original that no piece has goes, and the points of the original that nothing uses: they shape
-        // nothing else.
-        let kept: Vec<[SketchPointId; 2]> = pieces.iter().flat_map(EntityGeometry::leg_pairs).collect();
-        let gone: Vec<[SketchPointId; 2]> = e
-            .geometry
-            .leg_pairs()
-            .into_iter()
-            .filter(|&[a, b]| !kept.iter().any(|&k| k == [a, b] || k == [b, a]))
-            .collect();
-        self.delete_legs(&gone);
-        self.remove_unused(&points);
+        self.retire(&e.geometry, &pieces);
         names.extend(created.points);
         names.extend(created.legs.into_iter().map(|(_, _, _, leg)| leg));
         names.extend(legs);
@@ -803,7 +792,7 @@ impl Sketch {
 
 /// Whether two parameters of a curve are one place on it: they differ by at most what the linear resolution covers along
 /// it, around a closed curve the shorter way.
-fn same_place(curve: &EntityCurve, a: f64, b: f64) -> bool {
+pub(crate) fn same_place(curve: &EntityCurve, a: f64, b: f64) -> bool {
     let apart = (a - b).abs();
     let apart = if curve.closed {
         smaller_exact(

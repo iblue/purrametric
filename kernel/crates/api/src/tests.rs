@@ -8937,6 +8937,44 @@ fn a_spline_by_control_points_arrives_with_its_polygon_and_its_pieces_survive_th
     }));
     assert_eq!(splines(&again), splines(&drawn));
     assert_eq!(legs(&again), legs(&drawn));
+    // A point inserted, the degree raised: the points and legs come with the spline; a quartic does not convert.
+    let piece = again
+        .entities
+        .iter()
+        .find(|e| matches!(e.geometry, EntitySpec::ControlPointSpline { .. }))
+        .expect("a piece")
+        .name;
+    let (inserted, _) = sketch(fresh.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::InsertSplinePoint {
+            entity: SketchRef::Name { name: piece },
+            position: [2.0, 2.5, 0.0],
+        }],
+    }));
+    let (raised, _) = sketch(fresh.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::RaiseSplineDegree {
+            entity: SketchRef::Name { name: piece },
+        }],
+    }));
+    let of = |view: &SketchView| {
+        splines(view)
+            .into_iter()
+            .map(|(points, degree, _)| (points, degree))
+            .max()
+            .expect("splines")
+    };
+    let (points, degree) = of(&again);
+    assert_eq!(of(&inserted), (points + 1, degree));
+    assert_eq!(of(&raised).1, degree + 1);
+    assert_eq!(legs(&raised), legs(&again) + raised.points.len() - again.points.len());
+    let refused = fresh.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::ConvertSpline {
+            entity: SketchRef::Name { name: piece },
+        }],
+    });
+    let RequestError::Sketch { error } = refused else {
+        panic!("not an error of the sketch: {refused:?}");
+    };
+    assert_eq!(error.code, "Sketch.NotCubic");
 }
 
 #[test]

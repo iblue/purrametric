@@ -186,6 +186,27 @@ pub enum SketchEdit {
         /// Its end point, the first or the last fit point.
         end: SketchRef,
     },
+    /// Insert a point into a spline at the point of its curve nearest to `near` ([`Sketch::insert_spline_point`]): a fit
+    /// point there, or a control point more by a knot there. Creates the new points of the spline, then its new legs.
+    /// The same in the planar and the spatial sketch.
+    InsertSplinePoint {
+        /// The spline.
+        entity: SketchRef,
+        /// Where the user pointed, in the sketch's coordinates.
+        near: Vec3,
+    },
+    /// Raise the degree of a spline by control points by one; its curve stays ([`Sketch::raise_spline_degree`]).
+    /// Creates its new points, then its new legs.
+    RaiseSplineDegree {
+        /// The spline.
+        entity: SketchRef,
+    },
+    /// Make a spline through points one by control points of the same curve, or the other way round
+    /// ([`Sketch::convert_spline`]). Creates its new points, then its new legs.
+    ConvertSpline {
+        /// The spline.
+        entity: SketchRef,
+    },
     /// Round the corner where two lines end by an arc of `radius` tangent to both; the lines end where it touches
     /// them, and the corner stays on both straight lines. Creates the arc, its centre, its start (on the line with the
     /// smaller ID), its middle and its end, then the two `Tangent`, the two `PointOnCurve` of the corner and the
@@ -579,6 +600,18 @@ impl Sketch {
             SketchEdit::ShowHandle { entity: e, end } => {
                 let (e, end) = (entity(self, e)?, point(self, end)?);
                 self.show_handle(e, end)
+            }
+            SketchEdit::InsertSplinePoint { entity: e, near } => {
+                let e = entity(self, e)?;
+                self.insert_spline_point(e, *near)
+            }
+            SketchEdit::RaiseSplineDegree { entity: e } => {
+                let e = entity(self, e)?;
+                self.raise_spline_degree(e)
+            }
+            SketchEdit::ConvertSpline { entity: e } => {
+                let e = entity(self, e)?;
+                self.convert_spline(e)
             }
             SketchEdit::SetValue { constraint, value } => {
                 let name = self.reference(constraint, created);

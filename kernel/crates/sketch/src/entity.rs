@@ -222,8 +222,9 @@ pub struct InterpolatingSplineEntity<P> {
     /// How the ends are fixed: open, with a handle point at an end or a natural end, or closed. A handle is no fit
     /// point and no handle of the other end.
     pub ends: CubicEnds<P>,
-    /// The parameters at the fit points, one each, ascending from 0 to 1, of an open spline that has its own; empty for
-    /// the centripetal ones, which follow the points as they move.
+    /// The parameters at the fit points of a spline that has its own, ascending: one each, from 0 at the first to 1 at
+    /// the last of an open spline, from 0 at the first of a closed one, with one more, 1, for its return to the first;
+    /// empty for the centripetal ones, which follow the points as they move.
     pub nodes: Option<Vec<f64>>,
 }
 
@@ -274,8 +275,8 @@ impl<P> InterpolatingSplineEntity<P> {
         }
     }
 
-    /// True if the spline has the centripetal nodes, or nodes of its own as it may have them: open, one per fit point,
-    /// ascending from 0 to 1.
+    /// True if the spline has the centripetal nodes, or nodes of its own as it may have them: one per fit point (of a
+    /// closed spline one more for its return), ascending from 0 to 1.
     ///
     /// # Cost
     /// O(nodes).
@@ -283,7 +284,8 @@ impl<P> InterpolatingSplineEntity<P> {
         let Some(nodes) = &self.nodes else {
             return true;
         };
-        if self.is_closed() || nodes.len() != self.points.len() || !nodes.iter().all(|node| node.is_finite()) {
+        let count = self.points.len() + usize::from(self.is_closed());
+        if nodes.len() != count || !nodes.iter().all(|node| node.is_finite()) {
             return false;
         }
         let ascending = nodes.windows(2).all(|pair| {
@@ -945,9 +947,10 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
     /// The entity that remains when one of its points is taken away: a spline goes on through its other fit points as
     /// long as they are enough for its kind ([`InterpolatingSplineEntity::fewest_points`]), and without a handle with a
     /// natural end there; a spline by control points goes on by its other ones as long as they are enough
-    /// ([`ControlPointSplineEntity::without`]); every other kind needs each of its points. The handle of an end goes with the fit point at
-    /// that end: the new end is natural. Nodes of its own the spline keeps at the other points; after an end they run
-    /// from 0 to 1 over less of the curve.
+    /// ([`ControlPointSplineEntity::without`]); every other kind needs each of its points. The handle of an end goes with
+    /// the fit point at that end: the new end is natural. Nodes of its own the spline keeps at the other points; after an
+    /// end they run from 0 to 1 over less of the curve, and a closed spline without its first point starts at the next
+    /// one, its return a period after that.
     ///
     /// # Parameters
     /// - `point`: the point taken away.
@@ -1006,10 +1009,14 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
                     return None;
                 }
                 let kept = || s.points.iter().enumerate().filter(|(_, p)| *p != point);
-                let nodes: Option<Vec<f64>> = s
-                    .nodes
-                    .as_ref()
-                    .map(|nodes| unit_nodes(&kept().map(|(i, _)| nodes[i]).collect::<Vec<_>>()).0);
+                let nodes: Option<Vec<f64>> = s.nodes.as_ref().map(|nodes| {
+                    let mut parameters: Vec<f64> = kept().map(|(i, _)| nodes[i]).collect();
+                    // A closed spline returns to its first point a period, 1, after it.
+                    if s.is_closed() {
+                        parameters.push(parameters[0] + 1.0);
+                    }
+                    unit_nodes(&parameters).0
+                });
                 // An end point taken away takes the handle of its end along.
                 let ends = match &s.ends {
                     CubicEnds::Open([start, end]) => CubicEnds::Open([

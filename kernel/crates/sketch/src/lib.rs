@@ -70,6 +70,7 @@ mod shape;
 mod sketch;
 mod snap_points;
 mod solve;
+mod spline_edit;
 mod system;
 mod text;
 

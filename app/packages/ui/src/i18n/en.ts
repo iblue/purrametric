@@ -1602,6 +1602,11 @@ export const en = {
   'error.Sketch.NotOffsettable':
     'The offset of {o0} degenerates: an arc would vanish, or neighbours no longer meet. Choose a smaller distance or ' +
     'the other side.',
+  'error.Sketch.KnotMultiplicity':
+    'A point there would make {o0} less smooth than its degree allows. Raise its degree first, or choose another place.',
+  'error.Sketch.DegreeLimit': '{o0} already has the highest degree.',
+  'error.Sketch.NotCubic':
+    'Only a cubic spline by control points becomes a spline through points without changing its shape. {o0} is not cubic.',
   'error.Sketch.SpatialOnly': '{o0} applies only in a spatial sketch.',
   'error.Sketch.InvalidSpline': 'The spline is invalid.',
   'error.Internal.InvalidId': 'Internal error of the kernel (invalid ID). The part is unchanged.',

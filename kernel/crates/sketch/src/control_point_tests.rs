@@ -413,3 +413,183 @@ fn a_spline_by_control_points_is_trimmed_between_two_lines_open_or_closed() {
         assert!((piece.curve.eval(t).x - 2.0).abs() < 1e-9);
     }
 }
+
+/// The largest distance between the curves of the entity `name` of `a` and of `b` at the same parameters.
+fn apart(a: &Sketch, b: &Sketch, name: &Name) -> f64 {
+    let (p, q) = (curve_of(a, name), curve_of(b, name));
+    (0..=200)
+        .map(|i| p.t0 + (p.t1 - p.t0) * f64::from(i) / 200.0)
+        .map(|t| p.curve.eval(t).dist(q.curve.eval(t)))
+        .fold(0.0, f64::max)
+}
+
+/// `s` after the one edit `edit`, and the names it made.
+fn after(s: &Sketch, edit: SketchEdit) -> (Sketch, Vec<Name>) {
+    let (s, made) = s.edit(&[edit]).expect("applies");
+    (s, made[0].clone())
+}
+
+#[test]
+fn a_control_point_inserted_keeps_the_curve_and_the_points_that_stay() {
+    let (s, c) = build(&spline_edits(&wave(), 3, false, None));
+    let spline = c[6][0].clone();
+    let near = curve_of(&s, &spline).curve.eval(0.4) + Vec3::new(0.0, 0.3, 0.0);
+    let (more, made) = after(
+        &s,
+        SketchEdit::InsertSplinePoint {
+            entity: named(&spline),
+            near,
+        },
+    );
+    assert!(apart(&s, &more, &spline) < EXACT);
+    let names = point_names(&more, &spline);
+    assert_eq!(names.len(), 7);
+    let knots = spline_of(&more, &spline).knots.expect("its own");
+    assert_eq!(knots.len(), 7 + 3 + 1);
+    // The ends and the points far from the knot stay; Boehm's insertion moves degree − 1 = 2 of them, which are new
+    // points as is the one more.
+    assert_eq!((&names[0], &names[6]), (&c[0][0], &c[5][0]));
+    assert_eq!(
+        names.iter().filter(|n| c[..6].iter().any(|old| old[0] == **n)).count(),
+        4
+    );
+    // The new points first, then the legs of the new pairs; the old points nothing uses went with their legs.
+    assert!(made.len() >= 3);
+    let pairs = neighbours(&names, false);
+    for pair in &pairs {
+        assert!(legs(&more).contains(pair), "a leg on {pair:?}");
+    }
+    assert_eq!(legs(&more).len(), 6);
+    assert_eq!(more.points().count(), s.points().count() + 1);
+}
+
+#[test]
+fn a_point_is_refused_where_the_knot_would_cost_continuity_or_lies_at_an_end() {
+    // A parabola is one span: a knot inside would leave it C1.
+    let parabola = [Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0), Vec3::new(6.0, 0.0, 0.0)];
+    let (s, c) = build(&spline_edits(&parabola, 2, false, None));
+    let insert = |s: &Sketch, near| {
+        s.edit(&[SketchEdit::InsertSplinePoint {
+            entity: named(&c[3][0]),
+            near,
+        }])
+        .err()
+    };
+    assert_eq!(
+        insert(&s, Vec3::new(3.0, 2.0, 0.0)),
+        Some(crate::SketchError::KnotMultiplicity(c[3][0].clone()))
+    );
+    // Raised to a cubic, it takes the point.
+    let (cubic, _) = after(
+        &s,
+        SketchEdit::RaiseSplineDegree {
+            entity: named(&c[3][0]),
+        },
+    );
+    assert_eq!(insert(&cubic, Vec3::new(3.0, 2.0, 0.0)), None);
+    assert_eq!(
+        insert(&cubic, Vec3::new(-1.0, -1.0, 0.0)),
+        Some(crate::SketchError::Degenerate(c[3][0].clone()))
+    );
+}
+
+#[test]
+fn the_degree_raised_keeps_the_curve_and_its_ends_up_to_the_highest() {
+    let (s, c) = build(&spline_edits(&wave(), 3, false, None));
+    let spline = c[6][0].clone();
+    let (raised, _) = after(&s, SketchEdit::RaiseSplineDegree { entity: named(&spline) });
+    assert!(apart(&s, &raised, &spline) < EXACT);
+    let quartic = spline_of(&raised, &spline);
+    assert_eq!(quartic.degree, 4);
+    // Every span gets a point more: three spans, from six to nine points.
+    assert_eq!(quartic.points.len(), 9);
+    let names = point_names(&raised, &spline);
+    assert_eq!((&names[0], &names[8]), (&c[0][0], &c[5][0]));
+    assert_eq!(legs(&raised).len(), 8);
+    // A closed one too.
+    let ring = [
+        Vec3::new(6.0, 0.0, 0.0),
+        Vec3::new(0.0, 5.0, 0.0),
+        Vec3::new(-6.0, 0.0, 0.0),
+        Vec3::new(0.0, -5.0, 0.0),
+    ];
+    let (s, c) = build(&spline_edits(&ring, 3, true, None));
+    let (raised, _) = after(
+        &s,
+        SketchEdit::RaiseSplineDegree {
+            entity: named(&c[4][0]),
+        },
+    );
+    assert!(apart(&s, &raised, &c[4][0]) < EXACT);
+    // At the highest degree of the kernel no more.
+    let line: Vec<Vec3> = (0..=pm_geometry::MAX_NURBS_DEGREE)
+        .map(|i| Vec3::new(i as f64, if i % 2 == 0 { 0.0 } else { 1.0 }, 0.0))
+        .collect();
+    let (s, c) = build(&spline_edits(&line, pm_geometry::MAX_NURBS_DEGREE, false, None));
+    let spline = &c[line.len()][0];
+    assert_eq!(
+        s.edit(&[SketchEdit::RaiseSplineDegree { entity: named(spline) }]).err(),
+        Some(crate::SketchError::DegreeLimit(spline.clone()))
+    );
+}
+
+#[test]
+fn a_spline_converts_to_the_other_kind_and_back_with_its_curve() {
+    use crate::entity::InterpolatingSplineEntity;
+    use pm_geometry::CubicEnds;
+
+    // Through four points with a handle at the start: by control points, the same curve; back again, its fit points
+    // where they were, and a handle at each end.
+    let fit = [(0.0, 0.0), (4.0, 3.0), (9.0, 1.0), (12.0, 5.0)];
+    let mut edits = crate::test_support::spline_edits(0, &fit, CubicEnds::Open([Some(created(4, 0)), None]));
+    edits.insert(
+        4,
+        SketchEdit::AddPoint {
+            position: Vec3::new(1.0, 4.0, 0.0),
+        },
+    );
+    let (s, c) = build(&edits);
+    let spline = c[5][0].clone();
+    let (by_control, _) = after(&s, SketchEdit::ConvertSpline { entity: named(&spline) });
+    assert!(apart(&s, &by_control, &spline) < EXACT);
+    let control = spline_of(&by_control, &spline);
+    assert_eq!((control.degree, control.points.len()), (3, 6));
+    let names = point_names(&by_control, &spline);
+    assert_eq!((&names[0], &names[5]), (&c[0][0], &c[3][0]));
+    assert_eq!(legs(&by_control), neighbours(&names, false));
+    let (through, _) = after(&by_control, SketchEdit::ConvertSpline { entity: named(&spline) });
+    assert!(apart(&s, &through, &spline) < EXACT);
+    let EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity { points, ends, .. }) =
+        &through.entity(entity_id(&through, &spline)).geometry
+    else {
+        panic!("a spline through points")
+    };
+    for (&p, &(x, y)) in points.iter().zip(&fit) {
+        assert!(through.point(p).position.dist(Vec3::new(x, y, 0.0)) < 1e-9);
+    }
+    assert!(matches!(ends, CubicEnds::Open([Some(_), Some(_)])));
+    assert_eq!(legs(&through).len(), 2);
+    // A closed one by control points through points and back.
+    let ring = [
+        Vec3::new(6.0, 0.0, 0.0),
+        Vec3::new(4.0, 5.0, 0.0),
+        Vec3::new(-3.0, 5.0, 0.0),
+        Vec3::new(-6.0, 0.0, 0.0),
+        Vec3::new(-3.0, -5.0, 0.0),
+    ];
+    let (s, c) = build(&spline_edits(&ring, 3, true, None));
+    let spline = c[5][0].clone();
+    let (through, _) = after(&s, SketchEdit::ConvertSpline { entity: named(&spline) });
+    assert!(apart(&s, &through, &spline) < EXACT);
+    assert!(legs(&through).is_empty());
+    let (back, _) = after(&through, SketchEdit::ConvertSpline { entity: named(&spline) });
+    assert!(apart(&s, &back, &spline) < EXACT);
+    // A quartic is no spline through points.
+    let (quartic, _) = after(&s, SketchEdit::RaiseSplineDegree { entity: named(&spline) });
+    assert_eq!(
+        quartic
+            .edit(&[SketchEdit::ConvertSpline { entity: named(&spline) }])
+            .err(),
+        Some(crate::SketchError::NotCubic(spline.clone()))
+    );
+}

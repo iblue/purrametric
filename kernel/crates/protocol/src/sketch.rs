@@ -119,6 +119,27 @@ pub enum SketchOp {
         /// Its end point.
         end: SketchRef,
     },
+    /// Insert a point into a spline at the point of its curve nearest to `position`: a fit point there, or a control
+    /// point more by a knot there, the curve kept (of a spline through points whose nodes follow its points nearly
+    /// kept). Creates the new points of the spline, then its new legs.
+    InsertSplinePoint {
+        /// The spline.
+        entity: SketchRef,
+        /// Where the user pointed, in the sketch's coordinates.
+        position: [f64; 3],
+    },
+    /// Raise the degree of a spline by control points by one, its curve kept. Creates its new points, then its new
+    /// legs.
+    RaiseSplineDegree {
+        /// The spline.
+        entity: SketchRef,
+    },
+    /// Make a spline through points one by control points of the same curve, or a cubic one by control points whose
+    /// inner knots are simple one through points. Creates its new points, then its new legs.
+    ConvertSpline {
+        /// The spline.
+        entity: SketchRef,
+    },
     /// Change the value of a dimension; the constraint keeps its name.
     SetValue {
         /// The value constraint.
@@ -383,8 +404,9 @@ pub enum EntitySpec<R> {
         points: Vec<R>,
         /// How the ends are fixed.
         ends: SplineEndsSpec<R>,
-        /// The parameters at the fit points of an open spline that has its own, e.g. a piece of another spline: one per
-        /// point, ascending from 0 to 1.
+        /// The parameters at the fit points of a spline that has its own, e.g. a piece of another spline: one per point,
+        /// ascending from 0, to 1 at the last point of an open spline; a closed one has one more, 1, for its return to
+        /// the first point.
         nodes: Option<Vec<f64>>,
     },
     /// A spline by control points: the B-spline of `degree` over `points`, clamped from the first point to the last

@@ -1684,6 +1684,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.NotOffsettable':
     'Der Versatz von {o0} entartet: Ein Bogen würde verschwinden, oder Nachbarn treffen sich nicht mehr. Einen ' +
     'kleineren Abstand oder die andere Seite wählen.',
+  'error.Sketch.KnotMultiplicity':
+    'Ein Punkt dort würde {o0} weniger glatt machen, als sein Grad erlaubt. Zuerst den Grad erhöhen oder eine andere ' +
+    'Stelle wählen.',
+  'error.Sketch.DegreeLimit': '{o0} hat bereits den höchsten Grad.',
+  'error.Sketch.NotCubic':
+    'Nur ein kubischer Kontrollpunkt-Spline wird ohne Formänderung zu einem Spline durch Punkte. {o0} ist nicht kubisch.',
   'error.Sketch.SpatialOnly': '{o0} gilt nur in einer räumlichen Skizze.',
   'error.Sketch.InvalidSpline': 'Der Spline ist ungültig.',
   'error.Internal.InvalidId': 'Interner Fehler des Kernels (ungültige ID). Das Bauteil ist unverändert.',

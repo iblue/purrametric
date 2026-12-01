@@ -952,6 +952,15 @@ impl Coded for SketchError {
             SketchError::NotOffsettable(name) => {
                 data.segment("NotOffsettable").objects([name]);
             }
+            SketchError::KnotMultiplicity(name) => {
+                data.segment("KnotMultiplicity").objects([name]);
+            }
+            SketchError::DegreeLimit(name) => {
+                data.segment("DegreeLimit").objects([name]);
+            }
+            SketchError::NotCubic(name) => {
+                data.segment("NotCubic").objects([name]);
+            }
         }
     }
 }

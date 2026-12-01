@@ -89,8 +89,9 @@ points: Array<R>,
  */
 ends: SplineEndsSpec<R>, 
 /**
- * The parameters at the fit points of an open spline that has its own, e.g. a piece of another spline: one per
- * point, ascending from 0 to 1.
+ * The parameters at the fit points of a spline that has its own, e.g. a piece of another spline: one per point,
+ * ascending from 0, to 1 at the last point of an open spline; a closed one has one more, 1, for its return to
+ * the first point.
  */
 nodes: Array<number> | null, } | { "type": "controlPointSpline", 
 /**

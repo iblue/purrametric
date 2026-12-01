@@ -691,3 +691,95 @@ fn a_handle_is_shown_in_a_spatial_sketch_as_well() {
     assert!(position(&with, &new[0]).dist(fit[2] - third) < SOLVED);
     assert!(curve_of(&with, spline).curve.eval(0.5).dist(before.curve.eval(0.5)) < SOLVED);
 }
+
+/// The distance of `p` across the curve `c`: what a projection, exact to the linear resolution along a curve, leaves
+/// along it does not count.
+fn across(c: &crate::EntityCurve, p: Vec3) -> f64 {
+    let (t, _) = c.curve.project(p, c.t0, c.t1);
+    let along = c.curve.derivative(t);
+    (p - c.curve.eval(t)).cross(along).length() / along.length()
+}
+
+#[test]
+fn a_fit_point_inserted_keeps_the_curve_and_gives_the_spline_its_nodes_as_its_own() {
+    let fit = [(0.0, 0.0), (4.0, 3.0), (9.0, 1.0), (12.0, 5.0)];
+    let mut edits = spline_edits(0, &fit, NATURAL);
+    // The same spline with nodes of its own.
+    if let SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(spline),
+        ..
+    } = &mut edits[4]
+    {
+        spline.nodes = Some(vec![0.0, 0.3, 0.75, 1.0]);
+    }
+    // Of its own or centripetal, and closed.
+    let ends = [NATURAL, NATURAL, CubicEnds::Closed];
+    let built = [
+        edits,
+        spline_edits(0, &fit, NATURAL),
+        spline_edits(0, &fit, CubicEnds::Closed),
+    ];
+    for (edits, ends) in built.into_iter().zip(ends) {
+        let (s, c) = build(&edits);
+        let spline = c[4][0].clone();
+        let before = curve_of(&s, &spline);
+        let at = before.curve.eval(0.5);
+        let (more, made) = s
+            .edit(&[SketchEdit::InsertSplinePoint {
+                entity: named(&spline),
+                near: at + Vec3::new(0.0, 0.2, 0.0),
+            }])
+            .expect("inserts");
+        let point = made[0][0].clone();
+        // The new point lies on the curve, among the fit points in their order.
+        assert!(across(&before, position(&more, &point)) < EXACT);
+        let mut points = fit_points(&more, &spline);
+        let place = points.iter().position(|p| *p == point).expect("a fit point");
+        points.remove(place);
+        assert_eq!(points, (0..4).map(|k| c[k][0].clone()).collect::<Vec<_>>());
+        // The parameter stays: the same point at each.
+        let after = curve_of(&more, &spline);
+        let largest = (0..=100)
+            .map(|i| f64::from(i) / 100.0)
+            .map(|t| before.curve.eval(t).dist(after.curve.eval(t)))
+            .fold(0.0, f64::max);
+        assert!(largest < EXACT, "the curve stays: {largest}");
+        let EntityGeometry::InterpolatingSpline(new) = &more.entity(entity_id(&more, &spline)).geometry else {
+            panic!("a spline through points")
+        };
+        let nodes = 5 + usize::from(matches!(ends, CubicEnds::Closed));
+        assert_eq!(new.nodes.as_ref().map(Vec::len), Some(nodes));
+    }
+    // At a fit point the point would be there twice.
+    let (s, c) = build(&spline_edits(0, &fit, NATURAL));
+    let at = position(&s, &c[1][0]);
+    assert_eq!(
+        s.edit(&[SketchEdit::InsertSplinePoint {
+            entity: named(&c[4][0]),
+            near: at
+        }])
+        .err(),
+        Some(SketchError::Degenerate(c[4][0].clone()))
+    );
+}
+
+#[test]
+fn a_closed_spline_with_its_own_nodes_returns_at_1_and_keeps_them_without_a_point() {
+    let closed = |points: Vec<u32>, nodes: Vec<f64>| InterpolatingSplineEntity {
+        points,
+        ends: CubicEnds::Closed,
+        nodes: Some(nodes),
+    };
+    assert!(closed(vec![1, 2, 3], vec![0.0, 0.2, 0.6, 1.0]).has_valid_nodes());
+    assert!(!closed(vec![1, 2, 3], vec![0.0, 0.2, 0.6]).has_valid_nodes());
+    // Without its first point it starts at the second, and returns to it a period, 1, later: the intervals between
+    // the others stay, scaled to the period.
+    let spline = EntityGeometry::InterpolatingSpline(closed(vec![1, 2, 3, 4], vec![0.0, 0.2, 0.6, 0.7, 1.0]));
+    let EntityGeometry::InterpolatingSpline(rest) = spline.without_point(&1).expect("three are enough") else {
+        unreachable!("a spline goes on as one")
+    };
+    let nodes = rest.nodes.expect("its own");
+    for (n, expected) in nodes.iter().zip([0.0, 0.4, 0.5, 1.0]) {
+        assert!((n - expected).abs() < 1e-15, "{nodes:?}");
+    }
+}

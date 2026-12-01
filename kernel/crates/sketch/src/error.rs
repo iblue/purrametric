@@ -79,4 +79,13 @@ pub enum SketchError {
     /// Objects a derivation no longer yields (its source changed, e.g. an edge left the face it was converted from)
     /// while constraints or entities of the user still use them. Sorted.
     Lost(Vec<Name>),
+    /// A point inserted into the spline by control points would give it a knot more often than its degree less two
+    /// allows: it would lose the continuity of the second derivative there (a spline of degree 1 or 2 takes no point
+    /// before its degree is raised). The spline.
+    KnotMultiplicity(Name),
+    /// The degree of the spline by control points is the highest a curve of the kernel has. The spline.
+    DegreeLimit(Name),
+    /// The spline by control points is no cubic, which a spline through points is: as one it would be another curve.
+    /// The spline.
+    NotCubic(Name),
 }

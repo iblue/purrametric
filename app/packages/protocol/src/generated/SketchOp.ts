@@ -99,7 +99,23 @@ entity: SketchRef,
 /**
  * Its end point.
  */
-end: SketchRef, } | { "type": "setValue", 
+end: SketchRef, } | { "type": "insertSplinePoint", 
+/**
+ * The spline.
+ */
+entity: SketchRef, 
+/**
+ * Where the user pointed, in the sketch's coordinates.
+ */
+position: [number, number, number], } | { "type": "raiseSplineDegree", 
+/**
+ * The spline.
+ */
+entity: SketchRef, } | { "type": "convertSpline", 
+/**
+ * The spline.
+ */
+entity: SketchRef, } | { "type": "setValue", 
 /**
  * The value constraint.
  */

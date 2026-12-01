@@ -163,7 +163,10 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             | SketchOp::SetLabel { constraint: r, .. }
             | SketchOp::RemoveDerivation { derivation: r }
             | SketchOp::SetDerivationKind { derivation: r, .. }
-            | SketchOp::SetText { entity: r, .. } => nested.push(*r),
+            | SketchOp::SetText { entity: r, .. }
+            | SketchOp::InsertSplinePoint { entity: r, .. }
+            | SketchOp::RaiseSplineDegree { entity: r }
+            | SketchOp::ConvertSpline { entity: r } => nested.push(*r),
             SketchOp::MergePoints { keep, remove } => nested.extend([*keep, *remove]),
             SketchOp::Split { entity, at } => {
                 let (Ok(()), Ok(_)) = (collect(entity), split_place_of(at, &mut collect));
@@ -410,6 +413,12 @@ impl<'a> Translation<'a> {
                 entity: r(entity)?,
                 end: r(end)?,
             },
+            SketchOp::InsertSplinePoint { entity, position } => SketchEdit::InsertSplinePoint {
+                entity: r(entity)?,
+                near: Vec3::from(*position),
+            },
+            SketchOp::RaiseSplineDegree { entity } => SketchEdit::RaiseSplineDegree { entity: r(entity)? },
+            SketchOp::ConvertSpline { entity } => SketchEdit::ConvertSpline { entity: r(entity)? },
             SketchOp::SetValue { constraint, value } => SketchEdit::SetValue {
                 constraint: r(constraint)?,
                 value: *value,
@@ -895,11 +904,16 @@ pub fn snap_point_views(
         .collect())
 }
 
-/// How many objects an operation creates, if that is known before the sketch applies it: one for the additions, as many
-/// as its kind says for a shape and a fillet, none for the operations that only change or remove; `Split`, `Trim`,
-/// `Extend` and `Derive` create as many objects as the geometry gives, `ShowHandle` two or none.
+/// How many objects an operation creates, if that is known before the sketch applies it: one for the additions but that
+/// of a spline, as many as its kind says for a shape and a fillet, none for the operations that only change or remove;
+/// `Split`, `Trim`, `Extend` and `Derive` create as many objects as the geometry gives, `ShowHandle` two or none, a
+/// spline added the legs it lacks after itself, and the edits of a spline's form the points and legs its new form takes.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
+        SketchOp::AddEntity {
+            geometry: EntitySpec::InterpolatingSpline { .. } | EntitySpec::ControlPointSpline { .. },
+            ..
+        } => None,
         SketchOp::AddPoint { .. } | SketchOp::AddEntity { .. } | SketchOp::AddConstraint { .. } => Some(1),
         SketchOp::Fillet { .. } => Some(FILLET_CREATES as u32),
         SketchOp::AddShape { shape, .. } => {
@@ -919,7 +933,10 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::Trim { .. }
         | SketchOp::Extend { .. }
         | SketchOp::Derive { .. }
-        | SketchOp::ShowHandle { .. } => None,
+        | SketchOp::ShowHandle { .. }
+        | SketchOp::InsertSplinePoint { .. }
+        | SketchOp::RaiseSplineDegree { .. }
+        | SketchOp::ConvertSpline { .. } => None,
     }
 }
 
