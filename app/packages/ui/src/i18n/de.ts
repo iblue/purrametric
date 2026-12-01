@@ -416,6 +416,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.angleRaster': 'Winkelraster',
   'tip.grid': 'Im Sketch ein Raster zeigen und freie Positionen darauf fangen.',
   'tip.angleRaster': 'Linien von ihrem Start aus in Schritten von 15° fangen. Erzeugt keine Relation.',
+  'command.sketchComb': 'Krümmungskamm',
+  'tip.sketchComb': 'Die Krümmung entlang der Splines der Skizze als Kamm zeigen, während sie sich ändern.',
+  'command.showHandles': 'Griffe zeigen',
+  'tip.showHandles':
+    'Den Enden der gewählten Splines Griffe geben: Punkte, die Richtung und Betrag der Tangente dort festlegen, ' +
+    'mit dem Ende durch eine Konstruktionslinie verbunden. Der Spline behält seine Form.',
   'sketch.grid': 'Raster zeigen',
   'sketch.polygonSides': 'Seiten',
   'sketch.filletRadius': 'Radius',

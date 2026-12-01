@@ -3,14 +3,17 @@ import { describe, expect, it } from 'vitest';
 
 import {
   constrainedNames,
+  endsWithoutHandle,
   entityPoints,
   framePlaneOf,
   framePlanesAsBase,
   hasTwoEnds,
   isPlane,
+  letsGoOf,
   lookupSketch,
   outsideKind,
   piecesThrough,
+  splineHandles,
   type ViewConstraint,
 } from './sketch-model';
 import { FRAME_PLANES, LINE_1, MODEL, SPATIAL_LOOKUP, SPATIAL_SKETCH, TEST_SKETCH } from './sketch.fixture';
@@ -108,6 +111,59 @@ describe('piecesThrough', () => {
 
   it('lists nothing of a derivation', () => {
     expect(through(70)).toEqual([]);
+  });
+});
+
+/** An open spline through 1, 2 and 3 with a handle 8 at its start and 9 at its end. */
+const HANDLED: SplineEndsSpec<NameId> = { type: 'open', start: 8, end: 9 };
+
+describe('splineHandles', () => {
+  it('lists the handles of an open spline, that of the start first', () => {
+    expect(splineHandles(spline(HANDLED))).toEqual([8, 9]);
+    expect(splineHandles(spline({ type: 'open', start: null, end: 9 }))).toEqual([9]);
+  });
+
+  it('lists none of a spline with natural ends or a closed one', () => {
+    expect(splineHandles(spline(OPEN))).toEqual([]);
+    expect(splineHandles(spline({ type: 'closed' }))).toEqual([]);
+  });
+});
+
+describe('endsWithoutHandle', () => {
+  it('lists the fit points at the ends of an open spline that have no handle, the first first', () => {
+    expect(endsWithoutHandle(spline(OPEN))).toEqual([1, 3]);
+    expect(endsWithoutHandle(spline({ type: 'open', start: 8, end: null }))).toEqual([3]);
+    expect(endsWithoutHandle(spline({ type: 'open', start: null, end: 9 }))).toEqual([1]);
+  });
+
+  it('lists none where both ends have handles, and none of a closed spline, which has no ends', () => {
+    expect(endsWithoutHandle(spline(HANDLED))).toEqual([]);
+    expect(endsWithoutHandle(spline({ type: 'closed' }))).toEqual([]);
+  });
+});
+
+describe('entityPoints of a spline', () => {
+  it('lists the fit points, then the handles, as the kernel counts the points of a spline', () => {
+    expect(entityPoints(spline(OPEN))).toEqual([1, 2, 3]);
+    expect(entityPoints(spline(HANDLED))).toEqual([1, 2, 3, 8, 9]);
+    expect(entityPoints(spline({ type: 'closed' }))).toEqual([1, 2, 3]);
+  });
+});
+
+describe('letsGoOf', () => {
+  it('lets a spline go of its handles, whose ends become natural', () => {
+    expect(letsGoOf(new Set([8, 9]), spline(HANDLED))).toBe(true);
+  });
+
+  it('counts the fit points left of a spline, not its handles', () => {
+    expect(letsGoOf(new Set([2]), spline(HANDLED))).toBe(true);
+    // One fit point left: the handles do not make up for the missing ones.
+    expect(letsGoOf(new Set([1, 2]), spline(HANDLED))).toBe(false);
+  });
+
+  it('keeps every point of a line, and none of a point entity', () => {
+    expect(letsGoOf(new Set([2]), { type: 'line', start: 1, end: 2 })).toBe(false);
+    expect(letsGoOf(new Set([1]), { type: 'point', point: 1 })).toBe(true);
   });
 });
 

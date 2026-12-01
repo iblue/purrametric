@@ -137,6 +137,8 @@ export interface UiState {
   readonly gridSnap: boolean;
   /** Whether a line from an anchor in a sketch snaps to the angle raster. */
   readonly angleRaster: boolean;
+  /** Whether the open sketch shows the curvature combs of its splines. */
+  readonly sketchComb: boolean;
   /** The selection field of the open page that receives picks, or none. */
   readonly activeField: string | null;
   /**
@@ -233,6 +235,14 @@ export const EVALUATE_TOOLS: readonly EvaluateTool[] = [
   'appearance',
   'xray',
 ];
+
+/**
+ * The tool of the Evaluate tab whose panel takes the left column, or none: the chosen tool while the Evaluate tab is in
+ * front.
+ */
+export function shownEvaluateTool(state: Pick<UiState, 'commandTab' | 'evaluateTool'>): EvaluateTool | null {
+  return state.commandTab === 'evaluate' ? state.evaluateTool : null;
+}
 
 /** Whether a value, e.g. one read back from storage, names a tool of the Evaluate tab. */
 export function isEvaluateTool(value: unknown): value is EvaluateTool {
@@ -416,6 +426,7 @@ export function createUiStore(
     gridShown: false,
     gridSnap: false,
     angleRaster: false,
+    sketchComb: false,
     activeField: null,
     allConnectors: false,
     basePlanesShown: recalled?.basePlanesShown ?? false,

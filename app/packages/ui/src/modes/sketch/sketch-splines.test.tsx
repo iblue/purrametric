@@ -1,0 +1,211 @@
+// @vitest-environment jsdom
+import type { ScriptedAnswer } from '@purrametric/kernel-client/testing';
+import type {
+  Request,
+  Revived,
+  SketchEntityView,
+  SketchPointView,
+  SketchView,
+  SplineEndsSpec,
+} from '@purrametric/protocol';
+import { MODEL_MODE } from '@purrametric/store';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { answer, renderShell, ViewerDouble } from '../../components/shell.fixture';
+import { DEFAULT_EVALUATE_SETTINGS } from '../../evaluate/settings';
+import { type MessageKey, translate } from '../../i18n/i18n';
+import { SKETCH_COMB, sketchCombQuery } from './sketch-comb';
+import { TEST_SKETCH } from './sketch.fixture';
+
+afterEach(cleanup);
+
+/** A text in English, the language the tests render in. */
+function t(key: MessageKey): string {
+  return translate('en', key);
+}
+
+/** The spline of the opened sketch, through the points 61, 62 and 63, with a handle 64 at its start. */
+const SPLINE = 60;
+
+/** The line of the opened sketch, from 61 to 63. */
+const LINE = 65;
+
+/** The second spline of the opened sketch, through 61 and 63, with handles at both ends. */
+const HANDLED_SPLINE = 66;
+
+/** A spline of the user on points, as the kernel sends it. */
+function spline(name: number, points: number[], ends: SplineEndsSpec<number>): SketchEntityView {
+  return {
+    name,
+    geometry: { type: 'interpolatingSpline', points, ends, nodes: null },
+    construction: false,
+    defined: false,
+    polylines: [],
+    derivation: null,
+  };
+}
+
+/** A point of the user on the x axis, as the kernel sends it. */
+function point(name: number, x: number): SketchPointView {
+  return { name, position: [x, 0, 0], defined: false, derivation: null };
+}
+
+/** The test kernel, whose opened sketch holds the two splines and the line. */
+function withSplines(request: Request): ScriptedAnswer {
+  const answered = answer(request);
+  if (request.body.type !== 'openSketch' || answered.kind !== 'ok' || answered.body.type !== 'sketch') {
+    return answered;
+  }
+  const sketch: SketchView = answered.body.sketch;
+  return {
+    ...answered,
+    body: {
+      ...answered.body,
+      sketch: {
+        ...sketch,
+        points: [...sketch.points, point(61, 0), point(62, 5), point(63, 10), point(64, -1), point(67, 11)],
+        entities: [
+          spline(SPLINE, [61, 62, 63], { type: 'open', start: 64, end: null }),
+          {
+            name: LINE,
+            geometry: { type: 'line', start: 61, end: 63 },
+            construction: false,
+            defined: false,
+            polylines: [],
+            derivation: null,
+          },
+          spline(HANDLED_SPLINE, [61, 63], { type: 'open', start: 64, end: 67 }),
+        ],
+      },
+    },
+  };
+}
+
+/** Chooses a tool of the Evaluate tab by its command, and goes back to the Features tab, which hides its panel. */
+function chooseEvaluateTool(label: MessageKey): void {
+  fireEvent.click(screen.getByRole('tab', { name: t('tab.evaluate') }));
+  fireEvent.click(commandButton(label));
+  fireEvent.click(screen.getByRole('tab', { name: t('tab.features') }));
+}
+
+/**
+ * Opens the sketch with the splines in the shell, with a viewer double, after doing `before` in the model, if given.
+ */
+async function openSketch({ before }: { readonly before?: () => void } = {}) {
+  const viewer = new ViewerDouble();
+  const rendered = renderShell({ languages: ['en'], viewer, answer: withSplines });
+  await waitFor(() => expect(rendered.app.store.getState().part).not.toBeNull());
+  before?.();
+  fireEvent.doubleClick(await screen.findByText(`${t('token.Sketch')} 1`));
+  await waitFor(() => expect(rendered.app.store.getState().sketch?.entities).toHaveLength(3));
+  return { ...rendered, viewer };
+}
+
+/** The button of a command in the command toolbar. */
+function commandButton(label: MessageKey): HTMLElement {
+  const [button] = screen.getAllByRole('button', { name: t(label) });
+  if (button === undefined) {
+    throw new Error(`no button ${label}`);
+  }
+  return button;
+}
+
+describe('Show handles', () => {
+  it('is enabled for a selected open spline with an end without a handle, and shows each missing handle', async () => {
+    const { app, transport } = await openSketch();
+    const show = commandButton('command.showHandles');
+    expect(show.hasAttribute('disabled')).toBe(true);
+    // A line has no handles, and a spline with both of them needs none.
+    await act(async () => app.actions.select([LINE, HANDLED_SPLINE]));
+    expect(show.hasAttribute('disabled')).toBe(true);
+    await act(async () => app.actions.select([LINE, SPLINE, HANDLED_SPLINE]));
+    await waitFor(() => expect(show.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(show);
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
+      { type: 'showHandle', entity: { type: 'name', name: SPLINE }, end: { type: 'name', name: 63 } },
+    ]);
+  });
+});
+
+describe('the comb of the open sketch', () => {
+  it('combs the splines of the sketch while switched on, and draws their teeth', async () => {
+    const { transport, viewer } = await openSketch();
+    expect(transport.requestsOf('comb')).toEqual([]);
+    const comb = commandButton('command.sketchComb');
+    fireEvent.click(comb);
+    await waitFor(() =>
+      expect(transport.requestsOf('comb').at(-1)).toEqual({
+        type: 'comb',
+        view: 'Main',
+        objects: [SPLINE, HANDLED_SPLINE],
+        density: SKETCH_COMB.density,
+        lines: SKETCH_COMB.lines,
+        directions: SKETCH_COMB.directions,
+      }),
+    );
+    // Three teeth and the envelope of each spline.
+    await waitFor(() => expect(viewer.marks?.lines).toHaveLength(8));
+    fireEvent.click(comb);
+    await waitFor(() => expect(viewer.marks).toBeNull());
+  });
+
+  it('gives way to a panel of the Evaluate tab, which owns the marks of the view', async () => {
+    const { viewer, app } = await openSketch({ before: () => chooseEvaluateTool('command.measure') });
+    fireEvent.click(commandButton('command.sketchComb'));
+    await waitFor(() => expect(viewer.marks?.lines).toHaveLength(8));
+    // The tool chosen in the model shows its panel again on the Evaluate tab.
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.evaluate') }));
+    await waitFor(() => expect(viewer.marks).toBeNull());
+    expect(app.store.getState().evaluations.comb).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.sketch') }));
+    await waitFor(() => expect(viewer.marks?.lines).toHaveLength(8));
+  });
+});
+
+/** The test sketch with the open splines 90 and 91 through its points 1 and 2. */
+const TWO_SPLINES: Revived<SketchView> = {
+  ...TEST_SKETCH,
+  entities: [
+    ...TEST_SKETCH.entities,
+    {
+      name: 90,
+      geometry: {
+        type: 'interpolatingSpline',
+        points: [1, 2],
+        ends: { type: 'open', start: null, end: null },
+        nodes: null,
+      },
+      construction: false,
+      defined: false,
+      polylines: [],
+      derivation: null,
+    },
+    {
+      name: 91,
+      geometry: { type: 'interpolatingSpline', points: [2, 1], ends: { type: 'closed' }, nodes: null },
+      construction: true,
+      defined: false,
+      polylines: [],
+      derivation: null,
+    },
+  ],
+};
+
+describe('sketchCombQuery', () => {
+  it('asks the combs of the splines of the sketch alone, open or closed, with the default settings of the comb', () => {
+    expect(sketchCombQuery(MODEL_MODE, TWO_SPLINES)).toEqual({
+      type: 'comb',
+      view: 'Main',
+      objects: [90, 91],
+      density: DEFAULT_EVALUATE_SETTINGS.comb.density,
+      lines: DEFAULT_EVALUATE_SETTINGS.comb.lines,
+      directions: DEFAULT_EVALUATE_SETTINGS.comb.directions,
+    });
+  });
+
+  it('asks nothing of a sketch without a spline', () => {
+    expect(sketchCombQuery(MODEL_MODE, TEST_SKETCH)).toBeNull();
+  });
+});

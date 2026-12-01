@@ -25,6 +25,7 @@ import { Icon, type IconName } from '../icons';
 import { fieldBasePlanes, placementCommands, SPEC_NAMES } from '../features/registry';
 import { pickableIn } from '../features/pages';
 import { MODES } from '../modes/registry';
+import { SketchComb } from '../modes/sketch/sketch-comb';
 import { framePlanesAsBase } from '../modes/sketch/sketch-model';
 import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
@@ -636,6 +637,7 @@ export function Viewport() {
       {unavailable && <div className="viewport-missing">{t('viewport.unavailable')}</div>}
       <Hud />
       <ShownAnalyses />
+      <SketchComb />
       <Confirm />
       <ConnectionBanner />
       <Toasts />

@@ -24,7 +24,7 @@ import {
 } from '../modes/sketch/constraints';
 import { SPATIAL_TOOLS } from '../modes/sketch/tool-registry';
 import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
-import { derivationOps, derivationSources, deletionOps } from '../modes/sketch/selection-ops';
+import { derivationOps, derivationSources, deletionOps, handleOps } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
 import {
@@ -280,6 +280,11 @@ function deletable({ state }: CommandContext): readonly Op[] {
   return state.sketch ? deletionOps(state.selection, lookupSketch(state.sketch)) : [];
 }
 
+/** The operations that show the missing handles of the open splines among the open sketch's selection. */
+function handles({ state }: CommandContext): readonly Op[] {
+  return state.sketch ? handleOps(state.selection, lookupSketch(state.sketch)) : [];
+}
+
 /** The operation that takes the objects of the model among the open sketch's selection into it by a derivation. */
 function derivation(kind: DerivationKindSpec, { state, uiState }: CommandContext): readonly Op[] {
   const lookup = openLookup(state);
@@ -355,6 +360,24 @@ const SKETCH_COMMANDS: readonly Command[] = [
     enabled: inPlanarSketch,
     active: ({ uiState }) => uiState.angleRaster,
     run: ({ ui, uiState }) => ui.setState({ angleRaster: !uiState.angleRaster }),
+  }),
+  command({
+    id: 'sketchComb',
+    icon: 'comb',
+    label: 'command.sketchComb',
+    tip: 'tip.sketchComb',
+    enabled: inSketch,
+    active: ({ uiState }) => uiState.sketchComb,
+    run: ({ ui, uiState }) => ui.setState({ sketchComb: !uiState.sketchComb }),
+  }),
+  command({
+    id: 'showHandles',
+    icon: 'tangent',
+    label: 'command.showHandles',
+    tip: 'tip.showHandles',
+    enabled: (context) => inSketch(context) && handles(context).length > 0,
+    // All handles of one command are one batch: one step of the sketch's history.
+    run: (context) => void context.app.actions.editSketch(handles(context)),
   }),
   ...CONSTRAINT_COMMANDS,
   command({
@@ -897,9 +920,11 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'offsetEntities',
     'silhouetteEntities',
     'intersectionPoints',
+    'showHandles',
     'construction',
     'grid',
     'angleRaster',
+    'sketchComb',
     'deleteSelection',
   ],
 };

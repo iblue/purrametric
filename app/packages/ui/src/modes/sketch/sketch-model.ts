@@ -158,7 +158,42 @@ export interface TextView {
   readonly geometry: Extract<ViewGeometry, { readonly type: 'text' }>;
 }
 
-/** The points an entity is built on, in the order of its geometry. */
+/** The geometry of a spline through fit points as the kernel sends it. */
+export type SplineGeometry = Extract<ViewGeometry, { readonly type: 'interpolatingSpline' }>;
+
+/**
+ * The handle points of a spline, at its first, then its last fit point, as far as it has them; none for a closed
+ * spline, whose ends are joined smoothly.
+ *
+ * # Cost
+ * O(1).
+ */
+export function splineHandles(geometry: SplineGeometry): readonly NameId[] {
+  const { ends } = geometry;
+  return ends.type === 'closed' ? [] : [ends.start, ends.end].filter((handle) => handle !== null);
+}
+
+/**
+ * The ends of an open spline that have no handle point, as the fit points there: the first, then the last; none for a
+ * closed spline.
+ *
+ * # Cost
+ * O(1).
+ */
+export function endsWithoutHandle(geometry: SplineGeometry): readonly NameId[] {
+  const { ends, points } = geometry;
+  if (ends.type === 'closed') {
+    return [];
+  }
+  const first = ends.start === null ? points[0] : undefined;
+  const last = ends.end === null ? points[points.length - 1] : undefined;
+  return [first, last].filter((point) => point !== undefined);
+}
+
+/**
+ * The points an entity is built on, in the order of its geometry: of a spline its fit points, then its handle points,
+ * as the kernel counts them.
+ */
 export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
   switch (geometry.type) {
     case 'point':
@@ -174,7 +209,7 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
     case 'ellipticalArc':
       return [geometry.center, geometry.major, geometry.minor, geometry.start, geometry.mid, geometry.end];
     case 'interpolatingSpline':
-      return geometry.points;
+      return [...geometry.points, ...splineHandles(geometry)];
     case 'text':
       return [geometry.origin, geometry.top];
     case 'fixedCurve':
@@ -211,8 +246,8 @@ export const CLOSED_SPLINE_POINTS = 3;
 
 /**
  * Whether an entity lets go of points that are deleted, as the kernel decides it for `removePoint`: a spline does as
- * long as enough fit points are left to go on through; a point entity is nothing besides its point and is deleted with
- * it; every other kind needs each of its points.
+ * long as enough fit points are left to go on through, and always of its handles, without which its ends are natural;
+ * a point entity is nothing besides its point and is deleted with it; every other kind needs each of its points.
  *
  * # Cost
  * O(points of the entity).
@@ -223,8 +258,10 @@ export function letsGoOf(points: ReadonlySet<NameId>, geometry: ViewGeometry): b
   switch (geometry.type) {
     case 'point':
       return true;
-    case 'interpolatingSpline':
-      return left >= (geometry.ends.type === 'closed' ? CLOSED_SPLINE_POINTS : OPEN_SPLINE_POINTS);
+    case 'interpolatingSpline': {
+      const fitLeft = geometry.points.filter((point) => !points.has(point)).length;
+      return fitLeft >= (geometry.ends.type === 'closed' ? CLOSED_SPLINE_POINTS : OPEN_SPLINE_POINTS);
+    }
     case 'line':
     case 'circle':
     case 'arc':

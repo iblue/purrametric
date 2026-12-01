@@ -21,7 +21,7 @@ import { DraftPanel } from './evaluate/DraftPanel';
 import { MeasurePanel } from './evaluate/MeasurePanel';
 import { SectionPanel } from './evaluate/SectionPanel';
 import { ZebraPanel } from './evaluate/ZebraPanel';
-import type { EvaluateTool } from '../ui-store';
+import { type EvaluateTool, shownEvaluateTool } from '../ui-store';
 
 type LeftTab = 'tree' | 'pm';
 
@@ -89,7 +89,7 @@ export function LeftPanel() {
   const tab: LeftTab = choice?.inModel === inModel && choice.asking === asking ? choice.tab : inModel ? 'tree' : 'pm';
   const setTab = (chosen: LeftTab) => setChoice({ inModel, asking, tab: chosen });
   const debugging = useUi((state) => state.commandTab === 'debug');
-  const tool = useUi((state) => (state.commandTab === 'evaluate' ? state.evaluateTool : null));
+  const tool = useUi(shownEvaluateTool);
   const width = useUi((state) => state.panels.leftWidth);
   const style = panelStyle('--left-width', width);
   if (debugging) {

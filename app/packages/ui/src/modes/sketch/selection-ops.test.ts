@@ -2,7 +2,7 @@ import type { NameId, Revived, SketchView, SplineEndsSpec } from '@purrametric/p
 import type { Op } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import { derivationOps, deletionOps } from './selection-ops';
+import { derivationOps, deletionOps, handleOps } from './selection-ops';
 import { lookupSketch, type SketchLookup } from './sketch-model';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_OUTSIDE, TEST_SKETCH } from './sketch.fixture';
 
@@ -204,5 +204,75 @@ describe('derivationOps', () => {
 
   it('takes nothing from a selection of the sketch alone', () => {
     expect(derivationOps([LINE_1, 13], MODEL_LOOKUP, { type: 'convert' }, false)).toEqual([]);
+  });
+});
+
+/** The operation that shows the handle of spline 510 at its end point `end`. */
+function shown(end: NameId): Op {
+  return { type: 'showHandle', entity: { type: 'name', name: 510 }, end: { type: 'name', name: end } };
+}
+
+/**
+ * The test sketch with spline 510 with a handle 503 at its start 500, held by the leg 511 from 500 to 503, as the kernel
+ * shows a handle.
+ */
+function withHandle(): SketchLookup {
+  const lookup = withSpline({ type: 'open', start: 503, end: null });
+  return lookupSketch(
+    {
+      ...lookup.sketch,
+      points: [...lookup.sketch.points, pointAt(503, -1)],
+      entities: [
+        ...lookup.sketch.entities,
+        {
+          name: 511,
+          geometry: { type: 'line', start: 500, end: 503 },
+          construction: true,
+          defined: false,
+          polylines: [],
+          derivation: null,
+        },
+      ],
+    },
+    TEST_OUTSIDE,
+  );
+}
+
+describe('handleOps', () => {
+  it('shows a handle at each end of a selected open spline, the start first', () => {
+    expect(handleOps([510], withSpline({ type: 'open', start: null, end: null }))).toEqual([shown(500), shown(5)]);
+  });
+
+  it('shows only the handles that are missing', () => {
+    expect(handleOps([510], withHandle())).toEqual([shown(5)]);
+    expect(handleOps([510], withSpline({ type: 'open', start: 503, end: 504 }))).toEqual([]);
+  });
+
+  it('shows none of a closed spline, which has no ends', () => {
+    expect(handleOps([510], withSpline({ type: 'closed' }))).toEqual([]);
+  });
+
+  it('takes splines only: no other entity, no point, no object of the model', () => {
+    const lookup = withSpline({ type: 'open', start: null, end: null });
+    expect(handleOps([LINE_1, 500, 13, MODEL.line], lookup)).toEqual([]);
+    expect(handleOps([LINE_1, 510], lookup)).toEqual([shown(500), shown(5)]);
+  });
+});
+
+describe('deletionOps of a handle', () => {
+  it('deletes a handle with its leg, after which the spline lets go of it', () => {
+    expect(deletionOps([503, 511], withHandle())).toEqual([
+      { type: 'removeEntity', entity: { type: 'name', name: 511 } },
+      removed(503),
+    ]);
+  });
+
+  it('keeps a handle and the end it is on while its leg needs them, as both ends of a line', () => {
+    expect(deletionOps([503], withHandle())).toEqual([]);
+    expect(deletionOps([500], withHandle())).toEqual([]);
+    expect(deletionOps([500, 511], withHandle())).toEqual([
+      { type: 'removeEntity', entity: { type: 'name', name: 511 } },
+      removed(500),
+    ]);
   });
 });

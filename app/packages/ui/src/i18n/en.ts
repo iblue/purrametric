@@ -401,6 +401,12 @@ export const en = {
   'command.angleRaster': 'Angle raster',
   'tip.grid': 'Show a grid in the sketch and snap free positions to it.',
   'tip.angleRaster': 'Snap lines to steps of 15° from their start. Makes no relation.',
+  'command.sketchComb': 'Curvature comb',
+  'tip.sketchComb': 'Show the curvature along the splines of the sketch as a comb, as they change.',
+  'command.showHandles': 'Show handles',
+  'tip.showHandles':
+    'Give the ends of the selected splines handles: points that set the direction and size of the tangent there, ' +
+    'joined to the end by a construction line. The spline keeps its shape.',
   'sketch.grid': 'Show the grid',
   'sketch.polygonSides': 'Sides',
   'sketch.filletRadius': 'Radius',

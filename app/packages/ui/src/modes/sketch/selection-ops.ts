@@ -1,9 +1,10 @@
-// The operations on a selection of the open sketch besides its constraints: deleting what can be deleted, and taking
-// objects of the model before the sketch into it (Convert Entities, Offset Entities, Intersection).
+// The operations on a selection of the open sketch besides its constraints: deleting what can be deleted, showing the
+// handles of splines, and taking objects of the model before the sketch into it (Convert Entities, Offset Entities,
+// Intersection).
 import type { DerivationKindSpec, NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
-import { entityPoints, isPlane, letsGoOf, outsideKind, type SketchLookup } from './sketch-model';
+import { endsWithoutHandle, entityPoints, isPlane, letsGoOf, outsideKind, type SketchLookup } from './sketch-model';
 
 /**
  * The operations that delete the entities, constraints and points of the open sketch among the selection. An entity or
@@ -53,6 +54,23 @@ export function deletionOps(selection: readonly NameId[], lookup: SketchLookup):
     ...[...derivations].map((derivation): Op => ({ type: 'removeDerivation', derivation: named(derivation) })),
     ...[...points].filter(isDeletable).map((point): Op => ({ type: 'removePoint', point: named(point) })),
   ];
+}
+
+/**
+ * The operations that show the handles of the splines among the selection: one per end of an open spline that has no
+ * handle point yet, named by the fit point there. The kernel puts each handle where the derivative at its end is now,
+ * with its leg, so that the spline keeps its shape. None if the selection holds no such spline.
+ *
+ * # Cost
+ * O(selection).
+ */
+export function handleOps(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
+  return selection.flatMap((name) => {
+    const geometry = lookup.entity(name)?.geometry;
+    return geometry?.type === 'interpolatingSpline'
+      ? endsWithoutHandle(geometry).map((end): Op => ({ type: 'showHandle', entity: named(name), end: named(end) }))
+      : [];
+  });
 }
 
 /**
