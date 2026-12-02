@@ -92,7 +92,10 @@ pub struct RegularRange {
 /// # Cost
 /// 24 bytes per control point, 8 per weight, both knot vectors, 64 bytes of transitions and the cache of the regular
 /// range: about 2.8 KB for a bicubic surface with 10 × 10 control points, 3.6 KB rational. Once a bound over a region
-/// is asked, 200 bytes per pair of knots for the values kept per pair of knot intervals ([`KeptSpan`]): about 39 KB
+/// is asked, 224 bytes per pair of knots for the values kept per pair of knot intervals ([`KeptSpan`]), and per pair of
+/// knot intervals a bound has met its points in Bernstein form, 32 bytes per point (512 for bicubic); once a bound
+/// reaches into the extension, 16 bytes per knot along that side and per knot interval met the data of the side
+/// ([`KeptSide`], 320 bytes for bicubic): about 44 KB
 /// for that surface. Behind the `Arc` of [`Surface::Nurbs`].
 #[derive(Clone, Debug)]
 pub struct NurbsSurface {
@@ -103,24 +106,33 @@ pub struct NurbsSurface {
     poles: [bool; 4],
     transitions: [[Option<f64>; 2]; 2],
     regular: Cache<RegularRange>,
-    /// Per pair of knot intervals what the bounds over a region take from it where it lies whole in the region, kept
-    /// from one region to the next ([`NurbsSurface::kept`]): the table on first use, an entry when it is first asked
-    /// for. Index su · (knots of v) + sv for the intervals that start at the knots su and sv.
+    /// Per pair of knot intervals what the bounds over a region take from it, its piece in Bernstein form and the values
+    /// of the bounds where it lies whole in the region, kept from one region to the next ([`NurbsSurface::kept`]): the
+    /// table on first use, an entry when it is first asked for. Index su · (knots of v) + sv for the intervals that
+    /// start at the knots su and sv.
     spans: Cache<Box<[KeptSpan]>>,
+    /// Per side of the range of the knots (in the order of [`SurfaceSide`]) and knot interval along it, the data of the
+    /// side the extension across it is made of ([`NurbsSurface::side_data`]): the table of a side on first use, an
+    /// entry when it is first asked for. Index the knot the interval starts at.
+    sides: [Cache<Box<[Cache<KeptSide>]>>; 4],
 }
 
-/// What the bounds of a NURBS surface over a region take from one pair of knot intervals that lies whole in the
-/// region: each a function of the control points of that piece alone, so the same for every region that holds the
-/// piece whole. A region of a search holds hundreds of pieces whole and cuts those at its border; without these
-/// values every question extracted every piece anew.
+/// What the bounds of a NURBS surface over a region take from one pair of knot intervals: the piece in Bernstein form,
+/// which every bound over a region that meets the piece starts from, and the values of the bounds where the region
+/// holds the piece whole. Each is a function of the control points of that piece alone, so the same for every region.
+/// A region of a search holds hundreds of pieces whole and cuts those at its border, and the searches of many questions
+/// about one surface meet the same pieces; without these values every question extracted every piece anew.
 ///
-/// Invariant: a value present is the one the bound computes for the whole piece. Established by the bounds, which
-/// build it on first use.
+/// Invariant: a value present is the one its bound computes for the piece; `bernstein` holds the (p + 1)(q + 1)
+/// points and weights of the piece over its knot intervals as [`NurbsSurface::interval_patch`] lays them out.
+/// Established by the bounds and the extraction, which build them on first use.
 ///
 /// # Cost
-/// 200 bytes: four values with a word of state each.
+/// 224 bytes: five values with a word of state each; once the piece is extracted, 32 bytes per point of it.
 #[derive(Clone, Debug, Default)]
 struct KeptSpan {
+    /// The points and weights of the piece in Bernstein form, row by row as in a [`Patch`].
+    bernstein: Cache<Box<[(Vec3, f64)]>>,
     /// The box of the Bézier points of the piece ([`SurfaceEval::bounding_box`]).
     hull: Cache<Box3>,
     /// The cone of the coefficients of the numerator of its normal ([`SurfaceEval::normal_cone`]).
@@ -134,6 +146,22 @@ struct KeptSpan {
 
 /// The bounds of the mixed derivatives of one piece: four of the third order, five of the fourth.
 type HigherPieceBounds = ([UpperBound; 4], [UpperBound; 5]);
+
+/// The data of one side of the range of the knots along one knot interval of the other direction in Bernstein form, as
+/// [`NurbsSurface::side_data`] gives them: per coefficient the three polynomials B, D, E the extension across the side
+/// is made of and their common weight, and the degree. A function of the control points near that side alone, so the
+/// same for every piece of the extension along the interval.
+///
+/// Invariant: `data` and `weights` have degree + 1 entries. Established by [`NurbsSurface::kept_side`].
+///
+/// # Cost
+/// 80 bytes per coefficient: q + 1 coefficients, 3q + 1 for a rational surface.
+#[derive(Clone, Debug)]
+struct KeptSide {
+    data: Box<[[Vec3; 3]]>,
+    weights: Box<[f64]>,
+    degree: usize,
+}
 
 impl PartialEq for NurbsSurface {
     fn eq(&self, o: &NurbsSurface) -> bool {
@@ -231,6 +259,7 @@ impl NurbsSurface {
             transitions,
             regular: Cache::new(),
             spans: Cache::new(),
+            sides: Default::default(),
         };
         surface.check_regular()?;
         Ok(surface)
@@ -508,8 +537,12 @@ impl NurbsSurface {
         t
     }
 
-    /// The pieces of the knot intervals `su` × `sv` in Bernstein form: first in v for each of the p + 1 rows of
-    /// control points, then in u for each of the q + 1 results; homogeneous if rational.
+    /// The piece of the knot intervals `su` × `sv` in Bernstein form, homogeneous if rational: extracted on first use
+    /// ([`NurbsSurface::extracted_patch`]) and kept ([`KeptSpan`]), so that every later bound that meets the piece
+    /// copies it.
+    ///
+    /// # Cost
+    /// The first time the extraction and an allocation of 32 bytes per point; afterwards a copy of the points.
     fn interval_patch(&self, su: usize, sv: usize) -> Patch {
         let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
         let rational = self.is_rational();
@@ -517,6 +550,30 @@ impl NurbsSurface {
             Vec2::new(self.u_knots.knot(su as isize), self.v_knots.knot(sv as isize)),
             Vec2::new(self.u_knots.knot(su as isize + 1), self.v_knots.knot(sv as isize + 1)),
         );
+        let kept = self.kept_interval(su, sv).bernstein.get_or_build(|| {
+            let extracted = self.extracted_patch(su, sv, region);
+            let count = (p + 1) * (q + 1);
+            (0..count)
+                .map(|at| (extracted.points[at], extracted.weights[at]))
+                .collect()
+        });
+        let mut patch = Patch::new(p, q, region, rational);
+        for (at, &(point, weight)) in kept.iter().enumerate() {
+            patch.points[at] = point;
+            patch.weights[at] = weight;
+        }
+        patch
+    }
+
+    /// The piece of the knot intervals `su` × `sv` over `region` (their rectangle) in Bernstein form, extracted from the
+    /// control points: first in v for each of the p + 1 rows of control points, then in u for each of the q + 1
+    /// results; homogeneous if rational.
+    ///
+    /// # Cost
+    /// p + 1 extractions of degree q and q + 1 of degree p, on the stack.
+    fn extracted_patch(&self, su: usize, sv: usize, region: Box2) -> Patch {
+        let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
+        let rational = self.is_rational();
         let mut patch = Patch::new(p, q, region, rational);
         let first = su as isize - p as isize;
         let rows: [Segment<Vec3>; MAX_NURBS_DEGREE + 1] = std::array::from_fn(|r| {
@@ -543,6 +600,30 @@ impl NurbsSurface {
             }
         }
         patch
+    }
+
+    /// The data of the side at `end` across the direction `across` (0: the side is in u) along the knot interval `span`
+    /// of the other direction ([`NurbsSurface::side_data`]), computed on first use and kept ([`KeptSide`]), so that
+    /// every later piece of the extension along that interval takes them.
+    ///
+    /// # Preconditions
+    /// The direction is not periodic; `span` is a knot interval of the other direction.
+    ///
+    /// # Cost
+    /// The first time that of [`NurbsSurface::side_data`] and an allocation of 80 bytes per coefficient; afterwards
+    /// O(1).
+    fn kept_side(&self, across: usize, end: End, span: usize) -> &KeptSide {
+        let side = 2 * across + end.index();
+        let along = if across == 0 { &self.v_knots } else { &self.u_knots };
+        let table = self.sides[side].get_or_build(|| (0..along.knots().len()).map(|_| Cache::new()).collect());
+        table[span].get_or_build(|| {
+            let (data, weight, degree) = self.side_data(across, end, span);
+            KeptSide {
+                data: (0..=degree).map(|l| [data[0][l], data[1][l], data[2][l]]).collect(),
+                weights: weight[..=degree].into(),
+                degree,
+            }
+        })
     }
 
     /// The data of a side (B, D, E) as polynomials along a knot interval `span` of the other direction, in Bernstein
@@ -649,7 +730,8 @@ impl NurbsSurface {
             Kind::Interval(_) => unreachable!("an edge piece lies in the extension"),
         };
         let (rows, count) = extension_rows(piece.kind, piece, axis);
-        let (data, weight, degree) = self.side_data(across, end, span);
+        let side = self.kept_side(across, end, span);
+        let degree = side.degree;
         let along_knots = if across == 0 { &self.v_knots } else { &self.u_knots };
         let (a0, a1) = (along_knots.knot(span as isize), along_knots.knot(span as isize + 1));
         let (c0, c1) = match piece.kind {
@@ -668,15 +750,15 @@ impl NurbsSurface {
         };
         let mut patch = Patch::new(du, dv, region, rational);
         for (k, row) in rows.iter().enumerate().take(count) {
-            for l in 0..=degree {
-                let value = data[0][l] * row[0] + data[1][l] * row[1] + data[2][l] * row[2];
+            for (l, (data, &weight)) in side.data.iter().zip(side.weights.iter()).enumerate() {
+                let value = data[0] * row[0] + data[1] * row[1] + data[2] * row[2];
                 let at = if across == 0 {
                     patch.index(k, l)
                 } else {
                     patch.index(l, k)
                 };
                 patch.points[at] = value;
-                patch.weights[at] = weight[l];
+                patch.weights[at] = weight;
             }
         }
         patch
@@ -744,13 +826,24 @@ impl NurbsSurface {
             Kind::Transition(_) | Kind::Ray(_) => None,
         };
         let (su, sv) = (whole(pu, &self.u_knots)?, whole(pv, &self.v_knots)?);
+        Some(self.kept_interval(su, sv))
+    }
+
+    /// The values kept for the pair of knot intervals that start at the knots `su` and `sv` ([`KeptSpan`]).
+    ///
+    /// # Preconditions
+    /// `su` and `sv` are knot intervals of the surface.
+    ///
+    /// # Cost
+    /// O(1); the first call allocates the table, 224 bytes per pair of knots.
+    fn kept_interval(&self, su: usize, sv: usize) -> &KeptSpan {
         let across = self.v_knots.knots().len();
         let table = self.spans.get_or_build(|| {
             (0..self.u_knots.knots().len() * across)
                 .map(|_| KeptSpan::default())
                 .collect()
         });
-        Some(&table[su * across + sv])
+        &table[su * across + sv]
     }
 
     /// The piece of the surface over the pieces `pu` × `pv` in Bernstein form, cut to their parts.
@@ -802,11 +895,13 @@ impl NurbsSurface {
         patch.normal_coefficients(self.touched_poles(patch))
     }
 
-    /// Checks the regularity of every pair of knot intervals, halving where unproven.
+    /// Checks the regularity of every pair of knot intervals, halving where unproven. Extracts each piece without
+    /// keeping it: a surface is checked once when it is made, and only the pieces later bounds meet are kept.
     fn check_regular(&self) -> Result<(), NurbsError> {
-        for (su, _, _) in self.u_knots.intervals() {
-            for (sv, _, _) in self.v_knots.intervals() {
-                self.prove_regular(&self.interval_patch(su, sv), 0)?;
+        for (su, u0, u1) in self.u_knots.intervals() {
+            for (sv, v0, v1) in self.v_knots.intervals() {
+                let region = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+                self.prove_regular(&self.extracted_patch(su, sv, region), 0)?;
             }
         }
         Ok(())
@@ -1673,6 +1768,7 @@ impl SurfaceEval for NurbsSurface {
                 None => Cache::new(),
             },
             spans: Cache::new(),
+            sides: Default::default(),
         })))
     }
 }

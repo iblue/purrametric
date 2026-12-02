@@ -241,15 +241,18 @@ fn the_fourth_derivatives_are_the_differences_of_the_third() {
 
 #[test]
 fn the_bounds_over_a_region_do_not_depend_on_what_was_asked_before() {
-    // What a bound keeps for a pair of knot intervals that lies whole in a region is what every other region that
-    // holds the pair whole computes: a surface asked about one region answers the next as one never asked does, for
-    // regions that hold a piece whole, cut it, or end at its knot.
+    // What a surface keeps for a pair of knot intervals (its piece in Bernstein form, and the values of the bounds
+    // where a region holds it whole) and for a side of its extension along an interval is what every other region
+    // computes from it anew: a surface asked about one region answers the next as one never asked does, for regions
+    // that hold a piece whole, cut it, end at its knot, or reach into the extension across a side or a corner, also of
+    // a rational surface.
     let all = |s: &NurbsSurface, r: Box2| {
         (
             s.bounding_box(r),
             s.normal_cone(r),
             s.derivative_bounds(r),
             s.higher_derivative_bounds(r),
+            s.extents_along(r, &[Vec3::new(0.3, -0.5, 0.8)]),
         )
     };
     let waves = [
@@ -257,6 +260,15 @@ fn the_bounds_over_a_region_do_not_depend_on_what_was_asked_before() {
         region(0.25, 1.0, 0.0, 1.0),
         region(0.5, 1.0, 0.0, 1.0),
         region(0.5, 1.0, 0.25, 0.75),
+        region(-0.5, 0.25, 0.25, 0.75),
+        region(0.25, 0.75, 0.5, 1.4),
+        region(0.8, 1.3, 0.8, 1.3),
+    ];
+    let cylinders = [
+        region(0.0, 1.0, 0.0, 1.0),
+        region(0.25, 0.75, 0.0, 1.0),
+        region(-0.3, 0.5, 0.2, 0.6),
+        region(0.5, 1.2, 0.5, 1.5),
     ];
     // The tube is periodic in u over [0, 5]: a region a period on holds the same pieces.
     let tubes = [
@@ -276,6 +288,7 @@ fn the_bounds_over_a_region_do_not_depend_on_what_was_asked_before() {
         }
     };
     unasked(wave, &waves);
+    unasked(quarter_cylinder, &cylinders);
     unasked(tube, &tubes);
 }
 
