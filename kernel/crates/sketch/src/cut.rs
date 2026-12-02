@@ -576,7 +576,7 @@ impl Sketch {
                 }
             }
         }
-        let (hits, _) = intersections(&curves, 1)?;
+        let (hits, _) = intersections(&curves, 1, self.space())?;
         let mut cuts = Vec::with_capacity(hits.len());
         for h in &hits {
             let cut = |t| Cut {

@@ -17,7 +17,7 @@ use crate::curve::{EntityCurve, NamedCurve, PlacedCurve, placed_curve};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::graph::intersections;
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 
 /// A curve to offer points of, placed in the plane of the sketch.
 ///
@@ -249,7 +249,7 @@ fn crossings(
             },
         })
         .collect();
-    let (hits, _) = intersections(&arranged, inner.len())?;
+    let (hits, _) = intersections(&arranged, inner.len(), SketchSpace::Planar)?;
     Ok(hits
         .into_iter()
         .map(|hit| SnapPoint {

@@ -237,12 +237,54 @@ fn moved_locator() -> impl pm_naming::Locator {
     Nowhere
 }
 
+/// A point at `at` of the spatial sketch `s`, without solving.
+fn point_at(s: &mut Sketch, at: Vec3) -> SketchPointId {
+    s.insert_point(at).0
+}
+
+/// A line of the spatial sketch `s` from `a` to `b`, without solving.
+fn line_at(s: &mut Sketch, a: Vec3, b: Vec3) -> EntityId {
+    let (a, b) = (point_at(s, a), point_at(s, b));
+    line(s, a, b)
+}
+
 #[test]
-fn a_spatial_sketch_has_no_pieces() {
+fn a_spatial_sketch_cuts_its_curves_where_they_meet_in_space() {
+    // Along the line from (0, 0, 0) to (10, 0, 0): a line ends on it at x = 4, one crosses it at x = 6, and one passes
+    // 1 above it at x = 8, crossing it only seen from above. The line is cut at 4 and 6, into three pieces.
     let mut s = Sketch::new_spatial(crate::test_support::sketch_name(), crate::test_support::ground());
-    let (a, b) = (point(&mut s, 0.0, 0.0), point(&mut s, 10.0, 0.0));
-    line(&mut s, a, b);
-    let (c, d) = (point(&mut s, 4.0, -3.0), point(&mut s, 4.0, 3.0));
-    line(&mut s, c, d);
-    assert!(s.pieces().expect("pieces").is_empty());
+    let along = line_at(&mut s, Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0));
+    line_at(&mut s, Vec3::new(4.0, 0.0, 0.0), Vec3::new(4.0, 0.0, 5.0));
+    line_at(&mut s, Vec3::new(6.0, -3.0, 2.0), Vec3::new(6.0, 3.0, -2.0));
+    line_at(&mut s, Vec3::new(8.0, -3.0, 1.0), Vec3::new(8.0, 3.0, 1.0));
+    assert_eq!(ranges(&pieces_of(&s, along)), vec![(0.0, 4.0), (4.0, 6.0), (6.0, 10.0)]);
+}
+
+#[test]
+fn the_end_of_a_spline_on_a_line_in_space_cuts_the_line() {
+    // A control point spline in space whose first point lies at the middle of a line from (0, 0, 0) to (10, 0, 5): the
+    // line is cut there into two halves; the spline, which the line meets only at its end, stays whole.
+    let mut s = Sketch::new_spatial(crate::test_support::sketch_name(), crate::test_support::ground());
+    let half = Vec3::new(10.0, 0.0, 5.0).length() / 2.0;
+    let along = line_at(&mut s, Vec3::ZERO, Vec3::new(10.0, 0.0, 5.0));
+    let points = [
+        Vec3::new(5.0, 0.0, 2.5),
+        Vec3::new(5.0, 4.0, 6.0),
+        Vec3::new(2.0, 8.0, 7.0),
+        Vec3::new(0.0, 12.0, 3.0),
+    ]
+    .map(|at| point_at(&mut s, at));
+    let spline = entity(
+        &mut s,
+        EntityGeometry::ControlPointSpline(crate::entity::ControlPointSplineEntity {
+            points: points.to_vec(),
+            degree: 3,
+            closed: false,
+            knots: None,
+        }),
+    );
+    let cut = pieces_of(&s, along);
+    assert_eq!(cut.len(), 2, "{cut:?}");
+    assert!((cut[0].t1 - half).abs() < 1e-9, "{cut:?}");
+    assert!(pieces_of(&s, spline).is_empty());
 }

@@ -1,5 +1,5 @@
-//! The arrangement of the curves of a sketch: the curves cut at their intersections into a plane graph of nodes and
-//! edges. The regions take the graph without the edges that bound no area (bridges), the pieces of curves take every
+//! The arrangement of the curves of a sketch: the curves cut at their intersections into a graph of nodes and edges, a
+//! plane graph in a planar sketch. The regions take the graph without the edges that bound no area (bridges), the pieces of curves take every
 //! edge. The steps:
 //!
 //! 1. **Curves:** the curves the caller chooses, by entity; for the regions those of every entity that is no
@@ -7,10 +7,11 @@
 //!    stroke, named after the stroke. Besides the curves the caller may give marks: points that cut every curve they
 //!    lie on, as the point entities cut the curves into pieces.
 //! 2. **Intersections:** candidates are the pairs whose boxes (grown by the linear resolution) overlap, from a
-//!    [`BoxTree`], in the order of the entities. Every pair is intersected in the plane of the sketch
-//!    ([`GeometricAlgorithmsCurve::intersect_curve_in_plane`]: a line or a circle against another curve by the signed
-//!    distance) with the linear resolution as the tolerance; points (crossing or touching) and the ends of sections
-//!    lying on each other become intersection points with their parameter on both curves.
+//!    [`BoxTree`], in the order of the entities. Every pair is intersected with the linear resolution as the
+//!    tolerance, in the plane of a planar sketch ([`GeometricAlgorithmsCurve::intersect_curve_in_plane`]: a line or a
+//!    circle against another curve by the signed distance), in space in a spatial one
+//!    ([`GeometricAlgorithmsCurve::intersect_curve`]); points (crossing or touching) and the ends of sections lying on
+//!    each other become intersection points with their parameter on both curves.
 //! 3. **Nodes:** the end points of the curves (points of the sketch, and the ends of the strokes of texts, which are
 //!    no points of the sketch), the intersection points and the marks; two that lie at most the linear resolution
 //!    apart are one node (connected components). Its position is that of the sketch point with the smallest ID among
@@ -30,7 +31,7 @@ use std::f64::consts::FRAC_PI_2;
 use std::ops;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{CurveOverlap, DistanceCheck};
+use pm_geometric_algorithms::{CurveIntersection, CurveOverlap, DistanceCheck, IntersectionError};
 use pm_geometry::{Curve, CurveEval, representative_from, unroll};
 use pm_naming::Name;
 use pm_numerics::{
@@ -41,7 +42,7 @@ use pm_numerics::{
 use crate::curve::{EntityCurve, NamedCurve};
 use crate::error::SketchError;
 use crate::id::SketchPointId;
-use crate::sketch::Sketch;
+use crate::sketch::{Sketch, SketchSpace};
 
 /// An edge of the arrangement: a piece of a curve between two nodes, directed like its entity.
 ///
@@ -124,7 +125,7 @@ impl Sketch {
                 None => return Ok(Vec::new()),
             }
         }
-        let (hits, _) = intersections(&curves, 1)?;
+        let (hits, _) = intersections(&curves, 1, self.space())?;
         let mut points: Vec<EntityIntersection> = hits
             .iter()
             .map(|h| EntityIntersection {
@@ -180,7 +181,7 @@ impl Sketch {
     /// O(n log n) for the candidates of n curves, one intersection per candidate pair, O(k log k) for k points and
     /// marks, a query of a tree of the curves per node; the lists of curves, points and edges are allocated per call.
     pub(crate) fn cut_curves(&self, curves: Vec<NamedCurve>, marks: &[Vec3]) -> Result<Cuts, SketchError> {
-        let (hits, overlaps) = intersections(&curves, curves.len())?;
+        let (hits, overlaps) = intersections(&curves, curves.len(), self.space())?;
         let Passes {
             nodes,
             occurrences,
@@ -418,7 +419,8 @@ fn passes_through_nodes(curves: &[NamedCurve], nodes: &[Vec3], occurrences: &mut
 /// the sections lying on each other: all of them for the regions (`firsts` the number of curves), those of the first
 /// curve with the others for trimming (1, the hits then all have a = 0), those of the curves of a sketch with each
 /// other and with the curves after them for the points a pointer snaps to. A curve among the first that may cross
-/// itself is intersected with itself as well ([`self_hits`]): its hits have a = b, at two parameters of it.
+/// itself is intersected with itself as well ([`self_hits`]): its hits have a = b, at two parameters of it. The curves
+/// are intersected as the curves of a sketch of `space` ([`intersect_in`]).
 ///
 /// # Errors
 /// [`SketchError::IntersectionFailed`] with the names of the first pair whose intersection fails.
@@ -430,6 +432,7 @@ fn passes_through_nodes(curves: &[NamedCurve], nodes: &[Vec3], occurrences: &mut
 pub(crate) fn intersections(
     curves: &[NamedCurve],
     firsts: usize,
+    space: SketchSpace,
 ) -> Result<(Vec<Hit>, Vec<(usize, usize, pm_geometric_algorithms::CurveOverlap)>), SketchError> {
     let mut hits = Vec::new();
     let mut overlaps = Vec::new();
@@ -444,13 +447,12 @@ pub(crate) fn intersections(
                 continue;
             }
             let (ca, cb) = (&curves[i].curve, &curves[j].curve);
-            let x = ca
-                .curve
-                .intersect_curve_in_plane(&cb.curve, (ca.t0, ca.t1), (cb.t0, cb.t1), LINEAR_RESOLUTION, Vec3::Z)
-                .map_err(|_| SketchError::IntersectionFailed {
+            let x = intersect_in(space, &ca.curve, (ca.t0, ca.t1), &cb.curve, (cb.t0, cb.t1)).map_err(|_| {
+                SketchError::IntersectionFailed {
                     a: curves[i].name.clone(),
                     b: curves[j].name.clone(),
-                })?;
+                }
+            })?;
             for p in &x.points {
                 hits.push(Hit {
                     a: i,
@@ -473,7 +475,7 @@ pub(crate) fn intersections(
                 overlaps.push((i, j, *o));
             }
         }
-        for (t, s, position) in self_hits(&curves[i])? {
+        for (t, s, position) in self_hits(&curves[i], space)? {
             hits.push(Hit {
                 a: i,
                 b: i,
@@ -484,6 +486,30 @@ pub(crate) fn intersections(
         }
     }
     Ok((hits, overlaps))
+}
+
+/// The intersection of the curve `a` over `range_a` with `b` over `range_b` within the linear resolution, as the curves of
+/// a sketch of `space`: in the plane of a planar sketch, where all its curves lie
+/// ([`GeometricAlgorithmsCurve::intersect_curve_in_plane`], which tells apart close crossings the distance without a
+/// sign shows as one), in space for a spatial sketch ([`GeometricAlgorithmsCurve::intersect_curve`]), whose curves
+/// meet where they come within the resolution of each other.
+///
+/// # Errors
+/// Those of the intersection.
+///
+/// # Cost
+/// One intersection of two curves.
+fn intersect_in(
+    space: SketchSpace,
+    a: &Curve,
+    range_a: (f64, f64),
+    b: &Curve,
+    range_b: (f64, f64),
+) -> Result<CurveIntersection, IntersectionError> {
+    match space {
+        SketchSpace::Planar => a.intersect_curve_in_plane(b, range_a, range_b, LINEAR_RESOLUTION, Vec3::Z),
+        SketchSpace::Spatial => a.intersect_curve(b, range_a.0, range_a.1, range_b.0, range_b.1, LINEAR_RESOLUTION),
+    }
 }
 
 /// The most halvings of a piece of a curve while it is cut into pieces that do not cross themselves ([`self_hits`]):
@@ -505,7 +531,7 @@ const SIMPLE_PIECE_HALVINGS: usize = 20;
 /// # Cost
 /// For a spline its spans, a tangent cone per piece and per halving, and an intersection per pair of pieces whose
 /// boxes meet, mostly the neighbours; allocations of the pieces and their tree.
-fn self_hits(arranged: &NamedCurve) -> Result<Vec<(f64, f64, Vec3)>, SketchError> {
+fn self_hits(arranged: &NamedCurve, space: SketchSpace) -> Result<Vec<(f64, f64, Vec3)>, SketchError> {
     let EntityCurve { curve, t0, t1, .. } = &arranged.curve;
     let (t0, t1) = (*t0, *t1);
     match curve {
@@ -548,9 +574,8 @@ fn self_hits(arranged: &NamedCurve) -> Result<Vec<(f64, f64, Vec3)>, SketchError
                 continue;
             }
             let (range_k, range_l) = ((pieces[k], pieces[k + 1]), (pieces[l], pieces[l + 1]));
-            let x = curve
-                .intersect_curve_in_plane(curve, range_k, range_l, LINEAR_RESOLUTION, Vec3::Z)
-                .map_err(|_| SketchError::IntersectionFailed {
+            let x =
+                intersect_in(space, curve, range_k, curve, range_l).map_err(|_| SketchError::IntersectionFailed {
                     a: arranged.name.clone(),
                     b: arranged.name.clone(),
                 })?;

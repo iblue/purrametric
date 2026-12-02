@@ -1,5 +1,6 @@
-//! Pieces of curves: the curves of a planar sketch cut at every point of the sketch that lies on them, so that a field
-//! that takes pieces (the boundary of a fill) can take a curve between two such points.
+//! Pieces of curves: the curves of a sketch cut at every point of the sketch that lies on them, so that a field that
+//! takes pieces (the boundary of a fill) can take a curve between two such points. In a spatial sketch the curves meet
+//! where they come within the linear resolution of each other in space.
 //!
 //! **Rule.** A curve of an entity that is neither construction geometry nor a text is cut at every point inside its
 //! range where another such curve crosses or touches it, where another such curve ends on it, and where a point
@@ -36,10 +37,10 @@ use crate::curve::NamedCurve;
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
 use crate::id::EntityId;
-use crate::sketch::{Sketch, SketchSpace};
+use crate::sketch::Sketch;
 
-/// A piece of a curve of a planar sketch: the curve of an entity over the range between two neighbouring cuts, or a
-/// cut and an end of the entity (see the module).
+/// A piece of a curve of a sketch: the curve of an entity over the range between two neighbouring cuts, or a cut and an
+/// end of the entity (see the module).
 ///
 /// Invariant: `curve` is the curve of `entity` in the coordinates of the sketch; t0 < t1, the range lies in that of the
 /// entity, for a closed entity possibly across the start of its range (t1 beyond the end of the range by less than a
@@ -112,8 +113,8 @@ struct Unnamed {
 }
 
 impl Sketch {
-    /// The pieces of the curves of the solved sketch (see the module), by entity and along it. Empty for a spatial
-    /// sketch, whose curves are not intersected, as it has no regions.
+    /// The pieces of the curves of the solved sketch (see the module), by entity and along it, of a planar sketch as of
+    /// a spatial one.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve at its solved position;
@@ -123,10 +124,6 @@ impl Sketch {
     /// # Cost
     /// See the module.
     pub fn pieces(&self) -> Result<Vec<SketchPiece>, SketchError> {
-        match self.space() {
-            SketchSpace::Planar => {}
-            SketchSpace::Spatial => return Ok(Vec::new()),
-        }
         let mut curves = Vec::new();
         let mut entities = Vec::new();
         let mut marks: Vec<(Name, Vec3)> = Vec::new();
