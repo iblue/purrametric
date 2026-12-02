@@ -5,6 +5,7 @@ import type {
   BodyView,
   ComposedView,
   CurveDisplay,
+  EdgePieceView,
   FaceMesh,
   ModelViews,
   NameId,
@@ -72,6 +73,7 @@ export class ViewState {
       for (const plane of this.view.planes) names.add(plane.name);
       for (const point of this.view.points) names.add(point.name);
       for (const curve of this.view.curves) names.add(curve.name);
+      for (const piece of this.view.edgePieces) names.add(piece.name);
       this.objectNames = names;
     }
     return this.objectNames;
@@ -100,6 +102,11 @@ export class ViewState {
   /** The construction curves that are shown. */
   get curves(): readonly Revived<CurveDisplay>[] {
     return this.view.curves;
+  }
+
+  /** The pieces of the edges between the points sketches put on them, by edge and along it. */
+  get edgePieces(): readonly Revived<EdgePieceView>[] {
+    return this.view.edgePieces;
   }
 
   /** The cosmetic threads on the faces, with their holes. */

@@ -47,6 +47,7 @@ export function canStandOn(state: AppState, on: PickedObject): boolean {
     case 'plane':
       return main.planes.some((plane) => plane.name === on.name);
     case 'edge':
+    case 'edgePiece':
     case 'vertex':
     case 'region':
     case 'sketchCurve':

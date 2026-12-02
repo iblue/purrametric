@@ -980,6 +980,8 @@ enum KindFile {
     Curve,
     /// Added without a new version of the format, as the pieces of the curves of sketches.
     SketchPiece,
+    /// Added without a new version of the format, as the pieces of edges.
+    EdgePiece,
 }
 
 /// The plane a sketch lies on or a construction plane is offset from.
@@ -3024,6 +3026,7 @@ fn kind_file(kind: EntityKind) -> KindFile {
         EntityKind::Point => KindFile::Point,
         EntityKind::Curve => KindFile::Curve,
         EntityKind::SketchPiece => KindFile::SketchPiece,
+        EntityKind::EdgePiece => KindFile::EdgePiece,
     }
 }
 
@@ -3610,6 +3613,7 @@ impl NameReader<'_> {
             KindFile::Point => EntityKind::Point,
             KindFile::Curve => EntityKind::Curve,
             KindFile::SketchPiece => EntityKind::SketchPiece,
+            KindFile::EdgePiece => EntityKind::EdgePiece,
         };
         Ok(Reference::restore(kind, self.at(r.name)?))
     }

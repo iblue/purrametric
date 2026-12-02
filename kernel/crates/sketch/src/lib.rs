@@ -72,6 +72,7 @@ mod shape;
 mod sketch;
 mod snap_points;
 mod solve;
+mod sources;
 mod spline_edit;
 mod system;
 mod text;
@@ -94,6 +95,8 @@ mod continuity_tests;
 mod control_point_tests;
 #[cfg(test)]
 mod fixed_curve_tests;
+#[cfg(test)]
+mod sources_tests;
 #[cfg(test)]
 mod spatial_tests;
 
@@ -131,6 +134,7 @@ pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};
 pub use sketch::{FramePlane, Sketch, SketchSpace};
 pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, SourcePoints, snap_points};
 pub use solve::DragPull;
+pub use sources::PointOnSource;
 pub use text::{TEXT_HEIGHT_EM, TextContent, TextEntity, stroke_index, stroke_name};
 
 use pm_numerics::{ANGULAR_RESOLUTION, Comparison, SKETCH_RESOLUTION, SKETCH_TARGET, classify};

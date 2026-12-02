@@ -36,6 +36,7 @@ mod copies;
 mod delete_body;
 mod delete_face;
 mod derive;
+mod edge_piece;
 mod error;
 mod extend_surface;
 mod extrude;
@@ -78,6 +79,7 @@ pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use copies::{CopyOf, Creator};
 pub use delete_body::DeleteBodyFeature;
 pub use delete_face::{DeleteFaceFeature, DeleteFaceOption};
+pub use edge_piece::EdgePiece;
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
     OperationError, OperationFailure, OperationKind, ParameterError,
@@ -138,6 +140,8 @@ mod chamfer_tests;
 mod consumption_tests;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod edge_piece_tests;
 #[cfg(test)]
 mod extend_tests;
 #[cfg(test)]

@@ -49,12 +49,12 @@ const MIXED = 'mixed';
 
 /**
  * The kinds of objects that bound a fill or guide it: pieces of curves of sketches, where the curve under the pointer
- * is cut, else the curve, and edges of bodies.
+ * is cut, else the curve, and pieces of edges of bodies, where the edge under the pointer is cut, else the edge.
  */
-const CURVE_KINDS = ['sketchPiece', 'sketchCurve', 'edge'] as const;
+const CURVE_KINDS = ['sketchPiece', 'sketchCurve', 'edgePiece', 'edge'] as const;
 
 /**
- * The field of the boundary: edges, curves of sketches and pieces of them, in the order picked; a pick toggles one. A
+ * The field of the boundary: edges and curves of sketches and pieces of either, in the order picked; a pick toggles one. A
  * piece picked anew has `DEFAULT_CONTINUITY`, one that stays keeps its own.
  */
 const BOUNDARY: SelectionField<'meowNurbs'> = {
@@ -171,7 +171,7 @@ export function continuityTags(
 }
 
 /**
- * The parameters of a new fill: what the selection holds of curves of sketches, pieces of them and edges as its
+ * The parameters of a new fill: what the selection holds of edges and curves of sketches and pieces of either as its
  * boundary, in the order selected, each at `DEFAULT_CONTINUITY`, no guides, `DEFAULT_MEOW_STRENGTH`.
  *
  * # Preconditions
@@ -184,7 +184,7 @@ export function newMeowNurbs(state: AppState): MeowSpec {
     boundary: state.selection
       .filter((name) => {
         const kind = objects.get(name)?.kind;
-        return kind === 'sketchCurve' || kind === 'sketchPiece' || kind === 'edge';
+        return kind === 'sketchCurve' || kind === 'sketchPiece' || kind === 'edge' || kind === 'edgePiece';
       })
       .map((piece) => ({ piece, continuity: DEFAULT_CONTINUITY })),
     guides: [],

@@ -70,6 +70,7 @@ import { SelectorCube, type SelectorFace, selectorViewAt } from './view-selector
 const ALL_PICK_KINDS: readonly PickKind[] = [
   'face',
   'edge',
+  'edgePiece',
   'vertex',
   'region',
   'sketchCurve',

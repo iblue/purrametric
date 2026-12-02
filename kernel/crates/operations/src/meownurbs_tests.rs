@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 
 use pm_analysis::ContinuityTolerances;
 use pm_analysis::prelude::*;
-use pm_geometry::{Circle, Continuity, Curve, Frame, Line, Surface};
+use pm_geometry::{Circle, Continuity, Curve, CurveEval, Frame, Line, Surface};
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_oriented_geometry::prelude::*;
@@ -37,15 +37,23 @@ fn edge_near(world: &World, body: BodyId, point: Vec3) -> EdgeId {
         .expect("a body has edges")
 }
 
-/// An edge of a body as a piece at `continuity`.
-fn piece(edge: EdgeId, continuity: Continuity) -> MeowPiece {
+/// An edge of a body over the range `(t0, t1)` of its curve as a piece at `continuity`.
+fn piece(edge: EdgeId, (t0, t1): (f64, f64), continuity: Continuity) -> MeowPiece {
     MeowPiece {
         source: MeowSource::Edge {
             edge,
+            t0,
+            t1,
             source: Name::numbered(None, Token::Line, 99),
         },
         continuity,
     }
+}
+
+/// The whole edge of `world` as a piece at `continuity`.
+fn whole(world: &World, edge: EdgeId, continuity: Continuity) -> MeowPiece {
+    let e = world.edge(edge);
+    piece(edge, (e.t0(), e.t1()), continuity)
 }
 
 /// The line from a to b as a piece of a sketch, named by n.
@@ -80,7 +88,7 @@ fn the_tangent_cap_of_a_tube_knits_to_it_tangent() {
     let body = tube(&mut world, 1, 10.0, -20.0, 20.0);
     let rim = edge_near(&world, body, Vec3::new(10.0, 0.0, 0.0));
     let cap = world
-        .meow_fill(&[piece(rim, Continuity::G1)], &[], 0.0, named)
+        .meow_fill(&[whole(&world, rim, Continuity::G1)], &[], 0.0, named)
         .expect("a cap");
     let sheet = world.body(cap);
     assert_eq!((sheet.kind(), sheet.faces().count()), (BodyKind::Sheet, 1));
@@ -97,6 +105,74 @@ fn the_tangent_cap_of_a_tube_knits_to_it_tangent() {
     let measured = measured[0].as_ref().expect("measured");
     let angle = measured.max[1].expect("the angle is measured");
     assert!(angle < tolerances().angle, "the cap leaves the tube at {angle} rad");
+}
+
+#[test]
+fn a_piece_of_an_edge_bounds_a_fill_as_its_curve_over_the_range_does() {
+    // The upper half of the rim of a tube of radius 10, closed by its diameter: the half disc. The general case is the
+    // same half circle given as a curve; the piece of the edge gives the same face, its edge on the rim's circle over
+    // the range of the piece, ending where the range ends and not at the vertices of the rim.
+    let mut world = World::new();
+    let body = tube(&mut world, 1, 10.0, -20.0, 20.0);
+    let rim = edge_near(&world, body, Vec3::new(10.0, 0.0, 0.0));
+    let e = world.edge(rim);
+    let (t0, t1) = (e.t0() + 0.25 * TAU, e.t0() + 0.75 * TAU);
+    let circle = e.curve().clone();
+    let (a, b) = (circle.eval(t1), circle.eval(t0));
+    let diameter = line(a, b, 1);
+    let of_edge = world
+        .meow_fill(
+            &[piece(rim, (t0, t1), Continuity::G0), diameter.clone()],
+            &[],
+            0.0,
+            named,
+        )
+        .expect("a half disc");
+    let of_curve = world
+        .meow_fill(
+            &[
+                MeowPiece {
+                    source: MeowSource::Curve(BoundaryCurve {
+                        curve: circle,
+                        t0,
+                        t1,
+                        tol: LINEAR_RESOLUTION,
+                        source: Name::numbered(None, Token::Line, 98),
+                    }),
+                    continuity: Continuity::G0,
+                },
+                diameter,
+            ],
+            &[],
+            0.0,
+            named,
+        )
+        .expect("a half disc");
+    let area = |body: BodyId| {
+        world
+            .body(body)
+            .faces()
+            .next()
+            .expect("a face")
+            .area()
+            .expect("an area")
+    };
+    let half = 0.5 * std::f64::consts::PI * 100.0;
+    assert!((area(of_edge) - half).abs() < 1e-6, "{}", area(of_edge));
+    assert!((area(of_edge) - area(of_curve)).abs() < 1e-9);
+    let on_rim = world
+        .body(of_edge)
+        .edges()
+        .find(|edge| edge.curve() == world.edge(rim).curve())
+        .expect("the edge on the rim's circle");
+    assert_eq!((on_rim.t0(), on_rim.t1()), (t0, t1));
+    let rim_vertices: Vec<Vec3> = world.edge(rim).vertices().map(|v| v.point()).collect();
+    assert!(
+        on_rim
+            .vertices()
+            .all(|v| !rim_vertices.iter().any(|&p| p.coincides(v.point(), 1e-6))),
+        "the piece ends inside the rim"
+    );
 }
 
 #[test]

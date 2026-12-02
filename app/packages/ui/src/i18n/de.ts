@@ -793,7 +793,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'meowNurbs.section': 'meowNURBS',
   'meowNurbs.boundary': 'Grenze',
   'meowNurbs.boundaryHint':
-    'Kanten von Körpern und Kurven von Skizzen wählen, die sich um das zu füllende Loch zu einer Schleife schließen. Kurven einer Skizze und Kanten dürfen sie gemeinsam schließen.',
+    'Kanten von Körpern und Kurven von Skizzen wählen, die sich um das zu füllende Loch zu einer Schleife schließen. Kurven einer Skizze und Kanten dürfen sie gemeinsam schließen. Wo Punkte einer Skizze auf einer Kante oder Kurve liegen, wird das Stück zwischen ihnen gewählt.',
   'meowNurbs.continuity': 'Stetigkeit',
   'meowNurbs.allEdges': 'Alle Kanten',
   'meowNurbs.mixed': 'Gemischt',

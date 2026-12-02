@@ -18,6 +18,7 @@ import {
   debugValue,
   composedView,
   squareSketch,
+  straightEdgePiece,
   straightPiece,
 } from '../testing/fixtures';
 import { near } from '../testing/matchers';
@@ -152,6 +153,30 @@ describe('pick', () => {
     expect(pick(withCurve, [], null, curves, camera(TOP), screen(TOP, [0, 10, 20]), true, section)?.kind).not.toBe(
       'curve',
     );
+  });
+
+  it('takes the piece of an edge under the pointer where pieces of edges are asked for, an edge without pieces whole, else the edge', () => {
+    // The edge 26 along y = 10 of the top face is cut at x = 0 into the pieces 120 and 121.
+    const halves = [
+      straightEdgePiece(120, 26, [-10, 10, 20], [0, 10, 20]),
+      straightEdgePiece(121, 26, [0, 10, 20], [10, 10, 20]),
+    ];
+    const cut = geometryOf({ bodies: [body], faces, edgePieces: halves });
+    const pieces: ReadonlySet<PickKind> = new Set(['face', 'edgePiece', 'edge']);
+    const onPiece = screen(TOP, [5, 10 - 0.3, 20]);
+    expect(picked(pick(cut, [], null, pieces, camera(TOP), onPiece, true))).toBe('edgePiece 121');
+    expect(picked(pick(cut, [], null, pieces, camera(TOP), screen(TOP, [-5, 10 - 0.3, 20]), true))).toBe(
+      'edgePiece 120',
+    );
+    // The edge along y = −10 has no pieces: it is its own only piece.
+    expect(pick(cut, [], null, pieces, camera(TOP), screen(TOP, [5, -10 + 0.3, 20]), true)?.kind).toBe('edge');
+    // Where edges are asked for, the edge, as without pieces.
+    expect(picked(pick(cut, [], null, ALL, camera(TOP), onPiece, true))).toBe('edge 26');
+    // A piece is seen as its edge is: behind the front face, it is not taken.
+    const iso: CameraPose = { ...TOP, orientation: standardOrientation('isometric') };
+    const behind = [straightEdgePiece(122, 20, [-10, -10, 0], [-10, 0, 0])];
+    const hidden = geometryOf({ bodies: [body], faces, edgePieces: behind });
+    expect(pick(hidden, [], null, pieces, camera(iso), screen(iso, [-10, -5, 0]), true)?.kind).toBe('face');
   });
 
   it('prefers a vertex near the pointer to its edges', () => {

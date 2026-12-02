@@ -5234,6 +5234,99 @@ fn a_sketch_reports_the_pieces_of_its_curves_and_a_fill_takes_them_through_the_f
 }
 
 #[test]
+fn a_point_held_on_a_converted_edge_cuts_it_into_pieces_a_fill_takes_through_the_file() {
+    // The 20 × 10 block, 10 high, and a sketch on Top beside it: one edge of its bottom face converted, a point held on
+    // it. The model view reports the edge in two pieces; the two pieces and the other three edges of the bottom bound a
+    // fill, which the file keeps.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let bottom = views[0]
+        .faces
+        .iter()
+        .find(|f| ui.text(f.face).contains("· Start("))
+        .expect("the bottom face of the block")
+        .clone();
+    assert!(views[0].edge_pieces.is_empty(), "no sketch cuts an edge yet");
+    let cut = &bottom.edges[0];
+    ui.send(RequestBody::EndPreview);
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    ui.send(RequestBody::OpenSketch {
+        feature: inserted.features[2].name,
+        quality: None,
+    });
+    ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::Derive {
+                kind: pm_protocol::sketch::DerivationKindSpec::Convert,
+                sources: vec![cut.edge],
+                construction: true,
+            },
+            SketchOp::AddPoint { position: cut.middle },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::PointOnCurve {
+                    point: created(1),
+                    curve: SketchRef::Created { op: 0, index: 1 },
+                },
+            },
+        ],
+    });
+    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let pieces = &views[0].edge_pieces;
+    assert_eq!(pieces.len(), 2, "{pieces:?}");
+    assert!(pieces.iter().all(|p| p.edge == cut.edge));
+    assert!(
+        pieces.iter().all(|p| ui.text(p.name).contains("Piece Around")),
+        "{}",
+        ui.text(pieces[0].name)
+    );
+    let boundary: Vec<NameId> = pieces
+        .iter()
+        .map(|p| p.name)
+        .chain(bottom.edges[1..].iter().map(|e| e.edge))
+        .collect();
+    let spec = FeatureSpec::MeowNurbs {
+        boundary: boundary
+            .iter()
+            .map(|&piece| MeowPieceSpec {
+                piece,
+                continuity: ContinuityLevel::G0,
+            })
+            .collect(),
+        guides: Vec::new(),
+        strength: 0.5,
+    };
+    let (built, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    let fill = built.features.len() - 1;
+    assert_eq!(
+        built.features[fill].status,
+        FeatureStatus::Ok,
+        "{:?}",
+        built.features[fill].status
+    );
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(
+        content.contains(r#""kind":"EdgePiece""#),
+        "the boundary refers to pieces of an edge"
+    );
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features[fill].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
+#[test]
 fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
     // The contour of the 20 × 10 rectangle as a sheet of four sides, 10 high: an open box.
     let mut ui = Ui::new();

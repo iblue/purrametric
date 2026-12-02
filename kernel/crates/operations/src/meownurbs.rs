@@ -56,12 +56,22 @@ pub struct MeowPiece {
 }
 
 /// What a piece of the boundary of a meowNURBS fill is.
+///
+/// Invariant: the range of an edge lies in that of the edge, t0 < t1, for a ring edge on a periodic curve possibly
+/// across the start of its range. Established by the caller.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MeowSource {
-    /// An edge of a body, with the name of what it is taken from.
+    /// An edge of a body over a range of its curve, with the name of what it is taken from: the whole edge over its own
+    /// range, or a piece of it. An end of the range at an end of the range of the edge is the vertex there; any
+    /// other end is a point of the edge's curve within the edge's tolerance. The faces of the edge are those of the
+    /// piece.
     Edge {
         /// The edge.
         edge: EdgeId,
+        /// The start of the range on the curve of the edge.
+        t0: f64,
+        /// The end of the range.
+        t1: f64,
         /// The name the new edge is made of and an error names.
         source: Name,
     },
@@ -252,7 +262,7 @@ pub(crate) fn meow_fill(
 fn part_of(world: &World, piece: &MeowPiece) -> Part {
     let continuity = piece.continuity;
     match &piece.source {
-        MeowSource::Edge { edge, source } => edge_part(world, *edge, source.clone(), continuity),
+        MeowSource::Edge { edge, t0, t1, source } => edge_part(world, *edge, (*t0, *t1), source.clone(), continuity),
         MeowSource::Curve(c) => {
             let end = |t: f64| End {
                 point: c.curve.eval(t),
@@ -274,16 +284,25 @@ fn part_of(world: &World, piece: &MeowPiece) -> Part {
     }
 }
 
-/// The part of an edge of the world.
-fn edge_part(world: &World, edge: EdgeId, source: Name, continuity: Continuity) -> Part {
+/// The part of an edge of the world over the range `(t0, t1)` of its curve: an end at an end of the edge's range is
+/// the vertex there, any other a point of its curve.
+fn edge_part(world: &World, edge: EdgeId, (t0, t1): (f64, f64), source: Name, continuity: Continuity) -> Part {
     let e = world.edge(edge);
-    let end = |vertex: Option<pm_topology::VertexRef<'_>>, t: f64| match vertex {
-        Some(v) => End {
+    // The range of a piece starts where the edge does only where it was taken from the edge's own range.
+    let at_end = |t: f64, end: f64| {
+        compare_exact(
+            t,
+            end,
+            "an end of a range taken from the range of the edge, where it is that end",
+        ) == Ordering::Equal
+    };
+    let end = |vertex: Option<pm_topology::VertexRef<'_>>, t: f64, end: f64| match vertex {
+        Some(v) if at_end(t, end) => End {
             point: v.point(),
             vertex: Some(v.id()),
             tol: v.tolerance(),
         },
-        None => End {
+        _ => End {
             point: e.curve().eval(t),
             vertex: None,
             tol: e.tolerance(),
@@ -296,12 +315,12 @@ fn edge_part(world: &World, edge: EdgeId, source: Name, continuity: Continuity) 
     };
     Part {
         curve: e.curve().clone(),
-        t0: e.t0(),
-        t1: e.t1(),
+        t0,
+        t1,
         tol: e.tolerance(),
         source,
         continuity,
-        ends: [end(e.start(), e.t0()), end(e.end(), e.t1())],
+        ends: [end(e.start(), t0, e.t0()), end(e.end(), t1, e.t1())],
         edge: Some(edge),
         lane,
     }
@@ -368,7 +387,8 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) {
                                 .name()
                                 .cloned()
                                 .unwrap_or_else(|| parts[from].source.clone());
-                            parts.push(edge_part(world, e, source, continuity));
+                            let whole = (world.edge(e).t0(), world.edge(e).t1());
+                            parts.push(edge_part(world, e, whole, source, continuity));
                         }
                         break;
                     }

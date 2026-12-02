@@ -2,6 +2,7 @@
 import type { BodyView } from "./BodyView";
 import type { BoundsView } from "./BoundsView";
 import type { CurveDisplay } from "./CurveDisplay";
+import type { EdgePieceView } from "./EdgePieceView";
 import type { FaceLookView } from "./FaceLookView";
 import type { FaceMesh } from "./FaceMesh";
 import type { LookView } from "./LookView";
@@ -53,6 +54,11 @@ points: Array<PointDisplay>,
  * The construction curves of the state. Always complete; they are few.
  */
 curves: Array<CurveDisplay>, 
+/**
+ * The pieces of the edges of the state between the points sketches put on them, by edge and along it; none of an
+ * edge without such a point, which is its own only piece. Always complete; they are few.
+ */
+edgePieces: Array<EdgePieceView>, 
 /**
  * The cosmetic threads on the faces of the state, by the features that made them in the order of regeneration.
  * Always complete; threads are few, and their faces are names.

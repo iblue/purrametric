@@ -69,6 +69,9 @@ pub struct ModelView {
     pub points: Vec<PointDisplay>,
     /// The construction curves of the state. Always complete; they are few.
     pub curves: Vec<CurveDisplay>,
+    /// The pieces of the edges of the state between the points sketches put on them, by edge and along it; none of an
+    /// edge without such a point, which is its own only piece. Always complete; they are few.
+    pub edge_pieces: Vec<EdgePieceView>,
     /// The cosmetic threads on the faces of the state, by the features that made them in the order of regeneration.
     /// Always complete; threads are few, and their faces are names.
     pub threads: Vec<ThreadView>,
@@ -257,6 +260,24 @@ pub struct SketchPieceView {
     /// The entity it is a piece of.
     pub entity: NameId,
     /// Points along the piece from its start to its end in the direction of the entity: `x, y, z` per point, in world
+    /// coordinates.
+    pub polyline: F32Buffer,
+    /// The point of the piece in the middle of its range by parameter, in world coordinates, where the UI can show a
+    /// label of it.
+    pub middle: [f64; 3],
+}
+
+/// A piece of an edge of a body: the edge between two neighbouring points that sketches put on it, or such a point and
+/// an end of the edge, which a field that takes pieces picks in place of the edge.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EdgePieceView {
+    /// The piece.
+    pub name: NameId,
+    /// The edge it is a piece of.
+    pub edge: NameId,
+    /// Points along the piece from its start to its end in the direction of the edge: `x, y, z` per point, in world
     /// coordinates.
     pub polyline: F32Buffer,
     /// The point of the piece in the middle of its range by parameter, in world coordinates, where the UI can show a

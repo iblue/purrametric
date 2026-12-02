@@ -512,18 +512,34 @@ impl State {
     /// regions and pieces by walking the sketches whose names occur in `name`. Sorted by [`Located`], without
     /// duplicates. The candidates of a piece are the pieces and the entities that are their own only piece: those cut
     /// into pieces where they have cuts ([`Sketch::is_cut_into_pieces`]) that have none; a sketch whose pieces cannot
-    /// be formed offers none of either ([`State::piece_failure`] tells why).
+    /// be formed offers none of either ([`State::piece_failure`] tells why). The candidates of a piece of an edge are,
+    /// per edge that shares a root with `name`, its pieces ([`State::edge_pieces`]), or the edge itself where no sketch
+    /// cuts it, its own only piece.
     ///
     /// # Cost
     /// One lookup per root for faces, edges and vertices; O(bodies) for bodies; O(sketches) for sketches; O(planes)
     /// for planes; O(points) for points; O(curves) for curves; O(objects of the named sketches) for the objects of
     /// sketches; for pieces also the forming of the pieces of the named sketches on first use
-    /// ([`SketchEntry::pieces`]).
+    /// ([`SketchEntry::pieces`]); for pieces of edges the lookup of the edges and their pieces.
     pub fn candidates(&self, name: &Name, kind: EntityKind) -> Vec<Located> {
         let roots = name.roots();
         let shares = |other: &Name| other.roots().iter().any(|r| roots.contains(r));
         match kind {
             EntityKind::Face | EntityKind::Edge | EntityKind::Vertex => self.index.candidates(name, kind),
+            EntityKind::EdgePiece => {
+                let mut found = Vec::new();
+                for edge in self.index.candidates(name, EntityKind::Edge) {
+                    let Located::Edge(e) = edge else {
+                        unreachable!("the index lists edges under the kind of an edge")
+                    };
+                    match self.edge_pieces(e).len() {
+                        0 => found.push(edge),
+                        n => found.extend((0..n).map(|p| Located::EdgePiece(e, sketch_index(p)))),
+                    }
+                }
+                found.sort();
+                found
+            }
             EntityKind::Body => self
                 .bodies
                 .iter()
@@ -642,6 +658,7 @@ impl State {
             Located::SketchPoint(s, p) => self.sketch_at(s).sketch.point(p).name.clone(),
             Located::Region(s, r) => self.sketch_at(s).regions[r as usize].name.clone(),
             Located::SketchPiece(s, p) => self.sketch_at(s).piece(p).name.clone(),
+            Located::EdgePiece(e, p) => self.edge_piece(e, p).name,
             Located::Plane(p) => self.plane_at(p).name.clone(),
             Located::Point(p) => self.point_at(p).name.clone(),
             Located::Curve(c) => self.curve_at(c).name.clone(),
@@ -651,9 +668,10 @@ impl State {
     /// The living object with exactly the name `name`, if there is one.
     ///
     /// # Cost
-    /// One lookup in the index, else O(bodies), else O(planes + points + curves), else O(sketches) plus a lookup in the
-    /// named sketches; for a name of the form of a piece ([`SketchPiece::may_name`]) the forming of the pieces of the
-    /// named sketches on first use and O(pieces).
+    /// One lookup in the index, else O(bodies), else O(planes + points + curves), else for a name of the form of a
+    /// piece of an edge the pieces of its edge ([`State::edge_pieces`]), else O(sketches) plus a lookup in the named
+    /// sketches; for a name of the form of a piece ([`SketchPiece::may_name`]) the forming of the pieces of the named
+    /// sketches on first use and O(pieces).
     pub fn locate(&self, name: &Name) -> Option<Located> {
         let root = name.root();
         let in_index = self
@@ -676,6 +694,10 @@ impl State {
         }
         if let Some(c) = self.curves.iter().position(|c| c.name == *name) {
             return Some(Located::Curve(sketch_index(c)));
+        }
+        // Before the sketches, whose pieces have names of the same form, so that a piece of an edge forms none of them.
+        if let Some(piece) = self.locate_edge_piece(name) {
+            return Some(piece);
         }
         let features = name.features();
         for (s, entry) in self.sketches.iter().enumerate() {
@@ -725,7 +747,7 @@ impl State {
     /// # Cost
     /// A box per face for a body (plus O(faces of the world) to find them), O(lanes) for a face, O(1) for an edge or
     /// a vertex, a box per segment for a region, the box of the curve over its range for a construction curve and a
-    /// piece.
+    /// piece, and for a piece of an edge also the pieces of its edge.
     pub(crate) fn box_of(&self, object: Located, frame: &Transform) -> Option<Box3> {
         match object {
             Located::Body(b) => Some(self.world.body(b).bounding_box(frame)),
@@ -773,6 +795,16 @@ impl State {
                 let piece = entry.piece(p);
                 Some(piece.curve.transformed(&into).bounding_box(piece.t0, piece.t1))
             }
+            Located::EdgePiece(e, p) => {
+                let piece = self.edge_piece(e, p);
+                Some(
+                    self.world
+                        .edge(e)
+                        .curve()
+                        .transformed(frame)
+                        .bounding_box(piece.t0, piece.t1),
+                )
+            }
         }
     }
 
@@ -792,15 +824,15 @@ impl State {
         }
     }
 
-    /// The curve of an edge, of an entity of a sketch, of a piece of one or of a construction curve in space, with its
-    /// range, from the start of a line of a sketch to its end (of a piece over its range, in the direction of its
-    /// entity); none for another object and for a point entity.
+    /// The curve of an edge, of a piece of one, of an entity of a sketch, of a piece of one or of a construction curve
+    /// in space, with its range, from the start of a line of a sketch to its end (of a piece over its range, in the
+    /// direction of its edge or entity); none for another object and for a point entity.
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] if the entity gives no curve at its solved position.
     ///
     /// # Cost
-    /// O(1), a clone of a shared curve.
+    /// O(1), a clone of a shared curve; for a piece of an edge also the pieces of its edge.
     pub(crate) fn curve_of(&self, object: Located) -> Result<Option<RangedCurve>, FeatureError> {
         match object {
             Located::SketchEntity(s, e) => {
@@ -817,6 +849,10 @@ impl State {
             Located::Edge(e) => {
                 let edge = self.world.edge(e);
                 Ok(Some((edge.curve().clone(), edge.t0(), edge.t1())))
+            }
+            Located::EdgePiece(e, p) => {
+                let piece = self.edge_piece(e, p);
+                Ok(Some((self.world.edge(e).curve().clone(), piece.t0, piece.t1)))
             }
             Located::Curve(c) => {
                 let entry = self.curve_at(c);

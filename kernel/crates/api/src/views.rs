@@ -20,8 +20,8 @@ use pm_geometry::{CurveEval, Surface};
 use pm_naming::Name;
 use pm_numerics::{Box3, Transform};
 use pm_protocol::model::{
-    BodyView, BoundsView, CurveDisplay, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay,
-    PointDisplay, ThreadHoleView, ThreadView, ViewKind,
+    BodyView, BoundsView, CurveDisplay, EdgePieceView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView,
+    PlaneDisplay, PointDisplay, ThreadHoleView, ThreadView, ViewKind,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, FaceId, World};
@@ -169,6 +169,7 @@ impl ViewCache {
             .filter(|c| !hidden.contains(&&c.name))
             .map(|c| curve_display(c, quality, names, writer))
             .collect();
+        let edge_pieces = edge_piece_views(state, quality, names, writer);
         let threads = thread_views(state, names);
         let (looks, face_looks) = crate::appearance::face_looks(appearance, state, names);
         let bounds = bounds_view(state);
@@ -191,6 +192,7 @@ impl ViewCache {
             planes,
             points,
             curves,
+            edge_pieces,
             threads,
             looks,
             face_looks,
@@ -396,6 +398,7 @@ pub(crate) fn reference_view(
             .curves()
             .map(|curve| curve_display(curve, quality, names, writer))
             .collect(),
+        edge_pieces: Vec::new(),
         threads: Vec::new(),
         looks: Vec::new(),
         face_looks: Vec::new(),
@@ -431,6 +434,38 @@ fn curve_display(
         polyline: writer.push_f32(&flat(&polyline, None)),
         middle: middle.into(),
     }
+}
+
+/// The pieces of the edges of `state` ([`State::cut_edges`], [`State::edge_pieces`]) as the model view shows them: each
+/// sampled over its range at `quality`, with the middle of its range, by edge and along it.
+///
+/// # Cost
+/// The pieces of every cut edge and the samples of every piece, one buffer per piece.
+pub fn edge_piece_views(
+    state: &State,
+    quality: MeshQuality,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Vec<EdgePieceView> {
+    let world = state.world();
+    let mut views = Vec::new();
+    for edge in state.cut_edges() {
+        let curve = world.edge(edge).curve();
+        let edge_name = names.id(world
+            .edge(edge)
+            .name()
+            .expect("every edge of a finished state has a name"));
+        for piece in state.edge_pieces(edge) {
+            let polyline = curve.polyline(piece.t0, piece.t1, quality.chord(), Some(quality.angle()));
+            views.push(EdgePieceView {
+                name: names.id(&piece.name),
+                edge: edge_name,
+                polyline: writer.push_f32(&flat(&polyline, None)),
+                middle: curve.eval((piece.t0 + piece.t1) / 2.0).into(),
+            });
+        }
+    }
+    views
 }
 
 /// The box of the bodies of `state` ([`AnalysisBodyRef::bounding_box`], joined); none without a body.

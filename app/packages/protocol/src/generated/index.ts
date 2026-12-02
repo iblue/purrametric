@@ -59,6 +59,7 @@ export * from './DirectionView';
 export * from './Draft';
 export * from './EdgeContinuityKind';
 export * from './EdgeContinuityView';
+export * from './EdgePieceView';
 export * from './EndCondition';
 export * from './EntitySpec';
 export * from './ErrorView';

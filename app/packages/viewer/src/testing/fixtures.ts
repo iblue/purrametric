@@ -6,6 +6,7 @@ import {
   type BodyView,
   type ComposedView,
   type CurveDisplay,
+  type EdgePieceView,
   composeView,
   type DebugObject,
   type DebugShape,
@@ -88,6 +89,7 @@ export function modelView(change: {
   readonly planes?: readonly Revived<PlaneDisplay>[];
   readonly points?: readonly Revived<PointDisplay>[];
   readonly curves?: readonly Revived<CurveDisplay>[];
+  readonly edgePieces?: readonly Revived<EdgePieceView>[];
   readonly threads?: readonly Revived<ThreadView>[];
 }): Revived<ModelView> {
   return {
@@ -100,6 +102,7 @@ export function modelView(change: {
     planes: change.planes ?? [],
     points: change.points ?? [],
     curves: change.curves ?? [],
+    edgePieces: change.edgePieces ?? [],
     threads: change.threads ?? [],
     looks: [],
     faceLooks: [],
@@ -159,6 +162,11 @@ export function squareSketch(
 /** A piece `name` of the entity `entity` that runs straight from `from` to `to`, with its middle between them. */
 export function straightPiece(name: NameId, entity: NameId, from: Vec3, to: Vec3): Revived<SketchPieceView> {
   return { name, entity, polyline: Float32Array.from([...from, ...to]), middle: lerp(from, to, 0.5) };
+}
+
+/** A piece `name` of the edge `edge` that runs straight from `from` to `to`, with its middle between them. */
+export function straightEdgePiece(name: NameId, edge: NameId, from: Vec3, to: Vec3): Revived<EdgePieceView> {
+  return { name, edge, polyline: Float32Array.from([...from, ...to]), middle: lerp(from, to, 0.5) };
 }
 
 /** The base planes as the kernel defines them: Top (normal z), Front (normal −y), Right (normal x). */

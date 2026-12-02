@@ -638,7 +638,8 @@ impl State {
             | Located::Sketch(_)
             | Located::Plane(_)
             | Located::Point(_)
-            | Located::SketchPiece(..) => {
+            | Located::SketchPiece(..)
+            | Located::EdgePiece(..) => {
                 panic!(
                     "a derivation takes faces, edges, vertices, regions, the entities and points of sketches and \
                      construction curves"

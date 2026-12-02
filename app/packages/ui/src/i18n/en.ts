@@ -776,7 +776,7 @@ export const en = {
   'meowNurbs.section': 'meowNURBS',
   'meowNurbs.boundary': 'Boundary',
   'meowNurbs.boundaryHint':
-    'Pick edges of bodies and curves of sketches that close into a loop around the hole to fill. Curves of a sketch and edges may close it together.',
+    'Pick edges of bodies and curves of sketches that close into a loop around the hole to fill. Curves of a sketch and edges may close it together. Where points of a sketch lie on an edge or a curve, the piece between them is picked.',
   'meowNurbs.continuity': 'Continuity',
   'meowNurbs.allEdges': 'All edges',
   'meowNurbs.mixed': 'Mixed',

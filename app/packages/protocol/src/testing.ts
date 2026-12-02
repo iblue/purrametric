@@ -46,6 +46,7 @@ export function change(partial: Partial<Revived<ModelView>>): Revived<ModelView>
     planes: [],
     points: [],
     curves: [],
+    edgePieces: [],
     threads: [],
     looks: [],
     faceLooks: [],

@@ -19,6 +19,7 @@ import {
   modelViews,
   quadFace,
   squareSketch,
+  straightEdgePiece,
   straightPiece,
 } from '../testing/fixtures';
 import { near } from '../testing/matchers';
@@ -375,6 +376,37 @@ describe('assembleViewGeometry', () => {
     expect(() => {
       geometry.slots.writeStates(states, () => EMPHASIS_NONE, new Uint16Array(1));
     }).toThrow(ViewerBug);
+  });
+
+  it('draws the pieces of edges with the edges, only while emphasized, and picks them with the edges without pieces', () => {
+    const cut = cube([-10, -10, 0], [10, 10, 20]);
+    const halves = [
+      straightEdgePiece(120, 26, [-10, 10, 20], [0, 10, 20]),
+      straightEdgePiece(121, 26, [0, 10, 20], [10, 10, 20]),
+    ];
+    const view = new ViewState();
+    view.set(composedView({ bodies: [cut.body], faces: cut.faces, edgePieces: halves }));
+    expect(view.names.has(120) && view.names.has(121)).toBe(true);
+    const geometry = assembleViewGeometry(view);
+    // The six faces, the twelve edges, then the two pieces, drawn as edges.
+    expect(geometry.slots.count).toBe(20);
+    expect(geometry.edgeSegmentCount).toBe(14);
+    const states = new Uint16Array(geometry.slots.count * SLOT_STATE_COMPONENTS);
+    geometry.slots.writeStates(states, () => EMPHASIS_NONE, geometry.slots.lookRows(defaultLookRow));
+    const flags = (slot: number) =>
+      (states[slot * SLOT_STATE_COMPONENTS + SLOT_STATE_FLAGS] ?? 0) & ((1 << SLOT_BODY_SHIFT) - 1);
+    expect(Array.from({ length: 18 }, (_, slot) => flags(slot))).toEqual(Array.from({ length: 18 }, () => 0));
+    expect([18, 19].map(flags)).toEqual([SLOT_FLAG_EMPHASIZED_ONLY, SLOT_FLAG_EMPHASIZED_ONLY]);
+    // Picked where pieces of edges are taken: the edges without pieces as their own only piece, and the pieces.
+    const picks = geometry.edgePieces.map((p) => `${p.kind} ${p.name}`);
+    expect(picks).toHaveLength(13);
+    expect(picks).toContain('edgePiece 120');
+    expect(picks).toContain('edgePiece 121');
+    expect(picks).not.toContain('edge 26');
+    // A selected piece is assembled alone, as an overlay draws it.
+    const selected = assembleViewGeometry(view, new Set([121]));
+    expect(selected.edgePieces.map((p) => p.name)).toEqual([121]);
+    expect(selected.edgeSegmentCount).toBe(1);
   });
 
   it('draws the pieces of sketch curves last, only while emphasized, and picks them with the curves without pieces', () => {

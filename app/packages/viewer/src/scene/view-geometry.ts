@@ -40,8 +40,8 @@ export const SLOT_STATE_FLAGS = 3;
 export const SLOT_FLAG_SHEET = 1;
 
 /**
- * The flag of a line drawn only while it is emphasized: a piece of a sketch curve, which lies on its curve and shows
- * only where it is hovered or chosen, while the curve shows everywhere else.
+ * The flag of a line drawn only while it is emphasized: a piece of a sketch curve or of an edge, which lies on its curve
+ * or edge and shows only where it is hovered or chosen, while the curve or edge shows everywhere else.
  */
 export const SLOT_FLAG_EMPHASIZED_ONLY = 2;
 
@@ -126,6 +126,14 @@ export interface PickPolyline extends PolylineShape {
  */
 export interface PiecePolyline extends PickPolyline {
   readonly kind: 'sketchPiece' | 'sketchCurve';
+}
+
+/**
+ * A polyline to pick where pieces of edges are pickable: a piece, or an edge without pieces, which is its own only
+ * piece, with the kind its pick yields.
+ */
+export interface EdgePiecePolyline extends PickPolyline {
+  readonly kind: 'edgePiece' | 'edge';
 }
 
 /** A point to pick: a vertex. */
@@ -238,7 +246,11 @@ export interface ViewGeometry {
   readonly corners: Float32Array<ArrayBuffer>;
   /** The number of corner records, three per triangle. */
   readonly cornerCount: number;
-  /** The edges as line segments, [`SEGMENT_VERTICES`] vertices of [`SLOT_VERTEX_STRIDE`] floats per segment. */
+  /**
+   * The edges, then the pieces of edges as line segments, [`SEGMENT_VERTICES`] vertices of [`SLOT_VERTEX_STRIDE`] floats
+   * per segment: the pieces drawn as the edges are, only while emphasized (see [`SLOT_FLAG_EMPHASIZED_ONLY`]), on their
+   * edges.
+   */
   readonly edgeSegments: Float32Array<ArrayBuffer>;
   readonly edgeSegmentCount: number;
   /**
@@ -266,6 +278,8 @@ export interface ViewGeometry {
    * What a pick of pieces of sketch curves takes: the pieces, and the curves without pieces, each its own only piece.
    */
   readonly pieces: readonly PiecePolyline[];
+  /** What a pick of pieces of edges takes: the pieces, and the edges without pieces, each its own only piece. */
+  readonly edgePieces: readonly EdgePiecePolyline[];
   /** The points of the sketches, also of construction geometry, which other features may pass through. */
   readonly sketchPoints: readonly PickPoint[];
   readonly slots: SlotTable;
@@ -388,14 +402,14 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
 /**
  * The geometry of a view for drawing and picking.
  *
- * Slots: the faces first in the view's order, then the edges, then the regions, then the sketch curves, then the
- * construction curves, then the pieces of the sketch curves. An edge comes from the first face that has it; the
- * polylines of its other face lie at the same
- * place within the edge's tolerance. A vertex likewise. A face that carries a cosmetic thread refers to its hole in
+ * Slots: the faces first in the view's order, then the edges, then the pieces of the edges, then the regions, then the
+ * sketch curves, then the construction curves, then the pieces of the sketch curves. An edge comes from the first face
+ * that has it; the polylines of its other face lie at the same place within the edge's tolerance. A vertex likewise. A
+ * piece of an edge is assembled where its edge is. A face that carries a cosmetic thread refers to its hole in
  * the thread table; a face of two holes (merged by a later feature) to the first.
  *
- * With `selected`, only the named objects are assembled; a named face includes its boundary and a named sketch its
- * curves, their pieces and its regions. This selects received geometry, without recomputing any model geometry.
+ * With `selected`, only the named objects are assembled; a named face includes its boundary with the pieces of its
+ * edges, and a named sketch its curves, their pieces and its regions. This selects received geometry, without recomputing any model geometry.
  *
  * # Preconditions
  * Every face's body is among the view's bodies, and the edge and vertex indices lie within their face's points.
@@ -404,8 +418,8 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
  * Throws `ViewerBug` when a face's body is missing.
  *
  * # Cost
- * O(c + e + r) for c corner records, e points of edges, sketch curves, their pieces and construction curves and r region
- * triangles: one copy of the corner records (76 bytes per corner), 32 bytes per segment, and a few allocations per
+ * O(c + e + r) for c corner records, e points of edges, sketch curves, the pieces of both and construction curves and r
+ * region triangles: one copy of the corner records (76 bytes per corner), 32 bytes per segment, and a few allocations per
  * object; 48 bytes per hole of a thread and a map of their faces.
  */
 export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<NameId>): ViewGeometry {
@@ -474,7 +488,24 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
   }
 
   const faceCount = names.length;
-  const edgeLines = polylineSegments(edges, names);
+  // The pieces of the edges shown, drawn with the edges; an edge without pieces is its own only piece.
+  const edgePieceLines: PickPolyline[] = [];
+  const edgePieces: EdgePiecePolyline[] = [];
+  const shownEdges = new Set(edges.map((edge) => edge.name));
+  for (const piece of view.edgePieces) {
+    if (shownEdges.has(piece.edge) || selected?.has(piece.name) === true) {
+      edgePieceLines.push({ name: piece.name, points: piece.polyline });
+      edgePieces.push({ kind: 'edgePiece', name: piece.name, points: piece.polyline });
+    }
+  }
+  const cutEdges = new Set(view.edgePieces.map((piece) => piece.edge));
+  for (const edge of edges) {
+    if (!cutEdges.has(edge.name)) {
+      edgePieces.push({ kind: 'edge', name: edge.name, points: edge.points });
+    }
+  }
+  const edgeLines = polylineSegments([...edges, ...edgePieceLines], names);
+  const edgePieceSlots = { from: names.length - edgePieceLines.length, to: names.length };
 
   const bounds = new BoundsBuilder();
   bounds.addBounds(faceBounds.build());
@@ -562,6 +593,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
   }
   const curveLines = polylineSegments([...curves, ...constructionCurves, ...pieceLines], names);
   const slotFlags = perSlot(flags, new Uint8Array(names.length));
+  slotFlags.fill(SLOT_FLAG_EMPHASIZED_ONLY, edgePieceSlots.from, edgePieceSlots.to);
   slotFlags.fill(SLOT_FLAG_EMPHASIZED_ONLY, names.length - pieceLines.length);
 
   return {
@@ -581,6 +613,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     regions,
     curves,
     pieces,
+    edgePieces,
     sketchPoints,
     slots: new SlotTable(
       names,

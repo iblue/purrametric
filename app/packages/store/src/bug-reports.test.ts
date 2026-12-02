@@ -50,6 +50,7 @@ function kernel(capture: boolean) {
     planes: [],
     points: [],
     curves: [],
+    edgePieces: [],
   };
   return (request: Request): ScriptedAnswer => {
     if (request.body.type === 'hello') {

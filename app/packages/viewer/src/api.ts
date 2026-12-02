@@ -43,10 +43,21 @@ export interface ArrowHeadShape {
  * feature, a construction point (`point`) by its point feature, a construction curve (`curve`) by its feature, e.g. a
  * helix. A piece of a curve of a sketch (`sketchPiece`) is the curve between two neighbouring points of the sketch on
  * it; where pieces are pickable, a curve without such a point inside its range is its own only piece and is picked as
- * `sketchCurve`.
+ * `sketchCurve`. A piece of an edge (`edgePiece`) is the edge between two neighbouring points sketches put on it;
+ * where pieces of edges are pickable, an edge without such a point is its own only piece and is picked as `edge`.
  */
 export type ModelPickKind =
-  'face' | 'edge' | 'vertex' | 'region' | 'sketchCurve' | 'sketchPiece' | 'sketchPoint' | 'plane' | 'point' | 'curve';
+  | 'face'
+  | 'edge'
+  | 'edgePiece'
+  | 'vertex'
+  | 'region'
+  | 'sketchCurve'
+  | 'sketchPiece'
+  | 'sketchPoint'
+  | 'plane'
+  | 'point'
+  | 'curve';
 
 /**
  * The kinds of objects the viewer can pick: objects of the model, the base planes, the origin of the world, and the

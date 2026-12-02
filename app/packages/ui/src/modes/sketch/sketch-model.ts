@@ -53,7 +53,8 @@ export const NO_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map();
  * What an object outside the sketch becomes in it, as far as the UI tells kinds apart: a vertex or a point of an earlier
  * sketch a point, an edge or a curve on a line a line, on a circle a curve with a radius, on an ellipse an ellipse; none
  * for a face or a construction plane, which the sketch takes only as a whole (see `isPlane`), a construction curve, a
- * piece of a curve of an earlier sketch, which a sketch takes only as its whole curve, a piece of an intersection
+ * piece of a curve of an earlier sketch or of an edge, which a sketch takes only as its whole curve or edge, a piece of
+ * an intersection
  * curve or a curve on a surface, for which a sketch has no entity, or a curve of no known kind (the kernel decides the
  * details, e.g. a circle seen edge-on becomes a line, and
  * refuses what does not fit). The ends of a curve of an earlier sketch are points of that sketch, whatever the kind of
@@ -63,7 +64,13 @@ export function outsideKind(object: ViewObject): 'point' | 'line' | 'round' | 'e
   if (object.kind === 'vertex' || object.kind === 'sketchPoint') {
     return 'point';
   }
-  if (object.kind === 'face' || object.kind === 'plane' || object.kind === 'curve' || object.kind === 'sketchPiece') {
+  if (
+    object.kind === 'face' ||
+    object.kind === 'plane' ||
+    object.kind === 'curve' ||
+    object.kind === 'sketchPiece' ||
+    object.kind === 'edgePiece'
+  ) {
     return null;
   }
   switch (object.curve) {

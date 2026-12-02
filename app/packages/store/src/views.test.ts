@@ -114,7 +114,7 @@ describe('isTopologyOf', () => {
 });
 
 describe('viewObjects', () => {
-  it('tells faces whether planar, vertices, edges and sketch curves with the kinds of their curves, points of sketches, construction planes and construction curves', () => {
+  it('tells faces whether planar, vertices, edges and sketch curves with the kinds of their curves, the pieces of both, points of sketches, construction planes and construction curves', () => {
     const empty = new Float32Array(0);
     const face = {
       ...mesh(1, 9),
@@ -142,9 +142,17 @@ describe('viewObjects', () => {
     const curved = { ...mesh(2, 9), planar: false };
     const plane = { name: 70, frame };
     const helix = { name: 80, polyline: Float32Array.from([0, 0, 0, 1, 0, 1]), middle: [0.5, 0, 0.5] as const };
-    const objects = viewObjects(
-      composeView(EMPTY_VIEW, change({ faces: [face, curved], sketches: [sketch], planes: [plane], curves: [helix] })),
+    const edgePiece = {
+      name: 35,
+      edge: 30,
+      polyline: Float32Array.from([1, 0, 0, 0, 1, 0]),
+      middle: [0.5, 0.5, 0] as const,
+    };
+    const composed = composeView(
+      EMPTY_VIEW,
+      change({ faces: [face, curved], sketches: [sketch], planes: [plane], curves: [helix], edgePieces: [edgePiece] }),
     );
+    const objects = viewObjects(composed);
     expect(objects.get(1)).toEqual({ kind: 'face', planar: true, bodies: new Set([9]) });
     expect(objects.get(2)).toEqual({ kind: 'face', planar: false, bodies: new Set([9]) });
     expect(objects.get(70)).toEqual({ kind: 'plane' });
@@ -154,6 +162,10 @@ describe('viewObjects', () => {
     expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null });
     expect(objects.get(60)).toEqual({ kind: 'sketchPoint' });
     expect(objects.get(55)).toEqual({ kind: 'sketchPiece', entity: 50 });
+    expect(objects.get(35)).toEqual({ kind: 'edgePiece', edge: 30 });
+    // A piece of an edge lies where the kernel reports it, with its middle.
+    expect(viewPolylines(composed, 35)).toEqual([[1, 0, 0, 0, 1, 0]]);
+    expect(viewMiddle(composed, 35)).toEqual([0.5, 0.5, 0]);
     expect(objects.has(9)).toBe(false);
   });
 });
