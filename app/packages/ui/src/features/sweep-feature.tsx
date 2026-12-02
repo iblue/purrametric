@@ -20,6 +20,7 @@ import {
   ON_BOTH_TABS,
 } from './feature-module';
 import {
+  type CurvePickKind,
   newResult,
   OperationSection,
   profileComplete,
@@ -85,7 +86,16 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
   withValue: (spec, parameter, twist) => (parameter.type === 'twist' ? { ...spec, twist } : spec),
 };
 
-const PROFILE = profileFields<SweepSpec>();
+/** The curves the profile of a sweep into sheets takes besides regions: curves of sketches and edges of bodies. */
+const PROFILE_CURVES: readonly CurvePickKind[] = ['sketchCurve', 'edge'];
+
+const PROFILE = profileFields<SweepSpec>(
+  {
+    solid: { label: 'toolBody.regions', hint: 'toolBody.regionsHint' },
+    surface: { label: 'toolBody.contours', hint: 'sweep.contoursHint' },
+  },
+  PROFILE_CURVES,
+);
 
 const SCOPE: SelectionField<'sweep'> = scopeField<SweepSpec>();
 
@@ -127,7 +137,7 @@ export function newSweep(state: AppState, kind: ResultKind): SweepSpec {
   const path = state.selection.filter((name) => isPathCurve(state, name));
   return {
     type: 'sweep',
-    profile: selectedProfile(state, kind, path),
+    profile: selectedProfile(state, kind, path, PROFILE_CURVES),
     path,
     twist: DEFAULT_SWEEP_TWIST,
     result: newResult(state, kind),

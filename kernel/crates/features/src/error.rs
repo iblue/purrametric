@@ -73,6 +73,16 @@ pub enum ParameterError {
     ProfileFromDifferentSketches(Vec<Name>),
     /// The profile of a feature that sweeps it lies in this spatial sketch, which spans no plane and has no profile.
     ProfileInSpace(Name),
+    /// Sweep: the profile holds both curves of a sketch and edges of bodies.
+    ProfileOfSketchAndEdges,
+    /// Sweep: more than two edges of the profile meet at one vertex, so they form no chain: the edges that meet there,
+    /// by the names of their references.
+    ProfileBranches(Vec<Name>),
+    /// Sweep: the curves of the profile, in no plane of a sketch, lie on one line that runs along the path, so no plane
+    /// across the path holds them.
+    ProfileAlongPath,
+    /// Sweep: the curves of the profile, in no plane of a sketch, lie in no plane within their tolerance.
+    ProfileInNoPlane,
     /// Extrude with an end up to a vertex: the vertex or the point of a sketch lies behind the sketch, not on the side
     /// the extrusion goes to.
     EndOnWrongSide {

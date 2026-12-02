@@ -523,6 +523,7 @@ export const en = {
   'revolve.totalAngle': 'Total angle',
   'revolve.firstAngle': 'Angle of direction 1',
   'revolve.secondAngle': 'Angle of direction 2',
+  'sweep.contoursHint': 'Pick regions or curves of one sketch, also of a 3D sketch, or edges of bodies.',
   'sweep.path': 'Path',
   'sweep.pathHint': 'Pick lines, arcs, ellipses and splines of sketches or a helix that form a chain.',
   'sweep.direction': 'Direction for curves in space',
@@ -1224,8 +1225,15 @@ export const en = {
     'The sweep of {objects} runs through itself: the result is the union of what the profile passes.',
   'error.Parameter.ProfileFromDifferentSketches':
     'The profile lies in more than one sketch ({objects}). Choose regions and curves of one sketch.',
+  'error.Parameter.ProfileOfSketchAndEdges':
+    'The profile holds curves of a sketch and edges of bodies. Choose one of the two.',
+  'error.Parameter.ProfileBranches': 'More than two edges of the profile meet at one point: {objects}.',
+  'error.Parameter.ProfileInNoPlane':
+    'The curves of the profile lie in no plane. Choose curves or edges that lie in one plane.',
+  'error.Parameter.ProfileAlongPath':
+    'The straight profile runs along the path. Choose a profile that crosses the path.',
   'error.Parameter.ProfileInSpace':
-    'The curves of the 3D sketch {objects} lie in no plane and give no profile. Choose regions or curves of a 2D sketch.',
+    'The curves of the 3D sketch {objects} give no profile for an extrusion or a revolution. Choose regions or curves of a 2D sketch.',
   'error.Parameter.EndTrimsSurface':
     'A surface cannot end at this face or body yet: it would have to be cut there. Give a length, or end it at a ' +
     'vertex or a plane parallel to the sketch.',

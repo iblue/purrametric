@@ -6,7 +6,10 @@
 //! |---|---|---|
 //! | loops that bound an area | a sheet of one face ([`planar_sheet`]) | a solid |
 //! | contours, closed or open | vertices and edges in no body ([`curve_profile`]) | sheets |
-//! | chains of edges of bodies, closed or open | copies of their vertices and edges in no body ([`edge_profile`]) | the sheets of a loft |
+//! | chains of edges of bodies, closed or open | copies of their vertices and edges in no body ([`edge_profile`]) | sheets |
+//!
+//! Curves that no sketch gives a plane, edges of bodies and curves of a spatial sketch, have their plane read from
+//! them ([`CurveFit`]).
 //!
 //! Both are made of the same chains: a vertex per corner and an edge per segment between the vertices of its corners
 //! ([`chain`]).
@@ -17,11 +20,103 @@ use std::collections::BTreeMap;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Plane, Surface};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, same_parameter};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, Scatter, Transform, Vec3, classify, compare_exact, part_bounds, same_parameter,
+};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeChain, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::product::Step;
+
+/// How many parts of equal parameter length every curve is cut into for the fit of its plane ([`CurveFit::of`]), each
+/// standing for its chord at its middle. For curves in a plane the fit is that plane whatever the parts; for curves in
+/// none it only orders and directs, what is built running through the curves themselves. 16 parts cut a full turn into
+/// parts of 22.5°, whose middles lie within 2 % of the radius off their chords.
+const PLANE_FIT_PARTS: usize = 16;
+
+/// How curves in space that no sketch gives a plane lie: the plane that fits them, and whether they run along one line,
+/// which every plane through it fits.
+///
+/// Invariant: `scatter` is that of points along the curves, each weighted by the length it stands for; `straight`
+/// says that all of them lie within the tolerance of the line through its centre along `scatter.axes[2]`. Established
+/// by [`CurveFit::of`].
+///
+/// # Cost
+/// The numbers of a [`Scatter`] and a flag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurveFit {
+    /// The scatter: its centre, the normal of the plane that fits best (`axes[0]`) and the line (`axes[2]`).
+    pub scatter: Scatter,
+    /// All curves lie on one line.
+    pub straight: bool,
+}
+
+impl CurveFit {
+    /// The fit of the curves `pieces`, each a curve with its range, straight within `tol`.
+    ///
+    /// # Preconditions
+    /// At least one piece; every range is not empty.
+    ///
+    /// # Cost
+    /// A fixed number of points per piece and one eigen decomposition; one allocation.
+    pub fn of<'a>(pieces: impl IntoIterator<Item = (&'a Curve, f64, f64)>, tol: f64) -> CurveFit {
+        let points: Vec<(Vec3, f64)> = pieces
+            .into_iter()
+            .flat_map(|(curve, t0, t1)| {
+                let bounds: Vec<f64> = part_bounds(t0, t1, PLANE_FIT_PARTS).collect();
+                bounds
+                    .windows(2)
+                    .map(|w| {
+                        let (a, b) = (curve.eval(w[0]), curve.eval(w[1]));
+                        (curve.eval((w[0] + w[1]) / 2.0), a.dist(b))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let scatter = Scatter::of(points.iter().copied());
+        let along = scatter.axes[2];
+        let straight =
+            points.iter().all(
+                |&(q, _)| match classify((q - scatter.centre).perpendicular_to(along).length(), tol) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                },
+            );
+        CurveFit { scatter, straight }
+    }
+
+    /// The unit normal of the plane through a line with the unit direction `line` that the direction `course` leaves
+    /// most steeply: `course` without its part along the line. None where `course` runs along the line, within `tol`
+    /// at the length `size`.
+    ///
+    /// # Preconditions
+    /// `line` and `course` are unit vectors.
+    pub fn across_line(line: Vec3, course: Vec3, size: f64, tol: f64) -> Option<Vec3> {
+        let across = course.perpendicular_to(line);
+        match classify(across.length() * size, tol) {
+            Comparison::Greater => across.normalized(),
+            Comparison::Less | Comparison::Within => None,
+        }
+    }
+
+    /// The unit normal of the plane of the curves for something that travels along `course`: that of the plane that
+    /// fits them best, turned to the side of `course`, or for straight curves [`CurveFit::across_line`].
+    ///
+    /// # Preconditions
+    /// `course` is a unit vector.
+    pub fn normal_along(&self, course: Vec3, size: f64, tol: f64) -> Option<Vec3> {
+        if self.straight {
+            return CurveFit::across_line(self.scatter.axes[2], course, size, tol);
+        }
+        let normal = self.scatter.axes[0];
+        let behind = compare_exact(
+            normal.dot(course),
+            0.0,
+            "the sense of a normal against the course: either sense is a normal of the plane",
+        ) == Ordering::Less;
+        Some(if behind { -normal } else { normal })
+    }
+}
 
 /// A piece of the boundary of a profile: a range of a curve in the plane, run in a direction.
 ///
@@ -111,6 +206,20 @@ pub(crate) struct CurveContour {
 }
 
 impl CurveProfile {
+    /// The same curves with the plane `plane`, e.g. the plane read from copies of edges ([`CurveFit`]) for a sweep,
+    /// which needs one.
+    pub fn on_plane(mut self, plane: Plane) -> CurveProfile {
+        self.plane = ProfilePlane::Given(plane);
+        self
+    }
+
+    /// The same curves with their plane to be read from them ([`ProfilePlane::OfCurves`]), e.g. curves of a spatial
+    /// sketch for a loft.
+    pub fn of_curves(mut self) -> CurveProfile {
+        self.plane = ProfilePlane::OfCurves;
+        self
+    }
+
     /// The edges of the profile, contour by contour in the direction of travel, e.g. to name what a failure of a sweep
     /// refers to before the profile is removed.
     ///
@@ -366,7 +475,7 @@ pub(crate) fn curve_profile(
 }
 
 /// See [`crate::OperationsWorld::edge_profile`].
-pub(crate) fn edge_profile(world: &mut World, chains: &[EdgeChain]) -> CurveProfile {
+pub(crate) fn edge_profile(world: &mut World, chains: &[EdgeChain], place: &Transform) -> CurveProfile {
     assert!(!chains.is_empty(), "a profile of edges has a chain");
     let contours = chains
         .iter()
@@ -378,7 +487,7 @@ pub(crate) fn edge_profile(world: &mut World, chains: &[EdgeChain]) -> CurveProf
                     *copies.entry(v).or_insert_with(|| {
                         let original = world.vertex(v);
                         let (point, tol, name) = (original.point(), original.tol(), original.name().cloned());
-                        world.add_vertex(point, tol, name)
+                        world.add_vertex(place.apply_point(point), tol, name)
                     })
                 })
             };
@@ -392,7 +501,7 @@ pub(crate) fn edge_profile(world: &mut World, chains: &[EdgeChain]) -> CurveProf
                     let (start, end) = (e.start().map(|v| v.id()), e.end().map(|v| v.id()));
                     let (start, end) = (copy(world, start), copy(world, end));
                     Step {
-                        edge: world.add_edge(curve, t0, t1, start, end, tol, name),
+                        edge: world.add_edge(curve.transformed(place), t0, t1, start, end, tol, name),
                         direction: if piece.reversed {
                             Direction::Against
                         } else {
@@ -417,5 +526,45 @@ pub(crate) fn edge_profile(world: &mut World, chains: &[EdgeChain]) -> CurveProf
 pub(crate) fn remove_curve_profile(world: &mut World, profile: CurveProfile) {
     for edge in profile.edges() {
         world.remove_edge(edge);
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use pm_geometry::{Curve, Line};
+
+    use super::*;
+
+    fn line(a: Vec3, b: Vec3) -> (Curve, f64, f64) {
+        let length = a.dist(b);
+        (Curve::Line(Line::new(a, (b - a) * (1.0 / length))), 0.0, length)
+    }
+
+    fn fit(pieces: &[(Curve, f64, f64)]) -> CurveFit {
+        CurveFit::of(pieces.iter().map(|(c, t0, t1)| (c, *t0, *t1)), LINEAR_RESOLUTION)
+    }
+
+    #[test]
+    fn curves_in_a_plane_have_its_normal_on_the_side_of_the_course() {
+        let f = fit(&[line(Vec3::ZERO, Vec3::X), line(Vec3::X, Vec3::new(1.0, 1.0, 0.0))]);
+        assert!(!f.straight);
+        for side in [1.0, -1.0] {
+            let normal = f
+                .normal_along(Vec3::new(0.6, 0.0, 0.8 * side), 1.0, LINEAR_RESOLUTION)
+                .expect("a plane");
+            assert!(normal.dist(Vec3::Z * side) < 1e-12, "{normal:?}");
+        }
+    }
+
+    #[test]
+    fn straight_curves_have_the_plane_the_course_leaves_most_steeply_and_none_along_it() {
+        let f = fit(&[line(Vec3::ZERO, Vec3::X)]);
+        assert!(f.straight);
+        let normal = f
+            .normal_along(Vec3::new(0.6, 0.8, 0.0), 1.0, LINEAR_RESOLUTION)
+            .expect("across");
+        assert!(normal.dist(Vec3::Y) < 1e-12, "{normal:?}");
+        assert_eq!(f.normal_along(Vec3::X, 1.0, LINEAR_RESOLUTION), None);
+        assert_eq!(CurveFit::across_line(Vec3::X, -Vec3::X, 1.0, LINEAR_RESOLUTION), None);
     }
 }

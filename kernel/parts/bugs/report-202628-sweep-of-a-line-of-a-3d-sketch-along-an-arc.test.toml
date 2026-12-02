@@ -1,0 +1,22 @@
+description = "Bug report 2026-12-02-202628: a straight line of a 3D sketch, across the plane of an arc that starts on it, swept along that arc into a sheet. It was refused with Parameter.ProfileInSpace."
+
+# Checked by hand: the line of 18.714 lies across the plane of the arc (radius 51.038, angle 1.1227), so the sheet
+# is a piece of a cylinder of the area radius · angle · length = 1072.245.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 8
+vertices = 6
+genus = 0
+area = 11080.32746970013
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 1072.244867702579

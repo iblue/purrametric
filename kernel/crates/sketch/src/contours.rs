@@ -15,6 +15,7 @@
 //!
 //! **Cost:** that of the profiles and of the paths, plus O(segments).
 
+use crate::SketchSpace;
 use pm_naming::Name;
 use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify};
 
@@ -101,10 +102,11 @@ impl Sketch {
         Ok(contours)
     }
 
-    /// The contour of the chain `path` of entities of this sketch: its pieces as segments, a closed chain turned
-    /// counterclockwise, an open one with the names of the points at its ends.
+    /// The contour of the chain `path` of entities of this sketch: its pieces as segments, a closed chain of a planar
+    /// sketch turned counterclockwise, an open one with the names of the points at its ends.
     fn chain_contour(&self, path: &SketchPath) -> SketchContour {
-        if path.chain.is_closed() {
+        // A spatial sketch has no side from which a chain could run counterclockwise.
+        if path.chain.is_closed() && self.space() == SketchSpace::Planar {
             let around = segments_of(path);
             let size = around
                 .iter()
@@ -124,6 +126,13 @@ impl Sketch {
             return SketchContour {
                 segments: segments_of(&path),
                 corners: path.corners,
+                ends: None,
+            };
+        }
+        if path.chain.is_closed() {
+            return SketchContour {
+                segments: segments_of(path),
+                corners: path.corners.clone(),
                 ends: None,
             };
         }

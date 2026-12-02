@@ -708,3 +708,204 @@ fn a_sheet_that_runs_through_itself_and_a_twist_that_does_not_close_fail() {
         "{error:?}"
     );
 }
+
+/// Adds a spatial sketch of the lines through `corners` in order, closed back to the first for `closed`; its name and
+/// those of the lines.
+fn spatial_lines(part: &mut Part, corners: &[Vec3], closed: bool) -> (Name, Vec<Name>) {
+    let n = corners.len();
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|&position| SketchEdit::AddPoint { position })
+        .collect();
+    let lines = if closed { n } else { n - 1 };
+    for i in 0..lines {
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(i),
+                end: created((i + 1) % n),
+            }),
+            construction: false,
+        });
+    }
+    let name = part.new_feature_name(Token::SpatialSketch);
+    let world = pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world");
+    let (sketch, names) = pm_sketch::Sketch::new_spatial(name.clone(), world)
+        .edit(&edits)
+        .expect("the sketch solves");
+    let at = part.insert(Feature::Sketch(SketchFeature::spatial(name.clone(), sketch)));
+    part.regenerate(at).expect("the spatial sketch regenerates");
+    (name, (n..n + lines).map(|i| names[i][0].clone()).collect())
+}
+
+/// Inserts a sweep of the curves `profile` into sheets along `path` and regenerates it; its index or the error.
+fn swept_curves(part: &mut Part, profile: Vec<Reference>, path: Vec<Reference>) -> Result<usize, FeatureError> {
+    let name = part.new_feature_name(Token::Sweep);
+    let feature = SweepFeature::new(name, profile, path, 0.0, ProfileResult::Surface);
+    let at = part.insert(Feature::Sweep(feature));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+/// A part with a straight path of length 10 along y, from the origin on Top; and the name of its line.
+fn path_along_y() -> (Part, Name) {
+    let mut part = new_part();
+    let names = sketch_on(&mut part, BasePlane::Top, &polyline(&[(0.0, 0.0), (0.0, 10.0)]));
+    (part, names[2][0].clone())
+}
+
+#[test]
+fn curves_of_a_spatial_sketch_on_a_line_or_in_a_plane_sweep_into_sheets() {
+    // Along y by 10, each chain sweeps its length across y times 10.
+    let x = Vec3::new(3.0, 0.0, 0.0);
+    let up = Vec3::new(0.0, 0.0, 4.0);
+    let cases = [
+        // One straight line, oblique to the path: its part across the path counts.
+        (vec![Vec3::ZERO, Vec3::new(3.0, 3.0, 0.0)], false, 3.0 * 10.0),
+        // A chain in a plane, open and closed.
+        (vec![Vec3::ZERO, x, x + up], false, 7.0 * 10.0),
+        (vec![Vec3::ZERO, x, x + up], true, 12.0 * 10.0),
+    ];
+    for (corners, closed, expected) in cases {
+        let (mut part, line) = path_along_y();
+        let (_, lines) = spatial_lines(&mut part, &corners, closed);
+        let profile = lines.iter().map(|name| reference(&part, name)).collect();
+        let path = vec![reference(&part, &line)];
+        let at = swept_curves(&mut part, profile, path).expect("a sheet");
+        let state = part.state_after(at).expect("computed");
+        let [sheet] = sheets(state)[..] else {
+            panic!("one sheet: {corners:?}");
+        };
+        let got = area(state, sheet);
+        assert!(
+            (got - expected).abs() < 1e-8,
+            "{corners:?}: {got} instead of {expected}"
+        );
+        assert_eq!(state.world().body(sheet).faces().count(), lines.len());
+    }
+}
+
+#[test]
+fn a_straight_profile_without_a_plane_that_runs_along_the_path_is_refused() {
+    let (mut part, line) = path_along_y();
+    let (_, lines) = spatial_lines(&mut part, &[Vec3::ZERO, Vec3::new(0.0, 4.0, 0.0)], false);
+    let profile = vec![reference(&part, &lines[0])];
+    let path = vec![reference(&part, &line)];
+    assert!(matches!(
+        swept_curves(&mut part, profile, path).expect_err("nothing across the path"),
+        FeatureError::Parameter(ParameterError::ProfileAlongPath)
+    ));
+}
+
+#[test]
+fn an_arc_of_a_spatial_sketch_sweeps_into_a_sheet() {
+    // A half circle of radius 3 in the xz plane, across the path along y of length 10.
+    let (mut part, line) = path_along_y();
+    let mut edits: Vec<SketchEdit> = [(0.0, 0.0), (3.0, 0.0), (0.0, 3.0), (-3.0, 0.0)]
+        .map(|(x, z)| SketchEdit::AddPoint {
+            position: Vec3::new(x, 0.0, z),
+        })
+        .to_vec();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(pm_sketch::ArcEntity {
+            center: created(0),
+            start: created(1),
+            mid: created(2),
+            end: created(3),
+        }),
+        construction: false,
+    });
+    let name = part.new_feature_name(Token::SpatialSketch);
+    let world = pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world");
+    let (sketch, names) = pm_sketch::Sketch::new_spatial(name.clone(), world)
+        .edit(&edits)
+        .expect("the sketch solves");
+    let at = part.insert(Feature::Sketch(SketchFeature::spatial(name, sketch)));
+    part.regenerate(at).expect("the spatial sketch regenerates");
+    let profile = vec![reference(&part, &names[4][0])];
+    let path = vec![reference(&part, &line)];
+    let at = swept_curves(&mut part, profile, path).expect("a sheet");
+    let state = part.state_after(at).expect("computed");
+    let got = area(state, sheets(state)[0]);
+    assert!((got - 3.0 * PI * 10.0).abs() < 1e-8, "{got}");
+}
+
+#[test]
+fn a_profile_in_no_plane_is_refused() {
+    let (mut part, line) = path_along_y();
+    let x = Vec3::new(3.0, 0.0, 0.0);
+    let up = Vec3::new(0.0, 0.0, 4.0);
+    let (_, lines) = spatial_lines(
+        &mut part,
+        &[Vec3::ZERO, x, x + up, x + up + Vec3::new(0.0, 2.0, 0.0)],
+        false,
+    );
+    let profile = lines.iter().map(|name| reference(&part, name)).collect();
+    let path = vec![reference(&part, &line)];
+    assert!(matches!(
+        swept_curves(&mut part, profile, path).expect_err("no plane"),
+        FeatureError::Parameter(ParameterError::ProfileInNoPlane)
+    ));
+}
+
+#[test]
+fn edges_of_a_body_sweep_into_sheets_and_stay() {
+    // A sheet extruded from an L on Front; its two edges at the start, swept along y.
+    let mut part = new_part();
+    let names = sketch_on(
+        &mut part,
+        BasePlane::Front,
+        &polyline(&[(1.0, 1.0), (4.0, 1.0), (4.0, 5.0)]),
+    );
+    let curves = vec![reference(&part, &names[3][0]), reference(&part, &names[4][0])];
+    let at = extruded(&mut part, curves, blind(2.0), ProfileResult::Surface).expect("a sheet");
+    let state = part.state_after(at).expect("computed");
+    let wall = sheets(state)[0];
+    let edges = edges_with_role(state, wall, Token::StartEdge);
+    // The side edge at the corner of the L: the one at the vertex its two start edges share.
+    let vertices_of = |name: &Name| {
+        let edge = state.world().body(wall).edges().find(|e| e.name() == Some(name));
+        let vertices: Vec<_> = edge.expect("an edge of the wall").vertices().map(|v| v.id()).collect();
+        vertices
+    };
+    let shared = vertices_of(&edges[0])
+        .into_iter()
+        .find(|v| vertices_of(&edges[1]).contains(v))
+        .expect("the L has a corner");
+    let corner = state
+        .world()
+        .body(wall)
+        .edges()
+        .find(|e| e.vertices().any(|v| v.id() == shared) && !edges.iter().any(|name| e.name() == Some(name)))
+        .and_then(|e| e.name().cloned())
+        .expect("a side edge starts at the corner");
+    let line = sketch_on(&mut part, BasePlane::Top, &polyline(&[(0.0, 0.0), (0.0, 10.0)]))[2][0].clone();
+
+    let profile: Vec<Reference> = edges.iter().map(|name| reference(&part, name)).collect();
+    let path = vec![reference(&part, &line)];
+    let at = swept_curves(&mut part, profile.clone(), path.clone()).expect("a sheet of the edges");
+    let state = part.state_after(at).expect("computed");
+    let [first, second] = sheets(state)[..] else {
+        panic!("the wall and the sweep: {:?}", state.bodies());
+    };
+    assert!((area(state, first) - 14.0).abs() < 1e-8, "the wall is as it was");
+    assert!((area(state, second) - 70.0).abs() < 1e-8, "{}", area(state, second));
+    let locations = locations_at(&part, at);
+    assert_eq!(locations.len(), 1, "the twist has its mark at the end of the path");
+
+    // Edges beside curves of a sketch are no profile, and three edges at a vertex no chain.
+    let mut mixed = profile.clone();
+    mixed.push(reference(&part, &line));
+    let branch: Vec<Reference> = edges
+        .iter()
+        .chain([&corner])
+        .map(|name| reference(&part, name))
+        .collect();
+    assert!(matches!(
+        swept_curves(&mut part, mixed, path.clone()).expect_err("two kinds"),
+        FeatureError::Parameter(ParameterError::ProfileOfSketchAndEdges)
+    ));
+    part.remove(part.features().len() - 1);
+    assert!(matches!(
+        swept_curves(&mut part, branch, path).expect_err("a branch"),
+        FeatureError::Parameter(ParameterError::ProfileBranches(_))
+    ));
+}

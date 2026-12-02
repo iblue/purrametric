@@ -3,6 +3,7 @@
 //! contour that runs clockwise, a contour in no plane read over its projection, straight edges whose plane the course
 //! decides, and the failures of a plane read from the curves.
 
+use pm_numerics::Transform;
 use std::f64::consts::PI;
 
 use pm_analysis::prelude::*;
@@ -21,7 +22,7 @@ use crate::tests::{name, name_edges_and_vertices};
 fn profile_of(world: &mut World, edges: &[EdgeId]) -> LoftProfile {
     let chains = world.edge_chains(edges).expect("no branch");
     assert_eq!(chains.len(), 1, "one chain");
-    LoftProfile::Curves(world.edge_profile(&chains))
+    LoftProfile::Curves(world.edge_profile(&chains, &Transform::IDENTITY))
 }
 
 /// The edges of the sheet `body` as one section.

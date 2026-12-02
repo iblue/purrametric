@@ -68,16 +68,15 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{PlanarLoop, PlanarPiece};
 use pm_geometry::{Curve, CurveChain, CurveEval, Frame, Plane, SurfaceEval, representative_from};
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, Scatter, TARGET_DIVISOR, Vec3, classify,
-    compare_exact, compare_with_tolerance, first_of_least, larger_exact, least_ordered_assignment, part_bounds,
-    smaller_exact,
+    Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT, TARGET_DIVISOR, Vec3, compare_exact,
+    compare_with_tolerance, first_of_least, larger_exact, least_ordered_assignment, part_bounds, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, VertexId, World};
 
 use crate::prelude::*;
 use crate::product::{Profile, Step, contours_profile, face_profile, tolerance};
-use crate::{CurveProfile, EdgeSplit, ProfilePlane, SweepEnd};
+use crate::{CurveFit, CurveProfile, EdgeSplit, ProfilePlane, SweepEnd};
 
 /// The accuracy of the integrals of the area of a loop for its centroid, relative to the square of the diagonal of
 /// the box of the loop: the linear resolution over the extent of the model space, [`TARGET_DIVISOR`] below it, as
@@ -931,8 +930,7 @@ fn read_section(world: &World, body: BodyId) -> Section {
 /// The section of the curves `curves`: its profile over its plane, tolerance and centroid.
 ///
 /// - **Plane:** the plane given with the curves; for curves of bodies ([`ProfilePlane::OfCurves`]) the plane they fit
-///   best ([`Scatter`] of points along them weighted by the length each stands for: [`PLANE_FIT_PARTS`] parts per edge,
-///   each by its middle and its chord), the plane they lie in where they do. Curves all of whose points lie within
+///   best ([`CurveFit`]), the plane they lie in where they do. Curves all of whose points lie within
 ///   their tolerance of the line of the largest spread are straight: their plane is decided by the course
 ///   ([`courses`]).
 /// - **Centroid:** of an open contour, that of its curves by their length, the mean of its points weighted by arc length
@@ -953,7 +951,7 @@ fn read_section(world: &World, body: BodyId) -> Section {
 ///
 /// # Cost
 /// The profile ([`curves_profile`]); per edge the quadrature of its length and moment; for a fitted plane
-/// [`PLANE_FIT_PARTS`] points per edge; for a closed contour the quadrature of its area.
+/// the points of [`CurveFit::of`]; for a closed contour the quadrature of its area.
 fn read_curves(world: &World, curves: &CurveProfile) -> Option<Section> {
     let [contour] = &curves.contours[..] else {
         panic!(
@@ -969,20 +967,16 @@ fn read_curves(world: &World, curves: &CurveProfile) -> Option<Section> {
             (p, tol, SectionPlane::Read)
         }
         ProfilePlane::OfCurves => {
-            let points = fit_points(world, &contour.steps);
-            let scatter = Scatter::of(points.iter().copied());
-            // Over the plane of the least spread; the tolerance of the decision is that of the curves.
-            let p = contours_profile(world, &plane_of(scatter.centre, scatter.axes[0]), steps);
-            let tol = tolerance(world, &p);
-            let along = scatter.axes[2];
-            let straight = points.iter().all(|&(q, _)| {
-                match classify((q - scatter.centre).perpendicular_to(along).length(), tol) {
-                    Comparison::Less | Comparison::Within => true,
-                    Comparison::Greater => false,
-                }
-            });
-            let plane = match (straight, contour.closed) {
-                (true, false) => SectionPlane::Straight(along),
+            let edges: Vec<_> = contour.steps.iter().map(|step| world.edge(step.edge)).collect();
+            let largest = |p: &Profile| tolerance(world, p);
+            // The tolerance of the decision is that of the curves, which no plane changes.
+            let any = contours_profile(world, &plane_of(Vec3::ZERO, Vec3::Z), steps.clone());
+            let tol = largest(&any);
+            let fit = CurveFit::of(edges.iter().map(|e| (e.curve(), e.t0(), e.t1())), tol);
+            // Over the plane of the least spread.
+            let p = contours_profile(world, &plane_of(fit.scatter.centre, fit.scatter.axes[0]), steps);
+            let plane = match (fit.straight, contour.closed) {
+                (true, false) => SectionPlane::Straight(fit.scatter.axes[2]),
                 // A straight closed chain encloses no area over any plane.
                 (true, true) => return None,
                 (false, false) => SectionPlane::AlongCourse,
@@ -1050,32 +1044,6 @@ fn read_curves(world: &World, curves: &CurveProfile) -> Option<Section> {
     })
 }
 
-/// How many parts of equal parameter length every edge of a section of curves is cut into for its fitted plane
-/// ([`read_curves`]), each standing for its chord at its middle. For curves in a plane the fit is that plane whatever
-/// the parts; for curves in none it only orders and directs (the course of the loft, the distance from a neighbour,
-/// the side of the sheet), the side faces running through the curves themselves. 16 parts cut a full turn (a ring edge)
-/// into parts of 22.5°, whose middles lie within 2 % of the radius off their chords.
-const PLANE_FIT_PARTS: usize = 16;
-
-/// The points along the steps `steps` for the fit of their plane, each with the length it stands for: per edge
-/// [`PLANE_FIT_PARTS`] parts of equal parameter length, each by its middle and its chord.
-fn fit_points(world: &World, steps: &[Step]) -> Vec<(Vec3, f64)> {
-    steps
-        .iter()
-        .flat_map(|step| {
-            let e = world.edge(step.edge);
-            let bounds: Vec<f64> = part_bounds(e.t0(), e.t1(), PLANE_FIT_PARTS).collect();
-            bounds
-                .windows(2)
-                .map(|w| {
-                    let (a, b) = (e.curve().eval(w[0]), e.curve().eval(w[1]));
-                    (e.curve().eval((w[0] + w[1]) / 2.0), a.dist(b))
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
 /// The plane through `origin` with the unit normal `normal`, its x axis any perpendicular to it: a plane a section is
 /// read over, of which only the origin and the normal count.
 fn plane_of(origin: Vec3, normal: Vec3) -> Plane {
@@ -1140,12 +1108,10 @@ fn courses(sections: &mut [Section], ends: LoftEnds) -> Result<Vec<Course>, Loft
                 }
             }
             SectionPlane::Straight(line) => {
-                let across = direction.perpendicular_to(line);
-                match classify(across.length() * s.profile.size, s.tol) {
-                    Comparison::Greater => {}
-                    Comparison::Less | Comparison::Within => return Err(LoftError::SectionAlongLoft(index(k))),
-                }
-                s.profile.normal = across.normalized().expect("a direction surely across the line");
+                let Some(normal) = CurveFit::across_line(line, direction, s.profile.size, s.tol) else {
+                    return Err(LoftError::SectionAlongLoft(index(k)));
+                };
+                s.profile.normal = normal;
                 s.plane = SectionPlane::AlongCourse;
             }
         }

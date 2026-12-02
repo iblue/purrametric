@@ -46,7 +46,24 @@ The frame starts where the profile lies on the path:
 2. at the crossing of the path with the plane of the profile that lies nearest to the profile, if it lies nearer by more than the linear resolution than such an end or there is none: then the sweep runs over the whole path to both sides of the profile,
 3. otherwise, if the path does not reach the plane, at the end of the path nearest to the profile (for a closed path at its joint nearest to it); the profile keeps its distance.
 
-### 5. The path
+### 5. The profile of a surface
+
+A surface sweeps curves, and any curves that lie in one plane: the regions and curves of a planar sketch, curves of one spatial sketch, or chains of edges of bodies (the edges stay as they are; the sweep takes copies, as the loft does). Curves of a sketch and edges are not mixed. A planar sketch gives the plane. For the others the plane is read from the curves, by the rule of the loft (`CurveFit`): the plane they lie in, turned to the side of the course; for curves on one line, the plane through the line that the course leaves most steeply. The course is the tangent of the path at its point nearest to the middle of the box of the curves. Principles 3 and 4 then hold with that plane.
+
+| Curves | Plane | Error |
+|---|---|---|
+| planar sketch | that of the sketch | |
+| spatial sketch or edges, in a plane | that plane | |
+| spatial sketch or edges, on one line | through the line, across the course | `ProfileAlongPath`, where the line runs along the course |
+| spatial sketch or edges, in no plane | none | `ProfileInNoPlane` (open point below) |
+| edges that branch | none | `ProfileBranches` |
+| curves of a sketch and edges | none | `ProfileOfSketchAndEdges` |
+
+Curves in no plane are open: principle 3 keeps every face regular only for curves in the plane of the profile. A curve off it can run along its own motion, so they need a rule that asks for the velocity of every point to cross its curve.
+
+A solid sweeps regions of a planar sketch only.
+
+### 6. The path
 
 The path is a chain of curves of one or several sketches and of construction curves (a helix). The curves of a sketch connect where their ends coincide (`Sketch::paths`); the chains of several sketches and the construction curves connect in space where their ends lie within the linear resolution, the accuracy with which sketches are solved (`SketchPath::joined`). Each piece of a sketch is a line, a circular arc, an elliptical arc or a spline that is not rational and whose tangent turns by at most a right angle; it carries the profile by the frame of its plane. A spline of a 3D sketch that leaves every plane has no direction of its own and carries the profile by the direction the sweep is given for such curves (an axis, an edge, a face or a plane, made perpendicular to the tangent, principle 5, row 3 of [space-curves.md](space-curves.md)) or, without one, by the frame that does not turn about its tangent (rotation-minimizing, row 4), which in a plane is the frame of the plane. A helix carries the profile by the frame about its axis, the direction of its frame, the screw on a cylinder (principle 5, row 2); its turns are proven apart by the height along the generator that the motion keeps (open points of space-curves.md).
 

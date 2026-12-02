@@ -12,12 +12,14 @@ use std::collections::BTreeMap;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Plane, representative_from};
 use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::Transform;
 use pm_numerics::{LINEAR_RESOLUTION, Placement, Range, Vec3};
 use pm_operations::prelude::*;
 use pm_operations::{
     LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint, SheetConnection, SheetGuide,
     SweepEnd,
 };
+use pm_sketch::SketchSpace;
 use pm_sketch::{EntityId, SketchContour, SketchError, SketchLoop, SketchProfile};
 use pm_topology::{BodyId, EdgeChain, EdgeId, VertexId, World};
 
@@ -1165,18 +1167,23 @@ impl Placed {
                     LoftProfile::Sheet(profile_sheet(ctx, profile, &frame.to_world(), Plane::new(frame)))
                 }
                 SectionKind::Chain { sketch, chain } => {
-                    let frame = *ctx.input().sketch_at(*sketch).sketch.frame();
+                    let entry = &ctx.input().sketch_at(*sketch).sketch;
+                    let (frame, space) = (*entry.frame(), entry.space());
                     let contours = profile_contours(std::slice::from_ref(chain), &frame.to_world());
                     let profile = ctx
                         .operation(OperationKind::CurveProfile, |world| {
                             world.curve_profile(Plane::new(frame), &contours)
                         })
                         .unwrap_or_else(|e| impossible(OperationError::Profile(e)));
-                    LoftProfile::Curves(profile)
+                    // The curves of a spatial sketch lie in no plane of it.
+                    LoftProfile::Curves(match space {
+                        SketchSpace::Planar => profile,
+                        SketchSpace::Spatial => profile.of_curves(),
+                    })
                 }
                 SectionKind::Edges { chain, .. } => {
                     LoftProfile::Curves(ctx.operation(OperationKind::CurveProfile, |world| {
-                        world.edge_profile(std::slice::from_ref(chain))
+                        world.edge_profile(std::slice::from_ref(chain), &Transform::IDENTITY)
                     }))
                 }
             });

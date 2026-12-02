@@ -66,7 +66,7 @@ pub use loft::{
 pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
 pub use patch::PatchError;
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
-pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfilePlane, ProfileSegment};
+pub use profile::{CurveFit, CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfilePlane, ProfileSegment};
 pub use sheet::SheetError;
 pub use skin::{Skin, SkinCell, SkinError};
 pub use solid_offset::SolidOffsetError;
@@ -78,7 +78,7 @@ use std::fmt::Debug;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{Line, Plane, Surface};
 use pm_naming::Name;
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Transform, Vec2, Vec3};
 use pm_topology::{BodyId, EdgeChain, EdgeId, FaceId, Facing, VertexId, World};
 use pm_trace::Module;
 
@@ -587,11 +587,13 @@ pub trait OperationsWorld {
 
     /// The chains of edges `chains` of bodies as a profile of curves in this world: per chain one contour of copies of
     /// its edges and vertices, in no body, in the direction of the chain, each copy with the curve, range, tolerance and
-    /// name of its original, so that the edges of bodies are lofted ([`OperationsWorld::loft_surface`]) without being
-    /// changed. Its plane is that of its curves ([`ProfilePlane::OfCurves`]): the loft reads it from them.
+    /// name of its original, moved by `place`, so that the edges of bodies are lofted
+    /// ([`OperationsWorld::loft_surface`]) or swept without being changed. Its plane is that of its curves
+    /// ([`ProfilePlane::OfCurves`]): the loft reads it from them, a sweep is given it ([`CurveProfile::on_plane`]).
     ///
     /// # Parameters
     /// - `chains`: the chains, as [`World::edge_chains`] joins chosen edges, at least one.
+    /// - `place`: the rigid motion of the copies; the identity for copies on their originals.
     ///
     /// # Returns
     /// The profile, to be removed by the caller ([`OperationsWorld::remove_curve_profile`]).
@@ -623,7 +625,7 @@ pub trait OperationsWorld {
     /// world.remove_curve_profile(profile);
     /// assert_eq!((world.edges().live(), world.vertices().live()), (2, 3));
     /// ```
-    fn edge_profile(&mut self, chains: &[EdgeChain]) -> CurveProfile;
+    fn edge_profile(&mut self, chains: &[EdgeChain], place: &Transform) -> CurveProfile;
 
     /// Removes the curves of a profile from the world: its edges, and with them their vertices.
     ///
@@ -2314,8 +2316,8 @@ impl OperationsWorld for World {
         profile::curve_profile(self, plane, contours)
     }
 
-    fn edge_profile(&mut self, chains: &[EdgeChain]) -> CurveProfile {
-        profile::edge_profile(self, chains)
+    fn edge_profile(&mut self, chains: &[EdgeChain], place: &Transform) -> CurveProfile {
+        profile::edge_profile(self, chains, place)
     }
 
     fn remove_curve_profile(&mut self, profile: CurveProfile) {

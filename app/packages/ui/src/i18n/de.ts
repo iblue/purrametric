@@ -543,6 +543,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'revolve.totalAngle': 'Gesamtwinkel',
   'revolve.firstAngle': 'Winkel der Richtung 1',
   'revolve.secondAngle': 'Winkel der Richtung 2',
+  'sweep.contoursHint': 'Bereiche oder Kurven einer Skizze, auch einer 3D-Skizze, oder Kanten von Körpern wählen.',
   'sweep.path': 'Pfad',
   'sweep.pathHint': 'Linien, Bögen, Ellipsen und Splines von Skizzen oder eine Helix wählen, die eine Kette bilden.',
   'sweep.direction': 'Richtung für Kurven im Raum',
@@ -1269,8 +1270,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Der Sweep von {objects} durchdringt sich selbst: Das Ergebnis ist die Vereinigung dessen, was das Profil überstreicht.',
   'error.Parameter.ProfileFromDifferentSketches':
     'Das Profil liegt in mehr als einer Skizze ({objects}). Bereiche und Kurven einer Skizze wählen.',
+  'error.Parameter.ProfileOfSketchAndEdges':
+    'Das Profil enthält Kurven einer Skizze und Kanten von Körpern. Wählen Sie eines von beiden.',
+  'error.Parameter.ProfileBranches': 'Mehr als zwei Kanten des Profils treffen sich in einem Punkt: {objects}.',
+  'error.Parameter.ProfileInNoPlane':
+    'Die Kurven des Profils liegen in keiner Ebene. Wählen Sie Kurven oder Kanten, die in einer Ebene liegen.',
+  'error.Parameter.ProfileAlongPath':
+    'Das gerade Profil verläuft längs des Pfads. Wählen Sie ein Profil, das ihn kreuzt.',
   'error.Parameter.ProfileInSpace':
-    'Die Kurven der 3D-Skizze {objects} liegen in keiner Ebene und ergeben kein Profil. Bereiche oder Kurven einer 2D-Skizze wählen.',
+    'Die Kurven der 3D-Skizze {objects} ergeben kein Profil für einen linearen oder rotierten Austrag. Wählen Sie Bereiche oder Kurven einer 2D-Skizze.',
   'error.Parameter.EndTrimsSurface':
     'Eine Fläche kann noch nicht an dieser Fläche oder diesem Körper enden: Sie müsste dort beschnitten werden. ' +
     'Eine Länge angeben oder an einem Eckpunkt oder einer Ebene parallel zur Skizze enden.',

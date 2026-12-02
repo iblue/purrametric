@@ -16,6 +16,7 @@ use pm_analysis::prelude::*;
 use pm_geometry::{CurveEval, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Box3, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3};
+use pm_operations::CurveProfile;
 use pm_operations::prelude::*;
 use pm_operations::{
     BoolOp, KnitError, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath,
@@ -180,8 +181,8 @@ impl ProfileResult {
         }
     }
 
-    /// The kinds of objects the references of the profile of a loft may name: as for a profile that is swept
-    /// ([`ProfileResult::profile_kinds`]), and edges of bodies for a surface, each chain of them a section.
+    /// The kinds of objects the references of the profile of a loft or a sweep may name: as for a profile of one sketch
+    /// ([`ProfileResult::profile_kinds`]), and edges of bodies for a surface, which form chains.
     pub(crate) fn section_kinds(&self) -> &'static [EntityKind] {
         match self {
             ProfileResult::Solid(_) => &[EntityKind::Region],
@@ -424,7 +425,7 @@ pub(crate) fn swept_body(
 /// the same name, are told apart there.
 ///
 /// # Preconditions
-/// The contours lie in the plane that `place` carries onto `plane`; `motion` has no draft, which a contour without an
+/// `plane` is the plane of the contours as moved by `place`, which curves of a spatial sketch only fit; `motion` has no draft, which a contour without an
 /// area does not know the outside of.
 ///
 /// # Errors
@@ -447,6 +448,25 @@ pub(crate) fn swept_sheets(
             world.curve_profile(plane, &contours)
         })
         .unwrap_or_else(|e| impossible(OperationError::Profile(e)));
+    swept_curve_sheets(ctx, profile, motion)
+}
+
+/// The sheets of the curves `profile`, in the world, swept by `motion`: the sweep, naming, merging and removal of the
+/// curves of [`swept_sheets`].
+///
+/// # Preconditions
+/// `profile` has the plane the motion needs; `motion` has no draft.
+///
+/// # Errors
+/// As [`swept_sheets`].
+///
+/// # Cost
+/// The sweep, O(segments × segments of the path) objects, plus O(faces of the world) to tell the sheets apart.
+pub(crate) fn swept_curve_sheets(
+    ctx: &mut Regeneration<'_>,
+    profile: CurveProfile,
+    motion: ToolMotion<'_>,
+) -> Result<Vec<BodyId>, FeatureError> {
     let creator = ctx.creator().clone();
     let body = ctx.created(Token::Body, Vec::new());
     let (kind, names, boundary) = (motion.kind(), motion.path_names(), motion.last_joint());
@@ -591,8 +611,8 @@ pub(crate) fn resolve_profiles(
 ///
 /// # Errors
 /// Those of [`resolve_profiles`]; [`ParameterError::ProfileFromDifferentSketches`] if the regions and curves lie in
-/// more than one sketch; [`ParameterError::ProfileInSpace`] if they are curves of a spatial sketch, which spans no plane
-/// that a profile could lie in.
+/// more than one sketch; [`ParameterError::ProfileInSpace`] if they are curves of a spatial sketch: what extrudes
+/// or revolves a profile takes its plane from the sketch.
 ///
 /// # Cost
 /// The resolutions.

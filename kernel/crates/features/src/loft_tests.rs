@@ -1647,3 +1647,38 @@ fn a_point_counts_as_a_section_but_follows_no_guide_and_lies_off_the_plane_besid
         "{flat:?}"
     );
 }
+
+#[test]
+fn open_chains_of_spatial_sketches_loft_over_the_planes_read_from_them() {
+    // Two parallel lines of length 4 at heights 0 and 10 above the frame of their 3D sketches, 3 apart along x: the
+    // loft is the parallelogram between them.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut lines = Vec::new();
+    for (x, z) in [(0.0, 0.0), (3.0, 10.0)] {
+        let mut edits: Vec<pm_sketch::SketchEdit> = [0.0, 4.0]
+            .map(|y| pm_sketch::SketchEdit::AddPoint {
+                position: Vec3::new(x, y, z),
+            })
+            .to_vec();
+        edits.push(pm_sketch::SketchEdit::AddEntity {
+            geometry: pm_sketch::EntityGeometry::Line(pm_sketch::LineEntity {
+                start: crate::tests::created(0),
+                end: crate::tests::created(1),
+            }),
+            construction: false,
+        });
+        let name = part.new_feature_name(Token::SpatialSketch);
+        let world = pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world");
+        let (sketch, names) = pm_sketch::Sketch::new_spatial(name.clone(), world)
+            .edit(&edits)
+            .expect("the sketch solves");
+        let at = part.insert(Feature::Sketch(SketchFeature::spatial(name, sketch)));
+        part.regenerate(at).expect("the 3D sketch regenerates");
+        lines.push((at, names[2][0].clone()));
+    }
+    let profile = lines.iter().map(|(at, line)| reference(&part, *at, line)).collect();
+    let at = loft_as(&mut part, profile, None, ProfileResult::Surface).expect("the loft regenerates");
+    let state = part.state_after(at).expect("computed");
+    let area = state.world().body(state.bodies()[0]).area(1e-9).expect("converges");
+    assert_close(area, 4.0 * pm_numerics::sqrt(3.0 * 3.0 + 10.0 * 10.0));
+}

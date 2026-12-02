@@ -201,6 +201,18 @@ impl Coded for ParameterError {
             ParameterError::SectionNotConnected { sketch } => {
                 data.segment("SectionNotConnected").objects([sketch]);
             }
+            ParameterError::ProfileOfSketchAndEdges => {
+                data.segment("ProfileOfSketchAndEdges");
+            }
+            ParameterError::ProfileBranches(edges) => {
+                data.segment("ProfileBranches").objects(edges);
+            }
+            ParameterError::ProfileInNoPlane => {
+                data.segment("ProfileInNoPlane");
+            }
+            ParameterError::ProfileAlongPath => {
+                data.segment("ProfileAlongPath");
+            }
             ParameterError::SectionBranches(edges) => {
                 data.segment("SectionBranches").objects(edges);
             }
