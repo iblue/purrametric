@@ -1,0 +1,123 @@
+{
+  "test": "bugs/report-195504-trim-at-an-open-tube-keeping-the-rest",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 8,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 11080.32746970013,
+      "centroid": [
+        0.0,
+        -15.0,
+        0.0
+      ],
+      "min": [
+        -65.07213201439903,
+        -30.0,
+        -65.07213201439903
+      ],
+      "max": [
+        65.07213201439903,
+        0.0,
+        65.07213201439903
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    },
+    {
+      "name": "Extrude 2 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 6,
+      "edges": 18,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 15262.145679396583,
+      "centroid": [
+        -7.947830839782878,
+        -14.753700211828793,
+        51.5
+      ],
+      "min": [
+        -36.50422127693357,
+        -25.468810320211162,
+        0.0
+      ],
+      "max": [
+        20.608559597367815,
+        -4.038590103446423,
+        103.0
+      ],
+      "faceNames": [
+        "Extrude 2 · Side(Sketch 2 / Arc 1)",
+        "Extrude 2 · Side(Sketch 2 / Arc 2)",
+        "Extrude 2 · Side(Sketch 2 / Line 6)",
+        "Extrude 2 · Side(Sketch 2 / Line 7)",
+        "Merged(Extrude 2 · Side(Sketch 2 / Line 1), Extrude 2 · Side(Sketch 2 / Line 2))",
+        "Merged(Extrude 2 · Side(Sketch 2 / Line 4), Extrude 2 · Side(Sketch 2 / Line 5))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 73,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 98,
+        "Projections": 10
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 494,
+        "CurveSurfaceIntersections": 10,
+        "Projections": 50,
+        "SurfaceEvaluations": 280
+      }
+    },
+    {
+      "feature": "TrimSurface 1",
+      "counters": {
+        "CandidatePairs": 24,
+        "Classifications": 19,
+        "CurveEvaluations": 686,
+        "CurveSurfaceIntersections": 16,
+        "FaceIntersections": 6,
+        "IsolationParts": 1140,
+        "LeafCopies": 2,
+        "MarchingSteps": 48,
+        "NewtonSolves": 96,
+        "NewtonSteps": 53,
+        "Projections": 80,
+        "QuadratureIntervals": 34,
+        "RootSteps": 33,
+        "SubdivisionPairs": 8,
+        "SurfaceEvaluations": 1098,
+        "SurfaceIntersections": 6
+      }
+    }
+  ]
+}

@@ -344,7 +344,7 @@ pub(crate) fn remove_slits(world: &mut World, stamped: &Stamped) {
         .pairs
         .iter()
         .flat_map(|p| p.edges)
-        .chain(stamped.lonely.iter().copied());
+        .chain(stamped.lonely.keys().copied());
     for edge in cut {
         if world.edges().try_get(edge).is_some() && world.edge(edge).is_slit() {
             world.remove_slit(edge);
@@ -1062,7 +1062,7 @@ mod tests {
             pairs: vec![pair],
             root: BTreeMap::new(),
             group_vertex: vec![BTreeMap::new()],
-            lonely: BTreeSet::new(),
+            lonely: BTreeMap::new(),
             beyond: Vec::new(),
         };
         let joined = join(&mut world, &stamped);

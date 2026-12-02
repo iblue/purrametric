@@ -1,0 +1,22 @@
+description = "Bug report 2026-12-02-195504. A cylinder sheet of radius 65 trimmed at an open tube sheet that punches a window into it; the cylinder reaches far beyond the end of the tube, where the nearest point of the tube says nothing about its side. Keeping front leaves the cylinder with the window; it failed with NothingTrimmed because both pieces came out behind."
+
+# Checked by hand: the area of the window on the cylinder, the integral of 65/sqrt(65² - x²) over the section
+# of the tube, is 1185.480; the patch and the rest add up to the area 12265.808 of the untrimmed cylinder.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 8
+vertices = 6
+genus = 0
+area = 11080.32746970013
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 6
+edges = 18
+vertices = 12
+genus = 0
+area = 15262.145679396583

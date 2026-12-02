@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_naming::{Name, Reference, Token};
+use pm_numerics::{Vec3, asin};
 use pm_operations::BooleanError;
-use pm_sketch::SketchEdit;
+use pm_sketch::{CircleEntity, EntityGeometry, SketchEdit};
 use pm_topology::{BodyId, BodyKind};
 
 use crate::surface_tests::polyline;
-use crate::tests::{Collect, rectangle};
+use crate::tests::{Collect, created, rectangle};
 use crate::tool_tests::{reference, region, sketch_on};
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, OperationError, ParameterError,
@@ -173,6 +174,66 @@ fn a_solid_trims_a_sheet_to_what_lies_outside_or_inside_it() {
         assert_eq!(got.len(), areas.len(), "{keep:?}: {got:?}");
         assert!(got.iter().zip(&areas).all(|(g, a)| near(*g, *a)), "{keep:?}: {got:?}");
     }
+}
+
+#[test]
+fn an_open_tube_cuts_a_patch_out_of_a_cylinder_sheet_that_reaches_beyond_its_rim() {
+    // A cylinder of radius 10 about the normal of Front, 20 long, and a tube of rectangular section 6 × 8 from Top
+    // along z, which ends at z = 0 above the lower half of the cylinder. There the nearest point of the tube says
+    // nothing about a side of the sheet; the cuts decide both pieces.
+    let (radius, length, half, depth): (f64, f64, f64, f64) = (10.0, 20.0, 3.0, 8.0);
+    let patch = depth * 2.0 * radius * asin(half / radius);
+    let whole = std::f64::consts::TAU * radius * length;
+    for (keep, area) in [(TrimKeep::Behind, patch), (TrimKeep::Front, whole - patch)] {
+        let mut part = Part::new(Arc::new(Collect::default()));
+        let circle = [
+            SketchEdit::AddPoint { position: Vec3::ZERO },
+            SketchEdit::AddEntity {
+                geometry: EntityGeometry::Circle(CircleEntity {
+                    center: created(0),
+                    radius,
+                }),
+                construction: false,
+            },
+        ];
+        let names = sketch_on(&mut part, BasePlane::Front, &circle);
+        let profile = vec![reference(&part, &names[1][0])];
+        let cylinder = extruded(&mut part, profile, length, ProfileResult::Surface);
+        // The cylinder runs from Front along its normal; the tube lies in the middle of its length.
+        let middle = BasePlane::Front.normal().y * length / 2.0;
+        let section = rectangle(-half, middle - depth / 2.0, 2.0 * half, depth);
+        sketch_on(&mut part, BasePlane::Top, &section);
+        let profile = vec![region(&part, 0)];
+        let tube = extruded(&mut part, profile, 2.0 * radius, ProfileResult::Surface);
+        let tool = bodies(&part, &[&tube]);
+        let at = trim(&mut part, &[&cylinder], tool, keep).expect("the tube cuts the cylinder");
+        let state = part.state_after(at).expect("computed");
+        let [piece] = named(state, &cylinder)[..] else {
+            panic!("{keep:?}: one piece of the cylinder remains: {:?}", state.bodies());
+        };
+        let got = state.world().body(piece).area(1e-9).expect("converges");
+        assert!((got - area).abs() < 1e-6, "{keep:?}: {got} instead of {area}");
+    }
+}
+
+#[test]
+fn a_bent_sheet_whose_kink_lies_in_the_target_trims_it() {
+    // A tool of two faces that meet at an angle along a line in the wall, at x = 5.
+    let mut kept = Vec::new();
+    for keep in [TrimKeep::Front, TrimKeep::Behind] {
+        let (mut part, wall) = wall_part();
+        let edits = polyline(&[(5.0, -10.0), (5.0, 0.0), (12.0, 10.0)]);
+        let names = sketch_on(&mut part, BasePlane::Top, &edits);
+        // Three points, then the two lines.
+        let lines = vec![reference(&part, &names[3][0]), reference(&part, &names[4][0])];
+        let bent = extruded(&mut part, lines, 12.0, ProfileResult::Surface);
+        let tool = bodies(&part, &[&bent]);
+        let at = trim(&mut part, &[&wall], tool, keep).expect("the bent sheet cuts the wall");
+        let state = part.state_after(at).expect("computed");
+        kept.push(extent(state, named(state, &wall)[0]).0);
+    }
+    kept.sort_by(f64::total_cmp);
+    assert!(near(kept[0], 100.0) && near(kept[1], 200.0), "{kept:?}");
 }
 
 #[test]

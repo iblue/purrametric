@@ -13,7 +13,7 @@
 //!
 //! A participant stamped [`Imprint::EdgesOnly`] keeps its faces as they are: its edges are split where events lie on
 //! them, and it gets vertices only there, so that none is left without edges. The edges stamped into another
-//! participant have no counterpart on it; they are `lonely`.
+//! participant have no counterpart on it; they are `lonely`, and each keeps what it lies on there ([`Against`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,6 +50,21 @@ pub(crate) struct EdgePair {
     pub(crate) deviation: f64,
 }
 
+/// What a cut edge lies on in the other participant: where the selection of the operation looks to decide on which
+/// side of that participant a piece at the cut edge goes.
+///
+/// Invariant: the object belongs to a participant and the cut edge lies on it within the tolerances. Established by
+/// [`Stamping::plan`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Against {
+    /// An edge: the counterpart of the cut edge, or the edge of a participant stamped [`Imprint::EdgesOnly`] whose
+    /// section it is.
+    Edge(EdgeId),
+    /// The interior of a face of a participant stamped [`Imprint::EdgesOnly`], with the curve of the cut edge on its
+    /// surface, in the parameter of the cut edge.
+    Face { face: FaceId, pcurve: PCurve },
+}
+
 /// What phase 5 leaves for the selection of the operation and for joining.
 ///
 /// Invariant: `root` maps every face of the participants after imprinting to its face before; `group_vertex[p]` holds
@@ -64,8 +79,8 @@ pub(crate) struct Stamped {
     /// Per participant the vertex of every used group.
     pub(crate) group_vertex: Vec<BTreeMap<usize, VertexId>>,
     /// The edges stamped into a participant whose counterpart would lie on a participant stamped
-    /// [`Imprint::EdgesOnly`]: seams that do not decide.
-    pub(crate) lonely: BTreeSet<EdgeId>,
+    /// [`Imprint::EdgesOnly`], each with what it lies on there: cut edges that are not joined.
+    pub(crate) lonely: BTreeMap<EdgeId, Against>,
     /// The edges of cut pieces beyond a continued face, without lanes ([`Placement::Beyond`]): what the face may be
     /// rerouted along ([`Stamped::reroute`]).
     pub(crate) beyond: Vec<BeyondEdge>,
@@ -156,7 +171,7 @@ impl Stamped {
             .pairs
             .iter()
             .flat_map(|p| p.edges)
-            .chain(self.lonely.iter().copied())
+            .chain(self.lonely.keys().copied())
             .filter(|&e| world.edges().try_get(e).is_some())
             .collect();
         for &v in self.group_vertex.iter().flat_map(|side| side.values()) {
@@ -233,7 +248,7 @@ impl Stamping {
                     .map(|&f| (f, f))
                     .collect(),
                 group_vertex,
-                lonely: BTreeSet::new(),
+                lonely: BTreeMap::new(),
                 beyond: Vec::new(),
             };
             let mut imprints: Vec<BTreeMap<FaceId, Vec<ImprintEdge>>> = vec![BTreeMap::new(); participants.list.len()];
@@ -282,7 +297,19 @@ impl Stamping {
                         tangential: piece.contact == Contact::Tangential,
                         deviation: piece.deviation,
                     }),
-                    _ => stamped.lonely.extend(created.into_iter().flatten()),
+                    _ => {
+                        for (side, edge) in created.into_iter().enumerate() {
+                            let Some(edge) = edge else {
+                                continue;
+                            };
+                            let other = 1 - side;
+                            let against = Against::Face {
+                                face: piece.faces[other],
+                                pcurve: piece.pcurves[other].clone(),
+                            };
+                            stamped.lonely.insert(edge, against);
+                        }
+                    }
                 }
             }
             for s in &table.sections {
@@ -341,7 +368,7 @@ impl Stamping {
                                     deviation: s.deviation,
                                 });
                             } else {
-                                stamped.lonely.insert(new);
+                                stamped.lonely.insert(new, Against::Edge(p));
                             }
                         }
                     }

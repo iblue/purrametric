@@ -15,7 +15,7 @@
 //! The faces of the pieces exist from C1 on, and the sheet is a valid sheet body from then: every loop chained, every
 //! edge with one or two lanes, two of them in opposite directions ([`SheetBody::new`] checks it).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometry::Curve;
@@ -504,7 +504,7 @@ impl SheetBody {
             pairs: self.pairs.clone(),
             root,
             group_vertex: vec![body, sheet],
-            lonely: BTreeSet::new(),
+            lonely: BTreeMap::new(),
             beyond: Vec::new(),
         }
     }

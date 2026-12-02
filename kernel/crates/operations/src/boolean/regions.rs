@@ -4,10 +4,12 @@
 //!
 //! **Locally at the seams.** At a seam the class of an adjacent piece follows from the geometry there without a new
 //! question: with `inward` of its lane, the direction into the piece, it is inside if `inward` points against the
-//! normal of the face in whose interior the counterpart lies, or into the wedge of material of the counterpart edge (on
-//! the material side of both tangent planes at a convex edge, of at least one at a concave edge). A dot product
-//! perpendicular by the rule for directions over the seam decides nothing, and another seam of the region is used; two
-//! seams that contradict each other are a bug, unless one of them says nothing to the second order ([`is_touch`]).
+//! normal of the face of the other operand in whose interior the seam lies, or into the wedge of material of the
+//! counterpart edge (on the material side of both tangent planes at a convex edge, of at least one at a concave edge).
+//! A dot product perpendicular by the rule for directions over the seam decides nothing, and another seam of the region
+//! is used; two seams that contradict each other are a bug, unless one of them says nothing to the second order
+//! ([`is_touch`]). A seam is a cut edge with a counterpart in the other operand, and for a sheet target, whose tool is
+//! not imprinted, a cut edge of the target with what it lies on there ([`Against`]).
 //!
 //! **Regions without a deciding seam** (a tool inside the target, a region that only touches the other operand) are
 //! classified by the point in body at an inner point of their faces, the first that does not lie on the boundary of
@@ -29,16 +31,16 @@ use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, Vec3, classify as classify_value, compare_exact,
+    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, Vec2, Vec3, classify as classify_value, compare_exact,
     larger_exact, larger_tolerance, second_order_angle, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
+use pm_topology::{BodyKind, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 use pm_trace::{Module, Span, Trace};
 
-use crate::arrangement::stamp::Stamped;
+use crate::arrangement::stamp::{Against, Stamped};
 use crate::arrangement::table::Table;
-use crate::arrangement::{face_names, inconsistent, names_at};
+use crate::arrangement::{face_names, inconsistent};
 use crate::boolean::{BooleanError, Operands};
 
 /// The class of a region relative to the other operand.
@@ -80,10 +82,13 @@ pub(crate) fn classify(
     stamped: &Stamped,
 ) -> Result<Classes, BooleanError> {
     Trace::span(Span::BooleanClassify, Module::Operations, || {
-        let mut counterparts: BTreeMap<EdgeId, Vec<EdgeId>> = BTreeMap::new();
+        let mut seams: BTreeMap<EdgeId, Vec<Against>> = BTreeMap::new();
         for p in &stamped.pairs {
-            counterparts.entry(p.edges[0]).or_default().push(p.edges[1]);
-            counterparts.entry(p.edges[1]).or_default().push(p.edges[0]);
+            seams.entry(p.edges[0]).or_default().push(Against::Edge(p.edges[1]));
+            seams.entry(p.edges[1]).or_default().push(Against::Edge(p.edges[0]));
+        }
+        for (&edge, against) in &stamped.lonely {
+            seams.entry(edge).or_default().push(against.clone());
         }
         let on = coincident_pieces(world, table, stamped);
         let mut of_face = BTreeMap::new();
@@ -98,7 +103,7 @@ pub(crate) fn classify(
             for (i, &f) in faces.iter().enumerate() {
                 for lane in world.face(f).lanes() {
                     let e = lane.edge().id();
-                    if counterparts.contains_key(&e) || stamped.lonely.contains(&e) {
+                    if seams.contains_key(&e) {
                         continue;
                     }
                     if let Some(partner) = lane.partner()
@@ -121,7 +126,7 @@ pub(crate) fn classify(
             let others = OnceCell::new();
             let sheet = ops.sheets[1 - side].then(|| ops.tools()[0]);
             for region in regions.iter() {
-                let decided = match region_class(world, region, &counterparts, &on) {
+                let decided = match region_class(world, region, &seams, &on) {
                     Ok(Some(class)) => Ok(class),
                     Ok(None) => {
                         by_point(world, region, others.get_or_init(|| other_indices(world, ops, side))).ok_or(())
@@ -223,7 +228,7 @@ fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMa
 fn region_class(
     world: &World,
     region: &[FaceId],
-    counterparts: &BTreeMap<EdgeId, Vec<EdgeId>>,
+    seams: &BTreeMap<EdgeId, Vec<Against>>,
     on: &BTreeMap<FaceId, Orientation>,
 ) -> Result<Option<Class>, ()> {
     let on_faces: Vec<Orientation> = region.iter().filter_map(|f| on.get(f).copied()).collect();
@@ -237,8 +242,8 @@ fn region_class(
     }
     let seams = || {
         region.iter().flat_map(|&f| world.face(f).lanes()).flat_map(|lane| {
-            let others = counterparts.get(&lane.edge().id()).map_or(&[][..], |o| &o[..]);
-            others.iter().map(move |&c| (lane, c))
+            let others = seams.get(&lane.edge().id()).map_or(&[][..], |o| &o[..]);
+            others.iter().map(move |against| (lane, against))
         })
     };
     // At most the first seam that decides and the first one against it are looked at twice: a region almost never
@@ -262,8 +267,8 @@ fn region_class(
     }
 }
 
-/// Whether the seam of `lane` against the counterpart `other` says nothing about the piece: the direction into the
-/// piece is so close to the tangent plane of a face at the counterpart that the curvatures alone decide on which side
+/// Whether the seam of `lane` against `against` says nothing about the piece: the direction into the
+/// piece is so close to the tangent plane of a face at the seam that the curvatures alone decide on which side
 /// the piece goes on. Within the tolerances a line can lie on a face that the surface of the piece touches only further
 /// on. At the distance d = √(2 · tol / Δκ) from the point of touch, with Δκ the difference of the curvatures, the
 /// surfaces part by the tolerance, at the angle Δκ · d = √(2 · Δκ · tol); at a smaller angle the seam can lie in that
@@ -271,18 +276,16 @@ fn region_class(
 /// a cylinder and a tangent circle does to a body ending just before the tangent point. The largest curvature of each
 /// surface in any direction bounds Δκ. Asked only of a region whose seams contradict each other, so that a
 /// contradiction of firm seams stays the bug it is (a wrong imprint).
-fn is_touch(world: &World, lane: LaneRef<'_>, other: EdgeId) -> bool {
+fn is_touch(world: &World, lane: LaneRef<'_>, against: &Against) -> bool {
     let edge = lane.edge();
     let t = (edge.t0() + edge.t1()) / 2.0;
     let x = edge.curve().eval(t);
     let Some(inward) = lane.inward(t).normalized() else {
         return false;
     };
-    let c = world.edge(other);
-    let (s, _) = c.curve().project(x, c.t0(), c.t1());
-    let largest_curvature = |l: LaneRef<'_>, at: f64| {
-        let uv = l.pcurve().eval(at);
-        let forms = l.face().surface().derivatives(uv.x, uv.y, 2).fundamental_forms();
+    let other = OtherSide::at(world, against, t, x);
+    let largest_curvature = |face: FaceRef<'_>, uv: Vec2| {
+        let forms = face.surface().derivatives(uv.x, uv.y, 2).fundamental_forms();
         forms.map_or(0.0, |f| {
             let (h, k) = (f.mean_curvature(), f.gaussian_curvature());
             h.abs()
@@ -293,34 +296,65 @@ fn is_touch(world: &World, lane: LaneRef<'_>, other: EdgeId) -> bool {
                 ))
         })
     };
-    let tol = edge.tolerance() + c.tolerance();
-    let own = largest_curvature(lane, t);
-    c.lanes().any(|l| {
-        let open = second_order_angle(own + largest_curvature(l, s), tol);
-        let n = l.face().normal(l.pcurve().eval(s));
-        classify_value(inward.dot(n), open) == Comparison::Within
+    let tol = edge.tolerance() + other.tolerance;
+    let own = largest_curvature(lane.face(), lane.pcurve().eval(t));
+    other.faces.iter().any(|&(face, uv)| {
+        let open = second_order_angle(own + largest_curvature(face, uv), tol);
+        classify_value(inward.dot(face.normal(uv)), open) == Comparison::Within
     })
 }
 
-/// The class of the piece of `lane` at the middle of its seam against the counterpart edge `other`: against the
-/// normal of a face in whose interior the counterpart lies (both its lanes in faces with the same normal there), or
-/// into the wedge of material of a counterpart with two faces at an angle. Empty where the direction into the piece is
+/// What the other operand has at the middle of a seam.
+struct OtherSide<'w> {
+    /// The faces there, each with the point of the seam in its parameters: the face in whose interior the seam lies,
+    /// or the faces of the lanes of the edge it lies on.
+    faces: Vec<(FaceRef<'w>, Vec2)>,
+    /// The tolerance of the edge it lies on; zero in the interior of a face, which has none of its own.
+    tolerance: f64,
+    /// The edge it lies on with the parameter of the point there; empty in the interior of a face.
+    edge: Option<(EdgeRef<'w>, f64)>,
+}
+
+impl<'w> OtherSide<'w> {
+    /// What lies at the point `x`, the parameter `t` of the seam, against `against`.
+    fn at(world: &'w World, against: &Against, t: f64, x: Vec3) -> OtherSide<'w> {
+        match against {
+            &Against::Edge(other) => {
+                let c = world.edge(other);
+                let (s, _) = c.curve().project(x, c.t0(), c.t1());
+                OtherSide {
+                    faces: c.lanes().map(|l| (l.face(), l.pcurve().eval(s))).collect(),
+                    tolerance: c.tolerance(),
+                    edge: Some((c, s)),
+                }
+            }
+            Against::Face { face, pcurve } => OtherSide {
+                faces: vec![(world.face(*face), pcurve.eval(t))],
+                tolerance: 0.0,
+                edge: None,
+            },
+        }
+    }
+}
+
+/// The class of the piece of `lane` at the middle of its seam against `against`: against the normal of a face in
+/// whose interior the seam lies (the face it names, or both lanes of its edge in faces with the same normal there),
+/// or into the wedge of material of an edge with two faces at an angle. Empty where the direction into the piece is
 /// perpendicular to the normals by the rule for directions over the seam (the tolerances of both edges, at least the
 /// angular resolution, over its length), and
-/// at a counterpart whose two faces meet with opposite normals (a cusp).
-fn at_seam(world: &World, lane: LaneRef<'_>, other: EdgeId) -> Option<Class> {
+/// at an edge whose two faces meet with opposite normals (a cusp).
+fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<Class> {
     let edge = lane.edge();
     let t = (edge.t0() + edge.t1()) / 2.0;
     let x = edge.curve().eval(t);
     let inward = lane.inward(t).normalized()?;
-    let c = world.edge(other);
-    let (s, _) = c.curve().project(x, c.t0(), c.t1());
-    let normals: Vec<Vec3> = c.lanes().map(|l| l.face().normal(l.pcurve().eval(s))).collect();
+    let other = OtherSide::at(world, against_other, t, x);
+    let normals: Vec<Vec3> = other.faces.iter().map(|&(face, uv)| face.normal(uv)).collect();
     // The sides of the inward direction against the normals, perpendicular by the rule for directions over the seam:
     // at a seam along which the surfaces touch, the contact curve of a fitted blend on its support among them, the
     // direction into the piece lies in the tangent plane of the other face to what the surfaces are tolerated.
     let size = edge.space_box().diagonal();
-    let tol = larger_tolerance(edge.tolerance() + c.tolerance(), ANGULAR_RESOLUTION * size);
+    let tol = larger_tolerance(edge.tolerance() + other.tolerance, ANGULAR_RESOLUTION * size);
     let dots: Vec<Comparison> = normals.iter().map(|n| inward.side_within(*n, size, tol)).collect();
     // Normals of unit length parallel within the angular resolution.
     let parallel = |a: Vec3, b: Vec3| match classify_value(a.cross(b).length(), ANGULAR_RESOLUTION) {
@@ -334,31 +368,35 @@ fn at_seam(world: &World, lane: LaneRef<'_>, other: EdgeId) -> Option<Class> {
             "unit normals parallel within the angular resolution, whose dot product is ±1 to it",
         ) == Ordering::Less
     };
-    let flat = match normals[..] {
-        [_] => true,
-        [a, b] if parallel(a, b) && opposite(a, b) => return None,
-        [a, b] => parallel(a, b) || matches!(c.convexity(s), Convexity::Smooth),
+    // The convexity of the edge where its two faces meet at an angle; empty where the other operand is flat there.
+    let wedge = match (normals[..].len(), other.edge) {
+        (1, _) => None,
+        (2, Some(_)) if parallel(normals[0], normals[1]) && opposite(normals[0], normals[1]) => return None,
+        (2, Some(_)) if parallel(normals[0], normals[1]) => None,
+        (2, Some((c, s))) => match c.convexity(s) {
+            Convexity::Smooth => None,
+            convexity => Some(convexity),
+        },
         _ => inconsistent(
-            names_at(world, other),
+            face_names(world, other.faces.iter().map(|(face, _)| face.id())),
             "an edge of a solid has one or two lanes".to_string(),
         ),
     };
     let (against, along) = (Comparison::Less, Comparison::Greater);
-    if flat {
-        match dots[0] {
+    let Some(convexity) = wedge else {
+        return match dots[0] {
             Comparison::Less => Some(Class::Inside),
             Comparison::Greater => Some(Class::Outside),
             Comparison::Within => None,
-        }
-    } else {
-        let (d1, d2) = (dots[0], dots[1]);
-        match c.convexity(s) {
-            Convexity::Convex(_) if d1 == against && d2 == against => Some(Class::Inside),
-            Convexity::Convex(_) if d1 == along || d2 == along => Some(Class::Outside),
-            Convexity::Concave(_) if d1 == against || d2 == against => Some(Class::Inside),
-            Convexity::Concave(_) if d1 == along && d2 == along => Some(Class::Outside),
-            Convexity::Convex(_) | Convexity::Concave(_) | Convexity::Smooth => None,
-        }
+        };
+    };
+    let (d1, d2) = (dots[0], dots[1]);
+    match convexity {
+        Convexity::Convex(_) if d1 == against && d2 == against => Some(Class::Inside),
+        Convexity::Convex(_) if d1 == along || d2 == along => Some(Class::Outside),
+        Convexity::Concave(_) if d1 == against || d2 == against => Some(Class::Inside),
+        Convexity::Concave(_) if d1 == along && d2 == along => Some(Class::Outside),
+        Convexity::Convex(_) | Convexity::Concave(_) | Convexity::Smooth => None,
     }
 }
 

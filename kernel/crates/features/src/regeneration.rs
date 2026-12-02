@@ -192,7 +192,8 @@ impl<'a> Regeneration<'a> {
     }
 
     /// A boolean on the world of the state, followed by merging the faces it left side by side on one surface
-    /// across [`BooleanResult::edges`] ([`OperationsWorld::merge_faces_along`]); its error translated into the error of the
+    /// across [`BooleanResult::edges`] ([`OperationsWorld::merge_faces_along`]), of which the result keeps those that the
+    /// merging left; its error translated into the error of the
     /// feature: the IDs it names become names where the objects have one (objects new in this feature, such as the
     /// edges of a tool, have none yet), and the place it names becomes the position.
     ///
@@ -204,9 +205,11 @@ impl<'a> Regeneration<'a> {
         tools: &[BodyId],
         op: BoolOp,
     ) -> Result<BooleanResult, FeatureError> {
-        let result = self.operation(OperationKind::Boolean, |world| world.boolean(target, tools, op));
-        if let Ok(done) = &result {
+        let mut result = self.operation(OperationKind::Boolean, |world| world.boolean(target, tools, op));
+        if let Ok(done) = &mut result {
             self.operation(OperationKind::MergeFaces, |world| world.merge_faces_along(&done.edges));
+            let world = self.state().world();
+            done.edges.retain(|&edge| world.edges().try_get(edge).is_some());
         }
         result.map_err(|error| {
             let world = self.state().world();
