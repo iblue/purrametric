@@ -607,7 +607,7 @@ pub trait OperationsWorld {
     /// # Examples
     /// ```
     /// use pm_geometry::{Curve, Line};
-    /// use pm_numerics::Vec3;
+    /// use pm_numerics::{Transform, Vec3};
     /// use pm_operations::prelude::*;
     /// use pm_topology::World;
     ///
@@ -618,7 +618,7 @@ pub trait OperationsWorld {
     /// let second = world.add_edge(Curve::Line(Line::new(Vec3::X, Vec3::Y)), 0.0, 1.0, Some(b), Some(c), None, None);
     /// let chains = world.edge_chains(&[first, second]).expect("no branch");
     ///
-    /// let profile = world.edge_profile(&chains);
+    /// let profile = world.edge_profile(&chains, &Transform::IDENTITY);
     /// // The copies of the two edges and three vertices beside the originals.
     /// assert_eq!(profile.edges().count(), 2);
     /// assert_eq!((world.edges().live(), world.vertices().live()), (4, 6));
