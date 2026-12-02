@@ -129,21 +129,21 @@
       "vertices": 4,
       "genus": 0,
       "volume": 0.0,
-      "area": 1660.1133633347313,
+      "area": 1660.11374313047,
       "centroid": [
-        -41.28588852656572,
-        25.89673757429362,
-        30.50631378257576
+        -41.28591957647775,
+        25.89673357501444,
+        30.506316772615644
       ],
       "min": [
-        -64.4630801243386,
-        6.722747456165616,
-        -0.000010283297472860632
+        -64.46313533308191,
+        6.722716882555604,
+        -0.000010036001711526086
       ],
       "max": [
-        -18.108696928792835,
-        45.07072769242163,
-        61.01263784844899
+        -18.108703819873604,
+        45.07075026747328,
+        61.012643581233
       ],
       "faceNames": [
         "MeowNurbs 3 · Face(SpatialSketch 4 / Line 2, Sweep 2 · SideEdge(Sketch 1 / SketchPoint 2, SpatialSketch 1 / ControlPointSpline 1), MeowNurbs 1 · Copy(SpatialSketch 2 / Line 1), Edge(OffsetSurface 1 · Face(Sweep 2 · Side(Sketch 1 / Arc 1, SpatialSketch 1 / ControlPointSpline 1))) ‹OffsetSurface 1: Twin, Rank 1›)"
@@ -166,7 +166,7 @@
       "feature": "Sweep 2",
       "counters": {
         "BandParts": 3,
-        "CurveEvaluations": 2321,
+        "CurveEvaluations": 2322,
         "CurveSurfaceIntersections": 1,
         "Projections": 1,
         "QuadratureIntervals": 37,
@@ -247,13 +247,13 @@
     {
       "feature": "MeowNurbs 3",
       "counters": {
-        "CurveEvaluations": 49962,
+        "CurveEvaluations": 53551,
         "Fits": 4,
-        "NewtonSolves": 2964,
-        "NewtonSteps": 5077,
+        "NewtonSolves": 2494,
+        "NewtonSteps": 4003,
         "Projections": 32,
-        "QuadratureIntervals": 240,
-        "SurfaceEvaluations": 54828
+        "QuadratureIntervals": 400,
+        "SurfaceEvaluations": 54154
       }
     }
   ]

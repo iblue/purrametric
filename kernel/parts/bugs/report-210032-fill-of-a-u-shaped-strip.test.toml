@@ -1,0 +1,29 @@
+description = "Bug report 2026-12-02-210032: a position fill of a U shaped strip 126 long and 1.4 wide between two trimmed sheets, whose rim is a chain of lines and curves with jumps of curvature. It failed with Operation.Meow.OffEdges: the grid was never refined."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 8
+vertices = 6
+genus = 0
+area = 11080.32746970013
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 1
+edges = 6
+vertices = 6
+genus = 0
+area = 971.5346857442222
+
+# The area agrees with that of the same fill on an evenly refined grid of 580 control points along the strip.
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 1
+edges = 12
+vertices = 12
+genus = 0
+area = 394.3988040657973

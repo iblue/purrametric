@@ -165,7 +165,7 @@ impl Smooth {
     }
 }
 
-/// The fill on `grid`, its spans `hs` long (before the joints' knot lines).
+/// The fill on `grid`, its spans as long as `spans` tells place by place.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_meow(
     src: &MeowSource,
@@ -177,7 +177,7 @@ pub(super) fn solve_meow(
     poly: &Loops2,
     kinks: &[Vec2],
     guides: &Guides<'_>,
-    hs: f64,
+    spans: &Spans,
     size: f64,
     over_plane: bool,
 ) -> Result<Solved, MeowFailure> {
@@ -185,13 +185,14 @@ pub(super) fn solve_meow(
     // the energy: Gauss points per cell, inside the domain in full
     let k0 = meow_energy(grid, poly, Policy::DEFAULT.plate / area);
     // the samples along the chain; the first of each piece its vertex
-    let (samples, ts) = samples_of(src, chain, uv_at, hs);
+    let (samples, ts, hs) = samples_of(src, chain, uv_at, spans);
     let f = Fit {
         src,
         samples: &samples,
         grid,
         dm,
-        hs,
+        spans,
+        hs: &hs,
         size,
     };
     let mut m = Meow::new(f, chain, next, poly, &ts, kinks, k0);
@@ -256,7 +257,7 @@ pub(super) fn solve_meow(
             }
         })
         .collect();
-    Ok(finish(src, chain, next, dm, grid, x, &measured, &ts))
+    Ok(finish(src, chain, next, dm, grid, x, &measured, &ts, tol_of(size)))
 }
 
 /// A meowNURBS fill in the making: its chain and samples, per sample its
@@ -278,8 +279,10 @@ struct Meow<'a> {
     rows: Rows,
     w: Vec<f64>,
     vertex: Vec<bool>,
-    /// The orders' weights.
-    mu: [f64; 4],
+    /// Per sample the orders' weights, by the span where it lies.
+    mu: Vec<[f64; 4]>,
+    /// Per piece the span at its first and at its last sample, and the shortest of its spans.
+    spans: Vec<[f64; 3]>,
     k0: Banded,
 }
 
@@ -295,6 +298,16 @@ impl<'a> Meow<'a> {
         k0: Banded,
     ) -> Meow<'a> {
         let (src, samples, hs) = (f.src, f.samples, f.hs);
+        let spans: Vec<[f64; 3]> = (0..chain.len())
+            .map(|pi| {
+                let own = || samples.iter().zip(hs).filter(|(s, _)| s.piece == pi).map(|(_, &h)| h);
+                [
+                    own().next().expect("a piece has samples"),
+                    own().next_back().expect("a piece has samples"),
+                    own().fold(f64::MAX, f64::min),
+                ]
+            })
+            .collect();
         let len: Vec<f64> = chain
             .iter()
             .map(|fe| {
@@ -302,8 +315,16 @@ impl<'a> Meow<'a> {
                 src.length(fe.edge, a, b).max(1e-300)
             })
             .collect();
-        let count: Vec<usize> = (0..chain.len())
-            .map(|pi| samples.iter().filter(|s| s.piece == pi).count())
+        // (per piece the samples of the first grid, each divided as often as its interval was halved)
+        let count: Vec<f64> = (0..chain.len())
+            .map(|pi| {
+                samples
+                    .iter()
+                    .zip(hs)
+                    .filter(|(s, _)| s.piece == pi)
+                    .map(|(_, &h)| h / f.spans.base)
+                    .sum()
+            })
             .collect();
         let mut prev = vec![0; chain.len()];
         for (i, &n) in next.iter().enumerate() {
@@ -319,7 +340,11 @@ impl<'a> Meow<'a> {
         // two faces 5.7° apart at one point, was chequered about that vertex
         // (0.17 /mm curvature continuous, off its faces' tangency by 1.3° along
         // the edges; 0.001 /mm and 0.02° across the sliver)
-        let sliver = len.iter().map(|&l| l < Policy::DEFAULT.sliver * hs).collect();
+        let sliver = len
+            .iter()
+            .zip(&spans)
+            .map(|(&l, h)| l < Policy::DEFAULT.sliver * h[0])
+            .collect();
         let along: Vec<f64> = samples
             .iter()
             .zip(ts)
@@ -336,7 +361,10 @@ impl<'a> Meow<'a> {
             for k in 1..=3 {
                 rows.push(&at, Op::Along { d: s.d, k, scale: 1.0 }, Vec3::ZERO, 0.0);
             }
-            let kink = if kinks.iter().any(|&q| q.dist(s.uv) < Policy::DEFAULT.kink_spans * hs) {
+            let kink = if kinks
+                .iter()
+                .any(|&q| q.dist(s.uv) < Policy::DEFAULT.kink_spans * hs[si])
+            {
                 Policy::DEFAULT.kink_weight
             } else {
                 1.0
@@ -344,17 +372,22 @@ impl<'a> Meow<'a> {
             vertex.push(along[si] == 0.0);
             w.push(
                 kink * if along[si] == 0.0 {
-                    hs
+                    hs[si]
                 } else {
-                    len[s.piece] / count[s.piece] as f64
+                    len[s.piece] / count[s.piece] * (hs[si] / f.spans.base)
                 },
             );
         }
-        let mu = std::array::from_fn(|o| {
-            Policy::DEFAULT.weight / powi(hs, 5)
-                * Policy::DEFAULT.order_weight[o]
-                * powi(Policy::DEFAULT.order_span * hs, 2 * o)
-        });
+        let mu = hs
+            .iter()
+            .map(|&h| {
+                std::array::from_fn(|o| {
+                    Policy::DEFAULT.weight / powi(h, 5)
+                        * Policy::DEFAULT.order_weight[o]
+                        * powi(Policy::DEFAULT.order_span * h, 2 * o)
+                })
+            })
+            .collect();
         Meow {
             f,
             chain,
@@ -369,6 +402,7 @@ impl<'a> Meow<'a> {
             w,
             vertex,
             mu,
+            spans,
             k0,
         }
     }
@@ -439,7 +473,7 @@ impl<'a> Meow<'a> {
             let top = self.order_of(si, upto);
             for o in 0..4 {
                 self.rows.w[4 * si + o] = if o <= top {
-                    self.mu[o] * self.w[si] * soft[si][o]
+                    self.mu[si][o] * self.w[si] * soft[si][o]
                 } else {
                     0.0
                 };
@@ -572,7 +606,7 @@ impl<'a> Meow<'a> {
     /// 1 at a vertex where the continuity cannot hold up to it, 0 in full
     /// continuity (its two ends' lengths shares of the piece).
     fn reliefs(&self, j: usize, misfit: &[[[f64; 3]; 2]]) -> Vec<Option<Smooth>> {
-        let (chain, hs) = (self.chain, self.f.hs);
+        let chain = self.chain;
         let needs = |pi: usize, end: bool| -> bool {
             let m = misfit[pi][end as usize];
             m[0] > Policy::DEFAULT.fit_angle
@@ -600,7 +634,7 @@ impl<'a> Meow<'a> {
                     } else if theirs {
                         // (only the other piece's: a few spans, for the two to
                         // agree on the vertex's twist)
-                        wid[e] = (Policy::DEFAULT.theirs_spans * hs / len[pi])
+                        wid[e] = (Policy::DEFAULT.theirs_spans * self.spans[pi][e] / len[pi])
                             .min(Policy::DEFAULT.relief_min[j - 1] * lref / len[pi]);
                     }
                 }
@@ -609,7 +643,7 @@ impl<'a> Meow<'a> {
                     let f = room / (wid[0] + wid[1]);
                     wid = [wid[0] * f, wid[1] * f];
                 }
-                let spans = ((len[pi] / hs * 1.5).round() as usize).max(8);
+                let spans = ((len[pi] / self.spans[pi][2] * 1.5).round() as usize).max(8);
                 Some(Smooth::of(spans, &|t| {
                     ((if wid[0] > 0.0 { ramp(t / wid[0]) } else { 0.0 })
                         + if wid[1] > 0.0 { ramp((1.0 - t) / wid[1]) } else { 0.0 })
@@ -800,7 +834,7 @@ impl Pull {
     /// length. So the strength means the same for a guide across a narrow
     /// ring and one along the middle of a wide patch.
     fn new(m: &Meow, guides: &Guides<'_>, area: f64, x: &[f64]) -> Pull {
-        let (grid, dm, hs, poly) = (m.f.grid, m.f.dm, m.f.hs, m.poly);
+        let (grid, dm, hs, poly) = (m.f.grid, m.f.dm, m.f.spans.base, m.poly);
         let pts = guide_samples(guides, dm.o, Policy::DEFAULT.guide_spacing * hs);
         let strength = guides.strength.clamp(0.0, Policy::DEFAULT.guide_max);
         let pull = Policy::DEFAULT.guide_unit * strength / (1.0 - strength);

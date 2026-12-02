@@ -97,6 +97,31 @@ The grid is refined while it misses the tolerances and has not reached its large
 
 **Rule: a guide pulls the nearest points of the fill toward it in least squares, with a weight that is small against the energy and scaled so that the strength means the same at every size.** Samples along a guide pull their nearest points of the fill (found on the fill before, again before every pass). The weight per length of guide is a unit pull over the length of the guide over the fill and the fourth power of the width of the fill where it runs, times s / (1 − s) for the strength s. What the energy charges for a shape grows with the sixth power of how fine it is, what the guide pays for being met does not: the fill takes the long shape of a guide and lets go of its short wiggles. The unit pull is defined by the meaning of the strength: a guide along the middle of a square fill held flat at its edges, a tenth of its size above it, draws the fill half of the way up at s = 0.5. A guide to pass through exactly (an infinite weight) would crease the fill along it, so s stays below 1.
 
+### 7. The grid is refined where the fill misses
+
+**Status: signed off on 2026-12-02 and built.** It replaces the refinement of the port (every span shortened by the factor 1.5 per round, at most 72 spans along the longer side, twice that for a narrow domain). That limit counts spans, not cost: a strip 126 long and 1.4 wide starts at it and is never refined, although its system is a hundredth of the size of the largest square one.
+
+**Rule: after a solve, every knot interval that holds a point where the fill misses its tolerance is halved, and the others stay. This is repeated until no point misses, or until the next grid would cost more to solve than the largest grid allowed.**
+
+- **Where a miss is.** The points at which the fill is measured (section 5): per piece the points of its edge with their feet on the fill. A miss is a point farther from the fill than the tolerance, or a sample whose normal is farther from the face's than G1 is accepted with, outside the reliefs (G2 and G3 are not measured by the fill yet).
+- **Which axis.** A piece that advances mainly along u over the domain halves the u interval of the miss, otherwise the v interval. This is the choice the knot lines of the joints already make (section 3). An oblique edge that still misses is halved in the other axis once its direction there is the larger one; whether this is enough is open point 9.
+- **Tensor product.** A halved interval runs across the whole domain. The refinement is local along an edge, not in the surface: on a strip this is nearly the same, on a square domain it costs a row or column of control points.
+- **The largest grid.** A solve costs O(N b²) for N control points and half bandwidth b (section Costs). The largest grid allowed is any whose N b² is at most that of the square grid of 72 spans at the same degree. For a square domain this is the limit of today; a narrow domain may take far more spans along its length. The memory N b of such a grid is then at most that of the square one as well.
+- **Span lengths are local.** Whatever is measured in spans uses the length of the knot interval at the place it concerns, not one length of the grid: the samples per length of a piece, the weights of the rows, slivers, the reach of kinks and reliefs (the samples along guides keep the spacing of the first grid: refinement follows the edges, not the guides). On a grid of even spans this is the same number as before.
+- **The grids kept.** As before, the grid that misses least is built and then accepted or refused by section 5.
+
+| Case | What happens |
+|---|---|
+| the first grid meets the tolerance | no refinement; the result is that of today |
+| misses along some pieces, at a joint or elsewhere | the intervals of those places are halved |
+| misses everywhere | all intervals along the edges are halved, the uniform refinement as a special case |
+| a miss in an interval already shorter than the distance between two measured points | the samples follow the interval (local span lengths), so the case does not arise |
+| the next grid would exceed the cost | the best grid so far goes to section 5 |
+| the system of a refined grid is singular | the refinement ends; the best grid so far goes to section 5 |
+| a round does not reduce the largest miss | it counts like any other; only the cost ends the loop |
+
+Fills that today need more than one grid get other grids, so their surfaces change within the tolerance, and some that fail today may build.
+
 ## Cases
 
 | Boundary | Continuity | Result |
@@ -166,6 +191,7 @@ For a grid of n_u × n_v spans of degree p the unknowns are (n_u + p)(n_v + p) c
 6. **Delete Face › Delete and Fill.** The earlier implementation offered a third option of Delete Face that closes every hole with a fill and knits the result back. Proposal: after stage 5, as an option of Delete Face built on the same operation; [delete-and-patch.md](delete-and-patch.md) excludes it so far.
 7. **The plane of the domain.** The earlier implementation took the best-fit plane of the chain and, where it scored badly, tried tilted planes in steps and directions with a cost per tilt (five thresholds). Proposal: the plane is the one over which the projected chain keeps the most of its length without folding, found by an optimization over the normal instead of steps; a chain that folds over every plane fails with `NoDomain`. **Built (2026-11-29):** the score of a plane counts at every corner the wedge it shows (section 1, the wedge at a corner); the steps over the tilts are still those of the earlier implementation.
 8. **The share of the plate.** c is the one constant that shapes the fill. The earlier implementation took c = 60 (on a square of 60 mm: the variation of curvature measured on the surface lowest about there, its peaks less than half of those of the third derivatives alone). Proposal: keep it as a named constant of the energy with this meaning, not a setting of the feature.
+9. **Refinement (section 7), to be measured when built:** whether halving by the direction of the piece converges for edges oblique to the grid; whether neighbouring intervals of very different lengths harm the system (then an interval is also halved when a neighbour is less than half as long); and how long a fill that cannot meet its tolerance takes to reach the cost limit.
 
 ## What the earlier implementation decided case by case
 

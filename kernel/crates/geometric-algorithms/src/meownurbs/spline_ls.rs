@@ -119,6 +119,52 @@ impl Grid {
         self.v_inner = self.cv <= self.cu;
         self
     }
+    /// The grid with one more knot at each of `us` (u = x) and `vs` (v = y): where an interval is halved, its middle.
+    ///
+    /// # Preconditions
+    /// Each knot lies inside the range of its axis and is none of its knots.
+    pub fn with_knots(mut self, us: &[f64], vs: &[f64]) -> Grid {
+        let p = self.p;
+        for (knots, added) in [(&mut self.ku, us), (&mut self.kv, vs)] {
+            for &x in added {
+                let at = knots.partition_point(|&k| k < x);
+                assert!(
+                    at > p && at < knots.len() - p && knots[at] != x,
+                    "a new knot inside the range, got {x}"
+                );
+                knots.insert(at, x);
+            }
+        }
+        self.cu = self.ku.len() - p - 1;
+        self.cv = self.kv.len() - p - 1;
+        self.v_inner = self.cv <= self.cu;
+        self
+    }
+    /// The knot interval of the axis (0: u, 1: v) that holds x, the last one for x at the end of the range.
+    pub fn interval(&self, axis: usize, x: f64) -> (f64, f64) {
+        let (knots, count) = if axis == 0 {
+            (&self.ku, self.cu)
+        } else {
+            (&self.kv, self.cv)
+        };
+        let s = find_span(count - 1, self.p, x, knots);
+        (knots[s], knots[s + 1])
+    }
+    /// The parameters of `per` equal steps in every knot interval of the axis (0: u, 1: v), each at the middle of its
+    /// step.
+    pub fn within_intervals(&self, axis: usize, per: usize) -> Vec<f64> {
+        let knots = if axis == 0 { &self.ku } else { &self.kv };
+        knots
+            .windows(2)
+            .filter(|w| w[1] > w[0])
+            .flat_map(|w| (0..per).map(move |i| w[0] + (w[1] - w[0]) * (i as f64 + 0.5) / per as f64))
+            .collect()
+    }
+    /// The work to factor a system of this grid, N · b² for its N control points and half bandwidth b.
+    pub fn solve_work(&self) -> f64 {
+        let band = (self.p * self.inner() + self.p) as f64;
+        (self.cu * self.cv) as f64 * band * band
+    }
     /// Unknowns of the full fill (three coordinates per control point).
     pub fn unknowns(&self) -> usize {
         self.cu * self.cv * 3

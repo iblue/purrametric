@@ -252,7 +252,9 @@ pub fn meow_fill(src: &MeowSource, loops: &[Vec<FillEdge>], guides: &Guides) -> 
     refine(&s, guides)
 }
 
-/// Spans along the domain's longer side at first, and at most.
+/// Spans along the domain's longer side at first. [`SPANS_MAX`] is the number of spans each way of the largest square
+/// grid: no grid takes more work to solve than that one ([`Grid::solve_work`]), and a first grid has at most twice
+/// as many along the longer side.
 const SPANS_START: usize = 16;
 const SPANS_MAX: usize = 72;
 
@@ -326,6 +328,53 @@ impl Sides {
             2 => v2(w * (1.0 - f), h),
             _ => v2(0.0, h * (1.0 - f)),
         }
+    }
+}
+
+/// The axis of the domain (0: u, 1: v) along which a curve with the direction `tangent` over the domain mainly runs:
+/// the axis whose knot intervals its points are told apart by.
+fn axis_of(tangent: Vec2) -> usize {
+    usize::from(tangent.x.abs() <= tangent.y.abs())
+}
+
+/// The lengths of the spans of a fill's grid, place by place: `base` on the first grid, halved once for every halving
+/// of a knot interval that holds the place.
+///
+/// Invariant: every halved interval of an axis was a knot interval of the grid when it was halved. Established by
+/// [`Spans::halve`], whose caller takes it from the grid.
+struct Spans {
+    /// The span of the first grid, the larger of its two ways.
+    base: f64,
+    /// Per axis the intervals halved so far, nested ones among them.
+    halved: [Vec<(f64, f64)>; 2],
+}
+
+impl Spans {
+    fn new(base: f64) -> Spans {
+        Spans {
+            base,
+            halved: [Vec::new(), Vec::new()],
+        }
+    }
+
+    /// How often the interval of the axis that holds x has been halved.
+    fn level(&self, axis: usize, x: f64) -> u32 {
+        self.halved[axis].iter().filter(|&&(a, b)| x >= a && x < b).count() as u32
+    }
+
+    /// The span at the point q of the domain for what runs along the axis.
+    fn at(&self, q: Vec2, axis: usize) -> f64 {
+        let x = if axis == 0 { q.x } else { q.y };
+        self.base / f64::from(1u32 << self.level(axis, x))
+    }
+
+    fn halve(&mut self, axis: usize, interval: (f64, f64)) {
+        self.halved[axis].push(interval);
+    }
+
+    /// The middles of the halved intervals of the axis: the knots they add to the first grid.
+    fn knots(&self, axis: usize) -> Vec<f64> {
+        self.halved[axis].iter().map(|&(a, b)| 0.5 * (a + b)).collect()
     }
 }
 
@@ -588,8 +637,8 @@ impl<'a> Setup<'a> {
         Ok(spans)
     }
 
-    /// The fill on one grid of spans `hs` (its uniform spans, before the joint lines).
-    fn solve(&self, grid: &Grid, hs: f64, guides: &Guides) -> Result<Solved, MeowFailure> {
+    /// The fill on one grid of the spans `spans`.
+    fn solve(&self, grid: &Grid, spans: &Spans, guides: &Guides) -> Result<Solved, MeowFailure> {
         let uv_at = |pi: usize, t: f64| self.uv_at(pi, t);
         meow::solve_meow(
             self.src,
@@ -601,7 +650,7 @@ impl<'a> Setup<'a> {
             &self.poly,
             &self.kinks,
             guides,
-            hs,
+            spans,
             self.size,
             self.sides.is_none(),
         )
@@ -650,34 +699,58 @@ fn diagonal(pts: &[Vec3]) -> f64 {
     if pts.is_empty() { 0.0 } else { (hi - lo).len() }
 }
 
-/// Finer until the fill meets its edges within its tolerance or the grid is at its largest ([`SPANS_MAX`]): the best
-/// grid's fill, checked and built. Every grid carries the knot lines of the joints ([`Setup::joint_lines`]).
+/// Refined where the fill misses until it misses nowhere, the next grid would take more work to solve than the
+/// largest square grid of [`SPANS_MAX`] spans, or its system is singular: the best grid's fill, checked and built.
+///
+/// The first grid has even spans and the knot lines of the joints ([`Setup::joint_lines`]). After each solve, every
+/// knot interval that holds a point of an edge farther from the fill than the tolerance, or a sample where the fill is
+/// not tangent as asked ([`finish`]), is halved along the axis the edge mainly runs along there ([`axis_of`]).
 fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
-    let mut spans = s.first_spans()?;
-    let mut best: Option<(Grid, Solved)> = None;
+    let (nu, nv) = s.dims(s.first_spans()?);
+    let (w, h) = (s.hi.x - s.lo.x, s.hi.y - s.lo.y);
+    let mut spans = Spans::new((w / nu as f64).max(h / nv as f64));
+    let (us, vs) = s.joint_lines(spans.base);
+    let first = || Grid::new(s.p, (s.lo.x, s.hi.x), (s.lo.y, s.hi.y), nu, nv).with_lines(&us, &vs, s.p - 2);
+    let largest = Grid::new(s.p, (0.0, 1.0), (0.0, 1.0), SPANS_MAX, SPANS_MAX).solve_work();
+    let mut grid = first();
+    let mut best: Option<(f64, Grid, Solved)> = None;
     loop {
-        let (nu, nv) = s.dims(spans);
-        let (w, h) = (s.hi.x - s.lo.x, s.hi.y - s.lo.y);
-        let hs = (w / nu as f64).max(h / nv as f64);
-        let (us, vs) = s.joint_lines(hs);
-        let grid = Grid::new(s.p, (s.lo.x, s.hi.x), (s.lo.y, s.hi.y), nu, nv).with_lines(&us, &vs, s.p - 2);
-        let out = s.solve(&grid, hs, guides)?;
+        let out = match s.solve(&grid, &spans, guides) {
+            Ok(out) => out,
+            // a finer grid whose system cannot be solved ends the refinement; the first one is the fill's failure
+            Err(MeowFailure::Singular) if best.is_some() => break,
+            Err(failure) => return Err(failure),
+        };
         if s.dives(&grid, &out.x) {
             return Err(MeowFailure::ContinuityNotMet);
         }
-        let miss = |o: &Solved| o.dev / s.tol;
-        let capped = s.dims((spans as f64 * Policy::DEFAULT.spans_grow).round() as usize) == (nu, nv);
-        let done = capped || miss(&out) <= 1.0 || spans as f64 * Policy::DEFAULT.spans_grow > SPANS_MAX as f64;
-        if best.as_ref().is_none_or(|b| miss(&out) < miss(&b.1)) {
-            best = Some((grid, out));
+        // (the worst miss against what is accepted of it)
+        let miss = (out.dev / s.tol).max(out.g1 / Policy::DEFAULT.g1_fail);
+        let mut marked: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
+        for &(q, axis) in &out.missed {
+            let interval = grid.interval(axis, if axis == 0 { q.x } else { q.y });
+            if !marked[axis].contains(&interval) {
+                marked[axis].push(interval);
+            }
         }
-        if !done {
-            spans = (spans as f64 * Policy::DEFAULT.spans_grow).round() as usize;
-            continue;
+        if best.as_ref().is_none_or(|b| miss < b.0) {
+            best = Some((miss, grid, out));
         }
-        let (grid, out) = best.take().expect("a solve");
-        return accept(s, &grid, &out);
+        if marked.iter().all(Vec::is_empty) {
+            break;
+        }
+        for (axis, intervals) in marked.into_iter().enumerate() {
+            for interval in intervals {
+                spans.halve(axis, interval);
+            }
+        }
+        grid = first().with_knots(&spans.knots(0), &spans.knots(1));
+        if grid.solve_work() > largest {
+            break;
+        }
     }
+    let (_, grid, out) = best.expect("the first grid is solved");
+    accept(s, &grid, &out)
 }
 
 /// The best grid's fill checked and built: refused where it folds over itself (its edges' continuity laid from a fill
@@ -696,11 +769,13 @@ fn accept(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure>
     build(s, grid, out)
 }
 
-/// A solved fill: control points, the boundary's deviation (G0), the worst G1 angle.
+/// A solved fill: control points, the boundary's deviation (G0), the worst G1 angle, and where it misses.
 struct Solved {
     x: Vec<f64>,
     dev: f64,
     g1: f64,
+    /// The points of the domain where the fill misses its tolerance, each with the axis its edge mainly runs along.
+    missed: Vec<(Vec2, usize)>,
 }
 
 /// Rounds of a foot's search at most.
@@ -763,7 +838,9 @@ struct Fit<'a> {
     samples: &'a [Sample],
     grid: &'a Grid,
     dm: &'a Domain,
-    hs: f64,
+    spans: &'a Spans,
+    /// Per sample the span where it lies.
+    hs: &'a [f64],
     size: f64,
 }
 
@@ -771,13 +848,13 @@ struct Fit<'a> {
 /// (`FOLD_SAMPLES` to a span) more than a quarter turn apart. Across a fold the parameters' sense turns over and the
 /// normal with it, a half turn within a step; a sound fill's turns a few degrees from one point to the next.
 fn folds(grid: &Grid, x: &[f64], poly: &Loops2) -> bool {
-    let [(u0, u1), (v0, v1)] = grid.rectangle();
-    let (nu, nv) = ((grid.cu - grid.p) * FOLD_SAMPLES, (grid.cv - grid.p) * FOLD_SAMPLES);
+    let (us, vs) = (
+        grid.within_intervals(0, FOLD_SAMPLES),
+        grid.within_intervals(1, FOLD_SAMPLES),
+    );
+    let (nu, nv) = (us.len(), vs.len());
     let normal = |i: usize, j: usize| -> Option<Vec3> {
-        let q = v2(
-            u0 + (u1 - u0) * (i as f64 + 0.5) / nu as f64,
-            v0 + (v1 - v0) * (j as f64 + 0.5) / nv as f64,
-        );
+        let q = v2(us[i], vs[j]);
         if !poly.contains(q) {
             return None;
         }
@@ -808,26 +885,43 @@ fn range(src: &MeowSource, fe: &FillEdge) -> (f64, f64) {
     if fe.forward { (ed.t0, ed.t1) } else { (ed.t1, ed.t0) }
 }
 
-/// The boundary samples along the chain (per span length), each with its edge parameter.
+/// The boundary samples along the chain (per span length), each with its edge parameter and the span where it lies.
+/// Even in each piece's parameter on the first grid; where an interval along the piece has been halved, each of those
+/// is divided as often.
 fn samples_of(
     src: &MeowSource,
     chain: &[FillEdge],
     uv_at: &dyn Fn(usize, f64) -> Vec2,
-    hs: f64,
-) -> (Vec<Sample>, Vec<f64>) {
+    spans: &Spans,
+) -> (Vec<Sample>, Vec<f64>, Vec<f64>) {
     let mut samples: Vec<Sample> = Vec::new();
     let mut ts: Vec<f64> = Vec::new();
+    let mut hs: Vec<f64> = Vec::new();
     for (pi, fe) in chain.iter().enumerate() {
         let (a, b) = range(src, fe);
         let len = src.length(fe.edge, a, b);
-        let m = ((len / hs * Policy::DEFAULT.samples_per_span).ceil() as usize).max(4);
+        let m = ((len / spans.base * Policy::DEFAULT.samples_per_span).ceil() as usize).max(4);
         let nb = if fe.continuity > Continuity::G0 {
             src.beside(fe.edge)
         } else {
             None
         };
-        for i in 0..m {
-            let t = a + (b - a) * i as f64 / m as f64;
+        // the axis of the piece at a parameter and the point of the domain there
+        let along = |t: f64| -> (Vec2, usize) {
+            let step = (b - a) * DIRECTION_STEP;
+            let (lo, hi) = (a.min(b), a.max(b));
+            let tangent = uv_at(pi, (t + step).clamp(lo, hi)) - uv_at(pi, (t - step).clamp(lo, hi));
+            (uv_at(pi, t), axis_of(tangent))
+        };
+        let params: Vec<f64> = (0..m)
+            .flat_map(|i| {
+                let (q, axis) = along(a + (b - a) * (i as f64 + 0.5) / m as f64);
+                let x = if axis == 0 { q.x } else { q.y };
+                let parts = 1usize << spans.level(axis, x);
+                (0..parts).map(move |k| a + (b - a) * (i as f64 + k as f64 / parts as f64) / m as f64)
+            })
+            .collect();
+        for t in params {
             let pt = src.curve(fe.edge).eval(t);
             let uv = uv_at(pi, t);
             // (along the chain, in the domain; inward: to its left)
@@ -857,9 +951,11 @@ fn samples_of(
                 piece: pi,
             });
             ts.push(t);
+            let (q, axis) = along(t);
+            hs.push(spans.at(q, axis));
         }
     }
-    (samples, ts)
+    (samples, ts, hs)
 }
 
 /// The solved fill: how far it misses its edges and how well it meets the faces beside (G1).
@@ -872,23 +968,38 @@ fn finish(
     x: Vec<f64>,
     samples: &[Sample],
     ts: &[f64],
+    tol: f64,
 ) -> Solved {
     // the feet per piece (t, uv), and how well it holds between them
     let mut feet: Vec<Vec<(f64, Vec2)>> = vec![Vec::new(); chain.len()];
     for (s, &t) in samples.iter().zip(ts) {
         feet[s.piece].push((t, s.uv));
     }
+    let mut missed = Vec::new();
     let mut dev: f64 = 0.0;
     for (pi, fe) in chain.iter().enumerate() {
         let (a, b) = range(src, fe);
-        let m = feet[pi].len() * 4;
-        for i in 0..=m {
-            let t = a + (b - a) * i as f64 / m as f64;
+        // four points from each sample to the next, the piece's end after the last
+        let mut ends: Vec<f64> = feet[pi].iter().map(|&(t, _)| t).collect();
+        ends.push(b);
+        let params = ends
+            .windows(2)
+            .flat_map(|w| (0..4).map(move |k| w[0] + (w[1] - w[0]) * f64::from(k) / 4.0))
+            .chain([b]);
+        for t in params {
             let pt = src.curve(fe.edge).eval(t);
             let hint = hint_at(&feet, next, pi, t, a, b);
             let q = foot(grid, &x, dm.o, pt, hint);
             let d = (grid.point(&x, &grid.at(q, 0), 0, 0) + dm.o).dist3(pt);
             dev = dev.max(d);
+            if d > tol {
+                // (its direction over the domain from the samples' feet)
+                let step = (b - a) * DIRECTION_STEP;
+                let (lo, hi) = (a.min(b), a.max(b));
+                let tangent = hint_at(&feet, next, pi, (t + step).clamp(lo, hi), a, b)
+                    - hint_at(&feet, next, pi, (t - step).clamp(lo, hi), a, b);
+                missed.push((hint, axis_of(tangent)));
+            }
         }
     }
     let mut g1: f64 = 0.0;
@@ -899,14 +1010,19 @@ fn finish(
         // (signed: the fill's outward side against the face's across the edge; folding back over the face is a half
         // turn, not tangent)
         if let Some(m) = su.cross(sv).try_normalize() {
-            g1 = g1.max(if s.sigma == 0.0 {
+            let angle = if s.sigma == 0.0 {
                 asin(m.cross(nn).len().min(1.0))
             } else {
                 m.angle_to(nn * s.sigma)
-            });
+            };
+            g1 = g1.max(angle);
+            if angle > Policy::DEFAULT.g1_fail {
+                // (the edge runs square to the direction across it)
+                missed.push((s.uv, axis_of(v2(s.d.y, -s.d.x))));
+            }
         }
     }
-    Solved { x, dev, g1 }
+    Solved { x, dev, g1, missed }
 }
 
 /// A domain point near the foot of piece pi's point at t (in [a, b]): the samples' feet interpolated (the next
@@ -968,15 +1084,11 @@ fn build(s: &Setup, grid: &Grid, out: &Solved) -> Result<MeowFill, MeowFailure> 
             && p.y <= reach.1.y
             && p.z <= reach.1.z
     };
-    let [(u0, u1), (v0, v1)] = grid.rectangle();
     // (sampled span by span: a coarser net saw none of what ran out within a span)
-    let (su, sv) = ((grid.cu - grid.p) * FAR_PER_SPAN, (grid.cv - grid.p) * FAR_PER_SPAN);
-    let far = (0..su).any(|i| {
-        (0..sv).any(|j| {
-            let q = v2(
-                u0 + (u1 - u0) * (i as f64 + 0.5) / su as f64,
-                v0 + (v1 - v0) * (j as f64 + 0.5) / sv as f64,
-            );
+    let vs = grid.within_intervals(1, FAR_PER_SPAN);
+    let far = grid.within_intervals(0, FAR_PER_SPAN).into_iter().any(|u| {
+        vs.iter().any(|&v| {
+            let q = v2(u, v);
             s.poly.contains(q) && !inside(grid.point(&out.x, &grid.at(q, 0), 0, 0) + s.dm.o)
         })
     });
