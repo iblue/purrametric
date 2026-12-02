@@ -55,10 +55,8 @@ pub struct Policy {
     /// Spans across the domain's shorter side at least, at first (growing
     /// with the others).
     pub spans_across: f64,
-    /// Refinement: spans times this per round; it goes on while the boundary
-    /// gets at least this much closer per round.
+    /// Refinement: spans times this per round.
     pub spans_grow: f64,
-    pub refine_gain: f64,
     /// Boundary samples per span length.
     pub samples_per_span: f64,
     /// Energy weight outside the domain (relative).
@@ -344,7 +342,6 @@ impl Policy {
         turning: 0.1,
         spans_across: 6.0,
         spans_grow: 1.5,
-        refine_gain: 1.25,
         samples_per_span: 3.0,
         outside: 1e-3,
         tikhonov: 1e-12,

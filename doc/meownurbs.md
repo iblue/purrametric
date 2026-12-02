@@ -175,4 +175,4 @@ The fairing module of the earlier code base had 103 named thresholds, of which a
 - `fit_angle`, `fit_order`, `fit_rate`, `joint_turn`, `corner_angle`, `side_corner`, `kink_angle`, `kink_kept`: thresholds for corners, joints and kinks. Here the tolerances of the levels of continuity and the angular tolerance (sections 3 and 4).
 - `joint_merge`, `theirs_spans`, `relief_*`, `ramp_round`: the knot lines of the joints, the reach and weight of the reliefs. Open point 3.
 - `far_off`, `far_dev`, `g1_fail`, `dive`: refusals. Here the tolerances of section 5 and the fold check.
-- `spans_*`, `refine_gain`, `samples_per_span`: the refinement. Named constants of the grid with their costs.
+- `spans_*`, `samples_per_span`: the refinement. Named constants of the grid with their costs.

@@ -650,8 +650,8 @@ fn diagonal(pts: &[Vec3]) -> f64 {
     if pts.is_empty() { 0.0 } else { (hi - lo).len() }
 }
 
-/// Finer until the fill meets its edges, or a finer grid gains little (a kink it cannot follow): the best grid's
-/// fill, checked and built. Every grid carries the knot lines of the joints ([`Setup::joint_lines`]).
+/// Finer until the fill meets its edges within its tolerance or the grid is at its largest ([`SPANS_MAX`]): the best
+/// grid's fill, checked and built. Every grid carries the knot lines of the joints ([`Setup::joint_lines`]).
 fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
     let mut spans = s.first_spans()?;
     let mut best: Option<(Grid, Solved)> = None;
@@ -666,12 +666,8 @@ fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
             return Err(MeowFailure::ContinuityNotMet);
         }
         let miss = |o: &Solved| o.dev / s.tol;
-        let gain = best.as_ref().map_or(f64::MAX, |b| miss(&b.1) / miss(&out).max(1e-300));
         let capped = s.dims((spans as f64 * Policy::DEFAULT.spans_grow).round() as usize) == (nu, nv);
-        let done = capped
-            || miss(&out) <= 1.0
-            || spans as f64 * Policy::DEFAULT.spans_grow > SPANS_MAX as f64
-            || gain < Policy::DEFAULT.refine_gain;
+        let done = capped || miss(&out) <= 1.0 || spans as f64 * Policy::DEFAULT.spans_grow > SPANS_MAX as f64;
         if best.as_ref().is_none_or(|b| miss(&out) < miss(&b.1)) {
             best = Some((grid, out));
         }
