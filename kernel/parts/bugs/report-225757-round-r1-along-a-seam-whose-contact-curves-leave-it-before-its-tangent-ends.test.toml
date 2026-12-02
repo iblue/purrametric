@@ -1,0 +1,21 @@
+description = "Bug report 2026-12-01-225757: Fillet 1, r = 1, along the spline seam between MeowNurbs 4 and MeowNurbs 5, an edge of tolerance 1.2e-4 whose faces open by up to 59° and are tangent at both vertices within it. It failed with Operation.Blend.Unsupported.RunOut: phase A ended the piece at both vertices as a tangent run-out, but the faces intersect beside the edge there (a gap of 5e-7 at an opening of 5e-5 puts the intersection 1e-2 beside it), so a contact curve leaves the edge 0.23 and 0.64 mm before the vertices, and the fit of the surface up to the vertices stalled. Phase A now asks the ball where the faces close at a tangent end, and the round ends at those places: at the near one with an end edge 1.32 µm wide, a point by the minimum size of the edge (1.21 µm) that no vertex could hold within the largest local tolerance, at the far one with an end edge 2.6 µm wide."
+
+# Checked by hand: 7 faces before, the round adds one. The edge splits at both places into two stubs, the round
+# adds its two contact curves and two end edges: 15 - 1 + 2 + 4 = 20 edges, 10 + 4 = 14 vertices. The volume falls by
+# 0.989 and the area by 1.953, a ratio of 0.51; a convex round of r = 1 removes per length 0.053 of volume and 0.107
+# of area at the largest opening, a ratio of 0.50.
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 8
+edges = 20
+vertices = 14
+genus = 0
+volume = 48233.32464711811
+area = 9833.358488333539
+centroid = [-32.56742854579195, 44.81006110918453, 40.208569904512046]
+
+[budget.time_ms]
+"Knit 1" = 2000
+"Fillet 1" = 66

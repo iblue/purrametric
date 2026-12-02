@@ -18,9 +18,9 @@
       "volume": 3103.244517641085,
       "area": 1422.123739082079,
       "centroid": [
-        -2.1178644643551123e-17,
-        8.583768851742312e-18,
-        2.363879023345858e-16
+        6.2038454006361876e-18,
+        2.91206363848828e-17,
+        3.0441627603811364e-16
       ],
       "min": [
         -12.0,
@@ -85,8 +85,12 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "CurveEvaluations": 34,
-        "SurfaceEvaluations": 12
+        "BlendSections": 2,
+        "CurveEvaluations": 163,
+        "NewtonSolves": 26,
+        "NewtonSteps": 20,
+        "RootSteps": 77,
+        "SurfaceEvaluations": 112
       }
     }
   ]

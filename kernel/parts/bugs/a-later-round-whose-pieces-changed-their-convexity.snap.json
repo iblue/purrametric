@@ -131,63 +131,63 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 1189,
-        "Classifications": 2130,
-        "CurveEvaluations": 19716,
-        "CurveSurfaceIntersections": 486,
+        "Classifications": 2058,
+        "CurveEvaluations": 16536,
+        "CurveSurfaceIntersections": 438,
         "FaceIntersections": 157,
         "LeafCopies": 25,
-        "Projections": 8381,
-        "SurfaceEvaluations": 5504,
+        "Projections": 6821,
+        "SurfaceEvaluations": 5432,
         "SurfaceIntersections": 157
       }
     },
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 224,
-        "CurveEvaluations": 9549,
+        "Classifications": 296,
+        "CurveEvaluations": 10719,
         "CurveSurfaceIntersections": 120,
         "LeafCopies": 43,
-        "Projections": 2186,
+        "Projections": 2282,
         "RootSteps": 72,
-        "SurfaceEvaluations": 5116,
+        "SurfaceEvaluations": 5212,
         "SurfaceIntersections": 60
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 664,
-        "CurveEvaluations": 70114,
+        "Classifications": 832,
+        "CurveEvaluations": 72334,
         "CurveSurfaceIntersections": 196,
         "IsolationParts": 36804,
         "LeafCopies": 79,
         "NewtonSolves": 4136,
         "NewtonSteps": 3408,
-        "Projections": 9944,
+        "Projections": 10196,
         "QuadratureIntervals": 96,
         "RootSteps": 1180,
-        "SurfaceEvaluations": 11926,
+        "SurfaceEvaluations": 12142,
         "SurfaceIntersections": 96
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "BlendSections": 10142,
-        "Classifications": 754,
-        "CurveEvaluations": 193377,
+        "BlendSections": 6833,
+        "Classifications": 645,
+        "CurveEvaluations": 137253,
         "CurveSurfaceIntersections": 182,
-        "Fits": 19,
-        "IsolationParts": 3944,
+        "Fits": 13,
+        "IsolationParts": 3764,
         "LeafCopies": 144,
-        "NewtonSolves": 19963,
-        "NewtonSteps": 28225,
-        "NotConverged": 720,
-        "Projections": 3786,
-        "RootSteps": 1204,
-        "SurfaceEvaluations": 376856,
-        "SurfaceIntersections": 45
+        "NewtonSolves": 13712,
+        "NewtonSteps": 19225,
+        "NotConverged": 482,
+        "Projections": 3791,
+        "RootSteps": 1927,
+        "SurfaceEvaluations": 256727,
+        "SurfaceIntersections": 44
       }
     }
   ]
