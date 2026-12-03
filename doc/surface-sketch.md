@@ -319,10 +319,11 @@ These are not part of the sign-off. They are what is to be tried first, and deci
 
 ## Open points
 
-1. **Mirror and pattern:** a feature regenerated in a mirror image puts its Surface Sketch on the images of its Faces. To check against [pattern.md](pattern.md), section 17: whether the rule of section 2 (the sketch looks from the side the Faces face) already gives the mirrored flat. The user cannot decide this yet.
+None. Mirror and pattern are later (below).
 
 ## Later
 
+- **Mirror and pattern** (undecided, 2026-12-04): a feature regenerated in a mirror image or at an instance of a pattern puts its Surface Sketch on the images of its Faces ([pattern.md](pattern.md), section 17). The user's direction so far: a pattern probably along the u and v directions, a mirror probably about x, y and z. Still to be checked: whether the rule of section 2 (the sketch looks from the side the Faces face) already gives the mirrored flat.
 - **Keys for the turn:** a key while drawing that moves the pointer one turn on or back, in addition to running around.
 - **Projected Curve:** a planar sketch projected along its normal onto Faces, as a feature of its own. It is also how a source that does not lie on the Faces gets into a Surface Sketch.
 - **Ends of the Extrude of a Surface Sketch** other than a depth (up to a Face, up to an offset of a Body).
@@ -345,4 +346,4 @@ These are not part of the sign-off. They are what is to be tried first, and deci
   - Holes and bands are told apart: a hole was cut out of a Surface, a band is a hole by itself.
   - Open points: the accuracy as proposed; the start values and the solver to be decided while coding; the origin to be proposed (now a place, section 6); changed images inherent; Convert of sources off the Faces unclear (now refused, the Projected Curve does it); keys for the turn later; the Projected Curve another feature.
   - Revised: sections 2, 4 to 8, 10, 12 and 13; Wrap became the Extrude of a Surface Sketch; developable Faces are always unrolled exactly.
-- 2026-12-04: signed off by the user.
+- 2026-12-04: signed off by the user. Afterwards, mirror and pattern moved from the open points to later, with the user's direction so far.
