@@ -29,8 +29,10 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::sync::Arc;
 
+use pm_cache::KeyedCache;
 use pm_numerics::{
-    Box2, Box3, Jet, Jet3, LowerBound, Range, Transform, UpperBound, Vec2, Vec3, binomial, compare_exact, is_sliver,
+    Box2, Box3, Jet, Jet3, LowerBound, Range, Transform, UpperBound, Vec2, Vec3, binomial, compare_exact, equal_exact,
+    is_sliver,
 };
 
 use crate::approximation::{HigherDerivativeBounds, half_widths, second_derivative_bounds};
@@ -80,16 +82,35 @@ const OFFSET_REGULARITY_HALVINGS: usize = 12;
 /// type (plane, cylinder, cone, sphere, torus) and no offset surface (the offset of an offset is that of its base by
 /// the sum of the distances); it has fourth derivatives at every point and bounds of them over the regions of its
 /// spans, and no pole ([`Surface::carries_offset`]). Established by [`OffsetSurface::on`]. The surface
-/// is regular where it is used, which its creator establishes ([`OffsetSurface::is_regular_over`]).
+/// is regular where it is used, which its creator establishes ([`OffsetSurface::is_regular_over`]). Each entry of
+/// `bounds` is the result of [`OffsetSurface::bounds_over_quarters`] over the rectangle of its key.
 ///
 /// # Cost
-/// The base, cheap to clone, and 8 bytes, behind the `Arc` of [`Surface::Offset`]. An evaluation costs one of the base
+/// The base, distance and a shared map of derivative bounds, behind the `Arc` of [`Surface::Offset`]. Parameter
+/// lines clone the surface in O(1) and share this map. Each distinct
+/// rectangle requested stores a 32-byte key and six bounds (48 bytes), plus map overhead, for the lifetime of the
+/// surface. Intermediate quarters cost stack space only. An evaluation costs one of the base
 /// one order higher and O(1) arithmetic: about 15 products of jets, of 4, 36 and 100 multiplications each for the
 /// derivatives up to the first, the second and the third order.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct OffsetSurface {
     base: Surface,
     distance: f64,
+    bounds: Arc<KeyedCache<[i64; 4], Option<RegionalBounds>>>,
+}
+
+impl PartialEq for OffsetSurface {
+    fn eq(&self, other: &Self) -> bool {
+        self.base == other.base && equal_exact(&self.distance, &other.distance, "signed offset distances as defined")
+    }
+}
+
+/// Upper bounds of the first and third partials on one rectangle, established by
+/// [`OffsetSurface::bounds_over_quarters`]. Each component is the largest of that component on the accepted quarters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RegionalBounds {
+    first: [UpperBound; 2],
+    third: [UpperBound; MAX_DERIVATIVE_ORDER + 1],
 }
 
 /// Bounds of the lengths of the derivatives of a surface up to the third order: entry (i, j) of ∂uⁱ ∂vʲ, i + j ≤ 3, the
@@ -111,7 +132,7 @@ struct PieceBounds {
 
 impl PieceBounds {
     /// Whether the bounds are tight enough to stand: those of |S_u × S_v| from both sides lie within
-    /// [`OFFSET_LENGTH_SPREAD`] of each other. For [`over_quarters`].
+    /// [`OFFSET_LENGTH_SPREAD`] of each other.
     fn is_tight(&self) -> bool {
         compare_exact(
             self.most.value(),
@@ -218,37 +239,6 @@ fn halves(lo: f64, hi: f64) -> ([(f64, f64); 2], usize) {
     }
 }
 
-/// `bounds` over `region`, and where they are loose over the quarters of `region`, down to `quarterings` quarterings:
-/// per entry the largest over the pieces, which bounds it over their union. `bounds` gives the bounds over a piece and
-/// whether they are tight enough to stand. Empty where `bounds` is empty over a piece.
-///
-/// # Preconditions
-/// `region` is bounded and not empty.
-///
-/// # Cost
-/// One call of `bounds` where they are tight; at most (4^(`quarterings` + 1) − 1) / 3 otherwise.
-fn over_quarters<const K: usize>(
-    region: Box2,
-    quarterings: usize,
-    bounds: &impl Fn(Box2) -> Option<([UpperBound; K], bool)>,
-) -> Option<[UpperBound; K]> {
-    let (found, tight) = bounds(region)?;
-    let (us, in_u) = halves(region.min.x, region.max.x);
-    let (vs, in_v) = halves(region.min.y, region.max.y);
-    if tight || quarterings == 0 || in_u * in_v == 1 {
-        return Some(found);
-    }
-    let mut largest = [UpperBound::ZERO; K];
-    for &(u0, u1) in &us[..in_u] {
-        for &(v0, v1) in &vs[..in_v] {
-            let piece = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
-            let over = over_quarters(piece, quarterings - 1, bounds)?;
-            largest = std::array::from_fn(|k| largest[k].larger(over[k]));
-        }
-    }
-    Some(largest)
-}
-
 impl OffsetSurface {
     /// The offset surface on `base` at `distance` along its normal.
     ///
@@ -287,7 +277,11 @@ impl OffsetSurface {
                 && compare_exact(distance, 0.0, "a distance as given: exactly zero offsets nothing") != Ordering::Equal,
             "an offset surface lies a finite distance that is not 0 from its base, got {distance}"
         );
-        base.carries_offset().then_some(OffsetSurface { base, distance })
+        base.carries_offset().then(|| OffsetSurface {
+            base,
+            distance,
+            bounds: Arc::default(),
+        })
     }
 
     /// The surface offset.
@@ -414,6 +408,50 @@ impl OffsetSurface {
             };
             self.is_regular_over_piece(half, halvings - 1)
         })
+    }
+
+    /// Bounds of the first and third partials over `region`. Intersection and classification searches on the same
+    /// surface ask for the same rectangles, including the spans of the base. Both orders use the same subdivision.
+    ///
+    /// # Cost
+    /// A lookup in O(log n) for n rectangles kept, and [`Self::bounds_over_quarters`] on a miss.
+    fn regional_bounds(&self, region: Box2) -> Option<RegionalBounds> {
+        self.bounds.get_or_build(region.total_order_key(), || {
+            self.bounds_over_quarters(region, OFFSET_BOUND_QUARTERINGS)
+        })
+    }
+
+    /// The bounds over `region`, subdivided where the bounds of the length of the normal are loose. Empty if the
+    /// base gives no bounds on a required piece. At most `quarterings` subdivisions on a path.
+    ///
+    /// # Preconditions
+    /// `region` is bounded and not empty.
+    ///
+    /// # Cost
+    /// One call of [`Self::length_bounds`] on each visited rectangle, no allocation for subdivision.
+    fn bounds_over_quarters(&self, region: Box2, quarterings: usize) -> Option<RegionalBounds> {
+        let bounds = self.length_bounds(region)?;
+        let (us, in_u) = halves(region.min.x, region.max.x);
+        let (vs, in_v) = halves(region.min.y, region.max.y);
+        if bounds.is_tight() || quarterings == 0 || in_u * in_v == 1 {
+            return Some(RegionalBounds {
+                first: [bounds.offset[1][0], bounds.offset[0][1]],
+                third: std::array::from_fn(|i| bounds.offset[i][MAX_DERIVATIVE_ORDER - i]),
+            });
+        }
+        let mut largest = RegionalBounds {
+            first: [UpperBound::ZERO; 2],
+            third: [UpperBound::ZERO; MAX_DERIVATIVE_ORDER + 1],
+        };
+        for &(u0, u1) in &us[..in_u] {
+            for &(v0, v1) in &vs[..in_v] {
+                let piece = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+                let over = self.bounds_over_quarters(piece, quarterings - 1)?;
+                largest.first = std::array::from_fn(|k| largest.first[k].larger(over.first[k]));
+                largest.third = std::array::from_fn(|k| largest.third[k].larger(over.third[k]));
+            }
+        }
+        Some(largest)
     }
 
     /// Bounds of the lengths of the derivatives of the offset over `piece` up to the third order, with those of
@@ -686,13 +724,9 @@ impl SurfaceEval for OffsetSurface {
     /// largest of which bounds them over the region; within a span over its quarters where they are loose
     /// ([`OFFSET_BOUND_QUARTERINGS`]). Empty where the base has no bounds over a span.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
-        let within = |piece: Box2| {
-            let bounds = self.length_bounds(piece)?;
-            Some(([bounds.offset[1][0], bounds.offset[0][1]], bounds.is_tight()))
-        };
         let mut largest = [UpperBound::ZERO; 2];
         for span in self.spans_in(region) {
-            let over = over_quarters(span, OFFSET_BOUND_QUARTERINGS, &within)?;
+            let over = self.regional_bounds(span)?.first;
             largest = std::array::from_fn(|k| largest[k].larger(over[k]));
         }
         Some(Vec2::new(largest[0].value(), largest[1].value()))
@@ -704,16 +738,10 @@ impl SurfaceEval for OffsetSurface {
     /// where the base has no bounds over the region.
     ///
     /// # Cost
-    /// Per piece that of [`OffsetSurface::length_bounds`].
+    /// That of [`OffsetSurface::regional_bounds`].
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
-        let third = over_quarters(region, OFFSET_BOUND_QUARTERINGS, &|piece| {
-            let bounds = self.length_bounds(piece)?;
-            let third: [UpperBound; MAX_DERIVATIVE_ORDER + 1] =
-                std::array::from_fn(|i| bounds.offset[i][MAX_DERIVATIVE_ORDER - i]);
-            Some((third, bounds.is_tight()))
-        })?;
         Some(HigherDerivativeBounds {
-            third,
+            third: self.regional_bounds(region)?.third,
             fourth: [UpperBound::new(f64::INFINITY); FOURTH_DERIVATIVES],
         })
     }

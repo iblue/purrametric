@@ -12,6 +12,7 @@ use std::cmp::Ordering;
 use crate::accuracy::MODEL_SPACING;
 use crate::compare::clamp_exact;
 use crate::range::Range;
+use crate::total_order_key;
 use crate::transform::Transform;
 use crate::vector::{Vec2, Vec3};
 
@@ -46,6 +47,25 @@ impl Box2 {
             "a box needs min <= max, got {min:?} and {max:?}"
         );
         Box2 { min, max }
+    }
+
+    /// The exact ordered keys of the four stored coordinates, in the order min.x, min.y, max.x, max.y.
+    /// A cache of a calculation over a rectangle can use them to identify its input.
+    ///
+    /// # Returns
+    /// The result of [`total_order_key`] for each coordinate, including for an empty or unbounded box.
+    ///
+    /// # Preconditions
+    /// None.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Box2, Vec2, total_order_key};
+    /// let region = Box2::new(Vec2::new(-1.0, 0.0), Vec2::new(1.0, 2.0));
+    /// assert_eq!(region.total_order_key(), [-1.0, 0.0, 1.0, 2.0].map(total_order_key));
+    /// ```
+    pub fn total_order_key(&self) -> [i64; 4] {
+        [self.min.x, self.min.y, self.max.x, self.max.y].map(total_order_key)
     }
 
     /// The whole plane, unbounded in both directions, e.g. to ask a surface for its whole domain.
@@ -576,6 +596,24 @@ fn clip_slabs(axes: impl Iterator<Item = (f64, f64, f64, f64)>) -> Option<Range>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rectangle_keys_preserve_each_stored_bound() {
+        for (x0, y0, x1, y1) in [
+            (-2.0, -0.5, 1.0, 3.0),
+            (-2.0, -0.5, 1.0_f64.next_up(), 3.0),
+            (-0.0, 0.0, 0.0, 0.0),
+            (f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY),
+        ] {
+            let region = Box2::new(Vec2::new(x0, y0), Vec2::new(x1, y1));
+            assert_eq!(region.total_order_key(), [x0, y0, x1, y1].map(total_order_key));
+        }
+        let inf = f64::INFINITY;
+        assert_eq!(
+            Box2::empty().total_order_key(),
+            [inf, inf, -inf, -inf].map(total_order_key)
+        );
+    }
 
     #[test]
     fn a_box_holds_a_point_coordinate_by_coordinate() {

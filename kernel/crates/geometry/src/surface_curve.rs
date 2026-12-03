@@ -39,7 +39,9 @@ use crate::surface::Surface;
 /// meets spans of the surface ([`SurfaceCurve::parts`]): the natural spans of the curve, the same whatever range asks
 /// for them, which a range only cuts at its ends. The division and the boxes of the parts of a span are kept once they
 /// are asked for, so that the many intersections and projections on a long curve (a contact curve of a round) build
-/// them once.
+/// them once. So are the bounds of its derivatives per range asked for ([`CurveEval::derivative_bounds_to_fourth`]),
+/// which take those of the surface over the curve: a surface built on this curve asks them again for every piece of
+/// itself that shares the range.
 ///
 /// The box of a span the range cuts at an end is the union of the kept boxes of the [`CUT_BOX_PIECES`] equal pieces of
 /// its part that the cut piece meets ([`SurfaceCurve::cut_box`]); the box of a range is the union of the kept boxes of
@@ -49,12 +51,14 @@ use crate::surface::Surface;
 /// the domain of the curve ([`CurveEval::domain`]), and wherever it is evaluated (unrolled on a periodic surface).
 /// Established by the creator, who passes it to [`SurfaceCurve::new`]. `spans` holds per span of
 /// the curve in the parameter plane, keyed by its bounds, its division, the boxes of its parts and those of the pieces
-/// of a part as the definition gives them. Established by [`SurfaceCurve::natural`].
+/// of a part as the definition gives them. Established by [`SurfaceCurve::natural`]. `bounds` holds per range, keyed by
+/// its ends as given, what [`SurfaceCurve::composed_bounds_to_fourth`] gives over it. Established by
+/// [`CurveEval::derivative_bounds_to_fourth`].
 ///
 /// # Cost
 /// The surface and the curve in the parameter plane, both cheap to clone. Per span asked for an entry of about 100
 /// bytes and a box (48 bytes) per part once the boxes are asked for; per part a range has cut [`CUT_BOX_PIECES`]
-/// boxes more.
+/// boxes more. Per range whose derivative bounds are asked for an entry of about 80 bytes, kept as long as the curve.
 #[derive(Clone, Debug)]
 pub struct SurfaceCurve {
     surface: Surface,
@@ -63,6 +67,8 @@ pub struct SurfaceCurve {
     /// plane does not say so itself ([`SurfaceCurve::closing`]).
     closes: Option<f64>,
     spans: KeyedCache<(i64, i64), Arc<SpanParts>>,
+    /// The bounds of the derivatives per range asked for.
+    bounds: KeyedCache<(i64, i64), Option<[UpperBound; 4]>>,
     /// The range beyond which the curve is not evaluated ([`CurveEval::held_range`]), found on first use; empty where
     /// none is proven.
     held: Cache<Option<Range>>,
@@ -187,6 +193,7 @@ impl SurfaceCurve {
             pcurve,
             closes: None,
             spans: KeyedCache::new(),
+            bounds: KeyedCache::new(),
             held: Cache::new(),
         }
     }
@@ -820,6 +827,49 @@ impl SurfaceCurve {
         };
         Some(Range::new(edge(lo), edge(hi)))
     }
+
+    /// The bounds of the derivatives up to the fourth over [t0, t1], computed anew. By the chain rule in two variables
+    /// ([`composed_surface_bounds`]) from the bounds of the curve in the parameter plane per coordinate
+    /// ([`PCurveEval::derivative_bounds_to_fourth`]) and those of the surface over the box of that curve: of the first
+    /// derivatives ([`SurfaceEval::derivative_bounds`]), of the second ones span by span of the surface
+    /// ([`SurfaceCurve::second_partial_bounds`]), of the third and the fourth ones
+    /// ([`SurfaceEval::higher_derivative_bounds`]). Where the second derivatives of the surface jump in the box, its
+    /// bounds of the third ones are ∞, and so are those of C‴ and C⁗, while C″ keeps the bound of its values on either
+    /// side. A line in the parameter plane asks for the derivatives of the surface along its direction only. Empty
+    /// where the curve in the parameter plane or the surface has no bounds over the box. A curve on a plane, a
+    /// cylinder, a cone or a sphere has these bounds too; that the searches take it by no Taylor pieces is the property
+    /// of the curve ([`crate::Curve::has_taylor_pieces`]), which those who build pieces from the bounds ask.
+    ///
+    /// A box without width in one direction (a line along u or v) is widened in it to the width it has in the other, to
+    /// one side only, into the domain and not across a joint ([`Surface::region_about_line`]): the bounds of the higher
+    /// derivatives of a surface are asked over a region with a width in both directions, and the bounds over the wider
+    /// region hold over the line.
+    ///
+    /// # Cost
+    /// The bounds of the curve in the parameter plane and those of the surface over its box; for a surface on other
+    /// geometry (an offset of a NURBS surface) those of everything under it.
+    fn composed_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
+        let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
+        let region = match self.bounds_region(t0, t1) {
+            Ok(region) => region,
+            // A piece within the parameter resolution in the plane has no region whose bounds would not carry the
+            // rounding divided by its width, one without room in the domain none at all: no bounds either way, as
+            // for a curve whose piece the surface gives none over.
+            Err(NoRegion::Point | NoRegion::BeyondDomain) => return None,
+        };
+        let first = self.surface.derivative_bounds(region)?;
+        let higher = self.surface.higher_derivative_bounds(region)?;
+        let [uu, uv, vv] = self.second_partial_bounds(region)?;
+        let [t0, t1, t2, t3] = higher.third;
+        let zero = UpperBound::ZERO;
+        let partials = [
+            [UpperBound::new(first.y), UpperBound::new(first.x), zero, zero, zero],
+            [vv, uv, uu, zero, zero],
+            [t0, t1, t2, t3, zero],
+            higher.fourth,
+        ];
+        Some(composed_surface_bounds(partials, inner))
+    }
 }
 
 /// The derivative of the order N − 1 of a surface along the straight line t ↦ (u, v) + t·d from its partial derivatives
@@ -928,43 +978,13 @@ impl CurveEval for SurfaceCurve {
         Some((bound(surface.x, pcurve.x) + bound(surface.y, pcurve.y)).value())
     }
 
-    /// By the chain rule in two variables ([`composed_surface_bounds`]) from the bounds of the curve in the parameter
-    /// plane per coordinate ([`PCurveEval::derivative_bounds_to_fourth`]) and those of the surface over the box of that
-    /// curve: of the first derivatives ([`SurfaceEval::derivative_bounds`]), of the second ones span by span of the
-    /// surface ([`SurfaceCurve::second_partial_bounds`]), of the third and the fourth ones
-    /// ([`SurfaceEval::higher_derivative_bounds`]). Where the second derivatives of the surface jump in the box, its
-    /// bounds of the third ones are ∞, and so are those of C‴ and C⁗, while C″ keeps the bound of its values on either
-    /// side. A line in the parameter plane asks for the derivatives
-    /// of the surface along its direction only. Empty where the curve in the parameter plane or the surface has no
-    /// bounds over the box. A curve on a plane, a cylinder, a cone or a sphere has these bounds too; that the searches
-    /// take it by no Taylor pieces is the property of the curve ([`crate::Curve::has_taylor_pieces`]), which those who
-    /// build pieces from the bounds ask.
+    /// Those of [`SurfaceCurve::composed_bounds_to_fourth`], computed once per range and kept.
     ///
-    /// A box without width in one direction (a line along u or v) is widened in it to the width it has in the other,
-    /// to one side only, into the domain and not across a joint ([`Surface::region_about_line`]): the bounds of the
-    /// higher derivatives of a surface are asked over a region with a width in both directions, and the bounds over
-    /// the wider region hold over the line.
+    /// # Cost
+    /// For a range asked before a lookup, O(log n) in the n ranges kept; otherwise that of the computation.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
-        let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
-        let region = match self.bounds_region(t0, t1) {
-            Ok(region) => region,
-            // A piece within the parameter resolution in the plane has no region whose bounds would not carry the
-            // rounding divided by its width, one without room in the domain none at all: no bounds either way, as
-            // for a curve whose piece the surface gives none over.
-            Err(NoRegion::Point | NoRegion::BeyondDomain) => return None,
-        };
-        let first = self.surface.derivative_bounds(region)?;
-        let higher = self.surface.higher_derivative_bounds(region)?;
-        let [uu, uv, vv] = self.second_partial_bounds(region)?;
-        let [t0, t1, t2, t3] = higher.third;
-        let zero = UpperBound::ZERO;
-        let partials = [
-            [UpperBound::new(first.y), UpperBound::new(first.x), zero, zero, zero],
-            [vv, uv, uu, zero, zero],
-            [t0, t1, t2, t3, zero],
-            higher.fourth,
-        ];
-        Some(composed_surface_bounds(partials, inner))
+        let key = (total_order_key(t0), total_order_key(t1));
+        self.bounds.get_or_build(key, || self.composed_bounds_to_fourth(t0, t1))
     }
 
     /// The part of [t0, t1] in which the curve is defined: where the curve in the parameter plane is defined and lies
@@ -1232,6 +1252,18 @@ mod tests {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
         let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.8)));
         SurfaceCurve::new(Surface::Cylinder(Cylinder::new(frame, 2.0)), line)
+    }
+
+    /// Bounds asked again over a range are those computed anew, also on a clone and beside other ranges kept.
+    #[test]
+    fn derivative_bounds_are_kept_per_range() {
+        let curve = helix();
+        for (t0, t1) in [(0.0, 1.0), (0.0, 0.5), (0.0, 1.0)] {
+            let anew = helix().composed_bounds_to_fourth(t0, t1);
+            assert!(anew.is_some());
+            assert_eq!(curve.derivative_bounds_to_fourth(t0, t1), anew);
+            assert_eq!(curve.clone().derivative_bounds_to_fourth(t0, t1), anew);
+        }
     }
 
     /// The axis of the helices of the tests, oblique, through (1, 2, 3).

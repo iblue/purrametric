@@ -1,0 +1,14 @@
+description = "Bug report 2026-12-02-174828 saved a lofted sheet and a fill thickened by 5 mm. Subtracting the thickened Body from the sheet cuts five holes. Repeated bounds on the offset dominated the Boolean."
+
+# The complementary intersection consists of five one-Edge disks with a total area of 1535.026438 mm².
+# The difference keeps the nine Faces, adds five ring Edges and retains all twenty Vertices.
+# Its area plus the disks equals the original sheet area of 21195.552632 mm².
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 9
+edges = 33
+vertices = 20
+genus = 0
+area = 19660.526193692484

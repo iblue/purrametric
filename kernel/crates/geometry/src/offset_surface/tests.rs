@@ -161,6 +161,25 @@ fn along_the_normal_a_small_piece_of_the_offset_lies_apart_from_its_base_where_t
 }
 
 #[test]
+fn the_two_orders_reuse_the_bounds_of_each_exact_rectangle() {
+    let o = offset(twisted_wall(), 0.15);
+    let cloned = o.clone();
+    let span = within_a_piece();
+    let across = Box2::new(span.min, Vec2::new(span.max.x, 0.6));
+    let cut = Box2::new(span.min, span.center());
+    for region in [span, across, cut, span] {
+        let fresh = offset(twisted_wall(), 0.15);
+        assert_eq!(o.derivative_bounds(region), fresh.derivative_bounds(region));
+        let third = o.higher_derivative_bounds(region).map(|bound| bound.third);
+        let expected = fresh.bounds_over_quarters(region, OFFSET_BOUND_QUARTERINGS);
+        assert_eq!(third, expected.map(|bound| bound.third));
+        assert_eq!(cloned.bounds.get(region.total_order_key()), Some(expected));
+    }
+    assert_eq!(o, offset(twisted_wall(), 0.15));
+    assert_ne!(o, offset(twisted_wall(), -0.15));
+}
+
+#[test]
 fn the_bounds_of_the_derivatives_hold() {
     for distance in [0.15, -0.15] {
         let o = offset(twisted_wall(), distance);

@@ -2628,8 +2628,7 @@ impl BlendSurface {
         if !beyond {
             return build();
         }
-        let key = [region.min.x, region.min.y, region.max.x, region.max.y].map(total_order_key);
-        cache.get_or_build(key, build)
+        cache.get_or_build(region.total_order_key(), build)
     }
 
     /// The cone of the normals over `net` × `arc`: the numerator of the normal in Bernstein form of the degree (9, 4)
