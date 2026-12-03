@@ -1,10 +1,12 @@
-# Transform: moving, copying and scaling bodies
+# Transform: moving, copying and scaling bodies, sketches and construction objects
 
-This document specifies how the feature Transform moves bodies: which motions there are, what determines them, what happens to the names of a moved and of a copied body, what goes along with the body and where the feature fails. The model is the operation `transform` of CADFS ([library-goal.md](library-goal.md)). How the code is documented is in [writing-docs.md](writing-docs.md).
+This document specifies how the feature Transform moves bodies, sketches, construction planes and construction points: which motions there are, what determines them, what happens to the names of a moved and of a copied object, what goes along with it and where the feature fails. The model is the operation `transform` of CADFS ([library-goal.md](library-goal.md)). How the code is documented is in [writing-docs.md](writing-docs.md).
 
 ## Goal
 
 A part can translate, rotate and uniformly scale bodies (solids and sheets), in place or as a copy. The programs of the library write this as `transform` with `transformType` and `makeCopy`; 101 parts fail on it first, 189 use it.
+
+A part can also move a sketch or a construction object (plane, point) to another place, so that the features after the transform use it there (section 7). The library has no such case: all 20,609 `transform` calls of its programs move bodies only; the need comes from modelling in the app.
 
 What a copy under a motion needs is in place: mirror and pattern copy bodies (`World::copy_body`), move them (`World::transform_body`) and name them after their originals (`copies::image`, `CopyOf`). Transform uses the same functions, not a second version.
 
@@ -47,7 +49,7 @@ What belongs to a body goes with it; what does not belong to it stays.
 | names | stay | `Copy` of the original (section 2) |
 | looks (appearance by names) | stay, the names stay | the copy takes the looks of its original (`State::propagate`) |
 | cosmetic threads | the placement of every hole whose faces lie on a moved body is moved with T | every thread with a face on a copied body is copied for the copy (`copy_threads`, like mirror and pattern with propagate) |
-| sketches, construction planes | stay | stay |
+| sketches, construction planes and points that are not selected | stay | stay |
 | other bodies | stay | stay |
 
 The copy takes over everything its original carries, without an option: a copied body is the same part at a different place. That is the difference from mirror and pattern, which have propagate visual properties for this.
@@ -100,13 +102,41 @@ A rigid motion is the special case s = 1 of every row; the tests check the image
 
 **Scaled smallness.** A scaling with s < 1 can bring an edge below the minimum size or move faces closer than the resolution; the kernel checks this after the feature as after any other (`CheckError::EdgeTooShort`). The same geometry with the dimensions of the result would be just as small.
 
+### 7. Sketches and construction objects
+
+> **Proposed, not signed off.** Decisions D1 to D3 under Open points are open; the text below assumes the recommended answers.
+
+**Rule.** The objects of a transform are the objects of the part that have a place in space of their own: bodies, sketches, construction planes and construction points. Every selected object is replaced by its image under T, by what it is; nothing that is not selected moves. What an object lies on or was made from does not move with it, and what lies on it or was made from it does not either: a sketch on a moved plane or on a face of a moved body stays, a plane offset from a moved plane stays, a body extruded from a moved sketch stays. Each of them was placed when its feature regenerated, and a transform after it does not regenerate it. The features after the transform see the moved object at its new place. This is the rule of section 3 (what belongs to an object goes with it, what does not stay), applied to every kind of object.
+
+| Object | Image under T (p ↦ s · Q p + b) | Moving | Copying |
+|---|---|---|---|
+| Body | section 6 | `World::transform_body`; every name stays | `copies::image` (section 2) |
+| Construction plane | the plane through T(o) with the normal Q n; its frame by the rule of the planes (`ChosenPlane::free`, `ChosenPlane::frame`), as for the copy of a plane by a pattern | the entry is replaced; name and place among the planes stay | a new plane `Transform n · Copy(x)` after the existing ones, as a pattern copies a plane |
+| Construction point | T(p) | the entry is replaced; name and place stay | a new point `Transform n · Copy(x)` after the existing ones |
+| Sketch, rigid motion (s = 1) | the frame becomes the image of the frame (`Frame::transformed`); the geometry in the frame stays, also the geometry derived from the model | the entry is replaced (`State::move_sketch`, as for the copy of a seed feature); the names of the sketch and of all its objects stay | D1 |
+| Sketch, scaling (s ≠ 1) | origin T(o), axes Q x, Q y, Q z; the geometry in the frame scaled by s about the origin of the frame | D2 | D1 |
+
+The row of the scaled sketch follows from T(o + a · x + b · y) = T(o) + s · (a · Q x + b · Q y): the frame moves rigidly and the coordinates in it are multiplied by s. A plane and a point have no size, so a scaling only moves them. The frame of a plane is a function of the plane (the invariant of `PlaneEntry`), not a coordinate system of its own: a rotation about the normal of a plane leaves it as it is, and a sketch placed on the plane later takes its x axis by the rule of the planes.
+
+**Resolution.** All objects are resolved in the state before the feature (section 4): a body with `Need::Many` (the pieces of a split body go together), a sketch, a plane and a point with `Need::One`. Selecting the same object twice moves it once. An object of the motion (an axis on a line of a moved sketch, a point on a moved plane) counts where it is before.
+
+**Looks, visibility, threads.** A moved object keeps its name, so everything attached to it by name stays attached (hidden stays hidden). Sketches and construction objects carry no threads.
+
+**As a seed feature** (section 5): a transform of a sketch or a construction object is a seed feature by the same rules as one of a body.
+
+**Data.** The feature holds one list of objects (`objects`, references of the kinds Body, Sketch, Plane, Point) instead of `bodies`. The file format reads `bodies` of older files as `objects` (same meaning, fewer kinds); an older kernel refuses a file with `objects` as an unknown field, so the format keeps its version. The app has one selection box: a face picks its body, a curve, point or region of a sketch picks its sketch, a construction plane or point picks itself. The command is available as soon as the part has an object to move.
+
 ## Cases and errors
 
 | Case | Result |
 |---|---|
 | body reference does not resolve | `FeatureError::Reference` |
-| no bodies | `ParameterError::TooFewBodies` |
-| the same body selected several times | moved or copied once (`resolve_bodies`) |
+| no objects | `ParameterError::TooFewObjects` (replaces `TooFewBodies` for the transform) |
+| a reference of another kind (a face, an edge, a region) | `FeatureError::Reference` with `WrongKind`; the app turns a pick into its body or sketch before |
+| the same object selected several times | moved or copied once |
+| a sketch on a moved plane or face, a plane offset from a moved plane | stays (section 7) |
+| a sketch with `copy` | D1 |
+| Scale with a sketch | D2 |
 | Along: the object gives no direction | `ParameterError::NoDirection` |
 | Rotate: the object gives no line (planar face, plane, nothing) | `ParameterError::NoAxisLine` |
 | Along: distance below 0 or not a number | `ParameterError::DistanceNegative` |
@@ -137,6 +167,12 @@ A rigid motion is the special case s = 1 of every row; the tests check the image
 `makeCopy` true copies, otherwise it moves; `COPY` always copies. Later queries name a copy like that of a mirror: `makeQuery(id + "F8.opPattern", "COPY", …, {"derivedFrom": q, "instanceName": "1"})` is the copy of the body, face or edge that q names, seen through the copy of the transform (`Builder::copy_query`). A moved body keeps its names; the queries of its objects do not change.
 
 ## Open points
+
+D1 to D3 are the decisions of section 7, to be signed off before code is written.
+
+- **D1. Copy of a sketch.** A copy would be a sketch of its own, `Transform n · Copy(Sketch k)`, every object in it `Copy` of its original. Today a sketch is identified by the name of its feature: its objects are numbered under that name, `State::candidates` finds the objects of a sketch through the features in a name, `Name::smallest_sketch` orders by it, and the views and the app show a sketch as a feature of the tree. A copied sketch is no feature; it needs a renaming of all names of a sketch in `pm-sketch` and every place that finds a sketch by its feature. Recommended: not now; a sketch with `copy` fails with `ParameterError::SketchNotCopied` naming the sketch, and the rebuild is an open point of its own.
+- **D2. Scaling a sketch.** The image needs the geometry of the sketch scaled by s (points, radii, every length dimension; angles stay; the derived geometry likewise), a `Sketch::scaled` in `pm-sketch`, so that the scaled sketch is again a solved sketch whose dimensions it satisfies. Recommended: build it, after the open work in `pm-sketch` (spatial sketches) is committed; until then a scaling with a sketch fails with `ParameterError::SketchNotScaled`. Alternative: always a clean failure.
+- **D3. Construction points.** They follow from the same rule at the cost of one row. Recommended: included.
 
 1. **Scaling a blend:** the measurements of the blend in the space of the definition with the factor of its placement (section 6). Of the 20 parts of the library, one fails on this (00788829). Cost: check every public function of `tube.rs`, `nearest.rs` and `spine.rs` and the bounds of `blend_surface.rs` and provide them with the factor, with tests under a scaled placement against the unscaled one.
 2. **Threads under a scaling:** the placement of a cosmetic thread follows T, its data (nominal diameter, pitch, depth) stay; a scaled hole then carries a thread that no longer fits. Whether it is dropped, scaled along or stays is a decision about manufacturing data, not one of geometry.
