@@ -149,6 +149,11 @@ export interface UiState {
   /** The selection field of the open page that receives picks, or none. */
   readonly activeField: string | null;
   /**
+   * The objects the open page offers to pick, which the 3D view outlines while its field is active (e.g. the Faces a
+   * Surface Sketch can take next); none outside such a page.
+   */
+  readonly offered: readonly NameId[];
+  /**
    * Whether the page of a loft shows all its connectors, not only those of its connections (and the first without
    * any).
    */
@@ -437,6 +442,7 @@ export function createUiStore(
     angleRaster: false,
     sketchComb: false,
     activeField: null,
+    offered: [],
     allConnectors: false,
     basePlanesShown: recalled?.basePlanesShown ?? false,
     originShown: recalled?.originShown ?? true,

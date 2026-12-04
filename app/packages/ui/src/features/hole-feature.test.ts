@@ -287,6 +287,7 @@ function previewing(shown: boolean): AppState {
         spec: HOLE_SPEC,
         awaiting: [],
         previewable: true,
+        accepted: null,
         previewMode: 'ghost',
         reference: 'Main',
         preview: shown

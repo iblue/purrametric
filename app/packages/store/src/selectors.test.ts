@@ -76,6 +76,7 @@ function editing(preview: PreviewState): Mode {
       },
       awaiting: [],
       previewable: true,
+      accepted: null,
       previewMode: 'ghost',
       reference: 'Base',
       preview,
@@ -121,7 +122,15 @@ describe('markedErrors', () => {
     expect(markedErrors({ mode: editing(pending), part, hover: null, selection: [] })).toEqual([errorAt(31)]);
   });
 
-  it('marks nothing while the previewed feature builds, is refused or has no answer yet', () => {
+  it('marks the error of a refused preview as the page shows it, the objects it names with their place', () => {
+    const refused: PreviewState = { status: 'refused', error: { type: 'refused', error: errorAt(31) } };
+    expect(markedErrors({ mode: editing(refused), part, hover: 2, selection: [2] })).toEqual([errorAt(31)]);
+    expect(
+      markedErrors({ mode: editing({ status: 'pending', previous: refused }), part, hover: null, selection: [] }),
+    ).toEqual([errorAt(31)]);
+  });
+
+  it('marks nothing while the previewed feature builds, has no answer yet or is refused without objects', () => {
     const built: PreviewState = {
       status: 'shown',
       changedObjects: [],
@@ -131,8 +140,8 @@ describe('markedErrors', () => {
       instances: [],
       seedParameters: [],
     };
-    const refused: PreviewState = { status: 'refused', error: { type: 'refused', error: errorAt(31) } };
-    for (const preview of [built, refused, { status: 'none' } as const]) {
+    const unsupported: PreviewState = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
+    for (const preview of [built, unsupported, { status: 'none' } as const]) {
       expect(markedErrors({ mode: editing(preview), part, hover: 2, selection: [2] })).toEqual([]);
     }
   });

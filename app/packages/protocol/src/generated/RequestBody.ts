@@ -163,7 +163,15 @@ view: ViewKind,
 /**
  * The edge or the curve.
  */
-object: NameId, } | { "type": "direction", 
+object: NameId, } | { "type": "smoothNeighbours", 
+/**
+ * The Surface Sketch whose Faces are edited; none for a new one.
+ */
+feature: NameId | null, 
+/**
+ * The Faces of the sketch.
+ */
+faces: Array<NameId>, } | { "type": "direction", 
 /**
  * The view whose state the object is taken from: `main` or `preview`.
  */

@@ -97,6 +97,8 @@ export const POINT_FEATURE: FeatureModule<'point'> = {
   previewable: pointComplete,
   // A point has a point to show once its curve is picked.
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete: pointComplete,
   Page: PointPage,
   measures: null,

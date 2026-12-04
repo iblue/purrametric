@@ -170,6 +170,7 @@ describe('the marks of the open page', () => {
       spec,
       awaiting: [],
       previewable: true,
+      accepted: null,
       previewMode: 'ghost',
       reference: 'Main',
       preview: {
@@ -201,6 +202,7 @@ describe('the marks of the open page', () => {
         spec,
         awaiting: [],
         previewable: true,
+        accepted: null,
         previewMode: 'ghost',
         reference: 'Main',
         preview: { status: 'none' },

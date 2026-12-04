@@ -438,6 +438,8 @@ export const LINEAR_PATTERN_FEATURE: FeatureModule<'linearPattern'> = {
   ],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: LinearPatternPage,
   measures: null,

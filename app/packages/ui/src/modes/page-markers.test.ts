@@ -68,6 +68,7 @@ function editing(type: 'linearPattern' | 'mirror'): Mode {
       spec,
       awaiting: [],
       previewable: true,
+      accepted: null,
       previewMode: 'ghost',
       reference: 'Main',
       preview: {

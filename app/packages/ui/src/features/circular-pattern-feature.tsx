@@ -219,6 +219,8 @@ export const CIRCULAR_PATTERN_FEATURE: FeatureModule<'circularPattern'> = {
   fields: () => [AXIS, ...allSeedFields(SEED)],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: CircularPatternPage,
   measures: null,

@@ -179,6 +179,8 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   fields: (spec) => [PROFILE[spec.result.type], PATH, DIRECTION, SCOPE],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: SweepPage,
   measures: SWEEP_MEASURES,

@@ -359,6 +359,8 @@ export function answer(request: Request): ScriptedAnswer {
     }
     case 'snapPoints':
       return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
+    case 'smoothNeighbours':
+      return { kind: 'ok', body: { type: 'smoothNeighbours', ...smoothNeighbours(body.faces) } };
     case 'massProperties':
       return {
         kind: 'ok',
@@ -439,10 +441,23 @@ export const MEASURE: MeasureView = {
   },
 };
 
-/** The continuity of the edges of the test part: edge 16 judged with a warning, a corner and an open edge. */
 /** The tangent chain the kernel finds of each of the edges 16, 18 and 19; any other object is a chain of its own. */
 export const TANGENT_CHAIN: readonly NameId[] = [16, 18, 19];
 
+/**
+ * The faces of the test part that join along smooth edges, as the kernel double answers which faces a Surface Sketch
+ * can take next: the curved face 15 and the planar face 13.
+ */
+export const SMOOTH_FACES: readonly NameId[] = [15, 13];
+
+/** The faces a Surface Sketch on `faces` can take next in the test part: the other smooth faces, once it holds one. */
+function smoothNeighbours(faces: readonly NameId[]): { adjacent: NameId[]; reachable: NameId[] } {
+  const joined = faces.some((held) => SMOOTH_FACES.includes(held));
+  const others = joined ? SMOOTH_FACES.filter((smooth) => !faces.includes(smooth)) : [];
+  return { adjacent: others, reachable: others };
+}
+
+/** The continuity of the edges of the test part: edge 16 judged with a warning, a corner and an open edge. */
 export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
   {
     edge: 16,

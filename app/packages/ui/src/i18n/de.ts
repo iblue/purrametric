@@ -176,6 +176,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.redo': 'Die zuletzt rückgängig gemachte Änderung wiederholen.',
   'tip.requestLog': 'Jede Anfrage an den Kernel mit Zeiten und Größen zeigen.',
   'tip.sketch': 'Eine Skizze auf einer Grundebene, einer ebenen Fläche oder einer Referenzebene zeichnen.',
+  'tip.surfaceSketch':
+    'Auf nicht ebenen Flächen skizzieren: Sie werden vom angeklickten Punkt aus abgewickelt, Längen auf ihnen bleiben wahr.',
   'tip.spatialSketch': 'Eine 3D-Skizze zeichnen: Punkte, Linien und Splines im Raum, auf den Arbeitsebenen des Teils.',
   'tip.constructionPoint':
     'Einen Konstruktionspunkt auf einer Kante oder einer Kurve eines Sketches erzeugen, bei einem Anteil ihrer Länge.',
@@ -576,6 +578,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'loft.connectionCount': 'Gesetzte Verbindungen',
   'loft.allConnectors': 'Alle Verbinder anzeigen',
   'loft.resetConnections': 'Verbindungen zurücksetzen',
+  'surfaceSketch.facesSection': 'Flächen',
+  'surfaceSketch.faces': 'Flächen',
+  'surfaceSketch.facesHint': 'Eine nicht ebene Fläche anklicken; der angeklickte Punkt wird der Ursprung.',
+  'surfaceSketch.facesNote':
+    'Flächen anklicken, um sie hinzuzufügen oder zu entfernen. Sie müssen über glatte Kanten aneinanderstoßen und sich zusammen abwickeln lassen; die Fläche des Ursprungs bleibt.',
+  'surfaceSketch.addTangentFaces': 'Tangentiale Flächen hinzufügen',
   'loft.guides': 'Leitkurven',
   'loft.guidesHint':
     'Optional: Kurven von Skizzen oder Kanten wählen, die den äußeren Rand jedes Querschnitts einmal treffen. Kurven, ' +
@@ -1087,6 +1095,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.exportStep': 'STEP exportieren',
   'log.request.inspect': 'Inspizieren',
   'log.request.tangentChain': 'Tangentenzug suchen',
+  'log.request.smoothNeighbours': 'Tangentiale Flächen suchen',
   'log.request.dimensionCandidates': 'Bemaßungen messen',
   'log.request.snapPoints': 'Fangpunkte',
   'log.request.dragSketchEntity': 'Entity ziehen',

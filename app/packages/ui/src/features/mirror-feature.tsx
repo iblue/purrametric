@@ -84,6 +84,8 @@ export const MIRROR_FEATURE: FeatureModule<'mirror'> = {
   fields: () => [PLANE, ...allSeedFields(SEED)],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: MirrorPage,
   measures: null,

@@ -1,5 +1,6 @@
 // Questions about the model views as the store holds them (composed by `composeView` of the protocol): the body of a
-// face, the sketch of a region, the profile of a sketch, the objects of a view by name, and where they lie.
+// face, the faces with their edges, the sketch of a region, the profile of a sketch, the objects of a view by name, and
+// where they lie.
 import type { ComposedView, CurveKind, NameId } from '@purrametric/protocol';
 
 /** A point in world coordinates, as the kernel sends it. */
@@ -13,6 +14,49 @@ type Vec3 = readonly [number, number, number];
  */
 export function bodyOfFace(view: ComposedView, face: NameId): NameId | null {
   return view.faces.get(face)?.body ?? null;
+}
+
+/**
+ * The faces `faces` of a view with the edges that bound them, each once, e.g. to outline the faces: the faces in their
+ * order, then the edges. A face the view does not have counts with none of its edges.
+ *
+ * # Cost
+ * O(faces + edges of the faces).
+ */
+export function facesWithEdges(view: ComposedView, faces: readonly NameId[]): readonly NameId[] {
+  const edges = new Set<NameId>();
+  for (const face of faces) {
+    for (const edge of view.faces.get(face)?.edges ?? []) {
+      edges.add(edge.edge);
+    }
+  }
+  return [...faces, ...edges];
+}
+
+/**
+ * The faces of a view other than `kept`, with the edges that bound none of `kept`, each once: what fades behind the
+ * faces the user works on, whose edges stay as they are.
+ *
+ * # Cost
+ * O(faces + edges of the view).
+ */
+export function facesAndEdgesBesides(view: ComposedView, kept: readonly NameId[]): readonly NameId[] {
+  const keptFaces = new Set(kept);
+  const keptEdges = new Set(facesWithEdges(view, kept));
+  const others: NameId[] = [];
+  const edges = new Set<NameId>();
+  for (const [face, mesh] of view.faces) {
+    if (keptFaces.has(face)) {
+      continue;
+    }
+    others.push(face);
+    for (const edge of mesh.edges) {
+      if (!keptEdges.has(edge.edge)) {
+        edges.add(edge.edge);
+      }
+    }
+  }
+  return [...others, ...edges];
 }
 
 /**

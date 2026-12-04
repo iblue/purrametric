@@ -87,6 +87,8 @@ export const KNIT_FEATURE: FeatureModule<'knit'> = {
   fields: () => [BODIES],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: KnitPage,
   measures: null,

@@ -18,8 +18,8 @@ export const LINE_FRINGE_PIXELS = 1;
 export const LINE_MIN_WIDTH_PIXELS = 1;
 
 /**
- * The depth of the layers of lines drawn over everything, per emphasis code (see `uLayered`): a quarter of the depth
- * range, so that all four codes lie in front of the cleared depth.
+ * The depth of the layers of lines drawn over everything, per emphasis code (see `uLayered`): the depth range shared by
+ * the codes, so that all of them lie in front of the cleared depth.
  */
 export const LINE_LAYER_DEPTH = 1 / EMPHASIS_LEVELS;
 

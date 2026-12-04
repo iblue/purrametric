@@ -821,6 +821,8 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   ],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: ExtrudePage,
   measures: EXTRUDE_MEASURES,

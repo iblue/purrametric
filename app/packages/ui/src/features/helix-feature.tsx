@@ -307,6 +307,8 @@ export const HELIX_FEATURE: FeatureModule<'helix'> = {
   previewable: helixComplete,
   // A helix has a curve to show once its circle is picked.
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete: helixComplete,
   Page: HelixPage,
   measures: null,

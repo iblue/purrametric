@@ -155,7 +155,16 @@ measure: MeasureView, } | { "type": "tangentChain",
 /**
  * The objects of the chain in its order, the one asked among them.
  */
-objects: Array<NameId>, } | { "type": "direction", 
+objects: Array<NameId>, } | { "type": "smoothNeighbours", 
+/**
+ * The Faces joined to one of the Faces asked along a smooth Edge, none of those asked.
+ */
+adjacent: Array<NameId>, 
+/**
+ * Every Face joined to the Faces asked through a chain of smooth Edges, nearest first: `adjacent`, then the
+ * Faces one Edge farther, and so on.
+ */
+reachable: Array<NameId>, } | { "type": "direction", 
 /**
  * The direction.
  */

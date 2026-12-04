@@ -67,6 +67,7 @@ describe('the instances to vary', () => {
         spec: { type: 'deleteBody', bodies: [1] },
         awaiting: [],
         previewable: true,
+        accepted: null,
         previewMode: 'ghost',
         reference: 'Main',
         preview: {

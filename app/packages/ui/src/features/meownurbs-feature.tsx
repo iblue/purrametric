@@ -297,6 +297,8 @@ export const MEOW_NURBS_FEATURE: FeatureModule<'meowNurbs'> = {
   fields: () => [BOUNDARY, GUIDES],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: MeowNurbsPage,
   measures: null,

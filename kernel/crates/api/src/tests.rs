@@ -258,6 +258,40 @@ fn block(ui: &mut Ui, length: f64) -> (NameId, NameId, Vec<ModelView>) {
     (region, extruded.features[1].name, views)
 }
 
+/// The first face of `view` whose name contains `part`.
+fn face_named(ui: &Ui, view: &ModelView, part: &str) -> NameId {
+    view.bodies[0]
+        .faces
+        .iter()
+        .copied()
+        .find(|&f| ui.text(f).contains(part))
+        .unwrap_or_else(|| panic!("a face {part}"))
+}
+
+/// The block 20 × 10 × 10 with its lid rounded by a fillet of radius 2; returns the fillet and the views of the rounded
+/// block.
+fn rounded_block(ui: &mut Ui) -> (NameId, Vec<ModelView>) {
+    let (_, _, views) = block(ui, 10.0);
+    let lid = face_named(ui, &views[0], "· End(");
+    let (part, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Fillet {
+                sets: vec![FilletSet {
+                    targets: vec![lid],
+                    radius: 2.0,
+                }],
+                propagate: true,
+                propagates_over: PropagatesOver::BodyAsRounded,
+                overflow: Overflow::ByConvexity,
+                cross_section: FilletCrossSection::Circular,
+            },
+        },
+        quality: None,
+    }));
+    assert_eq!(part.features[2].status, FeatureStatus::Ok);
+    (part.features[2].name, views)
+}
+
 /// Shows the sketch or construction plane `feature` again after a feature consumed and hid it, as the user does to go
 /// on working with it; returns the part and the views.
 fn show(ui: &mut Ui, feature: NameId) -> (PartView, Vec<ModelView>) {
@@ -9915,6 +9949,51 @@ fn surface_sketch_on_a_mantle(ui: &mut Ui) -> (NameId, NameId, NameId) {
         quality: None,
     }));
     (inserted.features[0].name, inserted.features[2].name, mantle)
+}
+
+#[test]
+fn the_faces_a_surface_sketch_can_take_next_are_joined_along_smooth_edges_in_the_input_of_the_sketch() {
+    let mut ui = Ui::new();
+    let (fillet, views) = rounded_block(&mut ui);
+    // The lid itself, not a round named after it.
+    let faces = &views[0].bodies[0].faces;
+    let lid = *faces
+        .iter()
+        .find(|&&f| ui.text(f).starts_with("Extrude 1 · End("))
+        .expect("the lid");
+    let bottom = face_named(&ui, &views[0], "Start(");
+    let neighbours = |ui: &mut Ui, feature: Option<NameId>, faces: Vec<NameId>| match ui
+        .send(RequestBody::SmoothNeighbours { feature, faces })
+    {
+        ReplyBody::SmoothNeighbours { adjacent, reachable } => (adjacent, reachable),
+        other => panic!("not the neighbours: {other:?}"),
+    };
+    // The rounds of the lid are adjacent; the sides beyond them are reachable through the rounds; the bottom lies
+    // behind sharp Edges. Nearest first.
+    let (adjacent, reachable) = neighbours(&mut ui, None, vec![lid]);
+    assert!(!adjacent.is_empty());
+    assert_eq!(reachable[..adjacent.len()], adjacent[..]);
+    let mut others: Vec<NameId> = views[0].bodies[0]
+        .faces
+        .iter()
+        .copied()
+        .filter(|&f| f != lid && f != bottom)
+        .collect();
+    others.sort();
+    let mut reached = reachable.clone();
+    reached.sort();
+    assert_eq!(reached, others, "every Face but the lid and the bottom");
+    // In the input of the fillet the lid meets its sides at sharp Edges: nothing is offered.
+    assert_eq!(neighbours(&mut ui, Some(fillet), vec![lid]), (vec![], vec![]));
+    // A name that is no Face is refused.
+    let edge = views[0].faces[0].edges[0].edge;
+    assert!(matches!(
+        ui.refused(RequestBody::SmoothNeighbours {
+            feature: None,
+            faces: vec![edge],
+        }),
+        RequestError::BadRequest { .. }
+    ));
 }
 
 #[test]

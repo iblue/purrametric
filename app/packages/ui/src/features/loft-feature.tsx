@@ -223,6 +223,8 @@ export const LOFT_FEATURE: FeatureModule<'loft'> = {
   fields: (spec) => [SECTIONS[spec.result.type], START, GUIDES, FIRST_POINT, LAST_POINT, SCOPE, CONNECTIONS],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: LoftPage,
   measures: null,

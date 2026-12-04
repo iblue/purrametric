@@ -19,7 +19,7 @@ use crate::tool::{ProfileResult, ToolOperation};
 use crate::{
     BasePlane, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, HelixFeature, HelixSize,
     Located, ParameterError, Part, PlaneChoice, ReferenceError, RevolveExtent, RevolveFeature, Seed, SketchFeature,
-    SketchPlacement, SurfacePlacement, resolve_faces,
+    SketchPlacement, SmoothNeighbours, SurfacePlacement, resolve_faces,
 };
 
 /// The radius of the cylinder of [`cylinder`].
@@ -346,6 +346,79 @@ fn a_line_across_a_round_is_a_chain_of_images_with_the_length_of_the_line() {
         surface.surface().eval(side.parameters.uv.x, side.parameters.uv.y),
         CARRIED
     ));
+}
+
+/// The Face of `reference` in `state`.
+fn face_in(state: &crate::State, reference: &Reference) -> FaceId {
+    match state.locate(reference.name()) {
+        Some(Located::Face(face)) => face,
+        other => panic!("{} is a Face, not {other:?}", reference.name().to_text()),
+    }
+}
+
+#[test]
+fn the_faces_offered_next_are_those_joined_along_smooth_edges_nearest_first() {
+    let (part, at, faces) = rounded_block(1.0);
+    let state = part.state_after(at).expect("computed");
+    let [lid, round, side] = faces.each_ref().map(|reference| face_in(state, reference));
+    // From the lid the round is adjacent, and the side lies one Edge farther.
+    let from_lid = SurfacePlacement::smooth_neighbours(state, &[lid]);
+    assert_eq!(from_lid.adjacent, vec![round]);
+    assert_eq!(from_lid.reachable, vec![round, side]);
+    // From the round both are adjacent, and nothing lies farther.
+    let from_round = SurfacePlacement::smooth_neighbours(state, &[round]);
+    let mut adjacent = from_round.adjacent.clone();
+    adjacent.sort();
+    let mut both = vec![lid, side];
+    both.sort();
+    assert_eq!(adjacent, both);
+    assert_eq!(from_round.reachable, from_round.adjacent);
+    // A Face of the set is never offered, also when the set reaches it through another: lid and side are joined only
+    // through the round.
+    let from_ends = SurfacePlacement::smooth_neighbours(state, &[lid, side]);
+    assert_eq!(from_ends.adjacent, vec![round]);
+    assert_eq!(from_ends.reachable, vec![round]);
+    // The chain takes nothing more: every other Edge of the block is sharp. No Faces have no neighbours.
+    assert_eq!(
+        SurfacePlacement::smooth_neighbours(state, &[lid, round, side]),
+        SmoothNeighbours::default()
+    );
+    assert_eq!(
+        SurfacePlacement::smooth_neighbours(state, &[]),
+        SmoothNeighbours::default()
+    );
+}
+
+#[test]
+fn every_face_offered_lies_flat_with_the_set_and_a_face_not_offered_across_a_sharp_edge_is_refused() {
+    let (part, at, faces) = rounded_block(1.0);
+    let state = part.state_after(at).expect("computed");
+    let lid = face_in(state, &faces[0]);
+    let origin = middle_of(&part, at, &faces[0], 0);
+    let offered = SurfacePlacement::smooth_neighbours(state, &[lid]).reachable;
+    // The set grown by each Face offered, nearest first, lies flat: the placement joins what was offered.
+    for grown in 1..=offered.len() {
+        let mut set = vec![vec![lid]];
+        set.extend(offered[..grown].iter().map(|&face| vec![face]));
+        assert!(
+            SurfacePlacement::new(state, &set, &origin).is_ok(),
+            "{grown} Faces offered"
+        );
+    }
+    // On a cylinder nothing is offered beside the mantle, and a lid added anyway is refused.
+    let (part, at) = cylinder();
+    let state = part.state_after(at).expect("computed");
+    let mantle = face_reference(&part, at, Token::Side);
+    let cap = face_reference(&part, at, Token::End);
+    let neighbours = SurfacePlacement::smooth_neighbours(state, &[face_in(state, &mantle)]);
+    assert_eq!(neighbours, SmoothNeighbours::default());
+    let origin = middle_of(&part, at, &mantle, 0);
+    let set = [vec![face_in(state, &mantle)], vec![face_in(state, &cap)]];
+    let error = SurfacePlacement::new(state, &set, &origin).expect_err("a sharp Edge");
+    assert!(
+        matches!(error, FeatureError::Parameter(ParameterError::NotTangent { .. })),
+        "{error:?}"
+    );
 }
 
 #[test]

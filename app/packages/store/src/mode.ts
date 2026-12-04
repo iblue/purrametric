@@ -70,6 +70,11 @@ export interface FeatureDraft {
   /** The visible original input used for drawing and picking; Main until the kernel supplies Base. */
   readonly reference: ViewKind;
   readonly preview: PreviewState;
+  /**
+   * The parameters of the last preview the kernel showed, none before the first: a change the kernel decides (see
+   * `tryDraft` of the store) returns to them when the kernel refuses it.
+   */
+  readonly accepted: Spec | null;
 }
 
 /** The mode of the application. */

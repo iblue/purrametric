@@ -681,7 +681,8 @@ function ListItem({ item, inInput, remove }: ListItemProps) {
 
 /**
  * The objects of a selection field. Clicking the box makes it the active field, which receives the picks of the 3D
- * view; hovering an item emphasizes its object.
+ * view; hovering an item emphasizes its object. An item whose removal leaves the parameters as they are (e.g. the Face
+ * of the origin of a Surface Sketch) has no button that removes it.
  */
 export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
   const t = useTranslate();
@@ -699,9 +700,17 @@ export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
         onClick={() => ui.setState({ activeField: field.id })}
       >
         {items.length === 0 && <div className="pm-selhint">{t(field.hint)}</div>}
-        {items.map((item) => (
-          <ListItem key={itemKey(item)} item={item} inInput remove={() => change(field.remove(spec, item))} />
-        ))}
+        {items.map((item) => {
+          const removed = field.remove(spec, item);
+          return (
+            <ListItem
+              key={itemKey(item)}
+              item={item}
+              inInput
+              remove={removed === spec ? null : () => change(removed)}
+            />
+          );
+        })}
       </div>
     </div>
   );

@@ -26,7 +26,7 @@ use crate::debug::{inspection, inspection_fields};
 use crate::errors::{Refusal, error_view, request_error};
 use crate::evaluate::{
     comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view,
-    open_tangent_chain_view, tangent_chain_view,
+    open_tangent_chain_view, smooth_neighbours_view, tangent_chain_view,
 };
 use crate::export::step_file;
 use crate::features::{
@@ -574,6 +574,19 @@ impl SessionState {
                     }
                 };
                 Ok(ReplyBody::TangentChain { objects })
+            }
+            RequestBody::SmoothNeighbours { feature, faces } => {
+                self.closed()?;
+                let part = &self.history.current().part;
+                let input = match feature {
+                    Some(feature) => {
+                        let at = feature_at(part, *feature, &self.names)?;
+                        part.state_before(at).ok_or(Refusal::WrongState("InputComputed"))?
+                    }
+                    None => part.current(),
+                };
+                let (adjacent, reachable) = smooth_neighbours_view(input, faces, &mut self.names)?;
+                Ok(ReplyBody::SmoothNeighbours { adjacent, reachable })
             }
             RequestBody::Direction { view, target } => {
                 let (state, _) = self.shown(*view)?;

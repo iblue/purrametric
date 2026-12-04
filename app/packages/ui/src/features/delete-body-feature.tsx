@@ -59,6 +59,8 @@ export const DELETE_BODY_FEATURE: FeatureModule<'deleteBody'> = {
   fields: () => [BODIES],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: DeleteBodyPage,
   measures: null,

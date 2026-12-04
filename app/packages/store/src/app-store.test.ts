@@ -5,6 +5,7 @@ import {
   type FaceMesh,
   type FeatureView,
   type ModelView,
+  type NameId,
   type NameNode,
   type ParameterView,
   type PartView,
@@ -89,6 +90,8 @@ class FakeKernel {
   failSketchOps = false;
   /** Whether questions about the points to snap to are refused. */
   failSnapPoints = false;
+  /** What the kernel answers for the Faces a Surface Sketch can take next. */
+  smoothNeighbours: { adjacent: NameId[]; reachable: NameId[] } = { adjacent: [], reachable: [] };
   /** The points to snap to. */
   readonly snapPoints: SnapPointView[] = [
     { position: [1, 2, 0], seen: [1, 2, 0], kind: { type: 'tangent', curve: 3 }, turn: 0 },
@@ -357,6 +360,8 @@ class FakeKernel {
         return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
       case 'tangentChain':
         return { kind: 'ok', body: { type: 'tangentChain', objects: [body.object] } };
+      case 'smoothNeighbours':
+        return { kind: 'ok', body: { type: 'smoothNeighbours', ...this.smoothNeighbours } };
       case 'snapPoints':
         return this.failSnapPoints
           ? { kind: 'failed', error: { type: 'badRequest', detail: 'no snap points' } }
@@ -866,6 +871,67 @@ describe('createApp', () => {
     await app.actions.cancelFeature();
     expect(transport.requestsOf('endPreview')).toHaveLength(1);
     expect(app.store.getState().mode.kind).toBe('model');
+  });
+
+  it('keeps a change the kernel decides only if it previews it, and returns to what it last showed', async () => {
+    const { app, transport, kernel } = await started();
+    const refusal = { code: 'Parameter.NotTangent', objects: [7], numbers: [], position: null };
+    // The kernel refuses to preview an extrusion of length 3.
+    transport.setScript((request) =>
+      request.body.type === 'preview' &&
+      request.body.edit.type === 'insert' &&
+      request.body.edit.spec.type === 'extrude'
+        ? JSON.stringify(request.body.edit.spec).includes('"length":3')
+          ? { kind: 'failed', error: { type: 'refused', error: refusal } }
+          : kernel.answer(request)
+        : kernel.answer(request),
+    );
+    const draft = () => {
+      const { mode } = app.store.getState();
+      if (mode.kind !== 'editFeature') {
+        throw new Error('a page is open');
+      }
+      return mode.draft;
+    };
+    // A refused change without a preview shown before stands: there is nothing to return to.
+    app.actions.beginFeature(extrusion(3), null, true);
+    await settle();
+    expect(draft()).toMatchObject({ spec: extrusion(3), accepted: null, preview: { status: 'refused' } });
+    app.actions.tryDraft(extrusion(1), true);
+    await settle();
+    expect(draft()).toMatchObject({ spec: extrusion(1), accepted: extrusion(1), preview: { status: 'shown' } });
+    // A refused change returns to the parameters shown last; the refusal stays as the error of the page.
+    app.actions.tryDraft(extrusion(3), true);
+    await settle();
+    expect(draft()).toMatchObject({
+      spec: extrusion(1),
+      accepted: extrusion(1),
+      preview: { status: 'refused', error: { type: 'refused', error: refusal } },
+    });
+    // A change the kernel does not decide keeps the refused parameters, as before.
+    app.actions.updateDraft(extrusion(3), true);
+    await settle();
+    expect(draft()).toMatchObject({ spec: extrusion(3), accepted: extrusion(1), preview: { status: 'refused' } });
+    // Of two quick changes the answer to the last decides, and a refusal returns past both to what was shown.
+    app.actions.tryDraft(extrusion(2), true);
+    app.actions.tryDraft(extrusion(3), true);
+    await settle();
+    expect(draft()).toMatchObject({ spec: extrusion(1), accepted: extrusion(1) });
+    expect(await app.actions.commitFeature()).toBe(true);
+    expect(transport.requestsOf('edit').at(-1)?.edit).toMatchObject({ spec: extrusion(1) });
+  });
+
+  it('asks which Faces a Surface Sketch can take next, of a new one or in the input of an existing one', async () => {
+    const { app, transport, kernel } = await started();
+    kernel.smoothNeighbours = { adjacent: [8], reachable: [8, 9] };
+    expect(await app.actions.smoothNeighbours(null, [7])).toEqual({ adjacent: [8], reachable: [8, 9] });
+    expect(await app.actions.smoothNeighbours(4, [7, 8])).toEqual({ adjacent: [8], reachable: [8, 9] });
+    expect(transport.requestsOf('smoothNeighbours')).toEqual([
+      { type: 'smoothNeighbours', feature: null, faces: [7] },
+      { type: 'smoothNeighbours', feature: 4, faces: [7, 8] },
+    ]);
+    transport.setScript(() => ({ kind: 'failed', error: { type: 'badRequest', detail: 'no Face' } }));
+    expect(await app.actions.smoothNeighbours(null, [3])).toBeNull();
   });
 
   it('neither previews nor applies a draft while it awaits a field, and keeps them when not given', async () => {

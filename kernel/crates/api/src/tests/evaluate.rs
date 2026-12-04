@@ -3,7 +3,7 @@
 //! edits, undo, the file and a regeneration.
 
 use pm_protocol::appearance::{AppearanceTarget, LookView};
-use pm_protocol::feature::{BasePlane, FeatureSpec, FilletCrossSection, FilletSet, Overflow, PropagatesOver};
+use pm_protocol::feature::{BasePlane, FeatureSpec};
 use pm_protocol::measure::{
     ContinuityLevel, ContinuityScope, ContinuityStatus, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
     DirectionTarget, DirectionView, EdgeContinuityKind, EdgeContinuityView, IsolineDirections, MeasureItemView,
@@ -23,44 +23,11 @@ fn tolerances() -> ContinuityTolerancesView {
     }
 }
 
-/// The first face of `view` whose name contains `part`.
-fn face_named(ui: &Ui, view: &ModelView, part: &str) -> NameId {
-    view.bodies[0]
-        .faces
-        .iter()
-        .copied()
-        .find(|&f| ui.text(f).contains(part))
-        .unwrap_or_else(|| panic!("a face {part}"))
-}
-
 fn measure(ui: &mut Ui, view: ViewKind, objects: Vec<NameId>) -> MeasureView {
     match ui.send(RequestBody::Measure { view, objects }) {
         ReplyBody::Measure { measure } => measure,
         other => panic!("not a measurement: {other:?}"),
     }
-}
-
-/// The block 20 × 10 × 10 with its lid rounded by a fillet of radius 2; returns the views of the rounded block.
-fn rounded_block(ui: &mut Ui) -> Vec<ModelView> {
-    let (_, _, views) = block(ui, 10.0);
-    let lid = face_named(ui, &views[0], "· End(");
-    let (part, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert {
-            spec: FeatureSpec::Fillet {
-                sets: vec![FilletSet {
-                    targets: vec![lid],
-                    radius: 2.0,
-                }],
-                propagate: true,
-                propagates_over: PropagatesOver::BodyAsRounded,
-                overflow: Overflow::ByConvexity,
-                cross_section: FilletCrossSection::Circular,
-            },
-        },
-        quality: None,
-    }));
-    assert_eq!(part.features[2].status, FeatureStatus::Ok);
-    views
 }
 
 #[test]
@@ -180,7 +147,7 @@ fn a_direction_comes_from_a_planar_face_or_a_base_plane_and_not_from_a_vertex() 
 #[test]
 fn a_fillet_joins_its_faces_tangentially_but_not_with_equal_curvature() {
     let mut ui = Ui::new();
-    let views = rounded_block(&mut ui);
+    let (_, views) = rounded_block(&mut ui);
     let check = |ui: &mut Ui, scope: ContinuityScope, required| match ui.send(RequestBody::Continuity {
         view: ViewKind::Main,
         scope,
@@ -257,7 +224,7 @@ fn a_fillet_joins_its_faces_tangentially_but_not_with_equal_curvature() {
 #[test]
 fn a_fillet_combs_and_maps_its_curvature_of_its_radius() {
     let mut ui = Ui::new();
-    let views = rounded_block(&mut ui);
+    let (_, views) = rounded_block(&mut ui);
     let blend = face_named(&ui, &views[0], "Blend(");
     let (reply, header, envelope) = ui.send_raw(RequestBody::Comb {
         view: ViewKind::Main,

@@ -99,9 +99,11 @@ describe('palette', () => {
     expect(edgeWidths('shadedWithEdges')).toEqual(EDGE_WIDTHS);
     expect(edgeWidths('wireframe')).toEqual(EDGE_WIDTHS);
     expect(edgeWidths('shadedWithEdgesAndTriangles')).toEqual(EDGE_WIDTHS);
-    const [plain, ...emphasized] = edgeWidths('shaded');
-    expect(plain).toBe(0);
-    expect(emphasized).toEqual(EDGE_WIDTHS.slice(1));
+    // Shaded, a plain edge and a faded one are not drawn; the emphasized ones are, as wide as in the other styles.
+    const [plain, faded, ...emphasized] = edgeWidths('shaded');
+    expect([plain, faded]).toEqual([0, 0]);
+    expect(emphasized).toEqual(EDGE_WIDTHS.slice(2));
+    expect(EDGE_WIDTHS[1]).toBe(EDGE_WIDTHS[0]);
   });
 
   it('draws the sides of the triangles only shaded with edges and triangles, thinner than edges and translucent', () => {
@@ -122,12 +124,16 @@ describe('palette', () => {
     expect(
       opaque([
         [0, 0, 0],
+        [0.5, 0.5, 0.5],
+        [1, 1, 0],
         [1, 0, 0],
         [0, 1, 0],
         [0, 0, 1],
       ]),
     ).toEqual([
       [0, 0, 0, 1],
+      [0.5, 0.5, 0.5, 1],
+      [1, 1, 0, 1],
       [1, 0, 0, 1],
       [0, 1, 0, 1],
       [0, 0, 1, 1],

@@ -278,6 +278,7 @@ describe('the connectors of the open page', () => {
             },
       awaiting: [],
       previewable: true,
+      accepted: null,
       previewMode: 'ghost',
       reference: 'Main',
       preview: {

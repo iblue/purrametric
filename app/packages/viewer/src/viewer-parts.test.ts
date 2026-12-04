@@ -6,8 +6,11 @@ import { depthReach, ScreenProjection, standardOrientation } from './camera/came
 import { arrowHead, paintDebugMarkers } from './debug-overlay';
 import {
   EMPHASIS_ERROR,
+  EMPHASIS_FADED,
   EMPHASIS_HOVER,
+  EMPHASIS_LEVELS,
   EMPHASIS_NONE,
+  EMPHASIS_OFFERED,
   EMPHASIS_SELECTED,
   emphasisCode,
   entryFor,
@@ -82,16 +85,32 @@ describe('emphasis', () => {
     expect(resolved.basePlanes.size).toBe(0);
   });
 
-  it('codes the emphases and looks them up in tables', () => {
-    expect([emphasisCode('hover'), emphasisCode('selected'), emphasisCode('error')]).toEqual([
-      EMPHASIS_HOVER,
-      EMPHASIS_SELECTED,
-      EMPHASIS_ERROR,
+  it('lets what is offered give way to every emphasis of its own, and fading give way to the offer', () => {
+    const resolved = resolveEmphasis([
+      { emphasis: 'faded', names: [1, 2, 3, 4, 5] },
+      { emphasis: 'offered', names: [2, 3, 4, 5] },
+      { emphasis: 'selected', names: [3] },
+      { emphasis: 'error', names: [4] },
+      { emphasis: 'hover', names: [5] },
     ]);
-    const table = ['a', 'b', 'c', 'd'] as const;
+    expect([1, 2, 3, 4, 5].map((name) => resolved.names.get(name))).toEqual([
+      'faded',
+      'offered',
+      'selected',
+      'error',
+      'hover',
+    ]);
+  });
+
+  it('codes the emphases and looks them up in tables', () => {
+    expect(
+      (['faded', 'offered', 'hover', 'selected', 'error'] as const).map((emphasis) => emphasisCode(emphasis)),
+    ).toEqual([EMPHASIS_FADED, EMPHASIS_OFFERED, EMPHASIS_HOVER, EMPHASIS_SELECTED, EMPHASIS_ERROR]);
+    const table = ['a', 'b', 'c', 'd', 'e', 'f'] as const;
     expect(entryFor(table, EMPHASIS_NONE)).toBe('a');
-    expect(entryFor(table, EMPHASIS_ERROR)).toBe('d');
-    expect(() => entryFor(table, 4)).toThrow('no emphasis code 4');
+    expect(entryFor(table, EMPHASIS_OFFERED)).toBe('c');
+    expect(entryFor(table, EMPHASIS_ERROR)).toBe('f');
+    expect(() => entryFor(table, EMPHASIS_LEVELS)).toThrow(`no emphasis code ${EMPHASIS_LEVELS}`);
   });
 });
 

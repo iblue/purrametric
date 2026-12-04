@@ -298,6 +298,8 @@ export const TRANSFORM_FEATURE: FeatureModule<'transform'> = {
   fields: transformFields,
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: TransformPage,
   measures: null,

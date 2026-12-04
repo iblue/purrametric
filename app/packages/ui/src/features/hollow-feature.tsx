@@ -106,6 +106,8 @@ export const HOLLOW_FEATURE: FeatureModule<'hollow'> = {
   fields: () => [FACES, BODIES],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: HollowPage,
   measures: null,

@@ -295,6 +295,8 @@ export const CHAMFER_FEATURE: FeatureModule<'chamfer'> = {
   fields: (spec) => spec.sets.map((_, index) => setField(index)),
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: ChamferPage,
   measures: CHAMFER_MEASURES,

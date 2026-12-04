@@ -212,6 +212,17 @@ export function placementCommands(state: AppState, on: PickedObject): readonly s
 }
 
 /**
+ * The objects of the model a page of the parameters `spec` works on, which the 3D view shows as they are while it
+ * fades the rest of the model; none to show the model as it is (see `FeatureModule.focus`).
+ *
+ * # Preconditions
+ * None.
+ */
+export function focusOf(spec: Spec): readonly NameId[] | null {
+  return withFeature(spec, (module, typed) => (module.focus === null ? null : module.focus(typed)));
+}
+
+/**
  * Opens the page of a feature of any kind: a new one (`target` none) or an existing one (see `openPage`).
  *
  * # Preconditions

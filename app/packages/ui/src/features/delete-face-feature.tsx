@@ -77,6 +77,8 @@ export const DELETE_FACE_FEATURE: FeatureModule<'deleteFace'> = {
   fields: () => [FACES],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: DeleteFacePage,
   measures: null,

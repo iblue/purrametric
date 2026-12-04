@@ -19,6 +19,8 @@ export const SPATIAL_SKETCH_FEATURE: FeatureModule<'spatialSketch'> = {
   // Its geometry comes from its content, which no page changes; there is nothing to preview.
   previewable: () => false,
   previewModes: false,
+  kernelDecides: false,
+  focus: null,
   complete: () => true,
   Page: SpatialSketchPage,
   measures: null,

@@ -72,6 +72,8 @@ export const PLANAR_SURFACE_FEATURE: FeatureModule<'planarSurface'> = {
   fields: () => [BOUNDARY],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: PlanarSurfacePage,
   measures: null,

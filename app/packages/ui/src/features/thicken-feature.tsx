@@ -95,6 +95,8 @@ export const THICKEN_FEATURE: FeatureModule<'thicken'> = {
   fields: () => [BODIES],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: ThickenPage,
   measures: null,

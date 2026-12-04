@@ -70,6 +70,8 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   // A sketch's geometry comes from its content, which the page does not change; there is nothing to preview.
   previewable: () => false,
   previewModes: false,
+  kernelDecides: false,
+  focus: null,
   complete: () => true,
   Page: SketchPage,
   measures: null,

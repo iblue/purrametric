@@ -10,7 +10,7 @@ use pm_analysis::{
     EdgeContinuity, EdgeKind, Element, Tessellation,
 };
 use pm_face_algorithms::prelude::*;
-use pm_features::{Located, SketchPlace, State};
+use pm_features::{Located, SketchPlace, State, SurfacePlacement};
 use pm_geometry::{CombTooth, Continuity as KernelLevel, CurveEval, ParameterAxis, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
@@ -22,7 +22,7 @@ use pm_protocol::measure::{
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_sketch::{EntityId, Sketch, SketchObject};
-use pm_topology::EdgeId;
+use pm_topology::{EdgeId, FaceId};
 
 use crate::errors::{InspectError, Refusal};
 use crate::features::kernel_plane;
@@ -225,6 +225,45 @@ pub fn tangent_chain_view(state: &State, object: NameId, names: &mut NameTable) 
         Located::SketchEntity(sketch, entity) => entity_chain(&state.sketch_at(sketch).sketch, entity, names),
         _ => Err(not_a_curve()),
     }
+}
+
+/// The Faces a Surface Sketch on the Faces `faces` of `state` can take next ([`RequestBody::SmoothNeighbours`],
+/// [`SurfacePlacement::smooth_neighbours`]), as names.
+///
+/// # Returns
+/// The Faces adjacent along a smooth Edge, and every Face reachable through smooth Edges, nearest first.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number the session never gave, or a name that is no Face of `state`.
+///
+/// # Cost
+/// That of [`SurfacePlacement::smooth_neighbours`].
+///
+/// [`RequestBody::SmoothNeighbours`]: pm_protocol::RequestBody::SmoothNeighbours
+pub fn smooth_neighbours_view(
+    state: &State,
+    faces: &[NameId],
+    names: &mut NameTable,
+) -> Result<(Vec<NameId>, Vec<NameId>), Refusal> {
+    let faces = faces
+        .iter()
+        .map(|&id| {
+            let name = known(id, names)?;
+            match state.locate(&name) {
+                Some(Located::Face(face)) => Ok(face),
+                _ => Err(Refusal::BadRequest(format!(
+                    "the Faces of a Surface Sketch hold {}, which is no Face",
+                    name.to_text()
+                ))),
+            }
+        })
+        .collect::<Result<Vec<FaceId>, Refusal>>()?;
+    let neighbours = SurfacePlacement::smooth_neighbours(state, &faces);
+    let world = state.world();
+    let mut named =
+        |faces: &[FaceId]| -> Vec<NameId> { faces.iter().map(|&f| names.id(world.face(f).name())).collect() };
+    let adjacent = named(&neighbours.adjacent);
+    Ok((adjacent, named(&neighbours.reachable)))
 }
 
 /// The tangent chain of the curve `object` of the open sketch `sketch` among its curves ([`Sketch::tangent_chain`],

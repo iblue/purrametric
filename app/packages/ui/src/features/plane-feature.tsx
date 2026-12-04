@@ -677,6 +677,8 @@ export const PLANE_FEATURE: FeatureModule<'plane'> = {
   previewable: planeComplete,
   // Every way to make a plane has a plane to show, once its objects are picked.
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete: planeComplete,
   Page: PlanePage,
   measures: PLANE_MEASURES,

@@ -211,6 +211,8 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   fields: (spec) => spec.sets.map((_, index) => setField(index)),
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: FilletPage,
   measures: FILLET_MEASURES,

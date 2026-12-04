@@ -147,6 +147,8 @@ export const BOOLEAN_FEATURE: FeatureModule<'boolean'> = {
   fields: (spec) => (spec.operation.type === 'subtract' ? [TARGETS, TOOLS] : [BODIES]),
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: BooleanPage,
   measures: null,

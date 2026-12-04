@@ -213,6 +213,16 @@ pub enum RequestBody {
         /// The edge or the curve.
         object: NameId,
     },
+    /// The Faces a Surface Sketch on the Faces `faces` can take next: those joined to them along a smooth Edge, and
+    /// every Face joined to them through a chain of smooth Edges. In the input of the Surface Sketch `feature`, whose
+    /// Faces lie there, or in the applied part for a new one. Changes nothing. The reply is
+    /// [`ReplyBody::SmoothNeighbours`].
+    SmoothNeighbours {
+        /// The Surface Sketch whose Faces are edited; none for a new one.
+        feature: Option<NameId>,
+        /// The Faces of the sketch.
+        faces: Vec<NameId>,
+    },
     /// The direction of a planar face, a straight edge, a construction plane, a line of a sketch or a base plane, e.g.
     /// the light of the zebra stripes or the pull direction of a draft analysis. Changes nothing. The reply is
     /// [`ReplyBody::Direction`].
@@ -549,6 +559,14 @@ pub enum ReplyBody {
     TangentChain {
         /// The objects of the chain in its order, the one asked among them.
         objects: Vec<NameId>,
+    },
+    /// The answer to [`RequestBody::SmoothNeighbours`].
+    SmoothNeighbours {
+        /// The Faces joined to one of the Faces asked along a smooth Edge, none of those asked.
+        adjacent: Vec<NameId>,
+        /// Every Face joined to the Faces asked through a chain of smooth Edges, nearest first: `adjacent`, then the
+        /// Faces one Edge farther, and so on.
+        reachable: Vec<NameId>,
     },
     /// The answer to [`RequestBody::Direction`].
     Direction {

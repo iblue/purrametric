@@ -134,14 +134,14 @@ interface DrawnModel {
   readonly nearGlass: WebGLTexture | null;
 }
 
-/** The four colours of an emphasis table, packed for a `vec4` array uniform. */
+/** The colours of an emphasis table, packed for a `vec4` array uniform. */
 function packColors(table: EmphasisTable<Rgba>): Float32Array<ArrayBuffer> {
   return new Float32Array(table.flat());
 }
 
 /** The same entry for every emphasis code: for geometry drawn without emphasis. */
 function uniformTable<T>(entry: T): EmphasisTable<T> {
-  return [entry, entry, entry, entry];
+  return [entry, entry, entry, entry, entry, entry];
 }
 
 /** How a pass of lines meets the depth: hidden by faces, over everything, or over everything by emphasis. */

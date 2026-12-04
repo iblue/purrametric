@@ -2,7 +2,17 @@
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, tells the store the size of a pixel on the model, and passes
 // pointer, wheel and key events to the controller of the mode.
-import { activeView, type AppState, basePlanesOf, hoveredObjects, markedErrors, shownAnswer } from '@purrametric/store';
+import {
+  activeView,
+  type AppState,
+  basePlanesOf,
+  facesAndEdgesBesides,
+  facesWithEdges,
+  hoveredObjects,
+  inputView,
+  markedErrors,
+  shownAnswer,
+} from '@purrametric/store';
 import { type EmphasisSet, type PickKind, type ScreenPoint, staysClick, type Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
@@ -23,7 +33,7 @@ import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } f
 import type { MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import type { PickedObject } from '../features/feature-module';
-import { fieldBasePlanes, placementCommands, SPEC_NAMES } from '../features/registry';
+import { fieldBasePlanes, focusOf, placementCommands, SPEC_NAMES } from '../features/registry';
 import { pickableIn } from '../features/pages';
 import { MODES } from '../modes/registry';
 import { SketchComb } from '../modes/sketch/sketch-comb';
@@ -171,8 +181,23 @@ function useViewerState(viewer: Viewer | null) {
     [hoverPlane, sketch, hover],
   );
   const inFields = useMemo(() => (mode.kind === 'editFeature' ? SPEC_NAMES.names(mode.draft.spec) : []), [mode]);
+  // The objects a page works on show as they are and the rest of the model fades; what its field offers is outlined.
+  const offered = useUi((state) => state.offered);
+  const { faded, outlined } = useMemo(() => {
+    if (mode.kind !== 'editFeature') {
+      return { faded: [], outlined: [] };
+    }
+    const input = inputView({ mode, views });
+    const focus = focusOf(mode.draft.spec);
+    return {
+      faded: focus === null ? [] : facesAndEdgesBesides(input, focus),
+      outlined: facesWithEdges(input, offered),
+    };
+  }, [mode, views, offered]);
   useEffect(() => {
     const sets: EmphasisSet[] = [
+      { emphasis: 'faded', names: faded },
+      { emphasis: 'offered', names: outlined },
       { emphasis: 'selected', names: [...selection, ...inFields], basePlanes: placedOn },
       { emphasis: 'error', names: [...errorObjects] },
       {
@@ -183,7 +208,19 @@ function useViewerState(viewer: Viewer | null) {
       },
     ];
     viewer?.setEmphasis(sets);
-  }, [viewer, selection, hovered, hoveredPlanes, errorObjects, placedOn, inFields, hoverReference, mode]);
+  }, [
+    viewer,
+    faded,
+    outlined,
+    selection,
+    hovered,
+    hoveredPlanes,
+    errorObjects,
+    placedOn,
+    inFields,
+    hoverReference,
+    mode,
+  ]);
   const hasBody = views.Main.bodies.length > 0;
   const pickable = useMemo(() => pickableIn(mode, activeField).includes('basePlane'), [mode, activeField]);
   // The base planes and the construction planes leave the view while a planar sketch is edited, as a plane in the plane

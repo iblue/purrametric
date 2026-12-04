@@ -637,6 +637,8 @@ export const HOLE_FEATURE: FeatureModule<'hole'> = {
   fields: () => [LOCATIONS, SCOPE],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: HolePage,
   measures: HOLE_MEASURES,

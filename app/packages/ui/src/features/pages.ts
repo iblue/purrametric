@@ -15,6 +15,22 @@ function defaultPreview(spec: Spec): PreviewMode {
 }
 
 /**
+ * Passes the parameters `spec` to the draft of the open page, and the fields it awaits if `awaiting` is given, to be
+ * previewed if the module can; where the kernel decides the module's changes, the change stands only if it previews it
+ * (see `FeatureModule.kernelDecides`).
+ *
+ * # Preconditions
+ * A page is open with a draft of the same kind.
+ */
+function sendDraft(app: App, spec: Spec, awaiting?: readonly string[]): void {
+  withFeature(spec, (module, typed) =>
+    module.kernelDecides
+      ? app.actions.tryDraft(typed, module.previewable(typed), awaiting)
+      : app.actions.updateDraft(typed, module.previewable(typed), awaiting),
+  );
+}
+
+/**
  * Changes the draft of the open page, and the fields it awaits if `awaiting` is given, and previews it if the module
  * can. Where the change gives the parameters another display mode (see `FeatureModule.defaultPreview`), e.g. sheets
  * instead of solids, the page takes that mode; a mode the user chose stays while the change keeps the default.
@@ -25,7 +41,7 @@ function defaultPreview(spec: Spec): PreviewMode {
 export function changeDraft(app: App, spec: Spec, awaiting?: readonly string[]): void {
   const { mode } = app.store.getState();
   const before = mode.kind === 'editFeature' ? defaultPreview(mode.draft.spec) : null;
-  withFeature(spec, (module, typed) => app.actions.updateDraft(typed, module.previewable(typed), awaiting));
+  sendDraft(app, spec, awaiting);
   const now = defaultPreview(spec);
   if (before !== null && before !== now) {
     app.actions.setPreviewMode(now);
@@ -63,9 +79,9 @@ export function pickIntoDraft(app: App, ui: StoreApi<UiState>, hit: PickedObject
       return false;
     }
     // The pick fills the field, so that the draft no longer awaits it.
-    app.actions.updateDraft(
+    sendDraft(
+      app,
       next,
-      module.previewable(next),
       mode.draft.awaiting.filter((id) => id !== active),
     );
     return true;
@@ -103,9 +119,9 @@ export function addIntoDraft(app: App, ui: StoreApi<UiState>, kind: ModelPickKin
       }
     }
     if (changed) {
-      app.actions.updateDraft(
+      sendDraft(
+        app,
         next,
-        module.previewable(next),
         mode.draft.awaiting.filter((id) => id !== active),
       );
     }

@@ -969,6 +969,8 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
   features: FEATURE_TOOLBAR,
   surfaces: SURFACE_TOOLBAR,
   sketch: [
+    'surfaceSketch',
+    SEPARATOR,
     'finishSketch',
     SEPARATOR,
     'tool.select',

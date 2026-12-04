@@ -171,6 +171,9 @@ export const EVALUATION_KINDS: readonly EvaluationKind[] = [
   'curvatureAt',
 ];
 
+/** The Faces a Surface Sketch can take next, as the kernel finds them (see `AppActions.smoothNeighbours`). */
+export type SmoothNeighbours = Omit<Extract<Revived<ReplyBody>, { readonly type: 'smoothNeighbours' }>, 'type'>;
+
 /** What a STEP file holds and is called: the request of `exportStep` without its type. */
 export type StepExport = Omit<Extract<Revived<RequestBody>, { readonly type: 'exportStep' }>, 'type'>;
 
@@ -350,6 +353,13 @@ export interface AppActions {
    */
   updateDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
   /**
+   * Changes the draft as `updateDraft` does, but the change stands only if the kernel previews it: if the kernel refuses
+   * the preview, the draft returns to the parameters of the last preview it showed (if there was one), and the refusal
+   * stays as the error of the page. For parameters the UI cannot check, e.g. Faces of a Surface Sketch that must lie
+   * flat together: the page keeps those it had.
+   */
+  tryDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
+  /**
    * Applies the draft and closes the page; a new sketch, planar or 3D, opens for editing. Resolves whether it was
    * applied.
    *
@@ -382,6 +392,12 @@ export interface AppActions {
    * state the main view shows. None if the kernel refused or did not answer.
    */
   tangentChain(object: NameId): Promise<readonly NameId[] | null>;
+  /**
+   * The Faces a Surface Sketch on the Faces `faces` can take next, as the kernel finds them in the input of the sketch
+   * `feature` (none for a new one, whose Faces lie in the applied part): those joined to them along a smooth Edge, and
+   * every Face joined to them through smooth Edges, nearest first. None if the kernel refused or did not answer.
+   */
+  smoothNeighbours(feature: NameId | null, faces: readonly NameId[]): Promise<SmoothNeighbours | null>;
   /**
    * The points of the open sketch and of the model before it that the pointer snaps to, as the sketch's history has them
    * now, with the tangent points and feet from where a line starts. None if the kernel did not answer; a refusal is not
@@ -898,6 +914,20 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({ mode: { kind: 'editFeature', draft } });
   };
 
+  /**
+   * Changes the draft of the open page and previews it; with `decided`, the kernel decides whether the change stands
+   * (see `tryDraft`).
+   */
+  const changeDraft = (spec: Spec, wanted: boolean, awaiting: readonly string[] | undefined, decided: boolean) => {
+    const draft = currentDraft();
+    if (!draft) {
+      return;
+    }
+    const next = { ...draft, spec, previewable: wanted, awaiting: awaiting ?? draft.awaiting };
+    setDraft(next);
+    void preview(next, wanted, decided);
+  };
+
   /** Ends the preview of `draft` in the kernel if it has one. Leaves the draft as it is. */
   const endPreview = async (draft: FeatureDraft) => {
     if (draft.preview.status !== 'none') {
@@ -919,8 +949,11 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
-  /** Requests the preview of the current draft, or ends the preview. */
-  const preview = async (draft: FeatureDraft, wanted: boolean) => {
+  /**
+   * Requests the preview of the current draft, or ends the preview. With `decided`, a refusal returns the draft to the
+   * parameters of the last preview shown (see `tryDraft`).
+   */
+  const preview = async (draft: FeatureDraft, wanted: boolean, decided = false) => {
     const number = ++draftNumber;
     if (draft.previewMode === 'none') {
       client.discardPending(PREVIEW_TAG);
@@ -949,6 +982,7 @@ export function createApp(dependencies: AppDependencies): App {
       setDraft({
         ...current,
         reference: views.some((view) => view.kind === 'Base') ? 'Base' : current.reference,
+        accepted: current.spec,
         preview: {
           status: 'shown',
           feature: previewedFeature(current, part),
@@ -960,7 +994,8 @@ export function createApp(dependencies: AppDependencies): App {
         },
       });
     } else if (outcome.kind === 'failed') {
-      setDraft({ ...current, preview: { status: 'refused', error: outcome.error } });
+      const spec = decided && current.accepted !== null ? current.accepted : current.spec;
+      setDraft({ ...current, spec, preview: { status: 'refused', error: outcome.error } });
     }
   };
 
@@ -1195,6 +1230,7 @@ export function createApp(dependencies: AppDependencies): App {
         previewMode,
         reference: 'Main',
         preview: { status: 'none' },
+        accepted: null,
       };
       const page = ++featurePageNumber;
       setDraft(draft);
@@ -1216,13 +1252,11 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     updateDraft(spec, wanted, awaiting) {
-      const draft = currentDraft();
-      if (!draft) {
-        return;
-      }
-      const next = { ...draft, spec, previewable: wanted, awaiting: awaiting ?? draft.awaiting };
-      setDraft(next);
-      void preview(next, wanted);
+      changeDraft(spec, wanted, awaiting, false);
+    },
+
+    tryDraft(spec, wanted, awaiting) {
+      changeDraft(spec, wanted, awaiting, true);
     },
 
     held: heldNow,
@@ -1330,6 +1364,13 @@ export function createApp(dependencies: AppDependencies): App {
     async tangentChain(object) {
       const outcome = await send({ type: 'tangentChain', view: 'Main', object });
       return outcome.kind === 'ok' && outcome.body.type === 'tangentChain' ? outcome.body.objects : null;
+    },
+
+    async smoothNeighbours(feature, faces) {
+      const outcome = await send({ type: 'smoothNeighbours', feature, faces: [...faces] });
+      return outcome.kind === 'ok' && outcome.body.type === 'smoothNeighbours'
+        ? { adjacent: outcome.body.adjacent, reachable: outcome.body.reachable }
+        : null;
     },
 
     async snapPoints(anchor) {

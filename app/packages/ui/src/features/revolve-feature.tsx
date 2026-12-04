@@ -258,6 +258,8 @@ export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
   fields: (spec) => [PROFILE[spec.result.type], AXIS, SCOPE],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: RevolvePage,
   measures: REVOLVE_MEASURES,

@@ -168,6 +168,8 @@ export const TRIM_SURFACE_FEATURE: FeatureModule<'trimSurface'> = {
   fields: (spec) => [TARGETS, toolField(spec)],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: TrimSurfacePage,
   measures: null,

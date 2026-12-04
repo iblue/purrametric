@@ -21,6 +21,10 @@ const HOVER: Vec3 = [1, 0.6, 0.18];
 const SELECTED: Vec3 = [0.22, 0.56, 1];
 /** The colour of errors: a signal red. */
 const ERROR: Vec3 = [0.93, 0.2, 0.14];
+/** The colour of what is offered to pick: a green, apart from the hover, the selection and errors. */
+const OFFERED: Vec3 = [0.16, 0.64, 0.36];
+/** The colour of faded lines: a light grey-blue, near the background, so that they recede. */
+const FADED: Vec3 = [0.66, 0.71, 0.78];
 
 /** The CSS colour of an emphasis, for what the UI draws on the overlay in the colours of the view. */
 export function emphasisCssColor(emphasis: Emphasis): string {
@@ -31,6 +35,10 @@ export function emphasisCssColor(emphasis: Emphasis): string {
       return cssColor(SELECTED);
     case 'error':
       return cssColor(ERROR);
+    case 'offered':
+      return cssColor(OFFERED);
+    case 'faded':
+      return cssColor(FADED);
   }
 }
 
@@ -45,14 +53,14 @@ export const BACKGROUND_TOP: Vec3 = rgb(0xcfd8e4);
 /** The background at the bottom of the view: nearly white, like a lit studio floor. */
 export const BACKGROUND_BOTTOM: Vec3 = rgb(0xfbfcfd);
 
-/** The tints mixed into a face's shaded colour, by emphasis (none: no tint). */
-export const FACE_TINT: EmphasisTable<Vec3> = [[0, 0, 0], HOVER, SELECTED, ERROR];
+/** The tints mixed into a face's shaded colour, by emphasis (none: no tint; faded: the background, so it recedes). */
+export const FACE_TINT: EmphasisTable<Vec3> = [[0, 0, 0], BACKGROUND_TOP, OFFERED, HOVER, SELECTED, ERROR];
 
 /**
  * How much of the tint a face shows head-on, by emphasis; towards its silhouette it shows [`FACE_TINT_GRAZING`] more,
- * so that a curved face reads as one object.
+ * so that a curved face reads as one object. A faded face shows mostly the background, an offered one a hint of green.
  */
-export const FACE_TINT_WEIGHT: EmphasisTable<number> = [0, 0.36, 0.42, 0.42];
+export const FACE_TINT_WEIGHT: EmphasisTable<number> = [0, 0.62, 0.2, 0.36, 0.42, 0.42];
 
 /** How much more tint a face shows where it is seen edge on. */
 export const FACE_TINT_GRAZING = 0.25;
@@ -60,20 +68,40 @@ export const FACE_TINT_GRAZING = 0.25;
 /** The plain colour of the model's edges: nearly black, so that they draw the shape without dominating it. */
 const EDGE: Vec3 = [0.1, 0.12, 0.16];
 
+/**
+ * The width of a plain edge of the model: a little over a pixel, so that the antialiased line reads as solid and not as
+ * grey, and a little under a plain sketch curve, which is drawn over the model.
+ */
+const PLAIN_EDGE_WIDTH = 1.25;
+
 /** The model's edges by emphasis: the plain colour, or that of the emphasis. */
-export const EDGE_COLORS: EmphasisTable<Rgba> = opaque([EDGE, HOVER, SELECTED, ERROR]);
+export const EDGE_COLORS: EmphasisTable<Rgba> = opaque([EDGE, FADED, OFFERED, HOVER, SELECTED, ERROR]);
 
 /**
- * The width of the model's edges by emphasis: a little over a pixel when plain, so that the antialiased line reads as
- * solid and not as grey, and a little under a plain sketch curve, which is drawn over the model.
+ * The width of the model's edges by emphasis: plain (`PLAIN_EDGE_WIDTH`) without emphasis and faded, wider when
+ * emphasized.
  */
-export const EDGE_WIDTHS: EmphasisTable<number> = [1.25, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH];
+export const EDGE_WIDTHS: EmphasisTable<number> = [
+  PLAIN_EDGE_WIDTH,
+  PLAIN_EDGE_WIDTH,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+];
 
 /**
- * The width of the model's edges by emphasis where the faces are shown without edges: none when plain, so that only
- * the faces show, and that of `EDGE_WIDTHS` when emphasized, so that a hovered or selected edge is still seen.
+ * The width of the model's edges by emphasis where the faces are shown without edges: none when plain or faded, so that
+ * only the faces show, and that of `EDGE_WIDTHS` when emphasized, so that a hovered or selected edge is still seen.
  */
-export const SHADED_EDGE_WIDTHS: EmphasisTable<number> = [0, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH];
+export const SHADED_EDGE_WIDTHS: EmphasisTable<number> = [
+  0,
+  0,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+];
 
 /** The width of the model's edges by emphasis in a display style: without plain edges where only faces are shown. */
 export function edgeWidths(style: DisplayStyle): EmphasisTable<number> {
@@ -140,9 +168,14 @@ export const MARK_BEHIND_WIDTH_SHARE = 0.5;
 /** The colour of a base plane without emphasis: a light blue, like a construction plane on paper. */
 const PLANE: Vec3 = [0.45, 0.66, 0.92];
 
-/** The fill of the base planes by emphasis: translucent, more so when plain, so that the model shows through. */
+/**
+ * The fill of the base planes by emphasis: translucent, more so when plain and most when faded, so that the model
+ * shows through.
+ */
 export const BASE_PLANE_FILL: EmphasisTable<Rgba> = [
   [...PLANE, 0.1],
+  [...PLANE, 0.05],
+  [...OFFERED, 0.22],
   [...HOVER, 0.22],
   [...SELECTED, 0.28],
   [...ERROR, 0.28],
@@ -151,14 +184,18 @@ export const BASE_PLANE_FILL: EmphasisTable<Rgba> = [
 /** The border of the base planes by emphasis. */
 export const BASE_PLANE_BORDER: EmphasisTable<Rgba> = [
   [...PLANE, 0.55],
+  [...PLANE, 0.3],
+  [...OFFERED, OPAQUE],
   [...HOVER, OPAQUE],
   [...SELECTED, OPAQUE],
   [...ERROR, OPAQUE],
 ];
 
-/** The width of the borders of the base planes by emphasis: one pixel when plain, below the model's edges. */
+/** The width of the borders of the base planes by emphasis: one pixel when plain or faded, below the model's edges. */
 export const BASE_PLANE_BORDER_WIDTHS: EmphasisTable<number> = [
   1,
+  1,
+  EMPHASIZED_WIDTH,
   EMPHASIZED_WIDTH,
   EMPHASIZED_WIDTH,
   EMPHASIZED_WIDTH,
@@ -179,9 +216,11 @@ export const PLANE_LABEL_MIN_FACING = 0.17;
 /** The plain colour of sketch curves: a dark slate, distinct from the black edges of the model. */
 const SKETCH: Vec3 = rgb(0x3d4b63);
 
-/** The fill of sketch regions by emphasis: barely visible when plain, clear when hovered or selected. */
+/** The fill of sketch regions by emphasis: barely visible when plain, less when faded, clear when emphasized. */
 export const REGION_FILL: EmphasisTable<Rgba> = [
   [...SKETCH, 0.08],
+  [...SKETCH, 0.04],
+  [...OFFERED, 0.3],
   [...HOVER, 0.3],
   [...SELECTED, 0.35],
   [...ERROR, 0.35],
@@ -190,10 +229,20 @@ export const REGION_FILL: EmphasisTable<Rgba> = [
 /**
  * The stroke of sketch curves and the dots of emphasized vertices by emphasis: plain, or the colour of the emphasis.
  */
-export const SKETCH_STROKE: EmphasisTable<Vec3> = [SKETCH, HOVER, SELECTED, ERROR];
+export const SKETCH_STROKE: EmphasisTable<Vec3> = [SKETCH, FADED, OFFERED, HOVER, SELECTED, ERROR];
 
-/** The width of a sketch curve in CSS pixels by emphasis: thin when plain, thicker when emphasized. */
-export const SKETCH_STROKE_WIDTH: EmphasisTable<number> = [1.4, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH, EMPHASIZED_WIDTH];
+/** The width of a plain sketch curve in CSS pixels: a little over a plain edge of the model, which it is drawn over. */
+const PLAIN_SKETCH_WIDTH = 1.4;
+
+/** The width of a sketch curve in CSS pixels by emphasis: thin when plain or faded, thicker when emphasized. */
+export const SKETCH_STROKE_WIDTH: EmphasisTable<number> = [
+  PLAIN_SKETCH_WIDTH,
+  PLAIN_SKETCH_WIDTH,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+  EMPHASIZED_WIDTH,
+];
 
 /** The radius of the dot that marks an emphasized vertex, in CSS pixels: larger than the edges' width. */
 export const VERTEX_DOT_RADIUS = 4;
@@ -224,9 +273,11 @@ export const ERROR_MARKER_WIDTH = EMPHASIZED_WIDTH;
 
 /** The colours of a table, fully opaque. */
 export function opaque(table: EmphasisTable<Vec3>): EmphasisTable<Rgba> {
-  const [none, hover, selected, error] = table;
+  const [none, faded, offered, hover, selected, error] = table;
   return [
     [...none, OPAQUE],
+    [...faded, OPAQUE],
+    [...offered, OPAQUE],
     [...hover, OPAQUE],
     [...selected, OPAQUE],
     [...error, OPAQUE],

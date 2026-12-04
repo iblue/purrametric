@@ -31,6 +31,7 @@ export {
   PREVIEW_TAG,
   REFRESH_DELAY_MS,
   REFRESH_TAG,
+  type SmoothNeighbours,
   type StepExport,
 } from './app-store';
 export { type Font, type FontLibrary, memoryFonts } from './fonts';
@@ -148,6 +149,8 @@ export {
 export type { OpenFlat } from './surface-sketch';
 export {
   bodyOfFace,
+  facesAndEdgesBesides,
+  facesWithEdges,
   isTopologyOf,
   sketchOfRegion,
   sketchProfile,

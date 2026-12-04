@@ -18,6 +18,8 @@ import { REGION_NAMES } from './held.fixture';
 import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchHolds, sketchStatus } from './selectors';
 import {
   bodyOfFace,
+  facesAndEdgesBesides,
+  facesWithEdges,
   isTopologyOf,
   sketchOfRegion,
   sketchProfile,
@@ -86,6 +88,43 @@ describe('sketchProfile', () => {
 
   it('is empty for a sketch the view does not show', () => {
     expect(sketchProfile(view, 40)).toEqual([]);
+  });
+});
+
+/** A face of body 9 bounded by the edges `edges`. */
+function bounded(face: number, edges: readonly number[]) {
+  const empty = new Float32Array(0);
+  return {
+    ...mesh(face, 9),
+    edges: edges.map((edge) => ({
+      edge,
+      curve: 'line' as const,
+      indices: new Uint32Array(0),
+      tangents: empty,
+      curvatures: empty,
+      middle: [0, 0, 0] as [number, number, number],
+    })),
+  };
+}
+
+describe('facesWithEdges and facesAndEdgesBesides', () => {
+  // Three faces in a row: 1 and 2 share edge 12, 2 and 3 share edge 23; 10, 20 and 30 bound one face each.
+  const view = composeView(
+    EMPTY_VIEW,
+    change({ faces: [bounded(1, [10, 12]), bounded(2, [12, 20, 23]), bounded(3, [23, 30])] }),
+  );
+
+  it('outlines faces with their edges, each edge once, and nothing of a face the view does not have', () => {
+    expect(facesWithEdges(view, [1, 2])).toEqual([1, 2, 10, 12, 20, 23]);
+    expect(facesWithEdges(view, [4])).toEqual([4]);
+    expect(facesWithEdges(view, [])).toEqual([]);
+  });
+
+  it('fades the other faces and every edge that bounds none of the faces kept', () => {
+    // Edge 23 bounds face 2, which is kept: it stays, though it also bounds face 3, which fades.
+    expect(facesAndEdgesBesides(view, [2])).toEqual([1, 3, 10, 30]);
+    expect(facesAndEdgesBesides(view, [1, 2, 3])).toEqual([]);
+    expect(facesAndEdgesBesides(view, [])).toEqual([1, 2, 3, 10, 12, 20, 23, 30]);
   });
 });
 
@@ -257,6 +296,7 @@ describe('activeView', () => {
     },
     awaiting: [],
     previewable: true,
+    accepted: null,
     previewMode: 'full',
     reference: 'Main',
     preview: { status: 'none' },
@@ -395,6 +435,7 @@ function page(reference: 'Base' | 'Main'): Mode {
       },
       awaiting: [],
       previewable: true,
+      accepted: null,
       previewMode: 'ghost',
       reference,
       preview: { status: 'none' },

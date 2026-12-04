@@ -170,6 +170,8 @@ export const en = {
   'tip.redo': 'Redo the change undone last.',
   'tip.requestLog': 'Show every request to the kernel with its times and sizes.',
   'tip.sketch': 'Draw a sketch on a base plane, a planar face or a construction plane.',
+  'tip.surfaceSketch':
+    'Sketch on faces that are not planar: they are laid flat from the point you click, and lengths on them are true.',
   'tip.spatialSketch': 'Draw a 3D sketch: points, lines and splines in space, on the work planes of the part.',
   'tip.constructionPoint': 'Make a construction point on an edge or a curve of a sketch, at a share of its length.',
   'tip.helix': 'Make a helix about the axis of a circle or an arc of a sketch or of a circular edge, starting on it.',
@@ -554,6 +556,12 @@ export const en = {
   'loft.connectionCount': 'Connections set',
   'loft.allConnectors': 'Show all connectors',
   'loft.resetConnections': 'Reset connections',
+  'surfaceSketch.facesSection': 'Faces',
+  'surfaceSketch.faces': 'Faces',
+  'surfaceSketch.facesHint': 'Click a face that is not planar; the point you click becomes the origin.',
+  'surfaceSketch.facesNote':
+    'Click faces to add or remove them. They must join along smooth edges and lie flat together; the face of the origin stays.',
+  'surfaceSketch.addTangentFaces': 'Add tangent faces',
   'loft.guides': 'Guides',
   'loft.guidesHint':
     'Optional: pick curves of sketches or edges that meet the outer boundary of every section once. Curves that touch ' +
@@ -1050,6 +1058,7 @@ export const en = {
   'log.request.exportStep': 'Export STEP',
   'log.request.inspect': 'Inspect',
   'log.request.tangentChain': 'Find tangent chain',
+  'log.request.smoothNeighbours': 'Find tangent faces',
   'log.request.dimensionCandidates': 'Measure dimensions',
   'log.request.snapPoints': 'Snap points',
   'log.request.dragSketchEntity': 'Drag entity',

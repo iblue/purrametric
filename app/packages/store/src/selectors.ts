@@ -58,9 +58,9 @@ export function activeView(mode: Mode): ViewKind {
 
 /**
  * The errors the 3D view marks, each by its objects and its place: those of the features the user looks at. While a
- * feature is edited that is the feature, with the error of its preview as the page shows it; in the model it is every
- * failed feature that is hovered or selected (its row in the tree), in the order of the part. None while a sketch is
- * open.
+ * feature is edited that is the feature, with the error of its preview as the page shows it: the failure of the
+ * previewed feature, or the refusal of the preview where it names objects; in the model it is every failed feature
+ * that is hovered or selected (its row in the tree), in the order of the part. None while a sketch is open.
  *
  * # Preconditions
  * None.
@@ -75,6 +75,9 @@ export function markedErrors(
   switch (mode.kind) {
     case 'editFeature': {
       const answer = shownAnswer(mode.draft.preview);
+      if (answer?.status === 'refused') {
+        return answer.error.type === 'refused' ? [answer.error.error] : [];
+      }
       const status = answer?.status === 'shown' ? answer.feature?.status : undefined;
       return status?.type === 'failed' ? [status.error] : [];
     }

@@ -73,6 +73,8 @@ export const EXTEND_SURFACE_FEATURE: FeatureModule<'extendSurface'> = {
   fields: () => [EDGES],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: ExtendSurfacePage,
   measures: null,

@@ -409,8 +409,11 @@ export type LightingRanges = Readonly<
   Record<'exposure' | 'keyAzimuth' | 'keyElevation' | 'keyStrength' | 'environment', ValueRange>
 >;
 
-/** How an object is emphasized. */
-export type Emphasis = 'hover' | 'selected' | 'error';
+/**
+ * How an object is emphasized: hovered, selected, in an error, offered to pick (e.g. a Face a Surface Sketch can take
+ * next), or faded behind what the user works on.
+ */
+export type Emphasis = 'hover' | 'selected' | 'error' | 'offered' | 'faded';
 
 /** Objects to emphasize, by name. */
 export interface EmphasisSet {

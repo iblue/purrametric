@@ -10,6 +10,11 @@
 //! Edge: by the stored flag of the Edge, or by their normals along it with the size of the Faces as the lever
 //! ([`OrientedLaneRef::meets_smoothly`]), as Thicken decides it. Every other lane bounds the flat.
 //!
+//! **Neighbours.** The Faces a set can take next ([`SurfacePlacement::smooth_neighbours`]) are those joined to it along
+//! an Edge that meets smoothly, judged with the size of the Shells of the set as the lever. That lever is at least the
+//! size of any set of their Faces, and a smaller lever only joins more, so every Face offered is one the placement
+//! joins.
+//!
 //! **Checks**, in this order: every Face is joined to the Face of the origin through joins (`NotTangent` for the first
 //! that is not, which also covers a Face of another Body); no Face reaches a pole of its Surface at which the Surface
 //! is not smooth (`NoSmoothCover`, the apex of a cone); the flat has a boundary (`NoFlattening` for Faces closed in
@@ -26,7 +31,7 @@
 //! the order the curves meet them. The ends of a ring Edge, which has no Vertices, are named by its start and end.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
@@ -39,7 +44,7 @@ use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance};
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{Derived, DerivedKey, FacesLaidFlat, PointPlace, SurfacePlace};
-use pm_topology::{Direction, FaceId, FaceRef, Facing, LaneId, LaneRef};
+use pm_topology::{Direction, FaceId, FaceRef, Facing, LaneId, LaneRef, ShellId};
 
 use crate::derive::{FlatSource, flat_yield};
 use crate::error::{FeatureError, ParameterError};
@@ -79,6 +84,19 @@ pub struct ImagePiece {
     pub t1: f64,
     /// True if the Curve is the exact image; false where it is fitted.
     pub exact: bool,
+}
+
+/// The Faces a set of Faces of a Surface Sketch can take next (module doc, Neighbours).
+///
+/// Invariant: no Face of the set is among them, and none twice; `adjacent` is the start of `reachable`. Established by
+/// [`SurfacePlacement::smooth_neighbours`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SmoothNeighbours {
+    /// The Faces joined to a Face of the set along a smooth Edge, in the order of the set and of the lanes of each Face.
+    pub adjacent: Vec<FaceId>,
+    /// Every Face joined to the set through a chain of smooth Edges, nearest first: `adjacent`, then the Faces one Edge
+    /// farther, and so on.
+    pub reachable: Vec<FaceId>,
 }
 
 /// The Faces of a Surface Sketch laid flat (module doc).
@@ -208,6 +226,48 @@ impl SurfacePlacement {
             frame,
             boundary,
         })
+    }
+
+    /// The Faces that the Faces `faces` of `state` can take next as the Faces of a Surface Sketch: those joined to them
+    /// along a smooth Edge, and those joined to them through a chain of such Edges (module doc, Neighbours).
+    ///
+    /// # Returns
+    /// The neighbours; none for no Faces.
+    ///
+    /// # Preconditions
+    /// Every Face of `faces` lives in `state`.
+    ///
+    /// # Cost
+    /// O(lanes of the Shells of `faces`) for their box; O(lanes of the Faces reached), each Edge not stored as smooth
+    /// with the normals of [`OrientedLaneRef::meets_smoothly`]; a set of the Faces visited and a queue of them.
+    pub fn smooth_neighbours(state: &State, faces: &[FaceId]) -> SmoothNeighbours {
+        let world = state.world();
+        let shells: BTreeSet<ShellId> = faces.iter().map(|&f| world.face(f).shell().id()).collect();
+        let lever = shells
+            .iter()
+            .fold(Box3::empty(), |b, &s| b.union(&world.shell(s).space_box()))
+            .diagonal();
+        let mut seen: BTreeSet<FaceId> = faces.iter().copied().collect();
+        let mut queue: VecDeque<FaceId> = faces.iter().copied().collect();
+        let mut neighbours = SmoothNeighbours::default();
+        // The set comes first in the queue: what its Faces reach is adjacent.
+        let mut from_set = faces.len();
+        while let Some(face) = queue.pop_front() {
+            for lane in world.face(face).lanes() {
+                let Some(partner) = lane.partner() else { continue };
+                let other = partner.face().id();
+                if !seen.contains(&other) && lane.meets_smoothly(partner, lever) {
+                    seen.insert(other);
+                    if from_set > 0 {
+                        neighbours.adjacent.push(other);
+                    }
+                    neighbours.reachable.push(other);
+                    queue.push_back(other);
+                }
+            }
+            from_set = from_set.saturating_sub(1);
+        }
+        neighbours
     }
 
     /// The place on the Faces of reference `face` among `faces` nearest to `point` (e.g. the point under the pointer

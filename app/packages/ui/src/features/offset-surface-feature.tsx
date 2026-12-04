@@ -75,6 +75,8 @@ export const OFFSET_SURFACE_FEATURE: FeatureModule<'offsetSurface'> = {
   fields: () => [FACES],
   previewable: complete,
   previewModes: true,
+  kernelDecides: false,
+  focus: null,
   complete,
   Page: OffsetSurfacePage,
   measures: null,

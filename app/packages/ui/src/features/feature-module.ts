@@ -36,11 +36,12 @@ export type PickedItem =
 
 /**
  * An object picked for a selection field, in the 3D view or in the feature tree: a named object of the model with its
- * kind, a base plane, the origin of the world, or a feature by its row in the tree. Where it was hit does not count; a
- * hit of the viewer is one.
+ * kind, a base plane, the origin of the world, or a feature by its row in the tree. A hit of the viewer is one; of a
+ * named object it keeps the point where the 3D view hit it, in world coordinates, which a field that places something
+ * there takes (the origin of a Surface Sketch). An object picked elsewhere (in the tree, by a command) has none.
  */
 export type PickedObject =
-  | { readonly kind: ModelPickKind; readonly name: NameId }
+  | { readonly kind: ModelPickKind; readonly name: NameId; readonly point?: Vec3 }
   | { readonly kind: 'basePlane'; readonly plane: BasePlane }
   | { readonly kind: 'origin' }
   | { readonly kind: 'feature'; readonly name: NameId };
@@ -165,6 +166,17 @@ export interface FeatureModule<K extends FeatureKind> {
    */
   readonly previewModes: boolean;
   /**
+   * Whether the kernel decides a change of the parameters: it stands only if the kernel previews it, and otherwise the
+   * page keeps the parameters it had and shows why (see `tryDraft` of the store). For parameters the UI cannot check,
+   * e.g. Faces of a Surface Sketch that must lie flat together.
+   */
+  readonly kernelDecides: boolean;
+  /**
+   * The objects of the model the page works on, e.g. the Faces of a Surface Sketch: the 3D view shows them as they are
+   * and fades the rest of the model. None to show the model as it is.
+   */
+  readonly focus: ((spec: SpecOf<K>) => readonly NameId[]) | null;
+  /**
    * Whether the parameters are complete, so that the page can be confirmed once the draft awaits no field (see
    * `draftComplete`).
    */
@@ -228,7 +240,7 @@ export function openPage<K extends FeatureKind>(
   spec: SpecOf<K>,
   target: NameId | null,
 ): void {
-  ui.setState({ activeField: module.fields(spec)[0]?.id ?? null });
+  ui.setState({ activeField: module.fields(spec)[0]?.id ?? null, offered: [] });
   app.actions.beginFeature(spec, target, module.previewable(spec), [], module.defaultPreview(spec));
 }
 
