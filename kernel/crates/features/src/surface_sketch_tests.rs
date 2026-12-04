@@ -100,6 +100,92 @@ pub(crate) fn line_edits_after(first: usize, a: Vec2, b: Vec2) -> Vec<SketchEdit
     ]
 }
 
+/// A wall: the profile on Top of the points `corners` and the arcs and lines `curves` between them (an arc by its
+/// centre, start, middle and end, a line by its start and end, all indices into `corners`), extruded [`HEIGHT`] high:
+/// the part, the index of the extrusion and the Faces of the wall.
+fn wall(corners: &[(f64, f64)], curves: &[&[usize]]) -> (Part, usize, Vec<Reference>) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    edits.extend(curves.iter().map(|points| SketchEdit::AddEntity {
+        geometry: match *points {
+            [center, start, mid, end] => EntityGeometry::Arc(pm_sketch::ArcEntity {
+                center: created(*center),
+                start: created(*start),
+                mid: created(*mid),
+                end: created(*end),
+            }),
+            [start, end] => EntityGeometry::Line(LineEntity {
+                start: created(*start),
+                end: created(*end),
+            }),
+            _ => panic!("an arc by four points or a line by two, got {points:?}"),
+        },
+        construction: false,
+    }));
+    let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let at = extrude_with(
+        &mut part,
+        at,
+        ExtrudeExtent::OneSide(EndCondition::Blind(HEIGHT)),
+        false,
+    )
+    .expect("extrudes");
+    let state = part.state_after(at).expect("computed");
+    let wall: Vec<Reference> = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .filter(|n| matches!(n.body(), pm_naming::NameBody::Created { role: Token::Side, .. }))
+        .map(|n| Reference::new(state, n).expect("a Face of the wall"))
+        .collect();
+    assert_eq!(
+        wall.len(),
+        curves.len(),
+        "one Face of the wall per curve of the profile"
+    );
+    (part, at, wall)
+}
+
+/// The radius of the round ends of the slot of [`slot`].
+pub(crate) const SLOT_RADIUS: f64 = 2.0;
+/// The length of the straight sides of the slot of [`slot`].
+pub(crate) const SLOT_LENGTH: f64 = 4.0;
+
+/// A slot on Top, two straight sides [`SLOT_LENGTH`] long between two half circles of radius [`SLOT_RADIUS`], extruded
+/// [`HEIGHT`] high: the part, the index of the extrusion and the four Faces of its wall, which go around it: a band of
+/// planes and half cylinders joined smoothly.
+pub(crate) fn slot() -> (Part, usize, Vec<Reference>) {
+    let (r, l) = (SLOT_RADIUS, SLOT_LENGTH);
+    let corners = [
+        (0.0, 0.0),
+        (l, 0.0),
+        (l, -r),
+        (l + r, 0.0),
+        (l, r),
+        (0.0, r),
+        (-r, 0.0),
+        (0.0, -r),
+    ];
+    wall(&corners, &[&[1, 2, 3, 4], &[4, 5], &[0, 5, 6, 7], &[7, 2]])
+}
+
+/// A teardrop on Top: three quarters of a circle of radius [`RADIUS`] about the origin, from +x counterclockwise to
+/// −y, closed by two lines tangent to it that meet at a right angle at (R, −R), extruded [`HEIGHT`] high: the part, the
+/// index of the extrusion and the three Faces of its wall (the cylinder, the plane y = −R, the plane x = R). They go
+/// around, joined smoothly where the lines touch the circle; the Edge at the corner is sharp and tears the flat.
+pub(crate) fn teardrop() -> (Part, usize, Vec<Reference>) {
+    let r = RADIUS;
+    let half = r * std::f64::consts::FRAC_1_SQRT_2;
+    let corners = [(0.0, 0.0), (r, 0.0), (-half, half), (0.0, -r), (r, -r)];
+    wall(&corners, &[&[0, 1, 2, 3], &[3, 4], &[4, 1]])
+}
+
 /// The distance of `p` from the axis of the cylinder of [`cylinder`].
 pub(crate) fn from_axis(p: Vec3) -> f64 {
     let n = BasePlane::Top.frame(false).z();
@@ -676,6 +762,67 @@ fn the_boundary_follows_the_faces_and_its_points_stay_where_they_are_named() {
         ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) - ys.iter().copied().fold(f64::INFINITY, f64::min)
     };
     assert!(near(spread(&before), HEIGHT) && near(spread(&after), 2.0 * HEIGHT));
+}
+
+#[test]
+fn an_edge_that_bounds_the_flat_on_both_sides_is_a_curve_of_the_boundary_on_each() {
+    // The teardrop's wall goes around, torn at its sharp corner: that Edge bounds the flat at both its ends, a curve
+    // of the boundary at each, ranked; every other Edge of the boundary (the rims) once.
+    let (mut part, at, wall) = teardrop();
+    let origin = middle_of(&part, at, &wall[0], 0);
+    let (sketch, _) = surface_sketch(&mut part, wall, origin, &[]).expect("lies flat");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let placement = entry.faces().expect("on Faces");
+    let boundary = placement.boundary();
+    let keys: Vec<String> = boundary.entities.iter().map(|e| format!("{:?}", e.key)).collect();
+    // Every lane that joins nothing has the key of its own entity, each another; a lane of a join has none.
+    let mut lane_keys = Vec::new();
+    for (f, patch) in placement.flattening().patches().iter().enumerate() {
+        for (l, lanes) in patch.loops.iter().enumerate() {
+            for (i, lane) in lanes.iter().enumerate() {
+                let key = placement.boundary_key((f, l, i));
+                assert_eq!(key.is_some(), lane.join.is_none(), "lane {f} {l} {i}");
+                lane_keys.extend(key.cloned());
+            }
+        }
+    }
+    assert_eq!(lane_keys.len(), 8);
+    assert!(
+        lane_keys
+            .iter()
+            .all(|key| boundary.entities.iter().any(|e| e.key == *key))
+    );
+    assert!(
+        lane_keys
+            .iter()
+            .enumerate()
+            .all(|(i, a)| lane_keys[..i].iter().all(|b| a != b)),
+        "{lane_keys:?}"
+    );
+    assert_eq!(keys.len(), 8, "two rims per Face and the corner twice: {keys:#?}");
+    let ranked: Vec<&pm_sketch::DerivedEntity> = boundary
+        .entities
+        .iter()
+        .filter(|e| e.key.rank != pm_naming::NO_RANK)
+        .collect();
+    assert_eq!(ranked.len(), 2, "{keys:#?}");
+    assert_eq!(ranked[0].key.sources, ranked[1].key.sources, "the same Edge");
+    assert_ne!(ranked[0].key.rank, ranked[1].key.rank);
+    // Both lie in the sketch, at the two ends of the flat, as long as the wall is high.
+    let sketch = &entry.sketch;
+    let derived: Vec<_> = sketch
+        .entities()
+        .filter(|(_, e)| e.derivation.is_some() && e.name.to_text().contains("Rank"))
+        .map(|(id, _)| sketch.entity_curve(id).expect("a curve").expect("a curve"))
+        .collect();
+    assert_eq!(derived.len(), 2);
+    for curve in &derived {
+        assert!(near(length(&curve.curve, curve.t0, curve.t1), HEIGHT));
+    }
+    let apart = derived[0].middle().dist(derived[1].middle());
+    let around = 1.5 * PI * RADIUS + 2.0 * RADIUS;
+    assert!(near(apart, around), "{apart} against {around}");
 }
 
 /// The point named `name` of `sketch`.

@@ -77,7 +77,7 @@ fn a_curve_is_cut_where_it_leaves_its_patch_and_lies_on_none_beyond() {
         "{piece:?}"
     );
     assert!(piece.exact && matches!(piece.pcurve, PCurve::Line2(_)));
-    assert_eq!(piece.turn, 0);
+    assert_eq!((piece.turn, piece.lies_on), (0, None));
     let [start, end] = piece.ends.map(|e| e.expect("on an edge"));
     assert_eq!((start.lane, end.lane), ((0, 0, 3), (0, 0, 1)));
     assert!((start.t - 0.5).abs() < 1e-12 && (end.t - 0.5).abs() < 1e-12);
@@ -87,6 +87,20 @@ fn a_curve_is_cut_where_it_leaves_its_patch_and_lies_on_none_beyond() {
     let inside = flat.pieces(&curve, (2.5, 3.5)).expect("pieces");
     assert_eq!(inside.len(), 1);
     assert_eq!(inside[0].ends, [None, None]);
+    // Ending on an edge, from inside or from beyond: the end is the crossing, also where the edge lies at the end of
+    // the range itself.
+    for range in [(2.5, 4.0), (2.0, 3.5), (2.0, 4.0)] {
+        let ending = flat.pieces(&curve, range).expect("pieces");
+        assert_eq!(ending.len(), 1, "{range:?}");
+        let at_edge = |s: f64| [2.0, 4.0].iter().any(|&e| (s - e).abs() < 1e-12);
+        let ends = ending[0].ends;
+        assert_eq!(
+            ends.map(|e| e.is_some()),
+            [at_edge(range.0), at_edge(range.1)],
+            "{range:?}: {ends:?}"
+        );
+        ends_on_edges(&flat, &ending);
+    }
     assert!(
         flat.pieces(&line(Vec2::new(-3.0, 2.0), Vec2::X), (0.0, 6.0))
             .expect("pieces")
@@ -97,7 +111,7 @@ fn a_curve_is_cut_where_it_leaves_its_patch_and_lies_on_none_beyond() {
         .pieces(&line(Vec2::new(-3.0, -0.5), Vec2::X), (0.0, 6.0))
         .expect("pieces");
     assert_eq!(along.len(), 1);
-    assert_eq!(along[0].patch, 0);
+    assert_eq!((along[0].patch, along[0].lies_on), (0, Some((0, 0, 0))));
     check(&flat, &line(Vec2::new(-3.0, -0.5), Vec2::X), &along, 1e-12);
 }
 
@@ -126,6 +140,16 @@ fn a_curve_across_smooth_edges_is_a_chain_of_pieces_that_meet_on_the_edges() {
     let fillet = &flat.patches()[1].surface;
     let (arc, _, _) = pieces[1].pcurve.analytic_on(fillet).expect("analytic");
     assert!(matches!(arc, Curve::Circle(_)));
+    // Along the join of the plane and the fillet: one piece on the join's edge, on the side of the plane, from one
+    // boundary to the other.
+    let seam = line(Vec2::new(1.0, -1.0), Vec2::Y);
+    let along = flat.pieces(&seam, (0.0, 3.0)).expect("pieces");
+    assert_eq!(along.len(), 1);
+    assert_eq!((along[0].patch, along[0].lies_on), (0, Some((0, 0, 1))));
+    // Both ends are corners of the plane, where the join meets the boundary: crossings of either lane there.
+    assert!(along[0].ends.iter().all(Option::is_some), "{:?}", along[0].ends);
+    check(&flat, &seam, &along, 1e-9);
+    ends_on_edges(&flat, &along);
 }
 
 #[test]

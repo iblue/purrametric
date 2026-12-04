@@ -128,7 +128,7 @@ pub use entity::{
 };
 pub use error::SketchError;
 pub use fillet::FILLET_CREATES;
-pub use graph::EntityIntersection;
+pub use graph::{Arrangement, ArrangementEdge, EntityIntersection};
 pub use history::SketchHistory;
 pub use id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 pub use loops::{SketchLoop, SketchSegment};

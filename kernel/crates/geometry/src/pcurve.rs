@@ -6,8 +6,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, Range, Vec2, Vec3, compare_exact, compare_with_tolerance, larger_exact,
-    same_parameter,
+    ANGULAR_RESOLUTION, Box2, Comparison, Range, Vec2, Vec3, compare_exact, compare_with_tolerance, equal_exact,
+    larger_exact, same_parameter,
 };
 
 use crate::circle::Circle;
@@ -520,6 +520,71 @@ impl PCurve {
         })
     }
 
+    /// The Curve in space this curve describes on `surface` ([`PCurve::curve_on`]) and this curve in the parameter of
+    /// that Curve: what a lane on a Face of `surface` takes, whose curve and curve in the parameter plane share their
+    /// parameter. A line follows the factor and the offset of its analytic Curve (a parameter line of a cylinder runs
+    /// in the angle of its circle), a sinusoid the offset of its ellipse; every other kind keeps its parameter, as
+    /// [`PCurve::curve_on`] gives them.
+    ///
+    /// # Returns
+    /// The Curve, and the curve in the parameter plane whose point at t lies on `surface` at the point of the Curve
+    /// at t.
+    ///
+    /// # Preconditions
+    /// As for [`PCurve::curve_on`].
+    ///
+    /// # Cost
+    /// That of [`PCurve::curve_on`], and O(1) for the change of the parameter.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, Cylinder, Frame, Line2, PCurve, PCurveEval, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // A circle of a cylinder of radius 2 at the height 3, from u = 1 backwards at twice the speed: the circle runs
+    /// // in its angle, and the line in the parameter plane follows it.
+    /// let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(axis, 2.0));
+    /// let line = PCurve::Line2(Line2::new(Vec2::new(1.0, 3.0), Vec2::new(-2.0, 0.0)));
+    /// let (circle, lane) = line.lane_on(&cylinder);
+    /// let t = 0.7;
+    /// assert!(circle.eval(t).dist(lane.eval_on(&cylinder, t)) < 1e-12);
+    /// ```
+    pub fn lane_on(&self, surface: &Surface) -> (Curve, PCurve) {
+        let (curve, scale, shift) = self.curve_on(surface);
+        // The point of the Curve at t is that of this curve at (t − shift) / scale.
+        let lane = match self {
+            PCurve::Line2(line) => PCurve::Line2(line.reparametrized(1.0 / scale, -shift / scale)),
+            PCurve::Sinusoid2(wave) => {
+                assert!(
+                    equal_exact(
+                        &scale,
+                        &1.0,
+                        "the factor of the ellipse of a sinusoid, set to 1 where it is built"
+                    ),
+                    "the ellipse of a sinusoid keeps its speed, got the factor {scale}"
+                );
+                PCurve::Sinusoid2(wave.reparametrized(-shift))
+            }
+            PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Nurbs2(_) => {
+                assert!(
+                    equal_exact(
+                        &scale,
+                        &1.0,
+                        "the factor of a conic or a NURBS curve, set to 1 where it is built"
+                    ) && equal_exact(
+                        &shift,
+                        &0.0,
+                        "the offset of a conic or a NURBS curve, set to 0 where it is built"
+                    ),
+                    "a conic and a NURBS curve keep their parameter on a surface, got ({scale}, {shift})"
+                );
+                self.clone()
+            }
+        };
+        (curve, lane)
+    }
+
     /// The point in space at `t`: the curve evaluated in the parameter plane of `surface`, the surface at that (u, v).
     /// E.g. the point of a lane on the surface of its face.
     pub fn eval_on(&self, surface: &Surface, t: f64) -> Vec3 {
@@ -552,6 +617,68 @@ mod tests {
         assert_eq!(c.eval(1.5), Vec2::new(1.0, 3.0));
         assert_eq!(c.shifted(Vec2::new(1.0, 1.0)).eval(0.0), Vec2::new(2.0, 1.0));
         assert!(std::mem::size_of::<PCurve>() <= 72);
+    }
+
+    #[test]
+    fn a_lane_on_a_surface_shares_its_parameter_with_its_curve() {
+        use crate::cylinder::Cylinder;
+        use crate::eval::CurveEval;
+        use crate::plane::Plane;
+        let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.0, 0.6, 0.8), Vec3::X).expect("a frame");
+        let (cylinder, plane) = (
+            Surface::Cylinder(Cylinder::new(frame, 2.0)),
+            Surface::Plane(Plane::new(frame)),
+        );
+        let frame2 = Frame2::new(Vec2::new(1.0, 2.0), Vec2::new(0.6, 0.8), Vec2::new(-0.8, 0.6));
+        let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(0.3 * k as f64, (k * k) as f64 / 8.0));
+        let nurbs = PCurve::Nurbs2(Arc::new(
+            NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[points], None).expect("regular"),
+        ));
+        let cases = [
+            // On the cylinder: a ruling (a line), a circle run backwards at twice the speed, a helix (a Curve on the
+            // surface), the section by a plane (an ellipse whose angle starts elsewhere), and a spline.
+            (
+                &cylinder,
+                PCurve::Line2(Line2::new(Vec2::new(0.5, -1.0), Vec2::new(0.0, 3.0))),
+            ),
+            (
+                &cylinder,
+                PCurve::Line2(Line2::new(Vec2::new(1.0, 3.0), Vec2::new(-2.0, 0.0))),
+            ),
+            (
+                &cylinder,
+                PCurve::Line2(Line2::new(Vec2::new(1.0, 3.0), Vec2::new(1.0, 0.5))),
+            ),
+            (
+                &cylinder,
+                PCurve::Sinusoid2(Sinusoid2::new(Vec2::new(0.7, 1.0), 1.0, 0.5, -0.3)),
+            ),
+            (&cylinder, nurbs.clone()),
+            // On the plane: a line at its speed, a circle, an ellipse, a spline.
+            (
+                &plane,
+                PCurve::Line2(Line2::new(Vec2::new(1.0, -1.0), Vec2::new(3.0, 4.0))),
+            ),
+            (&plane, PCurve::Circle2(Circle2::new(frame2, 2.0))),
+            (&plane, PCurve::Ellipse2(Ellipse2::new(frame2, 3.0, 1.5))),
+            (&plane, nurbs),
+        ];
+        for (surface, pcurve) in &cases {
+            let (curve, lane) = pcurve.lane_on(surface);
+            let (_, scale, shift) = pcurve.curve_on(surface);
+            for i in 0..=10 {
+                let p = 0.1 + 0.4 * f64::from(i);
+                let t = scale * p + shift;
+                // The lane at the parameter of the Curve is the curve at its own parameter, and the Curve there.
+                let on = lane.eval_on(surface, t);
+                assert!(on.coincides(pcurve.eval_on(surface, p), 1e-9), "{pcurve:?} at {p}");
+                assert!(
+                    on.coincides(curve.eval(t), 1e-9),
+                    "{pcurve:?} at {p}: {on:?} {:?}",
+                    curve.eval(t)
+                );
+            }
+        }
     }
 
     #[test]

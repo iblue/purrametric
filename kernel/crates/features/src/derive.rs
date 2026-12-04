@@ -381,8 +381,11 @@ fn role(role: Token, curve: &Name) -> DerivedKey {
 
 /// What the boundary derivation of a Surface Sketch yields from its Faces laid flat in `flattening`, whose patches are
 /// the Faces `faces` of `state`: every curve of the boundary of the flat ([`Flattening::boundary`]) as its Edge laid
-/// into the flat ([`State::flat_edge`]), the points of its ends named after their Vertices and ranked where a Vertex
-/// lies at several places (on both sides of where a band closes, [`ranked_by_place`]).
+/// into the flat ([`State::flat_edge`]), the points of its ends named after their Vertices; a Vertex, and an Edge
+/// that bounds the flat on both its sides, ranked where it lies at several places ([`ranked_by_place`]).
+///
+/// # Returns
+/// The yield, and the key of the entity of every curve of the boundary of the flat, in its order.
 ///
 /// # Errors
 /// [`FeatureError::Parameter`] with the error of the projection, which no curve of the flat has.
@@ -393,7 +396,7 @@ pub(crate) fn boundary_derived(
     state: &State,
     faces: &[FaceRef<'_>],
     flattening: &Flattening,
-) -> Result<Derived, FeatureError> {
+) -> Result<(Derived, Vec<DerivedKey>), FeatureError> {
     let mut sources: Vec<Source> = flattening
         .boundary()
         .iter()
@@ -407,7 +410,17 @@ pub(crate) fn boundary_derived(
         })
         .collect();
     ranked_by_place(&mut sources);
-    projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)
+    let keys = sources
+        .iter()
+        .map(|source| match source {
+            Source::Curve(curve) => curve.key.clone(),
+            Source::Point(..) => unreachable!("the boundary lays curves"),
+        })
+        .collect();
+    Ok((
+        projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)?,
+        keys,
+    ))
 }
 
 /// The curve `curve` of a flat, whose parameter is scale · u + shift for the parameter u of the curve of a patch it is
@@ -439,46 +452,67 @@ fn in_sketch(curve: &PCurve, (scale, shift): (f64, f64), (u0, u1): (f64, f64)) -
     }
 }
 
-/// Gives every point of `sources` that lies at several places a point at each: in the flat of a Surface Sketch a Vertex
-/// or a point of another sketch lies once on every turn the curves through it are laid on. A point keyed `Projected`
-/// by its source alone and met at several places (apart by more than the linear resolution) is ranked from
-/// [`FIRST_NUMBER`] by its place, in the order the sources meet its places; one at a single place keeps its key.
+/// Gives every point and every curve of `sources` that lies at several places one at each: in the flat of a Surface
+/// Sketch a Vertex or a point of another sketch lies once on every turn the curves through it are laid on, and an Edge
+/// that bounds the flat on both its sides (a sharp Edge between two of its Faces) lies there twice. A point or a
+/// curve keyed `Projected` by its source alone and met at several places (apart by more than the linear resolution;
+/// a curve by the point in the middle of its range) is ranked from [`FIRST_NUMBER`] by its place, in the order the
+/// sources meet its places, the centre and the middle of a curve with it; one at a single place keeps its key.
 ///
 /// # Cost
-/// O(points · distinct keys) to find the places, no allocation per point beyond the list of places.
+/// O(keys · distinct keys) to find the places, no allocation per key beyond the lists of places.
 fn ranked_by_place(sources: &mut [Source]) {
+    let curves = sources.iter_mut().filter_map(|source| match source {
+        Source::Curve(curve) => {
+            let middle = curve.curve.eval((curve.t0 + curve.t1) / 2.0);
+            Some((vec![&mut curve.key, &mut curve.center, &mut curve.mid], middle))
+        }
+        Source::Point(..) => None,
+    });
+    ranked_slots(curves.collect());
+    ranked_slots(
+        point_slots(sources)
+            .into_iter()
+            .map(|(key, at)| (vec![key], at))
+            .collect(),
+    );
+}
+
+/// Ranks the keys of `slots` by place ([`ranked_by_place`]): each slot is the keys of one object, the first its own
+/// (`Projected` by its source alone where it is ranked), with the point that tells its place.
+fn ranked_slots(slots: Vec<(Vec<&mut DerivedKey>, Vec3)>) {
     let unranked = |key: &DerivedKey| key.role == Token::Projected && key.rank == NO_RANK;
     let mut places: Vec<(DerivedKey, Vec<Vec3>)> = Vec::new();
-    let mut met = Vec::new();
-    for (key, at) in point_slots(sources) {
-        if !unranked(key) {
+    let mut met = Vec::with_capacity(slots.len());
+    for (keys, at) in &slots {
+        if !unranked(keys[0]) {
+            met.push(None);
             continue;
         }
-        let k = match places.iter().position(|(seen, _)| seen == key) {
+        let k = match places.iter().position(|(seen, _)| seen == keys[0]) {
             Some(k) => k,
             None => {
-                places.push((key.clone(), Vec::new()));
+                places.push((keys[0].clone(), Vec::new()));
                 places.len() - 1
             }
         };
         let at_places = &mut places[k].1;
-        let place = match at_places.iter().position(|p| p.coincides(at, LINEAR_RESOLUTION)) {
+        let place = match at_places.iter().position(|p| p.coincides(*at, LINEAR_RESOLUTION)) {
             Some(place) => place,
             None => {
-                at_places.push(at);
+                at_places.push(*at);
                 at_places.len() - 1
             }
         };
-        met.push((k, place));
+        met.push(Some((k, place)));
     }
-    let mut met = met.into_iter();
-    for (key, _) in point_slots(sources) {
-        if !unranked(key) {
-            continue;
-        }
-        let (k, place) = met.next().expect("the same points in the same order");
+    for ((keys, _), met) in slots.into_iter().zip(met) {
+        let Some((k, place)) = met else { continue };
         if places[k].1.len() > 1 {
-            key.rank = FIRST_NUMBER + u32::try_from(place).expect("a point lies at fewer places than u32 counts");
+            let rank = FIRST_NUMBER + u32::try_from(place).expect("a key lies at fewer places than u32 counts");
+            for key in keys {
+                key.rank = rank;
+            }
         }
     }
 }

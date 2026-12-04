@@ -61,6 +61,24 @@ impl Sinusoid2 {
     pub fn wave(&self) -> (f64, f64) {
         (self.cos, self.sin)
     }
+
+    /// The same sinusoid in the parameter s with t = s + `b`: the point at s is the point of this sinusoid at s + b.
+    /// The wave turns by b: a·cos(s + b) + b′·sin(s + b) = (a·cos b + b′·sin b)·cos s + (b′·cos b − a·sin b)·sin s.
+    ///
+    /// # Preconditions
+    /// `b` is finite.
+    ///
+    /// # Cost
+    /// O(1): one sine and cosine.
+    pub fn reparametrized(&self, b: f64) -> Sinusoid2 {
+        let (s, c) = sin_cos(b);
+        Sinusoid2::new(
+            self.origin + Vec2::new(self.rate * b, 0.0),
+            self.rate,
+            self.cos * c + self.sin * s,
+            self.sin * c - self.cos * s,
+        )
+    }
 }
 
 impl PCurveEval for Sinusoid2 {
@@ -150,6 +168,19 @@ impl PCurveEval for Sinusoid2 {
 mod tests {
     use super::*;
     use crate::test_support::{check_pcurve, check_pcurve_derivative_bound, exact_bound};
+
+    #[test]
+    fn a_reparametrized_sinusoid_is_the_same_curve_at_the_shifted_parameter() {
+        let s = Sinusoid2::new(Vec2::new(0.3, 2.0), -1.5, 1.5, -0.7);
+        for b in [0.0, 0.4, -2.0, 7.0] {
+            let shifted = s.reparametrized(b);
+            assert_eq!(shifted.rate(), s.rate());
+            for i in 0..=10 {
+                let t = -1.0 + 0.3 * f64::from(i);
+                assert!(shifted.eval(t).coincides(s.eval(t + b), 1e-12), "shift {b} at {t}");
+            }
+        }
+    }
 
     #[test]
     fn derivatives_box_and_winding() {

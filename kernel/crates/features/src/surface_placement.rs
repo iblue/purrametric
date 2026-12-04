@@ -49,7 +49,7 @@ use pm_geometry::{Curve, Frame, PCurve, Plane, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance};
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::{Derived, FacesLaidFlat, PointPlace, SurfacePlace};
+use pm_sketch::{Derived, DerivedKey, FacesLaidFlat, PointPlace, SurfacePlace};
 use pm_topology::{Direction, FaceId, FaceRef, Facing, LaneId, LaneRef, ShellId};
 
 use crate::derive::boundary_derived;
@@ -109,7 +109,7 @@ pub struct SmoothNeighbours {
 ///
 /// Invariant: one Face per patch of the flattening, in its order; `frame` is the tangent plane at the origin with x
 /// along S_u and z the normal on the side the Face faces; `boundary` holds the images of the lanes of the flattening
-/// that join nothing. Established by [`SurfacePlacement::new`].
+/// that join nothing, and `boundary_keys` the key of each of their entities. Established by [`SurfacePlacement::new`].
 ///
 /// # Cost
 /// The flattening, a name and an index per Face, and the boundary yield; shared by the state behind an `Arc`.
@@ -121,6 +121,8 @@ pub struct SurfacePlacement {
     origin: usize,
     frame: Frame,
     boundary: Derived,
+    /// The key of the entity of every curve of the boundary of the flat, in the order of [`Flattening::boundary`].
+    boundary_keys: Vec<DerivedKey>,
 }
 
 impl SurfacePlacement {
@@ -224,13 +226,14 @@ impl SurfacePlacement {
             }),
         })?;
         let frame = origin_frame(refs[origin_patch], origin_uv);
-        let boundary = boundary_derived(state, &refs, &flattening)?;
+        let (boundary, boundary_keys) = boundary_derived(state, &refs, &flattening)?;
         Ok(SurfacePlacement {
             flattening,
             faces: placed.into_iter().map(|(_, p)| p).collect(),
             origin: origin_patch,
             frame,
             boundary,
+            boundary_keys,
         })
     }
 
@@ -341,6 +344,16 @@ impl SurfacePlacement {
     /// What the boundary derivation of the sketch yields now (module doc).
     pub fn boundary(&self) -> &Derived {
         &self.boundary
+    }
+
+    /// The key of the entity of the boundary derivation that is the image of the lane `lane` of the flattening,
+    /// (patch, loop, lane); none for a lane of a join, which bounds nothing.
+    ///
+    /// # Cost
+    /// O(curves of the boundary).
+    pub fn boundary_key(&self, lane: (usize, usize, usize)) -> Option<&DerivedKey> {
+        let i = self.flattening.boundary().iter().position(|curve| curve.lane == lane)?;
+        Some(&self.boundary_keys[i])
     }
 
     /// The image of the point `p` of the flat on the Faces: the point of the Surface over its parameters, with its

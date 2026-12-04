@@ -194,6 +194,67 @@ fn a_line_sticking_out_of_a_rectangle_is_a_bridge() {
     let regions = s.regions().expect("regions");
     assert_eq!(regions.len(), 1);
     assert_eq!(regions[0].bounds.len(), 4);
+    // The arrangement keeps the line, an edge from a corner to a node of its own; without the bridges it goes.
+    let arrangement = s.arrangement().expect("an arrangement");
+    assert_eq!(
+        (
+            arrangement.curves.len(),
+            arrangement.nodes.len(),
+            arrangement.edges.len()
+        ),
+        (5, 5, 5)
+    );
+    let line = arrangement
+        .edges
+        .iter()
+        .find(|e| arrangement.curves[e.curve].name.to_text().ends_with("Line 5"));
+    let line = line.expect("the line is an edge");
+    assert!(line.from.is_some() && line.to.is_some() && line.others.is_empty());
+    let without = arrangement.without_bridges();
+    assert_eq!(without.edges.len(), 4);
+    assert!(
+        without
+            .edges
+            .iter()
+            .all(|e| !without.curves[e.curve].name.to_text().ends_with("Line 5"))
+    );
+}
+
+#[test]
+fn regions_are_named_by_their_bounds_and_those_with_equal_bounds_ranked_by_their_boxes() {
+    use pm_naming::Bound;
+    use pm_numerics::Box3;
+    let (s, c) = build(&rectangle(0.0, 0.0, 10.0, 5.0));
+    let bound = |e: usize, side| Bound {
+        entity: c[e][0].clone(),
+        side,
+    };
+    let unit = |x: f64| Box3::from_points([Vec3::new(x, 0.0, 0.0), Vec3::new(x + 1.0, 1.0, 0.0)]);
+    let names = s.region_names(vec![
+        (vec![bound(4, RegionSide::Left)], unit(5.0)),
+        (vec![bound(5, RegionSide::Right)], unit(0.0)),
+        (vec![bound(4, RegionSide::Left)], unit(0.0)),
+    ]);
+    // The names of the regions of the plane: the same as the regions themselves get.
+    let regions = s.regions().expect("regions");
+    let bounds = regions[0].bounds.clone();
+    assert_eq!(
+        s.region_names(vec![(bounds, regions[0].bounding_box)]),
+        vec![regions[0].name.clone()]
+    );
+    // Equal bounds are twins, told apart by their boxes; other bounds a name of their own.
+    assert_eq!(names.len(), 3);
+    assert_ne!(names[0], names[2]);
+    assert!(names[0].to_text().contains("Line 1 Left") && names[1].to_text().contains("Line 2 Right"));
+    let again = s.region_names(vec![
+        (vec![bound(4, RegionSide::Left)], unit(0.0)),
+        (vec![bound(4, RegionSide::Left)], unit(5.0)),
+    ]);
+    assert_eq!(
+        (&again[0], &again[1]),
+        (&names[2], &names[0]),
+        "the rank follows the box, not the order"
+    );
 }
 
 #[test]

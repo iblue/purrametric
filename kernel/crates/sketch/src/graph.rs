@@ -56,29 +56,61 @@ use crate::sketch::{Sketch, SketchSpace};
 ///
 /// Invariant: t0 < t1; `from` and `to` are both empty exactly for a closed curve without nodes; `others` holds the
 /// curves lying on the edge with whether they run in its direction. Established by [`Sketch::arrangement`].
-pub(crate) struct Edge {
+#[derive(Clone, Debug)]
+pub struct ArrangementEdge {
     /// The curve the edge lies on, the one of the smallest name among those lying on each other.
-    pub(crate) curve: usize,
+    pub curve: usize,
     /// Start of the range on the curve.
-    pub(crate) t0: f64,
+    pub t0: f64,
     /// End of the range on the curve.
-    pub(crate) t1: f64,
+    pub t1: f64,
     /// The node at t0.
-    pub(crate) from: Option<usize>,
+    pub from: Option<usize>,
     /// The node at t1.
-    pub(crate) to: Option<usize>,
+    pub to: Option<usize>,
     /// The other curves on the edge and whether each runs in the direction of the edge.
-    pub(crate) others: Vec<(usize, bool)>,
+    pub others: Vec<(usize, bool)>,
 }
 
-/// The plane graph of the curves of a sketch, without bridges.
-pub(crate) struct Arrangement {
+/// The graph of the curves of a sketch (see the module, steps 1 to 4): its curves, its nodes and its edges, the
+/// pieces lying on each other one edge.
+///
+/// Invariant: every curve of an edge and every node it names is in the lists; the edges of every curve follow each
+/// other along it. Established by [`Sketch::arrangement`].
+///
+/// # Cost
+/// A named curve per curve, a point per node, about 64 bytes per edge.
+#[derive(Clone, Debug)]
+pub struct Arrangement {
     /// The curves, ascending by entity.
-    pub(crate) curves: Vec<NamedCurve>,
+    pub curves: Vec<NamedCurve>,
     /// The position of every node.
-    pub(crate) nodes: Vec<Vec3>,
+    pub nodes: Vec<Vec3>,
     /// The edges, by curve and along it.
-    pub(crate) edges: Vec<Edge>,
+    pub edges: Vec<ArrangementEdge>,
+}
+
+impl Arrangement {
+    /// Step 5: the graph without its bridges, the edges on no cycle ([`bridges`]): in a plane every area lies on both
+    /// sides of such an edge, so it bounds none. Loops of a single edge and edges without nodes are never bridges;
+    /// parallel edges between the same nodes are distinguished by the edge. On the Faces of a Surface Sketch the
+    /// flat is no plane graph of the Faces (a ring around a band runs from a point to its copy, a bridge in the
+    /// flat), so its regions keep every edge.
+    ///
+    /// # Cost
+    /// O(nodes + edges).
+    pub fn without_bridges(self) -> Arrangement {
+        let ends: Vec<Option<(usize, usize)>> = self.edges.iter().map(|e| e.from.zip(e.to)).collect();
+        let bridge = bridges(self.nodes.len(), &ends);
+        let edges = self
+            .edges
+            .into_iter()
+            .zip(bridge)
+            .filter(|(_, b)| !b)
+            .map(|(e, _)| e)
+            .collect();
+        Arrangement { edges, ..self }
+    }
 }
 
 /// An intersection point of two curves: an index into the curves with a ≤ b, the parameters on both, the point on
@@ -161,16 +193,19 @@ impl Sketch {
         Ok(points)
     }
 
-    /// Steps 1 to 5 of the regions (see the module): the curves of every entity that is no construction geometry,
-    /// without marks.
+    /// Steps 1 to 4 of the arrangement (see the module) for the regions: the curves of every entity that is no
+    /// construction geometry, without marks, the pieces lying on each other one edge. The regions of a planar sketch
+    /// take it without its bridges ([`Arrangement::without_bridges`]); those of a Surface Sketch take every edge
+    /// onto its Faces.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve; [`SketchError::IntersectionFailed`] if the
     /// intersection of two curves fails; [`SketchError::Crowded`] for chains of close points.
     ///
     /// # Cost
-    /// That of [`Sketch::cut_curves`] and O(e) for the bridges.
-    pub(crate) fn arrangement(&self) -> Result<Arrangement, SketchError> {
+    /// For n curves and k nodes: O(n log n) for the candidates, one intersection per candidate pair, O(k log k) for
+    /// the nodes, and the joining of the edges lying on each other; the lists are allocated per call.
+    pub fn arrangement(&self) -> Result<Arrangement, SketchError> {
         let mut curves = Vec::new();
         for (id, e) in self.own_entities() {
             if !e.construction {
@@ -179,7 +214,6 @@ impl Sketch {
         }
         let cuts = self.cut_curves(curves, &[])?;
         let edges = merge_overlapping(&cuts.curves, cuts.edges, &cuts.edges_of, &cuts.overlaps);
-        let edges = without_bridges(edges, cuts.nodes.len());
         Ok(Arrangement {
             curves: cuts.curves,
             nodes: cuts.nodes,
@@ -370,7 +404,7 @@ pub(crate) struct Cuts {
     /// The position of every node.
     pub(crate) nodes: Vec<Vec3>,
     /// The edges, by curve and along it, none joined with another.
-    pub(crate) edges: Vec<Edge>,
+    pub(crate) edges: Vec<ArrangementEdge>,
     /// Per curve the range of its edges in `edges`.
     pub(crate) edges_of: Vec<ops::Range<usize>>,
     /// The sections where two curves lie on each other: the indices of both curves and the section.
@@ -678,7 +712,13 @@ fn self_hits(arranged: &NamedCurve, space: SketchSpace) -> Result<Vec<(f64, f64,
 /// `nodes` their positions), as where two intersections find one point at parameters a little apart; a curve that
 /// leaves the node and comes back (a spline that crosses itself) passes it twice, with the loop between them as an
 /// edge.
-fn cut_curve(c: usize, curve: &EntityCurve, mut list: Vec<Occurrence>, nodes: &[Vec3], edges: &mut Vec<Edge>) {
+fn cut_curve(
+    c: usize,
+    curve: &EntityCurve,
+    mut list: Vec<Occurrence>,
+    nodes: &[Vec3],
+    edges: &mut Vec<ArrangementEdge>,
+) {
     let period = curve.t1 - curve.t0;
     if curve.closed {
         for o in &mut list {
@@ -720,7 +760,7 @@ fn cut_curve(c: usize, curve: &EntityCurve, mut list: Vec<Occurrence>, nodes: &[
             }
         }
     }
-    let edge = |t0: f64, t1: f64, from: Option<usize>, to: Option<usize>| Edge {
+    let edge = |t0: f64, t1: f64, from: Option<usize>, to: Option<usize>| ArrangementEdge {
         curve: c,
         t0,
         t1,
@@ -749,7 +789,7 @@ fn cut_curve(c: usize, curve: &EntityCurve, mut list: Vec<Occurrence>, nodes: &[
 }
 
 /// The middle of the range of an edge, as the representative nearest to [lo, hi] for a closed curve.
-fn middle_in(edge: &Edge, curve: &EntityCurve, lo: f64, hi: f64) -> f64 {
+fn middle_in(edge: &ArrangementEdge, curve: &EntityCurve, lo: f64, hi: f64) -> f64 {
     let m = (edge.t0 + edge.t1) / 2.0;
     if curve.closed {
         unroll(m, (lo + hi) / 2.0, curve.t1 - curve.t0)
@@ -764,10 +804,10 @@ fn middle_in(edge: &Edge, curve: &EntityCurve, lo: f64, hi: f64) -> f64 {
 /// an arc of a circle that runs over the start of the circle drawn on top of it.
 fn merge_overlapping(
     curves: &[NamedCurve],
-    edges: Vec<Edge>,
+    edges: Vec<ArrangementEdge>,
     edges_of: &[ops::Range<usize>],
     overlaps: &[(usize, usize, CurveOverlap)],
-) -> Vec<Edge> {
+) -> Vec<ArrangementEdge> {
     let mut sets = DisjointSets::new(edges.len());
     for &(a, b, o) in overlaps {
         let on_b = &curves[b].curve;
@@ -800,13 +840,13 @@ fn merge_overlapping(
     unite_parallel(curves, &edges, &mut sets);
     let groups = sets.groups();
     let mut merged = Vec::new();
-    let mut taken: Vec<Option<Edge>> = edges.into_iter().map(Some).collect();
+    let mut taken: Vec<Option<ArrangementEdge>> = edges.into_iter().map(Some).collect();
     for group in groups {
         let primary = *group
             .iter()
             .min_by(|&&x, &&y| {
                 let (cx, cy) = (taken[x].as_ref(), taken[y].as_ref());
-                let name = |e: Option<&Edge>| &curves[e.expect("not taken yet").curve].name;
+                let name = |e: Option<&ArrangementEdge>| &curves[e.expect("not taken yet").curve].name;
                 name(cx).cmp(name(cy))
             })
             .expect("a group has a member");
@@ -839,7 +879,7 @@ fn merge_overlapping(
 /// O(e log e) to find the edges between equal nodes, and for each such pair two measurements of the largest distance
 /// ([`GeometricAlgorithmsCurve::max_distance_to_piece`]), which stop at the first point off the other; edges between
 /// equal nodes are rare.
-fn unite_parallel(curves: &[NamedCurve], edges: &[Edge], sets: &mut DisjointSets) {
+fn unite_parallel(curves: &[NamedCurve], edges: &[ArrangementEdge], sets: &mut DisjointSets) {
     let mut between: Vec<((usize, usize), usize)> = edges
         .iter()
         .enumerate()
@@ -866,16 +906,4 @@ fn unite_parallel(curves: &[NamedCurve], edges: &[Edge], sets: &mut DisjointSets
             }
         }
     }
-}
-
-/// Step 5: the edges without the bridges ([`bridges`]). Loops of a single edge and edges without nodes are never
-/// bridges; parallel edges between the same nodes are distinguished by the edge.
-fn without_bridges(edges: Vec<Edge>, nodes: usize) -> Vec<Edge> {
-    let ends: Vec<Option<(usize, usize)>> = edges.iter().map(|e| e.from.zip(e.to)).collect();
-    edges
-        .into_iter()
-        .zip(bridges(nodes, &ends))
-        .filter(|(_, b)| !b)
-        .map(|(e, _)| e)
-        .collect()
 }

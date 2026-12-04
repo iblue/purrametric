@@ -317,7 +317,7 @@ impl Sketch {
             SketchSpace::Planar => {}
             SketchSpace::Spatial => return Ok(Vec::new()),
         }
-        let arrangement = self.arrangement()?;
+        let arrangement = self.arrangement()?.without_bridges();
         let cycles = cycles(&arrangement)?;
         let mut holes: Vec<Vec<usize>> = vec![Vec::new(); cycles.len()];
         // The positive cycle whose hole the negative cycle of a component is, by component; none for an outermost one.
@@ -384,19 +384,12 @@ impl Sketch {
 
     /// Step 12: names the regions and sorts them by name.
     fn named(&self, regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3, usize)>) -> Vec<Region> {
-        let base = Name::created(self.name().clone(), Token::Region, Vec::new());
-        let evidence = regions.iter().map(|r| Evidence::Bounded(r.0.clone())).collect();
-        let boxes = regions.iter().map(|r| r.2).collect();
-        let group = Arc::new(SplitGroup::ranked(evidence, boxes));
-        let keys = group.keys().to_vec();
+        let names = self.region_names(regions.iter().map(|r| (r.0.clone(), r.2)).collect());
         let mut named: Vec<Region> = regions
             .into_iter()
-            .zip(keys)
-            .map(|((bounds, loops, bounding_box, nesting), key)| Region {
-                name: Name::linked(
-                    base.clone(),
-                    Link::new(LinkKind::Twin, self.name().clone(), key, Some(Arc::clone(&group))),
-                ),
+            .zip(names)
+            .map(|((bounds, loops, bounding_box, nesting), name)| Region {
+                name,
                 bounds,
                 loops,
                 bounding_box,
@@ -405,6 +398,41 @@ impl Sketch {
             .collect();
         named.sort_by(|a, b| a.name.cmp(&b.name));
         named
+    }
+
+    /// The names of the regions of this sketch whose bounds and boxes are `regions` (see the module, step 12), in
+    /// their order: `Region(sketch)` with a link `Twin` whose key is `Evidence::Bounded` of its bounds; regions with
+    /// equal bounds are ranked by their boxes, and all share one split group. The regions of a planar sketch and those
+    /// on the Faces of a Surface Sketch are named alike.
+    ///
+    /// # Preconditions
+    /// Every list of bounds is sorted as `Evidence::bounded` sorts it; the boxes are in one frame (the coordinates of
+    /// the sketch, or the world for all of them).
+    ///
+    /// # Cost
+    /// O(r log r) for r regions to rank them, one split group shared by the names.
+    pub fn region_names(&self, regions: Vec<(Vec<Bound>, Box3)>) -> Vec<Name> {
+        let base = Name::created(self.name().clone(), Token::Region, Vec::new());
+        let (evidence, boxes): (Vec<Evidence>, Vec<Box3>) = regions
+            .into_iter()
+            .map(|(bounds, bounding_box)| (Evidence::Bounded(bounds), bounding_box))
+            .unzip();
+        let group = Arc::new(SplitGroup::ranked(evidence, boxes));
+        group
+            .keys()
+            .iter()
+            .map(|key| {
+                Name::linked(
+                    base.clone(),
+                    Link::new(
+                        LinkKind::Twin,
+                        self.name().clone(),
+                        key.clone(),
+                        Some(Arc::clone(&group)),
+                    ),
+                )
+            })
+            .collect()
     }
 }
 

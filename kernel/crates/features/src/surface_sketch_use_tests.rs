@@ -680,78 +680,13 @@ fn convert_lays_a_curve_and_a_point_of_another_surface_sketch_on_the_same_faces_
     assert_eq!(points.len(), 2, "{points:?}");
 }
 
-/// The radius of the round ends of the slot of [`slot`].
-const SLOT_RADIUS: f64 = 2.0;
-/// The length of the straight sides of the slot of [`slot`].
-const SLOT_LENGTH: f64 = 4.0;
-
-/// A slot on Top, two straight sides [`SLOT_LENGTH`] long between two half circles of radius [`SLOT_RADIUS`], extruded
-/// [`HEIGHT`] high: the part, the index of the extrusion and the four Faces of its wall, which go around it: a band of
-/// planes and half cylinders.
-fn slot() -> (Part, usize, Vec<Reference>) {
-    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
-    let (r, l) = (SLOT_RADIUS, SLOT_LENGTH);
-    let corners = [
-        (0.0, 0.0),
-        (l, 0.0),
-        (l, -r),
-        (l + r, 0.0),
-        (l, r),
-        (0.0, r),
-        (-r, 0.0),
-        (0.0, -r),
-    ];
-    let mut edits: Vec<SketchEdit> = corners
-        .map(|(x, y)| SketchEdit::AddPoint {
-            position: Vec3::new(x, y, 0.0),
-        })
-        .to_vec();
-    let created = crate::tests::created;
-    let arc = |center, start, mid, end| SketchEdit::AddEntity {
-        geometry: EntityGeometry::Arc(pm_sketch::ArcEntity {
-            center: created(center),
-            start: created(start),
-            mid: created(mid),
-            end: created(end),
-        }),
-        construction: false,
-    };
-    let line = |start, end| SketchEdit::AddEntity {
-        geometry: EntityGeometry::Line(pm_sketch::LineEntity {
-            start: created(start),
-            end: created(end),
-        }),
-        construction: false,
-    };
-    edits.extend([arc(1, 2, 3, 4), line(4, 5), arc(0, 5, 6, 7), line(7, 2)]);
-    let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
-    let at = crate::tests::extrude_with(
-        &mut part,
-        at,
-        crate::ExtrudeExtent::OneSide(crate::EndCondition::Blind(HEIGHT)),
-        false,
-    )
-    .expect("extrudes");
-    let state = part.state_after(at).expect("computed");
-    let wall: Vec<Reference> = state
-        .world()
-        .faces()
-        .iter()
-        .map(|(_, f)| f.name().clone())
-        .filter(|n| matches!(n.body(), pm_naming::NameBody::Created { role: Token::Side, .. }))
-        .map(|n| Reference::new(state, n).expect("a Face of the wall"))
-        .collect();
-    assert_eq!(wall.len(), 4, "the wall of a slot is four Faces");
-    (part, at, wall)
-}
-
 #[test]
 fn a_curve_of_another_surface_sketch_goes_on_across_the_turns_of_the_flat() {
     // A line nearly once around the wall of a slot, from the middle of one Face across the others: a piece on every
     // Face it crosses, which the second sketch, its origin on another Face, lays one after the other, the later ones a
     // turn on from the earlier.
-    let (mut part, at, wall) = slot();
-    let around = 2.0 * SLOT_LENGTH + 2.0 * PI * SLOT_RADIUS;
+    let (mut part, at, wall) = crate::surface_sketch_tests::slot();
+    let around = 2.0 * crate::surface_sketch_tests::SLOT_LENGTH + 2.0 * PI * crate::surface_sketch_tests::SLOT_RADIUS;
     let origin = middle_of(&part, at, &wall[0], 0);
     let (a, b) = (Vec2::new(0.0, 0.5), Vec2::new(around - 1.0, 0.5));
     let (first, names) = surface_sketch(&mut part, wall.clone(), origin, &line_edits(a, b)).expect("lies flat");

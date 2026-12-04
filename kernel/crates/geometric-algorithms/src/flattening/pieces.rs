@@ -15,13 +15,14 @@
 //!    winds it lies in the window of the main turn at its middle and may run on beyond it, as the image of a curve
 //!    across the seam of a cylinder continues.
 //! 4. **Ends.** A part that ends where it crosses an edge names the lane of its patch and the parameter of the lane
-//!    there: the crossing is decided once, as a point on the edge, and both parts that meet there end at it.
+//!    there: the crossing is decided once, as a point on the edge, and both parts that meet there end at it. A part
+//!    that lies on the image of a lane names it: it lies on that lane's edge.
 
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
 use pm_geometry::{Development, PCurve, PCurveEval};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, SolveError, Vec2, compare_exact};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, SolveError, Vec2, clamp_exact, compare_exact};
 
 use super::boundary::moved;
 use super::{Flattening, Turns, cut_direction, ray_crossings};
@@ -67,6 +68,9 @@ pub struct FlatPiece {
     pub exact: bool,
     /// Where the piece crosses an edge at its start and at its end; none at an end of the curve and at the cut.
     pub ends: [Option<FlatCrossing>; 2],
+    /// The lane of the patch whose image the piece lies on, (patch, loop, lane): the piece lies on its edge. None for
+    /// a piece inside the patch.
+    pub lies_on: Option<(usize, usize, usize)>,
 }
 
 /// Why the pieces of a curve of the flat cannot be formed.
@@ -249,11 +253,15 @@ impl Flattening {
             compare_exact(r.0, middle, "parameters of one curve, compared exactly") == Ordering::Less
                 && compare_exact(middle, r.1, "parameters of one curve, compared exactly") == Ordering::Less
         };
-        // The patch and the turn on which the part lies, and the turn by which it is moved onto the main one.
-        let (patch, copy_turn) = match on_lanes.iter().find(|o| inside(o.range)) {
-            Some(o) => (self.side_of(o.lane), o.turn),
+        // The patch and the turn on which the part lies, the turn by which it is moved onto the main one, and the
+        // lane whose image it lies on.
+        let (patch, copy_turn, lies_on) = match on_lanes.iter().find(|o| inside(o.range)) {
+            Some(o) => {
+                let patch = self.side_of(o.lane);
+                (patch, o.turn, self.lane_on_side(o.lane, patch))
+            }
             None => match self.place_of(p, None) {
-                Some(place) if place.on_patch => (place.patch, place.turn),
+                Some(place) if place.on_patch => (place.patch, place.turn, None),
                 _ => return Ok(None),
             },
         };
@@ -294,6 +302,7 @@ impl Flattening {
             shift,
             exact: is_exact,
             ends: [end(a), end(b)],
+            lies_on,
         }))
     }
 
@@ -334,13 +343,20 @@ impl Flattening {
 
     /// The crossing of an edge among `lanes` on patch `f`: the one whose lane belongs to `f`, or, for a lane of a join
     /// whose other side belongs to `f`, that other side at the same parameter of the edge.
+    /// The lane of patch `f` that is `lane` or the other side of its join: the lane of `f` along the same edge.
+    fn lane_on_side(&self, lane: (usize, usize, usize), f: usize) -> Option<(usize, usize, usize)> {
+        if lane.0 == f {
+            return Some(lane);
+        }
+        let j = self.patches[lane.0].loops[lane.1][lane.2].join?;
+        self.joins[j].sides.into_iter().find(|side| side.0 == f)
+    }
+
     fn crossing_on(&self, f: usize, lanes: &[FlatCrossing]) -> Option<FlatCrossing> {
         lanes.iter().find(|c| c.lane.0 == f).copied().or_else(|| {
             lanes.iter().find_map(|c| {
-                let j = self.patches[c.lane.0].loops[c.lane.1][c.lane.2].join?;
-                let [x, y] = self.joins[j].sides;
-                let other = if x == c.lane { y } else { x };
-                (other.0 == f).then_some(FlatCrossing { lane: other, t: c.t })
+                let lane = self.lane_on_side(c.lane, f)?;
+                Some(FlatCrossing { lane, t: c.t })
             })
         })
     }
@@ -354,12 +370,17 @@ fn same_place(curve: &PCurve, a: f64, b: f64) -> bool {
 }
 
 /// The cuts sorted along the curve, those within [`CUT_TOLERANCE`] of each other along it merged into one with
-/// all their lanes, those beyond `range` dropped, and the ends of the range kept at their parameters.
+/// all their lanes, and the ends of the range kept at their parameters. Every cut is found over `range`; one that the
+/// change of parameter rounds beyond it is held at its end, where it merges with the end.
 fn merged(curve: &PCurve, mut cuts: Vec<Cut>, (t0, t1): (f64, f64)) -> Vec<Cut> {
-    cuts.retain(|c| {
-        compare_exact(c.s, t0, "parameters of one curve, compared exactly") != Ordering::Less
-            && compare_exact(c.s, t1, "parameters of one curve, compared exactly") != Ordering::Greater
-    });
+    for cut in &mut cuts {
+        cut.s = clamp_exact(
+            cut.s,
+            t0,
+            t1,
+            "a cut found over the range, beyond it only by the rounding of the change of parameter",
+        );
+    }
     cuts.sort_by(|a, b| compare_exact(a.s, b.s, "parameters of one curve, sorted exactly"));
     let mut out: Vec<Cut> = Vec::with_capacity(cuts.len());
     for cut in cuts {
