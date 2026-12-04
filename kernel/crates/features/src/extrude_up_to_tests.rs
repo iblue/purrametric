@@ -246,7 +246,7 @@ fn an_end_up_to_a_point_of_a_sketch_is_the_length_to_its_plane() {
 
 /// A wedge over the triangle (0, 0), (10, 0), (0, 10) of a sketch on Front, extruded 10 along −Y; returns its face
 /// over the slanted side, in the plane x + z = 10 with the normal (1, 0, 1) / √2.
-fn wedge(part: &mut Part) -> Reference {
+pub(crate) fn wedge(part: &mut Part) -> Reference {
     let corners = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)];
     let mut edits: Vec<SketchEdit> = corners
         .iter()

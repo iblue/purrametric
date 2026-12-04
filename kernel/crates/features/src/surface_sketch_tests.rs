@@ -4,6 +4,7 @@
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line, SurfaceEval};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
@@ -1436,4 +1437,69 @@ fn faces_that_do_not_go_around_have_no_turns_to_bend_onto() {
     let placement = SurfacePlacement::new(state, &resolve_faces(&faces, state).expect("resolved"), &origin)
         .expect("the three Faces lie flat");
     placement.bent_stage(&laid_on(&placement, state), &[1], 0.5);
+}
+
+#[test]
+fn a_rim_whose_curve_on_the_cylinder_is_a_sinusoid_comes_into_the_flat_as_its_fit() {
+    // A cylinder about z ended by the slanted side of a wedge, the plane x + z = 10: its upper rim is an ellipse, a
+    // sinusoid on the cylinder, and so a sinusoid in the flat, which no kind of curve of a sketch holds.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let slanted = crate::extrude_up_to_tests::wedge(&mut part);
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(3.0, 6.0, 1.5));
+    let up = ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Face(PlaneChoice::On(slanted))));
+    let at = crate::tests::extrude_into(&mut part, sketch, &[0], up, false, ToolOperation::NewBody).expect("extrudes");
+    let state = part.state_after(at).expect("computed");
+    let (mantle, rim) = state
+        .world()
+        .faces()
+        .iter()
+        .find(|(_, f)| matches!(f.surface(), pm_geometry::Surface::Cylinder(_)))
+        .map(|(id, f)| {
+            let rim = state
+                .world()
+                .face(id)
+                .lanes()
+                .find(|lane| matches!(lane.pcurve(), pm_geometry::PCurve::Sinusoid2(_)))
+                .map(|lane| lane.edge().id())
+                .expect("the slanted rim is a sinusoid on the cylinder");
+            (f.name().clone(), rim)
+        })
+        .expect("the mantle");
+    let mantle = Reference::new(state, mantle).expect("the mantle exists");
+    let origin = middle_of(&part, at, &mantle, 0);
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &[]).expect("lies flat");
+    // The rim is a fixed curve of the boundary, fitted, whose image runs along the rim within the fit.
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let edge = state.world().edge(rim);
+    let mut fitted = 0;
+    for (e, entity) in entry.sketch.entities() {
+        let EntityGeometry::FixedCurve(_) = entity.geometry else {
+            continue;
+        };
+        let curve = entry.sketch.entity_curve(e).expect("a curve").expect("not degenerate");
+        for (image, t0, t1) in entry
+            .place()
+            .curve_in_space(&curve.curve, curve.t0, curve.t1)
+            .expect("an image")
+        {
+            for k in 0..=8 {
+                let p = image.eval(t0 + (t1 - t0) * f64::from(k) / 8.0);
+                let (r0, r1) = (edge.t0(), edge.t1());
+                let start = (0..32)
+                    .map(|j| r0 + (r1 - r0) * f64::from(j) / 32.0)
+                    .min_by(|a, b| edge.curve().eval(*a).dist(p).total_cmp(&edge.curve().eval(*b).dist(p)))
+                    .expect("samples");
+                let foot = edge.curve().foot_near(p, r0, r1, start);
+                assert!(
+                    p.dist(foot.at) < LINEAR_RESOLUTION,
+                    "{p:?} off the rim by {}",
+                    p.dist(foot.at)
+                );
+            }
+        }
+        fitted += 1;
+    }
+    assert!(fitted >= 1, "the rim comes in as a fixed curve");
+    assert_eq!(entry.regions_on_faces().expect("on Faces").regions().len(), 1);
 }

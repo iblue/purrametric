@@ -19,6 +19,7 @@
 //!    tree queried with the box moved back by Rᵏ; each copy is the curve moved by Rᵏ, its parameter kept, over the
 //!    parts whose copies lie within the reach ([`Turns::copy_ranges`]): beyond the reach of a flat that turns about a
 //!    centre, a copy would lie over the flat of another turn, the same place of the plane but another of the Faces.
+//!    The one curve meets the copies with its own parts within the reach: beyond the cut it lies on nothing.
 //!    The point on the other curve lies at R⁻ᵏ of the point on the one, a node of its own. Sections lying on a copy
 //!    give intersection points at their ends; a curve lying on a copy of itself is `OverlapsItself`. A Surface Sketch
 //!    restored from its content meets no copies until its feature hands its Faces over.
@@ -577,17 +578,17 @@ pub(crate) fn intersections(
 
 /// Step 2 with the copies on other turns (see the module), appended to `hits`: for every curve among the first
 /// `firsts` and every turn k ≠ 0 whose copies can reach its box, the curves whose boxes its box moved back by Rᵏ meets,
-/// each pair once (a later curve, or the curve itself on a later turn), intersected with the parts of the copy that
-/// lie within the reach. Nothing without R.
+/// each pair once (a later curve, or the curve itself on a later turn), the parts of the curve within the reach
+/// intersected with the parts of the copy that lie within the reach. Nothing without R.
 ///
 /// # Errors
 /// [`SketchError::IntersectionFailed`] with the names of the pair whose intersection fails;
 /// [`SketchError::OverlapsItself`] for a curve that lies on a copy of itself.
 ///
 /// # Cost
-/// Per curve its curve in the plane of the flat ([`GeometricAlgorithmsCurve::on_plane`]); per curve and turn a query of
-/// the tree, per candidate pair the parts of the copy (two intersections with a line where the flat turns about a
-/// centre) and one intersection per part.
+/// Per curve its curve in the plane of the flat ([`GeometricAlgorithmsCurve::on_plane`]) and its parts within the reach
+/// (two intersections with a line where the flat turns about a centre); per curve and turn a query of the tree, per
+/// candidate pair the parts of the copy (two such intersections) and one intersection per pair of parts.
 fn copy_hits(
     curves: &[NamedCurve],
     firsts: usize,
@@ -609,6 +610,13 @@ fn copy_hits(
         .collect();
     for i in 0..firsts.min(curves.len()) {
         let own = in_plane(&boxes[i]);
+        let ca = &curves[i].curve;
+        let reached = turns
+            .copy_ranges(&flat[i], (ca.t0, ca.t1), 0)
+            .map_err(|_| SketchError::IntersectionFailed {
+                a: curves[i].name.clone(),
+                b: curves[i].name.clone(),
+            })?;
         for k in turns.reaching(&own, &all) {
             if k == 0 {
                 continue;
@@ -626,14 +634,14 @@ fn copy_hits(
                     a: curves[i].name.clone(),
                     b: curves[j].name.clone(),
                 };
-                let (ca, cb) = (&curves[i].curve, &curves[j].curve);
+                let cb = &curves[j].curve;
                 let copy = cb
                     .curve
                     .similar(&forward)
                     .expect("a rigid motion moves every curve, keeping its parameter");
-                for part in turns.copy_ranges(&flat[j], (cb.t0, cb.t1), k).map_err(failed)? {
-                    let x =
-                        intersect_in(SketchSpace::Planar, &ca.curve, (ca.t0, ca.t1), &copy, part).map_err(failed)?;
+                let parts = turns.copy_ranges(&flat[j], (cb.t0, cb.t1), k).map_err(failed)?;
+                for (&own_part, &part) in reached.iter().flat_map(|a| parts.iter().map(move |b| (a, b))) {
+                    let x = intersect_in(SketchSpace::Planar, &ca.curve, own_part, &copy, part).map_err(failed)?;
                     if j == i && !x.overlaps.is_empty() {
                         return Err(SketchError::OverlapsItself(curves[i].name.clone()));
                     }

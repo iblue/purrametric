@@ -2,8 +2,10 @@
 //! in the parameter plane of that patch under it, from which the image on the surface follows.
 //!
 //! 1. **Cuts.** The curve is cut where it meets the image of a lane on some turn: for each turn k that may reach it,
-//!    the curve moved back by R⁻ᵏ onto the main turn is intersected with the images of every lane. Turns about a point
-//!    also cut it at the cut, the ray from the centre away from the origin, beyond which the flat does not reach.
+//!    the curve moved back by R⁻ᵏ onto the main turn is intersected with the images of every lane within the reach
+//!    ([`Flattening::lanes_in_reach`]), over the parts of each whose copy k turns on lies within the reach: beyond
+//!    the reach a copy lies over another turn. Turns about a point also cut it at the cut, the ray from the centre
+//!    opposite the middle of the main turn, beyond which the flat does not reach.
 //!    Cuts nearer to each other along the curve than [`CUT_TOLERANCE`] are one: the images of the two sides of a join
 //!    agree only within it.
 //! 2. **Places.** Each part between two cuts lies on one patch on one turn, or on none: the place of its middle
@@ -115,8 +117,10 @@ impl Flattening {
     /// [`PiecesError`] where a copy, an intersection or the fit of a preimage fails.
     ///
     /// # Cost
-    /// Per turn that may reach the curve one copy of it and an intersection with the image of every lane whose box
-    /// its box meets; per piece a place, and the preimage (O(1) for the closed forms, a fit otherwise).
+    /// Per turn that may reach the curve one copy of it, and per image of a lane within the reach whose box its box
+    /// meets ([`Flattening::lanes_in_reach`]) the parts of the copy of that image within the reach (two intersections
+    /// with a line where the flat turns about a point) and one intersection per part; per piece a place, and the
+    /// preimage (O(1) for the closed forms, a fit otherwise).
     pub fn pieces(&self, curve: &PCurve, range: (f64, f64)) -> Result<Vec<FlatPiece>, PiecesError> {
         let (t0, t1) = range;
         let turns = self.turns_reaching(&curve.bounding_box(t0, t1));
@@ -137,43 +141,51 @@ impl Flattening {
             let (c0, c1) = (scale * t0 + shift, scale * t1 + shift);
             let copy_box = copy.bounding_box(c0, c1).expanded(CUT_TOLERANCE);
             let back = |c: f64| (c - shift) / scale;
-            for lane in &self.lanes {
+            for lane in &self.lanes_in_reach {
                 let (l0, l1) = lane.curve_range();
                 if !lane.curve.bounding_box(l0, l1).intersects(&copy_box) {
                     continue;
                 }
-                let x = copy
-                    .intersect_pcurve(&lane.curve, c0, c1, l0, l1, LINEAR_RESOLUTION)
+                // The curve meets the copy of the lane k turns on only where that copy lies within the reach: beyond
+                // it, it lies over another turn.
+                let reaching = self
+                    .turns
+                    .copy_ranges(&lane.curve, (l0, l1), k)
                     .map_err(|_| PiecesError::NotCut(Some(lane.lane.0)))?;
                 let at = |c: f64| FlatCrossing {
                     lane: lane.lane,
                     t: (c - lane.shift) / lane.scale,
                 };
-                for p in &x.points {
-                    cuts.push(Cut {
-                        s: back(p.t),
-                        lanes: vec![at(p.s)],
-                    });
-                }
-                for o in &x.overlaps {
-                    cuts.push(Cut {
-                        s: back(o.t0),
-                        lanes: vec![at(o.s0)],
-                    });
-                    cuts.push(Cut {
-                        s: back(o.t1),
-                        lanes: vec![at(o.s1)],
-                    });
-                    on_lanes.push(OnLane {
-                        range: (back(o.t0), back(o.t1)),
-                        lane: lane.lane,
-                        turn: k,
-                    });
+                for (p0, p1) in reaching {
+                    let x = copy
+                        .intersect_pcurve(&lane.curve, c0, c1, p0, p1, LINEAR_RESOLUTION)
+                        .map_err(|_| PiecesError::NotCut(Some(lane.lane.0)))?;
+                    for p in &x.points {
+                        cuts.push(Cut {
+                            s: back(p.t),
+                            lanes: vec![at(p.s)],
+                        });
+                    }
+                    for o in &x.overlaps {
+                        cuts.push(Cut {
+                            s: back(o.t0),
+                            lanes: vec![at(o.s0)],
+                        });
+                        cuts.push(Cut {
+                            s: back(o.t1),
+                            lanes: vec![at(o.s1)],
+                        });
+                        on_lanes.push(OnLane {
+                            range: (back(o.t0), back(o.t1)),
+                            lane: lane.lane,
+                            turn: k,
+                        });
+                    }
                 }
             }
         }
-        if let Turns::About { center, .. } = self.turns {
-            cuts.extend(self.cut_of(curve, range, center)?);
+        if let Turns::About { center, middle, .. } = self.turns {
+            cuts.extend(self.cut_of(curve, range, center, middle)?);
         }
         let cuts = merged(curve, cuts, range);
         let mut pieces = Vec::new();
@@ -221,16 +233,14 @@ impl Flattening {
         }
     }
 
-    /// The cuts of `curve` over `range` at the cut of turns about `center`: the ray from the centre away from the
-    /// origin, as far as the curve reaches.
+    /// The cuts of `curve` over `range` at the cut of turns about `center` whose main turn has its middle at the angle
+    /// `middle` about it: the ray from the centre opposite that middle, as far as the curve reaches.
     ///
     /// # Errors
     /// [`PiecesError::NotCut`] where the intersection fails.
-    fn cut_of(&self, curve: &PCurve, range: (f64, f64), center: Vec2) -> Result<Vec<Cut>, PiecesError> {
-        let Some(cut) = cut_direction(center) else {
-            return Ok(Vec::new());
-        };
-        let crossings = ray_crossings(curve, range, center, cut).map_err(|_| PiecesError::NotCut(None))?;
+    fn cut_of(&self, curve: &PCurve, range: (f64, f64), center: Vec2, middle: f64) -> Result<Vec<Cut>, PiecesError> {
+        let crossings =
+            ray_crossings(curve, range, center, cut_direction(middle)).map_err(|_| PiecesError::NotCut(None))?;
         Ok(crossings.into_iter().map(|s| Cut { s, lanes: Vec::new() }).collect())
     }
 

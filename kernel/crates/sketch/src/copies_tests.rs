@@ -571,6 +571,7 @@ impl FacesLaidFlat for Fan {
             motion: self.turn(),
             center: self.center,
             angle: self.angle,
+            middle: pm_numerics::atan2(-self.center.y, -self.center.x),
         }
     }
 

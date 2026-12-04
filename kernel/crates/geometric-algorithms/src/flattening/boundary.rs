@@ -2,8 +2,10 @@
 //! boundary of a flattening, and of any other curve in the parameter plane of a patch; exact where a kind of curve in
 //! the plane represents them, fitted within [`pm_numerics::FIT_ACCURACY`] elsewhere.
 
+use std::cmp::Ordering;
+
 use pm_geometry::{Line2, Nurbs, PCurve, PCurveEval};
-use pm_numerics::{Motion2, Vec2};
+use pm_numerics::{Motion2, Vec2, compare_exact};
 
 use super::{FlatPatch, Flattening, FlatteningError, PatchMap, Turns};
 
@@ -81,6 +83,43 @@ impl FlatImage {
             shift: s * self.shift + h,
             exact: exact && self.exact,
         })
+    }
+
+    /// The image over `range` of the curve of the patch, laid where its point at the parameter `from` lies within the
+    /// reach of `turns`, in its parts within the reach ([`Turns::parts_in_reach`]): each part with its range of the
+    /// curve of the patch, and the image itself where the part lies within the reach as laid, moved by the turns that
+    /// bring it within the reach where it lies beyond the cut. In the order along the curve of the patch; the whole
+    /// image without a cut.
+    ///
+    /// # Returns
+    /// The parts; none where the cut cannot be found or a part moved by a rotation cannot be fitted.
+    ///
+    /// # Preconditions
+    /// range.0 < range.1; `from` lies in the range, and the image there within the reach.
+    ///
+    /// # Cost
+    /// That of [`Turns::parts_in_reach`], and per part moved its move ([`FlatImage::moved`]).
+    pub fn in_reach(&self, turns: &Turns, range: (f64, f64), from: f64) -> Option<Vec<((f64, f64), FlatImage)>> {
+        let at = |t: f64| self.scale * t + self.shift;
+        let (s0, s1) = (at(range.0), at(range.1));
+        let forward = compare_exact(self.scale, 0.0, "a factor of a parameter, never zero") == Ordering::Greater;
+        let curve_range = if forward { (s0, s1) } else { (s1, s0) };
+        let mut parts = turns.parts_in_reach(&self.curve, curve_range, at(from)).ok()?;
+        if !forward {
+            parts.reverse();
+        }
+        parts
+            .into_iter()
+            .map(|((a, b), k)| {
+                let (ta, tb) = ((a - self.shift) / self.scale, (b - self.shift) / self.scale);
+                let part = if forward { (ta, tb) } else { (tb, ta) };
+                let image = match k {
+                    0 => self.clone(),
+                    _ => self.moved(&turns.power(k), part)?,
+                };
+                Some((part, image))
+            })
+            .collect()
     }
 }
 
@@ -241,6 +280,39 @@ fn unit_line(curve: PCurve, scale: f64, shift: f64) -> (PCurve, f64, f64) {
         }
         other => (other, scale, shift),
     }
+}
+
+/// The images `lanes` of the lanes, each laid at its middle ([`flat_curves`]), in their parts within the reach of
+/// `turns` ([`FlatImage::in_reach`]): where a lane of a flat that turns about a point runs on beyond the cut, it is
+/// cut there and the part beyond is laid back by the turns that bring it within the reach, where it lies on its
+/// Faces. In the order of the lanes, the parts of each in the order along it.
+///
+/// # Errors
+/// [`FlatteningError::NotComputed`] naming the patch of a lane whose cut cannot be found or whose part beyond cannot be
+/// fitted.
+pub(super) fn curves_in_reach(lanes: &[FlatCurve], turns: Turns) -> Result<Vec<FlatCurve>, FlatteningError> {
+    let mut reached = Vec::with_capacity(lanes.len());
+    for lane in lanes {
+        let image = FlatImage {
+            curve: lane.curve.clone(),
+            scale: lane.scale,
+            shift: lane.shift,
+            exact: lane.exact,
+        };
+        let middle = (lane.range.0 + lane.range.1) / 2.0;
+        let parts = image
+            .in_reach(&turns, lane.range, middle)
+            .ok_or(FlatteningError::NotComputed(lane.lane.0))?;
+        reached.extend(parts.into_iter().map(|(range, part)| FlatCurve {
+            range,
+            curve: part.curve,
+            scale: part.scale,
+            shift: part.shift,
+            exact: part.exact,
+            ..lane.clone()
+        }));
+    }
+    Ok(reached)
 }
 
 /// The cubic B-spline fitted to `exact` over the range of `breaks` within [`pm_numerics::FIT_ACCURACY`], measured in the plane;

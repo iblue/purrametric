@@ -864,12 +864,13 @@ mod tests {
 
     #[test]
     fn on_turns_about_a_point_the_quadrants_lie_along_the_axes_of_the_flat() {
-        // A quarter turn about (−20, 0), off the origin of the sketch, whose angle the reach is counted from.
+        // A quarter turn about (−20, 0), off the origin of the sketch, which lies in the middle of the main turn.
         let center = Vec2::new(-20.0, 0.0);
         let turns = Turns::About {
             motion: Motion2::rotation_about(center, std::f64::consts::FRAC_PI_2),
             center,
             angle: std::f64::consts::FRAC_PI_2,
+            middle: 0.0,
         };
         let points = snap_points(&[circle(1, at(10.0, 0.0), 2.0)], &[], None, turns, 0..=1).expect("nothing to fail");
         // The copy one turn on lies about (−20, 30); its quadrants are its outermost points along x and y, not the

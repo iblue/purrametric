@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use pm_geometry::{
     Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, Nurbs, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
 };
-use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, sin_cos};
+use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter, sin_cos};
 
 use super::*;
 
@@ -431,7 +431,10 @@ pub(super) fn cone_band(seam: f64) -> Flattening {
 #[test]
 fn a_band_around_a_cone_lies_in_turns_about_the_image_of_its_apex() {
     let flat = cone_band(0.0);
-    let Turns::About { motion, center, angle } = flat.turns() else {
+    let Turns::About {
+        motion, center, angle, ..
+    } = flat.turns()
+    else {
         panic!("turns about a point, got {:?}", flat.turns())
     };
     let sin = sin_cos(0.4).0;
@@ -458,28 +461,77 @@ fn a_band_around_a_cone_lies_in_turns_about_the_image_of_its_apex() {
     assert!((a.uv.x - b.uv.x).abs() < 1e-9 && (a.uv.y - b.uv.y).abs() < 1e-9);
 }
 
+/// The band of the cone of [`cone`] with the half angle `alpha` (radius 1 at v = 0, height 2 along the generator) in
+/// two halves, u ∈ [0, π] and [π, 2π], joined at both ends; flattened from the place at u = `origin` halfway up the
+/// first.
+fn cone_halves(alpha: f64, origin: f64) -> Flattening {
+    let surface = || cone(1.0, alpha, 0.0);
+    Flattening::new(
+        vec![
+            quad(surface(), 0.0, PI, 2.0, [None, Some(0), None, Some(1)]),
+            quad(surface(), PI, TAU, 2.0, [None, Some(1), None, Some(0)]),
+        ],
+        vec![beside(0, 1), beside(1, 0)],
+        FlatOrigin {
+            patch: 0,
+            uv: Vec2::new(origin, 1.0),
+        },
+    )
+    .expect("a flattening")
+}
+
 #[test]
-fn the_reach_of_turns_about_a_point_is_centred_on_the_origin_not_the_seam() {
-    // Moving the seam of the cone keeps every place of the flat.
-    let (a, b) = (cone_band(0.0), cone_band(2.0));
-    let surface = cone(1.0, 0.4, 0.0);
-    let Turns::About { center, .. } = a.turns() else {
-        panic!("turns about a point")
-    };
-    for k in 0..12 {
-        let (s, c) = sin_cos(TAU * k as f64 / 12.0 + 0.1);
-        let p = center + Vec2::new(c, s) * (center.length() + 0.3);
-        let (pa, pb) = (
-            a.place_of(p, None).expect("a place"),
-            b.place_of(p, None).expect("a place"),
-        );
-        assert_eq!(pa.turn, pb.turn, "at {p:?}");
-        let seam_shifted = cone(1.0, 0.4, 2.0);
-        assert!(
-            surface.eval(pa.uv.x, pa.uv.y).dist(seam_shifted.eval(pb.uv.x, pb.uv.y)) < 1e-9,
-            "at {p:?}"
-        );
-        assert_eq!(a.reaches(p), b.reaches(p));
+fn the_reach_of_turns_about_a_point_is_centred_on_the_middle_of_the_main_turn() {
+    // A narrow cone and one whose turn is wider than half a revolution (2π · sin 0.8 ≈ 1.43π), as one Face laid out
+    // from its middle and as two halves laid out from near either end of the main turn and from its middle: the main
+    // turn lies within half its angle of the middle of the reach, wherever the origin is.
+    for alpha in [0.4, 0.8] {
+        let mut flats = vec![(
+            Flattening::new(
+                vec![band(cone(1.0, alpha, 0.0), 2.0)],
+                Vec::new(),
+                FlatOrigin {
+                    patch: 0,
+                    uv: Vec2::new(0.1, 1.0),
+                },
+            )
+            .expect("a flattening"),
+            vec![(0, 0.1 - PI, 0.1 + PI)],
+        )];
+        for origin in [0.1, FRAC_PI_2, PI - 0.1] {
+            flats.push((cone_halves(alpha, origin), vec![(0, 0.0, PI), (1, PI, TAU)]));
+        }
+        for (flat, windows) in &flats {
+            let Turns::About {
+                center, angle, middle, ..
+            } = flat.turns()
+            else {
+                panic!("turns about a point")
+            };
+            // Every point of the main turn is reached on it, at its parameters, and lies within half the angle of R
+            // of the middle.
+            for &(f, from, to) in windows {
+                for i in 1..24 {
+                    let uv = Vec2::new(from + (to - from) * f64::from(i) / 24.0, 0.25 + 0.75 * f64::from(i % 3));
+                    let p = flat.point(f, uv);
+                    assert!(flat.reaches(p), "α {alpha}: {uv:?} on {f}");
+                    let place = flat.place_of(p, None).expect("a place");
+                    assert_eq!((place.patch, place.turn), (f, 0), "α {alpha}: {uv:?} on {f}");
+                    assert!(place.uv.coincides(uv, 1e-9), "α {alpha}: {uv:?} at {place:?}");
+                    let d = p - center;
+                    let off = unroll(atan2(d.y, d.x), middle, TAU) - middle;
+                    assert!(
+                        off.abs() < angle.abs() / 2.0 + 1e-9,
+                        "α {alpha}: {uv:?} {off} off the middle"
+                    );
+                }
+            }
+            // The cut lies opposite the middle.
+            let (from, direction) = flat.turns().cut().expect("turns about a point have a cut");
+            assert!(from.coincides(center, 0.0));
+            let (sin, cos) = sin_cos(middle);
+            assert!(direction.coincides(Vec2::new(-cos, -sin), 1e-15));
+        }
     }
 }
 
@@ -894,11 +946,14 @@ fn two_halves_of_a_cone_go_around_by_the_same_motion_as_the_whole() {
     .expect("a flattening");
     let whole = cone_band(0.0);
     let (
-        Turns::About { motion, center, angle },
+        Turns::About {
+            motion, center, angle, ..
+        },
         Turns::About {
             motion: m2,
             center: c2,
             angle: a2,
+            ..
         },
     ) = (flat.turns(), whole.turns())
     else {
@@ -946,6 +1001,16 @@ fn a_band_around_the_tube_of_a_torus_is_not_developable() {
     assert_eq!(error, FlatteningError::NotDevelopable(vec![0]));
 }
 
+/// The turns about `center` by `angle` whose main turn has its middle where the origin lies.
+fn about(center: Vec2, angle: f64) -> Turns {
+    Turns::About {
+        motion: Motion2::rotation_about(center, angle),
+        center,
+        angle,
+        middle: atan2(-center.y, -center.x),
+    }
+}
+
 /// The turns k whose copies of sampled points of `b`, within the reach and unrolled with the turn, land in `a`: what
 /// [`Turns::reaching`] must hold, by sampling `b` on a grid.
 fn sampled_meetings(turns: Turns, a: &Box2, b: &Box2) -> Vec<i32> {
@@ -960,8 +1025,12 @@ fn sampled_meetings(turns: Turns, a: &Box2, b: &Box2) -> Vec<i32> {
                 let y = turns.power(k).apply(x);
                 let lands = match turns {
                     Turns::None | Turns::Beside(_) => true,
-                    Turns::About { center, angle, .. } => {
-                        let reach = atan2(-center.y, -center.x);
+                    Turns::About {
+                        center,
+                        angle,
+                        middle: reach,
+                        ..
+                    } => {
                         let unrolled = |p: Vec2| unroll(atan2(p.y - center.y, p.x - center.x), reach, TAU);
                         let moved = unrolled(x) + k as f64 * angle;
                         (moved - reach).abs() < PI && (unrolled(y) - moved).abs() < 1e-9
@@ -1030,11 +1099,7 @@ fn about_a_rotation_the_turns_reaching_hold_every_meeting_within_the_reach() {
     let center = Vec2::new(1.0, 2.0);
     // Turns of a narrow cone, of one wider than half a revolution, and backwards.
     for angle in [0.8, 4.4, -1.3] {
-        let turns = Turns::About {
-            motion: Motion2::rotation_about(center, angle),
-            center,
-            angle,
-        };
+        let turns = about(center, angle);
         let boxes = [
             Box2::new(Vec2::new(2.0, 2.5), Vec2::new(3.0, 3.5)),
             Box2::new(Vec2::new(-2.0, 0.0), Vec2::new(-1.0, 1.5)),
@@ -1072,11 +1137,7 @@ fn the_copy_ranges_of_a_curve_hold_exactly_its_points_whose_copies_reach() {
         ),
     ];
     for angle in [0.75 * PI, 1.4 * PI, -0.6 * PI] {
-        let turns = Turns::About {
-            motion: Motion2::rotation_about(center, angle),
-            center,
-            angle,
-        };
+        let turns = about(center, angle);
         for (curve, range) in &curves {
             for k in [-2, -1, 1, 2] {
                 let parts = turns.copy_ranges(curve, *range, k).expect("intersects");
@@ -1314,11 +1375,7 @@ fn about_a_rotation_the_shown_turns_fill_the_reach_and_each_shows_its_sector() {
     let center = Vec2::new(0.0, 5.0);
     let main = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0));
     for angle in [0.75 * PI, 0.3, -0.45] {
-        let turns = Turns::About {
-            motion: Motion2::rotation_about(center, angle),
-            center,
-            angle,
-        };
+        let turns = about(center, angle);
         let shown = turns.shown(&main, &main);
         assert!(shown.contains(&0));
         // A sample of the main turn copied k turns on reaches for a shown k only, and lies in its sector.
@@ -1499,4 +1556,92 @@ fn a_point_on_the_main_turn_is_its_parameters_brought_into_the_window() {
     assert!(flat.point(0, on).coincides(r.apply(main), 1e-9));
     assert!(flat.point_on_main_turn(0, on).coincides(main, 1e-9));
     assert_eq!(flat.place_of(main, None).expect("a place").turn, 0);
+}
+
+#[test]
+fn a_curve_is_laid_within_the_reach_cut_at_the_cut_and_laid_back_where_it_runs_beyond() {
+    // Turns of 1.4π about the origin, the middle of the main turn along +y: the cut runs along −y.
+    let angle = 1.4 * PI;
+    let turns = Turns::About {
+        motion: Motion2::rotation_about(Vec2::ZERO, angle),
+        center: Vec2::ZERO,
+        angle,
+        middle: FRAC_PI_2,
+    };
+    // A circle about the centre, whose parameter is its angle. The arc from 0.2π to 1.6π, followed from its start,
+    // crosses the cut forwards at 1.5π; the arc from −0.6π to π, followed from 0.5π, crosses it backwards at −0.5π.
+    let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 2.0));
+    for (range, from, expected) in [
+        ((0.2 * PI, 1.6 * PI), 0.2 * PI, [((0.2, 1.5), 0), ((1.5, 1.6), -1)]),
+        ((-0.6 * PI, PI), 0.5 * PI, [((-0.6, -0.5), 1), ((-0.5, 1.0), 0)]),
+    ] {
+        let parts = turns.parts_in_reach(&circle, range, from).expect("intersects");
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        for (&((a, b), k), ((ea, eb), ek)) in parts.iter().zip(expected) {
+            assert!(
+                (a - ea * PI).abs() < 1e-12 && (b - eb * PI).abs() < 1e-12 && k == ek,
+                "{parts:?}"
+            );
+            // The part laid back lies within the reach, half a revolution about the middle on either side.
+            for i in 1..8 {
+                let continued = a + (b - a) * f64::from(i) / 8.0 + f64::from(k) * angle;
+                assert!((continued - FRAC_PI_2).abs() < PI, "{continued} on turn {k}");
+            }
+        }
+    }
+    // A curve that touches the cut stays on its side, and without a rotation every curve stays as it is.
+    let touching = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, -2.0), Vec2::X, Vec2::Y), 1.0));
+    let parts = turns
+        .parts_in_reach(&touching, (0.0, TAU - 0.1), 0.0)
+        .expect("intersects");
+    assert!(parts.iter().all(|p| p.1 == 0), "{parts:?}");
+    let beside = Turns::Beside(Motion2::translation(Vec2::X));
+    let parts = beside.parts_in_reach(&circle, (0.0, 3.0), 1.0).expect("nothing to cut");
+    assert_eq!(parts, vec![((0.0, 3.0), 0)]);
+}
+
+#[test]
+fn the_lanes_within_the_reach_of_a_cone_wider_than_half_a_turn_cover_each_lane_once_within_it() {
+    // The band of a cone whose turn is 2π · sin 0.8 ≈ 1.43π, laid out from near the start of the parameters of its
+    // rims: laid at their middles, they run on beyond the cut.
+    let flat = Flattening::new(
+        vec![band(cone(1.0, 0.8, 0.0), 2.0)],
+        Vec::new(),
+        FlatOrigin {
+            patch: 0,
+            uv: Vec2::new(0.1, 1.0),
+        },
+    )
+    .expect("a flattening");
+    let turns = flat.turns();
+    let Turns::About { center, middle, .. } = turns else {
+        panic!("turns about a point")
+    };
+    for lane in flat.lanes() {
+        let parts: Vec<&FlatCurve> = flat.lanes_in_reach().iter().filter(|c| c.lane == lane.lane).collect();
+        assert_eq!(parts.len(), 2, "a rim crosses the cut once: {:?}", lane.lane);
+        // The parts cover the range of the lane once, in its order.
+        assert!(same_parameter(parts[0].range.0, lane.range.0) && same_parameter(parts[1].range.1, lane.range.1));
+        assert!(same_parameter(parts[0].range.1, parts[1].range.0));
+        // Every point of a part lies within the reach, at the place of the lane: on a copy of the lane as laid.
+        for part in &parts {
+            for i in 1..8 {
+                let t = part.range.0 + (part.range.1 - part.range.0) * f64::from(i) / 8.0;
+                let p = part.point(t);
+                let d = p - center;
+                assert!((unroll(atan2(d.y, d.x), middle, TAU) - middle).abs() < PI);
+                let on_copy = (-2..=2).any(|k| turns.power(k).apply(lane.point(t)).coincides(p, 1e-9));
+                assert!(on_copy, "{t} on {:?}", lane.lane);
+            }
+        }
+    }
+    assert_eq!(
+        flat.boundary_in_reach(),
+        flat.lanes_in_reach(),
+        "a band has its rims alone"
+    );
+    // Where no lane runs on beyond the cut, the lanes within the reach are the lanes: a narrow cone.
+    let narrow = cone_band(0.0);
+    assert_eq!(narrow.lanes_in_reach(), narrow.lanes());
+    assert_eq!(narrow.boundary_in_reach(), narrow.boundary());
 }

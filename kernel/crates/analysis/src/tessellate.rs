@@ -2119,13 +2119,19 @@ fn cut_runs(chains: &[Chain], first: usize) -> Vec<SeamRun> {
     runs
 }
 
+/// An end of a run on a line of the seam: (coordinate across the strip, departs there, run).
+type SeamEnd = (f64, bool, usize);
+
 /// The ends of the runs on a line of the seam, the seam at a if `at_start`, else its copy one period on, as
 /// (coordinate across the strip, departs there, run), in the order in which the boundary of the strip passes them with
-/// the face on its left: downwards on the seam, upwards on its copy, where they lie on one place an arrival first.
-fn seam_ends(runs: &[SeamRun], d: usize, a: f64, p: f64, at_start: bool) -> Vec<(f64, bool, usize)> {
+/// the face on its left: downwards on the seam, upwards on its copy. Passing them, the boundary arrives along a run and
+/// departs along the next, so arrivals and departures alternate, an arrival first; ends on one place are taken in the
+/// order that keeps them alternating. E.g. a slit across the seam departs into the strip and arrives back at one
+/// place, which the boundary reaches along the line after an arrival: its departure comes first.
+fn seam_ends(runs: &[SeamRun], d: usize, a: f64, p: f64, at_start: bool) -> Vec<SeamEnd> {
     let o = 1 - d;
     let on_start = |q: Vec2| ((q.component(d) - a) / p).round() as i64 == 0;
-    let mut along: Vec<(f64, bool, usize)> = Vec::with_capacity(2 * runs.len());
+    let mut along: Vec<SeamEnd> = Vec::with_capacity(2 * runs.len());
     for (r, run) in runs.iter().enumerate() {
         let (first, last) = (run.points[0], *run.points.last().expect("a run has points"));
         if on_start(last) == at_start {
@@ -2135,15 +2141,30 @@ fn seam_ends(runs: &[SeamRun], d: usize, a: f64, p: f64, at_start: bool) -> Vec<
             along.push((first.component(o), true, r));
         }
     }
-    along.sort_by(|x, y| {
+    let order = |x: f64, y: f64| {
         let by = compare_exact(
-            x.0,
-            y.0,
+            x,
+            y,
             "coordinates of the polylines as built, which the triangulation takes exactly",
         );
-        (if at_start { by.reverse() } else { by }).then(x.1.cmp(&y.1))
-    });
-    along
+        if at_start { by.reverse() } else { by }
+    };
+    along.sort_by(|x, y| order(x.0, y.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+    let mut alternating = Vec::with_capacity(along.len());
+    let mut departs_next = false;
+    for place in along.chunk_by(|x, y| order(x.0, y.0) == Ordering::Equal) {
+        let (mut departures, mut arrivals): (Vec<SeamEnd>, Vec<SeamEnd>) = place.iter().partition(|end| end.1);
+        departures.reverse();
+        arrivals.reverse();
+        while let Some(end) = match departs_next {
+            true => departures.pop().or_else(|| arrivals.pop()),
+            false => arrivals.pop().or_else(|| departures.pop()),
+        } {
+            departs_next = !end.1;
+            alternating.push(end);
+        }
+    }
+    alternating
 }
 
 /// The sides along the ends of the surface that close a strip where no loop does, as runs numbered after `runs`: where
@@ -3372,6 +3393,39 @@ mod tests {
         sew_runs(&runs, 1, 0.0, 10.0, &mut polygons, &mut Vec::new(), &mut twins).expect("the runs alternate");
         assert_eq!(polygons.len(), 1);
         assert_eq!(polygons[0].points.len(), 12);
+        assert_eq!(twins.len(), 2);
+    }
+
+    #[test]
+    fn a_slit_across_the_seam_departs_from_it_and_arrives_back_at_one_place_after_the_band_below() {
+        // A band along u (seam at u = 0, its copy at u = 10) with a slit wider than the period: cut at the seam, it
+        // runs from the copy at v = 1.5 in to u = 3 and back, and from the seam at v = 1.5 in to u = 8 and back. Each
+        // departs and arrives at one place, which the boundary reaches along the seam after the band below.
+        let runs = [
+            run(&[(0.0, 0.0), (10.0, 0.0)], 0, 0),
+            run(&[(10.0, 3.0), (0.0, 3.0)], 1, 1),
+            run(&[(10.0, 1.5), (3.0, 1.0), (10.0, 1.5)], 2, 2),
+            run(&[(0.0, 1.5), (8.0, 2.2), (0.0, 1.5)], 2, 2),
+        ];
+        let mut polygons = Vec::new();
+        let mut twins = Vec::new();
+        sew_runs(&runs, 0, 0.0, 10.0, &mut polygons, &mut Vec::new(), &mut twins).expect("the runs alternate");
+        assert_eq!(polygons.len(), 1);
+        let expected = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 1.5),
+            (3.0, 1.0),
+            (10.0, 1.5),
+            (10.0, 3.0),
+            (0.0, 3.0),
+            (0.0, 1.5),
+            (8.0, 2.2),
+            (0.0, 1.5),
+        ]
+        .map(|(u, v)| Vec2::new(u, v));
+        assert_eq!(polygons[0].points, expected);
+        // Below and above the slit the sides along the copy are those along the seam.
         assert_eq!(twins.len(), 2);
     }
 

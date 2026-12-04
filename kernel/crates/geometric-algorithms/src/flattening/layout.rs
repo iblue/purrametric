@@ -379,7 +379,8 @@ fn tree_path(
 
 /// The turns the ways around agree on: none if every motion comes back within [`LINEAR_RESOLUTION`] over `extent`;
 /// otherwise R from the first that does not, directed so that it moves the origin towards +x (towards +y where it
-/// moves it across x), and every other one R, R⁻¹ or the identity.
+/// moves it across x), and every other one R, R⁻¹ or the identity. A rotation has the middle of the main turn halfway
+/// along the way that gives it, which runs across the main turn from one side of its seam to the other.
 ///
 /// # Returns
 /// The turns, and per way the power of R its motion is: 1, −1 or 0.
@@ -449,11 +450,17 @@ fn agreed_turns(ways: &[WayAround], extent: Box2) -> Result<(Turns, Vec<i32>), F
         .collect();
     let turns = match center {
         None => Turns::Beside(r),
-        Some(c) => Turns::About {
-            motion: r,
-            center: c,
-            angle: swept_angle(c, &points),
-        },
+        Some(c) => {
+            // The way runs from one side of the seam where the band closes to the other, once across the main turn.
+            let angle = swept_angle(c, &points);
+            let start = points[0] - c;
+            Turns::About {
+                motion: r,
+                center: c,
+                angle,
+                middle: atan2(start.y, start.x) + angle / 2.0,
+            }
+        }
     };
     Ok((turns, exponents))
 }

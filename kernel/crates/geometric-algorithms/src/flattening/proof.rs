@@ -313,7 +313,12 @@ fn rings(flattening: &Flattening, cover: &Cover) -> Result<Vec<Ring>, Flattening
         let mut turn = 0;
         let mut angle = match cover {
             Cover::Plane => 0.0,
-            Cover::Polar(c) => angle_about(*c, curves[first].ends().0),
+            Cover::Polar(c) => {
+                let Turns::About { middle, .. } = turns else {
+                    panic!("a polar cover is that of turns about a point");
+                };
+                angle_about(*c, middle, curves[first].ends().0)
+            }
         };
         let winds = loop {
             done[at] = true;

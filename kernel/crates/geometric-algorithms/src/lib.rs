@@ -84,7 +84,7 @@ pub use flatten::Flattened;
 pub use flattening::{
     ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, Bending, BentFlat, CUT_TOLERANCE, FlatCrossing, FlatCurve, FlatImage,
     FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPath, FlatPiece, FlatPlace, Flattening, FlatteningError, JOIN_PARTS,
-    LaidMesh, PROBE_DEPTH, PROBE_OFFSET, PiecesError, REGION_CHORD_SHARE, SWEEP_PARTS, Turns,
+    LaidMesh, PROBE_DEPTH, PROBE_OFFSET, PartInReach, PiecesError, REGION_CHORD_SHARE, SWEEP_PARTS, Turns,
 };
 pub use march::IntersectionContinuation;
 pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};

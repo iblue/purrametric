@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::Turns;
+use pm_geometry::CurveEval;
 use pm_naming::{Name, Reference, RegionSide, Token};
 use pm_numerics::{Transform, Vec2};
 use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit, SketchError, SurfacePlace};
@@ -344,11 +345,17 @@ fn a_curve_and_the_copy_of_another_lie_on_one_edge_of_the_faces() {
 /// A frustum of a cone: the trapezoid (0, 0), (10, 0), (5, 8), (0, 8) on Top turned about its side on the y axis. The
 /// part, the index of the revolution and its mantle.
 fn frustum() -> (Part, usize, Reference) {
+    frustum_to(5.0)
+}
+
+/// A frustum of radius 10 at its base and `top` at the height 8, revolved once about the axis of the Top plane: the
+/// part, the index of the revolve and the reference of its mantle.
+fn frustum_to(top: f64) -> (Part, usize, Reference) {
     let mut part = Part::new(Arc::new(Collect::default()));
     let corners = [
         Vec2::ZERO,
         Vec2::new(10.0, 0.0),
-        Vec2::new(5.0, 8.0),
+        Vec2::new(top, 8.0),
         Vec2::new(0.0, 8.0),
     ];
     let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &polygon(0, &corners));
@@ -419,6 +426,90 @@ fn a_ring_around_a_frustum_turns_about_the_apex_and_cuts_it_in_two() {
     for region in [a, b] {
         assert_eq!(boundary_bounds(region, &boundary), 1, "one rim each: {region:#?}");
         assert_eq!(region.faces.len(), 1);
+    }
+}
+
+#[test]
+fn on_a_frustum_wider_than_half_a_turn_the_boundary_lies_within_the_reach_from_every_origin() {
+    // A frustum of half angle 45°, as the chamfer of a round edge, whose turn is 2π · sin 45° ≈ 1.41π: laid at their
+    // middles, its rims would run on beyond the cut for most origins. From origins all around the mantle, the
+    // boundary lies within the reach, the mantle is one region, and a ring around it cuts it in two.
+    let (mut part, at, mantle) = frustum_to(2.0);
+    let middle = middle_of(&part, at, &mantle, 0);
+    for i in 0..8 {
+        let mut origin = middle;
+        origin.parameters.uv.x += std::f64::consts::TAU * f64::from(i) / 8.0;
+        let Turns::About {
+            center,
+            angle,
+            middle: reach,
+            ..
+        } = placement(&part, at, std::slice::from_ref(&mantle), &origin)
+            .flattening()
+            .turns()
+        else {
+            panic!("a cone turns about its apex")
+        };
+        let (sketch, _) = surface_sketch(&mut part, vec![mantle.clone()], origin, &[]).expect("lies flat");
+        let solved = crate::tests::solved_sketch(&part, sketch);
+        for (e, _) in solved.entities() {
+            let curve = solved.entity_curve(e).expect("a curve").expect("not degenerate");
+            for k in 1..8 {
+                let p = curve
+                    .curve
+                    .eval(curve.t0 + (curve.t1 - curve.t0) * f64::from(k) / 8.0)
+                    .xy()
+                    - center;
+                let off = pm_geometry::unroll(pm_numerics::atan2(p.y, p.x), reach, std::f64::consts::TAU) - reach;
+                assert!(off.abs() < std::f64::consts::PI, "origin {i}: {off}");
+            }
+        }
+        let found = regions(&part, sketch);
+        let [region] = found.regions() else {
+            panic!("origin {i}: one region")
+        };
+        assert_eq!(region.faces.len(), 1);
+        // A ring through the origin, from half a turn back to half a turn on.
+        let about = |a: f64| pm_numerics::Motion2::rotation_about(center, a).apply(Vec2::ZERO);
+        let points = [center, about(-angle / 2.0), Vec2::ZERO, about(angle / 2.0)];
+        let mut edits: Vec<SketchEdit> = points
+            .iter()
+            .map(|p| SketchEdit::AddPoint {
+                position: p.with_z(0.0),
+            })
+            .collect();
+        edits.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Arc(ArcEntity {
+                center: created(0),
+                start: created(1),
+                mid: created(2),
+                end: created(3),
+            }),
+            construction: false,
+        });
+        let (sketch, _) = surface_sketch(&mut part, vec![mantle.clone()], origin, &edits).expect("lies flat");
+        assert_eq!(regions(&part, sketch).regions().len(), 2, "origin {i}");
+        // The rims converted come in as the boundary does, within the reach, lying on it: still one region.
+        let rims: Vec<Reference> = {
+            let state = part.state_after(at).expect("computed");
+            let Some(Located::Face(face)) = state.locate(mantle.name()) else {
+                panic!("the mantle")
+            };
+            let world = state.world();
+            let edges: Vec<Name> = world
+                .face(face)
+                .lanes()
+                .map(|lane| lane.edge().name().expect("a named rim").clone())
+                .collect();
+            edges
+                .into_iter()
+                .map(|e| Reference::new(state, e).expect("a rim"))
+                .collect()
+        };
+        assert_eq!(rims.len(), 2);
+        let (sketch, _) =
+            surface_sketch(&mut part, vec![mantle.clone()], origin, &[convert(rims, false)]).expect("lies flat");
+        assert_eq!(regions(&part, sketch).regions().len(), 1, "origin {i}");
     }
 }
 
@@ -672,4 +763,49 @@ fn a_face_the_laid_faces_leave_out_is_left_out_of_the_regions_on_it() {
     );
     assert_eq!(kept(&some[inside], &laid), kept(&all[inside], &full));
     assert!(!some[inside].corners.is_empty() && some[inside].corners.len() < all[inside].corners.len());
+}
+
+#[test]
+fn a_line_longer_than_a_turn_is_a_slit_wider_than_the_mantle_and_its_region_is_laid() {
+    use pm_geometry::PCurveEval;
+    // A line on the mantle from p to a little beyond its copy one turn on: a helix of more than one turn, its image a
+    // slit wider than a period of the cylinder, which every seam crosses. The mantle stays one region, and it is laid
+    // on the laid mantle, its whole area.
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let placed = placement(&part, at, std::slice::from_ref(&mantle), &origin);
+    let Turns::Beside(r) = placed.flattening().turns() else {
+        panic!("a cylinder turns by a translation")
+    };
+    let p = Vec2::new(-1.0, -RING);
+    let q = r.apply(p) + Vec2::new(2.0, 2.0 * RING);
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &line_edits(p, q)).expect("flat");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let (placement, regions) = (
+        entry.faces().expect("on Faces"),
+        entry.regions_on_faces().expect("on Faces"),
+    );
+    let [region] = regions.regions() else {
+        panic!("one region: {:#?}", regions.regions())
+    };
+    assert_eq!(region.faces.len(), 1);
+    let world = regions.world();
+    let wide = world.edges().iter().any(|(id, _)| {
+        let edge = world.edge(id);
+        edge.lanes().any(|lane| {
+            let (a, b) = (lane.pcurve().eval(edge.t0()), lane.pcurve().eval(edge.t1()));
+            (a.x - b.x).abs() > std::f64::consts::TAU
+        })
+    });
+    assert!(wide, "the slit spans more than a period");
+    let laid = regions.laid_faces(placement, laid_quality());
+    let laid_regions = regions.laid(placement, &laid, laid_quality());
+    let whole: f64 = laid.faces.iter().map(|f| flat_area(&f.flat, &f.triangles)).sum();
+    let [laid_region] = &laid_regions[..] else {
+        panic!("one region laid")
+    };
+    let area = flat_area(&laid_region.flat(&laid), &laid_region.triangles);
+    assert!((area - whole).abs() < 1e-9 * whole, "{area} of {whole}");
 }

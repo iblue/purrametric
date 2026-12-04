@@ -54,9 +54,9 @@ use std::f64::consts::{PI, TAU};
 
 use pm_analysis::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{CUT_TOLERANCE, FlatPiece, Flattened, Flattening};
+use pm_geometric_algorithms::{CUT_TOLERANCE, FlatImage, FlatPiece, Flattened, Flattening, Turns};
 use pm_geometry::{
-    Curve, CurveEval, Frame, NurbsCurve, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
+    Curve, CurveEval, Frame, Nurbs, NurbsCurve, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
 };
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
@@ -380,32 +380,39 @@ fn role(role: Token, curve: &Name) -> DerivedKey {
 }
 
 /// What the boundary derivation of a Surface Sketch yields from its Faces laid flat in `flattening`, whose patches are
-/// the Faces `faces` of `state`: every curve of the boundary of the flat ([`Flattening::boundary`]) as its Edge laid
-/// into the flat ([`State::flat_edge`]), the points of its ends named after their Vertices; a Vertex, and an Edge
-/// that bounds the flat on both its sides, ranked where it lies at several places ([`ranked_by_place`]).
+/// the Faces `faces` of `state`: every curve of the boundary of the flat within the reach
+/// ([`Flattening::boundary_in_reach`]) as its Edge laid into the flat, the parts of one lane one chain
+/// ([`State::edge_sources`]), the points of its ends named after their Vertices; a Vertex, and an Edge that bounds the
+/// flat on both its sides, ranked where it lies at several places ([`ranked_by_place`]).
 ///
 /// # Errors
-/// [`FeatureError::Parameter`] with the error of the projection, which no curve of the flat has.
+/// [`ParameterError::FlatteningFails`] naming the Face of a curve of the boundary no kind of Curve holds and whose fit
+/// fails; [`FeatureError::Parameter`] with the error of the projection, which no curve of the flat has.
 ///
 /// # Cost
-/// Per curve of the boundary its analytic curve and its projection; O(points) per point of an end to rank it.
+/// Per curve of the boundary its analytic curve (a fit where it has none) and its projection; O(points) per point of
+/// an end to rank it.
 pub(crate) fn boundary_derived(
     state: &State,
     faces: &[FaceRef<'_>],
     flattening: &Flattening,
 ) -> Result<Derived, FeatureError> {
-    let mut sources: Vec<Source> = flattening
-        .boundary()
-        .iter()
-        .map(|image| {
-            let (f, l, i) = image.lane;
-            let lane = faces[f].loop_at(l).lanes().nth(i).expect("a lane of its loop");
-            state.flat_edge(
-                lane.edge(),
-                in_sketch(&image.curve, (image.scale, image.shift), image.range),
-            )
-        })
-        .collect();
+    let mut sources: Vec<Source> = Vec::new();
+    let boundary = flattening.boundary_in_reach();
+    for parts in boundary.chunk_by(|a, b| a.lane == b.lane) {
+        let (f, l, i) = parts[0].lane;
+        let lane = faces[f].loop_at(l).lanes().nth(i).expect("a lane of its loop");
+        let pieces = parts
+            .iter()
+            .map(|part| in_sketch(&part.curve, (part.scale, part.shift), part.range))
+            .collect::<Option<Vec<RangedCurve>>>()
+            .ok_or_else(|| {
+                FeatureError::Parameter(ParameterError::FlatteningFails {
+                    face: faces[f].name().clone(),
+                })
+            })?;
+        sources.extend(state.edge_sources(lane.edge(), pieces));
+    }
     ranked_by_place(&mut sources);
     projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)
 }
@@ -413,30 +420,85 @@ pub(crate) fn boundary_derived(
 /// The curve `curve` of a flat, whose parameter is scale · u + shift for the parameter u of the curve of a patch it is
 /// the image of, from u0 to u1 (u0 > u1 where it runs against u), as a curve of the sketch in z = 0 from the point at
 /// u0 to the point at u1: the Curve of the plane it is (a line, a circle, an ellipse or a NURBS curve), reversed where
-/// its parameter runs against that way.
+/// its parameter runs against that way. A curve no kind of Curve holds, the sinusoid of an ellipse on a cylinder, comes
+/// in as the cubic B-spline fitted to it within [`pm_numerics::FIT_ACCURACY`] over the range, its parameter kept; its
+/// image on the Faces is that of the fit.
+///
+/// # Returns
+/// The curve of the sketch with its range; none where the fit fails.
 ///
 /// # Preconditions
 /// u0 ≠ u1; scale ≠ 0.
 ///
 /// # Cost
-/// O(1) besides a clone of the curve.
-fn in_sketch(curve: &PCurve, (scale, shift): (f64, f64), (u0, u1): (f64, f64)) -> RangedCurve {
+/// O(1) besides a clone of the curve; a fit over the spans of the range for a curve no kind of Curve holds.
+fn in_sketch(curve: &PCurve, (scale, shift): (f64, f64), (u0, u1): (f64, f64)) -> Option<RangedCurve> {
     let plane = Surface::Plane(Plane::new(Frame::WORLD));
-    let (analytic, factor, offset) = curve
-        .analytic_on(&plane)
-        .expect("a curve of the flat is a line, a conic or a NURBS curve, each a Curve of the plane it lies in");
+    let (analytic, factor, offset) = match curve.analytic_on(&plane) {
+        Some(found) => found,
+        None => {
+            let (s0, s1) = (scale * u0 + shift, scale * u1 + shift);
+            let (lo, hi) = match compare_exact(s0, s1, "the ends of a range under a map whose factor is not zero") {
+                Ordering::Less | Ordering::Equal => (s0, s1),
+                Ordering::Greater => (s1, s0),
+            };
+            let (fit, _) = Nurbs::fit(curve.spans(lo, hi), |s| Ok(curve.eval(s)), |_, p, q| (p - q).length()).ok()?;
+            PCurve::Nurbs2(std::sync::Arc::new(fit))
+                .analytic_on(&plane)
+                .expect("a NURBS curve of the plane is a Curve of the plane")
+        }
+    };
     let (a, b) = (
         factor * (scale * u0 + shift) + offset,
         factor * (scale * u1 + shift) + offset,
     );
-    match compare_exact(
-        a,
-        b,
-        "the parameters of two distinct ends of a curve under a map whose factors are not zero",
-    ) {
-        Ordering::Less | Ordering::Equal => (analytic, a, b),
-        Ordering::Greater => (analytic.reversed(), -a, -b),
+    Some(
+        match compare_exact(
+            a,
+            b,
+            "the parameters of two distinct ends of a curve under a map whose factors are not zero",
+        ) {
+            Ordering::Less | Ordering::Equal => (analytic, a, b),
+            Ordering::Greater => (analytic.reversed(), -a, -b),
+        },
+    )
+}
+
+/// The image `image` in the flat of a curve of a patch over its parameters from u0 to u1 (u0 > u1 where the curve of
+/// the sketch runs against it), as curves of the sketch within the reach of `turns`, followed from its point at the
+/// parameter `from`, which lies within the reach ([`FlatImage::in_reach`]): in the order from u0 to u1, each the Curve
+/// of the plane it is ([`in_sketch`]), a part beyond the cut laid back by the turns that bring it within the reach,
+/// where it lies on the Faces. One curve without a cut of the reach.
+///
+/// # Errors
+/// `failed()` where the cut cannot be found, or a part laid back by a rotation or a curve no kind of Curve holds cannot
+/// be fitted.
+///
+/// # Preconditions
+/// u0 ≠ u1; `from` lies between them.
+///
+/// # Cost
+/// That of [`FlatImage::in_reach`] and per part its analytic curve.
+fn laid_in_reach(
+    turns: Turns,
+    image: &FlatImage,
+    (u0, u1): (f64, f64),
+    from: f64,
+    failed: impl Fn() -> FeatureError,
+) -> Result<Vec<RangedCurve>, FeatureError> {
+    let along = compare_exact(u0, u1, "the ends of a range of a curve, distinct") == Ordering::Less;
+    let range = if along { (u0, u1) } else { (u1, u0) };
+    let mut parts = image.in_reach(&turns, range, from).ok_or_else(&failed)?;
+    if !along {
+        parts.reverse();
     }
+    parts
+        .into_iter()
+        .map(|((a, b), part)| {
+            let ends = if along { (a, b) } else { (b, a) };
+            in_sketch(&part.curve, (part.scale, part.shift), ends).ok_or_else(&failed)
+        })
+        .collect()
 }
 
 /// Gives every point and every curve of `sources` that lies at several places one at each: in the flat of a Surface
@@ -837,12 +899,12 @@ impl State {
             (Located::Face(f), Target::Flat(faces)) => {
                 let mut sources = Vec::new();
                 for e in self.face_edges(f) {
-                    sources.push(self.edge_in_flat(e, faces)?.ok_or_else(not_on_faces)?);
+                    sources.extend(self.edge_in_flat(e, faces)?.ok_or_else(not_on_faces)?);
                 }
                 sources
             }
             (Located::Edge(e), Target::Space) => vec![Source::Curve(Box::new(self.edge_source(e)))],
-            (Located::Edge(e), Target::Flat(faces)) => vec![self.edge_in_flat(e, faces)?.ok_or_else(not_on_faces)?],
+            (Located::Edge(e), Target::Flat(faces)) => self.edge_in_flat(e, faces)?.ok_or_else(not_on_faces)?,
             (Located::Vertex(v), Target::Space) => {
                 vec![Source::Point(
                     projected(&self.name_of(hit)),
@@ -904,12 +966,12 @@ impl State {
     }
 
     /// The Edge `edge` laid into the flat of the Surface Sketch on `faces` through its first lane on one of the Faces,
-    /// over the range of the Edge from its start, on the main turn where it starts ([`State::flat_edge`]); none where
-    /// no lane of it lies on the Faces.
+    /// over the range of the Edge from its start, on the main turn where it starts and within the reach from there
+    /// ([`laid_in_reach`], [`State::edge_sources`]); none where no lane of it lies on the Faces.
     ///
     /// # Errors
     /// [`ParameterError::FlatteningFails`] naming the Face where its image cannot be fitted.
-    fn edge_in_flat(&self, edge: EdgeId, faces: &SurfacePlacement) -> Result<Option<Source>, FeatureError> {
+    fn edge_in_flat(&self, edge: EdgeId, faces: &SurfacePlacement) -> Result<Option<Vec<Source>>, FeatureError> {
         let edge = self.world().edge(edge);
         for lane in edge.lanes() {
             let face = lane.face();
@@ -918,8 +980,9 @@ impl State {
             };
             let range = (edge.t0(), edge.t1());
             let image = faces.laid_image(f, lane.pcurve(), range, range.0)?;
-            let curve = in_sketch(&image.curve, (image.scale, image.shift), range);
-            return Ok(Some(self.flat_edge(edge, curve)));
+            let turns = faces.flattening().turns();
+            let pieces = laid_in_reach(turns, &image, range, range.0, || faces.flattening_fails(f))?;
+            return Ok(Some(self.edge_sources(edge, pieces)));
         }
         Ok(None)
     }
@@ -941,29 +1004,24 @@ impl State {
         })
     }
 
-    /// The Edge `edge` laid into the flat as `curve`, its image from its start to its end: one source keyed `Projected`
-    /// by the Edge, the points at its ends keyed by their Vertices; the ends of a ring, which has no Vertices, keyed
-    /// `Start` and `End` by the Edge where they lie apart in the flat, none where the ring closes there.
-    fn flat_edge(&self, edge: EdgeRef<'_>, (curve, t0, t1): RangedCurve) -> Source {
+    /// The Edge `edge` laid into the flat as the chain `pieces` from its start to its end ([`chain_sources`]), named
+    /// after the Edge: the points at its ends keyed by its Vertices; a ring, which has no Vertices, closed, with its
+    /// ends keyed `Start` and `End` by the Edge where they lie apart in the flat and none where it closes there.
+    ///
+    /// # Preconditions
+    /// At least one piece, in the order along the Edge.
+    ///
+    /// # Cost
+    /// A few keys per piece.
+    fn edge_sources(&self, edge: EdgeRef<'_>, pieces: Vec<RangedCurve>) -> Vec<Source> {
         let name = self.name_of(Located::Edge(edge.id()));
-        let (start, end) = (curve.eval(t0), curve.eval(t1));
-        let vertex = |v: VertexRef<'_>| projected(&self.name_of(Located::Vertex(v.id())));
-        let ends = match (edge.start(), edge.end()) {
-            (Some(a), Some(b)) => Some([(vertex(a), start), (vertex(b), end)]),
-            _ if start.coincides(end, LINEAR_RESOLUTION) => None,
-            _ => Some([(role(Token::Start, &name), start), (role(Token::End, &name), end)]),
+        let vertex = |v: VertexRef<'_>| self.name_of(Located::Vertex(v.id()));
+        let (ends, ring) = match (edge.start(), edge.end()) {
+            (Some(a), Some(b)) => (Some([vertex(a), vertex(b)]), false),
+            _ => (None, true),
         };
-        Source::Curve(Box::new(CurveSource {
-            key: projected(&name),
-            center: role(Token::Center, &name),
-            mid: role(Token::Mid, &name),
-            name,
-            curve,
-            t0,
-            t1,
-            tol: LINEAR_RESOLUTION,
-            ends,
-        }))
+        let (center, mid) = (role(Token::Center, &name), role(Token::Mid, &name));
+        chain_sources(&name, pieces, ends, ring, center, mid)
     }
 
     /// A region of a sketch as curves: the pieces of its loops, loop by loop in the direction of travel, each carried
@@ -1120,7 +1178,8 @@ impl State {
 /// each laid through its curve in the parameter plane of its Face into our flat ([`SurfacePlacement::laid_image`]),
 /// in the order along the curve and each running along it. The first lies on the main turn where it starts; every
 /// further one goes on where the one before it ends, on the turn whose copy of it starts there
-/// ([`pm_geometric_algorithms::Turns::turn_onto`] within [`CUT_TOLERANCE`]), and on the main turn where none does.
+/// ([`pm_geometric_algorithms::Turns::turn_onto`] within [`CUT_TOLERANCE`]), and on the main turn where none does;
+/// each within the reach from its start ([`laid_in_reach`]).
 ///
 /// # Errors
 /// Those of [`SurfacePlacement::flat_pieces`] and [`SurfacePlacement::laid_image`]; [`SketchError::LeavesFaces`] with
@@ -1166,8 +1225,11 @@ fn laid_into(
                 .moved(&turns.power(k), range)
                 .ok_or_else(|| ours.flattening_fails(f))?;
         }
-        last_end = Some(image.point(u1));
-        laid.push(in_sketch(&image.curve, (image.scale, image.shift), (u0, u1)));
+        let parts = laid_in_reach(turns, &image, (u0, u1), u0, || ours.flattening_fails(f))?;
+        if let Some((curve, _, t1)) = parts.last() {
+            last_end = Some(curve.eval(*t1).xy());
+        }
+        laid.extend(parts);
     }
     Ok(laid)
 }
