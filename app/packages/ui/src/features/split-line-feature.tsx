@@ -1,7 +1,7 @@
 // The split line feature: the faces of a Surface Sketch split along its curves, into the pieces its regions are on the
 // faces. The sketch is picked in the tree, or by one of its curves or regions in the 3D view.
 import type { NameId } from '@purrametric/protocol';
-import { type AppState, inputView, sketchOfCurve, sketchOfRegion } from '@purrametric/store';
+import { type AppState, inputView, isSurfaceSketch, sketchOfCurve, sketchOfRegion } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
 import { Section, SelectionBox } from './fields';
@@ -18,18 +18,6 @@ import {
 import { selectedOfKinds } from './hiding';
 
 type SplitLineSpec = SpecOf<'splitLine'>;
-
-/**
- * Whether the feature `name` of the part is a Surface Sketch.
- *
- * # Cost
- * O(features).
- */
-function isSurfaceSketch(state: AppState, name: NameId): boolean {
-  return (
-    state.part?.features.some((feature) => feature.name === name && feature.spec.type === 'surfaceSketch') ?? false
-  );
-}
 
 /**
  * The Surface Sketch a pick stands for: the sketch picked in the tree, or the sketch of a curve or a region picked in

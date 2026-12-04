@@ -12,6 +12,7 @@ import type {
 
 import type { AppState, Connection } from './app-store';
 import type { Mode, PreviewAnswer, PreviewState } from './mode';
+import { sketchOfRegion } from './views';
 
 /**
  * The answer to a draft's preview that the page shows: the current one, or while a new preview is pending, the
@@ -174,6 +175,30 @@ export function selectedFeature(state: AppState): PlacedFeature | null {
   const index = state.part.features.findIndex((feature) => feature.name === name);
   const feature = state.part.features[index];
   return feature ? { feature, index } : null;
+}
+
+/**
+ * Whether the feature `name` of the part is a Surface Sketch.
+ *
+ * # Cost
+ * O(features).
+ */
+export function isSurfaceSketch(state: Pick<AppState, 'part'>, name: NameId): boolean {
+  return (
+    state.part?.features.some((feature) => feature.name === name && feature.spec.type === 'surfaceSketch') ?? false
+  );
+}
+
+/**
+ * The Surface Sketch the region `region` of the sketches the input view shows belongs to (see `sketchOfRegion`); none
+ * for a region of a sketch in a plane, and for a name that is no region.
+ *
+ * # Cost
+ * O(regions of the view's sketches + features).
+ */
+export function surfaceSketchOfRegion(state: Pick<AppState, 'mode' | 'views' | 'part'>, region: NameId): NameId | null {
+  const sketch = sketchOfRegion(inputView(state), region);
+  return sketch !== null && isSurfaceSketch(state, sketch) ? sketch : null;
 }
 
 /** Whether the kernel can take requests and the part is there. */

@@ -13,29 +13,32 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Orientation;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, DomainLimit, Frame, Line, Plane, Sphere, Surface, SurfaceEval};
-use pm_naming::{Name, Reference, Token};
+use pm_geometry::{Curve, DomainLimit, Frame, Line, PCurveEval, Plane, Sphere, Surface, SurfaceEval};
+use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, classify, compare_exact,
     compare_parameters, smaller_exact, tan,
 };
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, BooleanError};
+use pm_operations::{BoolOp, BooleanError, ThickenCell, ThickenError};
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::SketchProfile;
-use pm_topology::{BodyId, BodyKind, FaceId, Facing};
+use pm_sketch::{SketchError, SketchProfile};
+use pm_topology::{BodyId, BodyKind, FaceId, Facing, World};
 
 use crate::axis_choice::AxisChoice;
-use crate::error::{FeatureError, OperationError, OperationKind, ParameterError};
+use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::offset_surface::skin_objects;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::plane_choice::{ChosenPlane, PlaneChoice, PointChoice};
-use crate::reference::{Located, Need};
+use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
+use crate::sketch_feature::laid_on_input;
 use crate::state::State;
+use crate::surface_regions::SurfaceRegions;
 use crate::tool::{
-    ProfileNames, ProfileResult, THROUGH_ALL_MARGIN, Tool, ToolMotion, ToolOperation, bodies_box, marker, profile_box,
-    profile_center, resolve_profile, swept_sheets, swept_tool,
+    OnFaces, ProfileNames, ProfileResult, THROUGH_ALL_MARGIN, Tool, ToolMotion, ToolOperation, bodies_box, marker,
+    profile_box, profile_center, resolve_profile, swept_sheets, swept_tool,
 };
 
 /// Where one side of an extrusion ends: at a length, at an object, or through every body.
@@ -646,6 +649,9 @@ impl ExtrudeFeature {
             .result
             .resolve_scope(ctx, self.references().len() - self.result.scope().len())?;
         let entry = ctx.input().sketch_at(profile.sketch);
+        if let (Some(_), ProfileResult::Solid(operation)) = (entry.faces(), &self.result) {
+            return self.regenerate_on_faces(ctx, &profile, &targets, operation);
+        }
         let sketch = *entry.sketch.frame();
         let course = self.course(ctx, &sketch, &profile.all())?;
         let shift = self.shift(course.direction);
@@ -690,9 +696,129 @@ impl ExtrudeFeature {
         }
     }
 
+    /// Regenerates the Extrude of the regions `profile` of a Surface Sketch into the bodies `targets` by `operation`:
+    ///
+    /// 1. **The depth:** one side that ends at a length d > 0, from the sketch ([`ExtrudeFeature::depth_on_faces`]).
+    /// 2. **The regions** on the Faces as they are in the input ([`laid_on_input`], [`SurfaceRegions::new`]), found
+    ///    by their names.
+    /// 3. **The tool:** the pieces of the Faces under the regions as sheets ([`SurfaceRegions::sheets`]), each
+    ///    thickened by d the way its Faces face, or into the material with `flip` ([`OperationsWorld::thicken`]), the
+    ///    construction of Thicken: `Start(region)` on the Faces, `End(region)` at d along their normals, and a side
+    ///    `Side(entities)` along every Edge that bounds a region, named after the entities lying on it.
+    /// 4. **The result** as for every extrude ([`ToolOperation::apply`]): Add raises the regions, Remove sinks them.
+    ///
+    /// # Errors
+    /// Those of [`ExtrudeFeature::depth_on_faces`] and [`laid_on_input`]; those of [`SurfaceRegions::new`];
+    /// [`ReferenceError::Lost`] for a region that is not on the Faces as they are in the input; the failures of
+    /// Thicken ([`OperationKind::Thicken`], e.g. a depth that reaches a radius of curvature on the concave side) with
+    /// the objects they name; those of [`ToolOperation::apply`].
+    ///
+    /// # Cost
+    /// The regions on the Faces, a copy of the World and per sheet its thickening, a copy of each solid into the World
+    /// of the feature, and the booleans.
+    fn regenerate_on_faces(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        profile: &ProfileNames,
+        targets: &[BodyId],
+        operation: &ToolOperation,
+    ) -> Result<(), FeatureError> {
+        let input = ctx.input();
+        let entry = input.sketch_at(profile.sketch);
+        let depth = self.depth_on_faces(&entry.name)?;
+        let (placement, sketch) = laid_on_input(ctx, entry, profile.first)?;
+        let regions = SurfaceRegions::new(input, &placement, &sketch)?;
+        let mut chosen: Vec<usize> = Vec::with_capacity(profile.regions.len());
+        for (name, &reference) in profile.regions.iter().zip(&profile.region_references) {
+            let r = regions
+                .regions()
+                .iter()
+                .position(|region| region.name == *name)
+                .ok_or(FeatureError::Reference(reference, ReferenceError::Lost))?;
+            if !chosen.contains(&r) {
+                chosen.push(r);
+            }
+        }
+        let creator = ctx.creator().clone();
+        // The sheet stays on the Faces as the start of the tool; its skin at d, in front or behind, is the end.
+        let (mut world, sheets) = regions.sheets(&chosen, |region| {
+            creator.created(Token::Start, vec![region.name.clone()])
+        });
+        let (front, behind) = if self.flip { (0.0, depth) } else { (depth, 0.0) };
+        let end_of = |start: &Name| match start.body() {
+            NameBody::Created { sources, .. } => creator.created(Token::End, sources.clone()),
+            _ => panic!("a Face of the sheet is named as the start of its region"),
+        };
+        let name = |cell: ThickenCell<'_>| match cell {
+            ThickenCell::Front(start) | ThickenCell::Behind(start) => end_of(start),
+            ThickenCell::Side { edge: Some(edge), .. } => {
+                creator.created(Token::Side, regions.entities_on(edge).to_vec())
+            }
+            ThickenCell::Side { edge: None, name } => creator.created(Token::Side, name.into_iter().cloned().collect()),
+        };
+        let solids = ctx.operation(OperationKind::Thicken, |target| {
+            let mut solids = Vec::with_capacity(sheets.len());
+            for sheet in sheets {
+                let start = world
+                    .body(sheet)
+                    .faces()
+                    .next()
+                    .expect("a sheet has a Face")
+                    .name()
+                    .clone();
+                let thickened = world
+                    .thicken(sheet, front, behind, name)
+                    .map_err(|error| thicken_failure(&world, error))?;
+                world.merge_faces_along(&thickened.edges);
+                let body = target.copy_body_from(&world, thickened.body).body;
+                solids.push((body, start));
+            }
+            Ok::<_, FeatureError>(solids)
+        })?;
+        let tools: Vec<Tool> = solids
+            .into_iter()
+            .map(|(body, marker)| Tool {
+                body,
+                marker,
+                regions: profile.regions.clone(),
+            })
+            .collect();
+        operation.apply(ctx, targets, &tools)
+    }
+
+    /// The depth of the Extrude of a Surface Sketch named `sketch`: the length of its one side, which ends at a length
+    /// and starts at the sketch; the extrusion goes along the normals of the Faces, so an option that needs the plane
+    /// of a sketch is refused.
+    ///
+    /// # Errors
+    /// [`SketchError::PlanarOnly`] naming the sketch for two sides, a symmetric extent, an end at an object, a start
+    /// offset from the sketch, a draft or a direction of its own; [`ParameterError::LengthNotPositive`] for a length
+    /// that is not positive and finite.
+    fn depth_on_faces(&self, sketch: &Name) -> Result<f64, FeatureError> {
+        let planar_only = || FeatureError::Sketch(SketchError::PlanarOnly(Some(sketch.clone())));
+        let plain = matches!(self.start, ExtrudeStart::Sketch)
+            && self.draft.is_none()
+            && self.second_draft.is_none()
+            && self.direction.is_none();
+        let (ExtrudeExtent::OneSide(EndCondition::Blind(depth)), true) = (&self.extent, plain) else {
+            return Err(planar_only());
+        };
+        let positive = compare_exact(*depth, 0.0, "a length as given, checked against zero") == Ordering::Greater;
+        if !positive || !depth.is_finite() {
+            return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
+                length: *depth,
+            }));
+        }
+        Ok(*depth)
+    }
+
     /// The regions and the curves of the profile, all of one sketch ([`resolve_profile`]).
     fn resolve_profile(&self, ctx: &mut Regeneration<'_>) -> Result<ProfileNames, FeatureError> {
-        resolve_profile(ctx, 0..self.profile.len(), &self.result)
+        let on_faces = match self.result {
+            ProfileResult::Solid(_) => OnFaces::Regions,
+            ProfileResult::Surface => OnFaces::Refused,
+        };
+        resolve_profile(ctx, 0..self.profile.len(), &self.result, on_faces)
     }
 
     /// Where the lengths of the extent lie in `ctx`'s input ([`crate::Feature::parameter_locations`]): each on the line
@@ -700,7 +826,9 @@ impl ExtrudeFeature {
     /// of [`ExtrudeFeature::regenerate`], so that the point at a length lies on the plane where that side ends:
     /// `OneSide` a blind end as [`FeatureParameter::Extent`] along n; `TwoSides` a blind first end along n and a blind
     /// second end against it; `Symmetric` the total length along n at half the rate, the end of the side along n. An
-    /// end up to a vertex, a face or a body, up to the next body or through all has no length and no location.
+    /// end up to a vertex, a face or a body, up to the next body or through all has no length and no location. The
+    /// depth of the Extrude of a Surface Sketch lies along the normal of its Faces, the way the extrusion goes, at the
+    /// middle of the first lane of the first Face of its first region: on the region, where the end lies above it.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a region, a curve or the object of the direction;
@@ -711,6 +839,25 @@ impl ExtrudeFeature {
     /// resolution of the direction.
     pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
         let profile = self.resolve_profile(ctx)?;
+        if let Some(regions) = ctx.input().sketch_at(profile.sketch).regions_on_faces() {
+            let blind = matches!(self.extent, ExtrudeExtent::OneSide(EndCondition::Blind(_)));
+            let region = regions
+                .regions()
+                .iter()
+                .find(|r| profile.regions.first() == Some(&r.name));
+            let (Some(region), true) = (region, blind) else {
+                return Ok(Vec::new());
+            };
+            let face = regions.world().face(region.faces[0].0);
+            let lane = face.lanes().next().expect("a Face of a region has a lane");
+            let (t0, t1) = lane.range();
+            let uv = lane.pcurve().eval((t0 + t1) / 2.0);
+            let normal = if self.flip { -face.normal(uv) } else { face.normal(uv) };
+            return Ok(vec![ParameterLocation {
+                parameter: FeatureParameter::Extent,
+                geometry: ParameterGeometry::linear(face.point(uv), normal, 1.0),
+            }]);
+        }
         let frame = *ctx.input().sketch_at(profile.sketch).sketch.frame();
         let normal = self.course(ctx, &frame, &profile.all())?.direction;
         let origin = self
@@ -2034,4 +2181,19 @@ fn named_copy(ctx: &mut Regeneration<'_>, body: BodyId, motion: Option<&Transfor
         world.face_mut(face).set_name(name.clone());
     }
     copy
+}
+
+/// The failure of Thicken `error` in `world`, with the objects it names there ([`skin_objects`]).
+fn thicken_failure(world: &World, error: ThickenError) -> FeatureError {
+    let objects = match error {
+        ThickenError::Skin(error) => skin_objects(world, error),
+        ThickenError::SideFails(edge) => world.edge_name(edge).into_iter().collect(),
+        ThickenError::SidesDoNotClose(vertex) => world.vertex_name(vertex).into_iter().collect(),
+    };
+    FeatureError::Operation(OperationFailure {
+        operation: OperationKind::Thicken,
+        error: OperationError::Thicken(error),
+        objects,
+        position: None,
+    })
 }

@@ -42,7 +42,7 @@ fn cell(cell: ThickenCell<'_>) -> Name {
     match cell {
         ThickenCell::Front(source) => Name::created(feature, Token::Front, vec![source.clone()]),
         ThickenCell::Behind(source) => Name::created(feature, Token::Back, vec![source.clone()]),
-        ThickenCell::Side(source) => Name::created(feature, Token::Side, source.into_iter().cloned().collect()),
+        ThickenCell::Side { name, .. } => Name::created(feature, Token::Side, name.into_iter().cloned().collect()),
     }
 }
 
@@ -169,6 +169,45 @@ fn a_disc_thickens_into_a_cylinder() {
         .filter(|f| matches!(f.surface(), Surface::Cylinder(c) if near(c.radius(), 5.0)))
         .count();
     assert_eq!((world.body(solid).faces().count(), round), (3, 1));
+}
+
+#[test]
+fn a_disc_whose_rim_starts_and_ends_at_one_vertex_thickens_as_the_disc_with_a_ring() {
+    // The disc of radius 5, its rim split at one point: an edge that starts and ends at one vertex, which no other edge
+    // of the boundary passes. The vertex lies inside the one side face, a band, as on a ring.
+    let mut world = World::new();
+    let disc = sheet(&mut world, &[circle(Vec3::ZERO, 5.0, Direction::Along)]);
+    let rim = world
+        .body(disc)
+        .faces()
+        .next()
+        .expect("a face")
+        .lanes()
+        .next()
+        .expect("a lane")
+        .edge();
+    let (edge, at) = (rim.id(), (rim.t0() + rim.t1()) / 3.0);
+    let vertex = world.add_vertex(pm_geometry::CurveEval::eval(rim.curve(), at), None, None);
+    world.split_edges(&[crate::EdgeSplit { edge, t: at, vertex }]);
+    let rim = world
+        .body(disc)
+        .faces()
+        .next()
+        .expect("a face")
+        .lanes()
+        .next()
+        .expect("a lane")
+        .edge();
+    let ends = (rim.start().map(|v| v.id()), rim.end().map(|v| v.id()));
+    assert!(ends.0.is_some() && ends.0 == ends.1, "{ends:?}");
+    let solid = thickened(&mut world, disc, 2.0, 1.0);
+    assert!(
+        near(volume(&world, solid), PI * 25.0 * 3.0),
+        "{}",
+        volume(&world, solid)
+    );
+    assert_eq!(world.body(solid).faces().count(), 3, "the caps and one band");
+    assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
 }
 
 #[test]

@@ -1,10 +1,14 @@
-//! Copying a body within the world and compacting the world.
+//! Copying a body within the world or from another one, and compacting the world.
 
 use std::collections::BTreeMap;
 
 use pm_arena::{Arena, Id};
 
-use crate::ids::{BodyId, FaceId};
+use pm_geometry::PCurve;
+use pm_naming::Name;
+
+use crate::ids::{BodyId, EdgeId, FaceId, ShellId, VertexId};
+use crate::objects::{BodyKind, Direction, Edge, Face, Vertex};
 use crate::spec::{LaneSpec, LoopSpec};
 use crate::world::World;
 
@@ -19,6 +23,21 @@ pub struct BodyCopy {
     /// Per face of the original its copy.
     pub faces: Vec<(FaceId, FaceId)>,
 }
+
+/// What a copy of a body takes from its world ([`World::copied`]): the kind and the name of the body, its shells, and
+/// the objects of its faces with the IDs they have there, each face with its loops as the edge, the direction and the
+/// curve of every lane.
+struct CopiedBody {
+    kind: BodyKind,
+    name: Name,
+    shells: Vec<ShellId>,
+    vertices: Vec<(VertexId, Vertex)>,
+    edges: Vec<(EdgeId, Edge)>,
+    faces: Vec<CopiedFace>,
+}
+
+/// A face as a copy takes it: its ID, its data and per loop per lane the edge, the direction and the curve.
+type CopiedFace = (FaceId, Face, Vec<Vec<(EdgeId, Direction, PCurve)>>);
 
 impl World {
     /// A new body of the same kind with a copy of every shell, face, loop, lane, edge and vertex of `body`, in the same
@@ -43,47 +62,104 @@ impl World {
     /// # Cost
     /// That of [`World::copy_body`], and a pair of IDs per face.
     pub fn copy_body_mapped(&mut self, body: BodyId) -> BodyCopy {
+        let copied = self.copied(body);
+        self.add_copied(copied)
+    }
+
+    /// A copy in this world of the body `body` of the world `source`, as [`World::copy_body`] makes it within one
+    /// world: the same objects in the same order with the same connections, sharing all geometry, with names, facing,
+    /// direction, blend, smoothness and tolerances. E.g. a body built in a copy of the world, which the world takes
+    /// over without anything else of the copy.
+    ///
+    /// # Returns
+    /// The copy, with the copy of every face of `body`.
+    ///
+    /// # Preconditions
+    /// `body` is a body of `source`.
+    ///
+    /// # Cost
+    /// That of [`World::copy_body`].
+    pub fn copy_body_from(&mut self, source: &World, body: BodyId) -> BodyCopy {
+        let copied = source.copied(body);
+        self.add_copied(copied)
+    }
+
+    /// Everything a copy of `body` takes from this world, read before anything is written: the copy writes into the
+    /// shared arenas only once no other version holds what it reads, so that it copies no nodes for the reading.
+    ///
+    /// # Cost
+    /// That of [`World::copy_body`] without the writing.
+    fn copied(&self, body: BodyId) -> CopiedBody {
         let original = self.bodies.get(body).clone();
         let faces: Vec<FaceId> = self.body(body).faces().map(|f| f.id()).collect();
         let (edges, vertices) = self.edges_and_vertices(&faces);
-        let copy = self.add_body(original.kind, original.name.clone());
+        CopiedBody {
+            kind: original.kind,
+            name: original.name.clone(),
+            shells: original.shells.iter().collect(),
+            vertices: vertices
+                .into_iter()
+                .map(|v| (v, self.vertices.get(v).clone()))
+                .collect(),
+            edges: edges.into_iter().map(|e| (e, self.edges.get(e).clone())).collect(),
+            faces: faces
+                .into_iter()
+                .map(|face| {
+                    let data = self.faces.get(face).clone();
+                    let loops = data
+                        .loops
+                        .iter()
+                        .map(|l| {
+                            self.loops
+                                .get(l)
+                                .lanes
+                                .iter()
+                                .map(|lane| {
+                                    let lane = self.lanes.get(lane);
+                                    (lane.edge, lane.direction, lane.pcurve.clone())
+                                })
+                                .collect()
+                        })
+                        .collect();
+                    (face, data, loops)
+                })
+                .collect(),
+        }
+    }
+
+    /// Adds the copy `copied` read by [`World::copied`] to this world, in the order of [`World::copy_body`].
+    ///
+    /// # Cost
+    /// That of [`World::copy_body`] without the reading.
+    fn add_copied(&mut self, copied: CopiedBody) -> BodyCopy {
+        let copy = self.add_body(copied.kind, copied.name);
         let mut shell_map = BTreeMap::new();
-        for shell in original.shells.iter() {
+        for shell in copied.shells {
             shell_map.insert(shell, self.add_shell(copy));
         }
         let mut vertex_map = BTreeMap::new();
-        for v in vertices {
-            let data = self.vertices.get(v).clone();
+        for (v, data) in copied.vertices {
             vertex_map.insert(v, self.add_vertex(data.point, data.tol, data.name));
         }
         let mut edge_map = BTreeMap::new();
-        for e in edges {
-            let data = self.edges.get(e).clone();
+        for (e, data) in copied.edges {
             let start = data.start.map(|v| vertex_map[&v]);
             let end = data.end.map(|v| vertex_map[&v]);
             let new = self.add_edge(data.curve, data.t0, data.t1, start, end, data.tol, data.name);
             self.edges.get_mut(new).smooth = data.smooth;
             edge_map.insert(e, new);
         }
-        let mut face_map = Vec::with_capacity(faces.len());
-        for face in faces {
-            let data = self.faces.get(face).clone();
-            let loops = data
-                .loops
-                .iter()
-                .map(|l| LoopSpec {
-                    lanes: self
-                        .loops
-                        .get(l)
-                        .lanes
-                        .iter()
-                        .map(|lane| {
-                            let lane = self.lanes.get(lane);
-                            LaneSpec {
-                                edge: edge_map[&lane.edge],
-                                direction: lane.direction,
-                                pcurve: lane.pcurve.clone(),
-                            }
+        let mut face_map = Vec::with_capacity(copied.faces.len());
+        for (face, data, loops) in copied.faces {
+            let loops = loops
+                .into_iter()
+                .map(|lanes| LoopSpec {
+                    lanes: lanes
+                        .into_iter()
+                        .map(|(edge, direction, pcurve)| LaneSpec {
+                            edge: edge_map[&edge],
+                            direction,
+                            pcurve,
                         })
                         .collect(),
                 })

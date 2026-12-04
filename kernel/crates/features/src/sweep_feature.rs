@@ -28,7 +28,7 @@ use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
-    ProfileNames, ProfileResult, Tool, ToolMotion, marker, profile_contours, resolve_profiles, sketch_names,
+    OnFaces, ProfileNames, ProfileResult, Tool, ToolMotion, marker, profile_contours, resolve_profiles, sketch_names,
     sweep_failure, swept_curve_sheets, swept_sheets, swept_tool,
 };
 
@@ -449,7 +449,12 @@ impl SweepFeature {
     /// # Cost
     /// The resolutions and the chains of the edges.
     fn resolve_profile(&self, ctx: &mut Regeneration<'_>) -> Result<Chosen, FeatureError> {
-        let mut chosen = resolve_profiles(ctx, 0..self.profile.len(), self.result.section_kinds())?;
+        let mut chosen = resolve_profiles(
+            ctx,
+            0..self.profile.len(),
+            self.result.section_kinds(),
+            OnFaces::Refused,
+        )?;
         if chosen.edges.is_empty() {
             if chosen.sketches.len() == 1 {
                 return Ok(Chosen::Sketch(chosen.sketches.remove(0)));

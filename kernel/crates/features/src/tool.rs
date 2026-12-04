@@ -515,6 +515,8 @@ pub(crate) struct ProfileNames {
     pub(crate) first: usize,
     /// The names of the regions.
     pub(crate) regions: Vec<Name>,
+    /// Per region the index of the reference that hits it, among the references of the feature.
+    pub(crate) region_references: Vec<usize>,
     /// The names of the curves.
     pub(crate) curves: Vec<Name>,
     /// The curves as entities of the sketch.
@@ -540,6 +542,15 @@ pub(crate) struct ChosenProfile {
     pub(crate) edges: Vec<(EdgeId, usize)>,
 }
 
+/// Whether a profile takes the regions of a Surface Sketch, which lie on its Faces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OnFaces {
+    /// It needs a frame to carry the profile into space: every profile but that of the Extrude of a Surface Sketch.
+    Refused,
+    /// Its regions are taken where they lie, on the Faces: the Extrude of a Surface Sketch as a solid.
+    Regions,
+}
+
 /// The profile of a feature: the references at `indices`, each resolved with [`Need::Many`] to objects of the kinds
 /// `kinds` (regions, entities of a sketch, edges; [`ProfileResult::profile_kinds`] for a profile that is swept), the
 /// objects of sketches grouped by sketch in the order the sketches are first hit, which is the order of the choice,
@@ -551,8 +562,8 @@ pub(crate) struct ChosenProfile {
 /// # Errors
 /// [`FeatureError::Reference`] for a reference that does not resolve, with [`crate::ReferenceError::WrongKind`] for an
 /// object of a kind not in `kinds`, e.g. a curve in the profile of a solid, and for an object of a Surface Sketch,
-/// which lies on its Faces and has no frame to carry a profile into space ([`State::on_faces`]). Every sketch of the
-/// result has a frame.
+/// which lies on its Faces and has no frame to carry a profile into space ([`State::on_faces`]), except a region where
+/// `on_faces` takes them. Every sketch of the result has a frame or lies on Faces where `on_faces` takes regions.
 ///
 /// # Cost
 /// The resolutions, plus O(hits × (sketches + edges)) to group them.
@@ -560,6 +571,7 @@ pub(crate) fn resolve_profiles(
     ctx: &mut Regeneration<'_>,
     indices: std::ops::Range<usize>,
     kinds: &[EntityKind],
+    on_faces: OnFaces,
 ) -> Result<ChosenProfile, FeatureError> {
     let mut groups: Vec<ProfileNames> = Vec::new();
     let mut edges: Vec<(EdgeId, usize)> = Vec::new();
@@ -575,7 +587,8 @@ pub(crate) fn resolve_profiles(
                 }
                 _ => panic!("a reference of a profile resolves to regions, entities of a sketch or edges"),
             };
-            if ctx.input().on_faces(hit) {
+            let taken = on_faces == OnFaces::Regions && matches!(hit, Located::Region(..));
+            if ctx.input().on_faces(hit) && !taken {
                 return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
             }
             let at = match groups.iter().position(|group| group.sketch == sketch) {
@@ -585,6 +598,7 @@ pub(crate) fn resolve_profiles(
                         sketch,
                         first: index,
                         regions: Vec::new(),
+                        region_references: Vec::new(),
                         curves: Vec::new(),
                         entities: Vec::new(),
                     });
@@ -593,7 +607,10 @@ pub(crate) fn resolve_profiles(
             };
             let (name, group) = (ctx.input().name_of(hit), &mut groups[at]);
             match hit {
-                Located::Region(..) => group.regions.push(name),
+                Located::Region(..) => {
+                    group.regions.push(name);
+                    group.region_references.push(index);
+                }
                 Located::SketchEntity(_, entity) if !group.entities.contains(&entity) => {
                     group.entities.push(entity);
                     group.curves.push(name);
@@ -609,7 +626,7 @@ pub(crate) fn resolve_profiles(
 }
 
 /// The profile of a feature that sweeps it and builds `result`: the references at `indices`
-/// ([`resolve_profiles`]), all of one sketch.
+/// ([`resolve_profiles`], taking the regions of a Surface Sketch as `on_faces` says), all of one sketch.
 ///
 /// # Preconditions
 /// At least one reference at `indices`.
@@ -617,7 +634,7 @@ pub(crate) fn resolve_profiles(
 /// # Errors
 /// Those of [`resolve_profiles`]; [`ParameterError::ProfileFromDifferentSketches`] if the regions and curves lie in
 /// more than one sketch; [`ParameterError::ProfileInSpace`] if they are curves of a spatial sketch: what extrudes
-/// or revolves a profile takes its plane from the sketch. The sketch of the profile lies in a plane.
+/// or revolves a profile takes its plane from the sketch. The sketch of the profile lies in a plane, or on Faces.
 ///
 /// # Cost
 /// The resolutions.
@@ -625,8 +642,9 @@ pub(crate) fn resolve_profile(
     ctx: &mut Regeneration<'_>,
     indices: std::ops::Range<usize>,
     result: &ProfileResult,
+    on_faces: OnFaces,
 ) -> Result<ProfileNames, FeatureError> {
-    let chosen = resolve_profiles(ctx, indices, result.profile_kinds())?;
+    let chosen = resolve_profiles(ctx, indices, result.profile_kinds(), on_faces)?;
     assert!(
         chosen.edges.is_empty(),
         "the profile of a sweep holds regions and curves of sketches only"

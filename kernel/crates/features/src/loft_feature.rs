@@ -29,7 +29,9 @@ use crate::feature::FeatureHeader;
 use crate::plane_choice::PointChoice;
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
-use crate::tool::{ProfileNames, ProfileResult, Tool, marker, profile_contours, profile_sheet, resolve_profiles};
+use crate::tool::{
+    OnFaces, ProfileNames, ProfileResult, Tool, marker, profile_contours, profile_sheet, resolve_profiles,
+};
 
 /// The smallest number of sections of a loft: a first and a last, a point among them.
 const MIN_SECTIONS: usize = 2;
@@ -657,7 +659,12 @@ impl LoftFeature {
     /// # Cost
     /// The resolution of the profile, the profiles of the sketches and the chains of the edges.
     fn sections(&self, ctx: &mut Regeneration<'_>) -> Result<Sections, FeatureError> {
-        let chosen = resolve_profiles(ctx, 0..self.profile.len(), self.result.section_kinds())?;
+        let chosen = resolve_profiles(
+            ctx,
+            0..self.profile.len(),
+            self.result.section_kinds(),
+            OnFaces::Refused,
+        )?;
         let names = |references: &[usize]| -> Vec<Name> {
             references.iter().map(|&r| self.profile[r].name().clone()).collect()
         };

@@ -4,9 +4,10 @@
 use pm_naming::{EntityKind, Name, Reference, Token};
 
 use crate::error::{FeatureError, OperationKind, ParameterError};
-use crate::feature::{Feature, FeatureHeader};
+use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
+use crate::sketch_feature::laid_on_input;
 use crate::surface_regions::SurfaceRegions;
 
 /// The Faces of a Surface Sketch split along its curves.
@@ -78,10 +79,8 @@ impl SplitLineFeature {
     /// Regenerates the feature:
     ///
     /// 1. **Resolving** the sketch with [`Need::One`]; it is a Surface Sketch.
-    /// 2. **The Faces:** the references of the sketch's Faces resolve in the input of this feature, and the Faces are
-    ///    laid flat again from the same origin ([`crate::SketchFeature::placed_on`]); the solved sketch is carried onto
-    ///    them ([`pm_sketch::Sketch::laid_on`]). Where nothing changed the Faces between the sketch and this feature,
-    ///    that is the sketch's own placement, and its regions are those of the sketch.
+    /// 2. **The Faces** as they are in the input of this feature ([`laid_on_input`]): where nothing changed them
+    ///    between the sketch and this feature, the sketch's own placement, and its regions are those of the sketch.
     /// 3. **Splitting** ([`SurfaceRegions::split`]): the curves between two different regions of the sketch are
     ///    imprinted into the Faces; a curve with an end inside the Faces, and one on an Edge of the Faces, splits
     ///    nothing.
@@ -109,20 +108,7 @@ impl SplitLineFeature {
         if entry.faces().is_none() {
             return Err(FeatureError::Reference(0, ReferenceError::WrongKind));
         }
-        let feature = ctx
-            .earlier()
-            .iter()
-            .find_map(|feature| match feature {
-                Feature::Sketch(sketch) if sketch.header().name() == &entry.name => Some(sketch),
-                _ => None,
-            })
-            .expect("a sketch of the input state was placed by an earlier sketch feature of its name");
-        let (frame, placement) = feature.placed_on(input).map_err(|error| match error {
-            FeatureError::Reference(_, error) => FeatureError::Reference(0, error),
-            error => error,
-        })?;
-        let placement = placement.expect("a sketch on Faces is laid on them");
-        let sketch = entry.sketch.laid_on(frame, placement.clone());
+        let (placement, sketch) = laid_on_input(ctx, entry, 0)?;
         let creator = ctx.creator().clone();
         let split = ctx.operation(OperationKind::Imprint, |world| {
             let edges = SurfaceRegions::split(world, input, &placement, &sketch)?;

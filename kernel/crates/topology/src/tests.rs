@@ -1221,6 +1221,32 @@ fn a_mapped_copy_pairs_every_face_with_its_copy() {
 }
 
 #[test]
+fn a_copy_from_another_world_takes_over_the_body_and_nothing_else() {
+    let mut source = World::new();
+    let first = cube(&mut source, 1);
+    let second = cube_at(&mut source, 2, Vec3::new(5.0, 0.0, 0.0));
+    name_all(&mut source);
+    let mut world = World::new();
+    let copy = world.copy_body_from(&source, second);
+    assert_eq!(world.bodies().iter().count(), 1);
+    assert_eq!(
+        (world.faces().live(), world.edges().live(), world.vertices().live()),
+        (6, 12, 8)
+    );
+    assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+    for &(old, new) in &copy.faces {
+        assert_eq!(world.face(new).body().id(), copy.body);
+        assert_eq!(source.face(old).name(), world.face(new).name());
+        assert_eq!(source.face(old).surface(), world.face(new).surface());
+        assert_eq!(source.face(old).body().id(), second);
+    }
+    assert_eq!(world.body(copy.body).name(), source.body(second).name());
+    assert_ne!(source.body(first).name(), world.body(copy.body).name());
+    // The source is left as it was.
+    assert_eq!(source.faces().live(), 12);
+}
+
+#[test]
 fn reversing_a_shell_flips_facing_loops_and_directions() {
     let mut world = World::new();
     let body = cube(&mut world, 1);

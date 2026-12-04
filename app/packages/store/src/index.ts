@@ -128,6 +128,7 @@ export {
   basePlanesOf,
   bodyNames,
   isReady,
+  isSurfaceSketch,
   markedErrors,
   type PlacedFeature,
   selectedFeature,
@@ -135,6 +136,7 @@ export {
   type SketchStatus,
   sketchHolds,
   sketchStatus,
+  surfaceSketchOfRegion,
 } from './selectors';
 export {
   named,

@@ -199,6 +199,8 @@ mod spline_tests;
 #[cfg(test)]
 mod split_line_tests;
 #[cfg(test)]
+mod surface_extrude_tests;
+#[cfg(test)]
 mod surface_regions_tests;
 #[cfg(test)]
 mod surface_sketch_tests;

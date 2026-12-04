@@ -1,9 +1,19 @@
-import type { BasePlaneView, ErrorView, FeatureView, PartView, Revived } from '@purrametric/protocol';
+import {
+  type BasePlaneView,
+  composeView,
+  EMPTY_VIEW,
+  EMPTY_VIEWS,
+  type ErrorView,
+  type FeatureView,
+  type PartView,
+  type Revived,
+} from '@purrametric/protocol';
+import { change } from '@purrametric/protocol/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { Connection } from './app-store';
 import { type Mode, MODEL_MODE, type PreviewState } from './mode';
-import { basePlanesOf, markedErrors } from './selectors';
+import { basePlanesOf, isSurfaceSketch, markedErrors, surfaceSketchOfRegion } from './selectors';
 
 describe('basePlanesOf', () => {
   it('gives the base planes of the handshake once the session is ready', () => {
@@ -148,5 +158,68 @@ describe('markedErrors', () => {
 
   it('marks nothing while a sketch is open', () => {
     expect(markedErrors({ mode: { kind: 'sketch', feature: 1 }, part, hover: 2, selection: [3] })).toEqual([]);
+  });
+});
+
+/** A feature of the tree named `name` with `spec`, computed. */
+function row(name: number, spec: Revived<FeatureView>['spec']): Revived<FeatureView> {
+  return {
+    name,
+    spec,
+    suppressed: false,
+    hidden: false,
+    consumedBy: null,
+    status: { type: 'ok' },
+    warnings: [],
+  };
+}
+
+/** A sketch of the view named `feature` with a region named `region`. */
+function sketchWithRegion(feature: number, region: number) {
+  return {
+    feature,
+    pieces: [],
+    frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const,
+    curves: [],
+    points: [],
+    regions: [
+      {
+        name: region,
+        positions: new Float32Array(0),
+        triangles: new Uint32Array(0),
+        inSketchProfile: false,
+        laid: null,
+      },
+    ],
+  };
+}
+
+describe('the Surface Sketches of the part', () => {
+  const part: Revived<PartView> = {
+    features: [
+      row(20, { type: 'surfaceSketch', faces: [1], origin: { type: 'near', face: 0, point: [0, 0, 0] } }),
+      row(30, { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false }),
+    ],
+    rollback: 2,
+    canUndo: false,
+    canRedo: false,
+    appearance: { part: null, features: [], faces: [] },
+  };
+  const views = {
+    ...EMPTY_VIEWS,
+    Main: composeView(EMPTY_VIEW, change({ sketches: [sketchWithRegion(20, 21), sketchWithRegion(30, 31)] })),
+  };
+  const state = { mode: MODEL_MODE, views, part };
+
+  it('are the features that lie on Faces', () => {
+    expect(isSurfaceSketch(state, 20)).toBe(true);
+    expect(isSurfaceSketch(state, 30)).toBe(false);
+    expect(isSurfaceSketch({ part: null }, 20)).toBe(false);
+  });
+
+  it('hold the regions of their own, not those of a sketch in a plane', () => {
+    expect(surfaceSketchOfRegion(state, 21)).toBe(20);
+    expect(surfaceSketchOfRegion(state, 31)).toBeNull();
+    expect(surfaceSketchOfRegion(state, 20)).toBeNull();
   });
 });

@@ -10,6 +10,7 @@
 //! | a face | two faces, one per skin; the one behind faces the other way. For a skin at 0 it is the face of the sheet itself |
 //! | a boundary edge | a side face between its two images |
 //! | a vertex of the boundary | an edge between its two images: the line between them, which has to lie on both side faces beside it |
+//! | a vertex of the boundary that only one edge passes, which starts and ends at it | nothing of its own: it lies inside the one side face of that edge, a band between its two images as for a ring |
 //! | a vertex of the boundary that splits in one skin | a line to each of its points, a cone per new edge of them |
 //! | an edge or a vertex inside | nothing of its own: both skins have it |
 //!
@@ -52,7 +53,7 @@ pub enum ThickenError {
     /// not close there with a straight edge.
     SidesDoNotClose(VertexId),
     /// The side face at the boundary edge cannot be built: the ruled surface along it has no fit, an image of the edge
-    /// does not lie on it, or the edge starts and ends at one vertex.
+    /// does not lie on it, or the edge starts and ends at one vertex that another edge of the boundary passes as well.
     SideFails(EdgeId),
 }
 
@@ -63,8 +64,14 @@ pub enum ThickenCell<'a> {
     Front(&'a Name),
     /// The face behind the face of this name.
     Behind(&'a Name),
-    /// The side face at the boundary edge of this name, if it has one.
-    Side(Option<&'a Name>),
+    /// A side face: at the boundary edge `edge` of the sheet, with its name if it has one; where no boundary edge
+    /// carries it (a step in a skin, the cone at a vertex that splits), at the edge of this name if there is one.
+    Side {
+        /// The boundary edge of the sheet the side stands on; none for a step or a cone.
+        edge: Option<EdgeId>,
+        /// The name of the edge, if it has one.
+        name: Option<&'a Name>,
+    },
 }
 
 /// A sheet thickened by [`crate::OperationsWorld::thicken`].
@@ -154,12 +161,21 @@ type Line = (VertexId, [usize; 2]);
 /// # Errors
 /// [`ThickenError::SidesDoNotClose`] where a line between the images of a vertex lies off the side by more than the
 /// tolerance; [`ThickenError::SideFails`] where the side faces no side of the sheet, or the edge starts and ends at one
-/// vertex.
+/// vertex that another edge of the boundary passes as well.
 fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Result<SidePlan, ThickenError> {
     let edge = lane.edge();
     let fails = ThickenError::SideFails(edge.id());
     let ends = match (edge.start(), edge.end()) {
-        (Some(start), Some(end)) if start.id() == end.id() => return Err(fails),
+        // A vertex no other edge of the boundary passes lies inside the one side of the edge, which is a band.
+        (Some(start), Some(end)) if start.id() == end.id() => {
+            let alone = start
+                .edges()
+                .all(|other| other.id() == edge.id() || other.lanes().count() != 1);
+            if !alone {
+                return Err(fails);
+            }
+            None
+        }
         (Some(start), Some(end)) => Some([start.id(), end.id()]),
         _ => None,
     };
@@ -415,7 +431,10 @@ pub(crate) fn thicken(
                     SkinCell::Body => body_name.clone(),
                     SkinCell::Face(source) if k == 0 => name(ThickenCell::Front(source)),
                     SkinCell::Face(source) => name(ThickenCell::Behind(source)),
-                    SkinCell::Step(source) => name(ThickenCell::Side(source)),
+                    SkinCell::Step(source) => name(ThickenCell::Side {
+                        edge: None,
+                        name: source,
+                    }),
                 })
             })
         })
@@ -531,7 +550,10 @@ pub(crate) fn thicken(
             shell,
             side.surface,
             side.facing,
-            name(ThickenCell::Side(source.as_ref())),
+            name(ThickenCell::Side {
+                edge: Some(side.edge),
+                name: source.as_ref(),
+            }),
             None,
             loops,
         );
@@ -608,7 +630,7 @@ pub(crate) fn thicken(
             shell,
             cone.surface,
             facing,
-            name(ThickenCell::Side(None)),
+            name(ThickenCell::Side { edge: None, name: None }),
             None,
             vec![LoopSpec { lanes }],
         );

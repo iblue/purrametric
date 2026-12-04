@@ -5,7 +5,8 @@
 // (a new body, added to, removed from or intersected with bodies of a scope), or sheets from the contours of regions
 // and curves. Cutting is an extrusion that removes, chosen as its operation, and a surface is an extrusion that builds
 // sheets: there is neither a feature nor a command of their own, so that references to the extrusion's faces survive
-// switching between them.
+// switching between them. The regions of a Surface Sketch extrude along the normals of its Faces by a depth: their
+// page offers nothing that needs the plane of a sketch.
 import type {
   Draft,
   EndCondition,
@@ -14,11 +15,11 @@ import type {
   FeatureParameter,
   Revived,
 } from '@purrametric/protocol';
-import type { AppState } from '@purrametric/store';
+import { type AppState, surfaceSketchOfRegion } from '@purrametric/store';
 import type { ReactNode } from 'react';
 
 import { command, inModel, key } from '../commands/command';
-import { useUiContext } from '../context';
+import { useAppState, useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import {
   CheckField,
@@ -363,6 +364,50 @@ export const EXTRUDE_MEASURES: FeatureMeasures<ExtrudeSpec> = {
 
 const PROFILE = profileFields<ExtrudeSpec>();
 
+/**
+ * Whether the profile of the extrusion holds regions of a Surface Sketch, which extrude along the normals of its Faces
+ * (see `onFaces`).
+ *
+ * # Cost
+ * O(profile · (regions of the view's sketches + features)).
+ */
+export function onSurfaceSketch(spec: ExtrudeSpec, state: Pick<AppState, 'mode' | 'views' | 'part'>): boolean {
+  return spec.profile.some((name) => surfaceSketchOfRegion(state, name) !== null);
+}
+
+/**
+ * The parameters of an extrusion of regions of a Surface Sketch: solids of them with the operation they have (see
+ * `withResultKind`), one side by the length the extent has, from the sketch, without drafts and a direction of their
+ * own, which need the plane of a sketch.
+ *
+ * # Preconditions
+ * None.
+ */
+export function onFaces(spec: ExtrudeSpec, state: AppState): ExtrudeSpec {
+  return {
+    ...withResultKind(spec, 'solid', state),
+    extent: { type: 'oneSide', end: { type: 'blind', length: lengthOf(spec.extent) } },
+    start: FROM_SKETCH,
+    draft: null,
+    secondDraft: null,
+    direction: null,
+  };
+}
+
+/** The field `field` of the profile, which makes an extrusion of the regions of a Surface Sketch one (see `onFaces`). */
+function onFacesAfterPick(field: SelectionField<'extrude'>): SelectionField<'extrude'> {
+  return {
+    ...field,
+    pick(spec, hit, state) {
+      const next = field.pick(spec, hit, state);
+      return next !== null && onSurfaceSketch(next, state) ? onFaces(next, state) : next;
+    },
+  };
+}
+
+/** The fields of the profile of solids and of sheets (see `onFacesAfterPick`). */
+const PROFILE_FIELDS = { solid: onFacesAfterPick(PROFILE.solid), surface: onFacesAfterPick(PROFILE.surface) };
+
 const SCOPE: SelectionField<'extrude'> = scopeField<ExtrudeSpec>();
 
 /** The texts of the fields of an end up to an object, by its kind: the label per end, and the hint. */
@@ -537,7 +582,7 @@ function complete(spec: ExtrudeSpec): boolean {
  * None.
  */
 export function newExtrude(state: AppState, kind: ResultKind): ExtrudeSpec {
-  return {
+  const spec: ExtrudeSpec = {
     type: 'extrude',
     profile: selectedProfile(state, kind),
     extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
@@ -548,6 +593,7 @@ export function newExtrude(state: AppState, kind: ResultKind): ExtrudeSpec {
     secondDraft: null,
     direction: null,
   };
+  return onSurfaceSketch(spec, state) ? onFaces(spec, state) : spec;
 }
 
 /**
@@ -742,11 +788,24 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
   const props = { spec, awaiting, change };
   const atLength = directionShownAtLength(extent, awaiting);
   const direction = <DirectionToggle pressed={spec.flip} change={(flip) => change({ ...spec, flip })} />;
+  const faces = useAppState((state) => onSurfaceSketch(spec, state));
+  if (faces) {
+    // Along the normals of the Faces: the depth and its sense, and what becomes of the solids.
+    return (
+      <>
+        <ProfileSection {...props} fields={PROFILE_FIELDS} kinds={['solid']} changeKind={() => undefined} />
+        <Section title="extrude.depthSection" icon="extrude">
+          <EndEditor {...props} slot="end" choosable={false} leading={direction} />
+        </Section>
+        <OperationSection {...props} scope={SCOPE} />
+      </>
+    );
+  }
   return (
     <>
       <ProfileSection
         {...props}
-        fields={PROFILE}
+        fields={PROFILE_FIELDS}
         changeKind={(result) => {
           // An end up to a body that the draft still awaits is no end of a sheet either.
           const cutting = new Set(END_SLOTS.map((slot) => endFieldId(slot, 'upToBody')));
@@ -814,7 +873,7 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   icon: 'extrude',
   label: 'token.Extrude',
   fields: (spec) => [
-    PROFILE[spec.result.type],
+    PROFILE_FIELDS[spec.result.type],
     ...END_SLOTS.flatMap((slot) => PICKED_ENDS.map((kind) => END_FIELDS[slot][kind])),
     DIRECTION,
     SCOPE,

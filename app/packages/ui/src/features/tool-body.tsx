@@ -303,6 +303,8 @@ interface ProfileSectionProps<S extends ProfileSpec> extends ToolSectionProps<S>
   readonly changeKind: (kind: ResultKind) => void;
   /** The title of the section; by default the profile. */
   readonly title?: MessageKey;
+  /** What the feature can build of this profile; both kinds by default. */
+  readonly kinds?: readonly ResultKind[];
 }
 
 /**
@@ -316,10 +318,13 @@ export function ProfileSection<S extends ProfileSpec>({
   fields,
   changeKind,
   title = 'toolBody.regionsSection',
+  kinds,
 }: ProfileSectionProps<S>) {
+  const options =
+    kinds === undefined ? RESULT_OPTIONS : RESULT_OPTIONS.filter((option) => kinds.includes(option.value));
   return (
     <Section title={title} icon="sketch">
-      <IconSelectField label="toolBody.result" value={spec.result.type} options={RESULT_OPTIONS} change={changeKind} />
+      <IconSelectField label="toolBody.result" value={spec.result.type} options={options} change={changeKind} />
       <SelectionBox field={fields[spec.result.type]} spec={spec} change={change} />
     </Section>
   );

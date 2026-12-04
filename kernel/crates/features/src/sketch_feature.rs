@@ -376,6 +376,43 @@ impl SketchFeature {
     }
 }
 
+/// The Surface Sketch `entry` of the input of `ctx`, laid on its Faces as they are in that input: the references of its
+/// Faces resolved there and laid flat again from its origin ([`SketchFeature::placed_on`]), and the solved sketch
+/// carried onto them ([`Sketch::laid_on`]). Where nothing changed the Faces between the sketch and the feature that
+/// regenerates, that is the sketch's own placement. For whatever takes the Faces of a Surface Sketch as they are when
+/// it regenerates: Split Line and the Extrude of a Surface Sketch.
+///
+/// # Errors
+/// [`FeatureError::Reference`] with index `reference` where a Face of the sketch does not resolve in the input, with
+/// the error of that Face; those of [`SurfacePlacement::new`] where the Faces cannot be laid flat there.
+///
+/// # Preconditions
+/// `entry` is a sketch of the input of `ctx` that lies on Faces.
+///
+/// # Cost
+/// The resolution of the Faces, [`SurfacePlacement::new`], and carrying the points of the sketch.
+pub(crate) fn laid_on_input(
+    ctx: &Regeneration<'_>,
+    entry: &SketchEntry,
+    reference: usize,
+) -> Result<(Arc<SurfacePlacement>, Sketch), FeatureError> {
+    let feature = ctx
+        .earlier()
+        .iter()
+        .find_map(|feature| match feature {
+            crate::Feature::Sketch(sketch) if sketch.header().name() == &entry.name => Some(sketch),
+            _ => None,
+        })
+        .expect("a sketch of the input state was placed by an earlier sketch feature of its name");
+    let (frame, placement) = feature.placed_on(ctx.input()).map_err(|error| match error {
+        FeatureError::Reference(_, error) => FeatureError::Reference(reference, error),
+        error => error,
+    })?;
+    let placement = placement.expect("a sketch on Faces is laid on them");
+    let sketch = entry.sketch.laid_on(frame, placement.clone());
+    Ok((placement, sketch))
+}
+
 /// The Faces each of the references `faces` resolves to in `input` with [`Need::Many`] (all pieces of a Face split
 /// upstream), in the order of the references: the Faces of a Surface Sketch as [`SurfacePlacement::new`] takes them.
 ///

@@ -15,7 +15,9 @@
 //!    (the ends of edges at one node, the two ends of a closed curve without nodes), so that a node and its copies on
 //!    other turns become one vertex. Two pieces of an edge that meet across a join end at the same point of its Edge;
 //!    two that meet at the cut of turns about a point do not, since the image jumps there. A group keeps the Vertex of
-//!    the Faces among its members, or is a new one; every Edge is split where a piece crosses it.
+//!    the Faces among its members, or is a new one where an Edge ends there; every Edge is split where a piece crosses
+//!    it. The one piece of a closed curve without nodes that crosses no Edge has no start: it is a ring Edge, and its
+//!    ends are no Vertex.
 //! 3. **Edges.** Every piece that lies on no lane is a new Edge on its Face, its Curve the analytic one of its curve in
 //!    the parameter plane wherever one exists ([`PCurve::lane_on`]); pieces of several edges lying on each other on the
 //!    Faces (a curve and the copy of another on another turn) are one Edge. A piece that lies on the image of a lane
@@ -52,7 +54,7 @@ use pm_operations::prelude::*;
 use pm_operations::{EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups};
 use pm_oriented_geometry::faces_space_box;
 use pm_sketch::{Arrangement, ArrangementEdge, Sketch, SketchError};
-use pm_topology::{Direction, EdgeId, FaceId, Facing, VertexId, World};
+use pm_topology::{BodyId, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use crate::error::FeatureError;
 use crate::reference::Located;
@@ -95,6 +97,8 @@ pub struct SurfaceRegions {
     input: World,
     /// The Faces of the placement in `input`, in the order of its patches.
     faces: Vec<FaceId>,
+    /// Per Edge of the imprint that bounds a region, the entities lying on it, sorted, each once.
+    entities: BTreeMap<EdgeId, Vec<Name>>,
 }
 
 /// An entity lying on an Edge of the imprint: its curve among those of the arrangement, and whether it runs the way the
@@ -151,6 +155,7 @@ impl SurfaceRegions {
         inside.extend(imprint.join_pieces.iter().flatten());
         let on_new: BTreeMap<EdgeId, &[Carrier]> = new_edges.iter().map(|n| (n.edge, &n.carriers[..])).collect();
         let mut found: Vec<(Vec<Bound>, Box3)> = Vec::with_capacity(components.len());
+        let mut entities: BTreeMap<EdgeId, Vec<Name>> = BTreeMap::new();
         for (r, members) in components.iter().enumerate() {
             let mut bounds = Vec::new();
             for &i in members {
@@ -171,6 +176,10 @@ impl SurfaceRegions {
                         .filter(|carriers| !carriers.is_empty())
                         .ok_or_else(|| placement.flattening_fails(patch))?;
                     let with = lane.direction() == Direction::Along;
+                    let on = entities.entry(edge).or_default();
+                    on.extend(carriers.iter().map(|c| arrangement.curves[c.curve].name.clone()));
+                    on.sort();
+                    on.dedup();
                     bounds.extend(carriers.iter().map(|c| Bound {
                         entity: arrangement.curves[c.curve].name.clone(),
                         side: if c.along == with {
@@ -204,6 +213,7 @@ impl SurfaceRegions {
             regions,
             input: state.world().clone(),
             faces: imprint.faces,
+            entities,
         })
     }
 
@@ -284,6 +294,52 @@ impl SurfaceRegions {
     pub fn faces(&self) -> &[FaceId] {
         &self.faces
     }
+
+    /// The entities lying on the Edge `edge` of the imprint that bounds a region, sorted, each once; none for any other
+    /// Edge.
+    pub fn entities_on(&self, edge: EdgeId) -> &[Name] {
+        self.entities.get(&edge).map_or(&[], |names| &names[..])
+    }
+
+    /// A copy of the imprint in which the regions `chosen` (indices into [`SurfaceRegions::regions`]) are sheets of
+    /// their own: every other Face of the Bodies of their Faces is deleted, and what remains of a Body is a sheet per
+    /// connected piece ([`OperationsWorld::delete_faces`]), each a region or regions beside each other. Every Face of a
+    /// region is named `face_name(region)`, after which a feature that builds on the regions names what it builds
+    /// from them; the Edges keep their IDs ([`SurfaceRegions::entities_on`]). The regions as pieces of the Faces, e.g.
+    /// for the Extrude of a Surface Sketch.
+    ///
+    /// # Returns
+    /// The copy and the sheets in it.
+    ///
+    /// # Preconditions
+    /// Every index of `chosen` names a region.
+    ///
+    /// # Cost
+    /// A copy of the World (O(1)), the deletion of the other Faces of the Bodies, and a name per Face of the regions.
+    pub fn sheets(&self, chosen: &[usize], face_name: impl Fn(&SurfaceRegion) -> Name) -> (World, Vec<BodyId>) {
+        let mut world = self.world.clone();
+        let kept: BTreeSet<FaceId> = chosen
+            .iter()
+            .flat_map(|&r| self.regions[r].faces.iter().map(|&(face, _)| face))
+            .collect();
+        let bodies: BTreeSet<BodyId> = kept.iter().map(|&face| world.face(face).body().id()).collect();
+        let others: Vec<FaceId> = bodies
+            .iter()
+            .flat_map(|&body| world.body(body).faces().map(|face| face.id()))
+            .filter(|face| !kept.contains(face))
+            .collect();
+        for &r in chosen {
+            let region = &self.regions[r];
+            for &(face, _) in &region.faces {
+                world.face_mut(face).set_name(face_name(region));
+            }
+        }
+        let sheets = match others.is_empty() {
+            true => bodies.into_iter().collect(),
+            false => world.delete_faces(&others),
+        };
+        (world, sheets)
+    }
 }
 
 /// The edges of the arrangement of the solved Surface Sketch `sketch` cut into their pieces on the Faces of
@@ -336,7 +392,8 @@ struct Imprint {
 impl Imprint {
     /// Imprints `pieces`, pieces of the edges of `arrangement` on the Faces of `placement` laid flat on `state`, into
     /// `world`: their ends become Vertices and split the Edges they lie on, those lying on no lane become new Edges of
-    /// their Faces, and those lying on a lane cover it.
+    /// their Faces, and those lying on a lane cover it. The one piece of a closed curve without nodes that crosses no
+    /// Edge is a ring Edge, without a Vertex.
     ///
     /// # Preconditions
     /// `placement` was laid on `state`; `world` is the World of `state` or an unchanged copy of it; every piece lies on
@@ -402,26 +459,33 @@ impl Imprint {
         }
         let groups = PointGroups::new(&members, &links(arrangement, pieces))
             .map_err(|error| crowded(error, &members, arrangement, pieces))?;
-        let vertices: Vec<VertexId> = groups
-            .groups
+        // A piece that is the whole of a closed curve without nodes, crossing no Edge, is a ring: it has no start, so
+        // its ends are no point of the Faces, and its Edge no Vertex.
+        let mut per_edge: BTreeMap<usize, usize> = BTreeMap::new();
+        for (e, _) in pieces {
+            *per_edge.entry(*e).or_default() += 1;
+        }
+        let ring: Vec<bool> = pieces
             .iter()
-            .map(|g| {
-                g.vertex
-                    .unwrap_or_else(|| world.add_vertex(g.position, Some(g.tol), None))
+            .map(|(e, piece)| {
+                let edge = &arrangement.edges[*e];
+                edge.from.is_none() && edge.to.is_none() && per_edge[e] == 1 && piece.ends.iter().all(Option::is_none)
             })
             .collect();
-        let vertex_of = |member: usize| vertices[groups.group_of[member]];
-        let splits: Vec<EdgeSplit> = crossings
-            .iter()
-            .enumerate()
-            .filter_map(|(m, crossing)| {
-                crossing.map(|(edge, t)| EdgeSplit {
-                    edge,
-                    t,
-                    vertex: vertex_of(m),
-                })
-            })
-            .collect();
+        // The Vertex of every group an Edge ends at, made where it is first needed.
+        let mut vertices: Vec<Option<VertexId>> = groups.groups.iter().map(|g| g.vertex).collect();
+        let mut vertex_of = |world: &mut World, member: usize| -> VertexId {
+            let g = groups.group_of[member];
+            let group = &groups.groups[g];
+            *vertices[g].get_or_insert_with(|| world.add_vertex(group.position, Some(group.tol), None))
+        };
+        let mut splits: Vec<EdgeSplit> = Vec::new();
+        for (m, crossing) in crossings.iter().enumerate() {
+            if let Some((edge, t)) = *crossing {
+                let vertex = vertex_of(world, m);
+                splits.push(EdgeSplit { edge, t, vertex });
+            }
+        }
         let pieces_of: BTreeMap<EdgeId, Vec<EdgeId>> = world
             .split_edges(&splits)
             .into_iter()
@@ -467,7 +531,18 @@ impl Imprint {
                 edge_of_piece.push(None);
                 continue;
             }
-            let (start, end) = (vertex_of(2 * i), vertex_of(2 * i + 1));
+            if ring[i] {
+                let edge = world.add_edge(curve, t0, t1, None, None, None, None);
+                edge_of_piece.push(Some(new_edges.len()));
+                new_edges.push(NewEdge {
+                    edge,
+                    patch: piece.patch,
+                    pcurve,
+                    carriers: carried(forward),
+                });
+                continue;
+            }
+            let (start, end) = (vertex_of(world, 2 * i), vertex_of(world, 2 * i + 1));
             let middle = (t0 + t1) / 2.0;
             let lying = new_edges.iter_mut().enumerate().find_map(|(k, n)| {
                 let edge = world.edge(n.edge);

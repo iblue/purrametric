@@ -510,6 +510,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'operation.intersect': 'Schneiden',
   'planeChoice.hint':
     'Eine Grundebene (im Baum oder in der Ansicht), eine ebene Fläche oder eine Referenzebene wählen.',
+  'extrude.depthSection': 'Tiefe entlang der Flächen',
   'extrude.extentSection': 'Richtung',
   'extrude.extent.upToNext': 'Bis nächste',
   'extrude.extent.throughAllBoth': 'Durch alles - beide',

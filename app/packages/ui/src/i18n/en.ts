@@ -491,6 +491,7 @@ export const en = {
   'extent.throughAll': 'Through all',
   'operation.intersect': 'Intersect',
   'planeChoice.hint': 'Pick a base plane (in the tree or the view), a planar face or a construction plane.',
+  'extrude.depthSection': 'Depth along the faces',
   'extrude.extentSection': 'Direction',
   'extrude.extent.upToNext': 'Up to next',
   'extrude.extent.throughAllBoth': 'Through all - both',
