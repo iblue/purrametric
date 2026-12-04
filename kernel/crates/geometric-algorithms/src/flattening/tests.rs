@@ -10,7 +10,7 @@ use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, sin_cos};
 use super::*;
 
 /// A lane over [0, `length`] of the line from `from` in the direction `direction` (unit), run forward or backwards.
-fn lane(from: Vec2, direction: Vec2, length: f64, backwards: bool, join: Option<usize>) -> FlatLane {
+pub(super) fn lane(from: Vec2, direction: Vec2, length: f64, backwards: bool, join: Option<usize>) -> FlatLane {
     FlatLane {
         pcurve: PCurve::Line2(Line2::new(from, direction)),
         range: (0.0, length),
@@ -20,7 +20,7 @@ fn lane(from: Vec2, direction: Vec2, length: f64, backwards: bool, join: Option<
 }
 
 /// The lane from `a` to `b` over [0, 1], forward.
-fn segment(a: Vec2, b: Vec2, join: Option<usize>) -> FlatLane {
+pub(super) fn segment(a: Vec2, b: Vec2, join: Option<usize>) -> FlatLane {
     FlatLane {
         pcurve: PCurve::Line2(Line2::new(a, b - a)),
         range: (0.0, 1.0),
@@ -31,7 +31,7 @@ fn segment(a: Vec2, b: Vec2, join: Option<usize>) -> FlatLane {
 
 /// The lane from `b` to `a`, given as the line from `a` to `b` run backwards: the other side of a join made with
 /// [`segment`] from `a` to `b`.
-fn back(a: Vec2, b: Vec2, join: Option<usize>) -> FlatLane {
+pub(super) fn back(a: Vec2, b: Vec2, join: Option<usize>) -> FlatLane {
     FlatLane {
         backwards: true,
         ..segment(a, b, join)
@@ -39,12 +39,12 @@ fn back(a: Vec2, b: Vec2, join: Option<usize>) -> FlatLane {
 }
 
 /// The plane z = 0 with u along x and v along y.
-fn ground() -> Surface {
+pub(super) fn ground() -> Surface {
     Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")))
 }
 
 /// A patch of `surface` along it, with one loop.
-fn patch(surface: Surface, lanes: Vec<FlatLane>) -> FlatPatch {
+pub(super) fn patch(surface: Surface, lanes: Vec<FlatLane>) -> FlatPatch {
     FlatPatch {
         surface,
         against: false,
@@ -55,7 +55,7 @@ fn patch(surface: Surface, lanes: Vec<FlatLane>) -> FlatPatch {
 
 /// The rectangle [x0, x1] × [y0, y1] of the plane z = 0, counterclockwise from (x0, y0), with the joins of its sides
 /// bottom, right, top and left.
-fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64, joins: [Option<usize>; 4]) -> FlatPatch {
+pub(super) fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64, joins: [Option<usize>; 4]) -> FlatPatch {
     let (a, b, c, d) = (
         Vec2::new(x0, y0),
         Vec2::new(x1, y0),
@@ -74,7 +74,7 @@ fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64, joins: [Option<usize>; 4]) -> F
 }
 
 /// The cylinder of radius `r` about z through the origin, u = 0 along x.
-fn cylinder(r: f64) -> Surface {
+pub(super) fn cylinder(r: f64) -> Surface {
     Surface::Cylinder(Cylinder::new(
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
         r,
@@ -83,7 +83,7 @@ fn cylinder(r: f64) -> Surface {
 
 /// The band of `surface` around its period in u over v ∈ [0, `height`]: the ring at v = 0 forward, the one at
 /// v = `height` backwards.
-fn band(surface: Surface, height: f64) -> FlatPatch {
+pub(super) fn band(surface: Surface, height: f64) -> FlatPatch {
     FlatPatch {
         surface,
         against: false,
@@ -96,7 +96,7 @@ fn band(surface: Surface, height: f64) -> FlatPatch {
 }
 
 /// The cone about z with the radius `r` at v = 0 and the half angle `alpha`, its seam turned by `seam` about z.
-fn cone(r: f64, alpha: f64, seam: f64) -> Surface {
+pub(super) fn cone(r: f64, alpha: f64, seam: f64) -> Surface {
     let (s, c) = sin_cos(seam);
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::new(c, s, 0.0)).expect("a frame");
     Surface::Cone(Cone::new(frame, r, alpha))
@@ -220,10 +220,9 @@ fn a_plate_around_a_drilled_hole_lies_flat_in_one_piece() {
     assert!(beside.on_patch && beside.turn == 0);
 }
 
-#[test]
-fn a_plane_a_fillet_and_a_plane_unroll_into_one_straight_strip() {
-    // The plane z = 0 for x <= 0, a quarter cylinder of radius 1 about the line x = 0, z = -1 along y, and the plane
-    // x = 1 below it: a strip bent down by a right angle.
+/// The plane z = 0 for x <= 0, a quarter cylinder of radius 1 about the line x = 0, z = -1 along y, and the plane
+/// x = 1 below it, each 1 wide along y: a strip bent down by a right angle, flattened from (−1, 0.5) on the plane.
+pub(super) fn strip() -> Flattening {
     let top = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
     let fillet = Surface::Cylinder(Cylinder::new(
         Frame::new(Vec3::new(0.0, 0.0, -1.0), Vec3::Y, Vec3::Z).expect("a frame"),
@@ -274,7 +273,12 @@ fn a_plane_a_fillet_and_a_plane_unroll_into_one_straight_strip() {
         patch: 0,
         uv: Vec2::new(-1.0, 0.5),
     };
-    let flat = Flattening::new(patches, joins, origin).expect("a flattening");
+    Flattening::new(patches, joins, origin).expect("a flattening")
+}
+
+#[test]
+fn a_plane_a_fillet_and_a_plane_unroll_into_one_straight_strip() {
+    let flat = strip();
     assert_eq!(flat.turns(), Turns::None);
     let far = flat.point(2, Vec2::new(1.0, 0.5));
     assert!(
@@ -294,7 +298,7 @@ fn a_plane_a_fillet_and_a_plane_unroll_into_one_straight_strip() {
 }
 
 /// The band of a cylinder of radius 2, one patch winding around it.
-fn cylinder_band(origin_u: f64) -> Flattening {
+pub(super) fn cylinder_band(origin_u: f64) -> Flattening {
     Flattening::new(
         vec![band(cylinder(2.0), 3.0)],
         Vec::new(),
@@ -412,7 +416,7 @@ fn the_turns_of_a_band_do_not_depend_on_where_its_seam_lies() {
 
 /// The band of a cone frustum (radius 1 at v = 0, half angle 0.4, height 2 along the generator), seam turned by
 /// `seam`, the origin at the same point of space for every seam.
-fn cone_band(seam: f64) -> Flattening {
+pub(super) fn cone_band(seam: f64) -> Flattening {
     Flattening::new(
         vec![band(cone(1.0, 0.4, seam), 2.0)],
         Vec::new(),
@@ -479,12 +483,12 @@ fn the_reach_of_turns_about_a_point_is_centred_on_the_origin_not_the_seam() {
     }
 }
 
-#[test]
-fn an_oblique_boundary_on_a_cone_is_fitted_within_the_accuracy() {
-    // A piece of the cone bounded by a line in (u, v) that is no parameter line.
+/// A piece of the cone of [`cone`] bounded by the parallel v = 0 from u = 0 to 1 and two lines in (u, v) that are no
+/// parameter lines, meeting at (0.5, 1.5); flattened from (0.5, 0.5).
+pub(super) fn oblique_cone() -> Flattening {
     let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.5, 1.5));
     let surface = cone(1.0, 0.4, 0.0);
-    let flat = Flattening::new(
+    Flattening::new(
         vec![patch(
             surface,
             vec![segment(a, b, None), segment(b, c, None), segment(c, a, None)],
@@ -495,7 +499,12 @@ fn an_oblique_boundary_on_a_cone_is_fitted_within_the_accuracy() {
             uv: Vec2::new(0.5, 0.5),
         },
     )
-    .expect("a flattening");
+    .expect("a flattening")
+}
+
+#[test]
+fn an_oblique_boundary_on_a_cone_is_fitted_within_the_accuracy() {
+    let flat = oblique_cone();
     let fitted: Vec<&FlatCurve> = flat.boundary().iter().filter(|c| !c.exact).collect();
     assert_eq!(
         fitted.len(),
@@ -734,7 +743,7 @@ fn the_inverse_of_the_map_gives_the_parameters_back() {
 
 /// The patch of `surface` over [u0, u1] × [0, `height`], counterclockwise; its right side (u = u1) a forward lane and
 /// its left side (u = u0) a lane run backwards, with the joins of the bottom, right, top and left sides.
-fn quad(surface: Surface, u0: f64, u1: f64, height: f64, joins: [Option<usize>; 4]) -> FlatPatch {
+pub(super) fn quad(surface: Surface, u0: f64, u1: f64, height: f64, joins: [Option<usize>; 4]) -> FlatPatch {
     let (a, b, c, d) = (
         Vec2::new(u0, 0.0),
         Vec2::new(u1, 0.0),
@@ -753,15 +762,15 @@ fn quad(surface: Surface, u0: f64, u1: f64, height: f64, joins: [Option<usize>; 
 }
 
 /// The join of the right side of patch `a` and the left side of patch `b`, both made with [`quad`].
-fn beside(a: usize, b: usize) -> FlatJoin {
+pub(super) fn beside(a: usize, b: usize) -> FlatJoin {
     FlatJoin {
         sides: [(a, 0, 1), (b, 0, 3)],
     }
 }
 
-#[test]
-fn a_computed_development_joins_a_plane_within_the_resolution() {
-    // A quarter of the extrusion of a circle of radius 2 along z, and the plane y = 2 tangent to it at its end.
+/// A quarter of the extrusion of a circle of radius 2 along z, and the plane y = 2 tangent to it at its end, each 1
+/// high: the extrusion's development is computed. Flattened from (1, 0.5) on the plane.
+pub(super) fn extrusion_and_plane() -> Flattening {
     let circle = pm_geometry::Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0);
     let extrusion = Surface::Extrusion(std::sync::Arc::new(pm_geometry::ExtrusionSurface::new(
         pm_geometry::Curve::Circle(circle),
@@ -774,7 +783,7 @@ fn a_computed_development_joins_a_plane_within_the_resolution() {
         quad(extrusion, 0.0, FRAC_PI_2, 1.0, [None, Some(0), None, None]),
         quad(plane, 0.0, 2.0, 1.0, [None, None, None, Some(0)]),
     ];
-    let flat = Flattening::new(
+    Flattening::new(
         patches,
         vec![beside(0, 1)],
         FlatOrigin {
@@ -782,7 +791,12 @@ fn a_computed_development_joins_a_plane_within_the_resolution() {
             uv: Vec2::new(1.0, 0.5),
         },
     )
-    .expect("a flattening");
+    .expect("a flattening")
+}
+
+#[test]
+fn a_computed_development_joins_a_plane_within_the_resolution() {
+    let flat = extrusion_and_plane();
     assert!(!flat.development(0).is_closed_form());
     // The two images of the join agree within the sum of the resolutions of its sides.
     for i in 0..=10 {

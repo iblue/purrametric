@@ -327,6 +327,90 @@ fn the_image_of_a_curve_is_exact_where_a_kind_represents_it() {
     assert!(computed.image(&line(Vec2::ZERO, Vec2::X)).is_none());
 }
 
+/// Checks that `found` = (curve, scale, shift) is the preimage of `flat` under `development` at points of [t0, t1].
+fn is_preimage(development: &Development, flat: &PCurve, found: &(PCurve, f64, f64), t0: f64, t1: f64) {
+    let (uv, scale, shift) = found;
+    for i in 0..=8 {
+        let t = t0 + (t1 - t0) * f64::from(i) / 8.0;
+        let image = development.point(uv.eval(scale * t + shift));
+        assert!(
+            image.coincides(flat.eval(t), 1e-12),
+            "at {t}: {image:?} against {:?}",
+            flat.eval(t)
+        );
+    }
+}
+
+#[test]
+fn the_preimage_of_a_curve_of_the_flat_is_exact_where_a_kind_represents_it_and_undoes_the_image() {
+    let line = |o: Vec2, d: Vec2| PCurve::Line2(Line2::new(o, d));
+    let frame = Frame2::new(Vec2::new(0.5, 1.0), Vec2::new(0.6, 0.8), Vec2::new(-0.8, 0.6));
+    let flat_circle = PCurve::Circle2(Circle2::new(frame, 0.3));
+    // The plane and the cylinder invert every curve; the preimage of the image is the curve.
+    for development in [Development::Plane, Development::Cylinder { radius: 2.0 }] {
+        for curve in [line(Vec2::new(0.2, 0.1), Vec2::new(0.4, 1.0)), flat_circle.clone()] {
+            let found = development.preimage(&curve, (-1.0, 2.0), Vec2::ZERO).expect("affine");
+            is_preimage(&development, &curve, &found, -1.0, 2.0);
+            let (image, scale, shift) = development.image(&found.0).expect("affine");
+            for t in [-1.0, 0.5, 2.0] {
+                let s = found.1 * t + found.2;
+                assert!(image.eval(scale * s + shift).coincides(curve.eval(t), 1e-12));
+            }
+        }
+    }
+    // On a cone: a line through the apex is a generator on either side of it, running out or in; an arc about the
+    // apex a parallel, either way round; the u of the middle is the one nearest `near`.
+    let cone = Development::Cone {
+        radius: 1.0,
+        sin_half_angle: 0.4,
+    };
+    for (o, d) in [
+        (Vec2::new(3.0, 1.0), Vec2::new(1.5, 0.5)),
+        (Vec2::new(-3.0, 1.0), Vec2::new(1.5, -0.5)),
+    ] {
+        let ray = line(o, d);
+        let found = cone.preimage(&ray, (0.0, 1.0), Vec2::ZERO).expect("a generator");
+        is_preimage(&cone, &ray, &found, 0.0, 1.0);
+        let PCurve::Line2(g) = &found.0 else { panic!("a line") };
+        assert_eq!(g.direction().x, 0.0, "no step in u");
+    }
+    for y in [Vec2::Y, -Vec2::Y] {
+        let arc = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, y), 3.0));
+        for near in [Vec2::ZERO, Vec2::new(16.0, 0.0)] {
+            let found = cone.preimage(&arc, (0.5, 2.0), near).expect("a parallel");
+            is_preimage(&cone, &arc, &found, 0.5, 2.0);
+            let u = found.0.eval(found.1 * 1.25 + found.2).x;
+            assert!((u - near.x).abs() <= std::f64::consts::PI / 0.4, "{u} near {near:?}");
+        }
+    }
+    // A line off the apex by more than the resolution, an arc about another point and a line through the apex over
+    // its range have none; a line off it by less than the resolution is the generator within it.
+    assert!(
+        cone.preimage(&line(Vec2::new(3.0, 1.0), Vec2::new(0.0, 1.0)), (0.0, 1.0), Vec2::ZERO)
+            .is_none()
+    );
+    assert!(cone.preimage(&flat_circle, (0.0, 1.0), Vec2::ZERO).is_none());
+    assert!(
+        cone.preimage(&line(Vec2::new(-1.0, 0.0), Vec2::X), (0.0, 2.0), Vec2::ZERO)
+            .is_none()
+    );
+    let near_apex = line(Vec2::new(3.0, 1.0 + 1e-7), Vec2::new(3.0, 1.0));
+    let found = cone
+        .preimage(&near_apex, (0.0, 1.0), Vec2::ZERO)
+        .expect("a generator within the resolution");
+    for t in [0.0, 1.0] {
+        let image = cone.point(found.0.eval(found.1 * t + found.2));
+        assert!(image.coincides(near_apex.eval(t), LINEAR_RESOLUTION));
+    }
+    let computed =
+        Development::computed(&cylinder_surface(), Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))).expect("computed");
+    assert!(
+        computed
+            .preimage(&line(Vec2::ZERO, Vec2::X), (0.0, 1.0), Vec2::ZERO)
+            .is_none()
+    );
+}
+
 fn cylinder_surface() -> Surface {
     cylinder()
 }

@@ -99,32 +99,37 @@ impl FlatCurve {
         if self.backwards { (b, a) } else { (a, b) }
     }
 
-    /// The image moved by the rigid motion `m`, e.g. its copy on another turn: of the same kind where it keeps its kind
-    /// under the motion ([`PCurve::affine_image`]), otherwise fitted to the moved points.
+    /// The image moved by the rigid motion `m`, e.g. its copy on another turn ([`moved`]).
     ///
     /// # Errors
     /// [`FlatteningError::NotComputed`] naming the patch where the fit fails.
     pub fn moved(&self, m: &Motion2) -> Result<FlatCurve, FlatteningError> {
-        let columns = [m.apply_vector(Vec2::X), m.apply_vector(Vec2::Y)];
-        if let Some((curve, s, h)) = self.curve.affine_image(columns, m.apply(Vec2::ZERO)) {
-            let (curve, s, h) = unit_line(curve, s, h);
-            return Ok(FlatCurve {
-                curve,
-                scale: s * self.scale,
-                shift: s * self.shift + h,
-                ..self.clone()
-            });
-        }
-        let curve = fitted(|t| m.apply(self.point(t)), vec![self.range.0, self.range.1])
-            .ok_or(FlatteningError::NotComputed(self.lane.0))?;
+        let (curve, s, h, exact) =
+            moved(&self.curve, m, self.curve_range()).ok_or(FlatteningError::NotComputed(self.lane.0))?;
         Ok(FlatCurve {
             curve,
-            scale: 1.0,
-            shift: 0.0,
-            exact: false,
+            scale: s * self.scale,
+            shift: s * self.shift + h,
+            exact: exact && self.exact,
             ..self.clone()
         })
     }
+}
+
+/// The curve `curve` over `range` moved by the rigid motion `m`, its parameter t′ = scale · t + shift: of the same kind
+/// where it keeps its kind under the motion ([`PCurve::affine_image`]), a line with a direction of length 1;
+/// otherwise the cubic B-spline fitted to the moved points within [`pm_numerics::FIT_ACCURACY`] over the range.
+///
+/// # Returns
+/// The moved curve, (scale, shift) and whether it is exact; none where the fit fails.
+pub(super) fn moved(curve: &PCurve, m: &Motion2, range: (f64, f64)) -> Option<(PCurve, f64, f64, bool)> {
+    let columns = [m.apply_vector(Vec2::X), m.apply_vector(Vec2::Y)];
+    if let Some((image, s, h)) = curve.affine_image(columns, m.apply(Vec2::ZERO)) {
+        let (image, s, h) = unit_line(image, s, h);
+        return Some((image, s, h, true));
+    }
+    let fit = fitted(|t| m.apply(curve.eval(t)), curve.spans(range.0, range.1))?;
+    Some((fit, 1.0, 0.0, false))
 }
 
 /// The curve with its parameter t′ = scale · t + shift, a line with a direction of length 1 and the parameter that
@@ -148,7 +153,7 @@ fn fitted(exact: impl Fn(f64) -> Vec2, breaks: Vec<f64>) -> Option<PCurve> {
         .map(|(curve, _)| PCurve::Nurbs2(std::sync::Arc::new(curve)))
 }
 
-/// The images of every lane of `patches` that belongs to no join, in the order of the patches, loops and lanes.
+/// The images of every lane of `patches`, in the order of the patches, loops and lanes.
 ///
 /// # Errors
 /// As for [`FlatCurve::of_lane`].
@@ -156,10 +161,8 @@ pub(super) fn flat_curves(patches: &[FlatPatch], maps: &[PatchMap]) -> Result<Ve
     let mut curves = Vec::new();
     for (f, patch) in patches.iter().enumerate() {
         for (l, lanes) in patch.loops.iter().enumerate() {
-            for (i, lane) in lanes.iter().enumerate() {
-                if lane.join.is_none() {
-                    curves.push(FlatCurve::of_lane(patches, maps, (f, l, i))?);
-                }
+            for i in 0..lanes.len() {
+                curves.push(FlatCurve::of_lane(patches, maps, (f, l, i))?);
             }
         }
     }

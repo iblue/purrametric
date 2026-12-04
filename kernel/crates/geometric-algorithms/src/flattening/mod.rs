@@ -28,6 +28,9 @@
 
 mod boundary;
 mod layout;
+mod pieces;
+#[cfg(test)]
+mod pieces_tests;
 mod proof;
 mod region;
 #[cfg(test)]
@@ -41,6 +44,7 @@ use pm_numerics::{Box2, Motion2, Vec2, atan2, compare_exact};
 
 pub use boundary::FlatCurve;
 pub use layout::{JOIN_PARTS, SWEEP_PARTS};
+pub use pieces::{CUT_TOLERANCE, FlatCrossing, FlatPiece, PiecesError};
 pub use proof::{ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, PROBE_DEPTH, PROBE_OFFSET};
 use region::PatchRegion;
 pub use region::REGION_CHORD_SHARE;
@@ -160,7 +164,8 @@ pub struct FlatPlace {
     pub uv: Vec2,
     /// The turn: the point is Rᵗᵘʳⁿ of the point of the main turn.
     pub turn: i32,
-    /// True if the parameters lie on the patch, false beyond it, where the surface continues.
+    /// True if the parameters lie on the patch within the reach, false beyond it or beyond the reach, where the surface
+    /// continues.
     pub on_patch: bool,
 }
 
@@ -212,6 +217,14 @@ impl PatchMap {
         (columns, self.place.apply(Vec2::ZERO))
     }
 
+    /// The linear part and the offset of the inverse of place ∘ mirror, the affine map that takes the plane back into
+    /// the development: the transpose of the orthogonal linear part.
+    fn inverse_affine(&self) -> ([Vec2; 2], Vec2) {
+        let ([a, b], offset) = self.affine();
+        let columns = [Vec2::new(a.x, b.x), Vec2::new(a.y, b.y)];
+        (columns, -(columns[0] * offset.x + columns[1] * offset.y))
+    }
+
     /// Ψ at `p`, near `near`.
     fn parameters(&self, p: Vec2, near: Vec2) -> Option<Vec2> {
         self.development
@@ -251,7 +264,9 @@ pub struct Flattening {
     extent: Box2,
     /// The box of the image of each patch on the main turn.
     boxes: Vec<Box2>,
-    /// The curves of the boundary of the main turn in the plane.
+    /// The images of every lane on the main turn, in the order of the patches, loops and lanes.
+    lanes: Vec<FlatCurve>,
+    /// The curves of the boundary of the main turn in the plane: the images of the lanes that belong to no join.
     boundary: Vec<FlatCurve>,
 }
 
@@ -295,7 +310,12 @@ impl Flattening {
         );
         let regions: Vec<PatchRegion> = patches.iter().map(PatchRegion::new).collect();
         let layout = layout::lay_out(&patches, &joins, &regions, origin)?;
-        let boundary = boundary::flat_curves(&patches, &layout.maps)?;
+        let lanes = boundary::flat_curves(&patches, &layout.maps)?;
+        let boundary = lanes
+            .iter()
+            .filter(|c| patches[c.lane.0].loops[c.lane.1][c.lane.2].join.is_none())
+            .cloned()
+            .collect();
         let flattening = Flattening {
             patches,
             joins,
@@ -304,6 +324,7 @@ impl Flattening {
             turns: layout.turns,
             extent: layout.extent,
             boxes: layout.boxes,
+            lanes,
             boundary,
         };
         proof::prove(&flattening)?;
@@ -328,6 +349,11 @@ impl Flattening {
     /// The box of the main turn in the plane.
     pub fn extent(&self) -> Box2 {
         self.extent
+    }
+
+    /// The images of every lane on the main turn, in the order of the patches, loops and lanes.
+    pub fn lanes(&self) -> &[FlatCurve] {
+        &self.lanes
     }
 
     /// The curves of the boundary of the main turn in the plane: the images of the lanes that belong to no join.
@@ -429,8 +455,8 @@ impl Flattening {
         vec![k, k - 1, k + 1]
     }
 
-    /// The place of the point `p` of the flat: on the turn and patch whose image holds it, or, beyond every patch, on
-    /// the patch nearest it on the nearest turn, where its surface continues.
+    /// The place of the point `p` of the flat: on the turn and patch whose image holds it, or, beyond every patch or
+    /// beyond the reach, on the patch nearest it on the nearest turn, where its surface continues.
     ///
     /// # Parameters
     /// - `p`: the point of the flat.
@@ -474,7 +500,7 @@ impl Flattening {
                     patch: f,
                     uv: reduced,
                     turn: k + periods,
-                    on_patch: self.regions[f].holds(reduced),
+                    on_patch: self.reaches(p) && self.regions[f].holds(reduced),
                 };
                 if place.on_patch {
                     return Some(place);

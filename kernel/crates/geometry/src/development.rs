@@ -31,7 +31,7 @@ use pm_numerics::{
 };
 
 use crate::circle2::Circle2;
-use crate::eval::SurfaceEval;
+use crate::eval::{PCurveEval, SurfaceEval};
 use crate::frame::Frame2;
 use crate::line2::Line2;
 use crate::pcurve::PCurve;
@@ -353,6 +353,112 @@ impl Development {
                 let (y, sign) = if turning { (Vec2::Y, 1.0) } else { (-Vec2::Y, -1.0) };
                 let circle = Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, y), distance);
                 Some((PCurve::Circle2(circle), sign * rate, sign * -sin_half_angle * o.x))
+            }
+            Development::Computed(_) => None,
+        }
+    }
+
+    /// The curve in the parameter plane whose image is the curve `curve` of the development over `range`, where a kind
+    /// of curve represents it, with its parameter up to t′ = scale · t + shift as [`Development::image`] gives it: on
+    /// the plane and the cylinder the affine image under the inverse map; on a cone a line through the image of the
+    /// apex is a generator (a line with no step in u) and an arc about it a parallel (a line with no step in v); every
+    /// other curve, and every curve on a computed development, has none.
+    ///
+    /// On a cone, a line or an arc measured in the plane passes through, or about, the image of the apex only within
+    /// the noise: a line is a generator where it is parallel to the ray from the apex through the middle of its range
+    /// within the linear resolution over half its length (the generator through that middle then lies within the
+    /// resolution of the line over the range), and an arc is a parallel where its centre lies within the linear
+    /// resolution of the apex. Its angle u is the one of the middle of the range nearest `near`.
+    ///
+    /// # Parameters
+    /// - `curve`: the curve in the plane of the development.
+    /// - `range`: the range of `curve` the preimage is needed over.
+    /// - `near`: parameters to stay near, e.g. those of a point on the curve: on a cone the angles of a point repeat
+    ///   with the full turn of the development.
+    ///
+    /// # Returns
+    /// The curve in the parameter plane and (scale, shift); none where no kind represents it, and on a cone for a
+    /// line that reaches the apex over the range.
+    ///
+    /// # Preconditions
+    /// t0 < t1.
+    ///
+    /// # Cost
+    /// As for [`PCurve::affine_image`]; O(1) on a cone.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle2, Development, Frame2, PCurve, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // An arc of radius 3 about the apex of a cone with sin α = 0.5 and the radius 1 at v = 0: the parallel v = 1.
+    /// let cone = Development::Cone { radius: 1.0, sin_half_angle: 0.5 };
+    /// let arc = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 3.0));
+    /// let (parallel, scale, shift) = cone.preimage(&arc, (0.2, 1.0), Vec2::ZERO).expect("an arc about the apex");
+    /// let uv = parallel.eval(scale * 0.6 + shift);
+    /// assert!((uv.y - 1.0).abs() < 1e-12);
+    /// assert!(cone.point(uv).coincides(arc.eval(0.6), 1e-12));
+    /// ```
+    pub fn preimage(&self, curve: &PCurve, (t0, t1): (f64, f64), near: Vec2) -> Option<(PCurve, f64, f64)> {
+        assert!(
+            compare_exact(t0, t1, "the ends of a range as given, checked as the precondition") == Ordering::Less,
+            "a range runs forward, got [{t0}, {t1}]"
+        );
+        match self {
+            Development::Plane => Some((curve.clone(), 1.0, 0.0)),
+            Development::Cylinder { radius } => curve.affine_image([Vec2::new(1.0 / radius, 0.0), Vec2::Y], Vec2::ZERO),
+            Development::Cone { radius, sin_half_angle } => {
+                let apex_distance = radius / sin_half_angle;
+                match curve {
+                    PCurve::Line2(line) => {
+                        let (o, d) = (line.origin(), line.direction());
+                        let middle = curve.eval((t0 + t1) / 2.0);
+                        let ray = middle.normalized()?;
+                        let along = d.normalized()?;
+                        let lever = d.length() * (t1 - t0) / 2.0;
+                        if !along.is_parallel_within(ray, lever, LINEAR_RESOLUTION) {
+                            return None;
+                        }
+                        // The distance from the apex along the generator, positive over the whole range.
+                        let (start, step) = (o.dot(ray), d.dot(ray));
+                        let beyond = |t: f64| {
+                            compare_exact(
+                                start + step * t,
+                                0.0,
+                                "a distance from the apex along the ray of the middle, positive on the side of the \
+                                 range",
+                            ) != Ordering::Greater
+                        };
+                        if beyond(t0) || beyond(t1) {
+                            return None;
+                        }
+                        let u = self.parameters(middle, near)?.x;
+                        let generator = Line2::new(Vec2::new(u, start - apex_distance), Vec2::new(0.0, step));
+                        Some((PCurve::Line2(generator), 1.0, 0.0))
+                    }
+                    PCurve::Circle2(circle) => {
+                        if !circle.frame().origin().coincides(Vec2::ZERO, LINEAR_RESOLUTION) {
+                            return None;
+                        }
+                        let f = circle.frame();
+                        // The angle of the point at t is that of the x axis plus or minus t, as the frame turns.
+                        let turning =
+                            match compare_exact(f.x().cross(f.y()), 0.0, "the orientation of an orthonormal frame, ±1")
+                            {
+                                Ordering::Greater => 1.0,
+                                Ordering::Less | Ordering::Equal => -1.0,
+                            };
+                        let middle = (t0 + t1) / 2.0;
+                        let u = self.parameters(curve.eval(middle), near)?.x;
+                        let rate = -turning / sin_half_angle;
+                        let parallel = Line2::new(
+                            Vec2::new(u - rate * middle, circle.radius() - apex_distance),
+                            Vec2::new(rate, 0.0),
+                        );
+                        Some((PCurve::Line2(parallel), 1.0, 0.0))
+                    }
+                    PCurve::Ellipse2(_) | PCurve::Nurbs2(_) | PCurve::Sinusoid2(_) => None,
+                }
             }
             Development::Computed(_) => None,
         }
