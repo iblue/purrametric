@@ -1,0 +1,607 @@
+//! The placement of a Surface Sketch: the Faces it lies on, checked and laid flat, the frame of the sketch at the
+//! origin, the boundary the sketch derives from them, and the images on the Faces of points and curves of the flat.
+//!
+//! **Patches.** Every resolved Face is a patch of the flattening ([`Flattening`]): its Surface, its loops (the lanes in
+//! the parameter plane over the ranges of their Edges, run as the Face runs them), its facing (a Face against the
+//! normal of its Surface mirrors the flat), and the period its loops wind around. A Face that several references
+//! resolve to counts once, at the first.
+//!
+//! **Joins.** Two lanes of one Edge whose Faces are both patches join them where the Faces join smoothly along the
+//! Edge: by the stored flag of the Edge, or by their normals along it with the size of the Faces as the lever
+//! ([`OrientedLaneRef::meets_smoothly`]), as Thicken decides it. Every other lane bounds the flat.
+//!
+//! **Checks**, in this order: every Face is joined to the Face of the origin through joins (`NotTangent` for the first
+//! that is not, which also covers a Face of another Body); no Face reaches a pole of its Surface at which the Surface
+//! is not smooth (`NoSmoothCover`, the apex of a cone); the flat has a boundary (`NoFlattening` for Faces closed in
+//! themselves); a Face whose loops wind around both periods of its Surface lies on a Surface closed in both
+//! directions, which is never developable (`NotDevelopable`). Then the errors of the flattening, named by their Faces:
+//! a reflection is `NoFlattening` (a sheet without two sides).
+//!
+//! **Frame.** The tangent plane at the origin: its point on the Faces, x along S_u there, z the normal of its Face on
+//! the side the Face faces, so that y = z × x, as the flat lays them out.
+//!
+//! **Boundary.** The images on the main turn of the lanes that join nothing, each the entity of its curve in the flat,
+//! named after its Edge, with the points of its ends named after their Vertices ([`crate::derive::flat_yield`]). A
+//! Vertex that lies at two places of the flat (on both sides of where a band closes) gives a point at each, ranked in
+//! the order the curves meet them. The ends of a ring Edge, which has no Vertices, are named by its start and end.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use pm_face_algorithms::Containment;
+use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{
+    FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPiece, FlatPlace, Flattening, FlatteningError, PiecesError,
+};
+use pm_geometry::{Curve, Frame, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
+use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
+use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance};
+use pm_oriented_geometry::prelude::*;
+use pm_sketch::{Derived, DerivedKey, SurfacePlace};
+use pm_topology::{Direction, FaceId, FaceRef, Facing, LaneId, LaneRef};
+
+use crate::derive::{FlatSource, flat_yield};
+use crate::error::{FeatureError, ParameterError};
+use crate::reference::{Located, ReferenceError};
+use crate::state::State;
+
+/// A Face of a Surface Sketch as its placement keeps it: its name and the reference among the Faces of the placement
+/// it was resolved from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedFace {
+    /// The name of the Face.
+    pub name: Name,
+    /// The index of its reference among the Faces of the placement.
+    pub reference: u32,
+}
+
+/// The piece of the image of a curve of the flat on one Face: the Curve on its Surface, exact where the flattening
+/// gives an exact preimage, the analytic Curve wherever it is one ([`PCurve::analytic_on`]).
+///
+/// Invariant: `t0` < `t1`; the Curve runs along the curve of the flat: its point at t0 + |f| · (s − s0), for s in
+/// `range` = (s0, s1) and f the rate of its parameter over that of the curve of the flat, is the image of the point of
+/// the curve of the flat at s, moved back by the turn, within the accuracy of the fits (up to rounding where `exact`).
+/// Established by [`SurfacePlacement::image`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImagePiece {
+    /// The patch: the index of the Face among [`SurfacePlacement::faces`].
+    pub patch: usize,
+    /// The turn the piece lies on.
+    pub turn: i32,
+    /// The range of the parameter of the curve of the flat.
+    pub range: (f64, f64),
+    /// The Curve on the Face.
+    pub curve: Curve,
+    /// The range of the parameter of `curve`, ascending.
+    pub t0: f64,
+    /// The end of the range of `curve`.
+    pub t1: f64,
+    /// True if the Curve is the exact image; false where it is fitted.
+    pub exact: bool,
+}
+
+/// The Faces of a Surface Sketch laid flat (module doc).
+///
+/// Invariant: one Face per patch of the flattening, in its order; `frame` is the tangent plane at the origin with x
+/// along S_u and z the normal on the side the Face faces; `boundary` holds the images of the lanes of the flattening
+/// that join nothing. Established by [`SurfacePlacement::new`].
+///
+/// # Cost
+/// The flattening, a name and an index per Face, and the boundary yield; shared by the state behind an `Arc`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurfacePlacement {
+    flattening: Flattening,
+    faces: Vec<PlacedFace>,
+    /// The patch of the origin.
+    origin: usize,
+    frame: Frame,
+    boundary: Derived,
+}
+
+impl SurfacePlacement {
+    /// Lays the Faces `faces` of `state` flat from `origin` (module doc).
+    ///
+    /// # Parameters
+    /// - `state`: the state the Faces live in.
+    /// - `faces`: per reference of the placement, the Faces it resolved to.
+    /// - `origin`: the place that goes to (0, 0); its `face` is the index of a reference in `faces`.
+    ///
+    /// # Returns
+    /// The placement.
+    ///
+    /// # Errors
+    /// [`FeatureError::Parameter`] with [`ParameterError::NotTangent`], [`ParameterError::NoSmoothCover`],
+    /// [`ParameterError::NoFlattening`], [`ParameterError::NotDevelopable`],
+    /// [`ParameterError::DevelopmentsDoNotFit`], [`ParameterError::FlatteningOverlaps`] or
+    /// [`ParameterError::FlatteningFails`] (module doc); [`FeatureError::Reference`] with
+    /// [`ReferenceError::Lost`] for the reference of the origin if none of its Faces holds the origin.
+    ///
+    /// # Preconditions
+    /// `origin.face` indexes `faces`; every reference resolved to at least one Face; `origin.uv` lies in the domain of
+    /// the Surface of the Faces of its reference.
+    ///
+    /// # Cost
+    /// O(lanes) to build the patches and joins, a normal comparison per Edge two Faces share without the smooth flag,
+    /// a classification of the origin, a distance per pole of a Surface, and [`Flattening::new`].
+    pub fn new(state: &State, faces: &[Vec<FaceId>], origin: &SurfacePlace) -> Result<SurfacePlacement, FeatureError> {
+        let reference = origin.face as usize;
+        assert!(reference < faces.len(), "the origin lies on a Face of the placement");
+        let world = state.world();
+        let mut placed: Vec<(FaceId, PlacedFace)> = Vec::new();
+        for (r, hits) in faces.iter().enumerate() {
+            assert!(!hits.is_empty(), "every reference of the Faces resolves to a Face");
+            for &face in hits {
+                if placed.iter().all(|(f, _)| *f != face) {
+                    let entry = PlacedFace {
+                        name: world.face(face).name().clone(),
+                        reference: r as u32,
+                    };
+                    placed.push((face, entry));
+                }
+            }
+        }
+        let refs: Vec<FaceRef<'_>> = placed.iter().map(|(f, _)| world.face(*f)).collect();
+        let origin_patch = placed
+            .iter()
+            .position(|(f, p)| {
+                p.reference as usize == reference && !matches!(world.face(*f).classify(origin.uv), Containment::Outside)
+            })
+            .ok_or(FeatureError::Reference(reference, ReferenceError::Lost))?;
+        let lever = refs
+            .iter()
+            .fold(Box3::empty(), |b, f| b.union(&f.space_box()))
+            .diagonal();
+        let (patches, joins) = patches_and_joins(&refs, lever);
+        let names = |patches: &[usize]| -> Vec<Name> {
+            let mut names: Vec<Name> = patches.iter().map(|&f| placed[f].1.name.clone()).collect();
+            names.sort();
+            names.dedup();
+            names
+        };
+        if let Some(f) = unjoined(patches.len(), &joins, origin_patch) {
+            return Err(parameter(ParameterError::NotTangent {
+                face: placed[f].1.name.clone(),
+            }));
+        }
+        for (f, face) in refs.iter().enumerate() {
+            if let Some(point) = rough_pole(*face, lever) {
+                return Err(parameter(ParameterError::NoSmoothCover {
+                    face: placed[f].1.name.clone(),
+                    point,
+                }));
+            }
+        }
+        let all: Vec<usize> = (0..patches.len()).collect();
+        if patches
+            .iter()
+            .all(|p| p.loops.iter().flatten().all(|lane| lane.join.is_some()))
+        {
+            return Err(parameter(ParameterError::NoFlattening(names(&all))));
+        }
+        let doubly: Vec<usize> = (0..patches.len()).filter(|&f| winds_both_ways(refs[f])).collect();
+        if !doubly.is_empty() {
+            return Err(parameter(ParameterError::NotDevelopable(names(&doubly))));
+        }
+        let flat_origin = FlatOrigin {
+            patch: origin_patch,
+            uv: origin.uv,
+        };
+        let flattening = Flattening::new(patches, joins, flat_origin).map_err(|error| match error {
+            FlatteningError::NotDevelopable(patches) => parameter(ParameterError::NotDevelopable(names(&patches))),
+            FlatteningError::DevelopmentsDoNotFit(paths) => parameter(ParameterError::DevelopmentsDoNotFit(
+                paths.iter().map(|path| names(&path.patches)).collect(),
+            )),
+            FlatteningError::Reflects(_) => parameter(ParameterError::NoFlattening(names(&all))),
+            FlatteningError::Overlaps(patches) => parameter(ParameterError::FlatteningOverlaps(names(&patches))),
+            FlatteningError::NotComputed(f) => parameter(ParameterError::FlatteningFails {
+                face: placed[f].1.name.clone(),
+            }),
+        })?;
+        let frame = origin_frame(refs[origin_patch], origin.uv);
+        let boundary = boundary_yield(state, &refs, &flattening)?;
+        Ok(SurfacePlacement {
+            flattening,
+            faces: placed.into_iter().map(|(_, p)| p).collect(),
+            origin: origin_patch,
+            frame,
+            boundary,
+        })
+    }
+
+    /// The place on the Faces of reference `face` among `faces` nearest to `point` (e.g. the point under the pointer
+    /// where the user opened the sketch): of each of its Faces the point of the Surface nearest to `point` over the box
+    /// of its parameters, the nearest of them, and the first where two lie within the linear resolution of each other
+    /// (the pieces of a Face split along an Edge, on one Surface).
+    ///
+    /// # Parameters
+    /// - `state`: the state the Faces lie in.
+    /// - `faces`: per reference among the Faces of the placement, the Faces it resolves to ([`crate::resolve_faces`]).
+    /// - `face`: the index of the reference.
+    /// - `point`: the point, in the coordinates of the part.
+    ///
+    /// # Returns
+    /// The place, with `face` as its Face.
+    ///
+    /// # Preconditions
+    /// `face` indexes `faces`, and its reference resolved to at least one Face of `state`; `point` is finite.
+    ///
+    /// # Cost
+    /// A projection onto the Surface of each Face of the reference.
+    pub fn place_near(state: &State, faces: &[Vec<FaceId>], face: u32, point: Vec3) -> SurfacePlace {
+        assert!(point.is_finite(), "the origin lies near a finite point, not {point:?}");
+        let hits = faces
+            .get(face as usize)
+            .unwrap_or_else(|| panic!("the origin lies on Face {face} of the {} of the placement", faces.len()));
+        let mut nearest: Option<(Vec2, f64)> = None;
+        for &id in hits {
+            let f = state.world().face(id);
+            let (uv, distance) = f.surface().project(point, f.uv_box());
+            let nearer = match nearest {
+                None => true,
+                Some((_, best)) => match compare_with_tolerance(distance, best, LINEAR_RESOLUTION) {
+                    Comparison::Less => true,
+                    // Both hold the point within the resolution: the first is kept.
+                    Comparison::Within | Comparison::Greater => false,
+                },
+            };
+            if nearer {
+                nearest = Some((uv, distance));
+            }
+        }
+        let (uv, _) = nearest.expect("a reference of the Faces resolves to at least one Face");
+        SurfacePlace { face, uv }
+    }
+
+    /// The flattening of the Faces.
+    pub fn flattening(&self) -> &Flattening {
+        &self.flattening
+    }
+
+    /// The Faces, one per patch of the flattening, in its order.
+    pub fn faces(&self) -> &[PlacedFace] {
+        &self.faces
+    }
+
+    /// The frame of the sketch: the tangent plane of the Faces at the origin (module doc).
+    pub fn frame(&self) -> Frame {
+        self.frame
+    }
+
+    /// What the boundary derivation of the sketch yields now (module doc).
+    pub fn boundary(&self) -> &Derived {
+        &self.boundary
+    }
+
+    /// The image of the point `p` of the flat on the Faces: the point of the Surface over its parameters, with its
+    /// place; none where `p` lies beyond the Faces or beyond the reach of the flat.
+    ///
+    /// # Cost
+    /// That of [`Flattening::place_of`] and one evaluation of the Surface.
+    pub fn point(&self, p: Vec2) -> Option<(Vec3, FlatPlace)> {
+        let place = self.flattening.place_of(p, None).filter(|place| place.on_patch)?;
+        let surface = &self.flattening.patches()[place.patch].surface;
+        Some((surface.eval(place.uv.x, place.uv.y), place))
+    }
+
+    /// The image on the Faces of the curve `curve` of the flat over `range`: its pieces on the Faces it crosses, in the
+    /// order along it, cut at the Edges and at the cut ([`Flattening::pieces`]), each the Curve on its Surface, the
+    /// analytic Curve wherever it is one. What lies beyond the Faces has no image.
+    ///
+    /// # Errors
+    /// The error of [`Flattening::pieces`].
+    ///
+    /// # Preconditions
+    /// As for [`Flattening::pieces`].
+    ///
+    /// # Cost
+    /// That of [`Flattening::pieces`], and per piece O(1) for an analytic Curve.
+    pub fn image(&self, curve: &PCurve, range: (f64, f64)) -> Result<Vec<ImagePiece>, PiecesError> {
+        Ok(self
+            .flattening
+            .pieces(curve, range)?
+            .into_iter()
+            .map(|piece| self.image_piece(piece))
+            .collect())
+    }
+
+    /// The image on the Faces of the curve `curve` of the sketch, which lies in the plane z = 0 of its coordinates,
+    /// over [t0, t1]: [`SurfacePlacement::image`] of the curve in the flat.
+    ///
+    /// # Errors
+    /// [`ParameterError::FlatteningFails`] where the image cannot be formed, naming the Face where a piece failed, the
+    /// Face of the origin where no Face is to blame (the copy of the curve on another turn, the cut).
+    ///
+    /// # Preconditions
+    /// The curve lies in z = 0 over [t0, t1], t0 < t1.
+    ///
+    /// # Cost
+    /// That of [`SurfacePlacement::image`].
+    pub fn curve_image(&self, curve: &Curve, t0: f64, t1: f64) -> Result<Vec<ImagePiece>, FeatureError> {
+        let (flat, _) = curve.on_plane(&Plane::new(Frame::WORLD), t0, t1);
+        self.image(&flat, (t0, t1)).map_err(|error| {
+            let patch = match error {
+                PiecesError::NotFitted(f) | PiecesError::NotCut(Some(f)) => f,
+                PiecesError::CopyNotFitted | PiecesError::NotCut(None) => self.origin,
+            };
+            parameter(ParameterError::FlatteningFails {
+                face: self.faces[patch].name.clone(),
+            })
+        })
+    }
+
+    /// The Curve on its Surface of one piece of the flat, run along the curve of the flat.
+    fn image_piece(&self, piece: FlatPiece) -> ImagePiece {
+        let surface = &self.flattening.patches()[piece.patch].surface;
+        let (s0, s1) = piece.range;
+        let (curve, scale, shift) = piece.pcurve.curve_on(surface);
+        // The parameter of the Curve over that of the curve of the flat: t = factor · s + offset.
+        let (factor, offset) = (scale * piece.scale, scale * piece.shift + shift);
+        let (a, b) = (factor * s0 + offset, factor * s1 + offset);
+        let (curve, t0, t1) = match compare_exact(
+            factor,
+            0.0,
+            "the factors of a piece and of its analytic curve are not zero; their sign says whether the Curve runs \
+             against the curve of the flat",
+        ) {
+            Ordering::Less => (curve.reversed(), -a, -b),
+            Ordering::Equal | Ordering::Greater => (curve, a, b),
+        };
+        ImagePiece {
+            patch: piece.patch,
+            turn: piece.turn,
+            range: piece.range,
+            curve,
+            t0,
+            t1,
+            exact: piece.exact,
+        }
+    }
+}
+
+/// The error of a parameter of the feature.
+fn parameter(error: ParameterError) -> FeatureError {
+    FeatureError::Parameter(error)
+}
+
+/// The patches of the Faces `faces` and their joins (module doc), with `lever` for the smoothness of an Edge.
+fn patches_and_joins(faces: &[FaceRef<'_>], lever: f64) -> (Vec<FlatPatch>, Vec<FlatJoin>) {
+    let mut at: BTreeMap<LaneId, (usize, usize, usize)> = BTreeMap::new();
+    let mut patches: Vec<FlatPatch> = faces
+        .iter()
+        .enumerate()
+        .map(|(f, face)| FlatPatch {
+            surface: face.surface().clone(),
+            against: face.facing() == Facing::Inward,
+            loops: face
+                .loops()
+                .enumerate()
+                .map(|(l, lp)| {
+                    lp.lanes()
+                        .enumerate()
+                        .map(|(i, lane)| {
+                            at.insert(lane.id(), (f, l, i));
+                            flat_lane(lane)
+                        })
+                        .collect()
+                })
+                .collect(),
+            winds: winding_axis(*face),
+        })
+        .collect();
+    let mut joins = Vec::new();
+    for face in faces {
+        for lane in face.lanes() {
+            let Some(partner) = lane.partner() else { continue };
+            let (Some(&a), Some(&b)) = (at.get(&lane.id()), at.get(&partner.id())) else {
+                continue;
+            };
+            if a < b && lane.meets_smoothly(partner, lever) {
+                for (f, l, i) in [a, b] {
+                    patches[f].loops[l][i].join = Some(joins.len());
+                }
+                joins.push(FlatJoin { sides: [a, b] });
+            }
+        }
+    }
+    (patches, joins)
+}
+
+/// The lane of a patch for `lane`: its curve in the parameter plane over the range of its Edge, in its direction.
+fn flat_lane(lane: LaneRef<'_>) -> FlatLane {
+    let edge = lane.edge();
+    FlatLane {
+        pcurve: lane.pcurve().clone(),
+        range: (edge.t0(), edge.t1()),
+        backwards: lane.direction() == Direction::Against,
+        join: None,
+    }
+}
+
+/// The direction (0 for u, 1 for v) of a period of the Surface of `face` that its loops wind around, none if they all
+/// close in the parameter plane or wind around both ([`winds_both_ways`]).
+fn winding_axis(face: FaceRef<'_>) -> Option<usize> {
+    let (mut u, mut v) = (false, false);
+    for lp in face.loops() {
+        let (a, b) = lp.winding();
+        u |= a != 0;
+        v |= b != 0;
+    }
+    match (u, v) {
+        (true, false) => Some(0),
+        (false, true) => Some(1),
+        (false, false) | (true, true) => None,
+    }
+}
+
+/// True if the loops of `face` wind around both periods of its Surface.
+fn winds_both_ways(face: FaceRef<'_>) -> bool {
+    let (mut u, mut v) = (false, false);
+    for lp in face.loops() {
+        let (a, b) = lp.winding();
+        u |= a != 0;
+        v |= b != 0;
+    }
+    u && v
+}
+
+/// The first patch, in their order, that the joins do not connect to the patch `origin`; none if all are connected.
+fn unjoined(count: usize, joins: &[FlatJoin], origin: usize) -> Option<usize> {
+    let mut reached = vec![false; count];
+    reached[origin] = true;
+    let mut stack = vec![origin];
+    while let Some(f) = stack.pop() {
+        for join in joins {
+            let [(a, ..), (b, ..)] = join.sides;
+            for (from, to) in [(a, b), (b, a)] {
+                if from == f && !reached[to] {
+                    reached[to] = true;
+                    stack.push(to);
+                }
+            }
+        }
+    }
+    reached.iter().position(|r| !r)
+}
+
+/// The point of a pole of the Surface of `face` that the Face reaches and at which the Surface is not smooth over the
+/// range of the Face along the pole, for the lever `lever` ([`Surface::is_smooth_at_pole`]); none if there is no such
+/// pole. The Face reaches a pole where its distance to the point of the pole lies within the tolerance of its Edges.
+fn rough_pole(face: FaceRef<'_>, lever: f64) -> Option<Vec3> {
+    let surface = face.surface();
+    let poles = surface.poles();
+    if poles.is_empty() {
+        return None;
+    }
+    let region = face.uv_box();
+    poles.into_iter().find_map(|pole| {
+        let along = pole.axis.index();
+        let range = (region.min.component(along), region.max.component(along));
+        if surface.is_smooth_at_pole(&pole, range, lever) {
+            return None;
+        }
+        let uv = region.center().with_component(pole.across(), pole.at);
+        let point = surface.eval(uv.x, uv.y);
+        face.distance_below(point, face.largest_edge_tolerance()).map(|_| point)
+    })
+}
+
+/// The frame at the place `uv` of `face`: the point there, x along S_u, z the normal of the Face (module doc).
+fn origin_frame(face: FaceRef<'_>, uv: Vec2) -> Frame {
+    let surface = face.surface();
+    let along = surface
+        .derivatives(uv.x, uv.y, 1)
+        .at(1, 0)
+        .normalized()
+        .expect("S_u does not vanish at the origin, which lies on no pole of a Face that reaches one");
+    Frame::new(surface.eval(uv.x, uv.y), face.normal(uv), along)
+        .expect("S_u lies in the tangent plane, across the normal")
+}
+
+/// What the boundary derivation yields from the boundary of `flattening`, whose patches are `faces` (module doc).
+///
+/// # Errors
+/// [`FeatureError::Parameter`] with the error of [`flat_yield`].
+fn boundary_yield(state: &State, faces: &[FaceRef<'_>], flattening: &Flattening) -> Result<Derived, FeatureError> {
+    let plane = Surface::Plane(Plane::new(Frame::WORLD));
+    let mut places = VertexPlaces::default();
+    let mut sources = Vec::new();
+    for image in flattening.boundary() {
+        let (f, l, i) = image.lane;
+        let lane = faces[f].loop_at(l).lanes().nth(i).expect("a lane of its loop");
+        let edge = lane.edge();
+        let name = state.name_of(Located::Edge(edge.id()));
+        let (s0, s1) = (
+            image.scale * image.range.0 + image.shift,
+            image.scale * image.range.1 + image.shift,
+        );
+        let (start, end) = (image.curve.eval(s0), image.curve.eval(s1));
+        let ends = match (edge.start(), edge.end()) {
+            (Some(a), Some(b)) => Some([
+                (places.key(state.name_of(Located::Vertex(a.id())), start), start),
+                (places.key(state.name_of(Located::Vertex(b.id())), end), end),
+            ]),
+            _ if start.coincides(end, LINEAR_RESOLUTION) => None,
+            _ => Some([
+                (DerivedKey::new(Token::Start, vec![name.clone()]), start),
+                (DerivedKey::new(Token::End, vec![name.clone()]), end),
+            ]),
+        };
+        let (curve, scale, shift) = image
+            .curve
+            .analytic_on(&plane)
+            .expect("a curve of the flat is a line, a conic or a NURBS curve, each a Curve of the plane it lies in");
+        let (a, b) = (scale * s0 + shift, scale * s1 + shift);
+        let (t0, t1) = match compare_exact(
+            scale,
+            0.0,
+            "the factor of an analytic curve is not zero; its sign says whether the curve runs against the image",
+        ) {
+            Ordering::Less => (b, a),
+            Ordering::Equal | Ordering::Greater => (a, b),
+        };
+        sources.push(FlatSource {
+            name,
+            curve,
+            t0,
+            t1,
+            ends: ends.map(|ends| ends.map(|(key, at)| (key, at.with_z(0.0)))),
+        });
+    }
+    for source in &mut sources {
+        if let Some(ends) = &mut source.ends {
+            for (key, _) in ends.iter_mut() {
+                places.rank(key);
+            }
+        }
+    }
+    flat_yield(sources).map_err(FeatureError::Parameter)
+}
+
+/// The places in the flat at which the boundary meets each Vertex, to tell the points of a Vertex at two places apart.
+#[derive(Default)]
+struct VertexPlaces {
+    /// Per Vertex its name and its distinct places, in the order they were met.
+    seen: Vec<(Name, Vec<Vec2>)>,
+}
+
+impl VertexPlaces {
+    /// The key of the point of `vertex` at `at`, ranked provisionally by the index of the place among those of the
+    /// Vertex met so far ([`VertexPlaces::rank`] gives the final rank).
+    fn key(&mut self, vertex: Name, at: Vec2) -> DerivedKey {
+        let index = match self.seen.iter().position(|(n, _)| *n == vertex) {
+            Some(i) => i,
+            None => {
+                self.seen.push((vertex.clone(), Vec::new()));
+                self.seen.len() - 1
+            }
+        };
+        let places = &mut self.seen[index].1;
+        let rank = match places.iter().position(|p| p.coincides(at, LINEAR_RESOLUTION)) {
+            Some(k) => k,
+            None => {
+                places.push(at);
+                places.len() - 1
+            }
+        };
+        DerivedKey {
+            role: Token::Projected,
+            sources: vec![vertex],
+            rank: rank as u32,
+        }
+    }
+
+    /// Turns a provisional key of [`VertexPlaces::key`] into the final one: unranked for a Vertex at one place, ranked
+    /// from [`FIRST_NUMBER`] on for one at several. Leaves the keys of the ends of a ring alone.
+    fn rank(&self, key: &mut DerivedKey) {
+        if key.role != Token::Projected {
+            return;
+        }
+        let places = self
+            .seen
+            .iter()
+            .find(|(n, _)| key.sources.first() == Some(n))
+            .map_or(1, |(_, places)| places.len());
+        key.rank = if places == 1 { NO_RANK } else { FIRST_NUMBER + key.rank };
+    }
+}

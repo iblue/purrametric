@@ -130,7 +130,9 @@ impl Seed {
     /// operation is `Add` and all of them are sheets, which it knits, and those of
     /// [`ToolOperation::resolve_scope_bodies`]; [`ParameterError::SeedNotBefore`] for a feature that is
     /// not before the one of `ctx`; [`ParameterError::NotPatternable`] for a feature that changes no body or has
-    /// nothing that moves with a copy (no sketch and no object of an earlier seed feature).
+    /// nothing that moves with a copy (no sketch and no object of an earlier seed feature);
+    /// [`ParameterError::SketchOnFaces`] for the first sketch by name that the seed features use and that lies on
+    /// Faces.
     ///
     /// # Cost
     /// The resolutions of the bodies; O(features of the part + references of the seed features) for features.
@@ -198,6 +200,12 @@ impl Seed {
                             feature: feature.name().clone(),
                         }));
                     }
+                }
+                if let Some(sketch) = used_sketches(ctx.input(), &features)
+                    .into_iter()
+                    .find(|s| ctx.input().sketch(s).is_some_and(|entry| entry.faces().is_some()))
+                {
+                    return Err(FeatureError::Parameter(ParameterError::SketchOnFaces { sketch }));
                 }
                 Ok(Seeds::Features(features))
             }

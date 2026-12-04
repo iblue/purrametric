@@ -1,6 +1,6 @@
 //! Tests of the flattening: the cases of the tables of the Surface Sketch for developable patches, given as data.
 
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use pm_geometry::{
     Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, Nurbs, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
@@ -900,4 +900,43 @@ fn two_halves_of_a_cone_go_around_by_the_same_motion_as_the_whole() {
         panic!("turns about a point")
     };
     assert!(center.coincides(c2, 1e-9) && (angle - a2).abs() < 1e-9 && (motion.angle() - m2.angle()).abs() < 1e-9);
+}
+
+/// A piece of the torus about z with R = 5 and r = 1 over u ∈ [0, `width`], around its tube: its loops wind around v,
+/// the lane at u = `width` towards +v and the one at u = 0 towards −v, the patch on their left.
+fn torus_band(width: f64) -> FlatPatch {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    FlatPatch {
+        surface: Surface::Torus(pm_geometry::Torus::new(frame, 5.0, 1.0)),
+        against: false,
+        loops: vec![
+            vec![lane(Vec2::new(width, 0.0), Vec2::Y, TAU, false, None)],
+            vec![lane(Vec2::ZERO, Vec2::Y, TAU, true, None)],
+        ],
+        winds: Some(1),
+    }
+}
+
+#[test]
+fn a_patch_whose_loops_wind_around_v_holds_the_points_between_them_in_every_period() {
+    let region = super::region::PatchRegion::new(&torus_band(FRAC_PI_2));
+    for v in [0.5, 3.0, 0.5 + TAU, 3.0 - 2.0 * TAU] {
+        assert!(region.holds(Vec2::new(1.0, v)), "between the loops at v = {v}");
+        assert!(!region.holds(Vec2::new(2.0, v)), "beyond the loop at u = π/2, v = {v}");
+        assert!(!region.holds(Vec2::new(-0.5, v)), "before the loop at u = 0, v = {v}");
+    }
+    // The same band laid along u holds the same points with u and v swapped.
+    let along_u = band(cylinder(1.0), FRAC_PI_2);
+    let region = super::region::PatchRegion::new(&along_u);
+    assert!(region.holds(Vec2::new(3.0, 1.0)) && !region.holds(Vec2::new(3.0, 2.0)));
+}
+
+#[test]
+fn a_band_around_the_tube_of_a_torus_is_not_developable() {
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(FRAC_PI_4, PI),
+    };
+    let error = Flattening::new(vec![torus_band(FRAC_PI_2)], Vec::new(), origin).expect_err("curved");
+    assert_eq!(error, FlatteningError::NotDevelopable(vec![0]));
 }

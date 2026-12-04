@@ -25,7 +25,7 @@ use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
-use crate::reference::{Located, Need};
+use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
     ProfileNames, ProfileResult, Tool, ToolMotion, marker, profile_contours, resolve_profiles, sketch_names,
@@ -609,7 +609,8 @@ impl SweepFeature {
     /// path of one sketch.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`]; [`FeatureError::Sketch`] for entities that form no chain.
+    /// [`FeatureError::Reference`], with [`ReferenceError::WrongKind`] for an entity of a Surface Sketch;
+    /// [`FeatureError::Sketch`] for entities that form no chain.
     fn path_chain(&self, ctx: &mut Regeneration<'_>) -> Result<(SketchPath, Transform), FeatureError> {
         let first = self.first_path();
         let mut by_sketch: Vec<(u32, Vec<EntityId>)> = Vec::new();
@@ -617,6 +618,10 @@ impl SweepFeature {
         for index in first..first + self.path.len() {
             for hit in ctx.resolve_among(index, &SweepFeature::PATH_KINDS, Need::Many)?.hits {
                 match hit {
+                    // A path is carried into space by the frame of its sketch: a Surface Sketch has none.
+                    Located::SketchEntity(..) if ctx.input().on_faces(hit) => {
+                        return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+                    }
                     Located::SketchEntity(sketch, entity) => match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
                         Some((_, entities)) => entities.push(entity),
                         None => by_sketch.push((sketch, vec![entity])),

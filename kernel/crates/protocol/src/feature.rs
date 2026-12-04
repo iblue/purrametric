@@ -26,6 +26,14 @@ pub enum FeatureSpec {
     /// A sketch in the space of the part: its points have three coordinates in the frame of the world, and it takes
     /// points, lines, arcs and splines, no regions.
     SpatialSketch,
+    /// A sketch on Faces that are not planar (Surface Sketch): a planar sketch on the Faces laid flat, from the origin
+    /// on. Its content is edited separately, as that of a sketch in a plane.
+    SurfaceSketch {
+        /// The Faces, joined along smooth Edges.
+        faces: Vec<NameId>,
+        /// Where the origin lies on them.
+        origin: SurfaceOrigin,
+    },
     /// The profile of a planar sketch extruded along the normal of its plane or along the direction an object gives.
     Extrude {
         /// The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
@@ -479,6 +487,28 @@ pub enum TrimKeep {
     Front,
     /// The pieces behind the tool.
     Behind,
+}
+
+/// Where the origin of a Surface Sketch lies on its Faces: the place that goes to (0, 0) of the sketch.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SurfaceOrigin {
+    /// A place on a Face, as the kernel reports it for an existing sketch.
+    Place {
+        /// The index of the Face among the Faces of the sketch.
+        face: u32,
+        /// The parameters (u, v) on its Surface.
+        uv: [f64; 2],
+    },
+    /// The place of a Face nearest to a point, e.g. the point of the Face under the pointer where the user opened the
+    /// sketch.
+    Near {
+        /// The index of the Face among the Faces of the sketch.
+        face: u32,
+        /// The point in the coordinates of the part.
+        point: [f64; 3],
+    },
 }
 
 /// The plane something stands on: the plane a sketch lies on, or the plane a construction plane is offset from.

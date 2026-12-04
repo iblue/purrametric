@@ -31,6 +31,7 @@ import type { ProfileResult } from "./ProfileResult";
 import type { PropagatesOver } from "./PropagatesOver";
 import type { RevolveExtent } from "./RevolveExtent";
 import type { Seed } from "./Seed";
+import type { SurfaceOrigin } from "./SurfaceOrigin";
 import type { ThickenSide } from "./ThickenSide";
 import type { Thread } from "./Thread";
 import type { TrimKeep } from "./TrimKeep";
@@ -48,7 +49,15 @@ placement: PlaneChoice,
 /**
  * Turn the normal: the sketch looks at its plane from the other side.
  */
-flip: boolean, } | { "type": "spatialSketch" } | { "type": "extrude", 
+flip: boolean, } | { "type": "spatialSketch" } | { "type": "surfaceSketch", 
+/**
+ * The Faces, joined along smooth Edges.
+ */
+faces: Array<NameId>, 
+/**
+ * Where the origin lies on them.
+ */
+origin: SurfaceOrigin, } | { "type": "extrude", 
 /**
  * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
  */

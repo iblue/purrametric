@@ -97,6 +97,28 @@ describe('the codes of a meowNURBS fill', () => {
   });
 });
 
+describe('the codes of a Surface Sketch', () => {
+  it('have a text in both languages', () => {
+    const codes = [
+      'NotTangent',
+      'NoFlattening',
+      'DevelopmentsDoNotFit',
+      'NotDevelopable',
+      'NoSmoothCover',
+      'FlatteningOverlaps',
+      'FlatteningFails',
+      'SketchOnFaces',
+    ]
+      .map((code) => `Parameter.${code}`)
+      .concat(['Sketch.LeavesFaces']);
+    for (const locale of LOCALES) {
+      for (const code of codes) {
+        expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);
+      }
+    }
+  });
+});
+
 describe('the codes of a chamfer', () => {
   it('have a text in both languages', () => {
     const codes = [

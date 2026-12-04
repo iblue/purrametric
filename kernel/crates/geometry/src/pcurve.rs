@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 use std::fmt;
+use std::sync::Arc;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, Range, Vec2, Vec3, compare_exact, compare_with_tolerance, larger_exact,
@@ -25,6 +26,7 @@ use crate::line2::Line2;
 use crate::nurbs::NurbsCurve2;
 use crate::sinusoid2::Sinusoid2;
 use crate::surface::Surface;
+use crate::surface_curve::SurfaceCurve;
 
 /// A curve in the parameter plane of a surface. Only the variants of the types that exist are present.
 ///
@@ -122,6 +124,45 @@ impl PCurveEval for PCurve {
 }
 
 impl PCurve {
+    /// The same curve run the other way: its point at t is the point of this curve at −t, so that it runs over
+    /// [−t1, −t0] from the end of [t0, t1] to its start, with the opposite tangent. Every kind stays the same kind: a
+    /// line with the opposite direction, a circle and an ellipse with the other side of their frames, a sinusoid with
+    /// the opposite rate and sine, a NURBS curve with its knots mirrored.
+    ///
+    /// # Cost
+    /// O(1) for an analytic curve; a NURBS curve is copied.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Line2, PCurve, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let line = PCurve::Line2(Line2::new(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)));
+    /// assert_eq!(line.reversed().eval(-2.0), line.eval(2.0));
+    /// ```
+    pub fn reversed(&self) -> PCurve {
+        match self {
+            PCurve::Line2(line) => PCurve::Line2(Line2::new(line.origin(), -line.direction())),
+            PCurve::Circle2(circle) => {
+                let frame = circle.frame();
+                PCurve::Circle2(Circle2::new(
+                    Frame2::new(frame.origin(), frame.x(), -frame.y()),
+                    circle.radius(),
+                ))
+            }
+            PCurve::Ellipse2(ellipse) => {
+                let frame = ellipse.frame();
+                let flipped = Frame2::new(frame.origin(), frame.x(), -frame.y());
+                PCurve::Ellipse2(Ellipse2::new(flipped, ellipse.major(), ellipse.minor()))
+            }
+            PCurve::Sinusoid2(wave) => {
+                let (cos, sin) = wave.wave();
+                PCurve::Sinusoid2(Sinusoid2::new(wave.origin(), -wave.rate(), cos, -sin))
+            }
+            PCurve::Nurbs2(nurbs) => PCurve::Nurbs2(Arc::new(nurbs.reversed())),
+        }
+    }
+
     /// True if the curve continues past the parameter length `period` by repeating its shape, moved by a constant
     /// vector: a line always (c(t + L) = c(t) + L · d), any other curve whose repeat is `period` within the parameter
     /// resolution ([`PCurveEval::repeat`]). So the curve of a lane on a ring edge over one period holds over any
@@ -455,6 +496,30 @@ impl PCurve {
         }
     }
 
+    /// The Curve in space this curve describes on `surface`: the analytic Curve where it is one
+    /// ([`PCurve::analytic_on`]), otherwise the Curve on the surface ([`SurfaceCurve`]), with the factor and the offset
+    /// of its parameter over that of this curve ((1, 0) for the Curve on the surface). E.g. the image on a Face of a
+    /// piece of a curve of a Surface Sketch.
+    ///
+    /// # Returns
+    /// The Curve and (scale, shift): the point of the Curve at scale · t + shift is that of this curve at t; scale is
+    /// not zero, negative where the Curve runs against this curve.
+    ///
+    /// # Preconditions
+    /// The curve lies in the domain of `surface`.
+    ///
+    /// # Cost
+    /// That of [`PCurve::analytic_on`]; one allocation for the Curve on the surface.
+    pub fn curve_on(&self, surface: &Surface) -> (Curve, f64, f64) {
+        self.analytic_on(surface).unwrap_or_else(|| {
+            (
+                Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), self.clone()))),
+                1.0,
+                0.0,
+            )
+        })
+    }
+
     /// The point in space at `t`: the curve evaluated in the parameter plane of `surface`, the surface at that (u, v).
     /// E.g. the point of a lane on the surface of its face.
     pub fn eval_on(&self, surface: &Surface, t: f64) -> Vec3 {
@@ -487,6 +552,31 @@ mod tests {
         assert_eq!(c.eval(1.5), Vec2::new(1.0, 3.0));
         assert_eq!(c.shifted(Vec2::new(1.0, 1.0)).eval(0.0), Vec2::new(2.0, 1.0));
         assert!(std::mem::size_of::<PCurve>() <= 72);
+    }
+
+    #[test]
+    fn a_reversed_curve_in_the_plane_is_the_curve_at_the_negated_parameter() {
+        let frame = Frame2::new(Vec2::new(1.0, 2.0), Vec2::new(0.6, 0.8), Vec2::new(-0.8, 0.6));
+        let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(k as f64, (k * k) as f64 / 4.0));
+        let nurbs = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[points], None).expect("regular");
+        let curves = [
+            PCurve::Line2(Line2::new(Vec2::new(1.0, -1.0), Vec2::new(0.0, 1.0))),
+            PCurve::Circle2(Circle2::new(frame, 2.0)),
+            PCurve::Ellipse2(Ellipse2::new(frame, 3.0, 1.5)),
+            PCurve::Sinusoid2(Sinusoid2::new(Vec2::new(0.5, 1.0), 0.7, 0.3, -0.2)),
+            PCurve::Nurbs2(Arc::new(nurbs)),
+        ];
+        for curve in &curves {
+            let reversed = curve.reversed();
+            assert_eq!(std::mem::discriminant(&reversed), std::mem::discriminant(curve));
+            for i in 0..=8 {
+                let t = 0.1 + 0.4 * f64::from(i);
+                let (p, d) = (curve.eval(t), curve.derivative(t));
+                let (q, e) = (reversed.eval(-t), reversed.derivative(-t));
+                assert!(p.coincides(q, 1e-12), "{curve:?} at {t}: {p:?} {q:?}");
+                assert!((d + e).length() < 1e-9, "{curve:?} at {t}: {d:?} {e:?}");
+            }
+        }
     }
 
     /// The affine map (u, v) ↦ `columns`[0]·u + `columns`[1]·v + `offset`.
@@ -588,6 +678,27 @@ mod tests {
             assert!(got.dist(want) < 1e-12, "at {t}: {got:?} against {want:?}");
         }
         curve
+    }
+
+    #[test]
+    fn a_curve_on_a_surface_is_analytic_where_it_can_be_and_on_the_surface_otherwise() {
+        use crate::{CurveEval, Cylinder, Sphere};
+        use pm_numerics::Vec3;
+        let frame = Frame::new(Vec3::new(1.0, 2.0, -1.0), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("a frame");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+        // Across the axis of the cylinder a circle, run backwards; an oblique line on a sphere has no analytic curve.
+        let across = PCurve::Line2(Line2::new(Vec2::new(1.0, 3.0), Vec2::new(-1.0, 0.0)));
+        let oblique = PCurve::Line2(Line2::new(Vec2::new(0.1, -0.2), Vec2::new(0.6, 0.8)));
+        for (pcurve, surface, analytic) in [(&across, &cylinder, true), (&oblique, &sphere, false)] {
+            let (curve, scale, shift) = pcurve.curve_on(surface);
+            assert_eq!(!matches!(curve, Curve::Surface(_)), analytic);
+            assert_eq!(pcurve.analytic_on(surface).is_some(), analytic);
+            for i in 0..=8 {
+                let t = f64::from(i) * 0.1;
+                assert!(curve.eval(scale * t + shift).dist(pcurve.eval_on(surface, t)) < 1e-12);
+            }
+        }
     }
 
     #[test]

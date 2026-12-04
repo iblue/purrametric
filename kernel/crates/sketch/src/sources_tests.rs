@@ -4,14 +4,15 @@
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
-use pm_geometry::{Circle, Curve, CurveEval};
+use pm_geometry::{Circle, Curve, CurveEval, Frame};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::Vec3;
 
 use crate::constraint::GeometricConstraint as G;
-use crate::derivation::{DerivationKind, Derived, DerivedKey};
+use crate::derivation::{DerivationKind, Derived, DerivedEntity, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{EntityGeometry, FixedCurveEntity, LineEntity};
+use crate::error::SketchError;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::sources::PointOnSource;
 use crate::test_support::{SOLVED, condition, created, empty, ground, sketch_name};
@@ -163,4 +164,51 @@ fn a_point_held_on_two_curves_converted_from_one_edge_counts_once_and_the_points
     assert_eq!(on.len(), 2, "{on:?}");
     assert!(on[0].point < on[1].point);
     assert_eq!((on[0].source.clone(), on[1].source.clone()), (model(1), model(2)));
+}
+
+#[test]
+fn a_sketch_on_faces_keeps_its_boundary_through_edits_and_its_content() {
+    // The boundary as Faces yield it: one Edge between two points, named by the ends of a ring.
+    let edge = model(1);
+    let mut boundary = Derived::in_space(SketchSpace::Planar);
+    let start = boundary.point(
+        DerivedKey::new(Token::Start, vec![edge.clone()]),
+        Vec3::new(-1.0, 0.0, 0.0),
+    );
+    let end = boundary.point(
+        DerivedKey::new(Token::End, vec![edge.clone()]),
+        Vec3::new(1.0, 0.0, 0.0),
+    );
+    boundary.entities.push(DerivedEntity {
+        key: DerivedKey::new(Token::Projected, vec![edge]),
+        geometry: EntityGeometry::Line(LineEntity { start, end }),
+    });
+    let sketch = Sketch::new_on_faces(sketch_name(), Frame::WORLD, &boundary).expect("the boundary solves");
+    let id = sketch.boundary().expect("a sketch on Faces has its boundary");
+    let derivation = sketch.derivation(id);
+    assert_eq!(derivation.kind, DerivationKind::Boundary);
+    assert!(derivation.sources.is_empty());
+    assert_eq!(sketch.entities().count(), 1);
+    // Neither removed nor turned into another kind: the sketch keeps where its Faces end.
+    let named = SketchRef::Name(derivation.name.clone());
+    assert!(matches!(
+        sketch.edit(&[SketchEdit::RemoveDerivation { derivation: named }]),
+        Err(SketchError::Origin)
+    ));
+    // Read back from its content, the sketch knows its boundary again; a sketch in a plane has none.
+    let again = Sketch::from_content(sketch_name(), Frame::WORLD, sketch.content()).expect("the content reads");
+    let found = again.boundary().map(|id| again.derivation(id).name.clone());
+    assert_eq!(found, Some(derivation.name.clone()));
+    assert_eq!(empty().boundary(), None);
+}
+
+#[test]
+#[should_panic(expected = "the boundary of a Surface Sketch is made with the sketch")]
+fn a_boundary_is_not_added_by_an_edit() {
+    let _ = empty().edit(&[SketchEdit::AddDerivation {
+        kind: DerivationKind::Boundary,
+        sources: Vec::new(),
+        construction: false,
+        derived: Derived::default(),
+    }]);
 }

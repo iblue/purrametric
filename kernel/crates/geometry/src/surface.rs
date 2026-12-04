@@ -6,10 +6,10 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Bounded, Box2, Box3, Comparison, FIT_ACCURACY, Lipschitz, LowerBound, Mat3, Minimum, Newton, Range, SolveError,
-    Transform, UpperBound, Vec2, Vec3, bernstein_product_of, bernstein_product_over, classify, compare_exact,
-    compare_parameters, larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter, sin_cos,
-    smaller_exact, total_order_key,
+    Bounded, Box2, Box3, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Lipschitz, LowerBound, Mat3, Minimum, Newton,
+    Range, SolveError, Transform, UpperBound, Vec2, Vec3, bernstein_product_of, bernstein_product_over, classify,
+    compare_exact, compare_parameters, larger_exact, parameter_resolution_at, parameter_step, part_bound, part_bounds,
+    same_parameter, sin_cos, smaller_exact, total_order_key,
 };
 use pm_trace::{Counter, Trace};
 
@@ -35,11 +35,16 @@ use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between, representative_from};
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS};
 use crate::plane::Plane;
-use crate::singularity::Singularity;
+use crate::singularity::{Singularity, SingularityKind};
 use crate::sphere::Sphere;
 use crate::straight_surface::StraightSurface;
 use crate::sweep_surface::SweepSurface;
 use crate::torus::Torus;
+
+/// The places along a pole, besides its start, at which the normals there are compared to decide whether the surface
+/// is smooth at it ([`Surface::is_smooth_at_pole`]): the ends, the middle and the quarters of the range. The normals
+/// at an apex differ everywhere along it, so a few places suffice. Depends on nothing else.
+pub const POLE_NORMAL_PLACES: usize = 4;
 
 /// How far beyond a region its joints are asked for, in parameter resolutions ([`Surface::joints_in`]): eight, so that a
 /// line at the rim, within a few resolutions of it by the places the region was made of, lies inside what is asked.
@@ -1109,6 +1114,38 @@ impl Surface {
             -representative_from(-g, 0.0, period)
         };
         Some((k, step))
+    }
+
+    /// True if the surface is smooth at the pole `pole` as far as a piece over `range` along it reaches: the normals at
+    /// the pole ([`SurfaceEval::normal`], the limits along the lines into it) agree over the range within the linear
+    /// resolution over `lever` (angle times lever), compared at [`POLE_NORMAL_PLACES`] + 1 places of the range, ends
+    /// included. The pole of a sphere, whose normal there is its axis, is smooth; the apex of a cone, where the
+    /// normals of its generators differ by twice its half angle, is not.
+    ///
+    /// # Parameters
+    /// - `pole`: a pole of the surface ([`SurfaceEval::poles`]).
+    /// - `range`: the range of the coordinate along the pole that a piece reaches, e.g. the box of a Face along it.
+    /// - `lever`: the size over which a tangent plane that turns by the angle between two normals matters.
+    ///
+    /// # Preconditions
+    /// `pole` is a pole of the surface; the range is finite.
+    ///
+    /// # Cost
+    /// [`POLE_NORMAL_PLACES`] + 1 normals.
+    pub fn is_smooth_at_pole(&self, pole: &Singularity, range: (f64, f64), lever: f64) -> bool {
+        assert!(
+            pole.kind == SingularityKind::Pole,
+            "a pole of the surface, got {pole:?}"
+        );
+        let normal = |k: usize| {
+            let along = part_bound(range.0, range.1, POLE_NORMAL_PLACES, k);
+            let uv = Vec2::ZERO
+                .with_component(pole.axis.index(), along)
+                .with_component(pole.across(), pole.at);
+            self.normal(uv.x, uv.y) * lever.abs()
+        };
+        let first = normal(0);
+        (1..=POLE_NORMAL_PLACES).all(|k| normal(k).coincides(first, LINEAR_RESOLUTION))
     }
 
     /// True if `uv` lies on a pole within `tol` ([`Surface::pole_axis`]). There every value of the coordinate along the
@@ -3289,6 +3326,25 @@ mod tests {
                 .implicit()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_sphere_is_smooth_at_its_poles_and_a_cone_not_at_its_apex() {
+        let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.3, 0.2, 1.0), Vec3::X).expect("a frame");
+        let sphere = Surface::Sphere(crate::Sphere::new(frame, 3.0));
+        let poles = sphere.poles();
+        assert_eq!(poles.len(), 2);
+        for pole in &poles {
+            assert!(sphere.is_smooth_at_pole(pole, (0.0, TAU), 100.0));
+            assert!(sphere.is_smooth_at_pole(pole, (0.5, 1.0), 100.0));
+        }
+        let cone = Surface::Cone(crate::Cone::new(frame, 1.0, 0.4));
+        let apex = cone.poles()[0];
+        assert!(!cone.is_smooth_at_pole(&apex, (0.0, TAU), 1.0));
+        // Even a sliver of the cone at its apex turns its normal by more than the resolution over the lever.
+        assert!(!cone.is_smooth_at_pole(&apex, (0.0, 1e-3), 1.0));
+        // Over no lever any two normals agree.
+        assert!(cone.is_smooth_at_pole(&apex, (0.0, TAU), 0.0));
     }
 
     #[test]

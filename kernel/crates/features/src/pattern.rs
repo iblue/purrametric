@@ -952,7 +952,9 @@ impl PatternFeature {
     /// plane ([`PlaneChoice::chosen`]).
     ///
     /// # Errors
-    /// [`FeatureError::Reference`]; [`ParameterError::NotPlanarFace`] for a face on a curved surface.
+    /// [`FeatureError::Reference`]; [`ParameterError::NotPlanarFace`] for a face on a curved surface;
+    /// [`FeatureError::Sketch`] with [`pm_sketch::SketchError::LeavesFaces`] for a point of a Surface Sketch beyond its
+    /// Faces.
     fn reach(
         &self,
         ctx: &mut Regeneration<'_>,
@@ -964,7 +966,7 @@ impl PatternFeature {
         let target = match resolution.hits[0] {
             hit @ (Located::Vertex(_) | Located::SketchPoint(..)) => Target::Point(
                 ctx.input()
-                    .point_of(hit)
+                    .point_of(hit)?
                     .expect("a vertex or a point of a sketch has a point"),
             ),
             _ => {

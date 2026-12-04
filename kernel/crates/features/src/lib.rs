@@ -65,6 +65,7 @@ mod revolve;
 mod seed;
 mod sketch_feature;
 mod state;
+mod surface_placement;
 mod sweep_feature;
 mod thicken;
 mod thread;
@@ -114,8 +115,9 @@ pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution
 pub use regeneration::Regeneration;
 pub use revolve::{RevolveExtent, RevolveFeature};
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
-pub use sketch_feature::{SketchFeature, SketchPlacement};
-pub use state::{CurveEntry, PlaneEntry, PointEntry, SketchEntry, State};
+pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
+pub use state::{CurveEntry, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
+pub use surface_placement::{ImagePiece, PlacedFace, SurfacePlacement};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
@@ -188,6 +190,8 @@ mod point_tests;
 mod seed_tests;
 #[cfg(test)]
 mod spline_tests;
+#[cfg(test)]
+mod surface_sketch_tests;
 #[cfg(test)]
 mod surface_tests;
 #[cfg(test)]

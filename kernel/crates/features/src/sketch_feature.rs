@@ -5,16 +5,17 @@
 use std::sync::Arc;
 
 use pm_geometry::Frame;
-use pm_naming::{Name, Reference};
-use pm_numerics::Vec3;
-use pm_sketch::{Derived, Sketch, SketchSpace};
+use pm_naming::{EntityKind, Name, Reference};
+use pm_sketch::{DerivationKind, Derived, Sketch, SketchError, SketchSpace, SurfacePlace};
+use pm_topology::FaceId;
 
 use crate::error::FeatureError;
 use crate::feature::FeatureHeader;
 use crate::plane_choice::PlaneChoice;
-use crate::reference::{Need, ReferenceError};
+use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, resolve_parameter};
 use crate::state::{SketchEntry, State};
+use crate::surface_placement::SurfacePlacement;
 
 /// Where a sketch lies.
 #[derive(Clone, Debug)]
@@ -28,30 +29,53 @@ pub enum SketchPlacement {
     },
     /// In the space of the part: the frame of the sketch is that of the world, the sketch is spatial.
     Space,
+    /// On Faces (a Surface Sketch): the sketch is planar and lies on the flattening of the Faces, laid out from the
+    /// origin ([`crate::SurfacePlacement`]).
+    ///
+    /// Invariant: at least one Face; `origin.face` indexes `faces`. Established by whoever builds the placement (the
+    /// session from the Faces the user chose, the file after its check).
+    Faces {
+        /// The Faces, each resolved with [`Need::Many`]: a Face split upstream counts with all its pieces.
+        faces: Vec<Reference>,
+        /// The place on the Faces that goes to (0, 0) of the sketch.
+        origin: SurfacePlace,
+    },
 }
 
 impl SketchPlacement {
-    /// The face or construction plane of [`PlaneChoice::On`]; none for a base plane and the space.
-    pub fn reference(&self) -> Option<&Reference> {
+    /// The references of the placement: the face or construction plane of [`PlaneChoice::On`], the Faces of a Surface
+    /// Sketch; none for a base plane and the space.
+    pub fn references(&self) -> Vec<&Reference> {
         match self {
-            SketchPlacement::Plane { choice, .. } => choice.reference(),
-            SketchPlacement::Space => None,
+            SketchPlacement::Plane { choice, .. } => choice.reference().into_iter().collect(),
+            SketchPlacement::Space => Vec::new(),
+            SketchPlacement::Faces { faces, .. } => faces.iter().collect(),
         }
     }
 
-    /// The reference to write, when it is refreshed.
-    fn reference_mut(&mut self) -> Option<&mut Reference> {
+    /// The references to write, when they are refreshed, in the order of [`SketchPlacement::references`].
+    fn references_mut(&mut self) -> Vec<&mut Reference> {
         match self {
-            SketchPlacement::Plane { choice, .. } => choice.reference_mut(),
-            SketchPlacement::Space => None,
+            SketchPlacement::Plane { choice, .. } => choice.reference_mut().into_iter().collect(),
+            SketchPlacement::Space => Vec::new(),
+            SketchPlacement::Faces { faces, .. } => faces.iter_mut().collect(),
+        }
+    }
+
+    /// The space of the sketch it places: planar in a plane and on Faces, spatial in the space.
+    pub fn space(&self) -> SketchSpace {
+        match self {
+            SketchPlacement::Plane { .. } | SketchPlacement::Faces { .. } => SketchSpace::Planar,
+            SketchPlacement::Space => SketchSpace::Spatial,
         }
     }
 }
 
 /// A sketch in a plane or in the space of the part.
 ///
-/// Invariant: the name of `sketch` is `name`; the sketch is planar where the placement is a plane and spatial where it
-/// is the space. Established by [`SketchFeature::new`] and [`SketchFeature::spatial`].
+/// Invariant: the name of `sketch` is `name`; the sketch is planar where the placement is a plane, a Surface Sketch
+/// ([`Sketch::boundary`]) where it is on Faces, and spatial where it is the space. Established by
+/// [`SketchFeature::placed`].
 ///
 /// The frame of the stored sketch does not matter: the feature determines it from the plane at every regeneration,
 /// and the coordinates of the sketch are its own and do not change with it. The feature never writes the solved
@@ -95,26 +119,34 @@ impl SketchFeature {
     }
 
     /// A sketch feature named `name` with its placement, not suppressed and shown: [`SketchFeature::new`] or
-    /// [`SketchFeature::spatial`] by the placement. Fills a gap: a feature rebuilt with an edited sketch keeps where it
-    /// lies.
+    /// [`SketchFeature::spatial`] by the placement, and the only way to a Surface Sketch. Fills a gap: a feature
+    /// rebuilt with an edited sketch keeps where it lies.
     ///
     /// # Preconditions
-    /// `sketch` is named `name`, planar for a plane and spatial for the space.
+    /// `sketch` is named `name`, planar for a plane, a Surface Sketch for Faces and spatial for the space; the
+    /// placement has its invariant.
     pub fn placed(name: Name, placement: SketchPlacement, sketch: Sketch) -> SketchFeature {
         assert!(
             *sketch.name() == name,
             "the sketch of {} carries the name of its feature",
             name.to_text()
         );
-        let space = match placement {
-            SketchPlacement::Plane { .. } => SketchSpace::Planar,
-            SketchPlacement::Space => SketchSpace::Spatial,
-        };
         assert_eq!(
             sketch.space(),
-            space,
-            "a sketch in a plane is planar, one in the space of the part spatial"
+            placement.space(),
+            "a sketch in a plane or on Faces is planar, one in the space of the part spatial"
         );
+        assert_eq!(
+            sketch.boundary().is_some(),
+            matches!(placement, SketchPlacement::Faces { .. }),
+            "a sketch on Faces is a Surface Sketch, and only it"
+        );
+        if let SketchPlacement::Faces { faces, origin } = &placement {
+            assert!(
+                (origin.face as usize) < faces.len(),
+                "the origin of a Surface Sketch lies on one of its Faces"
+            );
+        }
         SketchFeature {
             header: FeatureHeader::new(name),
             hidden: false,
@@ -155,11 +187,11 @@ impl SketchFeature {
         &self.sketch
     }
 
-    /// The references: the face or construction plane of [`PlaneChoice::On`] if it lies on one, then the sources of the derivations
+    /// The references: those of the placement ([`SketchPlacement::references`]), then the sources of the derivations
     /// of the sketch ([`Sketch::sources`]).
     pub fn references(&self) -> Vec<&Reference> {
         self.placement
-            .reference()
+            .references()
             .into_iter()
             .chain(self.sketch.sources())
             .collect()
@@ -170,77 +202,116 @@ impl SketchFeature {
     /// # Preconditions
     /// `index` is below the number of references.
     pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let source = match self.placement.reference_mut() {
-            Some(placement) if index == 0 => {
-                *placement = reference;
-                return;
-            }
-            Some(_) => index - 1,
-            None => index,
-        };
-        Arc::make_mut(&mut self.sketch).set_source(source, reference);
+        let mut placement = self.placement.references_mut();
+        let count = placement.len();
+        if let Some(slot) = placement.get_mut(index) {
+            **slot = reference;
+            return;
+        }
+        Arc::make_mut(&mut self.sketch).set_source(index - count, reference);
     }
 
     /// Regenerates the sketch:
     ///
     /// 1. **Plane:** the placement chosen in the input ([`PlaneChoice`]): a base plane, a planar face (the reference
     ///    resolved with [`Need::One`]; a face whose surface is no plane is [`crate::ParameterError::NotPlanarFace`]) or
-    ///    a construction plane.
+    ///    a construction plane. On Faces: every Face resolved with [`Need::Many`], and the Faces laid flat from the
+    ///    origin ([`SurfacePlacement::new`]).
     /// 2. **Frame** by the rule of the frame of a sketch ([`crate::ChosenPlane::frame`]), with the normal of the plane
     ///    reversed with `flip`; a sketch in the space of the part takes the frame of the world instead of steps 1 and
-    ///    2.
+    ///    2, a Surface Sketch the tangent plane of its Faces at the origin.
     /// 3. **Derivations** (a gap the plain steps leave): every source resolved with [`Need::Many`] in the input, and
-    ///    what each derivation yields from its hits in the plane of the frame ([`State::derived`]).
+    ///    what each derivation yields from its hits in the plane of the frame ([`State::derived`]); the boundary of a
+    ///    Surface Sketch from its Faces laid flat.
     /// 4. **Solve** from the stored state, in that frame, with the derivations brought up to date
     ///    ([`Sketch::with_derived`]).
-    /// 5. **Regions** of the solved sketch.
-    /// 6. **State:** the sketch with its regions joins the sketches of the state; the world does not change. The
-    ///    pieces of its curves are formed when something first asks for them ([`crate::SketchEntry::pieces`]).
+    /// 5. **Regions** of the solved sketch; none yet for a Surface Sketch, whose regions are the pieces of its Faces.
+    /// 6. **State:** the sketch with its regions (and its Faces laid flat) joins the sketches of the state; the world
+    ///    does not change. The pieces of its curves are formed when something first asks for them
+    ///    ([`crate::SketchEntry::pieces`]).
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for the placement or a source, with [`ReferenceError::WrongKind`] for a placement
     /// that is neither a face nor a construction plane or a source a derivation does not take;
-    /// [`crate::ParameterError::NotPlanarFace`]; [`crate::ParameterError::SilhouetteUnsupported`];
-    /// [`FeatureError::Sketch`] with `NotOffsettable` for an offset that degenerates, with `Lost` for what the
-    /// derivations no longer yield although the sketch uses it,
-    /// `NotConverged` or `Overconstrained` from solving, or the error of the regions.
+    /// [`crate::ParameterError::NotPlanarFace`]; [`crate::ParameterError::SilhouetteUnsupported`]; the errors of
+    /// [`SurfacePlacement::new`]; [`FeatureError::Sketch`] with `PlanarOnly` for a derivation from sources in a Surface
+    /// Sketch, with `NotOffsettable` for an offset that degenerates, with `Lost` for what the derivations no longer
+    /// yield although the sketch uses it, `NotConverged` or `Overconstrained` from solving, or the error of the
+    /// regions.
     ///
     /// # Cost
     /// The derivations (a resolution per source, a projection per curve), the solve, the regions, and for a face a box
-    /// of it for the threshold of step 2, O(lanes of the face).
+    /// of it for the threshold of step 2, O(lanes of the face); for Faces, their resolution and
+    /// [`SurfacePlacement::new`].
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let frame = match &self.placement {
+        let (frame, faces) = match &self.placement {
             SketchPlacement::Plane { choice, flip } => {
                 let input = ctx.input();
-                choice
+                let frame = choice
                     .chosen(input, |_| ctx.resolve_among(0, &PlaneChoice::KINDS, Need::One))?
-                    .frame(*flip)
+                    .frame(*flip);
+                (frame, None)
             }
-            SketchPlacement::Space => world_frame(),
+            SketchPlacement::Space => (Frame::WORLD, None),
+            SketchPlacement::Faces { faces, origin } => {
+                let mut resolved = Vec::new();
+                for index in 0..faces.len() {
+                    resolved.push(face_ids(ctx.resolve(index, EntityKind::Face, Need::Many)?.hits));
+                }
+                let placement = SurfacePlacement::new(ctx.input(), &resolved, origin)?;
+                (placement.frame(), Some(Arc::new(placement)))
+            }
         };
-        let derived = self.derive(ctx, &frame)?;
+        let derived = self.derive(ctx, &frame, faces.as_deref())?;
         let solved = self
             .sketch
             .with_frame(frame)
             .with_derived(&derived)
             .map_err(FeatureError::Sketch)?;
-        let regions = solved.regions().map_err(FeatureError::Sketch)?;
-        ctx.state_mut()
-            .push_sketch(SketchEntry::new(self.header.name().clone(), solved, regions));
+        let regions = match faces {
+            None => solved.regions().map_err(FeatureError::Sketch)?,
+            Some(_) => Vec::new(),
+        };
+        let entry = SketchEntry::new(self.header.name().clone(), solved, regions);
+        ctx.state_mut().push_sketch(match faces {
+            None => entry,
+            Some(faces) => entry.on_faces(faces),
+        });
         Ok(())
     }
 
-    /// What every derivation of the sketch yields now from the input, in the plane of `frame`.
-    fn derive(&self, ctx: &mut Regeneration<'_>, frame: &Frame) -> Result<Vec<Derived>, FeatureError> {
-        let mut index = usize::from(self.placement.reference().is_some());
+    /// What every derivation of the sketch yields now from the input, in the plane of `frame`; the boundary from the
+    /// Faces `faces` of a Surface Sketch.
+    fn derive(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        frame: &Frame,
+        faces: Option<&SurfacePlacement>,
+    ) -> Result<Vec<Derived>, FeatureError> {
+        let mut index = self.placement.references().len();
         let mut derived = Vec::new();
         for (_, derivation) in self.sketch.derivations() {
+            if derivation.kind == DerivationKind::Boundary {
+                let faces = faces.expect("the boundary belongs to a Surface Sketch, which lies on Faces");
+                derived.push(faces.boundary().clone());
+                continue;
+            }
+            if faces.is_some() {
+                return Err(FeatureError::Sketch(SketchError::PlanarOnly(Some(
+                    derivation.name.clone(),
+                ))));
+            }
             let mut hits = Vec::new();
             for source in &derivation.sources {
                 if !derivation.kind.accepts(source.kind()) {
                     return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
                 }
-                hits.extend(ctx.resolve(index, source.kind(), Need::Many)?.hits);
+                let found = ctx.resolve(index, source.kind(), Need::Many)?.hits;
+                // A derivation takes the objects of a sketch through its frame: a Surface Sketch has none.
+                if found.iter().any(|&hit| ctx.input().on_faces(hit)) {
+                    return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+                }
+                hits.extend(found);
                 index += 1;
             }
             derived.push(
@@ -259,25 +330,67 @@ impl SketchFeature {
     /// # Errors
     /// [`FeatureError::Reference`] with index 0 if the placement cannot be resolved with [`Need::One`] or the
     /// reference is neither a face nor a construction plane ([`ReferenceError::WrongKind`]);
-    /// [`crate::ParameterError::NotPlanarFace`].
+    /// [`crate::ParameterError::NotPlanarFace`]; for Faces the error of resolving one with the index of its reference,
+    /// and those of [`SurfacePlacement::new`].
     ///
     /// # Cost
     /// For a face its resolution and a box of it, O(lanes of the face); for a construction plane its resolution; O(1)
-    /// for a base plane.
+    /// for a base plane; for Faces their resolution and [`SurfacePlacement::new`].
     pub fn frame(&self, input: &State) -> Result<Frame, FeatureError> {
+        Ok(self.placed_on(input)?.0)
+    }
+
+    /// The frame the sketch lies in on `input`, as [`SketchFeature::frame`], and for a Surface Sketch its Faces laid
+    /// flat, which place it; none for a sketch in a plane or in space.
+    ///
+    /// # Errors
+    /// Those of [`SketchFeature::frame`].
+    ///
+    /// # Cost
+    /// That of [`SketchFeature::frame`].
+    pub fn placed_on(&self, input: &State) -> Result<(Frame, Option<Arc<SurfacePlacement>>), FeatureError> {
         match &self.placement {
             SketchPlacement::Plane { choice, flip } => {
                 let chosen = choice.chosen(input, |reference| {
                     resolve_parameter(reference, 0, &PlaneChoice::KINDS, input, Need::One)
                 })?;
-                Ok(chosen.frame(*flip))
+                Ok((chosen.frame(*flip), None))
             }
-            SketchPlacement::Space => Ok(world_frame()),
+            SketchPlacement::Space => Ok((Frame::WORLD, None)),
+            SketchPlacement::Faces { faces, origin } => {
+                let placement = SurfacePlacement::new(input, &resolve_faces(faces, input)?, origin)?;
+                Ok((placement.frame(), Some(Arc::new(placement))))
+            }
         }
     }
 }
 
-/// The frame of a sketch in the space of the part: that of the world.
-fn world_frame() -> Frame {
-    Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world are not parallel")
+/// The Faces each of the references `faces` resolves to in `input` with [`Need::Many`] (all pieces of a Face split
+/// upstream), in the order of the references: the Faces of a Surface Sketch as [`SurfacePlacement::new`] takes them.
+///
+/// # Errors
+/// [`FeatureError::Reference`] with the index of a reference that does not resolve, with [`ReferenceError::WrongKind`]
+/// for one that is no Face.
+///
+/// # Cost
+/// A resolution per reference.
+pub fn resolve_faces(faces: &[Reference], input: &State) -> Result<Vec<Vec<FaceId>>, FeatureError> {
+    faces
+        .iter()
+        .enumerate()
+        .map(|(index, reference)| {
+            let hits = resolve_parameter(reference, index, &[EntityKind::Face], input, Need::Many)?.hits;
+            Ok(face_ids(hits))
+        })
+        .collect()
+}
+
+/// The Faces among the hits of a reference of kind Face.
+fn face_ids(hits: Vec<Located>) -> Vec<FaceId> {
+    hits.into_iter()
+        .map(|hit| match hit {
+            Located::Face(face) => face,
+            other => panic!("a reference of kind Face resolves to Faces, got {other:?}"),
+        })
+        .collect()
 }

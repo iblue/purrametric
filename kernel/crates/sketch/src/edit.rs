@@ -255,7 +255,7 @@ pub enum SketchEdit {
     /// A new derivation (e.g. Sketch 2 / Convert 1) with what it yields from its sources now, computed by whoever
     /// resolves them (see [`crate::derivation`]).
     AddDerivation {
-        /// What it does with its sources.
+        /// What it does with its sources; not the boundary, which a Surface Sketch makes with itself.
         kind: DerivationKind,
         /// The objects outside the sketch, at least one.
         sources: Vec<Reference>,
@@ -684,6 +684,10 @@ impl Sketch {
                 construction,
                 derived,
             } => {
+                assert!(
+                    *kind != DerivationKind::Boundary,
+                    "the boundary of a Surface Sketch is made with the sketch"
+                );
                 match kind.space() {
                     Some(SketchSpace::Planar) => self.refuse_spatial(None)?,
                     Some(SketchSpace::Spatial) => self.refuse_planar(kind.token())?,
@@ -693,6 +697,9 @@ impl Sketch {
             }
             SketchEdit::RemoveDerivation { derivation } => {
                 let id = self.derivation_id(&self.reference(derivation, created))?;
+                if self.boundary() == Some(id) {
+                    return Err(SketchError::Origin);
+                }
                 self.remove_derivation(id);
                 Ok(Vec::new())
             }
@@ -702,6 +709,9 @@ impl Sketch {
                 derived,
             } => {
                 let id = self.derivation_id(&self.reference(derivation, created))?;
+                if self.boundary() == Some(id) {
+                    return Err(SketchError::Origin);
+                }
                 self.set_derivation_kind(id, *kind, derived)?;
                 Ok(Vec::new())
             }

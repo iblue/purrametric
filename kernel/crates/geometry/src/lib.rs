@@ -203,7 +203,7 @@ pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKi
 pub use sinusoid2::Sinusoid2;
 pub use sphere::Sphere;
 pub use straight_surface::StraightSurface;
-pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, Surface};
+pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
 pub use surface_curve::{SurfaceCurve, Winding};
 pub use sweep_surface::{SWEEP_SPAN_ANGLE, SweepMotion, SweepSurface, Twist};
 pub use torus::Torus;

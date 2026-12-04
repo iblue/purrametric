@@ -10,7 +10,7 @@ use pm_analysis::{
     EdgeContinuity, EdgeKind, Element, Tessellation,
 };
 use pm_face_algorithms::prelude::*;
-use pm_features::{Located, State};
+use pm_features::{Located, SketchPlace, State};
 use pm_geometry::{CombTooth, Continuity as KernelLevel, CurveEval, ParameterAxis, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Vec3, compare_exact};
@@ -285,14 +285,11 @@ pub fn direction_view(state: &State, target: &DirectionTarget, names: &NameTable
                     let frame = &state.plane_at(i).frame;
                     (frame.z(), frame.origin())
                 }
-                Some(Located::SketchEntity(i, entity)) => {
-                    let sketch = &state.sketch_at(i).sketch;
-                    let curve = sketch.entity_curve(entity).ok().flatten().ok_or_else(none)?;
-                    let pm_geometry::Curve::Line(line) = curve.curve.transformed(&sketch.frame().to_world()) else {
+                Some(hit @ Located::SketchEntity(..)) => {
+                    let Ok(Some((pm_geometry::Curve::Line(line), t0, t1))) = state.curve_of(hit) else {
                         return Err(none());
                     };
-                    let middle = line.origin() + line.direction() * ((curve.t0 + curve.t1) / 2.0);
-                    (line.direction(), middle)
+                    (line.direction(), line.origin() + line.direction() * ((t0 + t1) / 2.0))
                 }
                 Some(_) => return Err(none()),
                 None => {
@@ -533,7 +530,7 @@ fn comb_view(object: NameId, runs: &[Vec<CombTooth>], writer: &mut EnvelopeWrite
 )]
 pub fn comb_views(
     state: &State,
-    open: Option<&Sketch>,
+    open: Option<(&Sketch, SketchPlace<'_>)>,
     objects: &[NameId],
     density: u32,
     lines: u32,
@@ -556,10 +553,10 @@ pub fn comb_views(
     let mut combs = Vec::with_capacity(objects.len());
     for &id in objects {
         let name = known(id, names)?;
-        let in_open = open.and_then(|sketch| sketch.object(&name).ok().map(|object| (sketch, object)));
+        let in_open = open.and_then(|(sketch, place)| sketch.object(&name).ok().map(|object| (sketch, place, object)));
         let runs = match (in_open, state.locate(&name)) {
-            (Some((sketch, SketchObject::Entity(entity))), _) => entity_comb(sketch, entity, density),
-            (Some((_, _)), _) => Vec::new(),
+            (Some((sketch, place, SketchObject::Entity(entity))), _) => entity_comb(sketch, place, entity, density),
+            (Some(_), _) => Vec::new(),
             (None, Some(Located::Edge(e))) => world.edge(e).comb(density),
             (None, Some(Located::Face(f))) => {
                 world
@@ -570,7 +567,10 @@ pub fn comb_views(
                         error: InspectError::Crossings,
                     })?
             }
-            (None, Some(Located::SketchEntity(i, entity))) => entity_comb(&state.sketch_at(i).sketch, entity, density),
+            (None, Some(Located::SketchEntity(i, entity))) => {
+                let entry = state.sketch_at(i);
+                entity_comb(&entry.sketch, entry.place(), entity, density)
+            }
             (None, Some(Located::SketchPoint(..))) => Vec::new(),
             _ => {
                 return Err(Refusal::BadRequest(format!(
@@ -584,16 +584,20 @@ pub fn comb_views(
     Ok(combs)
 }
 
-/// The comb of the entity `entity` of `sketch` along its curve carried into the world, `density` teeth; none for a
-/// point, which has no curvature, and for an entity that is degenerate where it was solved, which has no curve.
-fn entity_comb(sketch: &Sketch, entity: EntityId, density: usize) -> Vec<Vec<CombTooth>> {
-    match sketch.entity_curve(entity) {
-        Ok(Some(curve)) => curve
-            .curve
-            .transformed(&sketch.frame().to_world())
-            .comb(curve.t0, curve.t1, density),
-        Ok(None) | Err(_) => Vec::new(),
-    }
+/// The comb of the entity `entity` of `sketch` along its curve carried into the world by its place `place`
+/// ([`SketchPlace::curve_in_space`]), `density` teeth per piece in space; none for a point, which has no curvature,
+/// for an entity that is degenerate where it was solved, which has no curve, and where its image on the Faces of a
+/// Surface Sketch cannot be formed.
+fn entity_comb(sketch: &Sketch, place: SketchPlace<'_>, entity: EntityId, density: usize) -> Vec<Vec<CombTooth>> {
+    let Ok(Some(curve)) = sketch.entity_curve(entity) else {
+        return Vec::new();
+    };
+    place
+        .curve_in_space(&curve.curve, curve.t0, curve.t1)
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|(piece, t0, t1)| piece.comb(t0, t1, density))
+        .collect()
 }
 
 /// The principal curvatures at the points of the meshes the UI holds of the faces of `state` (all of them where

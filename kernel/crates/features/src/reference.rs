@@ -47,6 +47,26 @@ pub enum Located {
 }
 
 impl Located {
+    /// The index of the sketch the object belongs to: of a sketch itself, of an entity, a point, a region or a piece
+    /// of one; none for any other object.
+    pub fn sketch(self) -> Option<u32> {
+        match self {
+            Located::Sketch(s)
+            | Located::SketchEntity(s, _)
+            | Located::SketchPoint(s, _)
+            | Located::Region(s, _)
+            | Located::SketchPiece(s, _) => Some(s),
+            Located::Body(_)
+            | Located::Face(_)
+            | Located::Edge(_)
+            | Located::Vertex(_)
+            | Located::EdgePiece(..)
+            | Located::Plane(_)
+            | Located::Point(_)
+            | Located::Curve(_) => None,
+        }
+    }
+
     /// The kind of the object.
     pub fn kind(self) -> EntityKind {
         match self {

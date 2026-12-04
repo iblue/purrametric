@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
 use pm_errors::Bug;
-use pm_features::{BugSink, Feature, FeatureFailure, KERNEL_VERSION, Located, Part, SketchFeature, State};
+use pm_features::{
+    BugSink, Feature, FeatureFailure, KERNEL_VERSION, Located, Part, SketchFeature, SketchPlace, State,
+    SurfacePlacement,
+};
 use pm_naming::Name;
 use pm_protocol::error::RequestError;
 use pm_protocol::model::{ModelView, ViewKind};
@@ -164,6 +167,8 @@ struct OpenSketch {
     previewed: Option<Sketch>,
     /// The state before the sketch: what its derivations take geometry from.
     input: State,
+    /// The Faces of a Surface Sketch laid flat on `input`, which place it; none for a sketch in a plane or in space.
+    faces: Option<Arc<SurfacePlacement>>,
     /// The edges and the curves of the shown sketches of `input` in the plane of the sketch, which the pointer snaps
     /// to, once they were asked for, with the hidden features they leave out. Neither the input nor the frame changes
     /// while a sketch is open, and projecting every curve is the costly part of the question that is asked again at
@@ -583,7 +588,10 @@ impl SessionState {
                 directions,
             } => {
                 let (state, _) = self.shown(*view)?;
-                let open = self.sketch.as_ref().map(OpenSketch::shown);
+                let open = self.sketch.as_ref().map(|open| {
+                    let sketch = open.shown();
+                    (sketch, SketchPlace::of(sketch.frame(), open.faces.as_deref()))
+                });
                 let combs = comb_views(
                     &state,
                     open,
@@ -625,6 +633,9 @@ impl SessionState {
                 let hidden = self.history.current().part.hidden();
                 let outside = match &open.snap_curves {
                     Some((made_with, curves)) if made_with.iter().eq(hidden.iter().copied()) => curves.clone(),
+                    // The curves of the model lie in the flat of a Surface Sketch only as its boundary, which is
+                    // geometry of the sketch.
+                    _ if open.faces.is_some() => Arc::new(Vec::new()),
                     _ => {
                         let curves = Arc::new(open.input.snap_curves(sketch.frame(), &hidden));
                         open.snap_curves = Some((hidden.into_iter().cloned().collect(), curves.clone()));
@@ -885,8 +896,8 @@ impl SessionState {
     /// # Errors
     /// Those of finding the feature; [`Refusal::WrongState`] with `InputComputed` if a feature before it fails, and
     /// with `SketchPlaced` if the sketch was not computed and its placement fails in the input (its face is lost,
-    /// unclear or not planar): no frame places it then, and the user chooses a new placement on the page of the
-    /// feature, whose status names the cause.
+    /// unclear or not planar, its Faces cannot be laid flat): no frame places it then, and the user chooses a new
+    /// placement on the page of the feature, whose status names the cause.
     fn open_sketch(
         &mut self,
         feature: NameId,
@@ -900,11 +911,11 @@ impl SessionState {
         let base = input.state()?.clone();
         // The solved sketch has its derivations up to date with the model.
         let solved = part.state_after(at).and_then(|s| s.sketch(f.header().name()));
-        let sketch = match solved {
-            Some(entry) => entry.sketch.clone(),
+        let (sketch, faces) = match solved {
+            Some(entry) => (entry.sketch.clone(), entry.faces_shared()),
             None => {
-                let frame = f.frame(&base).map_err(|_| Refusal::WrongState("SketchPlaced"))?;
-                f.sketch().with_frame(frame)
+                let (frame, faces) = f.placed_on(&base).map_err(|_| Refusal::WrongState("SketchPlaced"))?;
+                (f.sketch().with_frame(frame), faces)
             }
         };
         self.sketch = Some(OpenSketch {
@@ -913,6 +924,7 @@ impl SessionState {
             dragged: None,
             previewed: None,
             input: base.clone(),
+            faces,
             snap_curves: None,
         });
         let base = self.base.update(

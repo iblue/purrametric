@@ -343,10 +343,11 @@ impl PointChoice {
     /// The resolution `resolve` returns is that of this reference in `input`.
     ///
     /// # Errors
-    /// Those of `resolve`.
+    /// Those of `resolve`; [`FeatureError::Sketch`] with [`pm_sketch::SketchError::LeavesFaces`] for a point of a
+    /// Surface Sketch beyond its Faces.
     ///
     /// # Cost
-    /// The resolution; O(1) for the point.
+    /// The resolution; O(1) for the point, on Faces that of [`crate::SketchPlace::point_in_space`].
     pub(crate) fn chosen(
         &self,
         input: &State,
@@ -357,7 +358,7 @@ impl PointChoice {
             PointChoice::On(reference) => reference,
         };
         let hit = resolve(reference)?.hits[0];
-        Ok(input.point_of(hit).expect(
+        Ok(input.point_of(hit)?.expect(
             "a reference of the kinds of a point choice resolves to a vertex or a point of a sketch or a point",
         ))
     }

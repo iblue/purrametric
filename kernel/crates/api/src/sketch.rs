@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
 use pm_features::prelude::*;
-use pm_features::{FeatureError, Need, ParameterError, ReferenceError, SketchEntry, State};
+use pm_features::{FeatureError, Need, ParameterError, ReferenceError, SketchEntry, SketchPlace, State};
 use pm_font::FontSource;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CubicEnds, Curve, Frame};
@@ -31,8 +31,8 @@ use pm_sketch::{
     DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve,
     EntityGeometry, EntityId, FILLET_CREATES, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
     InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
-    SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
-    ValueConstraint as V, snap_points,
+    SketchError, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent,
+    TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -650,7 +650,10 @@ fn reference_derivation<'s>(
     let role = match kind {
         DerivationKind::Convert => Token::Projected,
         DerivationKind::Plane => Token::Plane,
-        DerivationKind::Offset { .. } | DerivationKind::Intersection | DerivationKind::Silhouette => {
+        DerivationKind::Offset { .. }
+        | DerivationKind::Intersection
+        | DerivationKind::Silhouette
+        | DerivationKind::Boundary => {
             panic!("reference geometry is a projection or a plane, not {kind:?}")
         }
     };
@@ -690,21 +693,27 @@ fn derivation_edit(
 /// What a derivation of `kind` from `sources` yields in the plane of the sketch now.
 ///
 /// # Errors
-/// [`Refusal::Reference`] if a source cannot be resolved or is of a kind the derivation does not take;
-/// [`Refusal::Parameter`] if a source cannot be projected; [`Refusal::Sketch`] if the derivation degenerates (e.g. an
-/// offset too large for a curve).
+/// [`Refusal::Reference`] if a source cannot be resolved or is of a kind the derivation does not take, an object of a
+/// Surface Sketch among them ([`State::on_faces`]); [`Refusal::Parameter`] if a source cannot be projected;
+/// [`Refusal::Sketch`] if the derivation degenerates (e.g. an offset too large for a curve), with
+/// [`SketchError::PlanarOnly`] for any derivation in a Surface Sketch.
 fn yielded(kind: DerivationKind, sources: &[Reference], scope: SketchScope<'_>) -> Result<Derived, Refusal> {
+    if scope.sketch.boundary().is_some() {
+        return Err(Refusal::Sketch(SketchError::PlanarOnly(None)));
+    }
     let mut hits = Vec::new();
     for reference in sources {
         if !kind.accepts(reference.kind()) {
             return Err(Refusal::Reference(ReferenceError::WrongKind));
         }
-        hits.extend(
-            reference
-                .resolve(scope.input, Need::Many)
-                .map_err(Refusal::Reference)?
-                .hits,
-        );
+        let found = reference
+            .resolve(scope.input, Need::Many)
+            .map_err(Refusal::Reference)?
+            .hits;
+        if found.iter().any(|&hit| scope.input.on_faces(hit)) {
+            return Err(Refusal::Reference(ReferenceError::WrongKind));
+        }
+        hits.extend(found);
     }
     scope
         .input
@@ -729,6 +738,11 @@ fn kernel_kind(kind: DerivationKindSpec) -> Result<DerivationKind, Refusal> {
         DerivationKindSpec::Intersection => DerivationKind::Intersection,
         DerivationKindSpec::Silhouette => DerivationKind::Silhouette,
         DerivationKindSpec::Plane => DerivationKind::Plane,
+        DerivationKindSpec::Boundary => {
+            return Err(Refusal::BadRequest(
+                "the boundary of a Surface Sketch is made with the sketch".to_string(),
+            ));
+        }
     })
 }
 
@@ -740,6 +754,7 @@ fn kind_spec(kind: DerivationKind) -> DerivationKindSpec {
         DerivationKind::Intersection => DerivationKindSpec::Intersection,
         DerivationKind::Silhouette => DerivationKindSpec::Silhouette,
         DerivationKind::Plane => DerivationKindSpec::Plane,
+        DerivationKind::Boundary => DerivationKindSpec::Boundary,
     }
 }
 
@@ -1671,7 +1686,7 @@ pub fn sketch_display(
     writer: &mut EnvelopeWriter,
 ) -> SketchDisplay {
     let sketch = &entry.sketch;
-    let frame = sketch.frame();
+    let place = entry.place();
     let curves = sketch
         .entities()
         .filter(|(_, e)| !e.construction)
@@ -1680,50 +1695,98 @@ pub fn sketch_display(
             SketchCurveView {
                 entity: names.id(&e.name),
                 curve: curve.as_ref().map(|c| curve_kind(&c.curve)),
-                middle: curve.as_ref().map(|c| frame.global(c.middle()).into()),
-                polylines: entity_polylines(sketch, id, quality)
+                middle: curve
+                    .as_ref()
+                    .and_then(|c| place.point_in_space(c.middle()))
+                    .map(Into::into),
+                polylines: placed_entity_polylines(sketch, place, id, quality)
                     .iter()
-                    .map(|polyline| writer.push_f32(&flat(polyline, Some(frame))))
+                    .map(|polyline| writer.push_f32(&flat(polyline, None)))
                     .collect(),
             }
         })
         .collect();
     SketchDisplay {
         feature: names.id(&entry.name),
-        frame: frame_view(frame),
+        frame: frame_view(sketch.frame()),
         curves,
         regions: entry
             .regions
             .iter()
-            .map(|r| region_view(r, Some(frame), quality, names, writer))
+            .map(|r| region_view(r, Some(sketch.frame()), quality, names, writer))
             .collect(),
         points: sketch
             .points()
-            .map(|(_, p)| {
-                let at = frame.global(p.position);
-                SketchDisplayPoint {
+            .filter_map(|(_, p)| {
+                let at = place.point_in_space(p.position)?;
+                Some(SketchDisplayPoint {
                     point: names.id(&p.name),
                     position: [at.x, at.y, at.z],
-                }
+                })
             })
             .collect(),
         pieces: entry
             .pieces()
             .unwrap_or_default()
             .iter()
-            .map(|piece| {
-                let polyline = piece
-                    .curve
-                    .polyline(piece.t0, piece.t1, quality.chord(), Some(quality.angle()));
-                SketchPieceView {
+            .filter_map(|piece| {
+                // A piece lies on the Faces of a Surface Sketch as a whole or not at all: the boundary cuts it.
+                let polyline = placed_polyline(place, &piece.curve, piece.t0, piece.t1, quality)?;
+                Some(SketchPieceView {
                     name: names.id(&piece.name),
                     entity: names.id(&sketch.entity(piece.entity).name),
-                    polyline: writer.push_f32(&flat(&polyline, Some(frame))),
-                    middle: frame.global(piece.middle()).into(),
-                }
+                    polyline: writer.push_f32(&flat(&polyline, None)),
+                    middle: place.point_in_space(piece.middle())?.into(),
+                })
             })
             .collect(),
     }
+}
+
+/// Polylines along an entity in world coordinates, one per connected piece, carried by the place `place` of its
+/// sketch: in a frame those of [`entity_polylines`]; on Faces the images of its curves ([`placed_polyline`]) and the
+/// points of its point entity or of a degenerate entity that lie on the Faces.
+fn placed_entity_polylines(
+    sketch: &Sketch,
+    place: SketchPlace<'_>,
+    id: EntityId,
+    quality: MeshQuality,
+) -> Vec<Vec<Vec3>> {
+    if let SketchPlace::Frame(frame) = place {
+        let polylines = entity_polylines(sketch, id, quality);
+        return polylines
+            .into_iter()
+            .map(|polyline| polyline.into_iter().map(|p| frame.global(p)).collect())
+            .collect();
+    }
+    match sketch.entity_curves(id) {
+        Ok(curves) if !curves.is_empty() => curves
+            .iter()
+            .filter_map(|n| placed_polyline(place, &n.curve.curve, n.curve.t0, n.curve.t1, quality))
+            .collect(),
+        Ok(_) | Err(_) => {
+            let points = sketch.entity(id).geometry.points();
+            let placed = points
+                .into_iter()
+                .filter_map(|p| place.point_in_space(sketch.point(p).position));
+            vec![placed.collect()]
+        }
+    }
+}
+
+/// The curve `curve` of a sketch over [t0, t1] in world coordinates as one polyline at `quality`, carried by the place
+/// `place` of its sketch ([`SketchPlace::curve_in_space`]): on Faces the pieces of its image joined in their order;
+/// none where nothing of it lies on the Faces or its image cannot be formed.
+fn placed_polyline(place: SketchPlace<'_>, curve: &Curve, t0: f64, t1: f64, quality: MeshQuality) -> Option<Vec<Vec3>> {
+    let pieces = place.curve_in_space(curve, t0, t1).ok()?;
+    let mut polyline: Vec<Vec3> = Vec::new();
+    for (piece, a, b) in pieces {
+        let sampled = piece.polyline(a, b, quality.chord(), Some(quality.angle()));
+        // Each piece begins where the one before it ends, on the Edge between them.
+        let skip = usize::from(!polyline.is_empty());
+        polyline.extend(sampled.into_iter().skip(skip));
+    }
+    (!polyline.is_empty()).then_some(polyline)
 }
 
 /// Polylines along an entity in the sketch's coordinates, one per connected piece: its curve sampled at `quality`, of

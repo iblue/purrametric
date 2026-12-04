@@ -1,10 +1,12 @@
 //! The region of a patch in the parameter plane of its surface: its loops as polylines, and the test whether a point
-//! lies on the patch. The test counts, with sign, the crossings of the loops with the ray from the point towards +v: a
-//! lane that runs towards −u above the point has the patch on its left below it and counts +1, one towards +u counts
-//! −1. A point of the patch sees one more lane of the first kind than of the second, whether the loops close in the
+//! lies on the patch. The test counts, with sign, the crossings of the loops with a ray from the point that runs across
+//! the period the loops wind around: towards +v, unless they wind around v, then towards −u. Towards +v, a lane that
+//! runs towards −u above the point has the patch on its left below it and counts +1, one towards +u counts −1; towards
+//! −u the same holds in the plane turned by a quarter, (u, v) ↦ (v, −u), which takes −u to +v and keeps the sides. A
+//! point of the patch sees one more lane of the first kind than of the second, whether the loops close in the
 //! parameter plane (an outer loop counterclockwise, the holes clockwise) or wind around a period of the surface (the
-//! loop below the point runs towards +u, the one above towards −u). A patch against its surface has its loops the other
-//! way around in the parameter plane, so its points count −1.
+//! loop on one side of the point runs one way along the period, the loop on the other side the other way). A patch
+//! against its surface has its loops the other way around in the parameter plane, so its points count −1.
 
 use std::cmp::Ordering;
 
@@ -117,12 +119,14 @@ impl PatchRegion {
             near(uv.x, self.bounds.min.x, self.bounds.max.x, self.periods.0),
             near(uv.y, self.bounds.min.y, self.bounds.max.y, self.periods.1),
         );
+        // Loops that wind around v run along the ray towards +v: they are crossed by the ray towards −u instead.
+        let turned = matches!(self.periods, (None, Some(_)));
         let mut count = 0;
         for du in shifts(self.periods.0) {
             for dv in shifts(self.periods.1) {
                 let shift = Vec2::new(du, dv);
                 for polyline in &self.loops {
-                    count += crossings(polyline, q - shift);
+                    count += crossings(polyline, q - shift, turned);
                 }
             }
         }
@@ -130,12 +134,15 @@ impl PatchRegion {
     }
 }
 
-/// The signed count of the crossings of `polyline` with the ray from `q` towards +v (module doc), each segment taken
-/// half open at its end so that a vertex on the ray counts once.
-fn crossings(polyline: &[Vec2], q: Vec2) -> i32 {
+/// The signed count of the crossings of `polyline` with the ray from `q` towards +v (module doc), or towards −u where
+/// `turned`, each segment taken half open at its end so that a vertex on the ray counts once.
+fn crossings(polyline: &[Vec2], q: Vec2, turned: bool) -> i32 {
+    // The plane turned by a quarter, (u, v) ↦ (v, −u): the ray towards −u becomes the ray towards +v.
+    let turn = |p: Vec2| if turned { Vec2::new(p.y, -p.x) } else { p };
+    let q = turn(q);
     let mut count = 0;
     for pair in polyline.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
+        let (a, b) = (turn(pair[0]), turn(pair[1]));
         let a_before = compare_exact(
             a.x,
             q.x,

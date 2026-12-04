@@ -574,7 +574,7 @@ fn edge_kind(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movin
         moving[index[&first.face().id()]].distance,
         moving[index[&second.face().id()]].distance,
     );
-    match (is_smooth(edge, *first, *second, lever(da, db)), same_distance(da, db)) {
+    match (first.meets_smoothly(*second, lever(da, db)), same_distance(da, db)) {
         (false, _) => EdgeKind::Sharp,
         (true, false) => EdgeKind::Step,
         (true, true) => EdgeKind::Image,
@@ -1006,20 +1006,6 @@ fn face_plan(id: FaceId, moving: &Moving, needed: &Needed) -> Result<FacePlan, S
         signed: moving.signed,
         deviation: found.deviation,
     })
-}
-
-/// Whether the faces of the two lanes `first` and `second` of `edge` are tangent along it for an offset by up to
-/// `lever`: the edge is stored as smooth, or their normals agree at every place of it ([`agree`]).
-fn is_smooth(edge: EdgeRef<'_>, first: LaneRef<'_>, second: LaneRef<'_>, lever: f64) -> bool {
-    edge.is_smooth()
-        || (0..=EDGE_PLACES).all(|k| {
-            let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
-            agree(
-                normal_at(first.face(), first.pcurve().eval(t)),
-                normal_at(second.face(), second.pcurve().eval(t)),
-                lever,
-            )
-        })
 }
 
 /// The longer of two distances, as a lever: how far the offset of either face moves a point.

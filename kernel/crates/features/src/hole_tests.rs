@@ -119,6 +119,21 @@ impl Holes {
     }
 }
 
+/// Plain holes through all at `locations` into the bodies `scope`, named `name`.
+pub(crate) fn through_at(name: Name, locations: Vec<Reference>, scope: Vec<Reference>) -> HoleFeature {
+    let holes = Holes::through();
+    HoleFeature::new(
+        name,
+        locations,
+        holes.shape,
+        holes.start,
+        holes.end,
+        holes.flip,
+        scope,
+        holes.thread,
+    )
+}
+
 /// Inserts the holes `holes` at `locations` into the bodies `scope` and regenerates them; the index or the error.
 fn drill(
     part: &mut Part,

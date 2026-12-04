@@ -103,6 +103,16 @@ impl Frame {
         }
     }
 
+    /// The frame of the world: the origin (0, 0, 0) with the axes x, y and z, right-handed. E.g. the frame of a
+    /// spatial sketch, or of the plane z = 0 in which a planar curve is a Curve.
+    pub const WORLD: Frame = Frame {
+        origin: Vec3::ZERO,
+        x: Vec3::X,
+        y: Vec3::Y,
+        z: Vec3::Z,
+        mirrored: false,
+    };
+
     /// The origin.
     pub fn origin(&self) -> Vec3 {
         self.origin
@@ -678,6 +688,12 @@ mod tests {
     use pm_numerics::Mat3;
 
     use super::*;
+
+    #[test]
+    fn the_world_frame_is_the_frame_of_its_axes() {
+        assert_eq!(Frame::WORLD, Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"));
+        assert!(!Frame::WORLD.is_mirrored());
+    }
 
     #[test]
     fn the_stretch_bound_holds_every_unit_combination_of_the_axes() {

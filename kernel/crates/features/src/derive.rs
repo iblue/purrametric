@@ -363,6 +363,51 @@ fn role(role: Token, curve: &Name) -> DerivedKey {
     DerivedKey::new(role, vec![curve.clone()])
 }
 
+/// A curve of the flat of a Surface Sketch for the boundary derivation: the image of an Edge in the plane z = 0 of
+/// the sketch's coordinates, with the keys of the points at its ends.
+pub(crate) struct FlatSource {
+    /// The Edge, which names the entity.
+    pub name: Name,
+    /// The curve in the plane z = 0: a line, a circle, an ellipse or a NURBS curve.
+    pub curve: Curve,
+    /// The range of the image, ascending.
+    pub t0: f64,
+    /// The end of the range.
+    pub t1: f64,
+    /// The points at the ends by key and place; none for a closed image.
+    pub ends: Option<[(DerivedKey, Vec3); 2]>,
+}
+
+/// What curves of the flat of a Surface Sketch yield: each the entity of its curve as a projection takes it (a line,
+/// an arc or a circle, an ellipse or an arc of one, otherwise a fixed curve), keyed `Projected` by its name, with the
+/// points of its ends by their keys, so that curves that end at one key share the point there.
+///
+/// # Errors
+/// None for the curves of the flat, which are no curves on a surface; the error of the projection otherwise.
+///
+/// # Cost
+/// That of a projection per curve: O(1) besides the lookups among the points yielded so far.
+pub(crate) fn flat_yield(sources: Vec<FlatSource>) -> Result<Derived, ParameterError> {
+    let mut yielded = Yield {
+        frame: &Frame::WORLD,
+        derived: Derived::default(),
+    };
+    for source in sources {
+        yielded.curve(CurveSource {
+            key: projected(&source.name),
+            center: role(Token::Center, &source.name),
+            mid: role(Token::Mid, &source.name),
+            name: source.name,
+            curve: source.curve,
+            t0: source.t0,
+            t1: source.t1,
+            tol: LINEAR_RESOLUTION,
+            ends: source.ends,
+        })?;
+    }
+    Ok(yielded.derived)
+}
+
 /// What an object of a state offers a derivation: curves (an edge, the edges of a face, an entity of a sketch) or a
 /// point (a vertex, a point of a sketch or a point entity), by name and place in the world. A curve is boxed: it is
 /// several times the size of a point.
@@ -380,7 +425,9 @@ impl State {
     /// the order of `hits` and, for a face or a region, of its loops and lanes; points and entities each occur once.
     ///
     /// # Preconditions
-    /// The objects live in this state and are of kinds the derivation accepts ([`DerivationKind::accepts`]).
+    /// The objects live in this state and are of kinds the derivation accepts ([`DerivationKind::accepts`]), none of a
+    /// Surface Sketch ([`State::on_faces`]), whose objects no frame carries into space; the kind is not the boundary,
+    /// which takes nothing from objects ([`flat_yield`] yields it).
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] with the error of an offset that degenerates; [`FeatureError::Parameter`] with
@@ -407,6 +454,7 @@ impl State {
             return match kind {
                 DerivationKind::Convert => in_space(sources(), frame).map_err(FeatureError::Parameter),
                 DerivationKind::Plane => self.fixed_planes(hits, frame),
+                DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
                 DerivationKind::Offset { .. } | DerivationKind::Intersection | DerivationKind::Silhouette => {
                     Err(FeatureError::Sketch(SketchError::PlanarOnly(None)))
                 }
@@ -421,6 +469,7 @@ impl State {
             DerivationKind::Intersection => crossings(&sources(), frame).map_err(FeatureError::Parameter),
             DerivationKind::Silhouette => self.silhouette(hits, frame).map_err(FeatureError::Parameter),
             DerivationKind::Plane => Err(FeatureError::Sketch(SketchError::SpatialOnly(self.name_of(hits[0])))),
+            DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
         }
     }
 

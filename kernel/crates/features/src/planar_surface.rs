@@ -18,7 +18,7 @@ use pm_sketch::SketchError;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind};
 use crate::feature::FeatureHeader;
-use crate::reference::{Located, Need};
+use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::tool::profile_loops;
 
@@ -124,7 +124,8 @@ impl PlanarSurfaceFeature {
     ///    faces and edges apart.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a reference that does not resolve; [`FeatureError::Sketch`] for a chosen point
+    /// [`FeatureError::Reference`] for a reference that does not resolve, with [`ReferenceError::WrongKind`] for an
+    /// object of a Surface Sketch, which lies on its Faces and in no plane; [`FeatureError::Sketch`] for a chosen point
     /// entity ([`SketchError::WrongEntityKind`]), an entity without a valid curve and the errors of the profiles of
     /// the regions; [`FeatureError::Operation`] with the error of the operation and the curves it names: a chain
     /// that stays open, more than two curves at a point, curves that cross, a loop without an area, curves that lie
@@ -136,6 +137,9 @@ impl PlanarSurfaceFeature {
         let mut hits: Vec<Located> = Vec::new();
         for index in 0..self.boundary.len() {
             for hit in ctx.resolve_among(index, &Self::KINDS, Need::Many)?.hits {
+                if ctx.input().on_faces(hit) {
+                    return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+                }
                 if !hits.contains(&hit) {
                     hits.push(hit);
                 }

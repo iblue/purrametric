@@ -192,7 +192,11 @@ impl AxisChoice {
                 }
             },
             Located::Plane(p) => Some(ChosenAxis::Normal(input.plane_at(p).frame.z())),
-            Located::Sketch(s) => Some(ChosenAxis::Normal(input.sketch_at(s).sketch.frame().z())),
+            Located::Sketch(s) => input
+                .sketch_at(s)
+                .place()
+                .to_world()
+                .map(|place| ChosenAxis::Normal(place.apply_vector(Vec3::Z))),
             other => panic!("a reference of the kinds of an axis choice resolves to them, not to {other:?}"),
         };
         Ok((chosen, Some(input.name_of(hit))))
@@ -200,7 +204,8 @@ impl AxisChoice {
 }
 
 /// What the dimension `dimension` gives in `input` (see [`AxisChoice::chosen`]): where the dimension lies in its
-/// solved sketch ([`pm_sketch::Sketch::measure`]), carried into space by the frame of the sketch.
+/// solved sketch ([`pm_sketch::Sketch::measure`]), carried into space by the frame of the sketch; nothing for a
+/// dimension of a Surface Sketch.
 ///
 /// # Errors
 /// [`ParameterError::NoSuchParameter`] for a name of no dimension of a sketch of `input`.
@@ -221,7 +226,10 @@ fn dimension_axis(input: &State, dimension: &Name) -> Result<Option<ChosenAxis>,
         .map(|(id, _)| id)
         .ok_or_else(missing)?;
     let measured = sketch.measure(id).ok_or_else(missing)?;
-    let place = sketch.frame().to_world();
+    // A dimension of a Surface Sketch lies in its flat, which no frame carries into space.
+    let Some(place) = entry.place().to_world() else {
+        return Ok(None);
+    };
     Ok(match measured.geometry {
         DimensionGeometry::Linear { a, b, axis } => {
             let along = match axis {

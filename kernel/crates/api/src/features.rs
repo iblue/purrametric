@@ -8,25 +8,26 @@ use pm_features::{
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
     CircularSecond as KernelSecond, DeleteBodyFeature, DeleteFaceFeature, DeleteFaceOption as KernelDeleteFaceOption,
     Draft as KernelDraft, EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent,
-    ExtrudeFeature, ExtrudeStart as KernelStart, Feature, FeatureFailure, FeatureParameter as KernelParameter,
-    FilletCrossSection, FilletFeature, FilletSet, HelixFeature, HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd,
-    HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature,
-    HollowSide as KernelHollowSide, KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear,
-    LoftConnection, LoftConnectors, LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature,
-    ModifiedInstance as KernelModified, Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint,
-    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
-    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
-    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
-    ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    Seed as KernelSeed, SketchFeature, SketchPlacement, State, SweepFeature, ThickenFeature,
-    ThickenSide as KernelThickenSide, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
-    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
-    TransformFeature, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
+    ExtrudeFeature, ExtrudeStart as KernelStart, Feature, FeatureError, FeatureFailure,
+    FeatureParameter as KernelParameter, FilletCrossSection, FilletFeature, FilletSet, HelixFeature,
+    HelixSize as KernelHelixSize, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
+    HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
+    KnitFeature, KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors,
+    LoftFeature, LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
+    Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
+    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
+    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
+    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
+    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature,
+    SketchPlacement, State, SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide,
+    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
+    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
-    seed_numbers,
+    resolve_faces, seed_numbers,
 };
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Vec2, Vec3};
 use pm_operations::Propagation;
 use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
@@ -38,11 +39,13 @@ use pm_protocol::feature::{
     InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
     MeowPieceSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
     ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
-    ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ProfileResult, PropagatesOver, RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, Thread,
+    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
+    VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
-use pm_sketch::{Sketch, SketchSpace};
+use pm_sketch::{Sketch, SketchSpace, SurfacePlace};
+use pm_topology::FaceId;
 
 use crate::errors::{Refusal, error_view, warning_view};
 use crate::evaluate::{kernel_level, level_view};
@@ -239,6 +242,13 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 flip: *flip,
             },
             SketchPlacement::Space => FeatureSpec::SpatialSketch,
+            SketchPlacement::Faces { faces, origin } => FeatureSpec::SurfaceSketch {
+                faces: faces.iter().map(|r| names.id(r.name())).collect(),
+                origin: SurfaceOrigin::Place {
+                    face: origin.face,
+                    uv: origin.uv.into(),
+                },
+            },
         },
         Feature::Extrude(f) => FeatureSpec::Extrude {
             profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
@@ -891,6 +901,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
     match spec {
         FeatureSpec::Sketch { .. } => Token::Sketch,
         FeatureSpec::SpatialSketch => Token::SpatialSketch,
+        FeatureSpec::SurfaceSketch { .. } => Token::SurfaceSketch,
         FeatureSpec::Extrude { .. } => Token::Extrude,
         FeatureSpec::Revolve { .. } => Token::Revolve,
         FeatureSpec::Sweep { .. } => Token::Sweep,
@@ -956,6 +967,24 @@ pub fn build_feature(
                 _ => Sketch::new_spatial(name.clone(), KernelPlane::Top.frame(false)),
             };
             Ok(Feature::Sketch(SketchFeature::spatial(name, sketch)))
+        }
+        FeatureSpec::SurfaceSketch { faces, origin } => {
+            let faces = references(faces, "a Surface Sketch lies on at least one Face", input, names)?;
+            let state = input.state()?;
+            let resolved = resolve_faces(&faces, state).map_err(placement_refusal)?;
+            let origin = surface_origin(origin, &resolved, state)?;
+            // The Faces are laid flat before the feature is made: a set that cannot be is refused as a whole.
+            let placement = SurfacePlacement::new(state, &resolved, &origin).map_err(placement_refusal)?;
+            let sketch = match previous {
+                Some(Feature::Sketch(f)) if f.sketch().boundary().is_some() => f.sketch().clone(),
+                _ => Sketch::new_on_faces(name.clone(), placement.frame(), placement.boundary())
+                    .map_err(Refusal::Sketch)?,
+            };
+            Ok(Feature::Sketch(SketchFeature::placed(
+                name,
+                SketchPlacement::Faces { faces, origin },
+                sketch,
+            )))
         }
         FeatureSpec::Extrude {
             profile,
@@ -1681,6 +1710,45 @@ fn references(
     ids.iter().map(|&id| reference(id, input, names)).collect()
 }
 
+/// The place of the origin of a Surface Sketch on its Faces `faces` (per reference the Faces it resolves to) in
+/// `state`: the place given, or the place of the Faces of its reference nearest to the point given
+/// ([`SurfacePlacement::place_near`]).
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a Face beyond the Faces or a place or point that is not finite.
+fn surface_origin(origin: &SurfaceOrigin, faces: &[Vec<FaceId>], state: &State) -> Result<SurfacePlace, Refusal> {
+    let (face, finite) = match *origin {
+        SurfaceOrigin::Place { face, uv } => (face, Vec2::from(uv).is_finite()),
+        SurfaceOrigin::Near { face, point } => (face, Vec3::from(point).is_finite()),
+    };
+    if face as usize >= faces.len() || !finite {
+        return Err(Refusal::BadRequest(format!(
+            "the origin {origin:?} lies on Face {face} of {}",
+            faces.len()
+        )));
+    }
+    Ok(match *origin {
+        SurfaceOrigin::Place { face, uv } => SurfacePlace {
+            face,
+            uv: Vec2::from(uv),
+        },
+        SurfaceOrigin::Near { face, point } => SurfacePlacement::place_near(state, faces, face, Vec3::from(point)),
+    })
+}
+
+/// The refusal of a set of Faces whose references do not resolve or that cannot be laid flat, as the feature would
+/// report it.
+fn placement_refusal(error: FeatureError) -> Refusal {
+    match error {
+        FeatureError::Parameter(e) => Refusal::Parameter(e),
+        FeatureError::Reference(_, e) => Refusal::Reference(e),
+        FeatureError::Sketch(e) => Refusal::Sketch(e),
+        other => {
+            panic!("Faces are resolved and laid flat or refused with their references or parameters, got {other:?}")
+        }
+    }
+}
+
 /// The reference to the object named `id` in `input`.
 ///
 /// # Errors
@@ -1728,6 +1796,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             ..
         }) => found.push(*reference),
         Some(FeatureSpec::Sketch { .. } | FeatureSpec::SpatialSketch) => {}
+        Some(FeatureSpec::SurfaceSketch { faces, .. }) => found.extend(faces),
         Some(FeatureSpec::Plane { definition, .. }) => found.extend(definition_names(definition)),
         Some(FeatureSpec::Point { definition }) => found.extend(definition.references()),
         Some(FeatureSpec::Helix { circle, .. }) => found.extend(circle),

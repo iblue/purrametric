@@ -173,6 +173,7 @@ impl Feature {
             Feature::Sketch(f) => match f.placement() {
                 SketchPlacement::Plane { .. } => Token::Sketch,
                 SketchPlacement::Space => Token::SpatialSketch,
+                SketchPlacement::Faces { .. } => Token::SurfaceSketch,
             },
             Feature::Extrude(_) => Token::Extrude,
             Feature::Revolve(_) => Token::Revolve,
@@ -598,10 +599,11 @@ impl Feature {
                 // A construction plane is named as its feature; a face or a base plane is no feature to consume.
                 return f
                     .placement()
-                    .reference()
+                    .references()
+                    .into_iter()
                     .filter(|r| r.kind() == EntityKind::Plane)
-                    .map(|r| vec![r.name().clone()])
-                    .unwrap_or_default();
+                    .map(|r| r.name().clone())
+                    .collect();
             }
             Feature::Extrude(f) => f.profile().iter().collect(),
             Feature::Revolve(f) => f.profile().iter().collect(),

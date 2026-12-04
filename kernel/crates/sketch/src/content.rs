@@ -147,7 +147,8 @@ impl Sketch {
     ///
     /// # Preconditions
     /// `frame` is right-handed; every name of the content is unique; positions and radii are finite; every
-    /// derivation has at least one source.
+    /// derivation has at least one source but the boundary, which has none; at most one derivation is the boundary,
+    /// and only in a planar sketch, which it makes a Surface Sketch.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a reference to an object the content lacks; [`SketchError::WrongEntityKind`] for a
@@ -163,13 +164,21 @@ impl Sketch {
         let mut sketch = Sketch::in_space(name, frame, content.space);
         sketch.restore_counters(content.counters, content.next_piece);
         for derivation in content.derivations {
-            assert!(!derivation.sources.is_empty(), "a derivation has at least one source");
-            sketch.insert_derivation(Derivation {
+            let boundary = derivation.kind == DerivationKind::Boundary;
+            assert_eq!(
+                derivation.sources.is_empty(),
+                boundary,
+                "a derivation has at least one source, the boundary none"
+            );
+            let id = sketch.insert_derivation(Derivation {
                 name: derivation.name,
                 kind: derivation.kind,
                 sources: derivation.sources,
                 construction: derivation.construction,
             });
+            if boundary {
+                sketch.set_boundary(id);
+            }
         }
         for point in content.points {
             match &point.derivation {

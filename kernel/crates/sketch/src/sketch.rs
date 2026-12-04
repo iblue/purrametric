@@ -6,12 +6,13 @@ use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
 use pm_numerics::Vec3;
 
-use crate::analysis::SketchAnalysis;
+use crate::analysis::{SketchAnalysis, analyze};
 use crate::constraint::{Constraint, SketchConstraint};
-use crate::derivation::Derivation;
+use crate::derivation::{Derivation, DerivationKind, Derived};
 use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, SketchPoint};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
+use crate::solve::{Diagnosis, solve};
 
 /// The space a sketch lies in: the plane z = 0 of its coordinate system, or the whole space of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -57,14 +58,16 @@ impl FramePlane {
 /// or an error (see [`Sketch::edit`]). Cloning is O(1), because arenas and index share their unchanged parts.
 ///
 /// Invariants: in a planar sketch every point has z exactly 0, in a spatial one every entity is a point, a line, a
-/// spline through fit points, an arc, a fixed curve or a fixed plane; entities that meet share the same point; the point
-/// `origin` exists, named [`Sketch::origin_name`], and is never removed (the solver holds it at (0, 0)); a spatial
-/// sketch has the planes of its frame (`frame_planes`, named [`Sketch::frame_plane_name`]), which are never removed or
-/// changed, and a planar one has none; every name in `index` denotes a living object with this name, and every object
-/// is in `index`; the derivation of every point and entity exists; the stored coordinates and radii are the result of
-/// the last solve and the start values of the next; `analysis` belongs to the last structural change. Established by
-/// [`Sketch::new`] and [`Sketch::new_spatial`] and kept by the editing methods, which solve after every change and,
-/// except `drag`, analyse.
+/// spline through fit points, an arc, a fixed curve or a fixed plane; entities that meet share the same point; the
+/// point `origin` exists, named [`Sketch::origin_name`], and is never removed (the solver holds it at (0, 0)); a
+/// spatial sketch has the planes of its frame (`frame_planes`, named [`Sketch::frame_plane_name`]), which are never
+/// removed or changed, and a planar one has none; a Surface Sketch is planar and has its boundary (`boundary`, a
+/// derivation of kind [`crate::DerivationKind::Boundary`], the only one of its kind), which is never removed or changed
+/// in kind, and every other sketch has none; every name in `index` denotes a living object with this name, and every
+/// object is in `index`; the derivation of every point and entity exists; the stored coordinates and radii are the
+/// result of the last solve and the start values of the next; `analysis` belongs to the last structural change.
+/// Established by [`Sketch::new`], [`Sketch::new_spatial`] and [`Sketch::new_on_faces`] and kept by the editing
+/// methods, which solve after every change and, except `drag`, analyse.
 ///
 /// # Cost
 /// About 352 bytes inline; on the heap 40 bytes per point, about 110 per entity, 40 per constraint, about 60 per
@@ -79,6 +82,8 @@ pub struct Sketch {
     origin: SketchPointId,
     /// The planes of the frame of a spatial sketch, in the order of [`FramePlane::ALL`]; none in a planar one.
     frame_planes: Option<[EntityId; 3]>,
+    /// The boundary of the Faces of a Surface Sketch; none in every other sketch.
+    boundary: Option<DerivationId>,
     points: Arena<SketchPointId, SketchPoint>,
     entities: Arena<EntityId, Entity>,
     constraints: Arena<ConstraintId, SketchConstraint>,
@@ -109,6 +114,56 @@ impl Sketch {
     /// `frame` is right-handed.
     pub fn new_spatial(name: Name, frame: Frame) -> Sketch {
         Sketch::in_space(name, frame, SketchSpace::Spatial)
+    }
+
+    /// A Surface Sketch: a planar sketch on the flattening of Faces, with the name of its feature (e.g. "Surface
+    /// Sketch 1") and the frame the feature gives it (the tangent plane of the Faces at the origin), empty but for its
+    /// origin and the boundary of its Faces: a derivation of kind [`crate::DerivationKind::Boundary`] that yields
+    /// `boundary`, made with the sketch and never removed, as a spatial sketch has the planes of its frame.
+    ///
+    /// # Preconditions
+    /// `frame` is right-handed; `boundary` has the invariants of [`Derived`] and is planar.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] for a curve of the boundary that is degenerate.
+    pub fn new_on_faces(name: Name, frame: Frame, boundary: &Derived) -> Result<Sketch, SketchError> {
+        let empty = Sketch::new(name, frame);
+        let mut work = empty.clone();
+        work.add_derivation(DerivationKind::Boundary, Vec::new(), false, boundary)?;
+        let boundary = work
+            .derivations()
+            .find(|(_, d)| d.kind == DerivationKind::Boundary)
+            .map(|(id, _)| id)
+            .expect("the boundary was just added");
+        work.set_boundary(boundary);
+        let solved = solve(&work, &empty, &[], Diagnosis::Conflicts)?;
+        let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
+        let mut sketch = solved.sketch;
+        sketch.set_analysis(analysis);
+        Ok(sketch)
+    }
+
+    /// The boundary of the Faces of a Surface Sketch, a derivation the sketch has with itself; none for every other
+    /// sketch. A sketch is a Surface Sketch exactly when it has one.
+    pub fn boundary(&self) -> Option<DerivationId> {
+        self.boundary
+    }
+
+    /// Makes the derivation `id` the boundary of a Surface Sketch, when the sketch is restored from its content.
+    ///
+    /// # Preconditions
+    /// The sketch is planar and has no boundary yet; `id` is a derivation of kind
+    /// [`crate::DerivationKind::Boundary`].
+    pub(crate) fn set_boundary(&mut self, id: DerivationId) {
+        assert!(
+            self.space == SketchSpace::Planar && self.boundary.is_none(),
+            "a planar sketch has at most one boundary"
+        );
+        assert!(
+            self.derivation(id).kind == DerivationKind::Boundary,
+            "the boundary is a derivation of its kind"
+        );
+        self.boundary = Some(id);
     }
 
     /// An empty sketch in `space`, with its origin and, in space, the planes of its frame.
@@ -149,6 +204,7 @@ impl Sketch {
             frame,
             origin,
             frame_planes,
+            boundary: None,
             points,
             entities,
             constraints: Arena::new(),

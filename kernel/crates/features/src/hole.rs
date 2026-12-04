@@ -27,7 +27,7 @@ use crate::copies::Creator;
 use crate::error::{FeatureError, HoleMeasure, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
-use crate::reference::{Located, Need};
+use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::thread::{Thread, ThreadEntry, ThreadExtent, ThreadPlacement, positive};
 use crate::tool::{THROUGH_ALL_MARGIN, ToolMotion, bodies_box, remove, resolve_scope, swept_body};
@@ -467,7 +467,8 @@ impl HoleFeature {
     /// The instances of step 3 of [`HoleFeature::regenerate`].
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a location that does not resolve or names no point of a sketch.
+    /// [`FeatureError::Reference`] for a location that does not resolve or names no point of a sketch, with
+    /// [`ReferenceError::WrongKind`] for a point of a Surface Sketch.
     fn instances(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<Instance>, FeatureError> {
         let mut points: Vec<Instance> = Vec::new();
         for index in 0..self.locations.len() {
@@ -479,12 +480,16 @@ impl HoleFeature {
                 if points.iter().any(|p| p.sources[0] == name) {
                     continue;
                 }
+                // The hole goes along the normal of the sketch: a Surface Sketch has none.
+                if ctx.input().on_faces(hit) {
+                    return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+                }
                 let frame = *ctx.input().sketch_at(sketch).sketch.frame();
                 points.push(Instance {
                     sources: vec![name],
                     point: ctx
                         .input()
-                        .point_of(hit)
+                        .point_of(hit)?
                         .expect("a point of a sketch has a place in space"),
                     direction: if self.flip { frame.z() } else { -frame.z() },
                     radial: frame.x(),

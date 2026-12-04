@@ -56,6 +56,11 @@ pub enum DerivationKind {
     /// The planes of construction planes and planar faces as fixed planes of a spatial sketch, which points and lines
     /// are put on.
     Plane,
+    /// The boundary of the Faces of a Surface Sketch, laid flat: the images of their Edges that join nothing, on the
+    /// main turn, as fixed curves named after the Edges, with the points of their Vertices. It has no sources: the
+    /// sketch makes it with itself ([`Sketch::new_on_faces`]) and never removes it, and the sketch feature yields it
+    /// from the Faces of its placement.
+    Boundary,
 }
 
 impl DerivationKind {
@@ -83,18 +88,20 @@ impl DerivationKind {
             DerivationKind::Intersection => Token::Intersection,
             DerivationKind::Silhouette => Token::Silhouette,
             DerivationKind::Plane => Token::TakenPlane,
+            DerivationKind::Boundary => Token::Boundary,
         }
     }
 
     /// The only kind of sketch the kind exists in, none for both: an offset, an intersection and a silhouette project
-    /// into the plane of a planar sketch; a plane is taken into a spatial sketch (a planar one has its own); Convert
-    /// takes geometry into both.
+    /// into the plane of a planar sketch, and the boundary lies in the flat of a Surface Sketch, which is planar; a
+    /// plane is taken into a spatial sketch (a planar one has its own); Convert takes geometry into both.
     pub fn space(self) -> Option<SketchSpace> {
         match self {
             DerivationKind::Convert => None,
-            DerivationKind::Offset { .. } | DerivationKind::Intersection | DerivationKind::Silhouette => {
-                Some(SketchSpace::Planar)
-            }
+            DerivationKind::Offset { .. }
+            | DerivationKind::Intersection
+            | DerivationKind::Silhouette
+            | DerivationKind::Boundary => Some(SketchSpace::Planar),
             DerivationKind::Plane => Some(SketchSpace::Spatial),
         }
     }
@@ -103,7 +110,7 @@ impl DerivationKind {
     /// vertices, regions of other sketches (their edges), the entities and points of other sketches and construction
     /// curves; an intersection from the curves among them (faces, edges, regions, entities, construction curves); an
     /// offset from the curves of the model and of sketches (faces, edges, regions, entities); a silhouette from faces;
-    /// a plane from faces and construction planes.
+    /// a plane from faces and construction planes; the boundary from nothing, as it has no sources.
     pub fn accepts(self, kind: EntityKind) -> bool {
         match self {
             DerivationKind::Convert => matches!(
@@ -126,6 +133,7 @@ impl DerivationKind {
             ),
             DerivationKind::Silhouette => kind == EntityKind::Face,
             DerivationKind::Plane => matches!(kind, EntityKind::Face | EntityKind::Plane),
+            DerivationKind::Boundary => false,
         }
     }
 }
@@ -143,7 +151,7 @@ pub struct Derivation {
     pub name: Name,
     /// What the derivation does.
     pub kind: DerivationKind,
-    /// The objects outside the sketch it takes geometry from, at least one.
+    /// The objects outside the sketch it takes geometry from: at least one, none for the boundary.
     pub sources: Vec<Reference>,
     /// Whether its entities are construction geometry: reference geometry for constraints and dimensions, part of no
     /// region.
@@ -381,7 +389,7 @@ impl Sketch {
     /// points, each in the order of `derived`.
     ///
     /// # Preconditions
-    /// `sources` is not empty; `derived` has the invariants of [`Derived`].
+    /// `sources` is empty for the boundary and only for it; `derived` has the invariants of [`Derived`].
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for a yielded entity that is degenerate.
@@ -392,9 +400,10 @@ impl Sketch {
         construction: bool,
         derived: &Derived,
     ) -> Result<Vec<Name>, SketchError> {
-        assert!(
-            !sources.is_empty(),
-            "a derivation takes geometry from at least one source"
+        assert_eq!(
+            sources.is_empty(),
+            kind == DerivationKind::Boundary,
+            "a derivation takes geometry from at least one source, the boundary from the Faces of the sketch"
         );
         let name = self.new_entity_name(kind.token());
         let id = self.insert_derivation(Derivation {

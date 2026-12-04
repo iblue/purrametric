@@ -14,8 +14,8 @@ use pm_protocol::feature::{
     HollowSide, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance,
     Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice,
     PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, PropagatesOver,
-    RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    RevolveExtent, Seed, SeedParameterView, SurfaceOrigin, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::{ContinuityLevel, MassPropertiesView};
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -24,8 +24,8 @@ use pm_protocol::part::{
     FeatureEdit, FeatureStatus, NamedBody, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody,
 };
 use pm_protocol::sketch::{
-    ConstraintSpec, CurvePoint, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef, SketchView, SnapKindView,
-    SnapPointView, SplitPlaceSpec,
+    ConstraintSpec, CurvePoint, DerivationKindSpec, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef,
+    SketchView, SnapKindView, SnapPointView, SplitPlaceSpec,
 };
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
 use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
@@ -2854,7 +2854,6 @@ fn converting_a_face_bounds_a_region_until_the_derivation_is_removed() {
 
 #[test]
 fn an_offset_of_a_face_closes_its_corners_and_refuses_no_distance() {
-    use pm_protocol::sketch::DerivationKindSpec;
     let mut ui = Ui::new();
     let (_, end) = sketch_beside_a_block(&mut ui);
     let derive = |distance| RequestBody::EditSketch {
@@ -2876,7 +2875,6 @@ fn an_offset_of_a_face_closes_its_corners_and_refuses_no_distance() {
 
 #[test]
 fn a_new_distance_of_an_offset_keeps_its_names_and_yields_what_a_new_offset_yields() {
-    use pm_protocol::sketch::DerivationKindSpec;
     // The positions of the points of the sketch an offset of the end face by `distance` yields, in their order.
     let offset_by = |ui: &mut Ui, distance| {
         let (_, end) = sketch_beside_a_block(ui);
@@ -2922,7 +2920,6 @@ fn a_new_distance_of_an_offset_keeps_its_names_and_yields_what_a_new_offset_yiel
 
 #[test]
 fn a_derivation_keeps_its_kind_and_only_a_derivation_of_the_sketch_changes() {
-    use pm_protocol::sketch::DerivationKindSpec;
     let mut ui = Ui::new();
     let (_, end) = sketch_beside_a_block(&mut ui);
     let (offset, _) = sketch(ui.send(RequestBody::EditSketch {
@@ -2950,7 +2947,6 @@ fn a_derivation_keeps_its_kind_and_only_a_derivation_of_the_sketch_changes() {
 
 #[test]
 fn a_preview_of_the_sketch_is_shown_until_it_ends_and_takes_no_step() {
-    use pm_protocol::sketch::DerivationKindSpec;
     let mut ui = Ui::new();
     let (before, end) = sketch_beside_a_block(&mut ui);
     let ops = |distance| {
@@ -3325,9 +3321,9 @@ fn a_spatial_sketch_keeps_its_points_in_space_through_the_file() {
     );
 }
 
-/// A session with a cylinder of radius 5 around the origin of Top, 10 high, and an open 3D sketch after it; returns
-/// the edges of the cylinder with their middles, its flat face at the top, and the sketch.
-fn spatial_sketch_after_a_cylinder(ui: &mut Ui) -> (Vec<(NameId, [f64; 3])>, NameId, SketchView) {
+/// A session with a cylinder of radius 5 around the origin of Top, 10 high, its sketch and its extrusion; returns the
+/// views of the extrusion.
+fn extruded_cylinder(ui: &mut Ui) -> Vec<ModelView> {
     let (inserted, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Sketch {
@@ -3359,6 +3355,166 @@ fn spatial_sketch_after_a_cylinder(ui: &mut Ui) -> (Vec<(NameId, [f64; 3])>, Nam
         quality: None,
     }));
     ui.send(RequestBody::EndPreview);
+    views
+}
+
+#[test]
+fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_file() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let views = extruded_cylinder(&mut ui);
+    let mantle = views[0].faces.iter().find(|f| !f.planar).expect("the mantle").face;
+    let top = views[0]
+        .faces
+        .iter()
+        .find(|face| face.planar && face.edges.iter().all(|e| (e.middle[2] - 10.0).abs() < 1e-9))
+        .expect("the flat face at the top")
+        .face;
+    let near = SurfaceOrigin::Near {
+        face: 0,
+        point: [5.5, 0.0, 4.0],
+    };
+    // The lid meets the mantle at a sharp Edge: refused as a whole, naming it.
+    let error = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::SurfaceSketch {
+                faces: vec![mantle, top],
+                origin: near,
+            },
+        },
+        quality: None,
+    });
+    let RequestError::Refused { error: view } = &error else {
+        panic!("a refused set of Faces, got {error:?}")
+    };
+    assert_eq!(
+        (view.code.as_str(), view.objects.as_slice()),
+        ("Parameter.NotTangent", [top].as_slice())
+    );
+    // A face that is no Face, and an origin on no Face of the set, are bad requests.
+    let error = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::SurfaceSketch {
+                faces: vec![mantle],
+                origin: SurfaceOrigin::Near {
+                    face: 1,
+                    point: [5.0, 0.0, 4.0],
+                },
+            },
+        },
+        quality: None,
+    });
+    assert!(matches!(error, RequestError::BadRequest { .. }), "{error:?}");
+    // The mantle alone: the origin is the place of the mantle nearest to the point.
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::SurfaceSketch {
+                faces: vec![mantle],
+                origin: near,
+            },
+        },
+        quality: None,
+    }));
+    let feature = &inserted.features[2];
+    assert_eq!(feature.status, FeatureStatus::Ok);
+    let FeatureSpec::SurfaceSketch {
+        faces,
+        origin: SurfaceOrigin::Place { face: 0, uv },
+    } = &feature.spec
+    else {
+        panic!("a Surface Sketch with its place, got {:?}", feature.spec)
+    };
+    assert_eq!(faces, &[mantle]);
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: feature.name,
+        quality: None,
+    }));
+    let [x, y, z] = opened.frame.origin;
+    assert!(
+        (x - 5.0).abs() < 1e-9 && y.abs() < 1e-9 && (z - 4.0).abs() < 1e-9,
+        "the origin on the mantle"
+    );
+    let boundaries: Vec<_> = opened
+        .derivations
+        .iter()
+        .filter(|d| d.kind == DerivationKindSpec::Boundary)
+        .collect();
+    assert_eq!(boundaries.len(), 1);
+    assert!(boundaries[0].sources.is_empty());
+    assert_eq!(opened.entities.len(), 2, "the two rings unrolled");
+    // A derivation from the model is refused in a Surface Sketch.
+    let error = ui.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::Derive {
+            kind: DerivationKindSpec::Convert,
+            sources: vec![top],
+            construction: false,
+        }],
+    });
+    let RequestError::Sketch { error: view } = &error else {
+        panic!("a refused derivation, got {error:?}")
+    };
+    assert_eq!(view.code, "Sketch.PlanarOnly");
+    // A point drawn in the flat lies on the mantle in the model.
+    sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [1.0, 2.0, 0.0],
+        }],
+    }));
+    let (finished, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    assert_eq!(finished.features[2].status, FeatureStatus::Ok);
+    let display = views[0]
+        .sketches
+        .iter()
+        .find(|s| s.feature == feature.name)
+        .expect("the Surface Sketch is shown");
+    for point in &display.points {
+        let [x, y, _] = point.position;
+        assert!(
+            (pm_numerics::Vec2::new(x, y).length() - 5.0).abs() < 1e-6,
+            "{point:?} on the mantle"
+        );
+    }
+    // The file keeps the Faces, the place of the origin and the boundary.
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    fresh.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+    let again = &reopened.features[2];
+    assert_eq!(again.status, FeatureStatus::Ok);
+    let FeatureSpec::SurfaceSketch {
+        origin: SurfaceOrigin::Place { face: 0, uv: read },
+        ..
+    } = &again.spec
+    else {
+        panic!("a Surface Sketch, got {:?}", again.spec)
+    };
+    assert_eq!(read, uv);
+    let (sketch_again, _) = sketch(fresh.send(RequestBody::OpenSketch {
+        feature: again.name,
+        quality: None,
+    }));
+    assert_eq!(sketch_again.points.len(), opened.points.len() + 1);
+    assert_eq!(
+        sketch_again
+            .derivations
+            .iter()
+            .filter(|d| d.kind == DerivationKindSpec::Boundary)
+            .count(),
+        1
+    );
+}
+
+/// A session with a cylinder of radius 5 around the origin of Top, 10 high ([`extruded_cylinder`]), and an open 3D
+/// sketch after it; returns the edges of the cylinder with their middles, its flat face at the top, and the sketch.
+fn spatial_sketch_after_a_cylinder(ui: &mut Ui) -> (Vec<(NameId, [f64; 3])>, NameId, SketchView) {
+    let views = extruded_cylinder(ui);
     let mut edges: Vec<(NameId, [f64; 3])> = Vec::new();
     for edge in views[0].faces.iter().flat_map(|face| face.edges.iter()) {
         if edges.iter().all(|(name, _)| *name != edge.edge) {
@@ -7792,8 +7948,6 @@ fn sketch_across_the_start_of_a_spline(ui: &mut Ui) -> (NameId, [NameId; 3], Ske
 
 #[test]
 fn a_point_becomes_the_end_of_a_spline_of_an_earlier_sketch_where_the_spline_pierces_the_plane() {
-    use pm_protocol::sketch::DerivationKindSpec;
-
     let mut ui = Ui::new();
     let (spline, [start, ..], opened) = sketch_across_the_start_of_a_spline(&mut ui);
     let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {

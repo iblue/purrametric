@@ -122,6 +122,14 @@ const BODIES = {
     `<path d="M6.8 16.5C13.73 16.5 9.4 5 14.6 3" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="6.8" cy="16.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="14.6" cy="3" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A curved sheet, bent like a cylinder, and a curve drawn on it, which follows its bend.
+  surfaceSketch:
+    `<path d="M3 9C3 5 9 3.5 12 6.5C15 9.5 21 8 21 4L21 15C21 19 15 20.5 12 17.5C9 14.5 3 16 3 20Z"` +
+    ` fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M6.5 15.5C8.5 11.5 10.5 10.5 12 12C13.5 13.5 15.5 12.5 17.5 8.5" stroke="${A}"` +
+    ` stroke-width="${ACTION}"/>` +
+    `<circle cx="6.5" cy="15.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
+    `<circle cx="17.5" cy="8.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   exitSketch:
     `<path d="M10.5 3L23.49 10.5L10.5 18L-2.49 10.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
     ` stroke-width="${OUTLINE}"/>` +

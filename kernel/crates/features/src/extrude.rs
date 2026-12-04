@@ -1154,7 +1154,8 @@ fn through_all_length(ctx: &Regeneration<'_>, ahead: &Ahead<'_>, side: Course) -
 ///
 /// # Errors
 /// [`FeatureError::Reference`]; [`ParameterError::EndInSketchPlane`] for a point on the plane,
-/// [`ParameterError::EndOnWrongSide`] for one behind it.
+/// [`ParameterError::EndOnWrongSide`] for one behind it; [`FeatureError::Sketch`] with
+/// [`pm_sketch::SketchError::LeavesFaces`] for a point of a Surface Sketch beyond its Faces.
 fn vertex_length(
     ctx: &mut Regeneration<'_>,
     reference: usize,
@@ -1167,7 +1168,7 @@ fn vertex_length(
     let input = ctx.input();
     let point = moved_point(
         input
-            .point_of(hit)
+            .point_of(hit)?
             .expect("a vertex or a point of a sketch has a point"),
         motion,
     );

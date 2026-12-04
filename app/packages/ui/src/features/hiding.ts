@@ -9,7 +9,10 @@ import type { MessageKey } from '../i18n/i18n';
 import type { FeatureKind } from './feature-module';
 
 /** The kinds of features whose own object can be hidden; the kernel refuses to hide any other. */
-export type HideableKind = Extract<FeatureKind, 'sketch' | 'spatialSketch' | 'plane' | 'point' | 'helix'>;
+export type HideableKind = Extract<
+  FeatureKind,
+  'sketch' | 'spatialSketch' | 'surfaceSketch' | 'plane' | 'point' | 'helix'
+>;
 
 /** The id and the texts of a command to hide or to show. */
 export interface HideTexts {
@@ -18,8 +21,11 @@ export interface HideTexts {
   readonly tip: MessageKey;
 }
 
-/** The kinds of sketch features, planar and spatial, which the commands of a sketch edit, hide and show alike. */
-export const SKETCH_KINDS: readonly HideableKind[] = ['sketch', 'spatialSketch'];
+/**
+ * The kinds of sketch features, in a plane, in space and on Faces, which the commands of a sketch edit, hide and show
+ * alike.
+ */
+export const SKETCH_KINDS: readonly HideableKind[] = ['sketch', 'spatialSketch', 'surfaceSketch'];
 
 /** The selected feature if it is of one of the kinds. */
 export function selectedOfKinds(state: AppState, kinds: readonly HideableKind[]) {

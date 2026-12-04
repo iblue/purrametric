@@ -26,7 +26,7 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceRef, World};
 
 use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
-use crate::reference::{Located, Need};
+use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, impossible};
 use crate::state::State;
 
@@ -550,7 +550,9 @@ pub(crate) struct ChosenProfile {
 ///
 /// # Errors
 /// [`FeatureError::Reference`] for a reference that does not resolve, with [`crate::ReferenceError::WrongKind`] for an
-/// object of a kind not in `kinds`, e.g. a curve in the profile of a solid.
+/// object of a kind not in `kinds`, e.g. a curve in the profile of a solid, and for an object of a Surface Sketch,
+/// which lies on its Faces and has no frame to carry a profile into space ([`State::on_faces`]). Every sketch of the
+/// result has a frame.
 ///
 /// # Cost
 /// The resolutions, plus O(hits × (sketches + edges)) to group them.
@@ -573,6 +575,9 @@ pub(crate) fn resolve_profiles(
                 }
                 _ => panic!("a reference of a profile resolves to regions, entities of a sketch or edges"),
             };
+            if ctx.input().on_faces(hit) {
+                return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+            }
             let at = match groups.iter().position(|group| group.sketch == sketch) {
                 Some(at) => at,
                 None => {
@@ -612,7 +617,7 @@ pub(crate) fn resolve_profiles(
 /// # Errors
 /// Those of [`resolve_profiles`]; [`ParameterError::ProfileFromDifferentSketches`] if the regions and curves lie in
 /// more than one sketch; [`ParameterError::ProfileInSpace`] if they are curves of a spatial sketch: what extrudes
-/// or revolves a profile takes its plane from the sketch.
+/// or revolves a profile takes its plane from the sketch. The sketch of the profile lies in a plane.
 ///
 /// # Cost
 /// The resolutions.

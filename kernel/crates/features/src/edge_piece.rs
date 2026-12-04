@@ -210,8 +210,9 @@ impl State {
 
     /// The points the sketches of the state put on edges ([`Sketch::points_on_sources`]), each source resolved as an edge
     /// in this state, before it is decided whether they lie on them in space: in the order of the sketches and of their
-    /// points; a point on a source that resolves to several edges once per edge, and none on a source that resolves to
-    /// no edge or not reliably.
+    /// points, each where it lies in space ([`crate::SketchPlace::point_in_space`]); a point on a source that resolves
+    /// to several edges once per edge, and none on a source that resolves to no edge or not reliably, nor a point of a
+    /// Surface Sketch beyond its Faces.
     ///
     /// # Cost
     /// A resolution per source of a point put on one, per sketch.
@@ -219,7 +220,6 @@ impl State {
         let mut put = Vec::new();
         for (s, entry) in self.sketches().enumerate() {
             let sketch = &entry.sketch;
-            let to_world = sketch.frame().to_world();
             let mut resolved: Vec<(Name, Vec<EdgeId>)> = Vec::new();
             for on in sketch.points_on_sources() {
                 let edges = match resolved.iter().find(|(source, _)| *source == on.source) {
@@ -231,8 +231,12 @@ impl State {
                     }
                 };
                 let point = sketch.point(on.point);
+                // A point of a Surface Sketch beyond its Faces lies on no Edge in space.
+                let Some(at) = entry.place().point_in_space(point.position) else {
+                    continue;
+                };
                 for edge in edges {
-                    put.push((s, edge, point.name.clone(), to_world.apply_point(point.position)));
+                    put.push((s, edge, point.name.clone(), at));
                 }
             }
         }

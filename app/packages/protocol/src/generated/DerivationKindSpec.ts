@@ -7,4 +7,4 @@ export type DerivationKindSpec = { "type": "convert" } | { "type": "offset",
 /**
  * The distance in millimetres with the side as its sign, not zero.
  */
-distance: number, } | { "type": "intersection" } | { "type": "silhouette" } | { "type": "plane" };
+distance: number, } | { "type": "intersection" } | { "type": "silhouette" } | { "type": "plane" } | { "type": "boundary" };

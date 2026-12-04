@@ -280,6 +280,41 @@ pub enum ParameterError {
         /// The face.
         face: Name,
     },
+    /// Pattern, mirror (and a transform of a sketch): the sketch lies on Faces (a Surface Sketch), which do not move
+    /// with it, so a moved copy of it would no longer lie on them.
+    SketchOnFaces {
+        /// The sketch.
+        sketch: Name,
+    },
+    /// Surface Sketch: the Face is not joined to the Face of the origin through smooth Edges of the set (it meets the
+    /// others only at sharp Edges or a Vertex, or lies on another Body).
+    NotTangent {
+        /// The Face.
+        face: Name,
+    },
+    /// Surface Sketch: the Faces cannot be laid out in a plane: they close on themselves without a boundary, or going
+    /// around them would reflect the flat (a sheet without two sides). The Faces named, sorted.
+    NoFlattening(Vec<Name>),
+    /// Surface Sketch: the developable Faces cannot keep their true lengths together: per closed path through them
+    /// whose layout does not come back to itself (or to its copy one turn on), the Faces it passes, sorted.
+    DevelopmentsDoNotFit(Vec<Vec<Name>>),
+    /// Surface Sketch: these Faces cannot be unrolled keeping their lengths, and Faces that must be strained are not
+    /// laid flat. Sorted.
+    NotDevelopable(Vec<Name>),
+    /// Surface Sketch: the Face reaches a point where its Surface is not smooth (the apex of a cone).
+    NoSmoothCover {
+        /// The Face.
+        face: Name,
+        /// The point.
+        point: Vec3,
+    },
+    /// Surface Sketch: the flat lies over itself; the Faces that come to lie over each other, sorted.
+    FlatteningOverlaps(Vec<Name>),
+    /// Surface Sketch: the flattening of the Face could not be computed (a failure of the kernel).
+    FlatteningFails {
+        /// The Face.
+        face: Name,
+    },
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
     /// Extrude with a scope, mirror with merging: a resolved body is a sheet, and the boolean only takes solids.

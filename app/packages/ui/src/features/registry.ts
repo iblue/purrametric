@@ -39,6 +39,7 @@ import { POINT_FEATURE } from './point-feature';
 import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
 import { SPATIAL_SKETCH_FEATURE } from './spatial-sketch-feature';
+import { SURFACE_SKETCH_FEATURE } from './surface-sketch-feature';
 import { SWEEP_FEATURE } from './sweep-feature';
 import { TRANSFORM_FEATURE } from './transform-feature';
 import { TRIM_SURFACE_FEATURE } from './trim-surface-feature';
@@ -50,6 +51,7 @@ import { TRIM_SURFACE_FEATURE } from './trim-surface-feature';
 export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   sketch: SKETCH_FEATURE,
   spatialSketch: SPATIAL_SKETCH_FEATURE,
+  surfaceSketch: SURFACE_SKETCH_FEATURE,
   plane: PLANE_FEATURE,
   point: POINT_FEATURE,
   helix: HELIX_FEATURE,
@@ -92,6 +94,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.sketch, spec);
     case 'spatialSketch':
       return apply(FEATURES.spatialSketch, spec);
+    case 'surfaceSketch':
+      return apply(FEATURES.surfaceSketch, spec);
     case 'extrude':
       return apply(FEATURES.extrude, spec);
     case 'revolve':

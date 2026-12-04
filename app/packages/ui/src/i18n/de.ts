@@ -1159,6 +1159,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Plane': 'Ebene',
   'token.ConstructionPoint': 'Punkt',
   'token.Helix': 'Helix',
+  'token.SurfaceSketch': 'Flächenskizze',
+  'token.Boundary': 'Rand',
   'token.Extrude': 'Extrusion',
   'token.Cut': 'Schnitt',
   'token.Revolve': 'Rotation',
@@ -1389,6 +1391,21 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'der beiden schieben.',
   'error.Parameter.PierceFailed':
     'Die Punkte, an denen {o0} die Ebene der Skizze durchstößt, ließen sich nicht finden.',
+  'error.Parameter.SketchOnFaces':
+    '{o0} liegt auf ihren Flächen und bewegt sich mit keiner Kopie mit. Features einer Skizze in einer Ebene mustern.',
+  'error.Parameter.NotTangent':
+    '{o0} schließt nicht tangential an die anderen Flächen an. Flächen wählen, die das tun.',
+  'error.Parameter.NoFlattening':
+    '{objects} schließen sich in sich und lassen sich nicht in einer Ebene auslegen. Flächen weglassen, sodass sie sich öffnen.',
+  'error.Parameter.DevelopmentsDoNotFit':
+    'Diese Flächen lassen sich nicht mit ihren wahren Längen zusammen abwickeln (zum Beispiel Zylinder verschiedenen Durchmessers um ein Band oder die Flächen um eine verrundete Ecke): {objects}. Aus jedem markierten Weg eine Fläche entfernen.',
+  'error.Parameter.NotDevelopable':
+    '{objects} lassen sich nicht ohne Dehnung abwickeln. Ebene, zylindrische oder kegelige Flächen wählen und Flächen, die sich wie diese abwickeln.',
+  'error.Parameter.NoSmoothCover':
+    'Die Fläche von {o0} hat dort eine Spitze. Auf Flächen skizzieren, die ihr fernbleiben.',
+  'error.Parameter.FlatteningOverlaps':
+    '{objects} winden sich beim Abwickeln über sich selbst. Weniger Flächen, die sich weniger als einmal herumwinden, lassen sich abwickeln.',
+  'error.Parameter.FlatteningFails': 'Die Flächen ließen sich bei {o0} nicht abwickeln: ein Fehler des Kernels.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
   'error.Parameter.NoRoomForWalls':
     'Die Wände füllen {o0} ganz aus: Für diese Dicke ist darin kein Platz, nichts wird ausgehöhlt.',
@@ -1741,6 +1758,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Ein Punkt dort würde {o0} weniger glatt machen, als sein Grad erlaubt. Zuerst den Grad erhöhen oder eine andere ' +
     'Stelle wählen.',
   'error.Sketch.DegreeLimit': '{o0} hat bereits den höchsten Grad.',
+  'error.Sketch.LeavesFaces': '{o0} verlässt die Flächen seiner Skizze. Es auf den Flächen halten.',
   'error.Sketch.NotCubic':
     'Nur ein kubischer Kontrollpunkt-Spline wird ohne Formänderung zu einem Spline durch Punkte. {o0} ist nicht kubisch.',
   'error.Sketch.SpatialOnly': '{o0} gilt nur in einer räumlichen Skizze.',

@@ -27,7 +27,7 @@ use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::plane_choice::PointChoice;
-use crate::reference::{Located, Need};
+use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{ProfileNames, ProfileResult, Tool, marker, profile_contours, profile_sheet, resolve_profiles};
 
@@ -552,7 +552,8 @@ impl LoftFeature {
     /// each chain one guide, in the order of its first reference.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a guide; [`ParameterError::GuideNotCurve`] for a point of a sketch;
+    /// [`FeatureError::Reference`] for a guide, with [`ReferenceError::WrongKind`] for an entity of a Surface Sketch;
+    /// [`ParameterError::GuideNotCurve`] for a point of a sketch;
     /// [`ParameterError::GuidesBranch`] for three or more curves at one point; [`FeatureError::Sketch`] if an entity
     /// gives no valid curve.
     ///
@@ -568,6 +569,10 @@ impl LoftFeature {
             let resolution = ctx.resolve_among(first + g, &kinds, Need::One)?;
             match resolution.hits[..] {
                 [Located::SketchEntity(sketch, entity)] => {
+                    // A guide is carried into space by the frame of its sketch: a Surface Sketch has none.
+                    if ctx.input().on_faces(resolution.hits[0]) {
+                        return Err(FeatureError::Reference(first + g, ReferenceError::WrongKind));
+                    }
                     let entry = &ctx.input().sketch_at(sketch).sketch;
                     if entry.entity_curve(entity).map_err(FeatureError::Sketch)?.is_none() {
                         return Err(FeatureError::Parameter(ParameterError::GuideNotCurve {

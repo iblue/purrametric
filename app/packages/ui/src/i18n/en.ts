@@ -1115,6 +1115,8 @@ export const en = {
   'token.Plane': 'Plane',
   'token.ConstructionPoint': 'Point',
   'token.Helix': 'Helix',
+  'token.SurfaceSketch': 'Surface Sketch',
+  'token.Boundary': 'Boundary',
   'token.Extrude': 'Extrude',
   'token.Cut': 'Cut',
   'token.Revolve': 'Revolve',
@@ -1331,6 +1333,19 @@ export const en = {
   'error.Parameter.PierceTied':
     '{o0} pierces the plane of the sketch at two places equally near to the point. Move the point closer to one of them.',
   'error.Parameter.PierceFailed': 'The points where {o0} pierces the plane of the sketch could not be found.',
+  'error.Parameter.SketchOnFaces':
+    '{o0} lies on its faces and does not move with a copy. Pattern the features of a sketch in a plane.',
+  'error.Parameter.NotTangent': '{o0} is not joined to the other faces tangentially. Choose faces that are.',
+  'error.Parameter.NoFlattening':
+    '{objects} close on themselves and cannot be laid out in a plane. Leave out faces so that they open.',
+  'error.Parameter.DevelopmentsDoNotFit':
+    'These faces cannot be laid flat together with their true lengths (for example cylinders of different diameter around one band, or the faces around a rounded corner): {objects}. Remove one face of each outlined path.',
+  'error.Parameter.NotDevelopable':
+    '{objects} cannot be unrolled without stretching. Choose planar, cylindrical or conical faces and the faces that unroll like them.',
+  'error.Parameter.NoSmoothCover': 'The surface of {o0} has a tip there. Sketch on faces that stay clear of it.',
+  'error.Parameter.FlatteningOverlaps':
+    '{objects} wind over themselves when laid flat. Fewer faces, winding less than once, can be laid flat.',
+  'error.Parameter.FlatteningFails': 'The faces could not be laid flat at {o0}: a failure of the kernel.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
   'error.Parameter.NoRoomForWalls':
     'The walls fill {o0} entirely: there is no room for this thickness inside it, nothing is hollowed.',
@@ -1656,6 +1671,7 @@ export const en = {
   'error.Sketch.KnotMultiplicity':
     'A point there would make {o0} less smooth than its degree allows. Raise its degree first, or choose another place.',
   'error.Sketch.DegreeLimit': '{o0} already has the highest degree.',
+  'error.Sketch.LeavesFaces': '{o0} leaves the faces of its sketch. Keep it on the faces.',
   'error.Sketch.NotCubic':
     'Only a cubic spline by control points becomes a spline through points without changing its shape. {o0} is not cubic.',
   'error.Sketch.SpatialOnly': '{o0} applies only in a spatial sketch.',

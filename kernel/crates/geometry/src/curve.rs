@@ -432,6 +432,38 @@ impl Curve {
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
 /// application.
 impl Curve {
+    /// The same curve run the other way: its point at t is the point of this curve at −t, so that it runs over
+    /// [−t1, −t0] from the end of [t0, t1] to its start, with the opposite tangent. Every kind stays the same kind: a
+    /// line with the opposite direction, a circle and an ellipse with the opposite normal of their frames, a NURBS
+    /// curve with its knots mirrored, a curve on a surface with its curve in the parameter plane reversed
+    /// ([`PCurve::reversed`]).
+    ///
+    /// # Cost
+    /// O(1) for an analytic curve; a NURBS curve and a curve on a surface are copied.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, CurveEval, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// assert!(circle.reversed().eval(-1.0).coincides(circle.eval(1.0), 1e-12));
+    /// ```
+    pub fn reversed(&self) -> Curve {
+        match self {
+            Curve::Line(line) => Curve::Line(Line::new(line.origin(), -line.direction())),
+            Curve::Circle(circle) => Curve::Circle(Circle::new(flipped(circle.frame()), circle.radius())),
+            Curve::Ellipse(ellipse) => {
+                Curve::Ellipse(Ellipse::new(flipped(ellipse.frame()), ellipse.major(), ellipse.minor()))
+            }
+            Curve::Nurbs(nurbs) => Curve::Nurbs(Arc::new(nurbs.reversed())),
+            Curve::Surface(on) => Curve::Surface(Arc::new(SurfaceCurve::new(
+                on.surface().clone(),
+                on.pcurve().reversed(),
+            ))),
+        }
+    }
+
     /// The range of the curve that a search for its nearest point covers where the search has no start value, as a
     /// surface made from the curve searches it ([`SurfaceEval::defined_region`] of an extrusion or a sweep): one period
     /// [start, start + P] of a periodic curve (e.g. from the place of the profile on the spine of a sweep, which a
@@ -1169,6 +1201,12 @@ impl fmt::Display for Curve {
     }
 }
 
+/// `frame` with the opposite normal and the same x axis: its y axis is the opposite one, so a conic in it runs the
+/// other way at the same points.
+fn flipped(frame: &Frame) -> Frame {
+    Frame::new(frame.origin(), -frame.z(), frame.x()).expect("the x axis of a frame is not parallel to its normal")
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{PI, TAU};
@@ -1184,6 +1222,41 @@ mod tests {
         Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a cubic"),
         ))
+    }
+
+    #[test]
+    fn a_reversed_curve_is_the_curve_at_the_negated_parameter_with_the_opposite_tangent() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("a frame");
+        let cylinder = Surface::Cylinder(crate::cylinder::Cylinder::new(frame, 2.0));
+        let on = PCurve::Sinusoid2(crate::sinusoid2::Sinusoid2::new(
+            pm_numerics::Vec2::new(0.5, 1.0),
+            0.7,
+            0.3,
+            -0.2,
+        ));
+        let curves = [
+            Curve::Line(Line::new(Vec3::new(1.0, -1.0, 2.0), Vec3::Y)),
+            Curve::Circle(Circle::new(frame, 2.0)),
+            Curve::Ellipse(Ellipse::new(frame, 3.0, 1.5)),
+            bezier([
+                Vec3::ZERO,
+                Vec3::new(1.0, 2.0, 0.0),
+                Vec3::new(3.0, -1.0, 1.0),
+                Vec3::new(4.0, 0.0, 2.0),
+            ]),
+            Curve::Surface(Arc::new(SurfaceCurve::new(cylinder, on))),
+        ];
+        for curve in &curves {
+            let reversed = curve.reversed();
+            assert_eq!(reversed.variant_name(), curve.variant_name());
+            for i in 0..=8 {
+                let t = 0.1 + 0.1 * f64::from(i);
+                let (p, d) = (curve.eval(t), curve.derivative(t));
+                let (q, e) = (reversed.eval(-t), reversed.derivative(-t));
+                assert!(p.coincides(q, 1e-12), "{curve:?} at {t}: {p:?} {q:?}");
+                assert!((d + e).length() < 1e-9, "{curve:?} at {t}: {d:?} {e:?}");
+            }
+        }
     }
 
     #[test]

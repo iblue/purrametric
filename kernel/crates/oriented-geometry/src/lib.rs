@@ -36,10 +36,15 @@ mod sign;
 use std::f64::consts::TAU;
 
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
-use pm_numerics::{Box2, Box3, SolveError, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, part_bound};
 use pm_topology::{
     Direction, EdgeRef, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
 };
+
+/// The places along an edge, besides its start, at which the normals of its faces are compared to decide whether they
+/// join smoothly ([`OrientedLaneRef::meets_smoothly`]): the ends, the middle and the quarters, where two analytic
+/// surfaces that agree at the ends and in the middle may still part. Depends on nothing else.
+pub const NORMAL_PLACES: usize = 4;
 
 pub use planned::PlannedFace;
 
@@ -264,6 +269,19 @@ pub trait OrientedLaneRef {
     /// face at a point of the edge, and the parameter on the edge is the parameter of the lane's pcurve.
     fn normal(self, t: f64) -> Vec3;
 
+    /// True if the faces of this lane and of `other`, a lane of the same edge, join smoothly along it for a lever of
+    /// `lever`: the edge is stored as smooth, or the normals of both faces ([`OrientedLaneRef::normal`]) agree at
+    /// [`NORMAL_PLACES`] + 1 places of it, ends included, within the linear resolution over the lever (angle times
+    /// lever). Any two normals agree for a lever of zero. E.g. an offset by up to the lever moves a point on either
+    /// face to one place, or a flat laid out across the edge over the lever bends there within the resolution.
+    ///
+    /// # Preconditions
+    /// `other` is a lane of the edge of this lane.
+    ///
+    /// # Cost
+    /// O(1) for an edge stored as smooth; otherwise two normals per place.
+    fn meets_smoothly(self, other: LaneRef<'_>, lever: f64) -> bool;
+
     /// The direction into the face, in the surface perpendicular to the lane: normal × tangent, with the normal of the
     /// face at pcurve(t) ([`OrientedLaneRef::normal`]). Left of the tangent, seen from the normal, is normal × tangent,
     /// and the face lies left.
@@ -476,6 +494,17 @@ impl OrientedLaneRef for LaneRef<'_> {
 
     fn inward(self, t: f64) -> Vec3 {
         OrientedLaneRef::normal(self, t).cross(self.tangent(t))
+    }
+
+    fn meets_smoothly(self, other: LaneRef<'_>, lever: f64) -> bool {
+        let edge = self.edge();
+        assert!(other.edge().id() == edge.id(), "two lanes of one edge are compared");
+        edge.is_smooth()
+            || (0..=NORMAL_PLACES).all(|k| {
+                let t = part_bound(edge.t0(), edge.t1(), NORMAL_PLACES, k);
+                let (a, b) = (OrientedLaneRef::normal(self, t), OrientedLaneRef::normal(other, t));
+                (a * lever.abs()).coincides(b * lever.abs(), LINEAR_RESOLUTION)
+            })
     }
 
     fn material_angle(self, t: f64, d: Vec3) -> f64 {

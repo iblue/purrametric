@@ -476,7 +476,7 @@ fn same_sheet(cover: &Cover, a: &Piece, ta: f64, b: &Piece, tb: f64, k: i32, ste
 /// The plane z = 0 with x and y the axes of the flat, onto which the images are carried to be intersected with
 /// themselves.
 fn xy_plane() -> Plane {
-    Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world are not parallel"))
+    Plane::new(Frame::WORLD)
 }
 
 /// The lane parameter of `curve` at the parameter `s` of its curve.

@@ -53,7 +53,7 @@ use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
     ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity,
     FixedPlaneEntity, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, PointEntity, Sketch,
-    SketchContent, SketchSpace, TextEntity, ValueConstraint as V,
+    SketchContent, SketchSpace, SurfacePlace, TextEntity, ValueConstraint as V,
 };
 use serde::{Deserialize, Serialize};
 
@@ -327,6 +327,15 @@ struct GroupFile {
     boxes: Vec<Option<[[f64; 3]; 2]>>,
 }
 
+/// What a sketch read from a file belongs to: a sketch in a plane, in space or on Faces, which decides its space and
+/// whether it has a boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SketchKindFile {
+    Plane,
+    Space,
+    Faces,
+}
+
 /// A feature.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(
@@ -351,6 +360,15 @@ enum FeatureFile {
         name: NameIndex,
         suppressed: bool,
         hidden: bool,
+        sketch: SketchFile,
+    },
+    /// A sketch on Faces (a Surface Sketch), whose sketch is planar and has the boundary of its Faces.
+    SurfaceSketch {
+        name: NameIndex,
+        suppressed: bool,
+        hidden: bool,
+        faces: Vec<ReferenceFile>,
+        origin: SurfacePlaceFile,
         sketch: SketchFile,
     },
     Extrude {
@@ -953,6 +971,15 @@ struct ConnectionFile {
 struct ProfilePointFile {
     entity: ReferenceFile,
     at: f64,
+}
+
+/// A place on the Faces of a Surface Sketch: the index of the reference of the Face among its Faces, and the
+/// parameters on the Surface.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SurfacePlaceFile {
+    face: u32,
+    uv: [f64; 2],
 }
 
 /// A reference.
@@ -1607,6 +1634,9 @@ enum DerivationKindFile {
     Silhouette,
     /// Added without a new version of the format, as the fixed plane it yields.
     Plane,
+    /// The boundary of the Faces of a Surface Sketch, without sources. Added without a new version of the format, as
+    /// the Surface Sketch.
+    Boundary,
 }
 
 /// An entity of a sketch.
@@ -2380,6 +2410,17 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 hidden: f.is_hidden(),
                 sketch: sketch_file(f.sketch(), table),
             },
+            SketchPlacement::Faces { faces, origin } => FeatureFile::SurfaceSketch {
+                name: table.name(f.header().name()),
+                suppressed: f.header().is_suppressed(),
+                hidden: f.is_hidden(),
+                faces: faces.iter().map(|r| reference(r, table)).collect(),
+                origin: SurfacePlaceFile {
+                    face: origin.face,
+                    uv: origin.uv.into(),
+                },
+                sketch: sketch_file(f.sketch(), table),
+            },
         },
         Feature::Extrude(f) => {
             let end = |end: &EndCondition, table: &mut NameWriter| match end {
@@ -3051,6 +3092,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     DerivationKind::Intersection => DerivationKindFile::Intersection,
                     DerivationKind::Silhouette => DerivationKindFile::Silhouette,
                     DerivationKind::Plane => DerivationKindFile::Plane,
+                    DerivationKind::Boundary => DerivationKindFile::Boundary,
                 },
                 sources: d.sources.iter().map(|r| reference_file(r, table)).collect(),
                 construction: d.construction,
@@ -3843,7 +3885,7 @@ impl NameReader<'_> {
             } => {
                 let name = self.at(*name)?;
                 let placement = self.choice(placement)?;
-                let sketch = self.sketch(name.clone(), sketch, SketchSpace::Planar)?;
+                let sketch = self.sketch(name.clone(), sketch, SketchKindFile::Plane)?;
                 let mut feature = SketchFeature::new(name, placement, *flip, sketch);
                 feature.set_hidden(*hidden);
                 Feature::Sketch(feature)
@@ -3852,8 +3894,39 @@ impl NameReader<'_> {
                 name, hidden, sketch, ..
             } => {
                 let name = self.at(*name)?;
-                let sketch = self.sketch(name.clone(), sketch, SketchSpace::Spatial)?;
+                let sketch = self.sketch(name.clone(), sketch, SketchKindFile::Space)?;
                 let mut feature = SketchFeature::spatial(name, sketch);
+                feature.set_hidden(*hidden);
+                Feature::Sketch(feature)
+            }
+            FeatureFile::SurfaceSketch {
+                name,
+                hidden,
+                faces,
+                origin,
+                sketch,
+                ..
+            } => {
+                let name = self.at(*name)?;
+                if faces.is_empty() || origin.face as usize >= faces.len() {
+                    return Err(Refusal::BadRequest(format!(
+                        "the Surface Sketch {} has {} Faces and its origin on Face {}",
+                        name.to_text(),
+                        faces.len(),
+                        origin.face
+                    )));
+                }
+                let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                let uv = Vec2::from(origin.uv);
+                if !uv.is_finite() {
+                    return Err(Refusal::BadRequest(format!(
+                        "the origin of the Surface Sketch {} lies at no place",
+                        name.to_text()
+                    )));
+                }
+                let origin = SurfacePlace { face: origin.face, uv };
+                let sketch = self.sketch(name.clone(), sketch, SketchKindFile::Faces)?;
+                let mut feature = SketchFeature::placed(name, SketchPlacement::Faces { faces, origin }, sketch);
                 feature.set_hidden(*hidden);
                 Feature::Sketch(feature)
             }
@@ -4470,6 +4543,7 @@ impl NameReader<'_> {
         };
         let (FeatureFile::Sketch { suppressed, .. }
         | FeatureFile::SpatialSketch { suppressed, .. }
+        | FeatureFile::SurfaceSketch { suppressed, .. }
         | FeatureFile::Extrude { suppressed, .. }
         | FeatureFile::Revolve { suppressed, .. }
         | FeatureFile::Sweep { suppressed, .. }
@@ -4500,11 +4574,27 @@ impl NameReader<'_> {
 
     /// The sketch of a sketch feature named `name`, solved from its content, which lies in `space` as its feature
     /// needs. Its frame does not matter: the feature places the sketch at every regeneration.
-    fn sketch(&self, name: Name, file: &SketchFile, space: SketchSpace) -> Result<Sketch, Refusal> {
+    fn sketch(&self, name: Name, file: &SketchFile, kind: SketchKindFile) -> Result<Sketch, Refusal> {
         let found = match file.space {
             SpaceFile::Planar => SketchSpace::Planar,
             SpaceFile::Spatial => SketchSpace::Spatial,
         };
+        let space = match kind {
+            SketchKindFile::Plane | SketchKindFile::Faces => SketchSpace::Planar,
+            SketchKindFile::Space => SketchSpace::Spatial,
+        };
+        let boundaries = file
+            .derivations
+            .iter()
+            .filter(|d| matches!(d.kind, DerivationKindFile::Boundary))
+            .count();
+        if boundaries != usize::from(kind == SketchKindFile::Faces) {
+            return Err(Refusal::BadRequest(format!(
+                "the sketch of {} has {boundaries} boundaries, its feature needs {}",
+                name.to_text(),
+                usize::from(kind == SketchKindFile::Faces)
+            )));
+        }
         if found != space {
             return Err(Refusal::BadRequest(format!(
                 "the sketch of {} lies in the space {found:?}, its feature needs {space:?}",
@@ -4682,8 +4772,10 @@ impl NameReader<'_> {
             .derivations
             .iter()
             .map(|d| {
-                if d.sources.is_empty() {
-                    return Err(Refusal::BadRequest("a derivation without sources".to_string()));
+                if d.sources.is_empty() != matches!(d.kind, DerivationKindFile::Boundary) {
+                    return Err(Refusal::BadRequest(
+                        "a derivation without sources, or a boundary with sources".to_string(),
+                    ));
                 }
                 let kind = match d.kind {
                     DerivationKindFile::Convert => DerivationKind::Convert,
@@ -4692,6 +4784,7 @@ impl NameReader<'_> {
                     DerivationKindFile::Intersection => DerivationKind::Intersection,
                     DerivationKindFile::Silhouette => DerivationKind::Silhouette,
                     DerivationKindFile::Plane => DerivationKind::Plane,
+                    DerivationKindFile::Boundary => DerivationKind::Boundary,
                 };
                 Ok(ContentDerivation {
                     name: unique(self.at(d.name)?)?,

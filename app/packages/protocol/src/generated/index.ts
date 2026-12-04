@@ -173,6 +173,7 @@ export * from './SolidPropertiesView';
 export * from './SplineEndsSpec';
 export * from './SplitPlaceSpec';
 export * from './SurfaceKind';
+export * from './SurfaceOrigin';
 export * from './TestFailure';
 export * from './TestOutcome';
 export * from './ThickenSide';

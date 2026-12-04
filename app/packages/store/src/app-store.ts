@@ -1260,7 +1260,8 @@ export function createApp(dependencies: AppDependencies): App {
       toModel();
       const { part } = store.getState();
       const created = draft.target === null && part !== null ? insertedFeature(part) : null;
-      if ((draft.spec.type === 'sketch' || draft.spec.type === 'spatialSketch') && created !== null) {
+      const sketch = ['sketch', 'spatialSketch', 'surfaceSketch'].includes(draft.spec.type);
+      if (sketch && created !== null) {
         await openSketch(created.name);
       }
       return true;

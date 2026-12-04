@@ -9,7 +9,7 @@ use std::sync::Arc;
 use pm_geometry::{Curve, Frame, SurfaceCurve};
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, sin_cos};
-use pm_sketch::{EntityGeometry, SketchSpace};
+use pm_sketch::EntityGeometry;
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
@@ -272,7 +272,8 @@ impl HelixFeature {
     }
 }
 
-/// The circle of `hit` in space: of a circle or an arc of a planar sketch with the normal and the x axis of the sketch,
+/// The circle of `hit` in space: of a circle or an arc of a sketch in a plane ([`crate::SketchEntry::plane`]) with the
+/// normal and the x axis of the sketch,
 /// of an edge on a circle with those of the frame of its circle; none for another object.
 ///
 /// # Cost
@@ -280,17 +281,17 @@ impl HelixFeature {
 fn base_circle(input: &State, hit: Located) -> Option<BaseCircle> {
     match hit {
         Located::SketchEntity(s, e) => {
-            let sketch = &input.sketch_at(s).sketch;
-            let center = match (&sketch.entity(e).geometry, sketch.space()) {
-                (EntityGeometry::Circle(c), SketchSpace::Planar) => c.center,
-                (EntityGeometry::Arc(a), SketchSpace::Planar) => a.center,
+            let entry = input.sketch_at(s);
+            let (sketch, frame) = (&entry.sketch, entry.plane()?);
+            let center = match &sketch.entity(e).geometry {
+                EntityGeometry::Circle(c) => c.center,
+                EntityGeometry::Arc(a) => a.center,
                 _ => return None,
             };
             let placed = sketch.entity_curve(e).ok().flatten()?;
             let Curve::Circle(circle) = placed.curve else {
                 return None;
             };
-            let frame = sketch.frame();
             Some(BaseCircle {
                 center: frame.global(sketch.point(center).position),
                 radius: circle.radius(),

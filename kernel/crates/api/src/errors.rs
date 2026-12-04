@@ -316,6 +316,34 @@ impl Coded for ParameterError {
                 data.segment("PierceFailed").objects([edge]);
                 data.position = Some(*near);
             }
+            ParameterError::SketchOnFaces { sketch } => {
+                data.segment("SketchOnFaces").objects([sketch]);
+            }
+            ParameterError::NotTangent { face } => {
+                data.segment("NotTangent").objects([face]);
+            }
+            ParameterError::NoFlattening(faces) => {
+                data.segment("NoFlattening").objects(faces);
+            }
+            ParameterError::DevelopmentsDoNotFit(paths) => {
+                data.segment("DevelopmentsDoNotFit");
+                for path in paths {
+                    data.objects(path).index(path.len());
+                }
+            }
+            ParameterError::NotDevelopable(faces) => {
+                data.segment("NotDevelopable").objects(faces);
+            }
+            ParameterError::NoSmoothCover { face, point } => {
+                data.segment("NoSmoothCover").objects([face]);
+                data.position = Some(*point);
+            }
+            ParameterError::FlatteningOverlaps(faces) => {
+                data.segment("FlatteningOverlaps").objects(faces);
+            }
+            ParameterError::FlatteningFails { face } => {
+                data.segment("FlatteningFails").objects([face]);
+            }
             ParameterError::EmptyScope => {
                 data.segment("EmptyScope");
             }
@@ -964,6 +992,9 @@ impl Coded for SketchError {
             }
             SketchError::Lost(names) => {
                 data.segment("Lost").objects(names);
+            }
+            SketchError::LeavesFaces(name) => {
+                data.segment("LeavesFaces").objects([name]);
             }
             SketchError::NotOffsettable(name) => {
                 data.segment("NotOffsettable").objects([name]);

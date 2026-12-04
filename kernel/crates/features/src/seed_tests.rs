@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// A linear pattern along X with `count` instances `spacing` apart.
-fn along_x(spacing: f64, count: u32) -> PatternLayout {
+pub(crate) fn along_x(spacing: f64, count: u32) -> PatternLayout {
     PatternLayout::Linear {
         first: LinearDirection {
             direction: AxisChoice::Base(BaseAxis::X),
@@ -36,7 +36,7 @@ fn along_x(spacing: f64, count: u32) -> PatternLayout {
 }
 
 /// Inserts a pattern of `seed` with `layout` at the marker and regenerates it; returns its index.
-fn pattern(part: &mut Part, layout: PatternLayout, seed: Seed) -> Result<usize, FeatureError> {
+pub(crate) fn pattern(part: &mut Part, layout: PatternLayout, seed: Seed) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(layout.kind());
     let at = part.insert(Feature::Pattern(PatternFeature::new(
         name,
@@ -49,7 +49,7 @@ fn pattern(part: &mut Part, layout: PatternLayout, seed: Seed) -> Result<usize, 
 }
 
 /// Inserts a mirror of `seed` in the Right plane (x = 0) at the marker and regenerates it; returns its index.
-fn mirror(part: &mut Part, seed: Seed) -> Result<usize, FeatureError> {
+pub(crate) fn mirror(part: &mut Part, seed: Seed) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::Mirror);
     let plane = PlaneChoice::Base(BasePlane::Right);
     let at = part.insert(Feature::Mirror(MirrorFeature::new(name, plane, seed, false)));

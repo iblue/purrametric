@@ -118,7 +118,7 @@ export function convertSplineOps(selection: readonly NameId[], lookup: SketchLoo
  * The objects of the model before the sketch among the selection that a kind of derivation takes: all of them but the
  * construction planes for a projection, the faces and curves (no vertices and no points of sketches) for an
  * intersection, the same but the construction curves for an offset, the faces for a silhouette, the construction planes
- * and planar faces for a plane, as the kernel accepts them.
+ * and planar faces for a plane, as the kernel accepts them; none for the boundary of a Surface Sketch.
  *
  * # Cost
  * O(selection).
@@ -143,6 +143,9 @@ export function derivationSources(
         return object?.kind === 'face';
       case 'plane':
         return object !== null && isPlane(name, lookup);
+      // The boundary of a Surface Sketch is made with it and takes no source.
+      case 'boundary':
+        return false;
     }
   });
 }

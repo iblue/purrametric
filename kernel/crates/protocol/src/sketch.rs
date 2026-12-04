@@ -217,6 +217,9 @@ pub enum DerivationKindSpec {
     Silhouette,
     /// The planes of construction planes and planar faces in a 3D sketch, which points and lines are put on.
     Plane,
+    /// The boundary of the Faces of a Surface Sketch laid flat, which the sketch has with itself: a request cannot add
+    /// or remove it.
+    Boundary,
 }
 
 /// A reference to an object of the open sketch in an operation: an existing name, or an object an earlier operation
