@@ -118,6 +118,14 @@ function inPlanarSketch(context: CommandContext): boolean {
   return inSketch(context) && context.state.sketch?.space === 'planar';
 }
 
+/**
+ * Whether a sketch is open that lies in a plane in space: what crosses or outlines the model on that plane (Pierce,
+ * Silhouette) applies. A Surface Sketch is planar only in its flat, which no plane in space carries.
+ */
+function inPlaneInSpace(context: CommandContext): boolean {
+  return inPlanarSketch(context) && context.state.sketch?.surface == null;
+}
+
 /** Whether a Surface Sketch is open whose Faces the kernel laid flat: it can be drawn wrapped and unwrapped. */
 function inSurfaceSketch(context: CommandContext): boolean {
   return inSketch(context) && context.state.sketch?.surface != null && context.state.flat !== null;
@@ -487,7 +495,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'silhouette',
     label: 'command.silhouetteEntities',
     tip: 'tip.silhouetteEntities',
-    enabled: (context) => inPlanarSketch(context) && derivation({ type: 'silhouette' }, context).length > 0,
+    enabled: (context) => inPlaneInSpace(context) && derivation({ type: 'silhouette' }, context).length > 0,
     run: (context) => void context.app.actions.editSketch(derivation({ type: 'silhouette' }, context)),
   }),
   command({
@@ -495,7 +503,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'pierce',
     label: 'command.intersectionPoints',
     tip: 'tip.intersectionPoints',
-    enabled: (context) => inPlanarSketch(context) && derivation({ type: 'intersection' }, context).length > 0,
+    enabled: (context) => inPlaneInSpace(context) && derivation({ type: 'intersection' }, context).length > 0,
     run: (context) => void context.app.actions.editSketch(derivation({ type: 'intersection' }, context)),
   }),
   command({

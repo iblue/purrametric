@@ -334,3 +334,24 @@ describe('Unwrap and Wrap', () => {
     expect(viewer.cameraState).toEqual(LOOKED_FROM);
   });
 });
+
+describe('the derivations of a Surface Sketch', () => {
+  it('convert and offset what is selected of the model, and need no plane; Pierce and Silhouette are not offered', async () => {
+    const { app, viewer, overlay, transport } = await openSurfaceSketch();
+    // A Face of the sketch, picked where it is seen on the Faces: away from the origin of the sketch.
+    viewer.hit = { kind: 'face', name: CURVED, point: [3, 0, 1.5] };
+    viewer.face = { name: CURVED, point: [3, 0, 1.5], triangle: 0 };
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 300, clientY: 300 });
+    expect(app.store.getState().selection).toEqual([CURVED]);
+    const convert = commandButton('command.convertEntities');
+    await waitFor(() => expect(convert.hasAttribute('disabled')).toBe(false));
+    expect(commandButton('command.offsetEntities').hasAttribute('disabled')).toBe(false);
+    expect(commandButton('command.intersectionPoints').hasAttribute('disabled')).toBe(true);
+    expect(commandButton('command.silhouetteEntities').hasAttribute('disabled')).toBe(true);
+    fireEvent.click(convert);
+    await waitFor(() => expect(transport.requestsOf('editSketch')).toHaveLength(1));
+    expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
+      { type: 'derive', kind: { type: 'convert' }, sources: [CURVED], construction: false },
+    ]);
+  });
+});
