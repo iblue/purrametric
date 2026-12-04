@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Motion2, PARAMETER_RESOLUTION, TENTH, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, larger_exact, same_parameter, sin_cos,
+    compare_exact, compare_with_tolerance, larger_exact, same_parameter, sin_cos, sqrt,
 };
 
 use crate::circle2::Circle2;
@@ -56,8 +56,8 @@ pub const DEVELOPMENT_MAX_CELLS: usize = 256;
 /// than the steps a solve takes there. Depends on nothing else.
 pub const DEVELOPMENT_MARGIN: f64 = 0.125;
 
-/// The steps of the classical Runge–Kutta method of the fourth order per cell to start with, before they are halved
-/// until two results agree. The error of a step falls by 16 per halving, and a cell of a refined grid is small against
+/// The steps of the Gauss–Legendre method of two stages ([`gauss_step`], of the fourth order) per cell to start with,
+/// before they are halved until two results agree. The error of a step falls by 16 per halving, and a cell of a refined grid is small against
 /// the radii of curvature of the surface, so one step mostly agrees with two. Depends on nothing else.
 pub const DEVELOPMENT_START_STEPS: usize = 1;
 
@@ -190,8 +190,8 @@ impl Development {
     /// As for [`Development::of`].
     ///
     /// # Cost
-    /// Per refinement, O(cells²) integrations of a cell, each from [`DEVELOPMENT_START_STEPS`] steps of four
-    /// evaluations of the second derivatives of the surface; about 30 000 evaluations for a grid of 32 × 32.
+    /// Per refinement, O(cells²) integrations of a cell, each from [`DEVELOPMENT_START_STEPS`] steps of two
+    /// evaluations of the second derivatives of the surface; about 15 000 evaluations for a grid of 32 × 32.
     pub fn computed(surface: &Surface, region: Box2) -> Result<Development, DevelopmentError> {
         Ok(Development::Computed(Arc::new(ComputedDevelopment::new(
             surface, region, None, true,
@@ -575,41 +575,31 @@ fn rates(surface: &Surface, uv: Vec2, axis: usize) -> Option<(f64, Vec2)> {
     Some((second.dot(e2) / length, step))
 }
 
-/// The derivative of the state along `axis` at `uv`.
-fn slope(surface: &Surface, uv: Vec2, axis: usize, state: &State) -> Option<State> {
-    let (omega, step) = rates(surface, uv, axis)?;
-    let turn = Motion2::new(state.angle, Vec2::ZERO);
+/// One step along `axis` from `uv` by `h` by the Gauss–Legendre method of two stages, of the fourth order. The rate of
+/// the angle depends on the place alone and that of the point on the angle alone, so the stages are explicit: the angles
+/// at the two nodes from the rates of the angle there through the matrix of the method, and the end from the weights.
+/// The method evaluates the surface only inside the step: a step from a line of the grid on a break of the surface's
+/// second derivatives (the end of a section a loft continues straight) sees only the span it crosses.
+fn gauss_step(surface: &Surface, uv: Vec2, axis: usize, h: f64, s: &State) -> Option<State> {
+    let offset = sqrt(3.0) / 6.0;
+    let nodes = [0.5 - offset, 0.5 + offset];
+    let at = |c: f64| uv.with_component(axis, uv.component(axis) + c * h);
+    let (w0, step0) = rates(surface, at(nodes[0]), axis)?;
+    let (w1, step1) = rates(surface, at(nodes[1]), axis)?;
+    // The matrix of the method: [[1/4, 1/4 − √3/6], [1/4 + √3/6, 1/4]]; its weights 1/2 and 1/2.
+    let angles = [
+        s.angle + h * (0.25 * w0 + (0.25 - offset) * w1),
+        s.angle + h * ((0.25 + offset) * w0 + 0.25 * w1),
+    ];
+    let turned = |angle: f64, step: Vec2| Motion2::new(angle, Vec2::ZERO).apply_vector(step);
     Some(State {
-        angle: omega,
-        point: turn.apply_vector(step),
-    })
-}
-
-/// One step of the classical Runge–Kutta method of the fourth order along `axis` from `uv` by `h`.
-fn rk4_step(surface: &Surface, uv: Vec2, axis: usize, h: f64, s: &State) -> Option<State> {
-    let along = |t: f64| {
-        uv + if axis == 0 {
-            Vec2::new(t, 0.0)
-        } else {
-            Vec2::new(0.0, t)
-        }
-    };
-    let plus = |s: &State, k: &State, f: f64| State {
-        angle: s.angle + k.angle * f,
-        point: s.point + k.point * f,
-    };
-    let k1 = slope(surface, uv, axis, s)?;
-    let k2 = slope(surface, along(h / 2.0), axis, &plus(s, &k1, h / 2.0))?;
-    let k3 = slope(surface, along(h / 2.0), axis, &plus(s, &k2, h / 2.0))?;
-    let k4 = slope(surface, along(h), axis, &plus(s, &k3, h))?;
-    Some(State {
-        angle: s.angle + (k1.angle + 2.0 * k2.angle + 2.0 * k3.angle + k4.angle) * (h / 6.0),
-        point: s.point + (k1.point + k2.point * 2.0 + k3.point * 2.0 + k4.point) * (h / 6.0),
+        angle: s.angle + h * (w0 + w1) / 2.0,
+        point: s.point + (turned(angles[0], step0) + turned(angles[1], step1)) * (h / 2.0),
     })
 }
 
 /// The state integrated along `axis` from `uv` (state `s`) to the parameter `to` along that axis: steps of
-/// [`rk4_step`], halved until two successive results differ by at most `tol` in the point and `tol / lever` in the
+/// [`gauss_step`], halved until two successive results differ by at most `tol` in the point and `tol / lever` in the
 /// angle, `lever` the size of the region the angle acts over.
 fn integrate(surface: &Surface, uv: Vec2, axis: usize, to: f64, s: &State, tol: f64, lever: f64) -> Option<State> {
     let from = if axis == 0 { uv.x } else { uv.y };
@@ -623,7 +613,7 @@ fn integrate(surface: &Surface, uv: Vec2, axis: usize, to: f64, s: &State, tol: 
             } else {
                 Vec2::new(uv.x, t)
             };
-            state = rk4_step(surface, at, axis, h, &state)?;
+            state = gauss_step(surface, at, axis, h, &state)?;
         }
         Some(state)
     };

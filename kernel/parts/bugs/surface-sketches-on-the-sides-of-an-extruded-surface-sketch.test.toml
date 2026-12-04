@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Surface Sketches on the sides of the Extrude of a region of a Surface Sketch on a cylinder: lofts along the normals, continued straight beyond their sections, which the development integrates up to and beyond their ends (the classical Runge-Kutta step evaluated the surface on the break of its second derivatives from the wrong side and did not converge)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 209344.27757030784
+area = 47164.13247582381
+centroid = [-0.12665691717479546, -4.999954562250365, -0.19261186247875878]
