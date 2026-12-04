@@ -801,7 +801,13 @@ impl Builder<'_> {
         if !matches!(resolution.hits[0], Located::Face(_)) {
             return Imprint::Unknown;
         }
-        let Ok(derived) = state.derived(DerivationKind::Convert, &resolution.hits, &frame, SketchSpace::Planar) else {
+        let Ok(derived) = state.derived(
+            DerivationKind::Convert,
+            &resolution.hits,
+            &frame,
+            SketchSpace::Planar,
+            None,
+        ) else {
             return Imprint::Unknown;
         };
         let mut pieces = Vec::new();
@@ -876,7 +882,7 @@ impl Builder<'_> {
         let (Some(references), Some(hits)) = (references, hits) else {
             return Imprint::Unknown;
         };
-        let Ok(derived) = state.derived(DerivationKind::Convert, &hits, &frame, SketchSpace::Planar) else {
+        let Ok(derived) = state.derived(DerivationKind::Convert, &hits, &frame, SketchSpace::Planar, None) else {
             return Imprint::Unknown;
         };
         let edit = SketchEdit::AddDerivation {

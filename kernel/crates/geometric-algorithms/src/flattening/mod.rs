@@ -53,7 +53,7 @@ use pm_numerics::{
 use crate::{GeometricAlgorithmsPCurve, IntersectionError};
 
 pub use bending::{Bending, BentFlat};
-pub use boundary::FlatCurve;
+pub use boundary::{FlatCurve, FlatImage};
 pub use laid::LaidMesh;
 pub use layout::{JOIN_PARTS, SWEEP_PARTS};
 pub use pieces::{CUT_TOLERANCE, FlatCrossing, FlatPiece, PiecesError};
@@ -240,6 +240,31 @@ impl Turns {
                 turns_between((a_lo - b_hi) / angle, (a_hi - b_lo) / angle, angle)
             }
         }
+    }
+
+    /// The turn k whose copy Rᵏ p of the point `p` lies on `q` within `tol`, among the turns that can bring it there
+    /// ([`Turns::reaching`]); 0 where p itself does, also without R; none where no copy does. E.g. where a curve that
+    /// is laid into the flat piece by piece goes on: the copy of the next piece that starts where the last one ends.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::Turns;
+    /// use pm_numerics::{Motion2, Vec2};
+    ///
+    /// let turns = Turns::Beside(Motion2::translation(Vec2::new(10.0, 0.0)));
+    /// assert_eq!(turns.turn_onto(Vec2::new(1.0, 2.0), Vec2::new(21.0, 2.0), 1e-9), Some(2));
+    /// assert_eq!(turns.turn_onto(Vec2::new(1.0, 2.0), Vec2::new(1.0, 3.0), 1e-9), None);
+    /// ```
+    ///
+    /// # Cost
+    /// O(1) besides one motion per turn the boxes of the points let reach.
+    pub fn turn_onto(&self, p: Vec2, q: Vec2, tol: f64) -> Option<i32> {
+        if p.coincides(q, tol) {
+            return Some(0);
+        }
+        let near = |at: Vec2| Box2::new(at - Vec2::new(tol, tol), at + Vec2::new(tol, tol));
+        self.reaching(&near(q), &near(p))
+            .find(|&k| self.power(k).apply(p).coincides(q, tol))
     }
 
     /// The turns a view of the flat shows around `content`, the box of what it draws, where `extent` is the box of the
@@ -804,6 +829,16 @@ impl Flattening {
     /// # Preconditions
     /// `f` names a patch; `uv` lies in the domain of its development.
     pub fn point(&self, f: usize, uv: Vec2) -> Vec2 {
+        self.maps[f].point(uv)
+    }
+
+    /// The point of the main turn at the parameters `uv` of patch `f`: Φ_f of the parameters brought into the window of
+    /// a patch that winds, as the places of the main turn have them ([`FlatPlace::uv`]).
+    ///
+    /// # Preconditions
+    /// `f` names a patch; `uv` lies in the domain of its development.
+    pub fn point_on_main_turn(&self, f: usize, uv: Vec2) -> Vec2 {
+        let (uv, _) = self.maps[f].reduced(uv);
         self.maps[f].point(uv)
     }
 

@@ -996,6 +996,9 @@ impl Coded for SketchError {
             SketchError::LeavesFaces(name) => {
                 data.segment("LeavesFaces").objects([name]);
             }
+            SketchError::NotOnFaces(name) => {
+                data.segment("NotOnFaces").objects([name]);
+            }
             SketchError::NoOtherTurn(name) => {
                 data.segment("NoOtherTurn").objects([name]);
             }

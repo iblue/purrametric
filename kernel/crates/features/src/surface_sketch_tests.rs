@@ -14,7 +14,7 @@ use pm_oriented_geometry::prelude::*;
 
 use crate::prelude::*;
 use crate::seed_tests::{along_x, mirror, pattern};
-use crate::tests::{Collect, circle, convert, created, extrude_with, face_reference, near, sketch_on};
+use crate::tests::{Collect, circle, created, extrude_with, face_reference, near, sketch_on};
 use crate::tool::{ProfileResult, ToolOperation};
 use crate::{
     BasePlane, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, HelixFeature, HelixSize,
@@ -642,20 +642,6 @@ fn a_profile_of_a_surface_sketch_is_refused_and_so_is_a_copy_of_a_feature_that_u
     refused(pattern(&mut part, along_x(5.0, 2), seed.clone()));
     part.remove(part.features().len() - 1);
     refused(mirror(&mut part, seed));
-}
-
-#[test]
-fn a_derivation_in_a_surface_sketch_is_refused() {
-    let (mut part, at) = cylinder();
-    let mantle = face_reference(&part, at, Token::Side);
-    let lid = face_reference(&part, at, Token::End);
-    let origin = middle_of(&part, at, &mantle, 0);
-    let error = surface_sketch(&mut part, vec![mantle], origin, &[convert(vec![lid], false)])
-        .expect_err("no derivation from sources yet");
-    assert!(
-        matches!(error, FeatureError::Sketch(SketchError::PlanarOnly(Some(_)))),
-        "{error:?}"
-    );
 }
 
 #[test]

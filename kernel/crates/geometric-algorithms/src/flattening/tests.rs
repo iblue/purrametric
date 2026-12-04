@@ -1397,3 +1397,88 @@ fn the_images_of_the_lanes_and_the_box_lie_on_the_main_turn_whichever_period_the
         assert!(extent.center().x.abs() < 0.5, "{extent:?}");
     }
 }
+
+#[test]
+fn the_image_of_a_curve_of_a_patch_lies_on_the_main_turn_where_it_starts() {
+    let flat = cylinder_band(0.3);
+    let r = flat.turns().motion().expect("a band goes around");
+    // A slanted line of the parameter plane, in the period after the window of the main turn (u from −π to π about the
+    // origin) and on into the next: a line in the flat, exact, brought back by one turn.
+    let line = PCurve::Line2(Line2::new(Vec2::new(TAU + 2.0, 0.5), Vec2::new(1.0, 0.5)));
+    let image = flat.image_of(0, &line, (0.0, 2.0), 0.0).expect("an exact image");
+    assert!(image.exact && matches!(image.curve, PCurve::Line2(_)));
+    for t in [0.0, 0.7, 2.0] {
+        let on_its_turn = flat.point(0, line.eval(t));
+        assert!(
+            r.inverse().apply(on_its_turn).coincides(image.point(t), 1e-9),
+            "{t}: {on_its_turn:?} against {:?}",
+            image.point(t)
+        );
+    }
+    let start = flat.place_of(image.point(0.0), None).expect("a place");
+    assert_eq!(start.turn, 0, "the start lies on the main turn");
+    // Laid by its end, which lies one period on again: one turn further back than the copy laid by its start.
+    let by_end = flat.image_of(0, &line, (0.0, 2.0), 2.0).expect("an exact image");
+    let end = flat.place_of(by_end.point(2.0), None).expect("a place");
+    assert_eq!(end.turn, 0, "the end lies on the main turn");
+    assert!(by_end.point(0.0).coincides(r.inverse().apply(image.point(0.0)), 1e-9));
+    // The curve of a lane has the image of the lane.
+    let ring = &flat.patches()[0].loops[0][0];
+    let own = flat.image_of(0, &ring.pcurve, ring.range, ring.range.0).expect("exact");
+    let lane = &flat.lanes()[0];
+    for t in [ring.range.0, 1.0, ring.range.1] {
+        assert!(own.point(t).coincides(lane.point(t), 1e-12));
+    }
+    // An oblique segment of a cone has no exact image: fitted within the accuracy.
+    let cone = oblique_cone();
+    let chord = PCurve::Line2(Line2::new(Vec2::new(0.2, 0.1), Vec2::new(0.5, 0.8)));
+    let fitted = cone.image_of(0, &chord, (0.0, 1.0), 0.0).expect("fitted");
+    assert!(!fitted.exact);
+    for i in 0..=50 {
+        let t = f64::from(i) / 50.0;
+        let exact = cone.point(0, chord.eval(t));
+        assert!((fitted.point(t) - exact).length() <= FIT_ACCURACY, "{t}");
+    }
+}
+
+#[test]
+fn the_turn_onto_a_point_is_the_one_whose_copy_lies_there() {
+    // Side by side: the copy one turn on, and none off the row of copies.
+    let band = cylinder_band(0.3);
+    let r = band.turns().motion().expect("a band");
+    let p = Vec2::new(0.5, 0.25);
+    for k in [-2, 0, 1, 3] {
+        let q = r.power(k).apply(p);
+        assert_eq!(band.turns().turn_onto(p, q, LINEAR_RESOLUTION), Some(k));
+    }
+    assert_eq!(
+        band.turns().turn_onto(p, p + Vec2::new(0.0, 0.5), LINEAR_RESOLUTION),
+        None
+    );
+    // About a point: within the reach on either side of the origin.
+    let cone = cone_band(0.0);
+    let r = cone.turns().motion().expect("a band");
+    let p = cone.point(0, Vec2::new(0.4, 0.5));
+    for k in [-1, 1] {
+        let q = r.power(k).apply(p);
+        assert_eq!(cone.turns().turn_onto(p, q, LINEAR_RESOLUTION), Some(k), "{k}");
+    }
+    // Without turns only the point itself.
+    let plane = Turns::None;
+    assert_eq!(plane.turn_onto(p, p, LINEAR_RESOLUTION), Some(0));
+    assert_eq!(plane.turn_onto(p, p + Vec2::X, LINEAR_RESOLUTION), None);
+}
+
+#[test]
+fn a_point_on_the_main_turn_is_its_parameters_brought_into_the_window() {
+    let flat = cylinder_band(0.3);
+    let r = flat.turns().motion().expect("a band");
+    let uv = Vec2::new(0.5, 1.0);
+    let main = flat.point_on_main_turn(0, uv);
+    assert!(main.coincides(flat.point(0, uv), 1e-12));
+    // One period on along u: on the next turn by the map, on the main turn brought back.
+    let on = uv + Vec2::new(TAU, 0.0);
+    assert!(flat.point(0, on).coincides(r.apply(main), 1e-9));
+    assert!(flat.point_on_main_turn(0, on).coincides(main, 1e-9));
+    assert_eq!(flat.place_of(main, None).expect("a place").turn, 0);
+}

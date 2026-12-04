@@ -7,7 +7,7 @@ use pm_analysis::prelude::*;
 use pm_cache::Cache;
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name};
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Transform, Vec3, equal_exact, same_parameter};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, Range, Transform, Vec3, equal_exact};
 use pm_sketch::{Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace};
 use pm_topology::{BodyId, World};
 
@@ -129,10 +129,7 @@ impl<'a> SketchPlace<'a> {
             SketchPlace::Faces(faces) => faces,
         };
         let pieces = faces.curve_image(curve, t0, t1)?;
-        let covered = pieces.first().is_some_and(|p| same_parameter(p.range.0, t0))
-            && pieces.last().is_some_and(|p| same_parameter(p.range.1, t1))
-            && pieces.windows(2).all(|w| same_parameter(w[0].range.1, w[1].range.0));
-        if !covered {
+        if !Range::new(t0, t1).covered_by(pieces.iter().map(|p| p.range)) {
             return Err(FeatureError::Sketch(SketchError::LeavesFaces(name.clone())));
         }
         Ok(pieces.into_iter().map(|p: ImagePiece| (p.curve, p.t0, p.t1)).collect())

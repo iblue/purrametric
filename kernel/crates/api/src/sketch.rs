@@ -37,8 +37,8 @@ use pm_sketch::{
     DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve,
     EntityGeometry, EntityId, FILLET_CREATES, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
     InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
-    SketchError, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent,
-    TextEntity, ValueConstraint as V, snap_points,
+    SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
+    ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -64,6 +64,9 @@ pub struct SketchScope<'a> {
     pub sketch: &'a Sketch,
     /// The state before the sketch.
     pub input: &'a State,
+    /// The Faces of a Surface Sketch laid flat, which its derivations lay what they take into; none for every other
+    /// sketch.
+    pub faces: Option<&'a SurfacePlacement>,
     /// Where the fonts of texts come from.
     pub fonts: &'a dyn FontSource,
 }
@@ -713,17 +716,16 @@ fn derivation_edit(
     })
 }
 
-/// What a derivation of `kind` from `sources` yields in the plane of the sketch now.
+/// What a derivation of `kind` from `sources` yields in the plane of the sketch now, in the flat of a Surface Sketch
+/// ([`State::derived`]).
 ///
 /// # Errors
-/// [`Refusal::Reference`] if a source cannot be resolved or is of a kind the derivation does not take, an object of a
-/// Surface Sketch among them ([`State::on_faces`]); [`Refusal::Parameter`] if a source cannot be projected;
-/// [`Refusal::Sketch`] if the derivation degenerates (e.g. an offset too large for a curve), with
-/// [`SketchError::PlanarOnly`] for any derivation in a Surface Sketch.
+/// [`Refusal::Reference`] if a source cannot be resolved or is of a kind the derivation does not take;
+/// [`Refusal::Parameter`] if a source cannot be projected or laid into the flat; [`Refusal::Sketch`] if the derivation
+/// degenerates (e.g. an offset too large for a curve), with [`SketchError::LeavesFaces`] for an object of a Surface
+/// Sketch whose image leaves its Faces, and in a Surface Sketch with [`SketchError::NotOnFaces`] for a source that does
+/// not lie on its Faces and [`SketchError::PlanarOnly`] for an Intersection or a Silhouette.
 fn yielded(kind: DerivationKind, sources: &[Reference], scope: SketchScope<'_>) -> Result<Derived, Refusal> {
-    if scope.sketch.boundary().is_some() {
-        return Err(Refusal::Sketch(SketchError::PlanarOnly(None)));
-    }
     let mut hits = Vec::new();
     for reference in sources {
         if !kind.accepts(reference.kind()) {
@@ -733,14 +735,11 @@ fn yielded(kind: DerivationKind, sources: &[Reference], scope: SketchScope<'_>) 
             .resolve(scope.input, Need::Many)
             .map_err(Refusal::Reference)?
             .hits;
-        if found.iter().any(|&hit| scope.input.on_faces(hit)) {
-            return Err(Refusal::Reference(ReferenceError::WrongKind));
-        }
         hits.extend(found);
     }
     scope
         .input
-        .derived(kind, &hits, scope.sketch.frame(), scope.sketch.space())
+        .derived(kind, &hits, scope.sketch.frame(), scope.sketch.space(), scope.faces)
         .map_err(|error| match error {
             FeatureError::Parameter(e) => Refusal::Parameter(e),
             FeatureError::Sketch(e) => Refusal::Sketch(e),
@@ -2107,6 +2106,7 @@ mod tests {
         let scope = SketchScope {
             sketch: &sketch,
             input: &input,
+            faces: None,
             fonts: &pm_font::NoFonts,
         };
         let line = |start, end| SketchOp::AddEntity {

@@ -3482,10 +3482,46 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
     assert_eq!(boundaries.len(), 1);
     assert!(boundaries[0].sources.is_empty());
     assert_eq!(opened.entities.len(), 2, "the two rings unrolled");
-    // A derivation from the model is refused in a Surface Sketch.
-    let error = ui.refused(RequestBody::EditSketch {
+    // The lid stands for its ring, an Edge of the mantle: converted into the flat, a line one turn long at the height
+    // of the ring, 6 above the origin.
+    let (converted, _) = sketch(ui.send(RequestBody::EditSketch {
         ops: vec![SketchOp::Derive {
             kind: DerivationKindSpec::Convert,
+            sources: vec![top],
+            construction: false,
+        }],
+    }));
+    let ring = converted.created[0][1];
+    let ring = converted
+        .entities
+        .iter()
+        .find(|e| e.name == ring)
+        .expect("the converted ring");
+    let EntitySpec::Line { start, end } = ring.geometry else {
+        panic!("a ring of a cylinder is a line in the flat, got {:?}", ring.geometry)
+    };
+    let position = |name| {
+        converted
+            .points
+            .iter()
+            .find(|p| p.name == name)
+            .expect("a point")
+            .position
+    };
+    let (start, end) = (position(start), position(end));
+    assert!(
+        (start[1] - 6.0).abs() < 1e-9 && (end[1] - 6.0).abs() < 1e-9,
+        "{start:?} {end:?}"
+    );
+    assert!(
+        ((end[0] - start[0]).abs() - std::f64::consts::TAU * 5.0).abs() < 1e-9,
+        "one turn long"
+    );
+    sketch(ui.send(RequestBody::UndoSketch));
+    // Pierce needs a plane in space, which a Surface Sketch has not.
+    let error = ui.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::Derive {
+            kind: DerivationKindSpec::Intersection,
             sources: vec![top],
             construction: false,
         }],

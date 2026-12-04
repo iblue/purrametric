@@ -112,7 +112,13 @@ impl Builder<'_> {
             return Err(TranslationError::Query("a face of a profile".to_string()));
         };
         let derived = state
-            .derived(DerivationKind::Convert, &resolution.hits, &frame, SketchSpace::Planar)
+            .derived(
+                DerivationKind::Convert,
+                &resolution.hits,
+                &frame,
+                SketchSpace::Planar,
+                None,
+            )
             .map_err(|e| TranslationError::Query(format!("the projection of a face: {e:?}")))?;
         let name = self.part.new_feature_name(Token::Sketch);
         let edits = [SketchEdit::AddDerivation {

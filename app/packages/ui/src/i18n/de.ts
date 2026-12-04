@@ -1763,7 +1763,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.IntersectionFailed': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
   'error.Sketch.Crowded': 'End- und Schnittpunkte von {objects} liegen zu dicht beieinander.',
   'error.Sketch.BelowMinimumSize': 'Ein Stück des Rands von {objects} ist kürzer als die Mindestgröße.',
-  'error.Sketch.PlanarOnly': 'Das gibt es nur in einer ebenen Skizze, nicht in einer 3D-Skizze.',
+  'error.Sketch.PlanarOnly':
+    'Das gibt es nur in einer ebenen Skizze, nicht in einer 3D-Skizze oder einer Flächenskizze.',
   'error.Sketch.Origin': 'Der Ursprung der Skizze kann weder gelöscht noch verschoben werden.',
   'error.Sketch.Derived':
     '{o0} ist aus dem Modell übernommen und folgt ihm; ändern lässt es sich nur über das, woraus es übernommen ist.',
@@ -1778,6 +1779,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Stelle wählen.',
   'error.Sketch.DegreeLimit': '{o0} hat bereits den höchsten Grad.',
   'error.Sketch.LeavesFaces': '{o0} verlässt die Flächen seiner Skizze. Es auf den Flächen halten.',
+  'error.Sketch.NotOnFaces': '{o0} liegt nicht auf den Flächen der Skizze. Nur übernehmen, was auf ihnen liegt.',
   'error.Sketch.OverlapsItself':
     '{o0} liegt auf den Flächen über sich selbst: Es läuft um sie herum und auf seinem eigenen Anfang weiter. Es kürzer als einmal herum machen.',
   'error.Sketch.NoOtherTurn':

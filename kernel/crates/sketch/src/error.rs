@@ -100,4 +100,8 @@ pub enum SketchError {
     /// Surface Sketch: the entity or point is taken as a whole on the Faces (a path, a guide, a point in space), but
     /// it leaves them: part of it lies beyond the Faces or beyond the cut. The entity or point.
     LeavesFaces(Name),
+    /// Surface Sketch: Convert takes an object that does not lie on the Faces of the sketch: an Edge or a Vertex of
+    /// other Faces, an object of a sketch that is not on them. Putting it onto the Faces would be a projection. The
+    /// object.
+    NotOnFaces(Name),
 }

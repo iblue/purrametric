@@ -6,7 +6,7 @@
 
 use std::cmp::Ordering;
 
-use crate::accuracy::compare_parameters;
+use crate::accuracy::{compare_parameters, same_parameter};
 use crate::bound::{UpperBound, product_outward, quotient_outward, root_down, root_up, sum_down, sum_up, within_ulps};
 use crate::compare::{Comparison, compare_exact, larger_exact, smaller_exact};
 use crate::vector::Vec3;
@@ -783,6 +783,34 @@ impl Range {
             (Comparison::Within | Comparison::Greater, Comparison::Less | Comparison::Within) => Placement::Within,
         }
     }
+
+    /// Whether the ranges `pieces`, in their order, cover the range without a gap: the first starts at lo, each
+    /// starts where the one before it ends and the last ends at hi, each within the parameter resolution
+    /// ([`same_parameter`]). E.g. whether the pieces of the image of a curve hold the whole curve. No pieces cover
+    /// nothing.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// let range = Range::new(0.0, 3.0);
+    /// assert!(range.covered_by([(0.0, 1.0), (1.0, 3.0)]));
+    /// assert!(!range.covered_by([(0.0, 1.0), (1.5, 3.0)]));
+    /// assert!(!range.covered_by([]));
+    /// ```
+    ///
+    /// # Cost
+    /// O(pieces), two comparisons of parameters per piece.
+    pub fn covered_by(self, pieces: impl IntoIterator<Item = (f64, f64)>) -> bool {
+        let mut reached = None;
+        for (start, end) in pieces {
+            if !same_parameter(start, reached.unwrap_or(self.lo)) {
+                return false;
+            }
+            reached = Some(end);
+        }
+        reached.is_some_and(|end| same_parameter(end, self.hi))
+    }
 }
 
 /// The coordinate ranges of the cross product a × b of two vectors whose coordinates range over `a` and `b`, by
@@ -830,6 +858,21 @@ fn backwards(lo: f64, hi: f64) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pieces_cover_a_range_where_they_join_from_end_to_end() {
+        let range = Range::new(2.0, 5.0);
+        // One piece, several, and ends within the parameter resolution.
+        assert!(range.covered_by([(2.0, 5.0)]));
+        assert!(range.covered_by([(2.0, 3.0), (3.0, 4.5), (4.5, 5.0)]));
+        let off = 5.0 * f64::EPSILON;
+        assert!(range.covered_by([(2.0 + off, 3.0), (3.0 - off, 5.0 - off)]));
+        // A late start, a gap, an early end, and none at all.
+        assert!(!range.covered_by([(2.5, 5.0)]));
+        assert!(!range.covered_by([(2.0, 3.0), (3.5, 5.0)]));
+        assert!(!range.covered_by([(2.0, 3.0), (3.0, 4.0)]));
+        assert!(!range.covered_by(std::iter::empty()));
+    }
 
     #[test]
     fn the_range_of_a_cubic_over_the_unit_interval_holds_its_values_and_is_exact_at_the_ends() {

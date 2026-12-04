@@ -1678,7 +1678,7 @@ export const en = {
   'error.Sketch.IntersectionFailed': 'The intersection of {o0} and {o1} failed.',
   'error.Sketch.Crowded': 'End and intersection points of {objects} lie too close together.',
   'error.Sketch.BelowMinimumSize': 'A piece of the boundary of {objects} is shorter than the minimum size.',
-  'error.Sketch.PlanarOnly': 'This exists only in a planar sketch, not in a 3D sketch.',
+  'error.Sketch.PlanarOnly': 'This exists only in a planar sketch, not in a 3D sketch or a Surface Sketch.',
   'error.Sketch.Origin': 'The origin of the sketch cannot be deleted or moved.',
   'error.Sketch.Derived': '{o0} is taken from the model and follows it; change it through what it is taken from.',
   'error.Sketch.Lost':
@@ -1691,6 +1691,7 @@ export const en = {
     'A point there would make {o0} less smooth than its degree allows. Raise its degree first, or choose another place.',
   'error.Sketch.DegreeLimit': '{o0} already has the highest degree.',
   'error.Sketch.LeavesFaces': '{o0} leaves the faces of its sketch. Keep it on the faces.',
+  'error.Sketch.NotOnFaces': '{o0} does not lie on the faces of the sketch. Convert only what lies on them.',
   'error.Sketch.OverlapsItself':
     '{o0} lies over itself on the faces: it runs around them and on along its own start. Make it shorter than once around.',
   'error.Sketch.NoOtherTurn':

@@ -26,9 +26,14 @@
 //! the side the Face faces, so that y = z × x, as the flat lays them out.
 //!
 //! **Boundary.** The images on the main turn of the lanes that join nothing, each the entity of its curve in the flat,
-//! named after its Edge, with the points of its ends named after their Vertices ([`crate::derive::flat_yield`]). A
-//! Vertex that lies at two places of the flat (on both sides of where a band closes) gives a point at each, ranked in
+//! named after its Edge, with the points of its ends named after their Vertices ([`crate::derive::boundary_derived`]).
+//! A Vertex that lies at two places of the flat (on both sides of where a band closes) gives a point at each, ranked in
 //! the order the curves meet them. The ends of a ring Edge, which has no Vertices, are named by its start and end.
+//!
+//! **What lies on the Faces.** A curve in the parameter plane of a Face of the placement, which the placement knows by
+//! its name and its Surface, is laid into the flat by the map of its patch ([`SurfacePlacement::laid_image`]); so are
+//! the pieces of the image of a curve of another Surface Sketch on Faces of both
+//! ([`SurfacePlacement::patch_of_theirs`]).
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -37,18 +42,19 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPiece, FlatPlace, Flattening, FlatteningError, PiecesError, Turns,
+    FlatImage, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPiece, FlatPlace, Flattening, FlatteningError,
+    PiecesError, Turns,
 };
-use pm_geometry::{Curve, Frame, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
-use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
+use pm_geometry::{Curve, Frame, PCurve, Plane, Surface, SurfaceEval};
+use pm_naming::Name;
 use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance};
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::{Derived, DerivedKey, FacesLaidFlat, PointPlace, SurfacePlace};
+use pm_sketch::{Derived, FacesLaidFlat, PointPlace, SurfacePlace};
 use pm_topology::{Direction, FaceId, FaceRef, Facing, LaneId, LaneRef, ShellId};
 
-use crate::derive::{FlatSource, flat_yield};
+use crate::derive::boundary_derived;
 use crate::error::{FeatureError, ParameterError};
-use crate::reference::{Located, ReferenceError};
+use crate::reference::ReferenceError;
 use crate::state::State;
 
 /// A Face of a Surface Sketch as its placement keeps it: its name and the reference among the Faces of the placement
@@ -218,7 +224,7 @@ impl SurfacePlacement {
             }),
         })?;
         let frame = origin_frame(refs[origin_patch], origin_uv);
-        let boundary = boundary_yield(state, &refs, &flattening)?;
+        let boundary = boundary_derived(state, &refs, &flattening)?;
         Ok(SurfacePlacement {
             flattening,
             faces: placed.into_iter().map(|(_, p)| p).collect(),
@@ -382,16 +388,93 @@ impl SurfacePlacement {
     /// # Cost
     /// That of [`SurfacePlacement::image`].
     pub fn curve_image(&self, curve: &Curve, t0: f64, t1: f64) -> Result<Vec<ImagePiece>, FeatureError> {
+        Ok(self
+            .flat_pieces(curve, t0, t1)?
+            .into_iter()
+            .map(|piece| self.image_piece(piece))
+            .collect())
+    }
+
+    /// The pieces on the Faces of the curve `curve` of the sketch, which lies in the plane z = 0 of its coordinates,
+    /// over [t0, t1], each with its curve in the parameter plane of its Face ([`Flattening::pieces`]).
+    ///
+    /// # Errors
+    /// [`ParameterError::FlatteningFails`] where the pieces cannot be formed, naming the Face where a piece failed, the
+    /// Face of the origin where no Face is to blame (the copy of the curve on another turn, the cut).
+    ///
+    /// # Preconditions
+    /// The curve lies in z = 0 over [t0, t1], t0 < t1.
+    ///
+    /// # Cost
+    /// That of [`Flattening::pieces`].
+    pub(crate) fn flat_pieces(&self, curve: &Curve, t0: f64, t1: f64) -> Result<Vec<FlatPiece>, FeatureError> {
         let (flat, _) = curve.on_plane(&Plane::new(Frame::WORLD), t0, t1);
-        self.image(&flat, (t0, t1)).map_err(|error| {
+        self.flattening.pieces(&flat, (t0, t1)).map_err(|error| {
             let patch = match error {
                 PiecesError::NotFitted(f) | PiecesError::NotCut(Some(f)) => f,
                 PiecesError::CopyNotFitted | PiecesError::NotCut(None) => self.origin,
             };
-            parameter(ParameterError::FlatteningFails {
-                face: self.faces[patch].name.clone(),
-            })
+            self.flattening_fails(patch)
         })
+    }
+
+    /// The failure to lay the Faces flat at patch `f`: [`ParameterError::FlatteningFails`] naming its Face.
+    pub(crate) fn flattening_fails(&self, f: usize) -> FeatureError {
+        parameter(ParameterError::FlatteningFails {
+            face: self.faces[f].name.clone(),
+        })
+    }
+
+    /// The patch of the Face named `face` whose Surface is `surface`: the Face as the placement laid it; none where
+    /// the placement has no Face of that name, or its Face lies on another Surface (a Face changed since a curve on it
+    /// was made, which then lies on it no longer).
+    ///
+    /// # Cost
+    /// O(Faces) name comparisons and a comparison of the Surfaces.
+    pub(crate) fn patch_of(&self, face: &Name, surface: &Surface) -> Option<usize> {
+        let f = self.faces.iter().position(|placed| placed.name == *face)?;
+        (self.flattening.patches()[f].surface == *surface).then_some(f)
+    }
+
+    /// The patch of this placement that is patch `patch` of the placement `theirs` of another Surface Sketch: the same
+    /// Face on the same Surface ([`SurfacePlacement::patch_of`]); none where `theirs` has a Face this one has not.
+    pub(crate) fn patch_of_theirs(&self, theirs: &SurfacePlacement, patch: usize) -> Option<usize> {
+        self.patch_of(&theirs.faces[patch].name, &theirs.flattening.patches()[patch].surface)
+    }
+
+    /// The image in the flat of the curve `pcurve` in the parameter plane of patch `f` over `range`, on the main turn
+    /// at its parameter `at` ([`Flattening::image_of`]).
+    ///
+    /// # Errors
+    /// [`ParameterError::FlatteningFails`] naming the Face where the image cannot be fitted.
+    ///
+    /// # Preconditions
+    /// As for [`Flattening::image_of`].
+    ///
+    /// # Cost
+    /// That of [`Flattening::image_of`].
+    pub(crate) fn laid_image(
+        &self,
+        f: usize,
+        pcurve: &PCurve,
+        range: (f64, f64),
+        at: f64,
+    ) -> Result<FlatImage, FeatureError> {
+        self.flattening
+            .image_of(f, pcurve, range, at)
+            .map_err(|_| self.flattening_fails(f))
+    }
+
+    /// The point of the main turn at the parameters `uv` of patch `f`, in the plane z = 0 of the sketch
+    /// ([`Flattening::point_on_main_turn`]).
+    pub(crate) fn point_on_main_turn(&self, f: usize, uv: Vec2) -> Vec3 {
+        self.flattening.point_on_main_turn(f, uv).with_z(0.0)
+    }
+
+    /// The point at the parameters `uv` of patch `patch` of the placement `theirs` of another Surface Sketch in this
+    /// flat, on the main turn; none where `theirs` has that Face and this one has not.
+    pub(crate) fn laid_point(&self, theirs: &SurfacePlacement, patch: usize, uv: Vec2) -> Option<Vec3> {
+        Some(self.point_on_main_turn(self.patch_of_theirs(theirs, patch)?, uv))
     }
 
     /// The Curve on its Surface of one piece of the flat, run along the curve of the flat.
@@ -607,112 +690,4 @@ fn origin_frame(face: FaceRef<'_>, uv: Vec2) -> Frame {
         .expect("S_u does not vanish at the origin, which lies on no pole of a Face that reaches one");
     Frame::new(surface.eval(uv.x, uv.y), face.normal(uv), along)
         .expect("S_u lies in the tangent plane, across the normal")
-}
-
-/// What the boundary derivation yields from the boundary of `flattening`, whose patches are `faces` (module doc).
-///
-/// # Errors
-/// [`FeatureError::Parameter`] with the error of [`flat_yield`].
-fn boundary_yield(state: &State, faces: &[FaceRef<'_>], flattening: &Flattening) -> Result<Derived, FeatureError> {
-    let plane = Surface::Plane(Plane::new(Frame::WORLD));
-    let mut places = VertexPlaces::default();
-    let mut sources = Vec::new();
-    for image in flattening.boundary() {
-        let (f, l, i) = image.lane;
-        let lane = faces[f].loop_at(l).lanes().nth(i).expect("a lane of its loop");
-        let edge = lane.edge();
-        let name = state.name_of(Located::Edge(edge.id()));
-        let (s0, s1) = (
-            image.scale * image.range.0 + image.shift,
-            image.scale * image.range.1 + image.shift,
-        );
-        let (start, end) = (image.curve.eval(s0), image.curve.eval(s1));
-        let ends = match (edge.start(), edge.end()) {
-            (Some(a), Some(b)) => Some([
-                (places.key(state.name_of(Located::Vertex(a.id())), start), start),
-                (places.key(state.name_of(Located::Vertex(b.id())), end), end),
-            ]),
-            _ if start.coincides(end, LINEAR_RESOLUTION) => None,
-            _ => Some([
-                (DerivedKey::new(Token::Start, vec![name.clone()]), start),
-                (DerivedKey::new(Token::End, vec![name.clone()]), end),
-            ]),
-        };
-        let (curve, scale, shift) = image
-            .curve
-            .analytic_on(&plane)
-            .expect("a curve of the flat is a line, a conic or a NURBS curve, each a Curve of the plane it lies in");
-        let (a, b) = (scale * s0 + shift, scale * s1 + shift);
-        let (t0, t1) = match compare_exact(
-            scale,
-            0.0,
-            "the factor of an analytic curve is not zero; its sign says whether the curve runs against the image",
-        ) {
-            Ordering::Less => (b, a),
-            Ordering::Equal | Ordering::Greater => (a, b),
-        };
-        sources.push(FlatSource {
-            name,
-            curve,
-            t0,
-            t1,
-            ends: ends.map(|ends| ends.map(|(key, at)| (key, at.with_z(0.0)))),
-        });
-    }
-    for source in &mut sources {
-        if let Some(ends) = &mut source.ends {
-            for (key, _) in ends.iter_mut() {
-                places.rank(key);
-            }
-        }
-    }
-    flat_yield(sources).map_err(FeatureError::Parameter)
-}
-
-/// The places in the flat at which the boundary meets each Vertex, to tell the points of a Vertex at two places apart.
-#[derive(Default)]
-struct VertexPlaces {
-    /// Per Vertex its name and its distinct places, in the order they were met.
-    seen: Vec<(Name, Vec<Vec2>)>,
-}
-
-impl VertexPlaces {
-    /// The key of the point of `vertex` at `at`, ranked provisionally by the index of the place among those of the
-    /// Vertex met so far ([`VertexPlaces::rank`] gives the final rank).
-    fn key(&mut self, vertex: Name, at: Vec2) -> DerivedKey {
-        let index = match self.seen.iter().position(|(n, _)| *n == vertex) {
-            Some(i) => i,
-            None => {
-                self.seen.push((vertex.clone(), Vec::new()));
-                self.seen.len() - 1
-            }
-        };
-        let places = &mut self.seen[index].1;
-        let rank = match places.iter().position(|p| p.coincides(at, LINEAR_RESOLUTION)) {
-            Some(k) => k,
-            None => {
-                places.push(at);
-                places.len() - 1
-            }
-        };
-        DerivedKey {
-            role: Token::Projected,
-            sources: vec![vertex],
-            rank: rank as u32,
-        }
-    }
-
-    /// Turns a provisional key of [`VertexPlaces::key`] into the final one: unranked for a Vertex at one place, ranked
-    /// from [`FIRST_NUMBER`] on for one at several. Leaves the keys of the ends of a ring alone.
-    fn rank(&self, key: &mut DerivedKey) {
-        if key.role != Token::Projected {
-            return;
-        }
-        let places = self
-            .seen
-            .iter()
-            .find(|(n, _)| key.sources.first() == Some(n))
-            .map_or(1, |(_, places)| places.len());
-        key.rank = if places == 1 { NO_RANK } else { FIRST_NUMBER + key.rank };
-    }
 }

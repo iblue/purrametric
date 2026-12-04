@@ -25,20 +25,40 @@
 //! is not closed; a curve on a surface is fitted, within the accuracy of the fits, by a NURBS curve of the same
 //! parameter. Offset, Intersection and Silhouette are projections onto the plane, which a spatial sketch has not.
 //!
+//! **In a Surface Sketch** (Convert, Offset): what lies on the Faces of the sketch comes into its flat through its
+//! curve in the parameter plane of its Face, laid by the map of the Face onto the main turn where it starts
+//! ([`pm_geometric_algorithms::Flattening::image_of`]): an Edge through a lane on one of the Faces, a Vertex at the end
+//! of such a lane, an entity of another Surface Sketch through the pieces of its image on Faces of both sketches, a
+//! point of one through its place. A piece goes on where the piece before it ends, on the turn whose copy of it starts
+//! there. Whatever does not lie on the Faces (an object of other Faces, a sketch in a plane or in space, a region, a
+//! construction curve) is refused with `NotOnFaces`; an entity of another Surface Sketch whose image leaves its Faces
+//! with `LeavesFaces`. A point of a source lies once on every turn its curves are laid on, so one source point can
+//! lie at several places of the flat: each place gets a point of its own, ranked in the order the sources meet them
+//! ([`ranked_by_place`]). An offset is the offset of what Convert yields, in the flat. Intersection and Silhouette
+//! need a plane in space and are refused with `PlanarOnly`.
+//!
+//! **Pieces.** A curve that comes as several pieces (the image of a curve of a Surface Sketch across the Edges of its
+//! Faces, in space or in another flat) is one source per piece ([`chain_sources`]): keyed `Projected` by the curve and
+//! ranked along it, the point where two pieces meet keyed `Corner` by the curve and ranked by the piece that ends
+//! there.
+//!
 //! **Silhouette**: the outline of a curved face seen along the normal of the sketch, where the face turns away from
 //! the eye. Of a cylinder, the generators where its normal is perpendicular to the normal of the sketch, as far as the
 //! face reaches (two lines, or one, of a part of a cylinder), keyed `Side` by the face; of a cylinder whose axis runs
 //! along the normal, its circle (or the arc the face covers). A plane has no outline of its own (its edges are its
 //! outline, which `Convert` takes). The silhouettes of the other surfaces are not supported.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 use pm_analysis::prelude::*;
-use pm_geometric_algorithms::Flattened;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Frame, NurbsCurve, Plane, Surface, SurfaceEval, representative_from};
-use pm_naming::{FIRST_NUMBER, Name, Token};
+use pm_geometric_algorithms::{CUT_TOLERANCE, FlatPiece, Flattened, Flattening};
+use pm_geometry::{
+    Curve, CurveEval, Frame, NurbsCurve, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
+};
+use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, Vec2, Vec3, atan2, compare_exact,
     compare_with_tolerance, total_order_key,
@@ -49,12 +69,13 @@ use pm_sketch::{
     EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity, Region, SketchError, SketchPointId, SketchSegment,
     SketchSpace, SnapCurve, SourcePoints,
 };
-use pm_topology::{EdgeId, FaceId, VertexRef};
+use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, VertexRef};
 
 use crate::error::{FeatureError, ParameterError};
 use crate::plane_choice::ChosenPlane;
 use crate::reference::Located;
-use crate::state::{State, sketch_index};
+use crate::state::{RangedCurve, State, sketch_index};
+use crate::surface_placement::SurfacePlacement;
 
 /// A curve to project with the names of what lies on it.
 struct CurveSource {
@@ -149,11 +170,6 @@ impl Yield<'_> {
     /// The index of the point with this key, added at `at` in the plane if it is new.
     fn point_at(&mut self, key: DerivedKey, at: Vec2) -> usize {
         self.derived.point(key, at.with_z(0.0))
-    }
-
-    /// The point projected from the object named `source` at `world`.
-    fn projected_point(&mut self, source: &Name, world: Vec3) -> usize {
-        self.point(projected(source), world)
     }
 
     /// Adds an entity, once per key.
@@ -363,57 +379,140 @@ fn role(role: Token, curve: &Name) -> DerivedKey {
     DerivedKey::new(role, vec![curve.clone()])
 }
 
-/// A curve of the flat of a Surface Sketch for the boundary derivation: the image of an Edge in the plane z = 0 of
-/// the sketch's coordinates, with the keys of the points at its ends.
-pub(crate) struct FlatSource {
-    /// The Edge, which names the entity.
-    pub name: Name,
-    /// The curve in the plane z = 0: a line, a circle, an ellipse or a NURBS curve.
-    pub curve: Curve,
-    /// The range of the image, ascending.
-    pub t0: f64,
-    /// The end of the range.
-    pub t1: f64,
-    /// The points at the ends by key and place; none for a closed image.
-    pub ends: Option<[(DerivedKey, Vec3); 2]>,
-}
-
-/// What curves of the flat of a Surface Sketch yield: each the entity of its curve as a projection takes it (a line,
-/// an arc or a circle, an ellipse or an arc of one, otherwise a fixed curve), keyed `Projected` by its name, with the
-/// points of its ends by their keys, so that curves that end at one key share the point there.
+/// What the boundary derivation of a Surface Sketch yields from its Faces laid flat in `flattening`, whose patches are
+/// the Faces `faces` of `state`: every curve of the boundary of the flat ([`Flattening::boundary`]) as its Edge laid
+/// into the flat ([`State::flat_edge`]), the points of its ends named after their Vertices and ranked where a Vertex
+/// lies at several places (on both sides of where a band closes, [`ranked_by_place`]).
 ///
 /// # Errors
-/// None for the curves of the flat, which are no curves on a surface; the error of the projection otherwise.
+/// [`FeatureError::Parameter`] with the error of the projection, which no curve of the flat has.
 ///
 /// # Cost
-/// That of a projection per curve: O(1) besides the lookups among the points yielded so far.
-pub(crate) fn flat_yield(sources: Vec<FlatSource>) -> Result<Derived, ParameterError> {
-    let mut yielded = Yield {
-        frame: &Frame::WORLD,
-        derived: Derived::default(),
-    };
-    for source in sources {
-        yielded.curve(CurveSource {
-            key: projected(&source.name),
-            center: role(Token::Center, &source.name),
-            mid: role(Token::Mid, &source.name),
-            name: source.name,
-            curve: source.curve,
-            t0: source.t0,
-            t1: source.t1,
-            tol: LINEAR_RESOLUTION,
-            ends: source.ends,
-        })?;
+/// Per curve of the boundary its analytic curve and its projection; O(points) per point of an end to rank it.
+pub(crate) fn boundary_derived(
+    state: &State,
+    faces: &[FaceRef<'_>],
+    flattening: &Flattening,
+) -> Result<Derived, FeatureError> {
+    let mut sources: Vec<Source> = flattening
+        .boundary()
+        .iter()
+        .map(|image| {
+            let (f, l, i) = image.lane;
+            let lane = faces[f].loop_at(l).lanes().nth(i).expect("a lane of its loop");
+            state.flat_edge(
+                lane.edge(),
+                in_sketch(&image.curve, (image.scale, image.shift), image.range),
+            )
+        })
+        .collect();
+    ranked_by_place(&mut sources);
+    projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)
+}
+
+/// The curve `curve` of a flat, whose parameter is scale · u + shift for the parameter u of the curve of a patch it is
+/// the image of, from u0 to u1 (u0 > u1 where it runs against u), as a curve of the sketch in z = 0 from the point at
+/// u0 to the point at u1: the Curve of the plane it is (a line, a circle, an ellipse or a NURBS curve), reversed where
+/// its parameter runs against that way.
+///
+/// # Preconditions
+/// u0 ≠ u1; scale ≠ 0.
+///
+/// # Cost
+/// O(1) besides a clone of the curve.
+fn in_sketch(curve: &PCurve, (scale, shift): (f64, f64), (u0, u1): (f64, f64)) -> RangedCurve {
+    let plane = Surface::Plane(Plane::new(Frame::WORLD));
+    let (analytic, factor, offset) = curve
+        .analytic_on(&plane)
+        .expect("a curve of the flat is a line, a conic or a NURBS curve, each a Curve of the plane it lies in");
+    let (a, b) = (
+        factor * (scale * u0 + shift) + offset,
+        factor * (scale * u1 + shift) + offset,
+    );
+    match compare_exact(
+        a,
+        b,
+        "the parameters of two distinct ends of a curve under a map whose factors are not zero",
+    ) {
+        Ordering::Less | Ordering::Equal => (analytic, a, b),
+        Ordering::Greater => (analytic.reversed(), -a, -b),
     }
-    Ok(yielded.derived)
+}
+
+/// Gives every point of `sources` that lies at several places a point at each: in the flat of a Surface Sketch a Vertex
+/// or a point of another sketch lies once on every turn the curves through it are laid on. A point keyed `Projected`
+/// by its source alone and met at several places (apart by more than the linear resolution) is ranked from
+/// [`FIRST_NUMBER`] by its place, in the order the sources meet its places; one at a single place keeps its key.
+///
+/// # Cost
+/// O(points · distinct keys) to find the places, no allocation per point beyond the list of places.
+fn ranked_by_place(sources: &mut [Source]) {
+    let unranked = |key: &DerivedKey| key.role == Token::Projected && key.rank == NO_RANK;
+    let mut places: Vec<(DerivedKey, Vec<Vec3>)> = Vec::new();
+    let mut met = Vec::new();
+    for (key, at) in point_slots(sources) {
+        if !unranked(key) {
+            continue;
+        }
+        let k = match places.iter().position(|(seen, _)| seen == key) {
+            Some(k) => k,
+            None => {
+                places.push((key.clone(), Vec::new()));
+                places.len() - 1
+            }
+        };
+        let at_places = &mut places[k].1;
+        let place = match at_places.iter().position(|p| p.coincides(at, LINEAR_RESOLUTION)) {
+            Some(place) => place,
+            None => {
+                at_places.push(at);
+                at_places.len() - 1
+            }
+        };
+        met.push((k, place));
+    }
+    let mut met = met.into_iter();
+    for (key, _) in point_slots(sources) {
+        if !unranked(key) {
+            continue;
+        }
+        let (k, place) = met.next().expect("the same points in the same order");
+        if places[k].1.len() > 1 {
+            key.rank = FIRST_NUMBER + u32::try_from(place).expect("a point lies at fewer places than u32 counts");
+        }
+    }
+}
+
+/// The points of `sources` in their order, by key and place: the ends of every curve, then every point.
+fn point_slots(sources: &mut [Source]) -> Vec<(&mut DerivedKey, Vec3)> {
+    let mut slots = Vec::new();
+    for source in sources {
+        match source {
+            Source::Curve(curve) => {
+                if let Some(ends) = &mut curve.ends {
+                    slots.extend(ends.iter_mut().map(|(key, at)| (key, *at)));
+                }
+            }
+            Source::Point(key, at) => slots.push((key, *at)),
+        }
+    }
+    slots
 }
 
 /// What an object of a state offers a derivation: curves (an edge, the edges of a face, an entity of a sketch) or a
-/// point (a vertex, a point of a sketch or a point entity), by name and place in the world. A curve is boxed: it is
-/// several times the size of a point.
+/// point (a vertex, a point of a sketch or a point entity), by key and place in the world (in the flat of a Surface
+/// Sketch, by key and place there). A curve is boxed: it is several times the size of a point.
 enum Source {
     Curve(Box<CurveSource>),
-    Point(Name, Vec3),
+    Point(DerivedKey, Vec3),
+}
+
+/// Where a derivation lays the objects it takes: into space (and from there into the plane of its sketch), or into the
+/// flat of the Surface Sketch on these Faces (see the module).
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Space,
+    Flat(&'a SurfacePlacement),
 }
 
 impl State {
@@ -424,15 +523,21 @@ impl State {
     /// curve and ranked in the order along it where one curve crosses more than once. The order of the result follows
     /// the order of `hits` and, for a face or a region, of its loops and lanes; points and entities each occur once.
     /// The objects of a sketch are taken where their sketch puts them into space, those of a Surface Sketch as their
-    /// images on its Faces, a curve across Edges as a chain of pieces ([`curve_sources`]).
+    /// images on its Faces, a curve across Edges as a chain of pieces ([`chain_sources`]). For a Surface Sketch on the
+    /// Faces `faces` everything is laid into its flat instead (see the module): Convert as it is laid there, Offset
+    /// the offset of that.
     ///
     /// # Preconditions
     /// The objects live in this state and are of kinds the derivation accepts ([`DerivationKind::accepts`]); the kind
-    /// is not the boundary, which takes nothing from objects ([`flat_yield`] yields it).
+    /// is not the boundary, which takes nothing from objects ([`boundary_derived`] yields it); a sketch on `faces` is
+    /// planar, in their frame.
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] with [`SketchError::LeavesFaces`] for an object of a Surface Sketch whose image leaves
-    /// its Faces, and the error of its image ([`crate::SketchPlace::whole_image`]);
+    /// its Faces, and the error of its image ([`crate::SketchPlace::whole_image`]); for a Surface Sketch,
+    /// [`SketchError::NotOnFaces`] for the first object that does not lie on its Faces, [`SketchError::PlanarOnly`]
+    /// for Intersection and Silhouette and [`SketchError::SpatialOnly`] for Plane, and
+    /// [`ParameterError::FlatteningFails`] where a piece cannot be laid into the flat;
     /// [`FeatureError::Sketch`] with the error of an offset that degenerates; [`FeatureError::Parameter`] with
     /// [`ParameterError::ProjectionUnsupported`] (`Convert`, `Offset`) for the first curve, of a face among them, on a
     /// surface whose image cannot be fitted (the image of any other curve is an entity, a fixed curve where it is no
@@ -451,14 +556,32 @@ impl State {
         hits: &[Located],
         frame: &Frame,
         space: SketchSpace,
+        faces: Option<&SurfacePlacement>,
     ) -> Result<Derived, FeatureError> {
+        let target = faces.map_or(Target::Space, Target::Flat);
         let sources = || -> Result<Vec<Source>, FeatureError> {
             let mut sources = Vec::new();
             for &hit in hits {
-                sources.extend(self.sources_of(hit)?);
+                sources.extend(self.sources_of(hit, target)?);
             }
             Ok(sources)
         };
+        if faces.is_some() {
+            let laid = || -> Result<Derived, FeatureError> {
+                let mut sources = sources()?;
+                ranked_by_place(&mut sources);
+                projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)
+            };
+            return match kind {
+                DerivationKind::Convert => laid(),
+                DerivationKind::Offset { distance } => laid()?.offset(distance).map_err(FeatureError::Sketch),
+                DerivationKind::Intersection | DerivationKind::Silhouette => {
+                    Err(FeatureError::Sketch(SketchError::PlanarOnly(None)))
+                }
+                DerivationKind::Plane => Err(FeatureError::Sketch(SketchError::SpatialOnly(self.name_of(hits[0])))),
+                DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
+            };
+        }
         if space == SketchSpace::Spatial {
             return match kind {
                 DerivationKind::Convert => in_space(sources()?, frame).map_err(FeatureError::Parameter),
@@ -544,7 +667,7 @@ impl State {
                     .entities()
                     .filter(|(_, e)| !e.construction && !matches!(e.geometry, EntityGeometry::Point(_)))
                     // An entity of a Surface Sketch whose image is not whole offers nothing to snap to.
-                    .flat_map(move |(e, _)| self.entity_sources(s, e).unwrap_or_default())
+                    .flat_map(move |(e, _)| self.entity_sources(s, e, Target::Space).unwrap_or_default())
             });
         let mut curves = Vec::new();
         for source in edges.chain(entities) {
@@ -672,39 +795,149 @@ impl State {
         Ok(derived)
     }
 
-    /// What an object offers a derivation: the objects of a sketch where it puts them into space ([`SketchPlace`]).
+    /// What an object offers a derivation laid into `target`: in space the objects of a sketch where it puts them
+    /// ([`SketchPlace`]); in the flat of a Surface Sketch what lies on its Faces (see the module).
     ///
     /// # Errors
     /// For an entity or a point of a Surface Sketch, those of its image ([`SketchPlace::whole_image`],
-    /// [`State::point_of`]), with [`SketchError::LeavesFaces`] where it leaves the Faces.
-    fn sources_of(&self, hit: Located) -> Result<Vec<Source>, FeatureError> {
-        Ok(match hit {
-            Located::Face(f) => self
+    /// [`State::point_of`]), with [`SketchError::LeavesFaces`] where it leaves the Faces. Into a flat,
+    /// [`SketchError::NotOnFaces`] naming the object where it (or an Edge of a Face) does not lie on the Faces, and
+    /// [`ParameterError::FlatteningFails`] where a piece cannot be laid there.
+    fn sources_of(&self, hit: Located, target: Target<'_>) -> Result<Vec<Source>, FeatureError> {
+        let not_on_faces = || FeatureError::Sketch(SketchError::NotOnFaces(self.name_of(hit)));
+        Ok(match (hit, target) {
+            (Located::Face(f), Target::Space) => self
                 .face_edges(f)
                 .into_iter()
                 .map(|e| Source::Curve(Box::new(self.edge_source(e))))
                 .collect(),
-            Located::Edge(e) => vec![Source::Curve(Box::new(self.edge_source(e)))],
-            Located::Vertex(v) => vec![Source::Point(self.name_of(hit), self.world().vertex(v).point())],
-            Located::SketchEntity(s, e) => self.entity_sources(s, e)?,
-            Located::SketchPoint(..) => vec![Source::Point(
-                self.name_of(hit),
-                self.point_of(hit)?.expect("a point of a sketch has a place"),
+            (Located::Face(f), Target::Flat(faces)) => {
+                let mut sources = Vec::new();
+                for e in self.face_edges(f) {
+                    sources.push(self.edge_in_flat(e, faces)?.ok_or_else(not_on_faces)?);
+                }
+                sources
+            }
+            (Located::Edge(e), Target::Space) => vec![Source::Curve(Box::new(self.edge_source(e)))],
+            (Located::Edge(e), Target::Flat(faces)) => vec![self.edge_in_flat(e, faces)?.ok_or_else(not_on_faces)?],
+            (Located::Vertex(v), Target::Space) => {
+                vec![Source::Point(
+                    projected(&self.name_of(hit)),
+                    self.world().vertex(v).point(),
+                )]
+            }
+            (Located::Vertex(v), Target::Flat(faces)) => {
+                let at = self.vertex_in_flat(v, faces).ok_or_else(not_on_faces)?;
+                vec![Source::Point(projected(&self.name_of(hit)), at)]
+            }
+            (Located::SketchEntity(s, e), _) => self.entity_sources(s, e, target)?,
+            (Located::SketchPoint(s, p), _) => vec![Source::Point(
+                projected(&self.name_of(hit)),
+                self.sketch_point(s, p, target)?,
             )],
-            Located::Region(s, r) => self.region_sources(s, r),
-            Located::Curve(c) => vec![Source::Curve(Box::new(self.construction_curve_source(c)))],
-            Located::Body(_)
-            | Located::Sketch(_)
-            | Located::Plane(_)
-            | Located::Point(_)
-            | Located::SketchPiece(..)
-            | Located::EdgePiece(..) => {
+            (Located::Region(s, r), Target::Space) => self.region_sources(s, r),
+            (Located::Curve(c), Target::Space) => vec![Source::Curve(Box::new(self.construction_curve_source(c)))],
+            (Located::Region(..) | Located::Curve(_), Target::Flat(_)) => return Err(not_on_faces()),
+            (
+                Located::Body(_)
+                | Located::Sketch(_)
+                | Located::Plane(_)
+                | Located::Point(_)
+                | Located::SketchPiece(..)
+                | Located::EdgePiece(..),
+                _,
+            ) => {
                 panic!(
                     "a derivation takes faces, edges, vertices, regions, the entities and points of sketches and \
                      construction curves"
                 )
             }
         })
+    }
+
+    /// The point `p` of the sketch at `s` laid into `target`: in space where its sketch puts it
+    /// ([`State::point_of`]); into the flat of a Surface Sketch on the Faces `faces` at its place on the Faces of its
+    /// own Surface Sketch, on the main turn ([`SurfacePlacement::laid_point`]).
+    ///
+    /// # Errors
+    /// [`SketchError::LeavesFaces`] for a point of a Surface Sketch beyond its Faces; into a flat
+    /// [`SketchError::NotOnFaces`] for a point of a sketch that is no Surface Sketch or lies on another Face.
+    fn sketch_point(&self, s: u32, p: SketchPointId, target: Target<'_>) -> Result<Vec3, FeatureError> {
+        let located = Located::SketchPoint(s, p);
+        let Target::Flat(faces) = target else {
+            return Ok(self.point_of(located)?.expect("a point of a sketch has a place"));
+        };
+        let entry = self.sketch_at(s);
+        let point = entry.sketch.point(p);
+        let not_on_faces = || FeatureError::Sketch(SketchError::NotOnFaces(point.name.clone()));
+        let theirs = entry.faces().ok_or_else(not_on_faces)?;
+        let (_, place) = theirs
+            .point(point.position.xy())
+            .ok_or_else(|| FeatureError::Sketch(SketchError::LeavesFaces(point.name.clone())))?;
+        faces.laid_point(theirs, place.patch, place.uv).ok_or_else(not_on_faces)
+    }
+
+    /// The Edge `edge` laid into the flat of the Surface Sketch on `faces` through its first lane on one of the Faces,
+    /// over the range of the Edge from its start, on the main turn where it starts ([`State::flat_edge`]); none where
+    /// no lane of it lies on the Faces.
+    ///
+    /// # Errors
+    /// [`ParameterError::FlatteningFails`] naming the Face where its image cannot be fitted.
+    fn edge_in_flat(&self, edge: EdgeId, faces: &SurfacePlacement) -> Result<Option<Source>, FeatureError> {
+        let edge = self.world().edge(edge);
+        for lane in edge.lanes() {
+            let face = lane.face();
+            let Some(f) = faces.patch_of(face.name(), face.surface()) else {
+                continue;
+            };
+            let range = (edge.t0(), edge.t1());
+            let image = faces.laid_image(f, lane.pcurve(), range, range.0)?;
+            let curve = in_sketch(&image.curve, (image.scale, image.shift), range);
+            return Ok(Some(self.flat_edge(edge, curve)));
+        }
+        Ok(None)
+    }
+
+    /// The Vertex `vertex` in the flat of the Surface Sketch on `faces`, on the main turn: the end at it of the first
+    /// lane on one of the Faces of an Edge that ends at it; none where no such lane lies on the Faces.
+    fn vertex_in_flat(&self, vertex: VertexId, faces: &SurfacePlacement) -> Option<Vec3> {
+        let v = self.world().vertex(vertex);
+        v.edges().find_map(|edge| {
+            let t = match edge.start().is_some_and(|start| start.id() == vertex) {
+                true => edge.t0(),
+                false => edge.t1(),
+            };
+            edge.lanes().find_map(|lane| {
+                let face = lane.face();
+                let f = faces.patch_of(face.name(), face.surface())?;
+                Some(faces.point_on_main_turn(f, lane.pcurve().eval(t)))
+            })
+        })
+    }
+
+    /// The Edge `edge` laid into the flat as `curve`, its image from its start to its end: one source keyed `Projected`
+    /// by the Edge, the points at its ends keyed by their Vertices; the ends of a ring, which has no Vertices, keyed
+    /// `Start` and `End` by the Edge where they lie apart in the flat, none where the ring closes there.
+    fn flat_edge(&self, edge: EdgeRef<'_>, (curve, t0, t1): RangedCurve) -> Source {
+        let name = self.name_of(Located::Edge(edge.id()));
+        let (start, end) = (curve.eval(t0), curve.eval(t1));
+        let vertex = |v: VertexRef<'_>| projected(&self.name_of(Located::Vertex(v.id())));
+        let ends = match (edge.start(), edge.end()) {
+            (Some(a), Some(b)) => Some([(vertex(a), start), (vertex(b), end)]),
+            _ if start.coincides(end, LINEAR_RESOLUTION) => None,
+            _ => Some([(role(Token::Start, &name), start), (role(Token::End, &name), end)]),
+        };
+        Source::Curve(Box::new(CurveSource {
+            key: projected(&name),
+            center: role(Token::Center, &name),
+            mid: role(Token::Mid, &name),
+            name,
+            curve,
+            t0,
+            t1,
+            tol: LINEAR_RESOLUTION,
+            ends,
+        }))
     }
 
     /// A region of a sketch as curves: the pieces of its loops, loop by loop in the direction of travel, each carried
@@ -785,42 +1018,52 @@ impl State {
         )
     }
 
-    /// An entity of a sketch where its sketch puts it into space ([`crate::SketchPlace`]): its curve with its points by
-    /// their names, the point of a point entity, or the strokes of a text, each a curve of its own named after its
-    /// stroke ([`curve_sources`]); nothing for an entity that is degenerate where it was solved (a solved sketch of a
-    /// state has none).
+    /// An entity of a sketch laid into `target`: its curve with its points by their names, the point of a point
+    /// entity, or the strokes of a text, each a curve of its own named after its stroke; nothing for an entity that is
+    /// degenerate where it was solved (a solved sketch of a state has none). In space the curve is its image taken
+    /// whole ([`crate::SketchPlace::whole_image`]); in the flat of a Surface Sketch the image on the Faces of its own
+    /// Surface Sketch laid into that flat ([`laid_into`]). Either comes in pieces ([`chain_sources`]).
     ///
     /// # Errors
-    /// Those of [`curve_sources`]; [`SketchError::LeavesFaces`] for a point of a Surface Sketch beyond its Faces.
-    fn entity_sources(&self, s: u32, e: EntityId) -> Result<Vec<Source>, FeatureError> {
+    /// Those of the image ([`crate::SketchPlace::whole_image`], [`laid_into`]); for a point entity those of
+    /// [`State::sketch_point`]; into a flat [`SketchError::NotOnFaces`] for an entity of a sketch that is no Surface
+    /// Sketch.
+    fn entity_sources(&self, s: u32, e: EntityId, target: Target<'_>) -> Result<Vec<Source>, FeatureError> {
         let entry = self.sketch_at(s);
-        let (sketch, place) = (&entry.sketch, entry.place());
+        let sketch = &entry.sketch;
         let entity = sketch.entity(e);
         let named = |p: SketchPointId| sketch.point(p).name.clone();
-        let point = |p: SketchPointId| -> Result<(Name, Vec3), FeatureError> {
-            let at = self.point_of(Located::SketchPoint(s, p))?;
-            Ok((named(p), at.expect("a point of a sketch has a place")))
+        let pieces = |name: &Name, curve: &Curve, t0: f64, t1: f64| -> Result<Vec<RangedCurve>, FeatureError> {
+            match target {
+                Target::Space => entry.place().whole_image(curve, t0, t1, name),
+                Target::Flat(faces) => match entry.faces() {
+                    Some(theirs) => laid_into(faces, theirs, (curve, t0, t1), name),
+                    None => Err(FeatureError::Sketch(SketchError::NotOnFaces(entity.name.clone()))),
+                },
+            }
+        };
+        // Into a flat a named centre or middle could lie at another place for every turn its curves are laid on;
+        // there they are keyed by the curve.
+        let by_point = |p: SketchPointId, role_of_curve: Token| match target {
+            Target::Space => projected(&named(p)),
+            Target::Flat(_) => role(role_of_curve, &entity.name),
         };
         let (center, mid) = match &entity.geometry {
             // A plane has no curve and no point to take.
             EntityGeometry::FixedPlane(_) => return Ok(Vec::new()),
             EntityGeometry::Point(p) => {
-                let (name, at) = point(p.point)?;
-                return Ok(vec![Source::Point(name, at)]);
+                return Ok(vec![Source::Point(
+                    projected(&named(p.point)),
+                    self.sketch_point(s, p.point, target)?,
+                )]);
             }
             EntityGeometry::Text(_) => {
                 let mut sources = Vec::new();
                 for stroke in sketch.entity_curves(e).unwrap_or_default() {
                     let (center, mid) = (role(Token::Center, &stroke.name), role(Token::Mid, &stroke.name));
-                    let curve = &stroke.curve;
-                    sources.extend(curve_sources(
-                        place,
-                        &stroke.name,
-                        (&curve.curve, curve.t0, curve.t1),
-                        (None, &point),
-                        center,
-                        mid,
-                    )?);
+                    let c = &stroke.curve;
+                    let laid = pieces(&stroke.name, &c.curve, c.t0, c.t1)?;
+                    sources.extend(chain_sources(&stroke.name, laid, None, false, center, mid));
                 }
                 return Ok(sources);
             }
@@ -828,96 +1071,167 @@ impl State {
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::FixedCurve(_) => (role(Token::Center, &entity.name), role(Token::Mid, &entity.name)),
-            EntityGeometry::Circle(c) => (projected(&named(c.center)), role(Token::Mid, &entity.name)),
-            EntityGeometry::Arc(a) => (projected(&named(a.center)), projected(&named(a.mid))),
-            EntityGeometry::Ellipse(el) => (projected(&named(el.center)), role(Token::Mid, &entity.name)),
-            EntityGeometry::EllipticalArc(el) => (projected(&named(el.center)), projected(&named(el.mid))),
+            EntityGeometry::Circle(c) => (by_point(c.center, Token::Center), role(Token::Mid, &entity.name)),
+            EntityGeometry::Arc(a) => (by_point(a.center, Token::Center), by_point(a.mid, Token::Mid)),
+            EntityGeometry::Ellipse(el) => (by_point(el.center, Token::Center), role(Token::Mid, &entity.name)),
+            EntityGeometry::EllipticalArc(el) => (by_point(el.center, Token::Center), by_point(el.mid, Token::Mid)),
         };
         let Some(c) = sketch.entity_curve(e).ok().flatten() else {
             return Ok(Vec::new());
         };
         let ends = match (c.start, c.end) {
-            (Some(a), Some(b)) => Some([a, b]),
+            (Some(a), Some(b)) => Some([named(a), named(b)]),
             _ => None,
         };
-        curve_sources(place, &entity.name, (&c.curve, c.t0, c.t1), (ends, &point), center, mid)
+        let laid = pieces(&entity.name, &c.curve, c.t0, c.t1)?;
+        let closed = ends.is_none();
+        Ok(chain_sources(&entity.name, laid, ends, closed, center, mid))
     }
 }
 
-/// The curve of a sketch at `place`, over its range, named `name`, as sources: its image in space taken whole
-/// ([`crate::SketchPlace::whole_image`]). An image of one piece is one source keyed `Projected` by `name`, with the
-/// points at its ends (none for a closed curve; each named and placed by `point`, once the image is whole) and the keys
-/// `center` and `mid`. An image of several pieces (a curve of a Surface Sketch across the Edges of its Faces) is one
-/// source per piece, keyed `Projected` by `name` and ranked along the curve, with the centre and the middle of each in
-/// their roles by its key; the point where piece i ends and the next begins is keyed `Corner` by `name` and ranked by
-/// i, and where a closed curve closes by its last piece; the ends of an open curve are its points.
+/// The curve `curve` over [t0, t1] of the Surface Sketch on the Faces `theirs`, named `name`, laid into the flat of the
+/// Surface Sketch on the Faces `ours`: the pieces of its image on their Faces ([`SurfacePlacement::flat_pieces`]),
+/// each laid through its curve in the parameter plane of its Face into our flat ([`SurfacePlacement::laid_image`]),
+/// in the order along the curve and each running along it. The first lies on the main turn where it starts; every
+/// further one goes on where the one before it ends, on the turn whose copy of it starts there
+/// ([`pm_geometric_algorithms::Turns::turn_onto`] within [`CUT_TOLERANCE`]), and on the main turn where none does.
 ///
 /// # Errors
-/// Those of [`crate::SketchPlace::whole_image`], which name the curve; then those of `point`.
+/// Those of [`SurfacePlacement::flat_pieces`] and [`SurfacePlacement::laid_image`]; [`SketchError::LeavesFaces`] with
+/// `name` where the pieces do not cover the whole curve; [`SketchError::NotOnFaces`] with `name` where a piece lies on
+/// a Face that is not one of ours.
 ///
 /// # Cost
-/// That of the image, and the curve and a few keys per piece.
-fn curve_sources<P: Copy>(
-    place: crate::SketchPlace<'_>,
-    name: &Name,
+/// That of the pieces, and per piece its image in our flat and a few motions.
+fn laid_into(
+    ours: &SurfacePlacement,
+    theirs: &SurfacePlacement,
     (curve, t0, t1): (&Curve, f64, f64),
-    (ends, point): (Option<[P; 2]>, impl Fn(P) -> Result<(Name, Vec3), FeatureError>),
+    name: &Name,
+) -> Result<Vec<RangedCurve>, FeatureError> {
+    let pieces = theirs.flat_pieces(curve, t0, t1)?;
+    if !Range::new(t0, t1).covered_by(pieces.iter().map(|p| p.range)) {
+        return Err(FeatureError::Sketch(SketchError::LeavesFaces(name.clone())));
+    }
+    let turns = ours.flattening().turns();
+    let mut laid: Vec<RangedCurve> = Vec::new();
+    let mut last_end: Option<Vec2> = None;
+    for piece in pieces {
+        let FlatPiece {
+            patch,
+            pcurve,
+            scale,
+            shift,
+            range: (s0, s1),
+            ..
+        } = piece;
+        let f = ours
+            .patch_of_theirs(theirs, patch)
+            .ok_or_else(|| FeatureError::Sketch(SketchError::NotOnFaces(name.clone())))?;
+        // The parameters of the curve of the Face from where the piece starts along the curve to where it ends.
+        let (u0, u1) = (scale * s0 + shift, scale * s1 + shift);
+        let range = match compare_exact(u0, u1, "the ends of a piece under a map whose factor is not zero") {
+            Ordering::Less | Ordering::Equal => (u0, u1),
+            Ordering::Greater => (u1, u0),
+        };
+        let mut image = ours.laid_image(f, &pcurve, range, u0)?;
+        if let Some(k) = last_end.and_then(|end| turns.turn_onto(image.point(u0), end, CUT_TOLERANCE)) {
+            image = image
+                .moved(&turns.power(k), range)
+                .ok_or_else(|| ours.flattening_fails(f))?;
+        }
+        last_end = Some(image.point(u1));
+        laid.push(in_sketch(&image.curve, (image.scale, image.shift), (u0, u1)));
+    }
+    Ok(laid)
+}
+
+/// A curve named `name` laid into the space of a yield as the chain of `pieces`, in the order along it and each
+/// running along it, as sources. One piece is one source keyed `Projected` by `name`, with the keys `center` and `mid`;
+/// several are one source each, keyed `Projected` by `name` and ranked along the curve, with the centre and the
+/// middle of each in their roles by its key.
+///
+/// Where a piece starts at the end of the one before it (within [`CUT_TOLERANCE`]), they share the point there, keyed
+/// `Corner` by `name` and ranked by the piece that ends there; where it does not (the flat of a Surface Sketch tears
+/// there, at a sharp Edge between two of its Faces), the end is keyed `End` and the start `Start` in the roles of their
+/// pieces. The ends of a curve with the points `ends` are those points, keyed by their names. A `closed` curve closes
+/// where its last piece meets its first, with no point there for one piece; where it does not close as it is laid (a
+/// ring laid into a band), and at the ends of a curve without points (a stroke of a text), the start of the first
+/// piece is keyed `Start` and the end of the last `End` in their roles, except for a stroke of one piece, which has no
+/// points of its own.
+///
+/// # Preconditions
+/// At least one piece; `ends` only for a curve that is not closed.
+///
+/// # Cost
+/// The pieces moved into the sources, and a few keys per piece.
+fn chain_sources(
+    name: &Name,
+    pieces: Vec<RangedCurve>,
+    ends: Option<[Name; 2]>,
+    closed: bool,
     center: DerivedKey,
     mid: DerivedKey,
-) -> Result<Vec<Source>, FeatureError> {
-    let mut image = place.whole_image(curve, t0, t1, name)?;
-    let ends = match ends {
-        Some([a, b]) => Some([point(a)?, point(b)?]),
-        None => None,
-    };
-    if image.len() == 1 {
-        let (curve, t0, t1) = image.pop().expect("one piece");
-        return Ok(vec![Source::Curve(Box::new(CurveSource::named(
-            name.clone(),
+) -> Vec<Source> {
+    assert!(!pieces.is_empty(), "a curve has a piece");
+    assert!(!(closed && ends.is_some()), "a closed curve has no points at its ends");
+    let count = pieces.len();
+    let last = count - 1;
+    let starts: Vec<Vec3> = pieces.iter().map(|(c, t0, _)| c.eval(*t0)).collect();
+    let finishes: Vec<Vec3> = pieces.iter().map(|(c, _, t1)| c.eval(*t1)).collect();
+    // Whether piece i starts where the one before it ends (the first: where the last ends, a closed curve).
+    let meets = |i: usize| (i > 0 || closed) && starts[i].coincides(finishes[(i + last) % count], CUT_TOLERANCE);
+    if count == 1 {
+        let (curve, t0, t1) = pieces.into_iter().next().expect("one piece");
+        let ends = match (ends, closed) {
+            (Some([a, b]), _) => Some([(projected(&a), starts[0]), (projected(&b), finishes[0])]),
+            (None, true) if !meets(0) => Some([
+                (role(Token::Start, name), starts[0]),
+                (role(Token::End, name), finishes[0]),
+            ]),
+            (None, _) => None,
+        };
+        return vec![Source::Curve(Box::new(CurveSource {
+            key: projected(name),
+            name: name.clone(),
             curve,
             t0,
             t1,
-            LINEAR_RESOLUTION,
+            tol: LINEAR_RESOLUTION,
             ends,
             center,
             mid,
-        )))]);
+        }))];
     }
-    let last = image.len() - 1;
-    let rank = |i: usize| FIRST_NUMBER + u32::try_from(i).expect("an image has fewer pieces than u32 counts");
-    let corner = |i: usize| DerivedKey::ranked(Token::Corner, vec![name.clone()], rank(i));
-    Ok(image
+    let rank = |i: usize| FIRST_NUMBER + u32::try_from(i).expect("a curve has fewer pieces than u32 counts");
+    let in_role = |role: Token, i: usize| DerivedKey::ranked(role, vec![name.clone()], rank(i));
+    pieces
         .into_iter()
         .enumerate()
         .map(|(i, (curve, t0, t1))| {
             let start = match (i, &ends) {
-                (0, Some([(start, at), _])) => (projected(start), *at),
-                (0, None) => (corner(last), curve.eval(t0)),
-                _ => (corner(i - 1), curve.eval(t0)),
+                (0, Some([start, _])) => projected(start),
+                _ if meets(i) => in_role(Token::Corner, (i + last) % count),
+                _ => in_role(Token::Start, i),
             };
             let end = match (i == last, &ends) {
-                (true, Some([_, (end, at)])) => (projected(end), *at),
-                (true, None) | (false, _) => (corner(i), curve.eval(t1)),
-            };
-            let key = DerivedKey::ranked(Token::Projected, vec![name.clone()], rank(i));
-            let in_role = |role: Token| DerivedKey {
-                role,
-                sources: key.sources.clone(),
-                rank: key.rank,
+                (true, Some([_, end])) => projected(end),
+                _ if meets((i + 1) % count) => in_role(Token::Corner, i),
+                _ => in_role(Token::End, i),
             };
             Source::Curve(Box::new(CurveSource {
                 name: name.clone(),
-                center: in_role(Token::Center),
-                mid: in_role(Token::Mid),
-                key,
+                key: in_role(Token::Projected, i),
+                center: in_role(Token::Center, i),
+                mid: in_role(Token::Mid, i),
                 curve,
                 t0,
                 t1,
                 tol: LINEAR_RESOLUTION,
-                ends: Some([start, end]),
+                ends: Some([(start, starts[i]), (end, finishes[i])]),
             }))
         })
-        .collect())
+        .collect()
 }
 
 /// A piece of an edge of a region: its segment, and the nodes at `t0` and `t1` of it, empty for a closed curve that is
@@ -1068,8 +1382,8 @@ fn projection(sources: Vec<Source>, frame: &Frame) -> Result<Derived, ParameterE
     for source in sources {
         match source {
             Source::Curve(curve) => yielded.curve(*curve)?,
-            Source::Point(name, at) => {
-                yielded.projected_point(&name, at);
+            Source::Point(key, at) => {
+                yielded.point(key, at);
             }
         }
     }
@@ -1088,8 +1402,8 @@ fn in_space(sources: Vec<Source>, frame: &Frame) -> Result<Derived, ParameterErr
     for source in sources {
         match source {
             Source::Curve(curve) => yielded.curve_in_space(*curve)?,
-            Source::Point(name, at) => {
-                yielded.projected_point(&name, at);
+            Source::Point(key, at) => {
+                yielded.point(key, at);
             }
         }
     }

@@ -5,10 +5,14 @@
 use std::f64::consts::PI;
 
 use pm_analysis::prelude::*;
-use pm_geometry::{Curve, CurveEval, Frame, JointKind};
+use pm_geometry::{Curve, CurveEval, Frame, JointKind, SurfaceEval};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec2, Vec3};
-use pm_sketch::{DerivationKind, Derived, EntityGeometry, Sketch, SketchEdit, SketchError, SketchObject, SketchSpace};
+use pm_oriented_geometry::prelude::*;
+use pm_sketch::{
+    DerivationKind, Derived, EntityCurve, EntityGeometry, Sketch, SketchEdit, SketchError, SketchObject, SketchPointId,
+    SketchSpace, SurfacePlace,
+};
 
 use crate::loft_tests::above_top;
 use crate::prelude::*;
@@ -18,8 +22,8 @@ use crate::surface_sketch_tests::{
 use crate::tests::{circle, face_reference, near, sketch_on, solved_sketch};
 use crate::tool::{ProfileResult, ToolOperation};
 use crate::{
-    BasePlane, Feature, FeatureError, LoftFeature, LoftPoints, Part, PlaneChoice, SketchFeature, SurfacePlacement,
-    SweepFeature, resolve_faces,
+    BasePlane, Feature, FeatureError, Located, LoftFeature, LoftPoints, Part, PlaneChoice, SketchFeature,
+    SketchPlacement, SurfacePlacement, SweepFeature, resolve_faces,
 };
 
 /// The cylinder of [`cylinder`] with a Surface Sketch on its mantle, its origin in the middle of the mantle, holding
@@ -84,6 +88,16 @@ fn image_of(part: &Part, sketch: usize, p: Vec2) -> Vec3 {
     let state = part.state_after(sketch).expect("computed");
     let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
     entry.place().point_in_space(p.with_z(0.0)).expect("on the Faces")
+}
+
+/// The point `p` of the flat of the Surface Sketch at `sketch` on the Surface of the Face it lies at, also on the
+/// boundary of the Faces, which [`image_of`] may leave beyond them.
+fn on_surface(part: &Part, sketch: usize, p: Vec2) -> Vec3 {
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let flattening = entry.faces().expect("a Surface Sketch").flattening();
+    let place = flattening.place_of(p, None).expect("within the reach");
+    flattening.patches()[place.patch].surface.eval(place.uv.x, place.uv.y)
 }
 
 /// A reference to the object named `name` in the state after the feature at `at`.
@@ -431,6 +445,413 @@ fn a_sweep_and_a_loft_refuse_a_path_or_a_guide_that_leaves_the_faces() {
     );
     let at = part.insert(Feature::Loft(loft));
     let error = part.regenerate(at).expect_err("the guide leaves the mantle").error;
+    assert!(
+        matches!(&error, FeatureError::Sketch(SketchError::LeavesFaces(name)) if *name == names[2][0]),
+        "{error:?}"
+    );
+}
+
+/// The place of the Face of `reference` in the state after `at` at the middle of the box of its parameters moved by
+/// `offset`, as the origin of a Surface Sketch whose Face is reference `index`.
+fn place_off_middle(part: &Part, at: usize, reference: &Reference, index: u32, offset: Vec2) -> SurfacePlace {
+    let state = part.state_after(at).expect("computed");
+    let Some(Located::Face(face)) = state.locate(reference.name()) else {
+        panic!("a Face")
+    };
+    let f = state.world().face(face);
+    SurfacePlace {
+        face: index,
+        parameters: f.surface().carried(f.uv_box().center() + offset),
+    }
+}
+
+/// The derivation of kind `kind` from `sources`, as the edit that adds it.
+fn derivation(kind: DerivationKind, sources: Vec<Reference>) -> SketchEdit {
+    SketchEdit::AddDerivation {
+        kind,
+        sources,
+        construction: false,
+        derived: Derived::default(),
+    }
+}
+
+/// An entity a derivation yields: its name, its geometry and its curve.
+type YieldedEntity = (Name, EntityGeometry<SketchPointId>, EntityCurve);
+
+/// What the derivation other than the boundary yields in the sketch at `at`: its entities with their curves, and its
+/// points with their names and positions.
+fn yielded(part: &Part, at: usize) -> (Vec<YieldedEntity>, Vec<(Name, Vec3)>) {
+    let sketch = solved_sketch(part, at);
+    let (id, _) = sketch
+        .derivations()
+        .find(|(_, d)| d.kind != DerivationKind::Boundary)
+        .expect("a derivation");
+    let entities = sketch
+        .entities()
+        .filter(|(_, e)| e.derivation == Some(id))
+        .map(|(e, entity)| {
+            let curve = sketch.entity_curve(e).expect("solved").expect("a curve");
+            (entity.name.clone(), entity.geometry.clone(), curve)
+        })
+        .collect();
+    let points = sketch
+        .points()
+        .filter(|(_, p)| p.derivation == Some(id))
+        .map(|(_, p)| (p.name.clone(), p.position))
+        .collect();
+    (entities, points)
+}
+
+/// The Vertices of the Face of `reference` in the state after `at`, by name and point, in the order of its lanes.
+fn corners_of(part: &Part, at: usize, reference: &Reference) -> Vec<(Name, Vec3)> {
+    let state = part.state_after(at).expect("computed");
+    let Some(Located::Face(face)) = state.locate(reference.name()) else {
+        panic!("a Face")
+    };
+    state
+        .world()
+        .face(face)
+        .lanes()
+        .filter_map(|lane| lane.start_vertex())
+        .map(|v| (v.name().expect("named").clone(), v.point()))
+        .collect()
+}
+
+#[test]
+fn convert_lays_an_edge_of_the_faces_into_the_flat_and_offset_offsets_it_there() {
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let lid = face_reference(&part, at, Token::End);
+    let origin = middle_of(&part, at, &mantle, 0);
+    // The lid stands for its ring, which bounds the mantle: a line once around at the height of the ring, its ends
+    // the start and the end of the ring, a turn apart.
+    let edits = [derivation(DerivationKind::Convert, vec![lid.clone()])];
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle.clone()], origin, &edits).expect("converts");
+    let (entities, points) = yielded(&part, sketch);
+    assert_eq!(entities.len(), 1, "{entities:?}");
+    let (_, geometry, ring) = &entities[0];
+    assert!(matches!(geometry, EntityGeometry::Line(_)), "{geometry:?}");
+    let (start, end) = (ring.curve.eval(ring.t0), ring.curve.eval(ring.t1));
+    assert!(
+        near(start.y, HEIGHT / 2.0) && near(end.y, HEIGHT / 2.0),
+        "{start:?} {end:?}"
+    );
+    assert!(near((end.x - start.x).abs(), 2.0 * PI * RADIUS));
+    assert_eq!(points.len(), 2, "the ends of a ring lie a turn apart: {points:?}");
+    let middle = on_surface(&part, sketch, ((start + end) * 0.5).xy());
+    assert!(
+        near(from_axis(middle), RADIUS) && near(middle.dot(Vec3::Z), HEIGHT),
+        "{middle:?}"
+    );
+    // Offset into the mantle, in the flat: the same line, 0.5 nearer the origin or farther from it.
+    part.remove(sketch);
+    let edits = [derivation(DerivationKind::offset(0.5).expect("an offset"), vec![lid])];
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("offsets");
+    let (entities, _) = yielded(&part, sketch);
+    assert_eq!(entities.len(), 1);
+    let (_, _, offset) = &entities[0];
+    let at_offset = offset.curve.eval(offset.t0);
+    assert!(near((at_offset.y - HEIGHT / 2.0).abs(), 0.5), "{at_offset:?}");
+}
+
+#[test]
+fn convert_lays_a_face_and_a_vertex_into_the_flat_sharing_the_points_of_the_vertices() {
+    let (mut part, at, faces) = rounded_block(1.0);
+    let lid = faces[0].clone();
+    let corners = corners_of(&part, at, &lid);
+    let origin = middle_of(&part, at, &lid, 0);
+    let edits = [derivation(DerivationKind::Convert, vec![lid.clone()])];
+    let (sketch, _) = surface_sketch(&mut part, faces.to_vec(), origin, &edits).expect("converts");
+    let (entities, points) = yielded(&part, sketch);
+    // The lid is planar and lies flat as it is: four lines around it, joined at its four corners.
+    assert_eq!(entities.len(), 4, "{entities:?}");
+    assert!(entities.iter().all(|(_, g, _)| matches!(g, EntityGeometry::Line(_))));
+    assert_eq!(points.len(), 4, "{points:?}");
+    for (name, at) in &points {
+        let (_, corner) = corners
+            .iter()
+            .find(|(vertex, _)| name.to_text().contains(&vertex.to_text()))
+            .expect("a point named after its Vertex");
+        let image = on_surface(&part, sketch, at.xy());
+        assert!(image.coincides(*corner, CARRIED), "{image:?} against {corner:?}");
+    }
+    // A Vertex alone: the point of its image.
+    part.remove(sketch);
+    let state = part.state_after(at).expect("computed");
+    let (vertex, corner) = &corners[0];
+    let source = Reference::new(state, vertex.clone()).expect("the Vertex");
+    let origin = middle_of(&part, at, &lid, 0);
+    let edits = [derivation(DerivationKind::Convert, vec![source])];
+    let (sketch, _) = surface_sketch(&mut part, faces.to_vec(), origin, &edits).expect("converts");
+    let (_, points) = yielded(&part, sketch);
+    assert_eq!(points.len(), 1);
+    assert!(on_surface(&part, sketch, points[0].1.xy()).coincides(*corner, CARRIED));
+}
+
+#[test]
+fn convert_refuses_what_does_not_lie_on_the_faces() {
+    let (mut part, at, faces) = rounded_block(1.0);
+    let state = part.state_after(at).expect("computed").clone();
+    // The bottom of the block, an Edge and a Vertex of it away from the side, and the rectangle the block was
+    // extruded from and its region, which lie in a plane under the block.
+    let bottom = face_reference(&part, at, Token::Start);
+    let Some(Located::Face(floor)) = state.locate(bottom.name()) else {
+        panic!("the bottom")
+    };
+    let Some(Located::Face(side)) = state.locate(faces[2].name()) else {
+        panic!("the side")
+    };
+    let away = state
+        .world()
+        .face(floor)
+        .lanes()
+        .map(|lane| lane.edge())
+        .find(|edge| edge.lanes().all(|lane| lane.face().id() != side))
+        .expect("an Edge of the bottom away from the side");
+    let corner = away
+        .start()
+        .into_iter()
+        .chain(away.end())
+        .find(|v| v.faces().all(|f| f.id() != side))
+        .expect("a Vertex away from the side");
+    let edge = Reference::new(&state, away.name().expect("named").clone()).expect("the Edge");
+    let vertex = Reference::new(&state, corner.name().expect("named").clone()).expect("the Vertex");
+    let rectangle = solved_sketch(&part, 0);
+    let (_, line) = rectangle.entities().next().expect("a line of the rectangle");
+    let line = reference_to(&part, 0, &line.name);
+    let region = crate::tests::region_reference(&part, 0, 0);
+    for source in [bottom, edge, vertex, line, region] {
+        let origin = middle_of(&part, at, &faces[0], 0);
+        let edits = [derivation(DerivationKind::Convert, vec![source.clone()])];
+        let error = surface_sketch(&mut part, faces.to_vec(), origin, &edits).expect_err("not on the Faces");
+        assert!(
+            matches!(&error, FeatureError::Sketch(SketchError::NotOnFaces(name)) if name == source.name()),
+            "{error:?} for {source:?}"
+        );
+        part.remove(part.features().len() - 1);
+    }
+}
+
+#[test]
+fn pierce_and_silhouette_need_a_plane_in_space() {
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let lid = face_reference(&part, at, Token::End);
+    for kind in [DerivationKind::Intersection, DerivationKind::Silhouette] {
+        let origin = middle_of(&part, at, &mantle, 0);
+        let edits = [derivation(kind, vec![lid.clone()])];
+        let error = surface_sketch(&mut part, vec![mantle.clone()], origin, &edits).expect_err("no plane");
+        assert!(
+            matches!(error, FeatureError::Sketch(SketchError::PlanarOnly(None))),
+            "{error:?}"
+        );
+        part.remove(part.features().len() - 1);
+    }
+}
+
+#[test]
+fn convert_lays_a_curve_and_a_point_of_another_surface_sketch_on_the_same_faces_into_the_flat() {
+    let (a, b) = (Vec2::new(-1.0, -1.0), Vec2::new(2.0, 1.0));
+    let (mut part, first, names) = on_mantle(&line_edits(a, b));
+    let at = first - 1;
+    let mantle = face_reference(&part, at, Token::Side);
+    let (start, end) = (image_of(&part, first, a), image_of(&part, first, b));
+    // A second sketch with its origin elsewhere on the mantle: its flat is moved against the first.
+    let origin = place_off_middle(&part, at, &mantle, 0, Vec2::new(0.7, 0.3));
+    let sources = vec![
+        reference_to(&part, first, &names[2][0]),
+        reference_to(&part, first, &names[0][0]),
+    ];
+    let edits = [derivation(DerivationKind::Convert, sources)];
+    let (second, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("converts");
+    let (entities, points) = yielded(&part, second);
+    assert_eq!(entities.len(), 1, "{entities:?}");
+    let (_, geometry, line) = &entities[0];
+    assert!(
+        matches!(geometry, EntityGeometry::Line(_)),
+        "a line of one flat is a line of the other"
+    );
+    assert!(near(length(&line.curve, line.t0, line.t1), (b - a).length()));
+    let ends = [line.curve.eval(line.t0), line.curve.eval(line.t1)];
+    for (flat, space) in ends.iter().zip([start, end]) {
+        assert!(image_of(&part, second, flat.xy()).coincides(space, CARRIED));
+    }
+    // The start of the line and the point converted with it are one point.
+    assert_eq!(points.len(), 2, "{points:?}");
+}
+
+/// The radius of the round ends of the slot of [`slot`].
+const SLOT_RADIUS: f64 = 2.0;
+/// The length of the straight sides of the slot of [`slot`].
+const SLOT_LENGTH: f64 = 4.0;
+
+/// A slot on Top, two straight sides [`SLOT_LENGTH`] long between two half circles of radius [`SLOT_RADIUS`], extruded
+/// [`HEIGHT`] high: the part, the index of the extrusion and the four Faces of its wall, which go around it: a band of
+/// planes and half cylinders.
+fn slot() -> (Part, usize, Vec<Reference>) {
+    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let (r, l) = (SLOT_RADIUS, SLOT_LENGTH);
+    let corners = [
+        (0.0, 0.0),
+        (l, 0.0),
+        (l, -r),
+        (l + r, 0.0),
+        (l, r),
+        (0.0, r),
+        (-r, 0.0),
+        (0.0, -r),
+    ];
+    let mut edits: Vec<SketchEdit> = corners
+        .map(|(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .to_vec();
+    let created = crate::tests::created;
+    let arc = |center, start, mid, end| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(pm_sketch::ArcEntity {
+            center: created(center),
+            start: created(start),
+            mid: created(mid),
+            end: created(end),
+        }),
+        construction: false,
+    };
+    let line = |start, end| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(pm_sketch::LineEntity {
+            start: created(start),
+            end: created(end),
+        }),
+        construction: false,
+    };
+    edits.extend([arc(1, 2, 3, 4), line(4, 5), arc(0, 5, 6, 7), line(7, 2)]);
+    let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let at = crate::tests::extrude_with(
+        &mut part,
+        at,
+        crate::ExtrudeExtent::OneSide(crate::EndCondition::Blind(HEIGHT)),
+        false,
+    )
+    .expect("extrudes");
+    let state = part.state_after(at).expect("computed");
+    let wall: Vec<Reference> = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .filter(|n| matches!(n.body(), pm_naming::NameBody::Created { role: Token::Side, .. }))
+        .map(|n| Reference::new(state, n).expect("a Face of the wall"))
+        .collect();
+    assert_eq!(wall.len(), 4, "the wall of a slot is four Faces");
+    (part, at, wall)
+}
+
+#[test]
+fn a_curve_of_another_surface_sketch_goes_on_across_the_turns_of_the_flat() {
+    // A line nearly once around the wall of a slot, from the middle of one Face across the others: a piece on every
+    // Face it crosses, which the second sketch, its origin on another Face, lays one after the other, the later ones a
+    // turn on from the earlier.
+    let (mut part, at, wall) = slot();
+    let around = 2.0 * SLOT_LENGTH + 2.0 * PI * SLOT_RADIUS;
+    let origin = middle_of(&part, at, &wall[0], 0);
+    let (a, b) = (Vec2::new(0.0, 0.5), Vec2::new(around - 1.0, 0.5));
+    let (first, names) = surface_sketch(&mut part, wall.clone(), origin, &line_edits(a, b)).expect("lies flat");
+    let (start, end) = (image_of(&part, first, a), image_of(&part, first, b));
+    let origin = middle_of(&part, at, &wall[2], 2);
+    let edits = [derivation(
+        DerivationKind::Convert,
+        vec![reference_to(&part, first, &names[2][0])],
+    )];
+    let (second, _) = surface_sketch(&mut part, wall, origin, &edits).expect("converts");
+    let (entities, points) = yielded(&part, second);
+    assert_eq!(entities.len(), 5, "across four Edges: {entities:?}");
+    let total: f64 = entities.iter().map(|(_, _, c)| length(&c.curve, c.t0, c.t1)).sum();
+    assert!(near(total, (b - a).length()), "{total}");
+    // One line, its pieces joined where they cross the Edges of the wall.
+    let corners = points
+        .iter()
+        .filter(|(name, _)| name.to_text().contains("Corner("))
+        .count();
+    assert_eq!(corners, 4, "{points:?}");
+    let ends: Vec<Vec3> = entities
+        .iter()
+        .flat_map(|(_, _, c)| [c.curve.eval(c.t0), c.curve.eval(c.t1)])
+        .collect();
+    let (first_start, last_end) = (ends[0], ends[ends.len() - 1]);
+    assert!(
+        near((last_end - first_start).length(), (b - a).length()),
+        "{first_start:?} {last_end:?}"
+    );
+    assert!(image_of(&part, second, first_start.xy()).coincides(start, CARRIED));
+    assert!(image_of(&part, second, last_end.xy()).coincides(end, CARRIED));
+}
+
+#[test]
+fn a_curve_of_another_surface_sketch_across_edges_comes_as_a_chain() {
+    let (mut part, first, names, target) = across_round();
+    let at = part.features().len() - 2;
+    let (start, end) = (image_of(&part, first, Vec2::ZERO), image_of(&part, first, target));
+    let state = part.state_after(first).expect("computed");
+    let entry = state.sketch(part.features()[first].name()).expect("the sketch");
+    let placement = match &part.features()[first] {
+        Feature::Sketch(sketch) => sketch.placement().clone(),
+        other => panic!("a sketch, got {other:?}"),
+    };
+    let SketchPlacement::Faces { faces, .. } = placement else {
+        panic!("a Surface Sketch")
+    };
+    assert!(entry.faces().is_some());
+    // The second sketch has its origin in the middle of the side.
+    let origin = middle_of(&part, at, &faces[2], 2);
+    let edits = [derivation(
+        DerivationKind::Convert,
+        vec![reference_to(&part, first, &names[2][0])],
+    )];
+    let (second, _) = surface_sketch(&mut part, faces.clone(), origin, &edits).expect("converts");
+    let (entities, points) = yielded(&part, second);
+    let kinds: Vec<bool> = entities
+        .iter()
+        .map(|(_, g, _)| matches!(g, EntityGeometry::Line(_)))
+        .collect();
+    assert_eq!(kinds.len(), 3, "{entities:?}");
+    let total: f64 = entities.iter().map(|(_, _, c)| length(&c.curve, c.t0, c.t1)).sum();
+    assert!(near(total, target.length()), "{total}");
+    let corners = points
+        .iter()
+        .filter(|(name, _)| name.to_text().contains("Corner("))
+        .count();
+    assert_eq!(corners, 2, "{points:?}");
+    let images: Vec<Vec3> = points.iter().map(|(_, p)| image_of(&part, second, p.xy())).collect();
+    for space in [start, end] {
+        assert!(
+            images.iter().any(|p| p.coincides(space, CARRIED)),
+            "{space:?} among {images:?}"
+        );
+    }
+    // Onto the lid alone the line leaves the Faces of the second sketch: it is not on them.
+    part.remove(second);
+    let origin = middle_of(&part, at, &faces[0], 0);
+    let edits = [derivation(
+        DerivationKind::Convert,
+        vec![reference_to(&part, first, &names[2][0])],
+    )];
+    let error = surface_sketch(&mut part, vec![faces[0].clone()], origin, &edits).expect_err("not on the lid alone");
+    assert!(
+        matches!(&error, FeatureError::Sketch(SketchError::NotOnFaces(name)) if *name == names[2][0]),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn convert_into_a_surface_sketch_refuses_a_curve_that_leaves_the_faces_of_its_own_sketch() {
+    let (mut part, first, names) = on_mantle(&line_edits(Vec2::new(0.0, 1.0), Vec2::new(0.0, HEIGHT)));
+    let at = first - 1;
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let edits = [derivation(
+        DerivationKind::Convert,
+        vec![reference_to(&part, first, &names[2][0])],
+    )];
+    let error = surface_sketch(&mut part, vec![mantle], origin, &edits).expect_err("leaves the mantle");
     assert!(
         matches!(&error, FeatureError::Sketch(SketchError::LeavesFaces(name)) if *name == names[2][0]),
         "{error:?}"

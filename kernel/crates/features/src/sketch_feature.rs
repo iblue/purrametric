@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use pm_geometry::Frame;
 use pm_naming::{EntityKind, Name, Reference};
-use pm_sketch::{DerivationKind, Derived, Sketch, SketchError, SketchSpace, SurfacePlace};
+use pm_sketch::{DerivationKind, Derived, Sketch, SketchSpace, SurfacePlace};
 use pm_topology::FaceId;
 
 use crate::error::FeatureError;
@@ -235,9 +235,10 @@ impl SketchFeature {
     /// [`FeatureError::Reference`] for the placement or a source, with [`ReferenceError::WrongKind`] for a placement
     /// that is neither a face nor a construction plane or a source a derivation does not take;
     /// [`crate::ParameterError::NotPlanarFace`]; [`crate::ParameterError::SilhouetteUnsupported`]; the errors of
-    /// [`SurfacePlacement::new`]; [`FeatureError::Sketch`] with `PlanarOnly` for a derivation in a Surface Sketch, with
-    /// `LeavesFaces` for a source of a Surface Sketch whose image leaves its Faces, with `NotOffsettable` for an offset
-    /// that degenerates, with `Lost` for what the derivations no longer
+    /// [`SurfacePlacement::new`]; [`FeatureError::Sketch`] with `PlanarOnly` for an Intersection or a Silhouette in a
+    /// Surface Sketch, with `NotOnFaces` for a source of a derivation in a Surface Sketch that does not lie on its
+    /// Faces, with `LeavesFaces` for a source of a Surface Sketch whose image leaves its Faces, with `NotOffsettable`
+    /// for an offset that degenerates, with `Lost` for what the derivations no longer
     /// yield although the sketch uses it, `NotConverged` or `Overconstrained` from solving, or the error of the
     /// regions.
     ///
@@ -297,11 +298,6 @@ impl SketchFeature {
                 derived.push(faces.boundary().clone());
                 continue;
             }
-            if faces.is_some() {
-                return Err(FeatureError::Sketch(SketchError::PlanarOnly(Some(
-                    derivation.name.clone(),
-                ))));
-            }
             let mut hits = Vec::new();
             for source in &derivation.sources {
                 if !derivation.kind.accepts(source.kind()) {
@@ -312,7 +308,7 @@ impl SketchFeature {
             }
             derived.push(
                 ctx.input()
-                    .derived(derivation.kind, &hits, frame, self.sketch.space())?,
+                    .derived(derivation.kind, &hits, frame, self.sketch.space(), faces)?,
             );
         }
         Ok(derived)

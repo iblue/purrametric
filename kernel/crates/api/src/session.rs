@@ -648,6 +648,7 @@ impl SessionState {
                 let scope = SketchScope {
                     sketch: open.shown(),
                     input: &open.input,
+                    faces: open.faces.as_ref().map(|faces| &*faces.placement),
                     fonts: self.fonts.as_ref(),
                 };
                 Ok(ReplyBody::DimensionCandidates {
@@ -1032,6 +1033,7 @@ impl SessionState {
         let scope = SketchScope {
             sketch: current,
             input: &open.input,
+            faces: open.faces.as_ref().map(|faces| &*faces.placement),
             fonts: self.fonts.as_ref(),
         };
         let batch = sketch_edits(ops, &self.names, scope)?;
