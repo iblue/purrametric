@@ -1424,8 +1424,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{objects} schließen sich in sich und lassen sich nicht in einer Ebene auslegen. Flächen weglassen, sodass sie sich öffnen.',
   'error.Parameter.DevelopmentsDoNotFit':
     'Diese Flächen lassen sich nicht mit ihren wahren Längen zusammen abwickeln (zum Beispiel Zylinder verschiedenen Durchmessers um ein Band oder die Flächen um eine verrundete Ecke): {objects}. Aus jedem markierten Weg eine Fläche entfernen.',
-  'error.Parameter.NotDevelopable':
-    '{objects} lassen sich nicht ohne Dehnung abwickeln. Ebene, zylindrische oder kegelige Flächen wählen und Flächen, die sich wie diese abwickeln.',
   'error.Parameter.NoSmoothCover':
     'Die Fläche von {o0} hat dort eine Spitze. Auf Flächen skizzieren, die ihr fernbleiben.',
   'error.Parameter.FlatteningOverlaps':

@@ -262,6 +262,35 @@ impl Box2 {
             .is_some_and(|line| line.meet_exact(Range::new(0.0, 1.0)).is_some())
     }
 
+    /// True if the segment from `a` to `b` passes through the inside of the box: it meets the box in a piece whose
+    /// middle lies off its sides. A segment along a side or through a corner only meets the box on its boundary, and
+    /// the box lies wholly on one side of it; a piece through the inside, not lying in a side, has its middle inside,
+    /// since the inside of a box is convex.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    /// assert!(unit.intersects_segment_inside(Vec2::new(-1.0, 0.5), Vec2::new(2.0, 0.5)));
+    /// assert!(!unit.intersects_segment_inside(Vec2::new(-1.0, 0.0), Vec2::new(2.0, 0.0)), "along its lower side");
+    /// assert!(!unit.intersects_segment_inside(Vec2::new(0.0, 2.0), Vec2::new(2.0, 0.0)), "through its corner");
+    /// assert!(unit.intersects_segment(Vec2::new(-1.0, 0.0), Vec2::new(2.0, 0.0)), "which meets it");
+    /// ```
+    pub fn intersects_segment_inside(&self, a: Vec2, b: Vec2) -> bool {
+        let Some(piece) = self
+            .clip_line(a, b - a)
+            .and_then(|line| line.meet_exact(Range::new(0.0, 1.0)))
+        else {
+            return false;
+        };
+        let m = a + (b - a) * piece.middle();
+        self.min.x < m.x && m.x < self.max.x && self.min.y < m.y && m.y < self.max.y
+    }
+
     /// The range of t in which the line `origin` + t · `direction` lies in the box, as [`Box3::clip_line`].
     ///
     /// # Cost
@@ -1014,5 +1043,22 @@ mod tests {
         // The special case of a box of one point: the distance of that point.
         let p = Vec3::new(-3.0, 1.0, 6.0);
         assert_eq!(a.distance_to_box(&Box3::from_point(p)), a.distance_to(p));
+    }
+
+    #[test]
+    fn a_segment_passes_through_the_inside_of_a_box_only_off_its_sides() {
+        let b = Box2::new(Vec2::new(1.0, 2.0), Vec2::new(3.0, 5.0));
+        // Through the inside: across it, wholly inside, from a corner inward, ending inside.
+        assert!(b.intersects_segment_inside(Vec2::new(0.0, 3.0), Vec2::new(4.0, 4.0)));
+        assert!(b.intersects_segment_inside(Vec2::new(1.5, 2.5), Vec2::new(2.5, 4.5)));
+        assert!(b.intersects_segment_inside(Vec2::new(1.0, 2.0), Vec2::new(2.0, 3.0)));
+        assert!(b.intersects_segment_inside(Vec2::new(0.0, 3.5), Vec2::new(2.0, 3.5)));
+        // Only on its boundary: along a side, along part of a side, touching a corner from outside; and off it.
+        assert!(!b.intersects_segment_inside(Vec2::new(3.0, 0.0), Vec2::new(3.0, 9.0)));
+        assert!(!b.intersects_segment_inside(Vec2::new(1.5, 5.0), Vec2::new(2.0, 5.0)));
+        assert!(!b.intersects_segment_inside(Vec2::new(0.0, 3.0), Vec2::new(2.0, 1.0)));
+        assert!(!b.intersects_segment_inside(Vec2::new(4.0, 0.0), Vec2::new(5.0, 9.0)));
+        // Whatever passes through the inside meets the box.
+        assert!(b.intersects_segment(Vec2::new(3.0, 0.0), Vec2::new(3.0, 9.0)));
     }
 }

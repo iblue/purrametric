@@ -331,9 +331,6 @@ impl Coded for ParameterError {
                     data.objects(path).index(path.len());
                 }
             }
-            ParameterError::NotDevelopable(faces) => {
-                data.segment("NotDevelopable").objects(faces);
-            }
             ParameterError::NoSmoothCover { face, point } => {
                 data.segment("NoSmoothCover").objects([face]);
                 data.position = Some(*point);

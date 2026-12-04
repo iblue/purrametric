@@ -726,10 +726,9 @@ fn a_patch_whose_side_crosses_another_overlaps() {
     assert_eq!(error, FlatteningError::Overlaps(vec![0, 3]));
 }
 
-#[test]
-fn a_boundary_image_that_crosses_itself_overlaps() {
-    // A side that loops and crosses itself, as the image of a strip curling by more than a turn does: on one side of
-    // the crossing the flat lies twice.
+/// A plane patch with a side that loops and crosses itself, as the image of a strip curling by more than a turn does:
+/// on one side of the crossing the flat lies twice; and an origin on it.
+fn curled() -> (Vec<FlatPatch>, FlatOrigin) {
     let knots =
         std::sync::Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
     let points = vec![
@@ -754,6 +753,12 @@ fn a_boundary_image_that_crosses_itself_overlaps() {
         patch: 0,
         uv: Vec2::new(1.5, 0.2),
     };
+    (patches, origin)
+}
+
+#[test]
+fn a_boundary_image_that_crosses_itself_overlaps() {
+    let (patches, origin) = curled();
     let error = Flattening::new(patches, Vec::new(), origin).expect_err("the flat lies over itself");
     assert_eq!(error, FlatteningError::Overlaps(vec![0]));
 }
@@ -992,13 +997,30 @@ fn a_patch_whose_loops_wind_around_v_holds_the_points_between_them_in_every_peri
 }
 
 #[test]
-fn a_band_around_the_tube_of_a_torus_is_not_developable() {
+fn a_band_around_the_tube_of_a_torus_lies_flat_beside_itself_strained() {
+    // A quarter of a torus (R = 5, r = 1) all the way around its tube: its tube circles are geodesics and as long as
+    // each other, so the flat repeats beside itself; along the axis it is 1.5 π wide inside and 3 π outside, which the
+    // flat evens out by about a fifth either way.
     let origin = FlatOrigin {
         patch: 0,
         uv: Vec2::new(FRAC_PI_4, PI),
     };
-    let error = Flattening::new(vec![torus_band(FRAC_PI_2)], Vec::new(), origin).expect_err("curved");
-    assert_eq!(error, FlatteningError::NotDevelopable(vec![0]));
+    let flat = Flattening::new(vec![torus_band(FRAC_PI_2)], Vec::new(), origin).expect("a band lies flat");
+    let Turns::Beside(r) = flat.turns() else {
+        panic!(
+            "the turns of a band of tube circles of one length lie beside each other: {:?}",
+            flat.turns()
+        );
+    };
+    assert!((r.shift().length() - TAU).abs() < 0.5, "once around the tube: {r:?}");
+    let largest = flat.largest_strain().expect("strained");
+    assert!(largest > 0.1 && largest < 0.3, "largest strain {largest}");
+    // The origin lies at (0, 0), and a period on the flat is moved by R.
+    assert!(flat.point(0, origin.uv).length() < LINEAR_RESOLUTION);
+    for u in [0.2, 1.0] {
+        let (p, q) = (flat.point(0, Vec2::new(u, 1.0)), flat.point(0, Vec2::new(u, 1.0 + TAU)));
+        assert!(q.coincides(r.apply(p), 1e-9), "at u = {u}");
+    }
 }
 
 /// The turns about `center` by `angle` whose main turn has its middle where the origin lies.
@@ -1720,10 +1742,11 @@ fn flattenings_of_equal_inputs_are_shared_and_of_others_computed() {
         Flattening::new(vec![sphere_square()], Vec::new(), origin(0.2)).expect("strained")
     );
     // An outcome that is an error is shared too.
-    let origin = FlatOrigin {
-        patch: 0,
-        uv: Vec2::new(FRAC_PI_4, PI),
-    };
-    let error = Flattening::shared(vec![torus_band(FRAC_PI_2)], Vec::new(), origin).expect_err("curved");
-    assert_eq!(error, FlatteningError::NotDevelopable(vec![0]));
+    let (patches, origin) = curled();
+    let error = Flattening::shared(patches.clone(), Vec::new(), origin).expect_err("the flat lies over itself");
+    assert_eq!(error, FlatteningError::Overlaps(vec![0]));
+    assert_eq!(
+        Flattening::shared(patches, Vec::new(), origin).expect_err("shared"),
+        error
+    );
 }

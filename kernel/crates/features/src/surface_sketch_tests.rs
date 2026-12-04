@@ -4,6 +4,7 @@
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
+use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Line, SurfaceEval};
 use pm_naming::{Name, Reference, Token};
@@ -560,19 +561,20 @@ fn torus(angle: f64) -> (Part, usize) {
 }
 
 #[test]
-fn faces_that_cannot_be_unrolled_are_refused() {
-    // Half a torus: a band around the tube, of double curvature.
+fn a_band_of_double_curvature_lies_flat_strained_and_a_whole_torus_has_no_flat() {
+    // Half a torus (R = 5, r = 1): a band around the tube, of double curvature. Its tube circles are as long as each
+    // other, so it lies flat beside itself; along the axis it is narrower inside than outside by a fifth either way of
+    // the middle, which the flat evens out.
     let (mut part, at) = torus(PI);
     let tube = face_reference(&part, at, Token::Side);
     let origin = middle_of(&part, at, &tube, 0);
-    let error = surface_sketch(&mut part, vec![tube.clone()], origin, &[]).expect_err("not developable");
-    assert!(
-        matches!(
-            &error,
-            FeatureError::Parameter(ParameterError::NotDevelopable(faces)) if faces == &[tube.name().clone()]
-        ),
-        "{error:?}"
-    );
+    let input = part.state_after(part.features().len() - 1).expect("computed").clone();
+    let faces = resolve_faces(std::slice::from_ref(&tube), &input).expect("the tube");
+    let placement = SurfacePlacement::new(&input, &faces, &origin).expect("a band lies flat");
+    assert!(matches!(placement.flattening().turns(), Turns::Beside(_)));
+    let largest = placement.flattening().largest_strain().expect("strained");
+    assert!(largest > 0.1 && largest < 0.4, "largest strain {largest}");
+    surface_sketch(&mut part, vec![tube.clone()], origin, &[]).expect("a Surface Sketch on the band");
     // A whole torus is closed in itself: no boundary, no flat.
     let (mut part, at) = torus(TAU);
     let tube = face_reference(&part, at, Token::Side);

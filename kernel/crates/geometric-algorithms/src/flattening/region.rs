@@ -11,7 +11,7 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{PCurveEval, SurfaceEval};
-use pm_numerics::{Box2, Vec2, compare_exact};
+use pm_numerics::{Box2, Vec2, compare_exact, smaller_exact};
 
 use super::FlatPatch;
 use crate::GeometricAlgorithmsPCurve;
@@ -135,9 +135,10 @@ impl PatchRegion {
 }
 
 impl PatchRegion {
-    /// True if the boundary of the region meets the box `part` of the parameter plane: a segment of a polyline of a
-    /// loop, in any period copy along the period the loops wind around, shares a point with it. A box the boundary does
-    /// not meet lies wholly on the patch or wholly beyond it, as its middle does ([`PatchRegion::holds`]).
+    /// True if the boundary of the region passes through the inside of the box `part` of the parameter plane: a segment
+    /// of a polyline of a loop, in any period copy along the period the loops wind around, does
+    /// ([`Box2::intersects_segment_inside`]). A box the boundary does not pass through, also one it runs along a side of,
+    /// lies wholly on the patch or wholly beyond it, as its middle does ([`PatchRegion::holds`]).
     ///
     /// # Cost
     /// O(points of the polylines), times three for a patch that winds.
@@ -164,7 +165,7 @@ impl PatchRegion {
                 self.loops.iter().any(|polyline| {
                     polyline
                         .windows(2)
-                        .any(|pair| copy.intersects_segment(pair[0], pair[1]))
+                        .any(|pair| copy.intersects_segment_inside(pair[0], pair[1]))
                 })
             })
         })
@@ -176,30 +177,57 @@ impl PatchRegion {
     /// and the middle of the box where none of the patch lies in it. Each loop is clipped to the box (Sutherland and
     /// Hodgman: a polygon clipped by a convex window; the edges along the window that it adds where the loop leaves and
     /// enters again cancel in the sums), and its signed area and first moments added, the holes counting negatively,
-    /// as they run the other way.
-    ///
-    /// # Preconditions
-    /// The loops close in the parameter plane: the patch winds around no period.
+    /// as they run the other way. A loop that winds around a period is closed into a polygon by sides from its ends
+    /// out to a line beyond the box, across the period, and taken in its copies one period back and on: the sides of
+    /// neighbouring copies run opposite ways and cancel, and so do the lines beyond, between the two loops of a band.
     ///
     /// # Cost
-    /// O(points of the polylines) and a few small allocations per loop.
+    /// O(points of the polylines) and a few small allocations per loop, three times for a patch that winds.
     pub(super) fn clipped(&self, part: &Box2) -> (f64, Vec2) {
-        assert!(
-            self.periods.0.is_none() && self.periods.1.is_none(),
-            "a region clipped to a box closes in the parameter plane"
-        );
+        // The closed polygons: each loop as it is, or each copy of a winding loop closed out beyond the box.
+        let mut polygons: Vec<Vec<Vec2>> = Vec::new();
+        let winding = match self.periods {
+            (Some(p), _) => Some((0, p)),
+            (None, Some(p)) => Some((1, p)),
+            (None, None) => None,
+        };
+        match winding {
+            None => polygons.extend(self.loops.iter().cloned()),
+            Some((axis, period)) => {
+                let across = 1 - axis;
+                // A line beyond the box and the loops across the period.
+                let beyond = smaller_exact(
+                    part.min.component(across),
+                    self.bounds.min.component(across),
+                    "the lower ends of two boxes, below both of which the polygons close",
+                ) - (self.bounds.max.component(across) - self.bounds.min.component(across))
+                    - (part.max.component(across) - part.min.component(across));
+                // The copies whose span along the period meets the box: brought next to it first.
+                let middle = part.center().component(axis);
+                let shift = period * ((middle - self.bounds.center().component(axis)) / period).round();
+                for polyline in &self.loops {
+                    for k in [-1.0, 0.0, 1.0] {
+                        let moved = Vec2::ZERO.with_component(axis, shift + k * period);
+                        let mut polygon: Vec<Vec2> = polyline.iter().map(|&p| p + moved).collect();
+                        let (first, last) = (polygon[0], polygon[polygon.len() - 1]);
+                        polygon.push(last.with_component(across, beyond));
+                        polygon.push(first.with_component(across, beyond));
+                        polygons.push(polygon);
+                    }
+                }
+            }
+        }
         let (mut area, mut moment) = (0.0, Vec2::ZERO);
-        for polyline in &self.loops {
-            let mut polygon: Vec<Vec2> = polyline.clone();
+        for mut polygon in polygons {
             // Each side of the box in turn: the axis, its value, and whether the inside lies above it.
-            for (axis, at, above) in [
+            for (side, at, above) in [
                 (0, part.min.x, true),
                 (0, part.max.x, false),
                 (1, part.min.y, true),
                 (1, part.max.y, false),
             ] {
                 let inside = |p: Vec2| match compare_exact(
-                    p.component(axis),
+                    p.component(side),
                     at,
                     "points of the polylines against a side of the box, decided as built",
                 ) {
@@ -216,8 +244,8 @@ impl PatchRegion {
                     }
                     if in_a != in_b {
                         // Where the segment crosses the line of the side; the two ends lie on either side of it.
-                        let t = (at - a.component(axis)) / (b.component(axis) - a.component(axis));
-                        clipped.push((a + (b - a) * t).with_component(axis, at));
+                        let t = (at - a.component(side)) / (b.component(side) - a.component(side));
+                        clipped.push((a + (b - a) * t).with_component(side, at));
                     }
                 }
                 polygon = clipped;

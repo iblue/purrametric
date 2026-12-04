@@ -5,14 +5,14 @@ use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use pm_geometry::{Development, DevelopmentError, PCurveEval, SurfaceEval};
+use pm_geometry::{Development, DevelopmentError, GridMap, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Motion2, Vec2, atan2, classify, compare_exact, compare_with_tolerance,
+    Box2, Comparison, LINEAR_RESOLUTION, Motion2, Twist2, Vec2, atan2, classify, compare_exact, compare_with_tolerance,
     larger_exact, part_bounds,
 };
 
 use super::region::PatchRegion;
-use super::strain::{StrainError, least_strain};
+use super::strain::{Bent, Holonomy, Problem, Rigid, Side, StrainError, Tie, Winding, solve};
 use super::{FlatJoin, FlatOrigin, FlatPatch, FlatPath, FlatteningError, PatchMap, Turns, Window};
 
 /// The parts into which a join is divided to fit the placement of a patch to its neighbour: the motion is fitted to
@@ -99,47 +99,57 @@ pub(super) fn lay_out(
             })
         })
         .collect();
-    let mut maps = Vec::with_capacity(patches.len());
-    let mut largest_strain: Option<f64> = None;
-    let mut curved = Vec::new();
+    // The box of each patch in its parameters, over its window where it winds.
+    let parameter_boxes: Vec<Box2> = (0..patches.len())
+        .map(|f| {
+            let region = regions[f].bounds();
+            match windows[f] {
+                Some(w) => Box2::new(
+                    region.min.with_component(w.axis, w.start),
+                    region.max.with_component(w.axis, w.start + w.period),
+                ),
+                None => region,
+            }
+        })
+        .collect();
+    let mut developments: Vec<Option<Development>> = Vec::with_capacity(patches.len());
     for (f, patch) in patches.iter().enumerate() {
-        let mut region = regions[f].bounds();
-        if let Some(w) = windows[f] {
-            region = Box2::new(
-                region.min.with_component(w.axis, w.start),
-                region.max.with_component(w.axis, w.start + w.period),
-            );
+        developments.push(
+            match Development::of(&patch.surface, parameter_boxes[f], |uv| regions[f].holds(uv)) {
+                Ok(development) => Some(development),
+                Err(DevelopmentError::NotDevelopable { .. }) => None,
+                Err(DevelopmentError::NotComputed) => return Err(FlatteningError::NotComputed(f)),
+            },
+        );
+    }
+    // The patches that cannot be unrolled take the strain, solved with the developable ones joined to them.
+    let mut largest_strain: Option<f64> = None;
+    if developments.iter().any(Option::is_none) {
+        let (bent, largest) = bent(
+            patches,
+            joins,
+            regions,
+            &windows,
+            &developments,
+            &parameter_boxes,
+            origin,
+        )?;
+        for (f, development) in bent {
+            developments[f] = Some(development);
         }
-        let development = match Development::of(&patch.surface, region, |uv| regions[f].holds(uv)) {
-            Ok(development) => development,
-            // A patch alone that cannot be unrolled takes the strain: the map of least strain from its development
-            // integrated along its parameter lines.
-            Err(DevelopmentError::NotDevelopable { .. }) if patches.len() == 1 && windows[f].is_none() => {
-                let start =
-                    Development::integrated(&patch.surface, region).map_err(|_| FlatteningError::NotComputed(f))?;
-                let strained = least_strain(&patch.surface, &start, &regions[f]).map_err(|error| match error {
-                    StrainError::NotComputed => FlatteningError::NotComputed(f),
-                    StrainError::Folds => FlatteningError::Folds(vec![f]),
-                })?;
-                largest_strain = Some(strained.largest);
-                Development::Strained(Arc::new(strained.map))
-            }
-            Err(DevelopmentError::NotDevelopable { .. }) => {
-                curved.push(f);
-                continue;
-            }
-            Err(DevelopmentError::NotComputed) => return Err(FlatteningError::NotComputed(f)),
-        };
-        maps.push(PatchMap {
-            development,
+        largest_strain = Some(largest);
+    }
+    let mut maps: Vec<PatchMap> = developments
+        .into_iter()
+        .zip(patches)
+        .zip(&windows)
+        .map(|((development, patch), window)| PatchMap {
+            development: development.expect("every patch has a development or a map of least strain"),
             against: patch.against,
             place: Motion2::IDENTITY,
-            window: windows[f],
-        });
-    }
-    if !curved.is_empty() {
-        return Err(FlatteningError::NotDevelopable(curved));
-    }
+            window: *window,
+        })
+        .collect();
 
     // The patch of the origin: the origin to (0, 0), S_u there to +x.
     {
@@ -172,7 +182,7 @@ pub(super) fn lay_out(
             if parent[b].is_some() {
                 continue;
             }
-            maps[b].place = fitted_place(patches, &maps, join, near, far, j)?;
+            maps[b].place = fitted_place(patches, &maps[a], &maps[b], join, near, far, j)?;
             parent[b] = Some(Some(j));
             in_tree[j] = true;
             queue.push_back(b);
@@ -204,7 +214,7 @@ pub(super) fn lay_out(
             continue;
         }
         let (a, b) = (join.sides[0].0, join.sides[1].0);
-        let reached = fitted_place(patches, &maps, join, 0, 1, j)?;
+        let reached = fitted_place(patches, &maps[a], &maps[b], join, 0, 1, j)?;
         let motion = maps[b].place.inverse().then(&reached);
         let (mut joins_on, mut patches_on) = (vec![j], vec![b]);
         let points = tree_path(
@@ -287,7 +297,8 @@ pub(super) fn lay_out(
 /// the sum of the tolerances of the two sides.
 fn fitted_place(
     patches: &[FlatPatch],
-    maps: &[PatchMap],
+    near_map: &PatchMap,
+    far_map: &PatchMap,
     join: &FlatJoin,
     near: usize,
     far: usize,
@@ -301,11 +312,11 @@ fn fitted_place(
     }
     let to: Vec<Vec2> = join_parameters(patches, join, near)
         .iter()
-        .map(|&uv| maps[a].point(uv))
+        .map(|&uv| near_map.point(uv))
         .collect();
     let from: Vec<Vec2> = join_parameters(patches, join, far)
         .iter()
-        .map(|&uv| maps[b].mirror(maps[b].development.point(uv)))
+        .map(|&uv| far_map.mirror(far_map.development.point(uv)))
         .collect();
     let tol = 2.0 * LINEAR_RESOLUTION;
     let fails = || {
@@ -513,4 +524,451 @@ fn swept_angle(center: Vec2, points: &[Vec2]) -> f64 {
             atan2(a.cross(b), a.dot(b))
         })
         .sum()
+}
+
+/// The developments of the patches that cannot be unrolled, `developments` none for them: their maps of least strain,
+/// solved with the developable patches joined to them (module doc of the strain). The developable patches joined to each
+/// other form rigid components, laid out among themselves from their first patch as the layout does; each bent patch
+/// starts from its development integrated along its parameter lines over its box `boxes` (its window where it winds);
+/// both are placed at the start along a tree of the pieces from the piece of the origin, each fitted to the pieces
+/// placed across a join. Every join between two pieces, and the seam of a bent patch that winds, is a tie.
+///
+/// **R** (section 4): where a component goes around a band, its developments fix it; where none does but a way around
+/// runs through bent patches (a bent patch that winds, or a tie that closes a ring of pieces), it is a hole if a bent
+/// patch that winds has a rim beyond which its surface closes smoothly (a smooth pole of the lines along its window
+/// beyond the patch: a band of a sphere), and R is the identity; otherwise it is a band, and R is solved, from its start
+/// once around. Without a way around, the identity.
+///
+/// # Returns
+/// Per bent patch its development, and the largest strain.
+///
+/// # Errors
+/// [`FlatteningError::NotComputed`] where a start or the solve fails; [`FlatteningError::Folds`] for a patch the map
+/// folds; [`FlatteningError::DevelopmentsDoNotFit`] for the joins of ties that do not hold together, and as the layout
+/// gives it for a component; [`FlatteningError::Reflects`] for a join only a reflection lays out.
+#[allow(clippy::too_many_arguments)]
+fn bent(
+    patches: &[FlatPatch],
+    joins: &[FlatJoin],
+    regions: &[PatchRegion],
+    windows: &[Option<Window>],
+    developments: &[Option<Development>],
+    boxes: &[Box2],
+    origin: FlatOrigin,
+) -> Result<(Vec<(usize, Development)>, f64), FlatteningError> {
+    let n = patches.len();
+    let developable = |f: usize| developments[f].is_some();
+    // The maps of the developable patches, placed within their components below.
+    let mut maps: Vec<Option<PatchMap>> = (0..n)
+        .map(|f| {
+            developments[f].clone().map(|development| PatchMap {
+                development,
+                against: patches[f].against,
+                place: Motion2::IDENTITY,
+                window: windows[f],
+            })
+        })
+        .collect();
+    // The components of developable patches, each laid out from its first patch, the origin's first of all.
+    let mut component: Vec<Option<usize>> = vec![None; n];
+    let mut components: Vec<Vec<usize>> = Vec::new();
+    let mut in_tree = vec![false; joins.len()];
+    let order = std::iter::once(origin.patch).chain((0..n).filter(|&f| f != origin.patch));
+    for root in order {
+        if !developable(root) || component[root].is_some() {
+            continue;
+        }
+        let c = components.len();
+        component[root] = Some(c);
+        let mut members = vec![root];
+        let mut queue = VecDeque::from([root]);
+        while let Some(a) = queue.pop_front() {
+            for (j, join) in joins.iter().enumerate() {
+                let (s0, s1) = (join.sides[0].0, join.sides[1].0);
+                if !(s0 == a || s1 == a) || !developable(s0) || !developable(s1) {
+                    continue;
+                }
+                let (near, far) = if s0 == a { (0, 1) } else { (1, 0) };
+                let b = join.sides[far].0;
+                if component[b].is_some() {
+                    continue;
+                }
+                let (near_map, far_map) = (
+                    maps[a].as_ref().expect("a developable patch has a map"),
+                    maps[b].as_ref().expect("a developable patch has a map"),
+                );
+                let place = fitted_place(patches, near_map, far_map, join, near, far, j)?;
+                maps[b].as_mut().expect("a developable patch has a map").place = place;
+                component[b] = Some(c);
+                in_tree[j] = true;
+                members.push(b);
+                queue.push_back(b);
+            }
+        }
+        components.push(members);
+    }
+    let map_of = |f: usize| maps[f].as_ref().expect("a developable patch has a map");
+    // The ways around within the components: the joins outside their trees and the patches that wind.
+    let mut ways: Vec<(usize, Motion2)> = Vec::new();
+    for (j, join) in joins.iter().enumerate() {
+        let (a, b) = (join.sides[0].0, join.sides[1].0);
+        if in_tree[j] || !developable(a) || !developable(b) || component[a] != component[b] {
+            continue;
+        }
+        let reached = fitted_place(patches, map_of(a), map_of(b), join, 0, 1, j)?;
+        ways.push((
+            component[a].expect("a developable patch lies in a component"),
+            map_of(b).place.inverse().then(&reached),
+        ));
+    }
+    for f in (0..n).filter(|&f| developable(f)) {
+        let Some(w) = windows[f] else {
+            continue;
+        };
+        let map = map_of(f);
+        let around = map
+            .development
+            .period_motion(w.axis, w.period)
+            .expect("a development over a whole period has its motion once around");
+        let seen = if map.against { around.mirrored() } else { around };
+        ways.push((
+            component[f].expect("a developable patch lies in a component"),
+            map.place.inverse().then(&seen).then(&map.place),
+        ));
+    }
+    let mut extents: Vec<Box2> = components
+        .iter()
+        .map(|members| {
+            members
+                .iter()
+                .map(|&f| Box2::from_points(boxes[f].corners().map(|uv| map_of(f).point(uv))))
+                .reduce(|a, b| a.union(&b))
+                .expect("a component has a patch")
+        })
+        .collect();
+    let goes_around = |c: usize, m: &Motion2| {
+        compare_with_tolerance(
+            m.deviation_over(&Motion2::IDENTITY, &extents[c]),
+            0.0,
+            LINEAR_RESOLUTION,
+        ) == Comparison::Greater
+    };
+    // The component whose developments fix R comes first, so that its motion holds the gauge and R is fixed in it.
+    let banded = ways.iter().find(|(c, m)| goes_around(*c, m)).map(|(c, m)| (*c, *m));
+    if let Some((c, _)) = banded {
+        components.swap(0, c);
+        extents.swap(0, c);
+        for slot in component.iter_mut() {
+            *slot = slot.map(|k| match k {
+                k if k == c => 0,
+                0 => c,
+                k => k,
+            });
+        }
+    }
+    // The bent patches and their starts: the development integrated over their boxes, without its period.
+    let bent_patches: Vec<usize> = (0..n).filter(|&f| !developable(f)).collect();
+    let mut bent_index: Vec<Option<usize>> = vec![None; n];
+    let mut starts: Vec<(GridMap, Option<Motion2>)> = Vec::with_capacity(bent_patches.len());
+    for (p, &f) in bent_patches.iter().enumerate() {
+        bent_index[f] = Some(p);
+        let integrated =
+            Development::integrated(&patches[f].surface, boxes[f]).map_err(|_| FlatteningError::NotComputed(f))?;
+        let around = integrated.period().map(|(_, _, m)| m);
+        let start = GridMap::new(
+            integrated.us().to_vec(),
+            integrated.vs().to_vec(),
+            integrated.nodes().to_vec(),
+            None,
+        );
+        starts.push((start, around));
+    }
+    let mirror = |f: usize, p: Vec2| if patches[f].against { Vec2::new(p.x, -p.y) } else { p };
+    // The pieces: the components, then the bent patches. The point of patch f at `uv` in its piece, before the piece
+    // is placed.
+    let rigid_count = components.len();
+    let piece_of = |f: usize| match component[f] {
+        Some(c) => c,
+        None => rigid_count + bent_index[f].expect("a bent patch has an index"),
+    };
+    let in_piece = |f: usize, uv: Vec2| match bent_index[f] {
+        Some(p) => mirror(f, starts[p].0.point(uv)),
+        None => map_of(f).point(uv),
+    };
+    // The ties: the joins between pieces. A bent patch that winds closes around itself through R^s ∘ Ψ, without a tie.
+    let mut tie_joins: Vec<usize> = Vec::new();
+    let mut tie_sides: Vec<[(usize, PCurve); 2]> = Vec::new();
+    let mut tie_ranges: Vec<(f64, f64)> = Vec::new();
+    for (j, join) in joins.iter().enumerate() {
+        let (a, b) = (join.sides[0].0, join.sides[1].0);
+        if piece_of(a) == piece_of(b) {
+            continue;
+        }
+        let lane = |k: usize| side(patches, join, k);
+        tie_joins.push(j);
+        tie_sides.push([(a, lane(0).pcurve.clone()), (b, lane(1).pcurve.clone())]);
+        tie_ranges.push(lane(0).range);
+    }
+    // The start places of the pieces, along a tree of them from the piece of the origin, each fitted to the piece
+    // placed across a tie.
+    let pieces = rigid_count + bent_patches.len();
+    let mut places: Vec<Option<Motion2>> = vec![None; pieces];
+    places[piece_of(origin.patch)] = Some(Motion2::IDENTITY);
+    let mut tree_tie = vec![false; tie_sides.len()];
+    let along = |t: usize, k: usize| -> Vec<Vec2> {
+        let (f, pcurve) = &tie_sides[t][k];
+        part_bounds(tie_ranges[t].0, tie_ranges[t].1, JOIN_PARTS)
+            .map(|s| in_piece(*f, pcurve.eval(s)))
+            .collect()
+    };
+    let mut queue = VecDeque::from([piece_of(origin.patch)]);
+    while let Some(x) = queue.pop_front() {
+        for t in 0..tie_sides.len() {
+            let (pa, pb) = (piece_of(tie_sides[t][0].0), piece_of(tie_sides[t][1].0));
+            if pa == pb || !(pa == x || pb == x) {
+                continue;
+            }
+            let (near, far) = if pa == x { (0, 1) } else { (1, 0) };
+            let y = if pa == x { pb } else { pa };
+            if places[y].is_some() {
+                continue;
+            }
+            let placed = places[x].expect("placed above");
+            let to: Vec<Vec2> = along(t, near).into_iter().map(|q| placed.apply(q)).collect();
+            let place =
+                Motion2::fitted(&along(t, far), &to).ok_or(FlatteningError::NotComputed(tie_sides[t][far].0))?;
+            places[y] = Some(place);
+            tree_tie[t] = true;
+            queue.push_back(y);
+        }
+    }
+    let places: Vec<Motion2> = places
+        .into_iter()
+        .map(|p| p.expect("the pieces are connected through their joins"))
+        .collect();
+    let placed_point = |t: usize, k: usize| -> Vec<Vec2> {
+        let piece = piece_of(tie_sides[t][k].0);
+        along(t, k).into_iter().map(|q| places[piece].apply(q)).collect()
+    };
+    // The twists of the starts of the bent patches that wind, in the flat: their motions once around, on the branch of
+    // the angle by which each turns along its window.
+    let windings: Vec<Option<Winding>> = bent_patches
+        .iter()
+        .enumerate()
+        .map(|(p, &f)| {
+            let w = windows[f]?;
+            let (start, around) = &starts[p];
+            let around = around.expect("the start over a whole period has its motion once around");
+            let (seen, turned) = if patches[f].against {
+                (
+                    around.mirrored(),
+                    -start.turning(w.axis, regions[f].middle().component(1 - w.axis)),
+                )
+            } else {
+                (around, start.turning(w.axis, regions[f].middle().component(1 - w.axis)))
+            };
+            let place = places[piece_of(f)];
+            Some(Winding {
+                axis: w.axis,
+                start: w.start,
+                period: w.period,
+                twist: Twist2::of(place.inverse().then(&seen).then(&place), turned),
+            })
+        })
+        .collect();
+    // The box of the flat at the start: the components and the starts of the bent patches, placed.
+    let size = (0..rigid_count)
+        .map(|c| Box2::from_points(extents[c].corners().map(|q| places[c].apply(q))))
+        .chain(bent_patches.iter().enumerate().map(|(p, &f)| {
+            Box2::from_points(
+                starts[p]
+                    .0
+                    .nodes()
+                    .iter()
+                    .map(|n| places[piece_of(f)].apply(mirror(f, n.point))),
+            )
+        }))
+        .reduce(|a, b| a.union(&b))
+        .expect("a flattening with a bent patch has a piece");
+    // R: fixed by a component that goes around, a whole turn around a hole, else solved from a band through the bent
+    // patches.
+    let rings: Vec<usize> = (0..tie_sides.len()).filter(|&t| !tree_tie[t]).collect();
+    let first_winding = bent_patches.iter().zip(&windings).find_map(|(&f, w)| w.map(|w| (f, w)));
+    let holonomy = match (banded, first_winding) {
+        (Some((_, r)), winding) => {
+            let r = places[0].inverse().then(&r).then(&places[0]);
+            Holonomy::Fixed(Twist2::of(r, winding.map_or(r.angle(), |(_, w)| w.twist.angle())))
+        }
+        (None, Some((f, winding))) => match closing_sides(&patches[f].surface, winding, &regions[f]) {
+            [false, false] => Holonomy::Free(winding.twist),
+            closing => Holonomy::Fixed(around_hole(
+                &patches[f],
+                winding,
+                closing,
+                |uv| {
+                    let p = bent_index[f].expect("a patch that winds here is bent");
+                    places[piece_of(f)].apply(mirror(f, starts[p].0.point(uv)))
+                },
+                regions[f].middle().component(1 - winding.axis),
+            )),
+        },
+        (None, None) if rings.is_empty() => Holonomy::Identity,
+        (None, None) => {
+            // R from the misfit of the first ring at the start.
+            let t = rings[0];
+            let r = Motion2::fitted(&placed_point(t, 1), &placed_point(t, 0)).unwrap_or(Motion2::IDENTITY);
+            Holonomy::Free(Twist2::of(r, r.angle()))
+        }
+    };
+    let turn_start = match holonomy {
+        Holonomy::Identity => Motion2::IDENTITY,
+        Holonomy::Fixed(twist) | Holonomy::Free(twist) => twist.exp(1.0),
+    };
+    // The turn of every tie: 0 on the tree, and for a ring the power of R that fits it best at the start.
+    let turns: Vec<i32> = (0..tie_sides.len())
+        .map(|t| {
+            if tree_tie[t] || matches!(holonomy, Holonomy::Identity) {
+                return 0;
+            }
+            let (to, from) = (placed_point(t, 0), placed_point(t, 1));
+            [-1, 0, 1]
+                .into_iter()
+                .map(|k| {
+                    let moved: Vec<Vec2> = from.iter().map(|&q| turn_start.power(k).apply(q)).collect();
+                    (k, misfit(&moved, &to))
+                })
+                .reduce(
+                    |best, next| match compare_exact(next.1, best.1, "misfits, the smallest of which fits") {
+                        Ordering::Less => next,
+                        Ordering::Greater | Ordering::Equal => best,
+                    },
+                )
+                .expect("three powers")
+                .0
+        })
+        .collect();
+    let problem = Problem {
+        bent: bent_patches
+            .iter()
+            .enumerate()
+            .map(|(p, &f)| Bent {
+                surface: &patches[f].surface,
+                region: &regions[f],
+                mirrored: patches[f].against,
+                start: starts[p].0.clone(),
+                place: places[piece_of(f)],
+                window: windings[p],
+            })
+            .collect(),
+        rigid: (0..rigid_count)
+            .map(|c| Rigid {
+                place: places[c],
+                extent: extents[c],
+            })
+            .collect(),
+        ties: (0..tie_sides.len())
+            .map(|t| {
+                let side_of = |k: usize| {
+                    let (f, pcurve) = &tie_sides[t][k];
+                    let side = match bent_index[*f] {
+                        Some(p) => Side::Bent(p),
+                        None => Side::Rigid {
+                            piece: piece_of(*f),
+                            map: map_of(*f),
+                        },
+                    };
+                    (side, &patches[*f].surface, pcurve.clone())
+                };
+                Tie {
+                    sides: [side_of(0), side_of(1)],
+                    range: tie_ranges[t],
+                    turn: turns[t],
+                }
+            })
+            .collect(),
+        holonomy,
+        size: size.diagonal(),
+    };
+    let solution = solve(&problem).map_err(|error| match error {
+        StrainError::NotComputed => FlatteningError::NotComputed(bent_patches[0]),
+        StrainError::Folds(p) => FlatteningError::Folds(vec![bent_patches[p]]),
+        StrainError::TiesDoNotHold(ties) => FlatteningError::DevelopmentsDoNotFit(
+            ties.into_iter()
+                .map(|t| FlatPath {
+                    joins: vec![tie_joins[t]],
+                    patches: {
+                        let mut on = vec![tie_sides[t][0].0, tie_sides[t][1].0];
+                        on.dedup();
+                        on
+                    },
+                })
+                .collect(),
+        ),
+    })?;
+    let developed = bent_patches
+        .iter()
+        .zip(solution.maps)
+        .map(|(&f, map)| (f, Development::Strained(Arc::new(map))))
+        .collect();
+    Ok((developed, solution.largest))
+}
+
+/// The sides across the window of a patch that winds, its region `region` and its winding `winding`, beyond which
+/// `surface` closes smoothly, [below the patch, above it]: a pole of the surface whose contracting line runs along the
+/// window, beyond the patch on that side, at which the surface is smooth over the whole period
+/// ([`Surface::is_smooth_at_pole`]). Around a side that closes the way around is a hole (section 4): a dome with a vent;
+/// the band of a sphere between two parallels closes on both.
+fn closing_sides(surface: &Surface, winding: Winding, region: &PatchRegion) -> [bool; 2] {
+    let across = 1 - winding.axis;
+    let bounds = region.bounds();
+    let (lo, hi) = (bounds.min.component(across), bounds.max.component(across));
+    // The lever of the normals at the pole: the size of the patch along the window.
+    let lever = bounds.max.component(winding.axis) - bounds.min.component(winding.axis);
+    let window = (winding.start, winding.start + winding.period);
+    let mut sides = [false; 2];
+    for pole in surface.poles() {
+        if pole.axis.index() != winding.axis || !surface.is_smooth_at_pole(&pole, window, lever) {
+            continue;
+        }
+        if compare_exact(pole.at, lo, "a pole against the box of the patch across it") != Ordering::Greater {
+            sides[0] = true;
+        }
+        if compare_exact(pole.at, hi, "a pole against the box of the patch across it") != Ordering::Less {
+            sides[1] = true;
+        }
+    }
+    sides
+}
+
+/// The twist of the flat around a hole (section 4) of the patch `patch` that winds by `winding` and closes on the sides
+/// `closing` ([`closing_sides`]): a whole turn about a point, which is the identity once around. Its sense puts a side
+/// that closes inside: the left of the way along the window lies above it across in the plane of the map along u, below
+/// it along v, and the flat of a patch against its surface mirrors that; where both sides close, the sense the start
+/// turns in. Its velocity keeps that of the start at the point `start_point` of the start at the start of the window and
+/// `across` the other parameter, so that the start keeps its length along the window there: ω′ ⊥m + v′ = ω ⊥m + v.
+fn around_hole(
+    patch: &FlatPatch,
+    winding: Winding,
+    closing: [bool; 2],
+    start_point: impl Fn(Vec2) -> Vec2,
+    across: f64,
+) -> Twist2 {
+    let sense = match closing {
+        [true, true] => match compare_exact(winding.twist.angle(), 0.0, "the sense a start turns in, any where none") {
+            Ordering::Less => -1.0,
+            Ordering::Equal | Ordering::Greater => 1.0,
+        },
+        [below, _] => {
+            let in_map = if (winding.axis == 0) != below { 1.0 } else { -1.0 };
+            if patch.against { -in_map } else { in_map }
+        }
+    };
+    let angle = std::f64::consts::TAU * sense;
+    let m = start_point(
+        Vec2::ZERO
+            .with_component(winding.axis, winding.start)
+            .with_component(1 - winding.axis, across),
+    );
+    let start = winding.twist;
+    Twist2::new(angle, start.velocity() + m.perpendicular() * (start.angle() - angle))
 }

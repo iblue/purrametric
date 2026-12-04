@@ -3,13 +3,44 @@
 
 use std::f64::consts::FRAC_PI_4;
 
-use pm_geometry::{Circle2, Cylinder, Development, Frame, Frame2, GridMap, PCurve, Sphere, Surface, SurfaceEval};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
+use pm_geometry::{
+    Circle2, Cylinder, Development, Frame, Frame2, GridMap, PCurve, Sphere, Surface, SurfaceEval, Torus,
+};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Motion2, Twist2, Vec2, Vec3};
 
 use super::FlatLane;
+use super::FlatPatch;
 use super::region::PatchRegion;
-use super::strain::{STRAIN_RULE_POINTS, folds, least_strain};
-use super::tests::{patch, segment};
+use super::strain::{Bent, Holonomy, Problem, STRAIN_RULE_POINTS, Solution, StrainError, Winding, folds, solve};
+use super::tests::{lane, patch, segment};
+
+/// The map of least strain of `surface` over the patch `region` alone, from `start`.
+fn least_strain(surface: &Surface, start: &GridMap, region: &PatchRegion) -> Result<Strained, StrainError> {
+    let problem = Problem {
+        bent: vec![Bent {
+            surface,
+            region,
+            mirrored: false,
+            start: start.clone(),
+            place: pm_numerics::Motion2::IDENTITY,
+            window: None,
+        }],
+        rigid: Vec::new(),
+        ties: Vec::new(),
+        holonomy: Holonomy::Identity,
+        size: Box2::from_points(start.nodes().iter().map(|n| n.point)).diagonal(),
+    };
+    solve(&problem).map(|Solution { maps, largest, .. }| Strained {
+        map: maps.into_iter().next().expect("one map"),
+        largest,
+    })
+}
+
+/// The map of least strain of one patch and its largest strain.
+struct Strained {
+    map: GridMap,
+    largest: f64,
+}
 
 /// The box of parameters of the patches.
 fn square(lo: Vec2, hi: Vec2) -> Box2 {
@@ -193,8 +224,95 @@ fn a_map_that_turns_over_folds_the_patch_and_one_that_keeps_orientation_does_not
     ));
     let region = region_of(&plane, square(Vec2::ZERO, Vec2::new(1.0, 1.0)));
     let lines: Vec<f64> = vec![-0.25, 0.25, 0.75, 1.25];
-    let identity = pm_geometry::SplineMap::on_lines(&lines, &lines, |p| p).grid_map();
+    let identity = pm_geometry::SplineMap::on_lines(&lines, &lines, None, |p| p).grid_map();
     assert!(!folds(&identity, &region));
-    let folded = pm_geometry::SplineMap::on_lines(&lines, &lines, |p| Vec2::new(p.x * (1.0 - p.x), p.y)).grid_map();
+    let folded =
+        pm_geometry::SplineMap::on_lines(&lines, &lines, None, |p| Vec2::new(p.x * (1.0 - p.x), p.y)).grid_map();
     assert!(folds(&folded, &region));
+}
+
+/// The quarter of the tube of a torus (R = 20, r = 2) from its outer equator up to its top, all the way around its
+/// axis: a band of double curvature, its region and its start, the development integrated over its window.
+fn torus_ring() -> (Surface, PatchRegion, GridMap, Motion2) {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let surface = Surface::Torus(Torus::new(frame, 20.0, 2.0));
+    let (tau, quarter) = (std::f64::consts::TAU, std::f64::consts::FRAC_PI_2);
+    let region = PatchRegion::new(&FlatPatch {
+        surface: surface.clone(),
+        against: false,
+        loops: vec![
+            vec![lane(Vec2::ZERO, Vec2::X, tau, false, None)],
+            vec![lane(Vec2::new(0.0, quarter), Vec2::X, tau, true, None)],
+        ],
+        winds: Some(0),
+    });
+    let integrated =
+        Development::integrated(&surface, Box2::new(Vec2::ZERO, Vec2::new(tau, quarter))).expect("integrated");
+    let around = integrated.period().expect("over a whole period").2;
+    let start = GridMap::new(
+        integrated.us().to_vec(),
+        integrated.vs().to_vec(),
+        integrated.nodes().to_vec(),
+        None,
+    );
+    (surface, region, start, around)
+}
+
+#[test]
+fn a_ring_of_a_torus_lies_flat_turning_about_a_point_c2_across_its_window() {
+    let (surface, region, start, around) = torus_ring();
+    let tau = std::f64::consts::TAU;
+    let twist = Twist2::of(around, start.turning(0, region.middle().y));
+    let problem = Problem {
+        bent: vec![Bent {
+            surface: &surface,
+            region: &region,
+            mirrored: false,
+            start: start.clone(),
+            place: Motion2::IDENTITY,
+            window: Some(Winding {
+                axis: 0,
+                start: 0.0,
+                period: tau,
+                twist,
+            }),
+        }],
+        rigid: Vec::new(),
+        ties: Vec::new(),
+        holonomy: Holonomy::Free(twist),
+        size: Box2::from_points(start.nodes().iter().map(|n| n.point)).diagonal(),
+    };
+    let started = std::time::Instant::now();
+    let solution = solve(&problem).expect("a ring of a torus lies flat");
+    let elapsed = started.elapsed();
+    let map = &solution.maps[0];
+    // Once around, the map comes back moved by R, which turns about a point.
+    for v in [0.0, 0.7, 1.5] {
+        let (p, q) = (map.point(Vec2::new(0.3, v)), map.point(Vec2::new(0.3 + tau, v)));
+        assert!(q.coincides(solution.turn.apply(p), 1e-9), "at v = {v}");
+    }
+    assert!(
+        solution.turn.angle().abs() > 1.0,
+        "a ring of double curvature turns: {:?}",
+        solution.turn
+    );
+    // The flat keeps its orientation and is C1 across the end of the window as everywhere.
+    assert!(!folds(map, &region));
+    for v in [0.2, 1.0] {
+        let [ju, jv] = map.jacobian(Vec2::new(tau - 1e-9, v));
+        let [ku, kv] = map.jacobian(Vec2::new(tau + 1e-9, v));
+        assert!(ju.coincides(ku, 1e-6) && jv.coincides(kv, 1e-6), "at v = {v}");
+    }
+    // A quarter of a tube of radius 2 strains by a few percent laid flat.
+    assert!(
+        solution.largest > 1e-3 && solution.largest < 0.1,
+        "largest strain {}",
+        solution.largest
+    );
+    eprintln!(
+        "ring: {elapsed:?}, R {:?} angle {}, largest {}",
+        solution.turn,
+        solution.turn.angle(),
+        solution.largest
+    );
 }

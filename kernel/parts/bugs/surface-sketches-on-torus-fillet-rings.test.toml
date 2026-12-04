@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Surface Sketches on two fillets that run around a boss (rings of tori between a chamfer cone, the boss and a plane): each lies flat as a turn about a point, nearly a whole annulus where the fillet meets the plane, solved as R^s of a periodic map with R found with it."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 423956.0338948079
+area = 39212.1606487745
+centroid = [-0.005448001556037199, -14.029783430940563, -0.12286449639928756]

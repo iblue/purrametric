@@ -72,6 +72,7 @@ mod solve;
 mod traced;
 mod transform;
 mod trig;
+mod twist2;
 mod vector;
 
 pub use accuracy::{
@@ -130,4 +131,5 @@ pub use solve::{
 pub use traced::{TracedPoints, TracedPolyline, TracedSegments, TracedVector};
 pub use transform::Transform;
 pub use trig::TrigPolynomial;
+pub use twist2::{TWIST_SERIES_BELOW, Twist2, Twisted};
 pub use vector::{NearestPlace, Vec2, Vec3};

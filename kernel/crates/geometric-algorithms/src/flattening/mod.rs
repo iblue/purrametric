@@ -123,9 +123,6 @@ pub struct FlatPath {
 /// Why a set of patches has no flattening.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FlatteningError {
-    /// These patches cannot be unrolled ([`pm_geometry::DevelopmentError::NotDevelopable`]), and are not laid flat
-    /// with the least strain here.
-    NotDevelopable(Vec<usize>),
     /// The map of least strain folds these patches: they are curved too strongly to be laid flat together.
     Folds(Vec<usize>),
     /// The developments do not fit: every way named does not come back to itself or to its copy under R.
@@ -894,8 +891,8 @@ impl Flattening {
     /// The flattening.
     ///
     /// # Errors
-    /// [`FlatteningError::NotDevelopable`] for patches that cannot be unrolled; [`FlatteningError::NotComputed`] where a
-    /// development fails; [`FlatteningError::Reflects`] for a join that only a reflection lays out;
+    /// [`FlatteningError::NotComputed`] where a development or the least strain fails;
+    /// [`FlatteningError::Folds`] where the least strain folds patches; [`FlatteningError::Reflects`] for a join that only a reflection lays out;
     /// [`FlatteningError::DevelopmentsDoNotFit`] for the ways that do not come back; [`FlatteningError::Overlaps`] where
     /// the flat lies over itself.
     ///

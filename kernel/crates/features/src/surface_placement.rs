@@ -18,8 +18,8 @@
 //! **Checks**, in this order: every Face is joined to the Face of the origin through joins (`NotTangent` for the first
 //! that is not, which also covers a Face of another Body); no Face reaches a pole of its Surface at which the Surface
 //! is not smooth (`NoSmoothCover`, the apex of a cone); the flat has a boundary (`NoFlattening` for Faces closed in
-//! themselves); a Face whose loops wind around both periods of its Surface lies on a Surface closed in both
-//! directions, which is never developable (`NotDevelopable`). Then the errors of the flattening, named by their Faces:
+//! themselves); a Face whose loops wind around both periods of its Surface goes around two bands, which no row of copies
+//! under one motion lays out (`NoFlattening` naming it). Then the errors of the flattening, named by their Faces:
 //! a reflection is `NoFlattening` (a sheet without two sides).
 //!
 //! **Frame.** The tangent plane at the origin: its point on the Faces, x along S_u there, z the normal of its Face on
@@ -137,8 +137,7 @@ impl SurfacePlacement {
     ///
     /// # Errors
     /// [`FeatureError::Parameter`] with [`ParameterError::NotTangent`], [`ParameterError::NoSmoothCover`],
-    /// [`ParameterError::NoFlattening`], [`ParameterError::NotDevelopable`],
-    /// [`ParameterError::DevelopmentsDoNotFit`], [`ParameterError::FlatteningOverlaps`],
+    /// [`ParameterError::NoFlattening`], [`ParameterError::DevelopmentsDoNotFit`], [`ParameterError::FlatteningOverlaps`],
     /// [`ParameterError::FlatteningFolds`] or [`ParameterError::FlatteningFails`] (module doc); [`FeatureError::Reference`] with
     /// [`ReferenceError::Lost`] for the reference of the origin if none of its Faces holds the origin, its parameters
     /// carried to the Surface of each ([`pm_geometry::Surface::parameters_of`]).
@@ -207,14 +206,13 @@ impl SurfacePlacement {
         }
         let doubly: Vec<usize> = (0..patches.len()).filter(|&f| winds_both_ways(refs[f])).collect();
         if !doubly.is_empty() {
-            return Err(parameter(ParameterError::NotDevelopable(names(&doubly))));
+            return Err(parameter(ParameterError::NoFlattening(names(&doubly))));
         }
         let flat_origin = FlatOrigin {
             patch: origin_patch,
             uv: origin_uv,
         };
         let flattening = Flattening::shared(patches, joins, flat_origin).map_err(|error| match error {
-            FlatteningError::NotDevelopable(patches) => parameter(ParameterError::NotDevelopable(names(&patches))),
             FlatteningError::DevelopmentsDoNotFit(paths) => parameter(ParameterError::DevelopmentsDoNotFit(
                 paths.iter().map(|path| names(&path.patches)).collect(),
             )),

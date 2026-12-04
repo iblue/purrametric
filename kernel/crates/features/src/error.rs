@@ -298,9 +298,6 @@ pub enum ParameterError {
     /// Surface Sketch: the developable Faces cannot keep their true lengths together: per closed path through them
     /// whose layout does not come back to itself (or to its copy one turn on), the Faces it passes, sorted.
     DevelopmentsDoNotFit(Vec<Vec<Name>>),
-    /// Surface Sketch: these Faces cannot be unrolled keeping their lengths, and Faces that must be strained are not
-    /// laid flat. Sorted.
-    NotDevelopable(Vec<Name>),
     /// Surface Sketch: the Face reaches a point where its Surface is not smooth (the apex of a cone).
     NoSmoothCover {
         /// The Face.

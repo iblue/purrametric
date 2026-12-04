@@ -137,6 +137,84 @@ pub fn insert_knot<P: VectorSpace>(degree: usize, knots: &mut Vec<f64>, lines: &
     knots.insert(k + 1, u);
 }
 
+/// Inserts the knot `u` once into periodic B-spline data, in every line of homogeneous control points (w · P, w) that
+/// run around, without moving the spline: e.g. to refine a spline map of the plane along the period it winds around.
+/// The spline is unrolled to an open one over the period with the `degree` control points before it once more, the knot
+/// inserted there ([`insert_knot`]), and the `degree` points that changes taken back; the others move one place on.
+///
+/// # Parameters
+/// - `degree`: the degree of the spline.
+/// - `knots`: the knots of one period, k_0 … k_N, which gain `u`.
+/// - `lines`: the lines of points, N each, the first after the last; each gains one.
+/// - `u`: the value to insert.
+///
+/// # Preconditions
+/// `knots` has N + 1 values for lines of N points each, N > `degree`, and rises; k_0 < `u` < k_N, and `u` is no knot.
+///
+/// # Cost
+/// O(N) per line; two allocations per line.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::insert_periodic_knot;
+/// use pm_numerics::Vec2;
+///
+/// // A closed polygon of degree 1, its corner P_i at the knot k_i+1: the knot 1.5 adds the middle of the side from the
+/// // corner at 1 to the one at 2, and the polygon stays the same.
+/// let mut knots = vec![0.0, 1.0, 2.0, 3.0, 4.0];
+/// let square = [Vec2::ZERO, Vec2::X, Vec2::new(1.0, 1.0), Vec2::Y].map(|p| (p, 1.0));
+/// let mut lines = vec![square.to_vec()];
+/// insert_periodic_knot(1, &mut knots, &mut lines, 1.5);
+/// assert_eq!(knots, [0.0, 1.0, 1.5, 2.0, 3.0, 4.0]);
+/// assert_eq!(lines[0][1].0, Vec2::new(0.5, 0.0));
+/// assert_eq!(lines[0][2].0, Vec2::X);
+/// ```
+pub fn insert_periodic_knot<P: VectorSpace>(degree: usize, knots: &mut Vec<f64>, lines: &mut [Vec<(P, f64)>], u: f64) {
+    let n = knots.len() - 1;
+    assert!(
+        n > degree,
+        "a periodic spline of degree {degree} has more than {degree} control points, got {n}"
+    );
+    let before = |k: f64| compare_exact(k, u, "knots of one vector against the knot inserted") == Ordering::Less;
+    assert!(
+        before(knots[0]) && !before(knots[n]),
+        "the knot to insert lies inside the period"
+    );
+    // The span [k_s, k_s+1] that holds u, and the knots continued periodically.
+    let s = knots.iter().rposition(|&k| before(k)).expect("k_0 lies before u");
+    let period = knots[n] - knots[0];
+    let (count, p) = (n as isize, degree as isize);
+    let knot = |i: isize| knots[i.rem_euclid(count) as usize] + period * i.div_euclid(count) as f64;
+    let at = |i: isize| i.rem_euclid(count) as usize;
+    // Unrolled: the knots k_−p … k_N+p and the control points P_−p … P_N−1, of index i + p for the unrolled index i.
+    let unrolled: Vec<f64> = (-p..=count + p).map(knot).collect();
+    let first = s as isize - p + 1;
+    for line in lines.iter_mut() {
+        assert_eq!(
+            line.len(),
+            n,
+            "a line of a periodic spline has one control point per knot of its period"
+        );
+        let mut ks = unrolled.clone();
+        let mut open = vec![(-p..count).map(|i| line[at(i)]).collect::<Vec<_>>()];
+        insert_knot(degree, &mut ks, &mut open, u);
+        // Once around from the first changed point: the changed ones from the open spline, then the old ones, one on.
+        let around: Vec<(P, f64)> = (first..=first + count)
+            .map(|i| {
+                if i <= s as isize {
+                    open[0][(i + p) as usize]
+                } else {
+                    line[at(i - 1)]
+                }
+            })
+            .collect();
+        *line = (0..=count)
+            .map(|j| around[(j - first).rem_euclid(count + 1) as usize])
+            .collect();
+    }
+    knots.insert(s + 1, u);
+}
+
 /// The B-spline data `knots` and `lines` (homogeneous control points (w · P, w), each line along the direction of
 /// `knots`) clamped at `a` and `b`, the same spline over [a, b]: both inserted until they have the multiplicity
 /// `degree` ([`insert_knot`]), then the knots from a to b with a and b repeated `degree` + 1 times, and per line the
@@ -1156,6 +1234,48 @@ mod tests {
             Err(NurbsError::Multiplicity(0.0, 1)),
             "a periodic quadratic is not C2 at its knots"
         );
+    }
+
+    /// The point at `t` of the periodic cubic over one period `knots` with the control points `points` around.
+    fn periodic_point(knots: &[f64], points: &[(Vec3, f64)], t: f64) -> Vec3 {
+        let vector = KnotVector::new(3, knots.to_vec(), true).expect("a periodic cubic");
+        let basis = vector.basis(vector.reduce(t), 0);
+        (0..=3)
+            .map(|r| points[(basis.first() + r as isize).rem_euclid(points.len() as isize) as usize].0 * basis.at(0, r))
+            .fold(Vec3::ZERO, |a, b| a + b)
+    }
+
+    #[test]
+    fn a_knot_inserted_into_a_periodic_spline_keeps_it_also_across_the_end_of_the_period() {
+        let knots = vec![0.0, 1.0, 2.5, 3.0, 4.5, 6.0];
+        let line: Vec<(Vec3, f64)> = [(0.0, 0.0), (2.0, 1.0), (3.0, -1.0), (1.0, 3.0), (-1.0, 1.0)]
+            .iter()
+            .map(|&(x, y)| (Vec3::new(x, y, 0.0), 1.0))
+            .collect();
+        // In the first span, where the changed points run back over the start, inside, and in the last span.
+        for u in [0.4, 2.7, 5.9] {
+            let mut new = knots.clone();
+            let mut lines = vec![line.clone()];
+            insert_periodic_knot(3, &mut new, &mut lines, u);
+            assert_eq!(new.len(), knots.len() + 1, "one knot more at {u}");
+            assert_eq!(lines[0].len(), line.len() + 1, "one point more at {u}");
+            for k in 0..=60 {
+                let t = 6.0 * f64::from(k) / 60.0;
+                let (before, after) = (periodic_point(&knots, &line, t), periodic_point(&new, &lines[0], t));
+                assert!(
+                    before.dist(after) < 1e-13,
+                    "at {t} after inserting {u}: {before:?} against {after:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "inside the period")]
+    fn a_knot_at_the_start_of_the_period_is_not_inserted() {
+        let mut knots = vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+        let mut lines = vec![vec![(Vec3::ZERO, 1.0); 5]];
+        insert_periodic_knot(3, &mut knots, &mut lines, 0.0);
     }
 
     /// Boehm's insertion of `u` into a B-spline of `degree`, once, on one line of points.

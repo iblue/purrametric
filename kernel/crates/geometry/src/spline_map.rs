@@ -1,13 +1,15 @@
 //! A bicubic B-spline map of a box of a parameter plane into a plane, clamped at the sides of the box: C2 across its
 //! knot lines, linear in its control points. E.g. the unknowns of the map of least strain of a Face that cannot be
-//! unrolled, two per control point. On every knot span it is one bicubic, so it is exactly the Hermite map on the grid
-//! of its knot lines ([`SplineMap::grid_map`]), in which it is evaluated, inverted and proven not to fold. Halving knot
-//! spans keeps the map ([`SplineMap::refined_lines`]).
+//! unrolled, two per control point. Along one axis it may be periodic instead: its knots one period, its control points
+//! running around, C2 across the end of the period too, e.g. the map Ψ of a Face that winds around its surface. On
+//! every knot span it is one bicubic, so it is exactly the Hermite map on the grid of its knot lines
+//! ([`SplineMap::grid_map`]), in which it is evaluated, inverted and proven not to fold. Halving knot spans keeps the
+//! map ([`SplineMap::refined_lines`]).
 
 use pm_numerics::Vec2;
 
 use crate::grid_map::{GridMap, GridNode};
-use crate::knots::{KnotVector, insert_knot};
+use crate::knots::{KnotVector, insert_knot, insert_periodic_knot};
 
 /// The degree of a spline map in each direction: cubic, the lowest whose Jacobian is C1 and whose strain, a quadratic
 /// of the Jacobian, is smooth across the knot lines up to its first derivatives.
@@ -29,9 +31,10 @@ pub struct SplineWeights {
 
 /// A bicubic B-spline map (module doc).
 ///
-/// Invariant: both knot vectors are open, cubic and clamped (the first and the last knot four times, every other once);
-/// `points` holds one control point per pair of indices, row by row in v ([`SplineMap::index`]). Established by
-/// [`SplineMap::on_lines`] and kept by [`SplineMap::refined_lines`] and [`SplineMap::with_points`].
+/// Invariant: both knot vectors are cubic with every knot once; each is open and clamped (the first and the last knot
+/// four times), or periodic over one period with at least four spans, at most one of them periodic; `points` holds one
+/// control point per pair of indices, row by row in v ([`SplineMap::index`]). Established by [`SplineMap::on_lines`]
+/// and kept by [`SplineMap::refined_lines`] and [`SplineMap::with_points`].
 ///
 /// # Cost
 /// 16 bytes per control point, about one per node of its grid, and the knots.
@@ -51,21 +54,45 @@ fn clamped(lines: &[f64]) -> Vec<f64> {
     knots
 }
 
+/// The cubic knots on the lines `lines`, periodic over them as one period if `periodic`, else clamped.
+fn knots_on(lines: &[f64], periodic: bool) -> KnotVector {
+    let knots = if periodic { lines.to_vec() } else { clamped(lines) };
+    KnotVector::new(SPLINE_MAP_DEGREE, knots, periodic)
+        .expect("cubic knots on increasing lines, a period of at least four spans")
+}
+
 /// The Greville abscissae of `knots` (cubic): per control point the mean of the three knots after its first one, where
-/// it acts most.
-fn greville(knots: &[f64]) -> Vec<f64> {
-    (0..knots.len() - SUPPORT)
-        .map(|i| (knots[i + 1] + knots[i + 2] + knots[i + 3]) / 3.0)
+/// it acts most; in a periodic direction taken into the period.
+fn greville(knots: &KnotVector) -> Vec<f64> {
+    (0..knots.count() as isize)
+        .map(|i| knots.reduce((knots.knot(i + 1) + knots.knot(i + 2) + knots.knot(i + 3)) / 3.0))
         .collect()
 }
 
+/// The knot lines of `knots`: periodic its knots, clamped without the repeated ends.
+fn lines_of(knots: &KnotVector) -> Vec<f64> {
+    let k = knots.knots();
+    if knots.is_periodic() {
+        k.to_vec()
+    } else {
+        k[SPLINE_MAP_DEGREE..k.len() - SPLINE_MAP_DEGREE].to_vec()
+    }
+}
+
+/// The index of the first control point of `basis` in a direction of `count` control points: along a periodic one
+/// taken around the period.
+fn first_of(basis: &crate::knots::Basis, count: usize) -> usize {
+    usize::try_from(basis.first().rem_euclid(count as isize)).expect("an index taken around a period is not negative")
+}
+
 impl SplineMap {
-    /// The spline map whose knot spans are the cells of the lines `us` and `vs`, its control points those of `at`
-    /// at the Greville abscissae (Schoenberg's quasi-interpolation): within the square of the size of a cell of `at`,
-    /// and exact for a linear one. E.g. the start of a solve from a map known on the grid.
+    /// The spline map whose knot spans are the cells of the lines `us` and `vs`, periodic along the axis `periodic`
+    /// (0 for u, 1 for v) with its lines there one period, its control points those of `at` at the Greville abscissae
+    /// (Schoenberg's quasi-interpolation): within the square of the size of a cell of `at`, and exact for a linear one.
+    /// E.g. the start of a solve from a map known on the grid. Along a periodic axis `at` is asked within the period.
     ///
     /// # Preconditions
-    /// The lines strictly increasing, at least two each.
+    /// The lines strictly increasing, at least two each; along a periodic axis at least five, four spans.
     ///
     /// # Examples
     /// ```
@@ -73,21 +100,31 @@ impl SplineMap {
     /// use pm_numerics::Vec2;
     ///
     /// // A linear map is taken exactly.
-    /// let map = SplineMap::on_lines(&[0.0, 1.0, 2.0], &[0.0, 1.0], |p| Vec2::new(2.0 * p.x + p.y, p.y));
+    /// let map = SplineMap::on_lines(&[0.0, 1.0, 2.0], &[0.0, 1.0], None, |p| Vec2::new(2.0 * p.x + p.y, p.y));
     /// assert!((map.point(Vec2::new(1.5, 0.25)) - Vec2::new(3.25, 0.25)).length() < 1e-12);
+    /// // Periodic in u over [0, 4], with a map that does not depend on u: it repeats beyond the period.
+    /// let ring = SplineMap::on_lines(&[0.0, 1.0, 2.0, 3.0, 4.0], &[0.0, 1.0], Some(0), |p| Vec2::new(p.y, 1.0));
+    /// assert!((ring.point(Vec2::new(5.5, 0.5)) - Vec2::new(0.5, 1.0)).length() < 1e-12);
     /// ```
-    pub fn on_lines(us: &[f64], vs: &[f64], at: impl Fn(Vec2) -> Vec2) -> SplineMap {
-        let (ku, kv) = (clamped(us), clamped(vs));
-        let (gu, gv) = (greville(&ku), greville(&kv));
+    pub fn on_lines(us: &[f64], vs: &[f64], periodic: Option<usize>, at: impl Fn(Vec2) -> Vec2) -> SplineMap {
+        let (u, v) = (knots_on(us, periodic == Some(0)), knots_on(vs, periodic == Some(1)));
+        let (gu, gv) = (greville(&u), greville(&v));
         let points = gu
             .iter()
             .flat_map(|&u| gv.iter().map(move |&v| Vec2::new(u, v)))
             .map(at)
             .collect();
-        SplineMap {
-            u: KnotVector::new(SPLINE_MAP_DEGREE, ku, false).expect("clamped cubic knots on increasing lines"),
-            v: KnotVector::new(SPLINE_MAP_DEGREE, kv, false).expect("clamped cubic knots on increasing lines"),
-            points,
+        SplineMap { u, v, points }
+    }
+
+    /// The axis along which the map is periodic, 0 for u and 1 for v, if any.
+    pub fn periodic(&self) -> Option<usize> {
+        if self.u.is_periodic() {
+            Some(0)
+        } else if self.v.is_periodic() {
+            Some(1)
+        } else {
+            None
         }
     }
 
@@ -96,9 +133,12 @@ impl SplineMap {
         (self.u.count(), self.v.count())
     }
 
-    /// The index of the control point (i, j) in [`SplineMap::points`].
+    /// The index of the control point (i, j) in [`SplineMap::points`]; along a periodic axis that of the index taken
+    /// around the period, so that the control points after the last are the first again.
     pub fn index(&self, i: usize, j: usize) -> usize {
-        i * self.v.count() + j
+        let (nu, nv) = self.count();
+        let around = |k: usize, n: usize, periodic: bool| if periodic { k % n } else { k };
+        around(i, nu, self.u.is_periodic()) * nv + around(j, nv, self.v.is_periodic())
     }
 
     /// The control points, row by row in v.
@@ -115,16 +155,14 @@ impl SplineMap {
         SplineMap { points, ..self.clone() }
     }
 
-    /// The knot lines in u: the distinct knots.
+    /// The knot lines in u: the distinct knots; along a periodic axis one period, its end included.
     pub fn us(&self) -> Vec<f64> {
-        let k = self.u.knots();
-        k[SPLINE_MAP_DEGREE..k.len() - SPLINE_MAP_DEGREE].to_vec()
+        lines_of(&self.u)
     }
 
-    /// The knot lines in v: the distinct knots.
+    /// The knot lines in v: the distinct knots; along a periodic axis one period, its end included.
     pub fn vs(&self) -> Vec<f64> {
-        let k = self.v.knots();
-        k[SPLINE_MAP_DEGREE..k.len() - SPLINE_MAP_DEGREE].to_vec()
+        lines_of(&self.v)
     }
 
     /// How the map at `uv` depends on its control points ([`SplineWeights`]).
@@ -135,7 +173,10 @@ impl SplineMap {
     /// # Cost
     /// Two bases with their second derivatives, O(1).
     pub fn weights(&self, uv: Vec2) -> SplineWeights {
-        let (bu, bv) = (self.u.basis(uv.x, 2), self.v.basis(uv.y, 2));
+        let (bu, bv) = (
+            self.u.basis(self.u.reduce(uv.x), 2),
+            self.v.basis(self.v.reduce(uv.y), 2),
+        );
         let mut values = [[[0.0; 6]; SUPPORT]; SUPPORT];
         for (a, row) in values.iter_mut().enumerate() {
             let fu = [bu.at(0, a), bu.at(1, a), bu.at(2, a)];
@@ -151,9 +192,9 @@ impl SplineMap {
                 ];
             }
         }
-        let first = |b: isize| usize::try_from(b).expect("a clamped spline has no control point before its first");
+        let (nu, nv) = self.count();
         SplineWeights {
-            first: (first(bu.first()), first(bv.first())),
+            first: (first_of(&bu, nu), first_of(&bv, nv)),
             values,
         }
     }
@@ -195,11 +236,11 @@ impl SplineMap {
     /// Two bases with their third derivatives.
     pub fn third_derivatives(&self, uv: Vec2) -> (Vec2, Vec2) {
         let (bu, bv) = (
-            self.u.basis(uv.x, SPLINE_MAP_DEGREE),
-            self.v.basis(uv.y, SPLINE_MAP_DEGREE),
+            self.u.basis(self.u.reduce(uv.x), SPLINE_MAP_DEGREE),
+            self.v.basis(self.v.reduce(uv.y), SPLINE_MAP_DEGREE),
         );
-        let first = |b: isize| usize::try_from(b).expect("a clamped spline has no control point before its first");
-        let (i0, j0) = (first(bu.first()), first(bv.first()));
+        let (nu, nv) = self.count();
+        let (i0, j0) = (first_of(&bu, nu), first_of(&bv, nv));
         let (mut uuu, mut vvv) = (Vec2::ZERO, Vec2::ZERO);
         for a in 0..SUPPORT {
             for b in 0..SUPPORT {
@@ -227,7 +268,7 @@ impl SplineMap {
     }
 
     /// The same map with the knot spans `columns` halved in u and `rows` in v (span k lies between the knot lines k and
-    /// k + 1): each gains the knot at its middle ([`insert_knot`]).
+    /// k + 1): each gains the knot at its middle ([`insert_knot`], along a periodic axis [`insert_periodic_knot`]).
     ///
     /// # Preconditions
     /// One flag per knot span in u and in v.
@@ -254,19 +295,23 @@ impl SplineMap {
         let mut along_u: Vec<Vec<(Vec2, f64)>> = (0..nv)
             .map(|j| (0..nu).map(|i| (self.points[self.index(i, j)], 1.0)).collect())
             .collect();
+        let insert = |periodic: bool| if periodic { insert_periodic_knot } else { insert_knot };
         for u in middles(&us, columns) {
-            insert_knot(SPLINE_MAP_DEGREE, &mut ku, &mut along_u, u);
+            insert(self.u.is_periodic())(SPLINE_MAP_DEGREE, &mut ku, &mut along_u, u);
         }
         let nu = along_u[0].len();
         // Along v: one line per index in u.
         let mut kv = self.v.knots().to_vec();
         let mut along_v: Vec<Vec<(Vec2, f64)>> = (0..nu).map(|i| (0..nv).map(|j| along_u[j][i]).collect()).collect();
         for v in middles(&vs, rows) {
-            insert_knot(SPLINE_MAP_DEGREE, &mut kv, &mut along_v, v);
+            insert(self.v.is_periodic())(SPLINE_MAP_DEGREE, &mut kv, &mut along_v, v);
         }
+        let refined = |knots: Vec<f64>, periodic: bool| {
+            KnotVector::new(SPLINE_MAP_DEGREE, knots, periodic).expect("knots inserted at the middles of spans")
+        };
         SplineMap {
-            u: KnotVector::new(SPLINE_MAP_DEGREE, ku, false).expect("knots inserted at the middles of spans"),
-            v: KnotVector::new(SPLINE_MAP_DEGREE, kv, false).expect("knots inserted at the middles of spans"),
+            u: refined(ku, self.u.is_periodic()),
+            v: refined(kv, self.v.is_periodic()),
             points: along_v.into_iter().flatten().map(|(p, _)| p).collect(),
         }
     }
@@ -282,7 +327,7 @@ mod tests {
     }
 
     fn spline() -> SplineMap {
-        SplineMap::on_lines(&[0.0, 0.5, 1.0, 2.0], &[0.0, 1.0, 1.5], curved)
+        SplineMap::on_lines(&[0.0, 0.5, 1.0, 2.0], &[0.0, 1.0, 1.5], None, curved)
     }
 
     #[test]
@@ -378,10 +423,121 @@ mod tests {
     fn the_quasi_interpolation_of_a_smooth_map_is_close_and_a_linear_one_exact() {
         // Within the square of the size of a cell: a hundredth of a cell of a tenth.
         let lines: Vec<f64> = (0..=10).map(|k| f64::from(k) / 10.0).collect();
-        let map = SplineMap::on_lines(&lines, &lines, curved);
+        let map = SplineMap::on_lines(&lines, &lines, None, curved);
         for &(u, v) in &[(0.13, 0.27), (0.55, 0.91)] {
             let uv = Vec2::new(u, v);
             assert!((map.point(uv) - curved(uv)).length() < 0.01, "at {uv:?}");
+        }
+    }
+
+    /// A periodic map along `axis` over [0, 3] with five spans, not periodic in itself: a smooth function of the angle
+    /// of the period and of the other parameter.
+    fn ring(axis: usize) -> SplineMap {
+        let lines = [0.0, 0.5, 1.2, 1.8, 2.4, 3.0];
+        let other = [0.0, 0.4, 1.0];
+        let at = |p: Vec2| {
+            let (t, s) = if axis == 0 { (p.x, p.y) } else { (p.y, p.x) };
+            let (sin, cos) = pm_numerics::sin_cos(t * std::f64::consts::TAU / 3.0);
+            Vec2::new(cos * (2.0 + s), sin * (2.0 + s) + s * s)
+        };
+        if axis == 0 {
+            SplineMap::on_lines(&lines, &other, Some(0), at)
+        } else {
+            SplineMap::on_lines(&other, &lines, Some(1), at)
+        }
+    }
+
+    #[test]
+    fn a_periodic_map_repeats_and_is_c2_across_the_end_of_its_period() {
+        for axis in [0, 1] {
+            let map = ring(axis);
+            assert_eq!(map.periodic(), Some(axis));
+            let (nu, nv) = map.count();
+            assert_eq!(
+                if axis == 0 { (nu, nv) } else { (nv, nu) },
+                (5, 5),
+                "one control point per span around, two more than the lines across"
+            );
+            let along = |t: f64, s: f64| {
+                if axis == 0 { Vec2::new(t, s) } else { Vec2::new(s, t) }
+            };
+            // A period on, the same point and derivatives.
+            for (t, s) in [(0.2, 0.3), (2.9, 0.7), (1.0, 0.0)] {
+                let (here, there) = (map.derivatives(along(t, s)), map.derivatives(along(t + 3.0, s)));
+                for k in 0..4 {
+                    assert!((here[k] - there[k]).length() < 1e-12, "axis {axis} at {t}, {s}: {k}");
+                }
+            }
+            // At the end of the period the second derivative along it is continuous.
+            let h = 1e-4;
+            let second = |t: f64| {
+                let w = map.weights(along(t, 0.5));
+                let slot = if axis == 0 { 4 } else { 5 };
+                let mut found = Vec2::ZERO;
+                for a in 0..SUPPORT {
+                    for b in 0..SUPPORT {
+                        found = found + map.points()[map.index(w.first.0 + a, w.first.1 + b)] * w.values[a][b][slot];
+                    }
+                }
+                found
+            };
+            assert!((second(3.0 - h) - second(h)).length() < 1e-2, "axis {axis}");
+        }
+    }
+
+    #[test]
+    fn the_weights_of_a_periodic_map_run_around() {
+        let map = ring(0);
+        // Near the end of the period the control points that act run over its start.
+        let uv = Vec2::new(2.9, 0.5);
+        let w = map.weights(uv);
+        let before = map.derivatives(uv);
+        let d = Vec2::new(0.25, -0.5);
+        for a in 0..SUPPORT {
+            for b in 0..SUPPORT {
+                let mut points = map.points().to_vec();
+                let at = map.index(w.first.0 + a, w.first.1 + b);
+                points[at] = points[at] + d;
+                let after = map.with_points(points).derivatives(uv);
+                for k in 0..4 {
+                    assert!((after[k] - before[k] - d * w.values[a][b][k]).length() < 1e-12);
+                }
+            }
+        }
+        assert_eq!(map.index(5, 1), map.index(0, 1), "after the last the first again");
+    }
+
+    #[test]
+    fn halving_spans_of_a_periodic_map_keeps_it() {
+        for axis in [0, 1] {
+            let map = ring(axis);
+            let around = [true, false, false, true, true];
+            let across = [true, false];
+            let finer = if axis == 0 {
+                map.refined_lines(&around, &across)
+            } else {
+                map.refined_lines(&across, &around)
+            };
+            assert_eq!(finer.periodic(), Some(axis));
+            for &(t, s) in &[(0.1, 0.2), (1.5, 0.9), (2.95, 0.5), (4.2, 0.1)] {
+                let uv = if axis == 0 { Vec2::new(t, s) } else { Vec2::new(s, t) };
+                assert!(
+                    (finer.point(uv) - map.point(uv)).length() < 1e-12,
+                    "axis {axis} at {uv:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_grid_map_of_a_periodic_map_closes_on_its_first_line() {
+        let map = ring(0);
+        let grid = map.grid_map();
+        let (first, last) = (grid.index(0, 1), grid.index(grid.us().len() - 1, 1));
+        assert_eq!(grid.nodes()[first], grid.nodes()[last]);
+        let uv = Vec2::new(2.7, 0.6);
+        for (a, b) in map.derivatives(uv).iter().zip(grid.derivatives(uv)) {
+            assert!((*a - b).length() < 1e-12);
         }
     }
 }

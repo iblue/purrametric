@@ -11,8 +11,8 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Comparison, FIT_ACCURACY, Motion2, NEWTON_MAX_STEPS, TENTH, Vec2, compare_exact, compare_with_tolerance,
-    same_parameter,
+    Comparison, FIT_ACCURACY, Motion2, NEWTON_MAX_STEPS, TENTH, Vec2, atan2, clamp_exact, compare_exact,
+    compare_with_tolerance, same_parameter,
 };
 
 use crate::periodic::periods_between;
@@ -271,8 +271,10 @@ impl GridMap {
         }
     }
 
-    /// The parameters of `p` near `near` by Newton, from `near` and then from the node nearest `p`; none where Newton
-    /// does not reach `p` within a tenth of [`FIT_ACCURACY`] on the grid.
+    /// The parameters of `p` near `near` by Newton on the grid, from `near` and then from the node nearest `p`; none
+    /// where Newton does not reach `p` within a tenth of [`FIT_ACCURACY`] on the grid. A step that would leave the grid
+    /// stops at its edge in a direction in which the grid does not close (Newton projected onto the grid), so that a
+    /// start near the edge of a map much narrower one way than the other reaches a point inside.
     ///
     /// # Cost
     /// Up to [`NEWTON_MAX_STEPS`] evaluations twice, and O(nodes) to find the nearest node.
@@ -289,10 +291,11 @@ impl GridMap {
                 if compare_exact(det, 0.0, "a determinant, zero only where the map is singular") == Ordering::Equal {
                     return None;
                 }
-                uv = uv + Vec2::new(residual.cross(jv) / det, ju.cross(residual) / det);
-                if !uv.is_finite() || !self.holds(uv) {
+                let step = Vec2::new(residual.cross(jv) / det, ju.cross(residual) / det);
+                if !step.is_finite() {
                     return None;
                 }
+                uv = self.clamped(uv + step);
             }
             None
         };
@@ -315,6 +318,74 @@ impl GridMap {
             let start = Vec2::new(self.us[nearest / self.vs.len()], self.vs[nearest % self.vs.len()]);
             newton(start)
         })
+    }
+
+    /// The angle by which the derivative along `axis` (0 for u, 1 for v) turns along the line of the grid where the
+    /// other parameter is `across`, from its first line to its last: the angles between the derivatives at the nodes
+    /// and the middles of the cells, each the smaller one, summed. Unlike the angle of a motion it is not reduced to a
+    /// half turn either way: e.g. the angle by which a band laid flat turns once around, which picks the twist of the
+    /// motion once around ([`pm_numerics::Twist2::of`]).
+    ///
+    /// # Preconditions
+    /// The derivative along `axis` does not vanish on the line and turns by less than half a turn over half a cell.
+    ///
+    /// # Cost
+    /// Two evaluations per cell along the line.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SplineMap;
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A straight map does not turn.
+    /// let map = SplineMap::on_lines(&[0.0, 1.0, 2.0], &[0.0, 1.0], None, |p| Vec2::new(3.0 * p.x, p.y)).grid_map();
+    /// assert!(map.turning(0, 0.5).abs() < 1e-15);
+    /// ```
+    pub fn turning(&self, axis: usize, across: f64) -> f64 {
+        let lines = if axis == 0 { &self.us } else { &self.vs };
+        let at = |t: f64| Vec2::ZERO.with_component(axis, t).with_component(1 - axis, across);
+        let along = |t: f64| {
+            let direction = self.jacobian(at(t))[axis];
+            assert!(
+                compare_exact(
+                    direction.length(),
+                    0.0,
+                    "a derivative, zero only where the map is singular"
+                ) == Ordering::Greater,
+                "a map turning along a line has a derivative along it"
+            );
+            direction
+        };
+        let mut turned = 0.0;
+        let mut before = along(lines[0]);
+        for pair in lines.windows(2) {
+            for t in [(pair[0] + pair[1]) / 2.0, pair[1]] {
+                let next = along(t);
+                turned += atan2(before.cross(next), before.dot(next));
+                before = next;
+            }
+        }
+        turned
+    }
+
+    /// `uv` brought onto the grid: each coordinate in a direction in which the grid does not close clamped to its
+    /// lines.
+    fn clamped(&self, uv: Vec2) -> Vec2 {
+        let closing = self.period.map(|(axis, _, _)| axis);
+        let onto = |axis: usize, lines: &[f64]| {
+            let t = uv.component(axis);
+            if closing == Some(axis) {
+                t
+            } else {
+                clamp_exact(
+                    t,
+                    lines[0],
+                    lines[lines.len() - 1],
+                    "a parameter brought onto the lines of the grid",
+                )
+            }
+        };
+        Vec2::new(onto(0, &self.us), onto(1, &self.vs))
     }
 
     /// True if `uv` lies on the grid, in a closing direction in any of its copies.
@@ -439,5 +510,60 @@ mod tests {
         let at = map.point(Vec2::new(2.5, 0.5));
         assert!((at - Vec2::new(3.75, 0.5)).length() < 1e-12, "{at:?}");
         assert_eq!(map.reduced(Vec2::new(2.5, 0.5)).1, 1);
+    }
+
+    #[test]
+    fn the_turning_of_an_arc_is_its_whole_angle_beyond_a_half_turn() {
+        // (u, v) ↦ (1 + v) (cos u, sin u) over u in [0, 5]: the derivative along u turns by 5, along v not at all.
+        let node = |u: f64, v: f64| {
+            let (s, c) = pm_numerics::sin_cos(u);
+            GridNode::of([
+                Vec2::new(c, s) * (1.0 + v),
+                Vec2::new(-s, c) * (1.0 + v),
+                Vec2::new(c, s),
+                Vec2::new(-s, c),
+            ])
+        };
+        let us: Vec<f64> = (0..=10).map(|k| 0.5 * f64::from(k)).collect();
+        let vs = vec![0.0, 1.0];
+        let nodes = us.iter().flat_map(|&u| vs.iter().map(move |&v| node(u, v))).collect();
+        let map = GridMap::new(us, vs, nodes, None);
+        assert!((map.turning(0, 0.5) - 5.0).abs() < 1e-9);
+        assert!(map.turning(1, 2.0).abs() < 1e-12);
+        // Mirrored, the arc turns the other way.
+        let mirrored = |n: &GridNode| GridNode::of(n.data().map(|d| Vec2::new(d.x, -d.y)));
+        let other = GridMap::new(
+            map.us().to_vec(),
+            map.vs().to_vec(),
+            map.nodes().iter().map(mirrored).collect(),
+            None,
+        );
+        assert!((other.turning(0, 0.5) + 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn newton_stopped_at_the_edge_of_a_narrow_map_reaches_a_point_inside() {
+        // (u, v) ↦ (60 u, v / 60 + u²): sixty times longer along u than across, and bent, so that from a node at the
+        // edge a plain step of Newton across overshoots the grid.
+        let node = |u: f64, v: f64| {
+            GridNode::of([
+                Vec2::new(60.0 * u, v / 60.0 + u * u),
+                Vec2::new(60.0, 2.0 * u),
+                Vec2::new(0.0, 1.0 / 60.0),
+                Vec2::ZERO,
+            ])
+        };
+        let us: Vec<f64> = (0..=20).map(|k| 0.1 * f64::from(k)).collect();
+        let vs = vec![-1.0, -0.5, 0.0, 0.5, 1.0];
+        let nodes = us.iter().flat_map(|&u| vs.iter().map(move |&v| node(u, v))).collect();
+        let map = GridMap::new(us, vs, nodes, None);
+        let target = Vec2::new(1.234, 0.9);
+        let p = map.point(target);
+        let found = map
+            .parameters(p, Vec2::new(0.1, -1.0))
+            .expect("a point inside is reached");
+        assert!(found.coincides(target, 1e-6), "{found:?}");
+        // A point beyond the grid has no parameters on it.
+        assert!(map.parameters(Vec2::new(60.0, 3.0), Vec2::new(1.0, 0.0)).is_none());
     }
 }
