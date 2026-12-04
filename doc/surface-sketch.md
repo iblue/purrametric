@@ -1,6 +1,6 @@
 # Surface Sketch: sketching on Faces that are not planar
 
-**Status:** signed off by the user (2026-12-04), after two revisions of the proposal of 2026-12-03; revised the same day after a review, with the user's decisions on developments that do not fit, on a flat that lies over itself and on poles. The differential geometry is to be checked by mathematicians (Open points). Nothing is built.
+**Status:** signed off by the user (2026-12-04), after two revisions of the proposal of 2026-12-03; revised the same day after a review, with the user's decisions on developments that do not fit, on a flat that lies over itself and on poles. Signed off again the same day after a second review, whose possible problems are in [surface-sketch-possible-problems.md](surface-sketch-possible-problems.md) and are solved during development by the maintainer, in the steps named there. The differential geometry is to be checked by mathematicians (Open points). Nothing is built.
 
 This document specifies the Surface Sketch:
 
@@ -371,7 +371,7 @@ For every point, the kernel sends its place on the Faces and its place in the fl
 
 ## Order of the work
 
-Steps 2 to 7 depend only on what the flattening provides, not on how it is computed. They are built first on developable Faces, whose flattening is exact and mostly in closed form, so that every result can be checked against the closed forms. The least strain comes last.
+Steps 2 to 7 depend only on what the flattening provides, not on how it is computed. They are built first on developable Faces, whose flattening is exact and mostly in closed form, so that every result can be checked against the closed forms. The least strain comes last. Each step also solves the possible problems that [surface-sketch-possible-problems.md](surface-sketch-possible-problems.md) assigns to it, and writes their rules into this document before their code.
 
 1. `Flattening` in pm-geometry for developable Faces: the closed forms and the computed developments, the rigid layout across joins and its fit (`DevelopmentsDoNotFit`), holes and bands, R, and the proof that the flat is one-to-one (`FlatteningOverlaps`). Also the analytic Curve of a PCurve on a Surface.
 2. The Surface Sketch in the kernel: the placement with its Faces and origin; the checks of the set; R; places and their carrying; lengths in the metric of the sketch (the general integral, tested against the planar equations on developable Faces); references to another turn and the cuts with copies; the derivation of the boundary; the exact images as chains across Edges; the errors; protocol and file. Until step 8, a set with a Face that cannot be unrolled is refused with an error of its own (`NotDevelopable`), which step 8 removes.
@@ -400,6 +400,7 @@ These are not part of the sign-off. They are what is to be tried first, and deci
 ## Open points
 
 - **Check of the differential geometry** by mathematicians: the strain energy and its invariance (section 2), the fit of the developments and its relation to the curvature enclosed (section 2), the smooth cover at poles (section 2), the proof that the flat is one-to-one (section 4), and the metric of the sketch (section 5).
+- **Possible problems** found after the sign-off: [surface-sketch-possible-problems.md](surface-sketch-possible-problems.md). The maintainer solves them during development, in the steps named there.
 
 Mirror and pattern are later (below).
 
@@ -435,3 +436,4 @@ Mirror and pattern are later (below).
   - At a pole the map in (u, v) is not one-to-one, and a curve through the pole cannot be fitted as one PCurve. The user's decision: a smooth cover; where there is none, an error (`NoSmoothCover`). A cone up to its apex is therefore refused; a frustum is not. Images are cut at a pole.
   - As proposed by the review: the strain energy with the invariant norm, over the Faces themselves rather than their parameter boxes; lengths beyond the Faces measured in the flat; the turn of a place kept across a moved cut by the nearest copy on the main turn; Faces without two sides refused; developable Faces first in the order of the work.
   - The differential geometry is to be checked by mathematicians.
+- 2026-12-04, second review after the sign-off: twelve possible problems, recorded in [surface-sketch-possible-problems.md](surface-sketch-possible-problems.md): where an image crosses an Edge, the cut of turns about a point, which Faces are developable, the stability of the parameterizations that places are carried by, the Transform of a Surface Sketch, the test of holes and bands, the animation, the strain of a band of a sphere, the metric at the boundary of strained Faces, the origin at a pole, the residuals and the energy of the least strain, and angles on strained Faces. The user's decision: the maintainer solves them during development. Both documents signed off by the user.
