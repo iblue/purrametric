@@ -748,6 +748,7 @@ export {
   emphasisCssColor,
   ORIGIN_COLOR,
   parseCssHexColor,
+  REGION_FILL_CSS,
 } from './render/palette';
 export { CURVATURE_FLAT_LIMIT, curvaturePosition, curvatureValue } from './render/curvature';
 export {

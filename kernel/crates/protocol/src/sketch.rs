@@ -1306,4 +1306,22 @@ pub struct RegionView {
     /// Whether the region belongs to the profile of the sketch as a whole, which a feature takes when no region is
     /// chosen: by the even-odd rule, a contour inside another one is a hole of it, and one inside that hole is solid.
     pub in_sketch_profile: bool,
+    /// For a region of an open Surface Sketch, where its corners lie on the Faces laid into the flat
+    /// ([`LaidFacesView`]), so that it is drawn on their triangles wherever the view shows them: on the Faces, in the
+    /// flat and on the way between; `positions` are then its points in the flat, on the main turn. None otherwise.
+    pub laid: Option<LaidRegionView>,
+}
+
+/// Where the corners of a region of an open Surface Sketch lie on its Faces laid into the flat: each in a triangle of
+/// a laid Face, so that its point wherever the laid Faces are shown is the sum of the points of the corners of that
+/// triangle there, each times its weight.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LaidRegionView {
+    /// Per corner the laid Face it lies on, by its index among [`LaidFacesView::faces`], and the triangle of that Face
+    /// it lies in, by its index among the triangles of the Face: two per corner.
+    pub triangles: U32Buffer,
+    /// Per corner its weights at the three corners of that triangle, in their order: three per corner.
+    pub weights: F32Buffer,
 }

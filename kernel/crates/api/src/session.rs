@@ -37,8 +37,8 @@ use crate::file::{read_part, write_part};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
-    SketchScope, SketchViewParts, dimension_candidates, known, sketch_edits, sketch_view, snap_point_views,
-    unwrap_stage_view,
+    SketchScope, SketchViewParts, SurfaceViewParts, dimension_candidates, known, sketch_edits, sketch_view,
+    snap_point_views, unwrap_stage_view,
 };
 use crate::views::{ViewCache, mesh_quality};
 use pm_font::FontSet;
@@ -187,6 +187,8 @@ struct OpenSketch {
 struct OpenFaces {
     placement: Arc<SurfacePlacement>,
     laid: Arc<LaidFaces>,
+    /// The quality `laid` was laid at.
+    quality: MeshQuality,
 }
 
 impl OpenSketch {
@@ -957,6 +959,7 @@ impl SessionState {
         let faces = faces.map(|placement| OpenFaces {
             laid: Arc::new(placement.laid_faces(&base, quality)),
             placement,
+            quality,
         });
         self.sketch = Some(OpenSketch {
             feature: f.header().name().clone(),
@@ -1002,10 +1005,13 @@ impl SessionState {
             can_undo: open.history.has_previous(),
             can_redo: open.history.has_next(),
             revision: open.history.revision(),
-            surface: open
-                .faces
-                .as_ref()
-                .map(|faces| (&*faces.placement, laid.then_some(&*faces.laid))),
+            surface: open.faces.as_ref().map(|faces| SurfaceViewParts {
+                placement: &faces.placement,
+                input: &open.input,
+                laid: &faces.laid,
+                quality: faces.quality,
+                send_laid: laid,
+            }),
         };
         let sketch = sketch_view(open.shown(), parts, &mut self.names, writer);
         // The view lists the turns it shows in order, a range of them.

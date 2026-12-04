@@ -9964,7 +9964,8 @@ fn f32s(envelope: &[u8], buffer: &serde_json::Value) -> Vec<f32> {
 }
 
 /// A part with a cylinder of radius 5 and height 10 extruded from a sketch, and a Surface Sketch on its mantle with
-/// its origin at the seam halfway up: the sketch the cylinder is extruded from, the Surface Sketch and the mantle.
+/// its origin at the seam, 4 above the bottom: the sketch the cylinder is extruded from, the Surface Sketch and the
+/// mantle.
 fn surface_sketch_on_a_mantle(ui: &mut Ui) -> (NameId, NameId, NameId) {
     ui.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
@@ -10115,6 +10116,157 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
     assert_eq!(farther, [-2, -1, 0, 1, 2, 3, 4]);
     // The laid Faces came with the opening; the edit does not send them again.
     assert_eq!(surface.laid, None);
+}
+
+/// The values of the `u32` buffer whose entry in the header of `envelope` is `buffer`.
+fn u32s(envelope: &[u8], buffer: &serde_json::Value) -> Vec<u32> {
+    let buffers = pm_protocol::split_envelope(envelope).expect("an envelope").buffers;
+    let at = |key: &str| usize::try_from(buffer[key].as_u64().expect("a buffer")).expect("an offset");
+    let (offset, len) = (at("offset"), at("len"));
+    buffers[offset..offset + 4 * len]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| u32::from_le_bytes(b))
+        .collect()
+}
+
+/// The signed area of the triangles `triangles` over the points `points`, `stride` values per point of which the
+/// first two are x and y.
+fn area_in_plane(points: &[f32], stride: usize, triangles: &[u32]) -> f64 {
+    let at = |i: u32| {
+        let k = stride * i as usize;
+        (f64::from(points[k]), f64::from(points[k + 1]))
+    };
+    triangles
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(at);
+            ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)) / 2.0
+        })
+        .sum()
+}
+
+#[test]
+fn the_regions_of_a_surface_sketch_lie_on_its_laid_faces_while_open_and_on_its_faces_in_the_model() {
+    let mut ui = Ui::new();
+    let (_, surface_sketch, _) = surface_sketch_on_a_mantle(&mut ui);
+    let (reply, header, envelope) = ui.send_raw(RequestBody::OpenSketch {
+        feature: surface_sketch,
+        quality: None,
+    });
+    let ReplyResult::Ok { body } = reply.result else {
+        panic!("opened")
+    };
+    let (opened, _) = sketch(body);
+    // Without a curve the mantle is one region, bounded by its rims.
+    assert_eq!(opened.regions.len(), 1);
+    assert!(opened.regions[0].laid.is_some() && !opened.regions[0].in_sketch_profile);
+    let laid = &header["result"]["body"]["sketch"]["surface"]["laid"]["faces"][0];
+    let (laid_flat, laid_triangles) = (f32s(&envelope, &laid["flat"]), u32s(&envelope, &laid["triangles"]));
+    let whole = area_in_plane(&laid_flat, 2, &laid_triangles);
+    // A ring around the mantle, 2 above its middle, cuts it into two bands.
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [1.0, 2.0, 0.0],
+        }],
+    }));
+    let point = drawn.created[0][0];
+    let (reply, header, envelope) = ui.send_raw(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddEntity {
+            geometry: EntitySpec::Line {
+                start: SketchRef::Name { name: point },
+                end: SketchRef::OnTurn {
+                    of: TurnedRef::Name { name: point },
+                    turn: 1,
+                },
+            },
+            construction: false,
+        }],
+    });
+    let ReplyResult::Ok { body } = reply.result else {
+        panic!("drawn")
+    };
+    let (ringed, _) = sketch(body);
+    assert_eq!(ringed.regions.len(), 2);
+    let mut areas = Vec::new();
+    let mut heights = Vec::new();
+    for region in header["result"]["body"]["sketch"]["regions"]
+        .as_array()
+        .expect("regions")
+    {
+        let positions = f32s(&envelope, &region["positions"]);
+        let on = u32s(&envelope, &region["laid"]["triangles"]);
+        let weights = f32s(&envelope, &region["laid"]["weights"]);
+        let corners = positions.len() / 3;
+        assert!(corners > 0 && on.len() == 2 * corners && weights.len() == 3 * corners);
+        // Every corner lies in a triangle of the laid mantle, at the point its weights give there, in the plane of the
+        // sketch.
+        for c in 0..corners {
+            let (face, t) = (on[2 * c], on[2 * c + 1] as usize);
+            assert_eq!(face, 0);
+            assert!(3 * t < laid_triangles.len());
+            let (mut x, mut y) = (0.0, 0.0);
+            for k in 0..3 {
+                let corner = laid_triangles[3 * t + k] as usize;
+                x += weights[3 * c + k] * laid_flat[2 * corner];
+                y += weights[3 * c + k] * laid_flat[2 * corner + 1];
+            }
+            assert!(
+                (x - positions[3 * c]).abs() < 1e-3 && (y - positions[3 * c + 1]).abs() < 1e-3,
+                "corner {c}"
+            );
+            assert_eq!(positions[3 * c + 2], 0.0);
+        }
+        let triangles = u32s(&envelope, &region["triangles"]);
+        areas.push(area_in_plane(&positions, 3, &triangles));
+        let ys: Vec<f32> = positions.iter().skip(1).step_by(3).copied().collect();
+        heights.push((
+            ys.iter().copied().fold(f32::INFINITY, f32::min),
+            ys.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+        ));
+    }
+    // The bands cover the mantle in the flat once, one below the ring and one above; the origin lies 4 above the
+    // bottom of the mantle and 6 below its top.
+    assert!(
+        (areas.iter().sum::<f64>() - whole).abs() < 1e-4 * whole,
+        "{areas:?} of {whole}"
+    );
+    heights.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert!(
+        (heights[0].0 + 4.0).abs() < 1e-3 && (heights[0].1 - 2.0).abs() < 1e-3,
+        "{heights:?}"
+    );
+    assert!(
+        (heights[1].0 - 2.0).abs() < 1e-3 && (heights[1].1 - 6.0).abs() < 1e-3,
+        "{heights:?}"
+    );
+    // Closed, the model view draws the bands on the mantle, in world coordinates.
+    let (reply, header, envelope) = ui.send_raw(RequestBody::FinishSketch { quality: None });
+    assert!(matches!(reply.result, ReplyResult::Ok { .. }));
+    let sketches = header["result"]["body"]["views"][0]["sketches"]
+        .as_array()
+        .expect("sketches");
+    let display = sketches
+        .iter()
+        .find(|s| s["feature"].as_u64() == Some(u64::from(surface_sketch.0)))
+        .expect("the Surface Sketch is shown");
+    let regions = display["regions"].as_array().expect("regions");
+    assert_eq!(regions.len(), 2);
+    for region in regions {
+        assert!(region["laid"].is_null());
+        let positions = f32s(&envelope, &region["positions"]);
+        assert!(!positions.is_empty());
+        for p in positions.as_chunks::<3>().0 {
+            let radius = pm_numerics::Vec2::new(f64::from(p[0]), f64::from(p[1])).length();
+            assert!(
+                radius < 5.0 + 1e-4 && radius > 4.9 && p[2] > -1e-4 && p[2] < 10.0 + 1e-4,
+                "{p:?}"
+            );
+        }
+    }
 }
 
 #[test]

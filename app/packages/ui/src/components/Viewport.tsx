@@ -37,7 +37,7 @@ import { fieldBasePlanes, focusOf, placementCommands, SPEC_NAMES } from '../feat
 import { pickableIn } from '../features/pages';
 import { MODES } from '../modes/registry';
 import { SketchComb } from '../modes/sketch/sketch-comb';
-import { facesOfSurfaceSketch, flatView, stagedView, wrappedView } from '../modes/sketch/flat';
+import { facesOfSurfaceSketch, flatView, stagedView, withRegions, wrappedView } from '../modes/sketch/flat';
 import { framePlanesAsBase, isCurveEntity, lookupSketch } from '../modes/sketch/sketch-model';
 import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
@@ -132,23 +132,31 @@ function useViewerState(viewer: Viewer | null) {
   const views = useAppState((state) => state.views);
   const flat = useAppState((state) => state.flat);
   const facesShown = useUi((state) => facesOfSurfaceSketch(state.unwrapped));
+  const sketch = useAppState((state) => state.sketch);
   // An open Surface Sketch is drawn wrapped, on its Faces as their laid meshes have them, or unwrapped: its Faces lie
-  // in the flat, in the plane of the sketch, in place of what the sketch builds on; or at a stage between.
+  // in the flat, in the plane of the sketch, in place of what the sketch builds on; or at a stage between. Wrapped and
+  // on the way, its regions lie on its Faces, where what is in front hides them; in the flat the overlay draws them.
   const shownViews = useMemo(() => {
     if (mode.kind !== 'sketch' || !flat) {
       return views;
     }
+    const { laid } = flat;
     const base =
       facesShown === 'wrapped'
-        ? wrappedView(views.Base, flat.laid)
+        ? wrappedView(views.Base, laid)
         : facesShown === 'flat'
-          ? flatView(views.Base, flat.laid, flat.frame)
-          : stagedView(views.Base, flat.laid, facesShown);
-    return { ...views, Base: base };
-  }, [mode.kind, flat, views, facesShown]);
+          ? flatView(views.Base, laid, flat.frame)
+          : stagedView(views.Base, laid, facesShown);
+    const onFaces =
+      !sketch || facesShown === 'flat'
+        ? base
+        : facesShown === 'wrapped'
+          ? withRegions(base, sketch, laid, (place) => laid.faces[place]?.positions ?? null)
+          : withRegions(base, sketch, laid, (place) => facesShown.faces[place]?.positions ?? null);
+    return { ...views, Base: onFaces };
+  }, [mode.kind, flat, views, facesShown, sketch]);
   const part = useAppState((state) => state.part);
   const names = useAppState((state) => state.names);
-  const sketch = useAppState((state) => state.sketch);
   // A hovered feature or body (e.g. a row of the tree) stands for the objects it consists of.
   const hovered = useMemo(
     () => hoveredObjects({ hover, hoverReference, views, part, mode, names, sketch }),

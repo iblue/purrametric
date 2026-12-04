@@ -541,6 +541,12 @@ export const CURVATURE_FLAT_CSS = cssColor(CURVATURE_FLAT);
 export const CURVATURE_NONE_CSS = cssColor(CURVATURE_NONE);
 
 /**
+ * The CSS colour of a plain sketch region, for what the UI fills on the overlay, so that a region shows alike on the
+ * overlay and in the view.
+ */
+export const REGION_FILL_CSS = cssColor([REGION_FILL[0][0], REGION_FILL[0][1], REGION_FILL[0][2]], REGION_FILL[0][3]);
+
+/**
  * How much of the colour of emphasis a face shows in an analysis: more than in the shading (see `FACE_TINT_WEIGHT`),
  * as the analysis's colours are flat and strong.
  */

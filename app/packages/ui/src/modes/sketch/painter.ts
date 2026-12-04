@@ -15,7 +15,14 @@ import type {
   SurfaceSketchView,
 } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { emphasisCssColor, ORIGIN_COLOR, paintOriginAxes, strokeScreenPath, vec3 } from '@purrametric/viewer/api';
+import {
+  emphasisCssColor,
+  ORIGIN_COLOR,
+  paintOriginAxes,
+  REGION_FILL_CSS,
+  strokeScreenPath,
+  vec3,
+} from '@purrametric/viewer/api';
 import type { OverlayContext, ScreenPoint, Vec3 } from '@purrametric/viewer/api';
 
 import { BADGE_SIZE, constraintSymbol, drawBadge, inferenceSymbol } from './badges';
@@ -52,7 +59,8 @@ import type { Wrapping } from './wrap';
  * Colours of the sketch, as in common sketchers: blue is under-defined, black fully defined, purple taken from the
  * model (it follows the model and is defined by it). There is no colour of conflict: the kernel refuses contradicting
  * constraints, so a sketch never has any. Hover and selection take the colours of emphasis of the 3D view, so that an
- * object shows them alike in the sketch and in the model.
+ * object shows them alike in the sketch and in the model; so do the regions, which the 3D view draws where the sketch
+ * lies on Faces that hide what is behind them.
  */
 export const SKETCH_COLORS = {
   under: '#1d5fd1',
@@ -63,7 +71,7 @@ export const SKETCH_COLORS = {
   preview: '#1d5fd1',
   inference: '#e0a100',
   grid: 'rgba(90, 100, 115, 0.22)',
-  region: 'rgba(29, 95, 209, 0.08)',
+  region: REGION_FILL_CSS,
   label: '#1a1a1a',
   labelBackground: 'rgba(255, 255, 255, 0.85)',
   /** The turns of the flat of a Surface Sketch beside the main turn: lighter than the Faces, without shading. */
@@ -228,7 +236,15 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     drawCut(context, surface, project);
   }
   if (projection.inPlane) {
-    drawRegions(context, paint.sketch, project);
+    // The regions lie on the Faces, which every turn shows: each turn draws them within its clip, those beside the
+    // main one faded as their Faces are. Wrapped and on the way, the view draws them on the Faces.
+    for (const turn of turns) {
+      faded(context, turn.turn === 0 ? 1 : paint.shadows, () =>
+        withinClip(context, clipOnScreen(turn, project), () =>
+          drawRegions(context, paint.sketch, (position) => project(onTurn(turn, position))),
+        ),
+      );
+    }
   }
   if (paint.grid && projection.inPlane) {
     drawGrid(overlay, paint.grid, project);

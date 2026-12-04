@@ -42,7 +42,7 @@ describe('the questions about a view', () => {
             frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
             curves: [],
             points: [],
-            regions: [{ name: 21, positions: empty, triangles: new Uint32Array(0), inSketchProfile: true }],
+            regions: [{ name: 21, positions: empty, triangles: new Uint32Array(0), inSketchProfile: true, laid: null }],
           },
         ],
       }),
@@ -61,6 +61,7 @@ describe('sketchProfile', () => {
     positions: empty,
     triangles: new Uint32Array(0),
     inSketchProfile,
+    laid: null,
   });
   const sketch = (feature: number, regions: ReturnType<typeof region>[]) => ({
     feature,

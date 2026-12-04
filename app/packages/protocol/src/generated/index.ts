@@ -99,6 +99,7 @@ export * from './IsolineDirections';
 export * from './KnitResult';
 export * from './LaidFaceView';
 export * from './LaidFacesView';
+export * from './LaidRegionView';
 export * from './LinearDirection';
 export * from './LinkView';
 export * from './LoftConnectionSpec';

@@ -10,7 +10,7 @@ use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit, SketchError, 
 use pm_topology::FaceId;
 
 use crate::surface_sketch_tests::{
-    CARRIED, HEIGHT, cylinder, line_edits, line_edits_after, middle_of, slot, surface_sketch, teardrop,
+    CARRIED, HEIGHT, RADIUS, cylinder, line_edits, line_edits_after, middle_of, slot, surface_sketch, teardrop,
 };
 use crate::tests::{Collect, convert, created, face_reference, near, sketch_on};
 use crate::{
@@ -531,4 +531,145 @@ fn a_region_of_a_surface_sketch_is_no_source_of_a_curve_in_another_sketch() {
         matches!(&error, FeatureError::Sketch(SketchError::WrongEntityKind(n)) if *n == region),
         "{error:?}"
     );
+}
+
+/// The quality the tests lay Faces and regions at.
+fn laid_quality() -> pm_analysis::MeshQuality {
+    let (chord, angle) = crate::surface_sketch_tests::LAID_QUALITY;
+    pm_analysis::MeshQuality::new(chord, angle)
+}
+
+/// The signed area of the triangles `triangles` over `points` in the flat.
+fn flat_area(points: &[Vec2], triangles: &[u32]) -> f64 {
+    triangles
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [0, 1, 2].map(|k| points[t[k] as usize]);
+            (b - a).cross(c - a) / 2.0
+        })
+        .sum()
+}
+
+#[test]
+fn the_regions_laid_on_the_laid_faces_tile_them_and_lie_on_their_triangles() {
+    // The two bands on either side of a ring around the mantle.
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let placed = placement(&part, at, std::slice::from_ref(&mantle), &origin);
+    let Turns::Beside(r) = placed.flattening().turns() else {
+        panic!("a cylinder turns by a translation")
+    };
+    let p = Vec2::new(-1.0, RING);
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &line_edits(p, r.apply(p))).expect("flat");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let (placement, regions) = (
+        entry.faces().expect("on Faces"),
+        entry.regions_on_faces().expect("on Faces"),
+    );
+    // The Faces the regions lie on are those of the input, as the placement lays them there.
+    let laid = regions.laid_faces(placement, laid_quality());
+    let input = part.state_after(at).expect("computed");
+    assert_eq!(laid, placement.laid_faces(input, laid_quality()));
+    let laid_regions = regions.laid(placement, &laid, laid_quality());
+    assert_eq!(laid_regions.len(), 2);
+    // Together the regions cover the laid mantle in the flat once, and each lies on one side of the ring.
+    let whole: f64 = laid.faces.iter().map(|f| flat_area(&f.flat, &f.triangles)).sum();
+    let areas: Vec<f64> = laid_regions
+        .iter()
+        .map(|r| flat_area(&r.flat(&laid), &r.triangles))
+        .collect();
+    assert!(areas.iter().all(|&a| a > 0.0), "{areas:?}");
+    assert!(
+        (areas[0] + areas[1] - whole).abs() < 1e-9 * whole,
+        "{areas:?} of {whole}"
+    );
+    let middle = HEIGHT / 2.0;
+    let mut sides: Vec<(f64, f64)> = laid_regions
+        .iter()
+        .map(|region| {
+            let ys: Vec<f64> = region.flat(&laid).iter().map(|q| q.y).collect();
+            (
+                ys.iter().copied().fold(f64::INFINITY, f64::min),
+                ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            )
+        })
+        .collect();
+    sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert!(
+        near(sides[0].0, -middle) && (sides[0].1 - RING).abs() < CARRIED,
+        "{sides:?}"
+    );
+    assert!(
+        (sides[1].0 - RING).abs() < CARRIED && near(sides[1].1, middle),
+        "{sides:?}"
+    );
+    // Every corner lies on a triangle of the mesh of the mantle: on the cylinder within the chord of the mesh, at the
+    // point of the laid triangle its weights give.
+    for region in &laid_regions {
+        let points = region.points(&laid);
+        for (k, &(face, corner)) in region.corners.iter().enumerate() {
+            let t = 3 * corner.triangle as usize;
+            let mesh = &laid.faces[face];
+            let triangle = [0, 1, 2].map(|i| mesh.points[mesh.triangles[t + i] as usize]);
+            let at =
+                triangle[0] * corner.weights[0] + triangle[1] * corner.weights[1] + triangle[2] * corner.weights[2];
+            assert!(at.coincides(points[k], 1e-12));
+            let from_axis = pm_numerics::Vec2::new(at.x, at.y).length();
+            assert!(
+                from_axis < RADIUS + 1e-9 && from_axis > RADIUS - laid_quality().chord(),
+                "{at:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_face_the_laid_faces_leave_out_is_left_out_of_the_regions_on_it() {
+    // A rectangle across the join of two Faces of the wall of a slot, laid on the Faces without the first.
+    let (mut part, at, wall) = slot();
+    let origin = middle_of(&part, at, &wall[0], 0);
+    let corners = [
+        Vec2::new(-1.0, -1.0),
+        Vec2::new(5.0, -1.0),
+        Vec2::new(5.0, 1.0),
+        Vec2::new(-1.0, 1.0),
+    ];
+    let (sketch, _) = surface_sketch(&mut part, wall, origin, &polygon(0, &corners)).expect("flat");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let (placement, regions) = (
+        entry.faces().expect("on Faces"),
+        entry.regions_on_faces().expect("on Faces"),
+    );
+    let inside = regions
+        .regions()
+        .iter()
+        .position(|r| r.bounds.len() == 4)
+        .expect("inside the rectangle");
+    let mut laid = regions.laid_faces(placement, laid_quality());
+    let all = regions.laid(placement, &laid, laid_quality());
+    let left_out = regions.regions()[inside].faces[0].1;
+    laid.faces.retain(|f| f.face != left_out);
+    let some = regions.laid(placement, &laid, laid_quality());
+    // The region inside keeps its piece on the other Face, at the same points, now naming that Face by its new place.
+    let kept = |region: &crate::LaidRegion, laid: &crate::LaidFaces| {
+        region
+            .corners
+            .iter()
+            .zip(region.points(laid))
+            .filter(|((face, _), _)| laid.faces[*face].face != left_out)
+            .map(|(_, p)| p)
+            .collect::<Vec<_>>()
+    };
+    let full = regions.laid_faces(placement, laid_quality());
+    assert!(
+        all[inside]
+            .corners
+            .iter()
+            .any(|(face, _)| full.faces[*face].face == left_out)
+    );
+    assert_eq!(kept(&some[inside], &laid), kept(&all[inside], &full));
+    assert!(!some[inside].corners.is_empty() && some[inside].corners.len() < all[inside].corners.len());
 }

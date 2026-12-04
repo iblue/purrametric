@@ -95,7 +95,15 @@ const VIEW = composeView(EMPTY_VIEW, {
       frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
       points: [{ point: SKETCH_POINT, position: [0, 0, 0] }],
       curves: [{ entity: LINE, curve: 'line', polylines: [new Float32Array(0)], middle: [0, 0, 0] }],
-      regions: [{ name: REGION, positions: new Float32Array(0), triangles: new Uint32Array(0), inSketchProfile: true }],
+      regions: [
+        {
+          name: REGION,
+          positions: new Float32Array(0),
+          triangles: new Uint32Array(0),
+          inSketchProfile: true,
+          laid: null,
+        },
+      ],
     },
   ],
   planes: [{ name: PLANE, frame: { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],

@@ -1137,7 +1137,7 @@ fn on_developable_faces_the_lengths_in_the_metric_of_the_faces_are_the_lengths_o
 }
 
 /// The chord and the angle of the meshes of the tests of the Faces laid flat.
-const LAID_QUALITY: (f64, f64) = (0.01, 0.2);
+pub(crate) const LAID_QUALITY: (f64, f64) = (0.01, 0.2);
 
 /// The Faces of `placement` laid flat, from the meshes of `state`.
 fn laid_on(placement: &SurfacePlacement, state: &crate::State) -> crate::LaidFaces {

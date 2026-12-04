@@ -1,4 +1,4 @@
-import type { OverlayContext } from '@purrametric/viewer/api';
+import { type OverlayContext, REGION_FILL_CSS } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -425,6 +425,73 @@ describe('a Surface Sketch', () => {
     expect(texts).toContain('+1');
     expect(texts).toContain('-1');
     expect(texts).not.toContain('0');
+  });
+
+  it('fills its regions on every turn shown in the flat, beside the main one faded, and none wrapped', () => {
+    // A region of the flat from (0, 0) to (10, 0) and (0, 10), laid on the Faces (see `withRegions`).
+    const sketch = {
+      ...SURFACE_SKETCH,
+      regions: [
+        {
+          name: 70,
+          positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]),
+          triangles: new Uint32Array([0, 1, 2]),
+          inSketchProfile: false,
+          laid: { triangles: new Uint32Array(6), weights: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]) },
+        },
+      ],
+    };
+    const fills = (wrapped: boolean) => {
+      const filled: { readonly x: number; readonly alpha: number }[] = [];
+      const saved: number[] = [];
+      let first: number | null = null;
+      const recorder = {
+        globalAlpha: 1,
+        fillStyle: '' as unknown,
+        measureText: () => ({ width: 0 }),
+        moveTo(x: number) {
+          first ??= x;
+        },
+        beginPath() {
+          first = null;
+        },
+        fill() {
+          if (recorder.fillStyle === REGION_FILL_CSS && first !== null) {
+            filled.push({ x: first, alpha: recorder.globalAlpha });
+          }
+        },
+        save: () => saved.push(recorder.globalAlpha),
+        restore() {
+          recorder.globalAlpha = saved.pop() ?? 1;
+        },
+      };
+      paintSketch(
+        { ...OVERLAY, context: silentContext(recorder) },
+        {
+          sketch,
+          frame: sketch.frame,
+          selection: new Set(),
+          hover: null,
+          preview: NO_PREVIEW,
+          labels: sketchLabels('en'),
+          originShown: true,
+          snapPoints: [],
+          snap: null,
+          grid: null,
+          workPlane: null,
+          facing: [0, 0, 1],
+          laid: LAID_SQUARE,
+          wrapped: wrapped ? { wrapping: SQUARE_ABOVE, place: [0, 0, 0], occluded: () => false } : null,
+          shadows: 0.25,
+        },
+      );
+      return filled;
+    };
+    // The main turn first, then the turns −1 and +1, 40 apart along x.
+    const flat = fills(false);
+    expect(flat.map(({ alpha }) => alpha)).toEqual([1, 0.25, 0.25]);
+    expect(flat.map(({ x }) => x)).toEqual([0, -40, 40]);
+    expect(fills(true)).toEqual([]);
   });
 
   it('draws a sketch in a plane on its main turn alone', () => {

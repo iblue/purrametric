@@ -13,7 +13,8 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_features::prelude::*;
 use pm_features::{
-    FeatureError, LaidFaces, Need, ParameterError, ReferenceError, SketchEntry, SketchPlace, State, SurfacePlacement,
+    FeatureError, LaidFaces, LaidRegion, Need, ParameterError, ReferenceError, SketchEntry, SketchPlace, State,
+    SurfacePlacement, SurfaceRegions,
 };
 use pm_font::FontSource;
 use pm_geometric_algorithms::Turns;
@@ -28,9 +29,10 @@ use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDispla
 use pm_protocol::sketch::{
     BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate,
     DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView, LaidFaceView, LaidFacesView,
-    RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp, SketchPointView,
-    SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec,
-    SplitPlaceSpec, StagedFaceView, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef, UnwrapStageView,
+    LaidRegionView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp,
+    SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView,
+    SplineEndsSpec, SplitPlaceSpec, StagedFaceView, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef,
+    UnwrapStageView,
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, Derivation,
@@ -1635,15 +1637,32 @@ pub struct SketchViewParts<'a> {
     pub can_redo: bool,
     /// The revision of the sketch's history.
     pub revision: u32,
-    /// For a Surface Sketch, the placement on its Faces, and the Faces laid into the flat where they are sent.
-    pub surface: Option<(&'a SurfacePlacement, Option<&'a LaidFaces>)>,
+    /// What a Surface Sketch adds; none for a sketch in a plane or in space.
+    pub surface: Option<SurfaceViewParts<'a>>,
+}
+
+/// What the view of an open Surface Sketch is drawn on.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceViewParts<'a> {
+    /// The placement on its Faces.
+    pub placement: &'a SurfacePlacement,
+    /// The state the sketch lies on, before it: what its regions are found on.
+    pub input: &'a State,
+    /// The Faces laid into the flat as the UI holds them, which the regions are laid on.
+    pub laid: &'a LaidFaces,
+    /// The quality `laid` was laid at, at which the regions are laid alike.
+    pub quality: MeshQuality,
+    /// Whether to send `laid`: when the sketch opens, since they do not change while it is open.
+    pub send_laid: bool,
 }
 
 /// The open sketch as the UI draws it, in the sketch's coordinates, its curves and regions at the default quality; for
-/// a Surface Sketch its Faces in the flat and the turns that reach as far as the sketch does ([`surface_view`]).
+/// a Surface Sketch its Faces in the flat and the turns that reach as far as the sketch does ([`surface_view`]), and
+/// its regions on its Faces, laid on the laid Faces ([`laid_region_view`]).
 ///
 /// # Cost
-/// O(objects) plus the sampling of every entity, with regions the regions and their triangulation, and for a Surface
+/// O(objects) plus the sampling of every entity, with regions the regions and their triangulation, for a Surface
+/// Sketch found on its Faces and laid on them ([`SurfaceRegions::new`], [`SurfaceRegions::laid`]), and for a Surface
 /// Sketch the copying of its laid Faces into the envelope.
 pub fn sketch_view(
     sketch: &Sketch,
@@ -1700,12 +1719,29 @@ pub fn sketch_view(
         })
         .collect();
     // Regions that cannot be formed (e.g. curves touching to second order) leave no area a feature could use.
-    let regions = match (parts.regions, sketch.regions()) {
-        (true, Ok(regions)) => regions
-            .iter()
-            .map(|r| region_view(r, None, default_quality(), names, writer))
-            .collect(),
-        _ => Vec::new(),
+    let regions = match (parts.regions, parts.surface) {
+        (false, _) => Vec::new(),
+        (true, None) => sketch.regions().map_or_else(
+            |_| Vec::new(),
+            |regions| {
+                regions
+                    .iter()
+                    .map(|r| region_view(r, None, default_quality(), names, writer))
+                    .collect()
+            },
+        ),
+        (true, Some(surface)) => SurfaceRegions::new(surface.input, surface.placement, sketch).map_or_else(
+            |_| Vec::new(),
+            |regions| {
+                let laid = regions.laid(surface.placement, surface.laid, surface.quality);
+                regions
+                    .regions()
+                    .iter()
+                    .zip(&laid)
+                    .map(|(region, on)| laid_region_view(&region.name, on, Some(surface.laid), None, names, writer))
+                    .collect()
+            },
+        ),
     };
     SketchView {
         feature: parts.feature,
@@ -1733,9 +1769,15 @@ pub fn sketch_view(
         can_undo: parts.can_undo,
         can_redo: parts.can_redo,
         revision: parts.revision,
-        surface: parts
-            .surface
-            .map(|(placement, laid)| surface_view(placement, laid, &content, names, writer)),
+        surface: parts.surface.map(|surface| {
+            surface_view(
+                surface.placement,
+                surface.send_laid.then_some(surface.laid),
+                &content,
+                names,
+                writer,
+            )
+        }),
     }
 }
 
@@ -1890,11 +1932,22 @@ pub fn sketch_display(
         feature: names.id(&entry.name),
         frame: frame_view(sketch.frame()),
         curves,
-        regions: entry
-            .regions
-            .iter()
-            .map(|r| region_view(r, Some(sketch.frame()), quality, names, writer))
-            .collect(),
+        regions: match (entry.faces(), entry.regions_on_faces()) {
+            (Some(placement), Some(regions)) => {
+                let laid = regions.laid_faces(placement, quality);
+                regions
+                    .regions()
+                    .iter()
+                    .zip(regions.laid(placement, &laid, quality))
+                    .map(|(region, on)| laid_region_view(&region.name, &on, None, Some(&laid), names, writer))
+                    .collect()
+            }
+            _ => entry
+                .regions
+                .iter()
+                .map(|r| region_view(r, Some(sketch.frame()), quality, names, writer))
+                .collect(),
+        },
         points: sketch
             .points()
             .filter_map(|(_, p)| {
@@ -2025,6 +2078,52 @@ fn region_view(
         positions: writer.push_f32(&flat(&points, frame)),
         triangles: writer.push_u32(&triangles),
         in_sketch_profile: region.in_sketch_profile(),
+        laid: None,
+    }
+}
+
+/// A region of a Surface Sketch named `name` laid on the laid Faces as triangles: in an open sketch's view (`open`
+/// given) at its points in the flat as the sketch's coordinates, with where it lies on the laid Faces; in a model view
+/// (`on_faces` given) at its points on the Faces, in world coordinates. A region of a Surface Sketch is no part of a
+/// profile of the sketch as a whole.
+///
+/// # Preconditions
+/// Exactly one of `open` and `on_faces` is given: the laid Faces `region` was laid on.
+///
+/// # Cost
+/// O(corners + triangles) of the region, copied into the envelope.
+fn laid_region_view(
+    name: &Name,
+    region: &LaidRegion,
+    open: Option<&LaidFaces>,
+    on_faces: Option<&LaidFaces>,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> RegionView {
+    let (positions, laid) = match (open, on_faces) {
+        (Some(laid), None) => {
+            let flat: Vec<Vec3> = region.flat(laid).into_iter().map(|p| p.with_z(0.0)).collect();
+            let triangles: Vec<u32> = region
+                .corners
+                .iter()
+                .flat_map(|(face, corner)| [*face as u32, corner.triangle])
+                .collect();
+            let weights: Vec<f64> = region.corners.iter().flat_map(|(_, corner)| corner.weights).collect();
+            let laid = LaidRegionView {
+                triangles: writer.push_u32(&triangles),
+                weights: writer.push_f32(&single(&weights)),
+            };
+            (flat, Some(laid))
+        }
+        (None, Some(laid)) => (region.points(laid), None),
+        _ => panic!("a region is laid for one view: the open sketch or a model view"),
+    };
+    RegionView {
+        name: names.id(name),
+        positions: writer.push_f32(&flat(&positions, None)),
+        triangles: writer.push_u32(&region.triangles),
+        in_sketch_profile: false,
+        laid,
     }
 }
 

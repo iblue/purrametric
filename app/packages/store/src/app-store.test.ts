@@ -124,8 +124,8 @@ class FakeKernel {
       curves: [],
       points: [],
       regions: [
-        { name: PLATE, positions: f32, triangles: u32, inSketchProfile: true },
-        { name: DISC, positions: f32, triangles: u32, inSketchProfile: false },
+        { name: PLATE, positions: f32, triangles: u32, inSketchProfile: true, laid: null },
+        { name: DISC, positions: f32, triangles: u32, inSketchProfile: false, laid: null },
       ],
     };
   }

@@ -80,12 +80,16 @@ pub struct SurfaceRegion {
 /// on a Face of the placement. Established by [`SurfaceRegions::new`].
 ///
 /// # Cost
-/// A copy of the World, O(1) and sharing everything the imprint leaves; the Faces, Edges and Vertices the imprint adds;
-/// per region its name, its bounds and its Faces.
+/// Two copies of the World, O(1) and sharing everything the imprint leaves; the Faces, Edges and Vertices the imprint
+/// adds; per region its name, its bounds and its Faces.
 #[derive(Clone, Debug)]
 pub struct SurfaceRegions {
     world: World,
     regions: Vec<SurfaceRegion>,
+    /// The World the regions were found on, before the imprint.
+    input: World,
+    /// The Faces of the placement in `input`, in the order of its patches.
+    faces: Vec<FaceId>,
 }
 
 /// An entity lying on an Edge of the imprint: its curve among those of the arrangement, and whether it runs the way the
@@ -372,7 +376,12 @@ impl SurfaceRegions {
             })
             .collect();
         regions.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(SurfaceRegions { world, regions })
+        Ok(SurfaceRegions {
+            world,
+            regions,
+            input: state.world().clone(),
+            faces,
+        })
     }
 
     /// The copy of the World the curves are imprinted into, which holds the Faces of the regions.
@@ -383,6 +392,16 @@ impl SurfaceRegions {
     /// The regions, sorted by name.
     pub fn regions(&self) -> &[SurfaceRegion] {
         &self.regions
+    }
+
+    /// The World the regions were found on, before the imprint.
+    pub fn input(&self) -> &World {
+        &self.input
+    }
+
+    /// The Faces of the placement in [`SurfaceRegions::input`], in the order of its patches.
+    pub fn faces(&self) -> &[FaceId] {
+        &self.faces
     }
 }
 

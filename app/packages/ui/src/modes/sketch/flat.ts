@@ -10,6 +10,7 @@ import {
   type LaidFacesView,
   type LookView,
   type NameId,
+  type RegionView,
   type Revived,
   type SketchView,
   type TurnView,
@@ -154,6 +155,64 @@ export function wrappedView(base: ComposedView, laid: Revived<LaidFacesView>): C
     });
   }
   return { ...base, faces };
+}
+
+/**
+ * `view` with the regions of the open Surface Sketch `sketch` on its Faces, at the points that `positionsOf` gives the
+ * corners of the Face at each place among `laid` (on the Faces wrapped, at a stage on the way): every corner of a
+ * region at the sum of the points of the corners of its triangle of a laid Face, each times its weight (see
+ * `LaidRegionView`), so that the regions lie on the triangles the view shows. A triangle on a Face that `view` does
+ * not show, or that `positionsOf` gives no points, is left out. The regions come as a sketch of the view, which draws
+ * them as it draws the regions of the sketches of the model, over the Faces and hidden by what lies in front.
+ *
+ * # Cost
+ * O(corners + triangles) of the regions.
+ */
+export function withRegions(
+  view: ComposedView,
+  sketch: Revived<SketchView>,
+  laid: Revived<LaidFacesView>,
+  positionsOf: (place: number) => Float32Array | null,
+): ComposedView {
+  const regions = sketch.regions.flatMap((region): Revived<RegionView>[] => {
+    const on = region.laid;
+    if (!on) {
+      return [];
+    }
+    const corners = on.weights.length / 3;
+    const positions = new Float32Array(3 * corners);
+    const shown = Array.from({ length: corners }, () => false);
+    for (let c = 0; c < corners; c += 1) {
+      const place = on.triangles[2 * c] ?? 0;
+      const triangle = on.triangles[2 * c + 1] ?? 0;
+      const face = laid.faces[place];
+      const at = face && view.faces.has(face.face) ? positionsOf(place) : null;
+      if (!face || !at) {
+        continue;
+      }
+      shown[c] = true;
+      for (let k = 0; k < 3; k += 1) {
+        const corner = face.triangles[3 * triangle + k] ?? 0;
+        const weight = on.weights[3 * c + k] ?? 0;
+        for (let axis = 0; axis < 3; axis += 1) {
+          positions[3 * c + axis] = (positions[3 * c + axis] ?? 0) + weight * (at[3 * corner + axis] ?? 0);
+        }
+      }
+    }
+    const kept: number[] = [];
+    for (let i = 0; i + 2 < region.triangles.length; i += 3) {
+      const triangle = [region.triangles[i] ?? 0, region.triangles[i + 1] ?? 0, region.triangles[i + 2] ?? 0];
+      if (triangle.every((corner) => shown[corner])) {
+        kept.push(...triangle);
+      }
+    }
+    return [{ ...region, positions, triangles: new Uint32Array(kept) }];
+  });
+  if (regions.length === 0) {
+    return view;
+  }
+  const display = { feature: sketch.feature, frame: sketch.frame, curves: [], regions, points: [], pieces: [] };
+  return { ...view, sketches: [...view.sketches, display] };
 }
 
 /**

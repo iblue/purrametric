@@ -4,6 +4,7 @@ import {
   type FaceMesh,
   type LaidFacesView,
   type Revived,
+  type SketchView,
   type TurnView,
   type UnwrapStageView,
 } from '@purrametric/protocol';
@@ -20,6 +21,7 @@ import {
   stagedView,
   turnedDirection,
   turnsShown,
+  withRegions,
   wrappedView,
 } from './flat';
 import { SURFACE_LOOKUP, SURFACE_SKETCH, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
@@ -177,6 +179,57 @@ describe('stagedView', () => {
 
   it('leaves out a Face the stage does not give', () => {
     expect(stagedView(BASE, LAID, { stage: 0, turns: [], faces: [] }).faces.size).toBe(0);
+  });
+});
+
+describe('withRegions', () => {
+  /**
+   * A region 70 of the Surface Sketch with a triangle in the first triangle of the laid Face 1 (corners 0, 1, 2 at
+   * (0, 0, 0), (2, 0, 0) and (2, 0, 1) on the Face) and one with a corner on the Face 9; and a region 71 laid nowhere.
+   */
+  const sketch: Revived<SketchView> = {
+    ...SURFACE_SKETCH,
+    regions: [
+      {
+        name: 70,
+        positions: new Float32Array(15),
+        triangles: new Uint32Array([0, 1, 2, 0, 2, 4, 3, 1, 2]),
+        inSketchProfile: false,
+        laid: {
+          // Corners 0 to 3 in the triangle 0 of the Face at place 0, corner 4 in the triangle 0 of the Face at place 1.
+          triangles: new Uint32Array([0, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
+          weights: new Float32Array([1, 0, 0, 0.5, 0.5, 0, 0.5, 0, 0.5, 0, 0, 1, 1, 0, 0]),
+        },
+      },
+      { name: 71, positions: new Float32Array(), triangles: new Uint32Array(), inSketchProfile: true, laid: null },
+    ],
+  };
+
+  it('puts every corner of a region at the points its weights give in its triangle of a laid Face', () => {
+    const view = withRegions(BASE, sketch, LAID, (place) => LAID.faces[place]?.positions ?? null);
+    expect(view.faces).toBe(BASE.faces);
+    const display = view.sketches[view.sketches.length - 1];
+    expect(display?.feature).toBe(sketch.feature);
+    expect(display?.regions.map((region) => region.name)).toEqual([70]);
+    const region = display?.regions[0];
+    // Halfway along the side from (0, 0, 0) to (2, 0, 0), halfway from there to (2, 0, 1), and at (2, 0, 1).
+    expect([...(region?.positions.slice(0, 12) ?? [])]).toEqual([0, 0, 0, 1, 0, 0, 1, 0, 0.5, 2, 0, 1]);
+    // The Face 9, which the view does not show, takes its triangle with it.
+    expect([...(region?.triangles ?? [])]).toEqual([0, 1, 2, 3, 1, 2]);
+  });
+
+  it('puts them where the stage puts the corners of the laid Faces, and leaves out a Face it does not give', () => {
+    const moved = new Float32Array([0, 0, 0, 4, 0, 0, 4, 2, 0, 0, 2, 0]);
+    const view = withRegions(BASE, sketch, LAID, (place) => (place === 0 ? moved : null));
+    const region = view.sketches[view.sketches.length - 1]?.regions[0];
+    expect([...(region?.positions.slice(0, 12) ?? [])]).toEqual([0, 0, 0, 2, 0, 0, 2, 1, 0, 4, 2, 0]);
+    expect([...(region?.triangles ?? [])]).toEqual([0, 1, 2, 3, 1, 2]);
+    const none = withRegions(BASE, sketch, LAID, () => null);
+    expect([...(none.sketches[none.sketches.length - 1]?.regions[0]?.triangles ?? [])]).toEqual([]);
+  });
+
+  it('adds nothing for a sketch without regions laid on Faces', () => {
+    expect(withRegions(BASE, TEST_SKETCH, LAID, (place) => LAID.faces[place]?.positions ?? null)).toBe(BASE);
   });
 });
 

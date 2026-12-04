@@ -25,19 +25,28 @@
 //! mesh. Where a development is computed, no such bending is known, and every corner moves straight from its point on
 //! the Faces to its point in the flat, on every turn its point on that turn.
 //!
-//! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`], three normals per laid triangle, and per lane of a join one polyline laid
-//! ([`Flattening::laid_polyline`]); everything is allocated anew. A stage costs one point and one normal per corner,
-//! three normals per triangle and one point per corner and turn.
+//! **Regions.** A region of the sketch ([`SurfaceRegions`]) is laid on the laid Faces: the meshes of its Faces of the
+//! imprint, laid into the flat as the Faces are, are cut by the triangles of the laid Faces of their patches
+//! ([`overlay`]), so that every corner of a region lies in a triangle of a laid Face, at its weights there. Its point
+//! in the flat, on the Faces and at every stage is the point of that triangle there: the region is drawn on the
+//! triangles the view shows, wherever it shows them.
+//!
+//! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`], three normals per laid triangle, and per lane of
+//! a join one polyline laid ([`Flattening::laid_polyline`]); everything is allocated anew. A stage costs one point
+//! and one normal per corner, three normals per triangle and one point per corner and turn. A region costs per Face of
+//! the imprint its mesh, laid, and their overlay.
 
 use std::cmp::Ordering;
 
 use pm_analysis::{AnalysisFaceRef, MeshQuality};
-use pm_geometric_algorithms::LaidMesh;
+use pm_geometric_algorithms::{LaidMesh, OverlayCorner, overlay};
 use pm_numerics::{Transform, Vec2, Vec3, compare_exact};
+use pm_topology::{FaceId, World};
 
 use crate::reference::Located;
 use crate::state::State;
 use crate::surface_placement::SurfacePlacement;
+use crate::surface_regions::SurfaceRegions;
 
 /// One Face of a Surface Sketch laid into the flat on the main turn.
 ///
@@ -86,11 +95,30 @@ impl SurfacePlacement {
     /// # Cost
     /// See the module.
     pub fn laid_faces(&self, state: &State, quality: MeshQuality) -> LaidFaces {
+        let ids: Vec<Option<FaceId>> = self
+            .faces()
+            .iter()
+            .map(|placed| match state.locate(&placed.name) {
+                Some(Located::Face(id)) => Some(id),
+                _ => None,
+            })
+            .collect();
+        self.laid_faces_in(state.world(), &ids, quality)
+    }
+
+    /// [`SurfacePlacement::laid_faces`] of the Faces `ids` of `world`, one per Face of the placement; a Face without
+    /// one is left out.
+    ///
+    /// # Preconditions
+    /// Each Face lies on the surface of its patch, as in the state this placement was laid on.
+    ///
+    /// # Cost
+    /// See the module.
+    pub(crate) fn laid_faces_in(&self, world: &World, ids: &[Option<FaceId>], quality: MeshQuality) -> LaidFaces {
         let flattening = self.flattening();
-        let world = state.world();
         let mut laid = LaidFaces::default();
-        for (f, placed) in self.faces().iter().enumerate() {
-            let Some(Located::Face(id)) = state.locate(&placed.name) else {
+        for (f, &id) in ids.iter().enumerate() {
+            let Some(id) = id else {
                 continue;
             };
             let mesh = world.face(id).mesh(quality);
@@ -256,6 +284,103 @@ impl SurfacePlacement {
             }
         };
         BentStage { stage, faces }
+    }
+}
+
+/// A region of a Surface Sketch laid on the laid Faces of its placement (module doc): pieces of their triangles.
+///
+/// Invariant: every index of `triangles` is below the number of corners; every corner names a laid Face and one of its
+/// triangles, and the three corners of a triangle the same. Established by [`SurfaceRegions::laid`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LaidRegion {
+    /// Per corner the laid Face it lies on, by its index among [`LaidFaces::faces`], and its place in a triangle of
+    /// that Face.
+    pub corners: Vec<(usize, OverlayCorner)>,
+    /// Indices into the corners, three per triangle.
+    pub triangles: Vec<u32>,
+}
+
+impl LaidRegion {
+    /// Per corner its point in the flat, on the main turn.
+    ///
+    /// # Preconditions
+    /// `laid` are the laid Faces this region was laid on.
+    ///
+    /// # Cost
+    /// O(corners); the points are allocated.
+    pub fn flat(&self, laid: &LaidFaces) -> Vec<Vec2> {
+        self.corners
+            .iter()
+            .map(|(face, corner)| corner.interpolated(&laid.faces[*face].flat, &laid.faces[*face].triangles))
+            .collect()
+    }
+
+    /// Per corner its point on the Faces, on the triangles of their meshes.
+    ///
+    /// # Preconditions
+    /// As [`LaidRegion::flat`].
+    ///
+    /// # Cost
+    /// O(corners); the points are allocated.
+    pub fn points(&self, laid: &LaidFaces) -> Vec<Vec3> {
+        self.corners
+            .iter()
+            .map(|(face, corner)| corner.interpolated(&laid.faces[*face].points, &laid.faces[*face].triangles))
+            .collect()
+    }
+}
+
+impl SurfaceRegions {
+    /// The regions laid on `laid`, the Faces of `placement` laid into the flat, each in the order of
+    /// [`SurfaceRegions::regions`] (module doc), their Faces of the imprint meshed at `quality`. A Face of a region on
+    /// a patch whose Face `laid` leaves out is left out of it.
+    ///
+    /// # Preconditions
+    /// These regions were found on `placement`, and `laid` are its Faces laid in the state they were found on.
+    ///
+    /// # Cost
+    /// See the module.
+    pub fn laid(&self, placement: &SurfacePlacement, laid: &LaidFaces, quality: MeshQuality) -> Vec<LaidRegion> {
+        let flattening = placement.flattening();
+        self.regions()
+            .iter()
+            .map(|region| {
+                let mut laid_region = LaidRegion::default();
+                for &(face, patch) in &region.faces {
+                    let Some(place) = laid.faces.iter().position(|l| l.face == patch) else {
+                        continue;
+                    };
+                    let base = &laid.faces[place];
+                    let mesh = self.world().face(face).mesh(quality);
+                    let cover = flattening.laid_mesh(patch, &mesh.uvs, &mesh.triangles);
+                    let pieces = overlay(&base.flat, &base.triangles, &cover.flat, &cover.triangles);
+                    let first = laid_region.corners.len() as u32;
+                    laid_region
+                        .corners
+                        .extend(pieces.corners.into_iter().map(|c| (place, c)));
+                    laid_region
+                        .triangles
+                        .extend(pieces.triangles.iter().map(|&i| first + i));
+                }
+                laid_region
+            })
+            .collect()
+    }
+
+    /// The Faces of `placement` laid into the flat ([`SurfacePlacement::laid_faces`]) as they lie in the state these
+    /// regions were found on, at `quality`: those the regions lie on wherever the sketch is shown.
+    ///
+    /// # Preconditions
+    /// These regions were found on `placement`.
+    ///
+    /// # Cost
+    /// See the module.
+    pub fn laid_faces(&self, placement: &SurfacePlacement, quality: MeshQuality) -> LaidFaces {
+        placement.laid_faces_in(
+            self.input(),
+            &self.faces().iter().copied().map(Some).collect::<Vec<_>>(),
+            quality,
+        )
     }
 }
 

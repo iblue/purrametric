@@ -154,6 +154,7 @@ export function squareSketch(
         positions: Float32Array.from(square.flat()),
         triangles: Uint32Array.from([0, 1, 2, 0, 2, 3]),
         inSketchProfile: true,
+        laid: null,
       },
     ],
   };

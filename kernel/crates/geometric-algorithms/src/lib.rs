@@ -49,6 +49,7 @@ mod march;
 mod meeting;
 mod meownurbs;
 mod offset;
+mod overlay;
 mod patch_tree;
 mod planar_loop;
 mod plane_crossing;
@@ -89,6 +90,7 @@ pub use march::IntersectionContinuation;
 pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};
 pub use meownurbs::{FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowFill, MeowSource, meow_fill};
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
+pub use overlay::{Overlay, OverlayCorner, overlay};
 pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
 pub use result::{
     BranchEnds, BranchGuess, BranchNear, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint,
