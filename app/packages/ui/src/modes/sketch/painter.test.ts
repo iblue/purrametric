@@ -2,11 +2,11 @@ import type { OverlayContext } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
-import { hoveredNames, paintSketch, type SketchLabels } from './painter';
+import { hoveredNames, insidePolygon, paintSketch, type SketchLabels } from './painter';
 import { boxesOverlap } from './screen-index';
 import { translate } from '../../i18n/i18n';
 import { sketchLabels } from './labels';
-import { RATIO, RATIO_SKETCH, TEST_SKETCH } from './sketch.fixture';
+import { LAID_SQUARE, RATIO, RATIO_SKETCH, SURFACE_SKETCH, TEST_SKETCH } from './sketch.fixture';
 import type { Snap, SnapTarget } from './snap';
 import { NO_PREVIEW } from './tools';
 
@@ -19,7 +19,7 @@ const OVERLAY: OverlayContext = {
   pixel: 1,
 };
 
-const LABELS: SketchLabels = { dimension: () => 'D', workPlane: (plane) => plane };
+const LABELS: SketchLabels = { dimension: () => 'D', workPlane: (plane) => plane, turn: (turn) => String(turn) };
 
 /** The screen index of the test sketch with these flags of the view. */
 function indexOf(previewed: boolean) {
@@ -37,6 +37,7 @@ function indexOf(previewed: boolean) {
     grid: null,
     workPlane: null,
     facing: [0, 0, 1],
+    laid: null,
   });
 }
 
@@ -56,6 +57,7 @@ describe('paintSketch', () => {
       grid: null,
       workPlane: null,
       facing: [0, 0, 1],
+      laid: null,
     });
     expect(index.snapPoints).toEqual([{ offered, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
   });
@@ -77,6 +79,7 @@ describe('paintSketch', () => {
       grid: null,
       workPlane: null,
       facing: [0, 0, 1],
+      laid: null,
     });
     expect(index.snapPoints).toEqual([{ offered, screen: { x: 10, y: 4 }, position: [3, 4, 0] }]);
   });
@@ -118,6 +121,7 @@ describe('paintSketch', () => {
           grid: { minX: -10, maxX: 10, minY: -10, maxY: 10 },
           workPlane: { plane: 'yz', at: [1, 5, 0] },
           facing: [0, 0, 1],
+          laid: null,
         }),
       ).not.toThrow();
     }
@@ -162,6 +166,7 @@ describe('the labels of constraints', () => {
       grid: null,
       workPlane: null,
       facing: [0, 0, 1],
+      laid: null,
     });
     expect(labels.map((label) => label.constraint)).toEqual([13, 14, 15, 16]);
     for (const [i, a] of labels.entries()) {
@@ -202,6 +207,7 @@ describe('a distance ratio', () => {
         grid: null,
         workPlane: null,
         facing: [0, 0, 1],
+        laid: null,
       },
     );
     expect(texts).toContain(translate('en', 'dimension.ratio', { value: 0.5 }));
@@ -223,5 +229,118 @@ describe('hoveredNames', () => {
   it('emphasizes any other hovered object alone, and nothing without a hover', () => {
     expect(hoveredNames(TEST_SKETCH, 1000)).toEqual(new Set([1000]));
     expect(hoveredNames(TEST_SKETCH, null)).toEqual(new Set());
+  });
+});
+
+/** The screen index of the Surface Sketch of the tests, and the texts written. */
+function surfaceIndex() {
+  const texts: string[] = [];
+  const context = silentContext({ measureText: () => ({ width: 0 }), fillText: (text: string) => texts.push(text) });
+  const index = paintSketch(
+    { ...OVERLAY, context },
+    {
+      sketch: SURFACE_SKETCH,
+      frame: SURFACE_SKETCH.frame,
+      selection: new Set(),
+      hover: null,
+      preview: NO_PREVIEW,
+      labels: sketchLabels('en'),
+      originShown: true,
+      snapPoints: [],
+      snap: null,
+      grid: null,
+      workPlane: null,
+      facing: [0, 0, 1],
+      laid: LAID_SQUARE,
+    },
+  );
+  return { index, texts };
+}
+
+describe('a Surface Sketch', () => {
+  it('draws every point on every turn shown, moved there, but none beyond the clip of its turn', () => {
+    const { points } = surfaceIndex().index;
+    const names = TEST_SKETCH.points.map(({ name }) => name);
+    expect(points.filter(({ turn }) => turn === 0).map(({ name }) => name)).toEqual(names);
+    expect(points.filter(({ turn }) => turn === -1).map(({ name }) => name)).toEqual(names);
+    expect(points.filter(({ turn }) => turn === 1).map(({ name }) => name)).toEqual([50, 1, 2, 3, 5]);
+    expect(points.find(({ name, turn }) => name === 2 && turn === 1)?.position).toEqual([50, 0, 0]);
+    expect(points.find(({ name, turn }) => name === 2 && turn === -1)?.screen).toEqual({ x: -30, y: 0 });
+  });
+
+  it('indexes the main turn first, so that an object is found as itself where a copy lies on it', () => {
+    const { points, curves } = surfaceIndex().index;
+    expect(points.slice(0, TEST_SKETCH.points.length).every(({ turn }) => turn === 0)).toBe(true);
+    expect(curves[0]?.turn).toBe(0);
+  });
+
+  it('draws the curves on every turn, broken where they leave the clip, and the middles of lines', () => {
+    const { curves, midpoints } = surfaceIndex().index;
+    const line = curves.find(({ name, turn }) => name === 1000 && turn === 1);
+    expect(line?.screen).toEqual([
+      { x: 40, y: 0 },
+      { x: 50, y: 0 },
+    ]);
+    expect(line?.positions).toEqual([
+      [40, 0, 0],
+      [50, 0, 0],
+    ]);
+    // The circle about (20, 0) lies from x = 57 to 63 on the turn +1, beyond its clip.
+    const circle = curves.find(({ name, turn }) => name === 6 && turn === 1);
+    expect(circle?.screen.every((at) => at === null)).toBe(true);
+    expect(midpoints.find(({ line: name, turn }) => name === 1000 && turn === 1)?.position).toEqual([45, 0, 0]);
+    expect(midpoints.find(({ line: name, turn }) => name === 1000 && turn === -1)?.position).toEqual([-35, 0, 0]);
+  });
+
+  it('leaves the copies the kernel made to the objects they copy, drawn there', () => {
+    const { points, curves } = surfaceIndex().index;
+    expect(points.some(({ name }) => name === 60)).toBe(false);
+    expect(curves.some(({ name }) => name === 61)).toBe(false);
+  });
+
+  it('labels every turn beside the main one with its sign', () => {
+    const { texts } = surfaceIndex();
+    expect(texts).toContain('+1');
+    expect(texts).toContain('-1');
+    expect(texts).not.toContain('0');
+  });
+
+  it('draws a sketch in a plane on its main turn alone', () => {
+    const points = indexOf(false).points;
+    expect(points.every(({ turn }) => turn === 0)).toBe(true);
+    expect(points.map(({ name }) => name)).toEqual(TEST_SKETCH.points.map(({ name }) => name));
+  });
+});
+
+describe('insidePolygon', () => {
+  const square = [
+    { x: 0, y: 0 },
+    { x: 10, y: 0 },
+    { x: 10, y: 10 },
+    { x: 0, y: 10 },
+  ];
+
+  it('holds a point inside and not one outside', () => {
+    expect(insidePolygon(square, { x: 5, y: 5 })).toBe(true);
+    expect(insidePolygon(square, { x: 15, y: 5 })).toBe(false);
+    expect(insidePolygon(square, { x: 5, y: -1 })).toBe(false);
+  });
+
+  it('tells inside from outside in a polygon that is not convex', () => {
+    // An L: the square without its upper right quarter.
+    const ell = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 5 },
+      { x: 5, y: 5 },
+      { x: 5, y: 10 },
+      { x: 0, y: 10 },
+    ];
+    expect(insidePolygon(ell, { x: 2, y: 8 })).toBe(true);
+    expect(insidePolygon(ell, { x: 8, y: 8 })).toBe(false);
+  });
+
+  it('holds nothing in an empty polygon', () => {
+    expect(insidePolygon([], { x: 0, y: 0 })).toBe(false);
   });
 });

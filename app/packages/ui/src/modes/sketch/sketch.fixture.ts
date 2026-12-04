@@ -3,8 +3,9 @@
 // an arc 8 around point 9 at (30, 0) from point 10 at (32, 0) over point 11 at (30, 2) to point 12 at (28, 0), a
 // horizontal constraint 13 on line 1000 and a distance 14 of 10 between points 1 and 2; the origin is point 50. In the
 // model before it lie a vertex 200, a straight edge 201, a circular edge 202, a planar face 203, an elliptical edge 204
-// and a curved face 209, all of body 205, and a construction plane 208.
-import type { NameId, Revived, SketchView } from '@purrametric/protocol';
+// and a curved face 209, all of body 205, and a construction plane 208. The same sketch as a Surface Sketch has turns 40
+// apart along x and copies the kernel made on turn +1.
+import type { LaidFacesView, NameId, Revived, SketchView } from '@purrametric/protocol';
 import type { ViewObject } from '@purrametric/store';
 
 import { lookupSketch, type SketchLookup } from './sketch-model';
@@ -116,6 +117,72 @@ export const RATIO_SKETCH: Revived<SketchView> = {
 
 /** The name of the first line (its number differs from its points', so that tests tell them apart). */
 export const LINE_1 = 1000;
+
+/** The Face 1 of a Surface Sketch laid as the square from (−5, −5) to (15, 5), with a join and a cut. */
+export const LAID_SQUARE: Revived<LaidFacesView> = {
+  faces: [
+    {
+      face: 1,
+      flat: new Float32Array([-5, -5, 15, -5, 15, 5, -5, 5]),
+      positions: new Float32Array(12),
+      normals: new Float32Array(12),
+      triangles: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      outline: [new Uint32Array([0, 1, 2, 3])],
+    },
+  ],
+  joins: [new Float32Array([5, -5, 5, 5])],
+  cuts: [new Float32Array([15, -5, 15, 5])],
+};
+
+/**
+ * The test sketch as a Surface Sketch whose turns lie 40 apart along x: turn −1 shown in the whole plane, turn +1 only
+ * within x from 35 to 55, which holds the copies of what lies from x = −5 to 15; with a point 60 and a line 61 the
+ * kernel made as copies of point 2 and line 1000 on turn +1.
+ */
+export const SURFACE_SKETCH: Revived<SketchView> = {
+  ...TEST_SKETCH,
+  points: [
+    ...TEST_SKETCH.points,
+    { name: 60, position: [50, 0, 0], defined: false, derivation: null, copy: { of: 2, turn: 1 } },
+  ],
+  entities: [
+    ...TEST_SKETCH.entities,
+    {
+      name: 61,
+      geometry: { type: 'line', start: 60, end: 60 },
+      construction: false,
+      defined: false,
+      polylines: [new Float32Array([40, 0, 0, 50, 0, 0])],
+      derivation: null,
+      copy: { of: 1000, turn: 1 },
+    },
+  ],
+  surface: {
+    laid: null,
+    turns: [
+      { turn: -1, motion: [1, 0, -40, 0], label: [-35, 0], clip: null },
+      { turn: 0, motion: [1, 0, 0, 0], label: null, clip: null },
+      {
+        turn: 1,
+        motion: [1, 0, 40, 0],
+        label: [45, 0],
+        clip: [
+          [35, -10],
+          [55, -10],
+          [55, 10],
+          [35, 10],
+        ],
+      },
+    ],
+    cut: null,
+    faceCount: 1,
+    largestStrain: 0,
+    goesAround: true,
+  },
+};
+
+/** The lookup of the Surface Sketch of the tests. */
+export const SURFACE_LOOKUP: SketchLookup = lookupSketch(SURFACE_SKETCH);
 
 /** The lookup of the test sketch. */
 export const TEST_LOOKUP: SketchLookup = lookupSketch(TEST_SKETCH);

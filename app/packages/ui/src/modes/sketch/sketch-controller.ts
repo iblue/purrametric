@@ -604,6 +604,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         snap: tool.marksSnap() ? cursor : null,
         grid: ui.getState().gridShown && open.space === 'planar' ? shownBounds(overlay, open) : null,
         facing: facingOf(open),
+        laid: open.surface ? (state.flat?.laid ?? null) : null,
         // A free position lies on the work plane, which the mark shows; on a point, an axis or a curve it does not.
         workPlane:
           open.space === 'spatial' && tool.marksSnap() && cursor?.target.kind === 'free' && cursor.inference === null

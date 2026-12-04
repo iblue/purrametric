@@ -698,6 +698,7 @@ export type CreateViewer = (canvases: ViewerCanvases) => Viewer;
 
 export { fillArrowHead, paintOriginAxes, strokeScreenPath } from './marks';
 export * as vec3 from './math/vec3';
+export { frameToWorld } from './math/frame';
 export { CLICK_TOLERANCE_PX, staysClick } from './navigation';
 export { CURVE_PICK_RADIUS, EDGE_PICK_RADIUS, POINT_PICK_RADIUS } from './pick/picking';
 export {

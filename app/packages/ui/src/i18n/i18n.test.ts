@@ -8,6 +8,7 @@ import {
   formatNumber,
   formatMeasures,
   formatTime,
+  formatTurn,
   isMessageKey,
   listMessage,
   listText,
@@ -284,6 +285,12 @@ describe('translate', () => {
   it('rounds to the shown digits', () => {
     expect(formatNumber('en', 9.999999)).toBe('10');
     expect(formatNumber('de', 1.234)).toBe('1,23');
+  });
+
+  it('labels a turn with its sign, the main turn without one', () => {
+    expect(formatTurn('en', 1)).toBe('+1');
+    expect(formatTurn('en', -2)).toBe('-2');
+    expect(formatTurn('de', 0)).toBe('0');
   });
 });
 

@@ -19,6 +19,14 @@ export function named(name: NameId): Ref {
 }
 
 /**
+ * The reference to an existing point or entity as seen `turn` turns on in the flat of a Surface Sketch: its copy there,
+ * which the kernel makes and keeps; the object itself for turn 0, as in every other sketch.
+ */
+export function turned(name: NameId, turn: number): Ref {
+  return turn === 0 ? named(name) : { type: 'onTurn', name, turn };
+}
+
+/**
  * Collects the operations of one batch.
  *
  * Invariant: every reference `add` returned points to an operation of this batch before any later one.

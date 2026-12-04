@@ -24,19 +24,20 @@ const toSketch: ToSketch = (at: ScreenPoint) => [at.x, -at.y, 0];
 /** The test sketch's first line and its points as drawn by that view. */
 const INDEX: ScreenIndex = {
   points: [
-    { name: 1, screen: { x: 0, y: 0 }, position: [0, 0, 0] },
-    { name: 2, screen: { x: 100, y: 0 }, position: [100, 0, 0] },
+    { name: 1, turn: 0, screen: { x: 0, y: 0 }, position: [0, 0, 0] },
+    { name: 2, turn: 0, screen: { x: 100, y: 0 }, position: [100, 0, 0] },
   ],
   curves: [
     {
       name: LINE_1,
+      turn: 0,
       screen: [
         { x: 0, y: 0 },
         { x: 100, y: 0 },
       ],
     },
   ],
-  midpoints: [{ line: LINE_1, screen: { x: 50, y: 0 }, position: [50, 0, 0] }],
+  midpoints: [{ line: LINE_1, turn: 0, screen: { x: 50, y: 0 }, position: [50, 0, 0] }],
   snapPoints: [],
   labels: [{ constraint: 13, box: { left: 60, top: -30, right: 80, bottom: -20 } }],
   // The origin 50 under point 1, its y axis up the screen.
@@ -59,8 +60,8 @@ describe('snap', () => {
     const twins: ScreenIndex = {
       ...INDEX,
       points: [
-        { name: 7, screen: { x: 30, y: 30 }, position: [30, -30, 0] },
-        { name: 8, screen: { x: 30, y: 30 }, position: [30, -30, 0] },
+        { name: 7, turn: 0, screen: { x: 30, y: 30 }, position: [30, -30, 0] },
+        { name: 8, turn: 0, screen: { x: 30, y: 30 }, position: [30, -30, 0] },
       ],
     };
     expect(snap({ x: 31, y: 30 }, twins, toSketch, null)?.target).toEqual({ kind: 'point', point: 7 });
@@ -120,6 +121,7 @@ const planeModel: ModelPick = (at) => ({ kind: 'plane', name: MODEL.plane, posit
 /** A horizontal curve 200 at the screen row y = 40 from x = -100 to 300, with the sketch's coordinates of that view. */
 const ROW: ScreenCurve = {
   name: 200,
+  turn: 0,
   screen: [
     { x: -100, y: 40 },
     { x: 300, y: 40 },
@@ -303,13 +305,13 @@ describe('snap on the circle of an arc', () => {
   });
 
   it('takes a point on the circle near the image, and passes over one off the circle', () => {
-    const on = { name: 7, screen: { x: 100, y: 0 }, position: [100, 0, 0] as const };
+    const on = { name: 7, turn: 0, screen: { x: 100, y: 0 }, position: [100, 0, 0] as const };
     const onCircle = { ...EMPTY_INDEX, points: [on] };
     expect(snap({ x: 300, y: 2 }, onCircle, toSketch, null, NO_MODEL, options)?.target).toEqual({
       kind: 'point',
       point: 7,
     });
-    const off = { name: 8, screen: { x: 104, y: 0 }, position: [104, 0, 0] as const };
+    const off = { name: 8, turn: 0, screen: { x: 104, y: 0 }, position: [104, 0, 0] as const };
     const offCircle = { ...EMPTY_INDEX, points: [off] };
     expect(snap({ x: 300, y: 2 }, offCircle, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'free' });
   });
@@ -317,6 +319,7 @@ describe('snap on the circle of an arc', () => {
   it('takes where a curve meets the circle, with the position on both', () => {
     const across: ScreenCurve = {
       name: 200,
+      turn: 0,
       screen: [
         { x: 60, y: -300 },
         { x: 60, y: 300 },
@@ -332,6 +335,7 @@ describe('snap on the circle of an arc', () => {
   it('passes over a curve the circle does not meet near the image', () => {
     const away: ScreenCurve = {
       name: 200,
+      turn: 0,
       screen: [
         { x: 150, y: -300 },
         { x: 150, y: 300 },
@@ -525,6 +529,7 @@ describe('hitTest', () => {
       curves: [
         {
           name: LINE_1,
+          turn: 0,
           screen: [
             { x: 0, y: 0 },
             { x: 100, y: 0 },

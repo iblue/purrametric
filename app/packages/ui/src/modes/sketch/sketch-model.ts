@@ -10,8 +10,11 @@ import type {
   SketchEntityView,
   SketchPointView,
   SketchView,
+  TurnView,
 } from '@purrametric/protocol';
 import type { Op, SketchPosition, ViewObject } from '@purrametric/store';
+
+import { turnsShown } from './flat';
 
 /** The geometry of an entity of the sketch as the kernel sends it, on the names of its points. */
 export type ViewGeometry = Revived<SketchEntityView>['geometry'];
@@ -44,6 +47,13 @@ export interface SketchLookup {
    * none for a name that is no such object, e.g. an object of the sketch.
    */
   outside(name: NameId): ViewObject | null;
+  /**
+   * The turns of the flat of a Surface Sketch that are shown, with their motions, the main turn first; the main turn
+   * alone in every other sketch.
+   */
+  readonly turns: readonly Revived<TurnView>[];
+  /** The turn `k` if it is shown, or none. */
+  turn(k: number): Revived<TurnView> | null;
 }
 
 /** No objects outside the sketch. */
@@ -149,6 +159,8 @@ export function lookupSketch(
   const entities = new Map(sketch.entities.map((entity) => [entity.name, entity]));
   const constraints = new Map(sketch.constraints.map((constraint) => [constraint.name, constraint]));
   const derivations = new Map(sketch.derivations.map((derivation) => [derivation.name, derivation]));
+  const turns = turnsShown(sketch);
+  const byTurn = new Map(turns.map((turn) => [turn.turn, turn]));
   return {
     sketch,
     point: (name) => points.get(name) ?? null,
@@ -158,6 +170,8 @@ export function lookupSketch(
     position: (name) => points.get(name)?.position ?? null,
     origin: sketch.origin,
     outside: (name) => (points.has(name) || entities.has(name) ? null : (outside.get(name) ?? null)),
+    turns,
+    turn: (k) => byTurn.get(k) ?? null,
   };
 }
 

@@ -983,7 +983,8 @@ fn laid_on(placement: &SurfacePlacement, state: &crate::State) -> crate::LaidFac
     placement.laid_faces(state, pm_analysis::MeshQuality::new(LAID_QUALITY.0, LAID_QUALITY.1))
 }
 
-/// The area of the triangles of `face` in the flat.
+/// The area of the triangles of `face` in the flat, each of which turns counterclockwise seen from the side the
+/// normal of the Faces faces, as the triangles of the mesh do.
 fn flat_area(face: &crate::LaidFace) -> f64 {
     face.triangles
         .as_chunks::<3>()
@@ -991,7 +992,9 @@ fn flat_area(face: &crate::LaidFace) -> f64 {
         .iter()
         .map(|t| {
             let [a, b, c] = [0, 1, 2].map(|k| face.flat[t[k] as usize]);
-            ((b - a).cross(c - a) / 2.0).abs()
+            let area = (b - a).cross(c - a) / 2.0;
+            assert!(area > -1e-12, "a triangle turns clockwise in the flat: {area}");
+            area
         })
         .sum()
 }
@@ -1054,6 +1057,9 @@ fn faces_joined_inside_the_main_turn_are_laid_beside_each_other_with_their_edges
         .expect("the three Faces lie flat");
     let laid = laid_on(&placement, state);
     assert_eq!(laid.faces.len(), 3);
+    for face in &laid.faces {
+        assert!(flat_area(face) > 0.0);
+    }
     // Two Edges join the round to the lid and to the side, each drawn once; the flat does not go around.
     assert_eq!(laid.joins.len(), 2, "{:?}", laid.joins.len());
     assert!(laid.cuts.is_empty());

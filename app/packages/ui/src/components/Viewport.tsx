@@ -27,6 +27,7 @@ import { fieldBasePlanes, placementCommands, SPEC_NAMES } from '../features/regi
 import { pickableIn } from '../features/pages';
 import { MODES } from '../modes/registry';
 import { SketchComb } from '../modes/sketch/sketch-comb';
+import { flatView } from '../modes/sketch/flat';
 import { framePlanesAsBase, isCurveEntity, lookupSketch } from '../modes/sketch/sketch-model';
 import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
@@ -119,6 +120,13 @@ function useViewerState(viewer: Viewer | null) {
   const hover = useAppState((state) => state.hover);
   const hoverReference = useAppState((state) => state.hoverReference);
   const views = useAppState((state) => state.views);
+  const flat = useAppState((state) => state.flat);
+  // An open Surface Sketch is drawn unwrapped: its Faces lie in the flat, in the plane of the sketch, in place of what
+  // the sketch builds on.
+  const shownViews = useMemo(
+    () => (mode.kind === 'sketch' && flat ? { ...views, Base: flatView(views.Base, flat.laid, flat.frame) } : views),
+    [mode.kind, flat, views],
+  );
   const part = useAppState((state) => state.part);
   const names = useAppState((state) => state.names);
   const sketch = useAppState((state) => state.sketch);
@@ -138,8 +146,8 @@ function useViewerState(viewer: Viewer | null) {
     viewer?.setErrorMarkers(errors.flatMap((error) => (error.position === null ? [] : [error.position])));
   }, [viewer, errors]);
   useEffect(() => {
-    viewer?.setModelViews(views);
-  }, [viewer, views]);
+    viewer?.setModelViews(shownViews);
+  }, [viewer, shownViews]);
   useEffect(() => {
     viewer?.setActiveView(activeView(mode));
     viewer?.setPickView(mode.kind === 'editFeature' ? mode.draft.reference : null);

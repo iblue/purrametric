@@ -482,18 +482,18 @@ impl SessionState {
                 Arc::make_mut(&mut open.history).push(sketch);
                 open.dragged = None;
                 open.previewed = None;
-                Ok(self.sketch_body(&created, true, Vec::new(), writer))
+                Ok(self.sketch_body(&created, true, false, Vec::new(), writer))
             }
             RequestBody::PreviewSketch { ops } => {
                 let (sketch, created) = self.edited_sketch(ops)?;
                 let open = self.open()?;
                 open.dragged = None;
                 open.previewed = Some(sketch);
-                Ok(self.sketch_body(&created, true, Vec::new(), writer))
+                Ok(self.sketch_body(&created, true, false, Vec::new(), writer))
             }
             RequestBody::EndSketchPreview => {
                 self.open()?.previewed = None;
-                Ok(self.sketch_body(&[], true, Vec::new(), writer))
+                Ok(self.sketch_body(&[], true, false, Vec::new(), writer))
             }
             RequestBody::DragSketch { point, target } => {
                 let point = known(*point, &self.names)?;
@@ -503,7 +503,7 @@ impl SessionState {
                 let target = pm_numerics::Vec3::from(*target);
                 let dragged = open.shown().drag(&point, target).map_err(Refusal::Sketch)?;
                 open.dragged = Some(dragged);
-                Ok(self.sketch_body(&[], false, Vec::new(), writer))
+                Ok(self.sketch_body(&[], false, false, Vec::new(), writer))
             }
             RequestBody::DragSketchEntity { entity, grab, target } => {
                 let entity = known(*entity, &self.names)?;
@@ -518,7 +518,7 @@ impl SessionState {
                     .map_err(Refusal::Sketch)?;
                 let dragged = open.shown().drag_pulls(&pulls).map_err(Refusal::Sketch)?;
                 open.dragged = Some(dragged);
-                Ok(self.sketch_body(&[], false, Vec::new(), writer))
+                Ok(self.sketch_body(&[], false, false, Vec::new(), writer))
             }
             RequestBody::EndDrag => {
                 let open = self.open()?;
@@ -526,7 +526,7 @@ impl SessionState {
                     let (sketch, _) = dragged.edit(&[]).map_err(Refusal::Sketch)?;
                     Arc::make_mut(&mut open.history).push(sketch);
                 }
-                Ok(self.sketch_body(&[], true, Vec::new(), writer))
+                Ok(self.sketch_body(&[], true, false, Vec::new(), writer))
             }
             RequestBody::UndoSketch => {
                 let open = self.open()?;
@@ -535,7 +535,7 @@ impl SessionState {
                 Arc::make_mut(&mut open.history)
                     .undo()
                     .ok_or(Refusal::WrongState("SketchCanUndo"))?;
-                Ok(self.sketch_body(&[], true, Vec::new(), writer))
+                Ok(self.sketch_body(&[], true, false, Vec::new(), writer))
             }
             RequestBody::RedoSketch => {
                 let open = self.open()?;
@@ -544,7 +544,7 @@ impl SessionState {
                 Arc::make_mut(&mut open.history)
                     .redo()
                     .ok_or(Refusal::WrongState("SketchCanRedo"))?;
-                Ok(self.sketch_body(&[], true, Vec::new(), writer))
+                Ok(self.sketch_body(&[], true, false, Vec::new(), writer))
             }
             RequestBody::FinishSketch { quality } => {
                 let quality = mesh_quality(*quality)?;
@@ -948,10 +948,11 @@ impl SessionState {
             &mut self.names,
             writer,
         );
-        Ok(self.sketch_body(&[], true, vec![base], writer))
+        Ok(self.sketch_body(&[], true, true, vec![base], writer))
     }
 
-    /// The reply with the open sketch as the UI draws it.
+    /// The reply with the open sketch as the UI draws it, with its regions if `regions` and the Faces of a Surface
+    /// Sketch laid into the flat if `laid`: when the sketch opens, since they do not change while it is open.
     ///
     /// # Preconditions
     /// A sketch is open.
@@ -959,6 +960,7 @@ impl SessionState {
         &mut self,
         created: &[Vec<Name>],
         regions: bool,
+        laid: bool,
         views: Vec<ModelView>,
         writer: &mut EnvelopeWriter,
     ) -> ReplyBody {
@@ -972,7 +974,10 @@ impl SessionState {
             can_undo: open.history.has_previous(),
             can_redo: open.history.has_next(),
             revision: open.history.revision(),
-            surface: open.faces.as_ref().map(|faces| (&*faces.placement, &*faces.laid)),
+            surface: open
+                .faces
+                .as_ref()
+                .map(|faces| (&*faces.placement, laid.then_some(&*faces.laid))),
         };
         ReplyBody::Sketch {
             sketch: Box::new(sketch_view(open.shown(), parts, &mut self.names, writer)),

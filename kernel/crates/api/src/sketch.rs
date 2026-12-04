@@ -25,7 +25,7 @@ use pm_protocol::feature::BasePlane;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint, SketchPieceView};
 use pm_protocol::sketch::{
     BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate,
-    DimensionGeometryView, DimensionView, EntitySpec, FrameView, LaidFaceView, RegionView, ShapeSpec,
+    DimensionGeometryView, DimensionView, EntitySpec, FrameView, LaidFaceView, LaidFacesView, RegionView, ShapeSpec,
     SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef,
     SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec,
     SurfaceSketchView, TurnCopyView, TurnView,
@@ -1595,8 +1595,8 @@ pub struct SketchViewParts<'a> {
     pub can_redo: bool,
     /// The revision of the sketch's history.
     pub revision: u32,
-    /// For a Surface Sketch, the placement on its Faces and the Faces laid into the flat.
-    pub surface: Option<(&'a SurfacePlacement, &'a LaidFaces)>,
+    /// For a Surface Sketch, the placement on its Faces, and the Faces laid into the flat where they are sent.
+    pub surface: Option<(&'a SurfacePlacement, Option<&'a LaidFaces>)>,
 }
 
 /// The open sketch as the UI draws it, in the sketch's coordinates, its curves and regions at the default quality; for
@@ -1699,37 +1699,39 @@ pub fn sketch_view(
     }
 }
 
-/// What the view of a Surface Sketch adds (`SurfaceSketchView`): its Faces laid into the flat, and the turns shown
+/// What the view of a Surface Sketch adds (`SurfaceSketchView`): its Faces laid into the flat where given, and the turns
+/// shown
 /// around the sketch, whose box in the flat is `content` ([`Turns::shown`]), each with its motion, its label
 /// ([`Turns::label`]) and, with turns about a point, the outline of its sector ([`Turns::sector_outline`]) and the cut
 /// out to the farthest point of the sketch and the Faces from the centre, where every turn ends.
 ///
 /// # Cost
-/// The copying of the laid Faces into the envelope, and O(1) per turn shown.
+/// The copying of the laid Faces into the envelope where given, and O(1) per turn shown.
 fn surface_view(
     placement: &SurfacePlacement,
-    laid: &LaidFaces,
+    laid: Option<&LaidFaces>,
     content: &Box2,
     names: &mut NameTable,
     writer: &mut EnvelopeWriter,
 ) -> SurfaceSketchView {
     let flattening = placement.flattening();
     let (turns, extent) = (flattening.turns(), flattening.extent());
-    let mut polyline = |points: &[Vec2]| writer.push_f32(&flat_xy(points));
-    let joins = laid.joins.iter().map(|j| polyline(j)).collect();
-    let cuts = laid.cuts.iter().map(|c| polyline(c)).collect();
-    let faces = laid
-        .faces
-        .iter()
-        .map(|face| LaidFaceView {
-            face: names.id(&placement.faces()[face.face].name),
-            flat: writer.push_f32(&flat_xy(&face.flat)),
-            positions: writer.push_f32(&flat(&face.points, None)),
-            normals: writer.push_f32(&flat(&face.normals, None)),
-            triangles: writer.push_u32(&face.triangles),
-            outline: face.outline.iter().map(|chain| writer.push_u32(chain)).collect(),
-        })
-        .collect();
+    let laid = laid.map(|laid| LaidFacesView {
+        faces: laid
+            .faces
+            .iter()
+            .map(|face| LaidFaceView {
+                face: names.id(&placement.faces()[face.face].name),
+                flat: writer.push_f32(&flat_xy(&face.flat)),
+                positions: writer.push_f32(&flat(&face.points, None)),
+                normals: writer.push_f32(&flat(&face.normals, None)),
+                triangles: writer.push_u32(&face.triangles),
+                outline: face.outline.iter().map(|chain| writer.push_u32(chain)).collect(),
+            })
+            .collect(),
+        joins: laid.joins.iter().map(|j| writer.push_f32(&flat_xy(j))).collect(),
+        cuts: laid.cuts.iter().map(|c| writer.push_f32(&flat_xy(c))).collect(),
+    });
     let drawn = content.union(&extent);
     // Rotations keep the distance from the centre, so every turn of what is drawn lies within this radius.
     let reach = turns.cut().map(|(center, direction)| {
@@ -1757,9 +1759,7 @@ fn surface_view(
         })
         .collect();
     SurfaceSketchView {
-        faces,
-        joins,
-        cuts,
+        laid,
         turns: shown,
         cut: reach.map(|(center, direction, radius)| [center.into(), (center + direction * radius).into()]),
         face_count: placement.faces().len() as u32,

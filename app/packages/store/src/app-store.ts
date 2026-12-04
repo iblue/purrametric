@@ -51,6 +51,7 @@ import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { dragQuality, fineQuality } from './mesh-quality';
 import { isTopologyOf, sketchProfile } from './views';
+import { keptFlat, type OpenFlat } from './surface-sketch';
 
 /** The replace tag of previews: a newer preview, or the end of the preview, supersedes one still waiting. */
 export const PREVIEW_TAG = 'preview';
@@ -134,6 +135,11 @@ export interface AppState {
   readonly mode: Mode;
   /** The open sketch, while the mode is `sketch`. */
   readonly sketch: Revived<SketchView> | null;
+  /**
+   * The flat of the open Surface Sketch, kept from the reply that opened it (the kernel sends its laid Faces only then);
+   * none without an open sketch that lies on Faces.
+   */
+  readonly flat: OpenFlat | null;
   /** Messages for the user, oldest first. */
   readonly notices: readonly Notice[];
   readonly requestLog: readonly RequestLogEntry[];
@@ -463,6 +469,7 @@ const INITIAL_STATE: AppState = {
   hoverReference: false,
   mode: MODEL_MODE,
   sketch: null,
+  flat: null,
   notices: [],
   requestLog: [],
   inspection: null,
@@ -565,6 +572,7 @@ export function createApp(dependencies: AppDependencies): App {
       hoverReference: false,
       mode: MODEL_MODE,
       sketch: null,
+      flat: null,
       part: null,
       inspection: null,
       evaluations: NO_EVALUATIONS,
@@ -814,7 +822,14 @@ export function createApp(dependencies: AppDependencies): App {
 
   /** Returns to the model: no sketch, no page, nothing selected or hovered. */
   const toModel = () => {
-    store.setState({ mode: MODEL_MODE, sketch: null, selection: [], hover: null, hoverReference: false });
+    store.setState({
+      mode: MODEL_MODE,
+      sketch: null,
+      flat: null,
+      selection: [],
+      hover: null,
+      hoverReference: false,
+    });
   };
 
   /** Replaces the part by `content`, which becomes `document`, and tells the user it opened. */
@@ -864,6 +879,7 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({
       mode: { kind: 'sketch', feature },
       sketch: outcome.body.sketch,
+      flat: keptFlat(outcome.body.sketch),
       selection: [],
       hover: null,
       hoverReference: false,

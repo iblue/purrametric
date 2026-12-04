@@ -936,13 +936,9 @@ pub struct SketchView {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SurfaceSketchView {
-    /// The Faces, each laid into the flat on the main turn.
-    pub faces: Vec<LaidFaceView>,
-    /// The Edges between two Faces that lie on each other inside the main turn, drawn solid: `x, y` per point of the
-    /// flat.
-    pub joins: Vec<F32Buffer>,
-    /// Where the main turn ends and the next one begins, drawn dashed: `x, y` per point of the flat.
-    pub cuts: Vec<F32Buffer>,
+    /// The Faces laid into the flat, sent with the reply that opens the sketch and only then: they do not change while
+    /// it is open, and the UI keeps them until it closes.
+    pub laid: Option<LaidFacesView>,
     /// The turns shown, in increasing order, the main turn 0 among them: as far as the sketch reaches and one more on
     /// each side, or with turns about a point up to the cut.
     pub turns: Vec<TurnView>,
@@ -955,6 +951,20 @@ pub struct SurfaceSketchView {
     pub largest_strain: f64,
     /// Whether the flat goes around: the Faces form a band, and the flat repeats in turns.
     pub goes_around: bool,
+}
+
+/// The Faces of a Surface Sketch laid into the flat on its main turn.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LaidFacesView {
+    /// The Faces, each laid into the flat on the main turn.
+    pub faces: Vec<LaidFaceView>,
+    /// The Edges between two Faces that lie on each other inside the main turn, drawn solid: `x, y` per point of the
+    /// flat.
+    pub joins: Vec<F32Buffer>,
+    /// Where the main turn ends and the next one begins, drawn dashed: `x, y` per point of the flat.
+    pub cuts: Vec<F32Buffer>,
 }
 
 /// A Face of a Surface Sketch laid into the flat on the main turn: its mesh, with the point in the flat and the point on

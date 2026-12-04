@@ -140,6 +140,7 @@ describe('directionsAt on a point kept on a curve', () => {
 /** A row of the screen as a curve. */
 const row = (name: number, y: number) => ({
   name,
+  turn: 0,
   screen: [
     { x: 0, y },
     { x: 100, y },
@@ -197,7 +198,7 @@ describe('nearestLines', () => {
   });
 
   it('passes over a curve that is no line, and one not on the screen', () => {
-    const curves = [row(9999, 5), { name: 1, screen: [null, null] }];
+    const curves = [row(9999, 5), { name: 1, turn: 0, screen: [null, null] }];
     expect(nearestLines(curves, { x: 50, y: 0 }, lines)).toEqual([]);
   });
 });

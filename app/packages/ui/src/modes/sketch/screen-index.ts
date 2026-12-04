@@ -7,6 +7,11 @@ import { nearestOnScreen, type ScreenPoint, screenDistance, segmentParameter } f
 /** A point of the sketch on the screen. */
 export interface ScreenSketchPoint {
   readonly name: NameId;
+  /**
+   * The turn of the flat of a Surface Sketch on which it is drawn: 0 for the point itself, k for its copy k turns on
+   * (`position` is that of the copy); 0 in every other sketch.
+   */
+  readonly turn: number;
   readonly screen: ScreenPoint;
   readonly position: SketchPosition;
 }
@@ -14,6 +19,8 @@ export interface ScreenSketchPoint {
 /** An entity's polyline on the screen. */
 export interface ScreenCurve {
   readonly name: NameId;
+  /** The turn on which it is drawn, as for `ScreenSketchPoint`. */
+  readonly turn: number;
   /** The positions of its polyline; none where a point lies behind the camera, which breaks the curve. */
   readonly screen: readonly (ScreenPoint | null)[];
   /**
@@ -26,6 +33,8 @@ export interface ScreenCurve {
 /** The middle of a line on the screen. */
 export interface ScreenMidpoint {
   readonly line: NameId;
+  /** The turn on which it is drawn, as for `ScreenSketchPoint`. */
+  readonly turn: number;
   readonly screen: ScreenPoint;
   readonly position: SketchPosition;
 }
@@ -62,7 +71,11 @@ export interface ScreenOrigin {
   readonly ends: readonly ScreenPoint[];
 }
 
-/** The sketch as drawn in the last frame. */
+/**
+ * The sketch as drawn in the last frame. The entries of the main turn of a Surface Sketch come before those of its other
+ * turns, so that where a copy lies on an object, the object is found as itself (the searches take the first entry at
+ * equal distance).
+ */
 export interface ScreenIndex {
   readonly points: readonly ScreenSketchPoint[];
   readonly curves: readonly ScreenCurve[];

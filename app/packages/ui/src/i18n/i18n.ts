@@ -75,6 +75,17 @@ export function formatNumber(locale: Locale, value: number): string {
 }
 
 /**
+ * Formats a number of turns of the flat of a Surface Sketch for a language, with its sign as the label of a turn shows
+ * it (e.g. +1, −1).
+ *
+ * # Preconditions
+ * `turn` is a whole number.
+ */
+export function formatTurn(locale: Locale, turn: number): string {
+  return new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }).format(turn);
+}
+
+/**
  * Formats a moment for a language: its date, and its time to the minute, in the time zone of the browser.
  *
  * # Preconditions

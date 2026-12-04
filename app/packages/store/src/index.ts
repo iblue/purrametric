@@ -143,7 +143,9 @@ export {
   SketchBatch,
   type SketchOpResult,
   type SketchPosition,
+  turned,
 } from './sketch-batch';
+export type { OpenFlat } from './surface-sketch';
 export {
   bodyOfFace,
   isTopologyOf,

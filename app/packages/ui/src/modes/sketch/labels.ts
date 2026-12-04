@@ -1,7 +1,7 @@
 // The texts of the sketch in a language: the names of the kinds of constraints, and the values of dimensions with their
 // units, which the sketch painter writes.
 import { displayValue } from '../../features/expression';
-import { type Locale, type MessageKey, translate } from '../../i18n/i18n';
+import { formatTurn, type Locale, type MessageKey, translate } from '../../i18n/i18n';
 import { unitOf, type ValueConstraint } from './dimensions';
 import type { ViewConstraint } from './sketch-model';
 import type { SketchLabels } from './painter';
@@ -90,5 +90,6 @@ export function sketchLabels(locale: Locale): SketchLabels {
         value: displayValue(unitOf(constraint.type), constraint.value),
       }),
     workPlane: (plane) => translate(locale, `sketch.workPlane.${plane}`),
+    turn: (turn) => formatTurn(locale, turn),
   };
 }

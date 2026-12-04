@@ -9849,11 +9849,15 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
     let surface = opened.surface.as_ref().expect("a Surface Sketch adds its Faces");
     assert_eq!((surface.face_count, surface.goes_around), (1, true));
     assert_eq!(surface.largest_strain, 0.0, "a cylinder unrolls");
-    assert_eq!(surface.faces.len(), 1);
-    assert_eq!(surface.faces[0].face, mantle);
+    let laid = surface
+        .laid
+        .as_ref()
+        .expect("the reply that opens the sketch lays its Faces");
+    assert_eq!(laid.faces.len(), 1);
+    assert_eq!(laid.faces[0].face, mantle);
     // Every corner has a point in the flat and one on the mantle; the triangles of the flat hold the area of the
     // mantle once.
-    let face = &header["result"]["body"]["sketch"]["surface"]["faces"][0];
+    let face = &header["result"]["body"]["sketch"]["surface"]["laid"]["faces"][0];
     let flat = f32s(&envelope, &face["flat"]);
     let positions = f32s(&envelope, &face["positions"]);
     assert_eq!(flat.len() / 2, positions.len() / 3);
@@ -9868,7 +9872,7 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
     let triangles = face["triangles"]["len"].as_u64().expect("a buffer");
     assert!(triangles > 0 && triangles % 3 == 0);
     // The main turn ends twice, along the height of the mantle; no Edge joins it to itself inside.
-    assert_eq!((surface.cuts.len(), surface.joins.len()), (2, 0));
+    assert_eq!((laid.cuts.len(), laid.joins.len()), (2, 0));
     // The turns: the main one as it is, and beside it as far as the sketch reaches and one more on each side, each
     // labelled at its middle; a cylinder has no cut.
     let numbers: Vec<i32> = surface.turns.iter().map(|t| t.turn).collect();
@@ -9905,4 +9909,6 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
     let surface = drawn.surface.as_ref().expect("still a Surface Sketch");
     let farther: Vec<i32> = surface.turns.iter().map(|t| t.turn).collect();
     assert_eq!(farther, [-2, -1, 0, 1, 2, 3, 4]);
+    // The laid Faces came with the opening; the edit does not send them again.
+    assert_eq!(surface.laid, None);
 }

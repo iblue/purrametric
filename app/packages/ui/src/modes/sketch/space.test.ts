@@ -102,10 +102,11 @@ describe('the snap in space', () => {
   const noAxis: SpaceOptions = { axisAt: () => null, onAxis: () => null };
   const index: ScreenIndex = {
     ...EMPTY_INDEX,
-    points: [{ name: 1, screen: { x: 0, y: 0 }, position: [0, 0, 7] }],
+    points: [{ name: 1, turn: 0, screen: { x: 0, y: 0 }, position: [0, 0, 7] }],
     curves: [
       {
         name: 5,
+        turn: 0,
         screen: [
           { x: 100, y: -50 },
           { x: 100, y: 50 },

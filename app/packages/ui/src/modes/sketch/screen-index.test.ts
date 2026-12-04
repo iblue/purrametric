@@ -6,6 +6,7 @@ const NO_CURVES: ScreenIndex = { points: [], curves: [], midpoints: [], snapPoin
 
 const lineAt = (name: number, y: number) => ({
   name,
+  turn: 0,
   screen: [
     { x: 0, y },
     { x: 10, y },
@@ -15,9 +16,9 @@ const lineAt = (name: number, y: number) => ({
 describe('nearest', () => {
   it('takes the nearest within the distance, the first at equal distance', () => {
     const items = [
-      { name: 1, screen: { x: 4, y: 0 } },
-      { name: 2, screen: { x: 0, y: 2 } },
-      { name: 3, screen: { x: 0, y: 2 } },
+      { name: 1, turn: 0, screen: { x: 4, y: 0 } },
+      { name: 2, turn: 0, screen: { x: 0, y: 2 } },
+      { name: 3, turn: 0, screen: { x: 0, y: 2 } },
     ];
     expect(nearest(items, { x: 0, y: 0 }, 5)?.name).toBe(2);
     expect(nearest(items, { x: 0, y: 0 }, 1)).toBeNull();
