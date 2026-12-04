@@ -7,6 +7,7 @@ import type {
   AnalysisMarks,
   AxisLabels,
   FaceAnalysis,
+  FaceHit,
   BasePlaneLabels,
   CameraState,
   CreateViewer,
@@ -49,7 +50,7 @@ import { addScaled, scale } from './math/vec3';
 import { check } from './bug';
 import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
-import { occluded, pick } from './pick/picking';
+import { faceAt, occluded, pick } from './pick/picking';
 import { normalizedSection } from './scene/section';
 import { keepingValues, normalizedAnalysis } from './render/face-analysis';
 import { expandCornerValues } from './scene/corner-values';
@@ -345,6 +346,12 @@ class ViewerImpl implements Viewer {
       this.displayStyle !== 'wireframe',
       this.section,
     );
+  }
+
+  faceAt(at: ScreenPoint): FaceHit | null {
+    const pose = this.currentPose();
+    const camera = { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) };
+    return faceAt(this.scene.pickingGeometry(), camera, at, this.section);
   }
 
   project(point: Vec3, frame?: Revived<FrameView>): ScreenPoint | null {

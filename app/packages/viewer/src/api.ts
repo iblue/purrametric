@@ -84,6 +84,17 @@ export interface ModelHit {
   readonly point: Vec3;
 }
 
+/**
+ * A face under the pointer, whatever is pickable: the point hit and the triangle of the face's mesh it lies in, by its
+ * place among the triangles of the mesh the view was given (three corner indices each).
+ */
+export interface FaceHit {
+  readonly name: NameId;
+  /** The point hit, in world coordinates. */
+  readonly point: Vec3;
+  readonly triangle: number;
+}
+
 /** A base plane under the pointer. Base planes are values of the kernel, not objects with names. */
 export interface BasePlaneHit {
   readonly kind: 'basePlane';
@@ -586,6 +597,15 @@ export interface Viewer {
   setPickable(kinds: readonly PickKind[]): void;
   /** The pickable object under a screen position, nearest to the camera, or none. */
   pick(at: ScreenPoint): PickHit | null;
+  /**
+   * The face under a screen position, nearest to the camera, as the view shows it (a section cuts it as it cuts the
+   * view), whatever is pickable, with the triangle of its mesh; none where no face lies there. The sketcher finds the
+   * pointer on the Faces of a Surface Sketch with it.
+   *
+   * # Cost
+   * O(t) for the t triangles of the faces whose boxes the ray passes.
+   */
+  faceAt(at: ScreenPoint): FaceHit | null;
   /**
    * The point where the ray through a screen position meets the plane z = 0 of a frame, in the frame's coordinates
    * (z = 0), or none if the ray is parallel to the plane. The sketcher turns pointer positions into sketch coordinates

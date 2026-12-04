@@ -2,13 +2,15 @@ import type { OverlayContext } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
-import { hoveredNames, insidePolygon, paintSketch, type SketchLabels } from './painter';
+import { hoveredNames, paintSketch, type SketchLabels } from './painter';
+import { insidePolygon } from './projection';
 import { boxesOverlap } from './screen-index';
 import { translate } from '../../i18n/i18n';
 import { sketchLabels } from './labels';
 import { LAID_SQUARE, RATIO, RATIO_SKETCH, SURFACE_SKETCH, TEST_SKETCH } from './sketch.fixture';
 import type { Snap, SnapTarget } from './snap';
 import { NO_PREVIEW } from './tools';
+import { Wrapping } from './wrap';
 
 /** The context of the tests: every method does nothing, and a text has no width. */
 const SILENT_CONTEXT = silentContext({ measureText: () => ({ width: 0 }) });
@@ -38,6 +40,7 @@ function indexOf(previewed: boolean) {
     workPlane: null,
     facing: [0, 0, 1],
     laid: null,
+    wrapped: null,
   });
 }
 
@@ -58,6 +61,7 @@ describe('paintSketch', () => {
       workPlane: null,
       facing: [0, 0, 1],
       laid: null,
+      wrapped: null,
     });
     expect(index.snapPoints).toEqual([{ offered, turn: 0, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
   });
@@ -80,6 +84,7 @@ describe('paintSketch', () => {
       workPlane: null,
       facing: [0, 0, 1],
       laid: null,
+      wrapped: null,
     });
     expect(index.snapPoints).toEqual([{ offered, turn: 0, screen: { x: 10, y: 4 }, position: [3, 4, 0] }]);
   });
@@ -122,6 +127,7 @@ describe('paintSketch', () => {
           workPlane: { plane: 'yz', at: [1, 5, 0] },
           facing: [0, 0, 1],
           laid: null,
+          wrapped: null,
         }),
       ).not.toThrow();
     }
@@ -167,6 +173,7 @@ describe('the labels of constraints', () => {
       workPlane: null,
       facing: [0, 0, 1],
       laid: null,
+      wrapped: null,
     });
     expect(labels.map((label) => label.constraint)).toEqual([13, 14, 15, 16]);
     for (const [i, a] of labels.entries()) {
@@ -208,6 +215,7 @@ describe('a distance ratio', () => {
         workPlane: null,
         facing: [0, 0, 1],
         laid: null,
+        wrapped: null,
       },
     );
     expect(texts).toContain(translate('en', 'dimension.ratio', { value: 0.5 }));
@@ -232,6 +240,44 @@ describe('hoveredNames', () => {
   });
 });
 
+/**
+ * The Faces of the Surface Sketch of the tests laid as `LAID_SQUARE` is, lying 100 above the plane z = 0 under their
+ * places in the flat, so that the view, which looks down z, shows a point on them where the flat has it.
+ */
+const SQUARE_ABOVE = Wrapping.of({
+  ...LAID_SQUARE,
+  faces: LAID_SQUARE.faces.map((face) => ({
+    ...face,
+    positions: new Float32Array([-5, -5, 100, 15, -5, 100, 15, 5, 100, -5, 5, 100]),
+  })),
+});
+
+/** The screen index of the Surface Sketch of the tests drawn wrapped with the pointer at `place`, and the texts. */
+function wrappedIndex(place: readonly [number, number, number]) {
+  const texts: string[] = [];
+  const context = silentContext({ measureText: () => ({ width: 0 }), fillText: (text: string) => texts.push(text) });
+  const index = paintSketch(
+    { ...OVERLAY, context },
+    {
+      sketch: SURFACE_SKETCH,
+      frame: SURFACE_SKETCH.frame,
+      selection: new Set(),
+      hover: null,
+      preview: NO_PREVIEW,
+      labels: sketchLabels('en'),
+      originShown: true,
+      snapPoints: [],
+      snap: null,
+      grid: null,
+      workPlane: null,
+      facing: [0, 0, 1],
+      laid: LAID_SQUARE,
+      wrapped: { wrapping: SQUARE_ABOVE, place, occluded: () => false },
+    },
+  );
+  return { index, texts };
+}
+
 /** The screen index of the Surface Sketch of the tests, and the texts written. */
 function surfaceIndex() {
   const texts: string[] = [];
@@ -252,6 +298,7 @@ function surfaceIndex() {
       workPlane: null,
       facing: [0, 0, 1],
       laid: LAID_SQUARE,
+      wrapped: null,
     },
   );
   return { index, texts };
@@ -266,6 +313,34 @@ describe('a Surface Sketch', () => {
     expect(points.filter(({ turn }) => turn === 1).map(({ name }) => name)).toEqual([50, 1, 2, 3, 5]);
     expect(points.find(({ name, turn }) => name === 2 && turn === 1)?.position).toEqual([50, 0, 0]);
     expect(points.find(({ name, turn }) => name === 2 && turn === -1)?.screen).toEqual({ x: -30, y: 0 });
+  });
+
+  it('draws wrapped each object once on the Faces, found as its copy nearest the pointer, and nothing beyond them', () => {
+    const { index, texts } = wrappedIndex([0, 0, 0]);
+    // The points from x = −5 to 15 lie on the Faces; those from x = 20 on lie beyond them on every turn shown.
+    expect(index.points.map(({ name, turn }) => [name, turn])).toEqual([
+      [50, 0],
+      [1, 0],
+      [2, 0],
+      [3, 0],
+      [5, 0],
+    ]);
+    expect(index.points.find(({ name }) => name === 2)?.screen).toEqual({ x: 10, y: 0 });
+    expect(index.curves.filter(({ name }) => name === 1000).map(({ turn }) => turn)).toEqual([0]);
+    // The turns of the flat are not drawn: their labels are not written.
+    expect(texts).not.toContain(sketchLabels('en').turn(1));
+    expect(surfaceIndex().texts).toContain(sketchLabels('en').turn(1));
+  });
+
+  it('finds wrapped what lies on the Faces as its copy on the turn the pointer went to', () => {
+    const { index } = wrappedIndex([42, 0, 0]);
+    const point = index.points.find(({ name }) => name === 2);
+    expect(point?.turn).toBe(1);
+    expect(point?.position).toEqual([50, 0, 0]);
+    expect(point?.screen).toEqual({ x: 10, y: 0 });
+    const line = index.curves.find(({ name }) => name === 1000);
+    expect(line?.turn).toBe(1);
+    expect(line?.positions?.[0]).toEqual([40, 0, 0]);
   });
 
   it('indexes the main turn first, so that an object is found as itself where a copy lies on it', () => {

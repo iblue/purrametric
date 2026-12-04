@@ -1,7 +1,7 @@
 // What lies under the pointer: points, vertices, sketch curves, construction curves and edges by their distance on
 // screen, faces, regions and planes by the ray through the pointer. Thin objects come before the surfaces they lie on,
 // so that a pointer near an edge takes the edge rather than the face beside it.
-import type { PickHit, PickKind, ScreenPoint, Section, Vec3 } from '../api';
+import type { FaceHit, PickHit, PickKind, ScreenPoint, Section, Vec3 } from '../api';
 import { element } from '../bug';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, ScreenProjection, screenRay } from '../camera/camera';
@@ -63,10 +63,14 @@ export interface PickCamera {
   readonly reach: number;
 }
 
-/** The nearest mesh the ray hits, with the hit's parameter along the ray, and whether the ray meets its back there. */
+/**
+ * The nearest mesh the ray hits, with the hit's parameter along the ray, the triangle it hits (its place among the
+ * mesh's triangles), and whether the ray meets its back there.
+ */
 export interface MeshHit<M extends MeshShape> {
   readonly mesh: M;
   readonly t: number;
+  readonly triangle: number;
   readonly back: boolean;
 }
 
@@ -121,7 +125,7 @@ export function nearestMeshHit<M extends MeshShape>(
     element(triangles, bestTriangle + 1),
     element(triangles, bestTriangle + 2),
   );
-  return { mesh: best, t: bestT, back };
+  return { mesh: best, t: bestT, triangle: bestTriangle / 3, back };
 }
 
 /**
@@ -418,6 +422,31 @@ export function pick(
       : { kind: 'plane', name: owner.name, point };
   }
   return surface?.hit ?? null;
+}
+
+/**
+ * The face of `geometry` nearest to the camera under a screen position, as `pick` takes faces (what `section`, with a
+ * unit normal, cuts away is not taken, and a cap is seen at its plane), whatever kinds are pickable: with the point hit
+ * and the triangle of its mesh the ray meets. None where no face lies under the position.
+ *
+ * # Cost
+ * O(t) for the t triangles of the faces whose boxes the ray passes.
+ */
+export function faceAt(
+  geometry: ViewGeometry | null,
+  camera: PickCamera,
+  at: ScreenPoint,
+  section: Section | null,
+): FaceHit | null {
+  if (geometry === null) {
+    return null;
+  }
+  const ray = screenRay(camera.pose, camera.viewport, camera.reach, at);
+  const tolerance = occlusionTolerance(pixelSize(camera.pose, camera.viewport));
+  const hit = nearestMeshHit(ray, geometry.faces, (t) => keeps(section, pointOnRay(ray, t), tolerance));
+  return hit === null
+    ? null
+    : { name: hit.mesh.name, point: pointOnRay(ray, seenAt(hit, ray, section)), triangle: hit.triangle };
 }
 
 /**

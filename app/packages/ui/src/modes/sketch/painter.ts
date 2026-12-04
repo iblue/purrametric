@@ -13,15 +13,22 @@ import type {
   SketchView,
   SnapPointView,
   SurfaceSketchView,
-  TurnView,
 } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import { emphasisCssColor, ORIGIN_COLOR, paintOriginAxes, strokeScreenPath, vec3 } from '@purrametric/viewer/api';
-import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
+import type { OverlayContext, ScreenPoint, Vec3 } from '@purrametric/viewer/api';
 
 import { BADGE_SIZE, constraintSymbol, drawBadge, inferenceSymbol } from './badges';
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
 import { onTurn, turnsShown } from './flat';
+import {
+  clipOnScreen,
+  insidePolygon,
+  planeProjection,
+  type Project,
+  type SketchDrawing,
+  wrappedProjection,
+} from './projection';
 import { isDimension, type ValueConstraint } from './dimensions';
 import { gridLines, gridStep, type PlaneBounds } from './grid';
 import { constrainedNames, type ViewConstraint } from './sketch-model';
@@ -39,6 +46,7 @@ import type {
 import type { Snap, SnapTarget } from './snap';
 import { inPlane, type WorkPlane, workPlaneAt } from './space';
 import type { ToolPreview } from './tools';
+import type { Wrapping } from './wrap';
 
 /**
  * Colours of the sketch, as in common sketchers: blue is under-defined, black fully defined, purple taken from the
@@ -155,6 +163,18 @@ export interface SketchPaint {
    * another sketch.
    */
   readonly laid: Revived<LaidFacesView> | null;
+  /** For a Surface Sketch drawn wrapped, how it lies on its Faces; none for a sketch drawn in its plane. */
+  readonly wrapped: WrappedPaint | null;
+}
+
+/** A Surface Sketch drawn wrapped on its Faces (see `wrappedProjection`). */
+export interface WrappedPaint {
+  /** Its Faces laid into the flat. */
+  readonly wrapping: Wrapping;
+  /** The place of the pointer in the flat, whose turn each object is found on: the copy nearest it. */
+  readonly place: SketchPosition;
+  /** Whether faces of the view lie in front of a point in world coordinates. */
+  readonly occluded: (point: Vec3) => boolean;
 }
 
 /**
@@ -164,33 +184,43 @@ export interface SketchPaint {
  * `frame` is the sketch's frame.
  *
  * # Cost
- * O(polyline points + constraints) projections and draw calls; one array per curve for its screen points.
+ * O(polyline points + constraints) projections and draw calls, times the turns shown in a plane; wrapped, each point
+ * is found in the laid mesh and tested against the faces in front of it (see `wrappedProjection`). One array per copy
+ * of a curve for its screen points.
  */
 export function paintSketch(overlay: OverlayContext, paint: SketchPaint): ScreenIndex {
   const { context } = overlay;
   const project = (position: SketchPosition) => overlay.project(position, paint.frame);
+  // Every turn is drawn alike, so the order of the turns (the main one first) does not show.
+  const turns = turnsShown(paint.sketch);
+  const { wrapped } = paint;
+  const projection = wrapped
+    ? wrappedProjection(wrapped.wrapping, turns, wrapped.place, {
+        project: (point) => overlay.project(point),
+        occluded: wrapped.occluded,
+      })
+    : planeProjection(project, turns);
   context.save();
   context.lineCap = 'round';
   context.lineJoin = 'round';
-  // Every turn is drawn alike, so the order of the turns (the main one first) does not show.
-  const turns = turnsShown(paint.sketch);
-  const clips = new Map(turns.map((turn) => [turn.turn, clipOnScreen(turn, project)]));
   const surface = paint.sketch.surface;
-  if (surface && paint.laid) {
-    // The Faces on the turns beside the main one, each within its clip; the viewer draws the main turn as faces.
-    const { laid } = paint;
-    for (const turn of turns.filter((other) => other.turn !== 0)) {
-      withinClip(context, clips.get(turn.turn) ?? null, () =>
-        fillOutlines(context, laid, (p) => project(onTurn(turn, p))),
-      );
+  if (projection.inPlane && surface) {
+    if (paint.laid) {
+      // The Faces on the turns beside the main one, each within its clip; the viewer draws the main turn as faces.
+      const { laid } = paint;
+      for (const turn of turns.filter((other) => other.turn !== 0)) {
+        withinClip(context, clipOnScreen(turn, project), () =>
+          fillOutlines(context, laid, (p) => project(onTurn(turn, p))),
+        );
+      }
+      drawFlatEdges(context, laid, project);
     }
-    drawFlatEdges(context, laid, project);
-  }
-  if (surface) {
     drawCut(context, surface, project);
   }
-  drawRegions(context, paint.sketch, project);
-  if (paint.grid) {
+  if (projection.inPlane) {
+    drawRegions(context, paint.sketch, project);
+  }
+  if (paint.grid && projection.inPlane) {
     drawGrid(overlay, paint.grid, project);
   }
   const hovered = hoveredNames(paint.sketch, paint.hover);
@@ -200,7 +230,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     const emphasized = paint.selection.has(origin) || paint.preview.picked.includes(origin);
     originMark = drawOrigin(
       overlay,
-      project,
+      projection,
       origin,
       hovered.has(origin) ? SKETCH_COLORS.hover : emphasized ? SKETCH_COLORS.selected : ORIGIN_COLOR,
     );
@@ -218,60 +248,61 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   const sketchPoints = paint.sketch.points.filter((point) => point.copy === null);
   const emphasis = (name: NameId) =>
     hovered.has(name) ? 'hover' : paint.selection.has(name) || paint.preview.picked.includes(name) ? 'selected' : null;
-  // Every curve and point on every turn shown, all alike.
-  for (const turn of turns) {
-    const k = turn.turn;
-    const place = (p: SketchPosition) => project(onTurn(turn, p));
-    const clip = clips.get(k) ?? null;
-    const shown = (at: ScreenPoint | null) => at !== null && (clip === null || insidePolygon(clip, at));
-    withinClip(context, clip, () => {
-      for (const entity of entities) {
-        const { screen, positions: along } = polylineOf(entity, place, turn);
+  // Every copy of every curve, all alike, and the points over them.
+  for (const entity of entities) {
+    for (const copy of projection.copies(polylinesOf(entity))) {
+      withinClip(context, copy.clip, () => {
         if (previewed.has(entity.name)) {
-          stroke(context, screen, SKETCH_COLORS.preview, CURVE_WIDTH, true);
-          continue;
+          stroke(context, copy.screen, SKETCH_COLORS.preview, CURVE_WIDTH, true);
+          return;
         }
+        const lit = emphasis(entity.name);
+        stroke(context, copy.screen, entityColor(entity, lit), lit ? EMPHASIS_WIDTH : CURVE_WIDTH, entity.construction);
+      });
+      if (!previewed.has(entity.name)) {
         curves.push({
           name: entity.name,
-          turn: k,
-          screen: screen.map((at) => (shown(at) ? at : null)),
-          positions: along,
+          turn: copy.turn,
+          screen: copy.screen.map((at) => (found(at, copy.clip) ? at : null)),
+          positions: copy.positions,
         });
-        const lit = emphasis(entity.name);
-        stroke(context, screen, entityColor(entity, lit), lit ? EMPHASIS_WIDTH : CURVE_WIDTH, entity.construction);
-        if (entity.geometry.type === 'line') {
-          const start = positions.get(entity.geometry.start);
-          const end = positions.get(entity.geometry.end);
-          const middle: SketchPosition | null =
-            start && end ? [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2, (start[2] + end[2]) / 2] : null;
-          const position = middle && onTurn(turn, middle);
-          const at = position && project(position);
-          if (position && at && shown(at)) {
-            midpoints.push({ line: entity.name, turn: k, screen: at, position });
-          }
+      }
+    }
+    if (entity.geometry.type === 'line' && !previewed.has(entity.name)) {
+      const start = positions.get(entity.geometry.start);
+      const end = positions.get(entity.geometry.end);
+      const middle: SketchPosition | null =
+        start && end ? [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2, (start[2] + end[2]) / 2] : null;
+      for (const copy of middle ? projection.pointCopies(middle) : []) {
+        if (copy.screen && found(copy.screen, copy.clip)) {
+          midpoints.push({ line: entity.name, turn: copy.turn, screen: copy.screen, position: copy.position });
         }
       }
-      for (const point of sketchPoints) {
-        const position = onTurn(turn, point.position);
-        const at = project(position);
-        if (!at || (point.name === origin && !paint.originShown)) {
-          continue;
-        }
+    }
+  }
+  for (const point of sketchPoints) {
+    if (point.name === origin && !paint.originShown) {
+      continue;
+    }
+    for (const copy of projection.pointCopies(point.position)) {
+      const at = copy.screen;
+      if (!at) {
+        continue;
+      }
+      withinClip(context, copy.clip, () => {
         if (previewed.has(point.name)) {
           drawPoint(context, at, SKETCH_COLORS.preview);
-          continue;
-        }
-        if (shown(at)) {
-          points.push({ name: point.name, turn: k, screen: at, position });
-        }
-        // The origin draws itself as its axes on the main turn.
-        if (point.name !== origin || k !== 0) {
+        } else if (point.name !== origin || copy.turn !== 0) {
+          // The origin draws itself as its axes on the main turn.
           drawPoint(context, at, pointColor(point, emphasis(point.name)));
         }
+      });
+      if (!previewed.has(point.name) && found(at, copy.clip)) {
+        points.push({ name: point.name, turn: copy.turn, screen: at, position: copy.position });
       }
-    });
+    }
   }
-  if (surface) {
+  if (surface && projection.inPlane) {
     drawTurnLabels(context, surface, paint.labels, project);
   }
   const screenOf = anchorOnScreen(points, curves);
@@ -289,7 +320,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
         moved?.constraint === constraint.name
           ? moved.label
           : dimension.label && vec3.add(dimension.anchor, dimension.label);
-      const box = paintDimension(context, project, overlay.pixel, {
+      const box = paintDimension(context, projection, overlay.pixel, {
         dimension,
         text: paint.labels.dimension(constraint.constraint),
         label,
@@ -328,16 +359,16 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       labels.push({ constraint: constraint.name, box });
     }
   }
-  drawPreview(context, paint.preview, project);
+  drawPreview(context, paint.preview, projection);
   if (paint.workPlane) {
     drawWorkPlane(context, paint.workPlane, paint.labels, project, overlay.pixel);
   }
   if (paint.snap) {
-    drawSnap(context, paint.snap, project);
+    drawSnap(context, paint.snap, projection);
   }
   const placing = paint.preview.dimension;
   if (placing && isDimension(placing.candidate.constraint)) {
-    paintDimension(context, project, overlay.pixel, {
+    paintDimension(context, projection, overlay.pixel, {
       dimension: placing.candidate.dimension,
       text: paint.labels.dimension(placing.candidate.constraint),
       label: placing.label,
@@ -351,18 +382,46 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   context.restore();
   const snapPoints: ScreenSnapPoint[] = [];
   // A point is found where it is seen, which for the middle of a curve off the plane is not where it snaps to; and only
-  // on a turn that is drawn, within its clip.
+  // where its turn is drawn (see `SketchProjection.offered`).
   for (const { position, seen, kind, turn } of paint.snapPoints) {
-    const screen = project(seen);
-    const clip = clips.get(turn);
-    if (screen && clip !== undefined && (clip === null || insidePolygon(clip, screen))) {
+    const screen = projection.offered(seen, turn);
+    if (screen) {
       snapPoints.push({ offered: kind, turn, screen, position });
     }
   }
-  return { points, curves, midpoints, snapPoints, labels, origin: originMark };
+  return {
+    points: mainTurnFirst(points),
+    curves: mainTurnFirst(curves),
+    midpoints: mainTurnFirst(midpoints),
+    snapPoints: mainTurnFirst(snapPoints),
+    labels,
+    origin: originMark,
+  };
 }
 
-type Project = (position: SketchPosition) => ScreenPoint | null;
+/**
+ * The entries of the index, those of the main turn before the others and otherwise in their order, so that where a
+ * copy lies on an object, the object is found as itself (see `ScreenIndex`).
+ */
+function mainTurnFirst<T extends { readonly turn: number }>(entries: readonly T[]): readonly T[] {
+  return [...entries.filter(({ turn }) => turn === 0), ...entries.filter(({ turn }) => turn !== 0)];
+}
+
+/** Whether what is drawn at `at` within the clip `clip` is found there by the pointer: drawn, and inside the clip. */
+function found(at: ScreenPoint | null, clip: readonly ScreenPoint[] | null): boolean {
+  return at !== null && (clip === null || insidePolygon(clip, at));
+}
+
+/** The polylines of an entity (three floats per point, in the sketch's coordinates): a text has one per contour. */
+function polylinesOf(entity: Revived<SketchEntityView>): readonly (readonly SketchPosition[])[] {
+  return entity.polylines.map((polyline) => {
+    const points: SketchPosition[] = [];
+    for (let i = 0; i + 2 < polyline.length; i += 3) {
+      points.push([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]);
+    }
+    return points;
+  });
+}
 
 /**
  * The names the hover emphasizes: the hovered object, and for a constraint of the sketch also the objects it
@@ -389,8 +448,8 @@ const SKETCH_AXES: readonly SketchPosition[] = [
  * Draws the sketch's origin in `color`: its x and y axes from (0, 0), as the viewer draws the origin of the world, and
  * returns its mark on the screen.
  */
-function drawOrigin(overlay: OverlayContext, project: Project, name: NameId, color: string): ScreenOrigin | null {
-  const mark = paintOriginAxes(overlay.context, overlay.pixel, (point) => project(point), SKETCH_AXES, color);
+function drawOrigin(overlay: OverlayContext, drawing: SketchDrawing, name: NameId, color: string): ScreenOrigin | null {
+  const mark = paintOriginAxes(overlay.context, overlay.pixel, (point) => drawing.point(point), SKETCH_AXES, color);
   return mark && { name, screen: mark.origin, ends: mark.ends };
 }
 
@@ -420,15 +479,6 @@ function pointColor(point: Revived<SketchPointView>, lit: 'hover' | 'selected' |
           : SKETCH_COLORS.under;
 }
 
-/** The clip of a turn of the flat on the screen; none where the turn is shown in the whole plane or the clip is not seen. */
-function clipOnScreen(turn: Revived<TurnView>, project: Project): readonly ScreenPoint[] | null {
-  if (!turn.clip) {
-    return null;
-  }
-  const corners = turn.clip.map(([x, y]) => project([x, y, 0]));
-  return corners.every((corner): corner is ScreenPoint => corner !== null) ? corners : null;
-}
-
 /** Draws with `draw` inside the polygon `clip` on the screen, or everywhere without one. */
 function withinClip(context: CanvasRenderingContext2D, clip: readonly ScreenPoint[] | null, draw: () => void): void {
   if (!clip) {
@@ -442,19 +492,6 @@ function withinClip(context: CanvasRenderingContext2D, clip: readonly ScreenPoin
   context.clip();
   draw();
   context.restore();
-}
-
-/** Whether the screen point `at` lies inside the polygon `polygon` on the screen, by the crossings of a ray to +x. */
-export function insidePolygon(polygon: readonly ScreenPoint[], at: ScreenPoint): boolean {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
-    const a = polygon[i];
-    const b = polygon[j];
-    if (a && b && a.y > at.y !== b.y > at.y && at.x < a.x + ((at.y - a.y) / (b.y - a.y)) * (b.x - a.x)) {
-      inside = !inside;
-    }
-  }
-  return inside;
 }
 
 /** Fills the outlines of the laid Faces, each Face even-odd, its points of the flat placed on the screen by `place`. */
@@ -560,34 +597,6 @@ function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchVi
   }
 }
 
-/**
- * The polylines of an entity (three floats per point, in the sketch's coordinates) one after the other with a break
- * (none) between them, on the screen by `place` and in the sketch on the turn `turn`: a text has one per contour.
- *
- * # Preconditions
- * `place` puts a point of the main turn where its copy on `turn` lies on the screen.
- */
-function polylineOf(
-  entity: Revived<SketchEntityView>,
-  place: Project,
-  turn: Revived<TurnView>,
-): { readonly screen: ScreenCurve['screen']; readonly positions: readonly (SketchPosition | null)[] } {
-  const screen: (ScreenPoint | null)[] = [];
-  const positions: (SketchPosition | null)[] = [];
-  for (const polyline of entity.polylines) {
-    if (screen.length > 0) {
-      screen.push(null);
-      positions.push(null);
-    }
-    for (let i = 0; i + 2 < polyline.length; i += 3) {
-      const position: SketchPosition = [polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0];
-      screen.push(place(position));
-      positions.push(onTurn(turn, position));
-    }
-  }
-  return { screen, positions };
-}
-
 /** Draws a point as a small square. */
 function drawPoint(context: CanvasRenderingContext2D, at: ScreenPoint, color: string): void {
   context.fillStyle = color;
@@ -650,11 +659,13 @@ function drawLabel(
   return box;
 }
 
-function drawPreview(context: CanvasRenderingContext2D, preview: ToolPreview, project: Project) {
+function drawPreview(context: CanvasRenderingContext2D, preview: ToolPreview, drawing: SketchDrawing) {
   for (const segment of preview.segments) {
-    stroke(context, segment.map(project), SKETCH_COLORS.preview, CURVE_WIDTH, true);
+    stroke(context, drawing.path(segment), SKETCH_COLORS.preview, CURVE_WIDTH, true);
   }
-  for (const at of preview.points.map(project).filter((point): point is ScreenPoint => point !== null)) {
+  for (const at of preview.points
+    .map((p) => drawing.point(p))
+    .filter((point): point is ScreenPoint => point !== null)) {
     drawPoint(context, at, SKETCH_COLORS.preview);
   }
 }
@@ -784,13 +795,13 @@ function drawWorkPlane(
 }
 
 /** Draws what the pointer snapped to: its mark, the dashed guides it lies on, and the badges of what it implies. */
-function drawSnap(context: CanvasRenderingContext2D, snap: Snap, project: Project): void {
-  const at = project(snap.position);
+function drawSnap(context: CanvasRenderingContext2D, snap: Snap, drawing: SketchDrawing): void {
+  const at = drawing.point(snap.position);
   if (!at) {
     return;
   }
   for (const from of snap.guideOrigins) {
-    stroke(context, [project(from), at], SKETCH_COLORS.inference, SNAP_MARK_WIDTH, true);
+    stroke(context, drawing.path([from, snap.position]), SKETCH_COLORS.inference, SNAP_MARK_WIDTH, true);
   }
   context.strokeStyle = SKETCH_COLORS.inference;
   context.lineWidth = SNAP_MARK_WIDTH;

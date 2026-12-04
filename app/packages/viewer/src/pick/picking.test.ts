@@ -25,6 +25,7 @@ import { near } from '../testing/matchers';
 import type { PickCamera } from './picking';
 import {
   EDGE_PICK_RADIUS,
+  faceAt,
   nearestMeshHit,
   nearestPlaneHit,
   occluded,
@@ -354,11 +355,45 @@ describe('nearestMeshHit', () => {
     const ray = screenRay(TOP, VIEWPORT, 100, screen(TOP, [0.5, 0.5, 0]));
     expect(nearestMeshHit(ray, geometry.faces)?.mesh.name).toBe(11);
     expect(nearestMeshHit(ray, geometry.faces)?.back).toBe(false);
+    expect(nearestMeshHit(ray, geometry.faces)?.triangle).toBeGreaterThanOrEqual(0);
     const bottom = nearestMeshHit(ray, geometry.faces, (t) => t > (nearestMeshHit(ray, geometry.faces)?.t ?? 0));
     expect(bottom?.mesh.name).toBe(10);
     expect(bottom?.back).toBe(true);
     const miss = screenRay(TOP, VIEWPORT, 100, screen(TOP, [5, 5, 0]));
     expect(nearestMeshHit(miss, geometry.faces)).toBeNull();
+  });
+});
+
+describe('faceAt', () => {
+  const { body, faces } = cube([-10, -10, 0], [10, 10, 20]);
+  const geometry = geometryOf({ bodies: [body], faces });
+
+  it('finds the face nearest to the camera with the point and the triangle of its mesh hit', () => {
+    const hit = faceAt(geometry, camera(TOP), screen(TOP, [2, 3, 20]), null);
+    expect(hit?.name).toBe(11);
+    expect(hit?.point).toEqual(near([2, 3, 20]));
+    // The triangle holds the point: its corners span it.
+    const top = geometry.faces.find((face) => face.name === 11);
+    const triangle = hit?.triangle ?? -1;
+    const corners = [0, 1, 2].map((k) => {
+      const corner = top?.triangles[3 * triangle + k] ?? -1;
+      return [0, 1, 2].map((axis) => top?.positions[3 * corner + axis] ?? NaN);
+    });
+    expect(corners.every((corner) => corner[2] === 20)).toBe(true);
+    const xs = corners.map((corner) => corner[0] ?? NaN);
+    const ys = corners.map((corner) => corner[1] ?? NaN);
+    expect(Math.min(...xs) <= 2 && Math.max(...xs) >= 2 && Math.min(...ys) <= 3 && Math.max(...ys) >= 3).toBe(true);
+  });
+
+  it('is the face pick takes, whatever kinds are pickable, cut by a section as the view is, and none beside faces', () => {
+    const section = { normal: [0, 0, 1] as Vec3, offset: 10 };
+    const at = screen(TOP, [2, 3, 20]);
+    expect(faceAt(geometry, camera(TOP), at, section)?.name).toBe(
+      pick(geometry, [], null, new Set(['face']), camera(TOP), at, true, section)?.kind === 'face' ? 10 : -1,
+    );
+    expect(faceAt(geometry, camera(TOP), at, section)?.point[2]).toBeCloseTo(10, 6);
+    expect(faceAt(geometry, camera(TOP), screen(TOP, [30, 30, 0]), null)).toBeNull();
+    expect(faceAt(null, camera(TOP), at, null)).toBeNull();
   });
 });
 

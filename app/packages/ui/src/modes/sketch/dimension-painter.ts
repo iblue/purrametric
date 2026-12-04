@@ -18,6 +18,7 @@ import {
   unitOr,
 } from './dimension-geometry';
 import { sampleArc } from './planar';
+import type { SketchDrawing } from './projection';
 import type { ScreenBox } from './screen-index';
 
 /**
@@ -84,8 +85,6 @@ export interface DimensionPaint {
   readonly facing: SketchPosition;
 }
 
-type Project = (position: SketchPosition) => ScreenPoint | null;
-
 /**
  * Draws a dimension and returns the box of its text, for hit tests; none if its label lies behind the camera.
  *
@@ -94,7 +93,7 @@ type Project = (position: SketchPosition) => ScreenPoint | null;
  */
 export function paintDimension(
   context: CanvasRenderingContext2D,
-  project: Project,
+  drawing: SketchDrawing,
   pixel: number,
   paint: DimensionPaint,
 ): ScreenBox | null {
@@ -104,9 +103,9 @@ export function paintDimension(
   context.lineWidth = DIMENSION_LINE_WIDTH;
   context.lineCap = 'round';
   context.lineJoin = 'round';
-  const label = layout(context, project, pixel, paint);
+  const label = layout(context, drawing, pixel, paint);
   context.restore();
-  const screen = project(label);
+  const screen = drawing.point(label);
   return screen && paintValueLabel(context, screen, paint);
 }
 
@@ -119,15 +118,15 @@ export function paintDimension(
  */
 function layout(
   context: CanvasRenderingContext2D,
-  project: Project,
+  drawing: SketchDrawing,
   pixel: number,
   paint: DimensionPaint,
 ): SketchPosition {
   const { geometry } = paint.dimension;
   const given = paint.label;
-  const line = (from: SketchPosition, to: SketchPosition) => strokePolyline(context, project, [from, to]);
+  const line = (from: SketchPosition, to: SketchPosition) => strokeScreenPath(context, drawing.path([from, to]));
   const arrow = (from: SketchPosition, tip: SketchPosition) => {
-    const [f, t] = [project(from), project(tip)];
+    const [f, t] = [drawing.point(from), drawing.point(tip)];
     if (f && t) {
       fillArrowHead(context, f, t);
     }
@@ -190,7 +189,7 @@ function layout(
       const from = paint.opposite && !inMeasured ? vec3.scale(geometry.from, -1) : geometry.from;
       const radius = Math.max(vec3.length(w), DEFAULT_LABEL_PX * pixel);
       const arc = sampleArc(sweep, (angle) => vec3.addScaled(vertex, turnAbout(from, normal, angle), radius));
-      strokePolyline(context, project, arc);
+      strokeScreenPath(context, drawing.path(arc));
       line(vertex, vec3.addScaled(vertex, from, radius * ANGLE_RAY_REACH));
       line(vertex, vec3.addScaled(vertex, turnAbout(from, normal, sweep), radius * ANGLE_RAY_REACH));
       const [first, second] = [arc[0], arc[1]];
@@ -202,13 +201,6 @@ function layout(
       return label;
     }
   }
-}
-
-function strokePolyline(context: CanvasRenderingContext2D, project: Project, points: readonly SketchPosition[]): void {
-  strokeScreenPath(
-    context,
-    points.map((p) => project(p)),
-  );
 }
 
 /**

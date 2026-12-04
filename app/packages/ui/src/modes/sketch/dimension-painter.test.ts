@@ -71,7 +71,7 @@ function paint(
     opposite,
     facing: Z,
   };
-  const box = paintDimension(context, projection, 1, style);
+  const box = paintDimension(context, { point: projection, path: (positions) => positions.map(projection) }, 1, style);
   expect(box && box.right - box.left).toBe(3 + 2 * DIMENSION_BOX_PADDING);
   expect(box && box.bottom - box.top).toBe(DIMENSION_BOX_HEIGHT);
   return recording;

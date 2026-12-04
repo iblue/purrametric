@@ -43,6 +43,7 @@ import type {
   Look,
   OverlayContext,
   OverlayPainter,
+  FaceHit,
   PickHit,
   ScreenPoint,
   Section,
@@ -558,6 +559,8 @@ export class ViewerDouble implements Viewer {
   /** The model views set, in order. */
   readonly views: ModelViews[] = [];
   hit: PickHit | null = null;
+  /** The face under the pointer wherever it is, with the triangle of its mesh (see `Viewer.faceAt`). */
+  face: FaceHit | null = null;
   /** Whether the model is shown, as the last call of `setModelShown` left it. */
   modelShown = true;
   /** Whether the origin is shown, as the last call of `setOriginShown` left it. */
@@ -672,6 +675,9 @@ export class ViewerDouble implements Viewer {
   }
   pick(): PickHit | null {
     return this.hit;
+  }
+  faceAt(): FaceHit | null {
+    return this.face;
   }
   pointInFrame(at: ScreenPoint): [number, number, number] {
     return [at.x, -at.y, 0];
