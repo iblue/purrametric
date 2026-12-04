@@ -97,6 +97,8 @@ mod control_point_tests;
 #[cfg(test)]
 mod fixed_curve_tests;
 #[cfg(test)]
+mod place_tests;
+#[cfg(test)]
 mod sources_tests;
 #[cfg(test)]
 mod spatial_tests;
@@ -110,7 +112,7 @@ mod text_tests;
 pub use analysis::SketchAnalysis;
 pub use bridge::{BridgeContact, BridgeEnd};
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint, ValueRange};
-pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentPoint, SketchContent};
+pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentPoint, SketchContent};
 pub use contours::SketchContour;
 pub use curve::{EntityCurve, NamedCurve};
 pub use derivation::{Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint};
@@ -129,7 +131,7 @@ pub use id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 pub use loops::{SketchLoop, SketchSegment};
 pub use path::SketchPath;
 pub use pieces::SketchPiece;
-pub use place::{PointPlace, SurfacePlace};
+pub use place::{FacesLaidFlat, PointPlace, SurfacePlace};
 pub use profiles::SketchProfile;
 pub use regions::Region;
 pub use shape::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, Shape};

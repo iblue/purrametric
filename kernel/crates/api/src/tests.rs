@@ -3422,7 +3422,7 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
     assert_eq!(feature.status, FeatureStatus::Ok);
     let FeatureSpec::SurfaceSketch {
         faces,
-        origin: SurfaceOrigin::Place { face: 0, uv },
+        origin: SurfaceOrigin::Place { face: 0, uv, ranges },
     } = &feature.spec
     else {
         panic!("a Surface Sketch with its place, got {:?}", feature.spec)
@@ -3457,11 +3457,16 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
         panic!("a refused derivation, got {error:?}")
     };
     assert_eq!(view.code, "Sketch.PlanarOnly");
-    // A point drawn in the flat lies on the mantle in the model.
+    // Points drawn in the flat lie on the mantle in the model, one of them a turn on.
     sketch(ui.send(RequestBody::EditSketch {
-        ops: vec![SketchOp::AddPoint {
-            position: [1.0, 2.0, 0.0],
-        }],
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [1.0, 2.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [1.0 + std::f64::consts::TAU * 5.0, -2.0, 0.0],
+            },
+        ],
     }));
     let (finished, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert_eq!(finished.features[2].status, FeatureStatus::Ok);
@@ -3477,30 +3482,68 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
             "{point:?} on the mantle"
         );
     }
-    // The file keeps the Faces, the place of the origin and the boundary.
+    // The file keeps the Faces, the place of the origin, the boundary, R and the place of every point of the user
+    // with its turn, and writes them again as it read them.
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
+    for kept in ["\"turnMotion\"", "\"place\"", "\"turn\":1"] {
+        assert!(content.contains(kept), "{kept} in the file");
+    }
     let mut fresh = Ui::new();
     fresh.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
-    let (reopened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
     let again = &reopened.features[2];
     assert_eq!(again.status, FeatureStatus::Ok);
     let FeatureSpec::SurfaceSketch {
-        origin: SurfaceOrigin::Place { face: 0, uv: read },
+        origin:
+            SurfaceOrigin::Place {
+                face: 0,
+                uv: read,
+                ranges: read_ranges,
+            },
         ..
     } = &again.spec
     else {
         panic!("a Surface Sketch, got {:?}", again.spec)
     };
-    assert_eq!(read, uv);
+    assert_eq!((read, read_ranges), (uv, ranges));
     let (sketch_again, _) = sketch(fresh.send(RequestBody::OpenSketch {
         feature: again.name,
         quality: None,
     }));
-    assert_eq!(sketch_again.points.len(), opened.points.len() + 1);
+    assert_eq!(sketch_again.points.len(), opened.points.len() + 2);
+    let ReplyBody::PartFile { content: written } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(written, content);
+    // A place in a range that is no range, and a place of a point in a sketch in a plane, are bad files.
+    let narrow = content.replacen("\"place\":{", "\"place\":{\"ranges\":[[1.0,1.0],null],", 1);
+    let planar = content.replacen(
+        "\"position\":",
+        "\"place\":{\"face\":0,\"uv\":[0.0,0.0]},\"position\":",
+        1,
+    );
+    for bad in [narrow, planar] {
+        assert_ne!(bad, content);
+        let mut probe = Ui::new();
+        probe.send(RequestBody::Hello {
+            version: PROTOCOL_VERSION,
+        });
+        let error = probe.refused(RequestBody::OpenPart {
+            content: bad,
+            quality: None,
+        });
+        let RequestError::BadRequest { detail } = &error else {
+            panic!("a bad file, got {error:?}")
+        };
+        assert!(detail.contains("place"), "{detail}");
+    }
     assert_eq!(
         sketch_again
             .derivations

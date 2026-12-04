@@ -1,6 +1,9 @@
 //! The features on the wire: the one place where a [`FeatureSpec`] becomes a feature of the kernel and back, where a
 //! [`FeatureEdit`] changes a part, and where a part becomes a [`PartView`].
 
+use std::cmp::Ordering;
+use std::sync::Arc;
+
 use pm_features::prelude::*;
 use pm_features::{
     AngleFrom as KernelAngleFrom, AngularSpacing as KernelSpacing, AxisChoice as KernelAxisChoice,
@@ -26,8 +29,9 @@ use pm_features::{
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
     resolve_faces, seed_numbers,
 };
+use pm_geometry::CarriedParameters;
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Range, Vec2, Vec3, compare_exact};
 use pm_operations::Propagation;
 use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
@@ -246,7 +250,8 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 faces: faces.iter().map(|r| names.id(r.name())).collect(),
                 origin: SurfaceOrigin::Place {
                     face: origin.face,
-                    uv: origin.uv.into(),
+                    uv: origin.parameters.uv.into(),
+                    ranges: origin.parameters.ranges.map(|r| r.map(|r| [r.lo(), r.hi()])),
                 },
             },
         },
@@ -974,10 +979,10 @@ pub fn build_feature(
             let resolved = resolve_faces(&faces, state).map_err(placement_refusal)?;
             let origin = surface_origin(origin, &resolved, state)?;
             // The Faces are laid flat before the feature is made: a set that cannot be is refused as a whole.
-            let placement = SurfacePlacement::new(state, &resolved, &origin).map_err(placement_refusal)?;
+            let placement = Arc::new(SurfacePlacement::new(state, &resolved, &origin).map_err(placement_refusal)?);
             let sketch = match previous {
                 Some(Feature::Sketch(f)) if f.sketch().boundary().is_some() => f.sketch().clone(),
-                _ => Sketch::new_on_faces(name.clone(), placement.frame(), placement.boundary())
+                _ => Sketch::new_on_faces(name.clone(), placement.frame(), placement.clone(), placement.boundary())
                     .map_err(Refusal::Sketch)?,
             };
             Ok(Feature::Sketch(SketchFeature::placed(
@@ -1715,25 +1720,56 @@ fn references(
 /// ([`SurfacePlacement::place_near`]).
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] for a Face beyond the Faces or a place or point that is not finite.
+/// [`Refusal::BadRequest`] for a Face beyond the Faces, a place or point that is not finite, or a range of the data
+/// that is not finite or not wider than a point.
 fn surface_origin(origin: &SurfaceOrigin, faces: &[Vec<FaceId>], state: &State) -> Result<SurfacePlace, Refusal> {
-    let (face, finite) = match *origin {
-        SurfaceOrigin::Place { face, uv } => (face, Vec2::from(uv).is_finite()),
-        SurfaceOrigin::Near { face, point } => (face, Vec3::from(point).is_finite()),
+    let face = match *origin {
+        SurfaceOrigin::Place { face, .. } | SurfaceOrigin::Near { face, .. } => face,
     };
-    if face as usize >= faces.len() || !finite {
-        return Err(Refusal::BadRequest(format!(
-            "the origin {origin:?} lies on Face {face} of {}",
+    let bad = || {
+        Refusal::BadRequest(format!(
+            "the origin {origin:?} lies on no place of Face {face} of {}",
             faces.len()
-        )));
+        ))
+    };
+    if face as usize >= faces.len() {
+        return Err(bad());
     }
-    Ok(match *origin {
-        SurfaceOrigin::Place { face, uv } => SurfacePlace {
-            face,
-            uv: Vec2::from(uv),
-        },
-        SurfaceOrigin::Near { face, point } => SurfacePlacement::place_near(state, faces, face, Vec3::from(point)),
-    })
+    match *origin {
+        SurfaceOrigin::Place { face, uv, ranges } => {
+            let parameters = carried_parameters(uv, ranges).ok_or_else(bad)?;
+            Ok(SurfacePlace { face, parameters })
+        }
+        SurfaceOrigin::Near { face, point } => {
+            let point = Vec3::from(point);
+            if !point.is_finite() {
+                return Err(bad());
+            }
+            Ok(SurfacePlacement::place_near(state, faces, face, point))
+        }
+    }
+}
+
+/// The carried parameters ([`CarriedParameters`]) of the parameters `uv` with the ranges `ranges` as a request or a
+/// file gives them; none where `uv` or a range is not finite or a range is not wider than a point.
+pub(crate) fn carried_parameters(uv: [f64; 2], ranges: [Option<[f64; 2]>; 2]) -> Option<CarriedParameters> {
+    let uv = Vec2::from(uv);
+    if !uv.is_finite() {
+        return None;
+    }
+    let mut checked = [None; 2];
+    for (k, range) in ranges.into_iter().enumerate() {
+        if let Some([lo, hi]) = range {
+            let wide = lo.is_finite()
+                && hi.is_finite()
+                && compare_exact(lo, hi, "the ends of a range as a request or a file gives them") == Ordering::Less;
+            if !wide {
+                return None;
+            }
+            checked[k] = Some(Range::new(lo, hi));
+        }
+    }
+    Some(CarriedParameters { uv, ranges: checked })
 }
 
 /// The refusal of a set of Faces whose references do not resolve or that cannot be laid flat, as the feature would

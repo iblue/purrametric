@@ -224,7 +224,8 @@ impl SketchFeature {
     ///    what each derivation yields from its hits in the plane of the frame ([`State::derived`]); the boundary of a
     ///    Surface Sketch from its Faces laid flat.
     /// 4. **Solve** from the stored state, in that frame, with the derivations brought up to date
-    ///    ([`Sketch::with_derived`]).
+    ///    ([`Sketch::with_derived`]); a Surface Sketch from its points carried to their places on the Faces as they are
+    ///    now ([`Sketch::laid_on`]).
     /// 5. **Regions** of the solved sketch; none yet for a Surface Sketch, whose regions are the pieces of its Faces.
     /// 6. **State:** the sketch with its regions (and its Faces laid flat) joins the sketches of the state; the world
     ///    does not change. The pieces of its curves are formed when something first asks for them
@@ -264,8 +265,7 @@ impl SketchFeature {
         };
         let derived = self.derive(ctx, &frame, faces.as_deref())?;
         let solved = self
-            .sketch
-            .with_frame(frame)
+            .sketch_placed(frame, faces.as_ref())
             .with_derived(&derived)
             .map_err(FeatureError::Sketch)?;
         let regions = match faces {
@@ -338,6 +338,22 @@ impl SketchFeature {
     /// for a base plane; for Faces their resolution and [`SurfacePlacement::new`].
     pub fn frame(&self, input: &State) -> Result<Frame, FeatureError> {
         Ok(self.placed_on(input)?.0)
+    }
+
+    /// The stored sketch placed in the frame `frame` and on the Faces `faces` of its placement on an input
+    /// ([`SketchFeature::placed_on`]): in that frame, and a Surface Sketch with its points carried to their places on
+    /// the Faces ([`Sketch::laid_on`]); the start of its solve.
+    ///
+    /// # Preconditions
+    /// `faces` is some exactly for a Surface Sketch; `frame` is right-handed.
+    ///
+    /// # Cost
+    /// A clone of the sketch; for a Surface Sketch, per point a place on the Faces it lay on and a point on `faces`.
+    pub fn sketch_placed(&self, frame: Frame, faces: Option<&Arc<SurfacePlacement>>) -> Sketch {
+        match faces {
+            None => self.sketch.with_frame(frame),
+            Some(faces) => self.sketch.laid_on(frame, faces.clone()),
+        }
     }
 
     /// The frame the sketch lies in on `input`, as [`SketchFeature::frame`], and for a Surface Sketch its Faces laid

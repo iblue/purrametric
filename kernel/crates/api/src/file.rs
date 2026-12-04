@@ -42,22 +42,23 @@ use pm_features::{
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
-use pm_geometry::{Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve};
+use pm_geometry::{CarriedParameters, Circle, CubicEnds, Curve, Ellipse, Frame, KnotVector, Line, NurbsCurve};
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
     RegionSide, SplitGroup, Token,
 };
-use pm_numerics::{Box3, Vec2, Vec3, compare_exact};
+use pm_numerics::{Box3, Motion2, Vec2, Vec3, compare_exact};
 use pm_operations::Propagation;
 use pm_sketch::{
-    ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
-    ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity,
-    FixedPlaneEntity, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, PointEntity, Sketch,
-    SketchContent, SketchSpace, SurfacePlace, TextEntity, ValueConstraint as V,
+    ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
+    ContentPoint, ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry,
+    FixedCurveEntity, FixedPlaneEntity, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, PointEntity,
+    PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, ValueConstraint as V,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::errors::Refusal;
+use crate::features::carried_parameters;
 use crate::sketch::{label_of, text_content};
 
 /// The value of `format` in a part file, so that another JSON file is recognised as none.
@@ -973,13 +974,61 @@ struct ProfilePointFile {
     at: f64,
 }
 
-/// A place on the Faces of a Surface Sketch: the index of the reference of the Face among its Faces, and the
-/// parameters on the Surface.
+/// A place on the Faces of a Surface Sketch: the index of the reference of the Face among its Faces, the parameters on
+/// the Surface, and per direction the range of the data of the Surface in which the parameter keeps its share
+/// ([`CarriedParameters`]); missing where both keep their values.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SurfacePlaceFile {
     face: u32,
     uv: [f64; 2],
+    #[serde(default, skip_serializing_if = "keeps_values")]
+    ranges: [Option<[f64; 2]>; 2],
+}
+
+/// Whether carried parameters keep their values along both directions: no range to write.
+fn keeps_values(ranges: &[Option<[f64; 2]>; 2]) -> bool {
+    ranges.iter().all(Option::is_none)
+}
+
+/// The place of a point of a Surface Sketch on its Faces ([`PointPlace`]): the place on the main turn and the turn,
+/// missing for the main turn.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PointPlaceFile {
+    face: u32,
+    uv: [f64; 2],
+    #[serde(default, skip_serializing_if = "keeps_values")]
+    ranges: [Option<[f64; 2]>; 2],
+    #[serde(default, skip_serializing_if = "is_main_turn")]
+    turn: i32,
+}
+
+/// Whether a turn is the main turn, which the file leaves out.
+fn is_main_turn(turn: &i32) -> bool {
+    *turn == 0
+}
+
+/// A rigid motion of the plane: the angle of its rotation and its shift after it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PlaneMotionFile {
+    angle: f64,
+    shift: [f64; 2],
+}
+
+/// The file of a place on the Faces.
+fn surface_place_file(place: &SurfacePlace) -> SurfacePlaceFile {
+    SurfacePlaceFile {
+        face: place.face,
+        uv: place.parameters.uv.into(),
+        ranges: ranges_file(&place.parameters),
+    }
+}
+
+/// The ranges of carried parameters as the file writes them.
+fn ranges_file(parameters: &CarriedParameters) -> [Option<[f64; 2]>; 2] {
+    parameters.ranges.map(|r| r.map(|r| [r.lo(), r.hi()]))
 }
 
 /// A reference.
@@ -1570,6 +1619,10 @@ struct SketchFile {
     /// The derivations; missing in files written before sketches had them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     derivations: Vec<DerivationFile>,
+    /// R of a Surface Sketch, the motion by which its flat goes around; missing in every other sketch and where the
+    /// flat does not go around.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turn_motion: Option<PlaneMotionFile>,
     points: Vec<PointFile>,
     entities: Vec<EntityFile>,
     constraints: Vec<ConstraintFile>,
@@ -1605,6 +1658,10 @@ struct PointFile {
     /// The derivation the point belongs to; missing for a point of the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     derivation: Option<NameIndex>,
+    /// The place of a point of a Surface Sketch on its Faces; missing in every other sketch, for a point of a
+    /// derivation and where the Faces had no place for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<PointPlaceFile>,
 }
 
 /// A derivation of a sketch.
@@ -1962,6 +2019,8 @@ fn spline_handles(
             name: handle.clone(),
             position: if k == 0 { at + third } else { at - third },
             derivation: None,
+            // A handle of an older file: the solve after the next regeneration gives it its place.
+            place: None,
         });
         entities.push(ContentEntity {
             name: leg,
@@ -2415,10 +2474,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 suppressed: f.header().is_suppressed(),
                 hidden: f.is_hidden(),
                 faces: faces.iter().map(|r| reference(r, table)).collect(),
-                origin: SurfacePlaceFile {
-                    face: origin.face,
-                    uv: origin.uv.into(),
-                },
+                origin: surface_place_file(origin),
                 sketch: sketch_file(f.sketch(), table),
             },
         },
@@ -3081,6 +3137,10 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
         },
         counters: counter_files(&content.counters),
         next_piece: content.next_piece,
+        turn_motion: content.faces.and_then(|f| f.turn_motion).map(|r| PlaneMotionFile {
+            angle: r.angle(),
+            shift: r.shift().into(),
+        }),
         derivations: content
             .derivations
             .iter()
@@ -3109,6 +3169,12 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     SketchSpace::Spatial => Some(p.position.z),
                 },
                 derivation: p.derivation.as_ref().map(|d| table.name(d)),
+                place: p.place.map(|place| PointPlaceFile {
+                    face: place.place.face,
+                    uv: place.place.parameters.uv.into(),
+                    ranges: ranges_file(&place.place.parameters),
+                    turn: place.turn,
+                }),
             })
             .collect(),
         entities: content
@@ -3917,14 +3983,16 @@ impl NameReader<'_> {
                     )));
                 }
                 let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
-                let uv = Vec2::from(origin.uv);
-                if !uv.is_finite() {
-                    return Err(Refusal::BadRequest(format!(
+                let parameters = carried_parameters(origin.uv, origin.ranges).ok_or_else(|| {
+                    Refusal::BadRequest(format!(
                         "the origin of the Surface Sketch {} lies at no place",
                         name.to_text()
-                    )));
-                }
-                let origin = SurfacePlace { face: origin.face, uv };
+                    ))
+                })?;
+                let origin = SurfacePlace {
+                    face: origin.face,
+                    parameters,
+                };
                 let sketch = self.sketch(name.clone(), sketch, SketchKindFile::Faces)?;
                 let mut feature = SketchFeature::placed(name, SketchPlacement::Faces { faces, origin }, sketch);
                 feature.set_hidden(*hidden);
@@ -4616,10 +4684,32 @@ impl NameReader<'_> {
             .points
             .iter()
             .map(|p| {
+                let name = unique(self.at(p.name)?)?;
+                let place = match &p.place {
+                    None => None,
+                    Some(_) if kind != SketchKindFile::Faces || p.derivation.is_some() => {
+                        return Err(Refusal::BadRequest(format!(
+                            "{} has a place on Faces, but is no point of the user in a Surface Sketch",
+                            name.to_text()
+                        )));
+                    }
+                    Some(place) => {
+                        let parameters = carried_parameters(place.uv, place.ranges)
+                            .ok_or_else(|| Refusal::BadRequest(format!("{} lies at no place", name.to_text())))?;
+                        Some(PointPlace {
+                            place: SurfacePlace {
+                                face: place.face,
+                                parameters,
+                            },
+                            turn: place.turn,
+                        })
+                    }
+                };
                 Ok(ContentPoint {
-                    name: unique(self.at(p.name)?)?,
+                    name,
                     position: Vec2::from(p.position).with_z(p.z.unwrap_or(0.0)),
                     derivation: p.derivation.map(|d| self.at(d)).transpose()?,
+                    place,
                 })
             })
             .collect::<Result<Vec<_>, Refusal>>()?;
@@ -4797,8 +4887,28 @@ impl NameReader<'_> {
         let mut counters = counters(&file.counters)?;
         let mut entities: Vec<ContentEntity> = entities;
         spline_handles(&name, &derivatives, &mut points, &mut entities, &mut counters)?;
+        let turn_motion = match &file.turn_motion {
+            None => None,
+            Some(_) if kind != SketchKindFile::Faces => {
+                return Err(Refusal::BadRequest(format!(
+                    "the sketch of {} goes around Faces, but lies on none",
+                    name.to_text()
+                )));
+            }
+            Some(PlaneMotionFile { angle, shift }) => {
+                let shift = Vec2::from(*shift);
+                if !angle.is_finite() || !shift.is_finite() {
+                    return Err(Refusal::BadRequest(format!(
+                        "the sketch of {} goes around by no motion",
+                        name.to_text()
+                    )));
+                }
+                Some(Motion2::new(*angle, shift))
+            }
+        };
         let content = SketchContent {
             space,
+            faces: (kind == SketchKindFile::Faces).then_some(ContentFaces { turn_motion }),
             counters,
             next_piece: file.next_piece.max(FIRST_NUMBER),
             derivations,

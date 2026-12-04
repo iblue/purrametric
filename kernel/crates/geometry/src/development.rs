@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Motion2, NEWTON_MAX_STEPS, PARAMETER_RESOLUTION, TENTH, Vec2,
-    Vec3, atan2, compare_exact, compare_with_tolerance, larger_exact, same_parameter, sin_cos,
+    Vec3, atan2, classify, compare_exact, compare_with_tolerance, larger_exact, same_parameter, sin_cos,
 };
 
 use crate::circle2::Circle2;
@@ -206,6 +206,37 @@ impl Development {
                 Vec2::new(cos, sin) * (radius / sin_half_angle + uv.y)
             }
             Development::Computed(c) => c.point(uv),
+        }
+    }
+
+    /// True if the development is defined at `uv`, as [`Development::point`] requires: everywhere for the plane and
+    /// the cylinder, beyond the apex for a cone (at a distance from it above the linear resolution), on its grid for a
+    /// computed one (in a direction that closes around, in any of its copies).
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Development;
+    /// use pm_numerics::Vec2;
+    ///
+    /// let cone = Development::Cone { radius: 1.0, sin_half_angle: 0.5 };
+    /// assert!(cone.covers(Vec2::new(0.3, -1.0)));
+    /// assert!(!cone.covers(Vec2::new(0.3, -2.0)), "the apex, at v = -r / sin α");
+    /// assert!(!cone.covers(Vec2::new(0.3, -3.0)), "beyond the apex");
+    /// ```
+    pub fn covers(&self, uv: Vec2) -> bool {
+        match self {
+            Development::Plane | Development::Cylinder { .. } => true,
+            Development::Cone { radius, sin_half_angle } => {
+                match classify(radius / sin_half_angle + uv.y, LINEAR_RESOLUTION) {
+                    Comparison::Greater => true,
+                    // At the apex the cone has no direction, so the development has no point of its own there.
+                    Comparison::Within | Comparison::Less => false,
+                }
+            }
+            Development::Computed(c) => c.holds(uv),
         }
     }
 

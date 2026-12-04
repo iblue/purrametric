@@ -414,3 +414,33 @@ fn the_preimage_of_a_curve_of_the_flat_is_exact_where_a_kind_represents_it_and_u
 fn cylinder_surface() -> Surface {
     cylinder()
 }
+
+#[test]
+fn a_development_covers_the_plane_and_the_cylinder_everywhere_a_cone_beyond_its_apex_and_a_computed_one_its_grid() {
+    let far = Vec2::new(1e3, -1e3);
+    assert!(Development::Plane.covers(far));
+    assert!(Development::Cylinder { radius: 3.0 }.covers(far));
+    // The apex of a cone of radius 2 and sine 0.5 lies at v = −4: covered only beyond it, by more than the resolution.
+    let cone = Development::Cone {
+        radius: 2.0,
+        sin_half_angle: 0.5,
+    };
+    assert!(cone.covers(Vec2::new(7.0, -4.0 + 10.0 * LINEAR_RESOLUTION)));
+    assert!(
+        !cone.covers(Vec2::new(7.0, -4.0 + 0.5 * LINEAR_RESOLUTION)),
+        "within the resolution of the apex"
+    );
+    assert!(!cone.covers(Vec2::new(7.0, -5.0)), "past the apex");
+    // A computed one covers its grid: over a region a period wide, around the cylinder in every copy, along its axis
+    // only near the region; over a narrower one, near the region in both directions.
+    let around = Development::computed(&cylinder(), Box2::new(Vec2::ZERO, Vec2::new(TAU, 1.0))).expect("computed");
+    assert!(around.covers(Vec2::new(0.5, 0.5)));
+    assert!(around.covers(Vec2::new(0.5 + 2.0 * TAU, 0.5)), "two turns on");
+    assert!(
+        !around.covers(Vec2::new(0.5, 30.0)),
+        "far beyond the grid along the axis"
+    );
+    let patch = Development::computed(&cylinder(), Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))).expect("computed");
+    assert!(patch.covers(Vec2::new(0.5, 0.5)));
+    assert!(!patch.covers(Vec2::new(0.5 + 2.0 * TAU, 0.5)), "no copies of a patch");
+}

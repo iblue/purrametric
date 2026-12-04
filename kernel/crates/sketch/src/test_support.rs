@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use pm_font::test_support::SampleFonts;
-use pm_geometry::{CubicEnds, Frame};
+use pm_geometry::{CarriedParameters, CubicEnds, Frame};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, Vector};
+use pm_numerics::{Motion2, Vec2, Vec3, Vector};
 
 use crate::id::SketchObject;
 
@@ -13,6 +13,7 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
+use crate::place::{FacesLaidFlat, PointPlace, SurfacePlace};
 use crate::sketch::Sketch;
 use crate::system::System;
 use crate::text::{TextContent, TextEntity};
@@ -297,5 +298,51 @@ pub(crate) fn assert_rows_match_quotients(s: &Sketch) {
                 j[(row, k)]
             );
         }
+    }
+}
+
+/// The mantle of a cylinder of radius `radius` as a Surface Sketch sees it, unrolled: (u, v) the angle and the height,
+/// the main turn the angles in (−π, π], laid out as (radius · u, v), the turns side by side (R the translation by
+/// 2π · radius along x). With `moved`, every carried place comes out `moved` turns on, as where the seam of the new
+/// Faces lies elsewhere.
+#[derive(Debug)]
+pub(crate) struct Mantle {
+    pub(crate) radius: f64,
+    pub(crate) moved: i32,
+}
+
+impl Mantle {
+    /// The mantle of radius `radius`.
+    pub(crate) fn of(radius: f64) -> Arc<Mantle> {
+        Arc::new(Mantle { radius, moved: 0 })
+    }
+
+    /// The width of a turn.
+    pub(crate) fn width(&self) -> f64 {
+        std::f64::consts::TAU * self.radius
+    }
+}
+
+impl FacesLaidFlat for Mantle {
+    fn turn_motion(&self) -> Option<Motion2> {
+        Some(Motion2::translation(Vec2::new(self.width(), 0.0)))
+    }
+
+    fn place_of(&self, p: Vec2) -> Option<PointPlace> {
+        let turn = (p.x / self.width()).round();
+        let u = (p.x - turn * self.width()) / self.radius;
+        Some(PointPlace {
+            place: SurfacePlace {
+                face: 0,
+                parameters: CarriedParameters::values(Vec2::new(u, p.y)),
+            },
+            turn: turn as i32,
+        })
+    }
+
+    fn point_at(&self, place: &SurfacePlace) -> Option<Vec2> {
+        let uv = place.parameters.uv;
+        let main = Vec2::new(self.radius * uv.x, uv.y);
+        Some(self.turn_motion().expect("a band").power(self.moved).apply(main))
     }
 }

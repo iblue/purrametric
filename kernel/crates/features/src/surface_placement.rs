@@ -36,9 +36,9 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{Curve, Frame, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
-use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance};
+use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, compare_exact, compare_with_tolerance};
 use pm_oriented_geometry::prelude::*;
-use pm_sketch::{Derived, DerivedKey, SurfacePlace};
+use pm_sketch::{Derived, DerivedKey, FacesLaidFlat, PointPlace, SurfacePlace};
 use pm_topology::{Direction, FaceId, FaceRef, Facing, LaneId, LaneRef};
 
 use crate::derive::{FlatSource, flat_yield};
@@ -115,11 +115,11 @@ impl SurfacePlacement {
     /// [`ParameterError::NoFlattening`], [`ParameterError::NotDevelopable`],
     /// [`ParameterError::DevelopmentsDoNotFit`], [`ParameterError::FlatteningOverlaps`] or
     /// [`ParameterError::FlatteningFails`] (module doc); [`FeatureError::Reference`] with
-    /// [`ReferenceError::Lost`] for the reference of the origin if none of its Faces holds the origin.
+    /// [`ReferenceError::Lost`] for the reference of the origin if none of its Faces holds the origin, its parameters
+    /// carried to the Surface of each ([`pm_geometry::Surface::parameters_of`]).
     ///
     /// # Preconditions
-    /// `origin.face` indexes `faces`; every reference resolved to at least one Face; `origin.uv` lies in the domain of
-    /// the Surface of the Faces of its reference.
+    /// `origin.face` indexes `faces`; every reference resolved to at least one Face.
     ///
     /// # Cost
     /// O(lanes) to build the patches and joins, a normal comparison per Edge two Faces share without the smooth flag,
@@ -142,11 +142,12 @@ impl SurfacePlacement {
             }
         }
         let refs: Vec<FaceRef<'_>> = placed.iter().map(|(f, _)| world.face(*f)).collect();
-        let origin_patch = placed
+        let (origin_patch, origin_uv) = placed
             .iter()
-            .position(|(f, p)| {
-                p.reference as usize == reference && !matches!(world.face(*f).classify(origin.uv), Containment::Outside)
-            })
+            .enumerate()
+            .filter(|(_, (_, p))| p.reference as usize == reference)
+            .map(|(f, (face, _))| (f, world.face(*face).surface().parameters_of(&origin.parameters)))
+            .find(|&(f, uv)| !matches!(world.face(placed[f].0).classify(uv), Containment::Outside))
             .ok_or(FeatureError::Reference(reference, ReferenceError::Lost))?;
         let lever = refs
             .iter()
@@ -185,7 +186,7 @@ impl SurfacePlacement {
         }
         let flat_origin = FlatOrigin {
             patch: origin_patch,
-            uv: origin.uv,
+            uv: origin_uv,
         };
         let flattening = Flattening::new(patches, joins, flat_origin).map_err(|error| match error {
             FlatteningError::NotDevelopable(patches) => parameter(ParameterError::NotDevelopable(names(&patches))),
@@ -198,7 +199,7 @@ impl SurfacePlacement {
                 face: placed[f].1.name.clone(),
             }),
         })?;
-        let frame = origin_frame(refs[origin_patch], origin.uv);
+        let frame = origin_frame(refs[origin_patch], origin_uv);
         let boundary = boundary_yield(state, &refs, &flattening)?;
         Ok(SurfacePlacement {
             flattening,
@@ -221,7 +222,7 @@ impl SurfacePlacement {
     /// - `point`: the point, in the coordinates of the part.
     ///
     /// # Returns
-    /// The place, with `face` as its Face.
+    /// The place, with `face` as its Face and the parameters as they are carried ([`pm_geometry::Surface::carried`]).
     ///
     /// # Preconditions
     /// `face` indexes `faces`, and its reference resolved to at least one Face of `state`; `point` is finite.
@@ -233,24 +234,27 @@ impl SurfacePlacement {
         let hits = faces
             .get(face as usize)
             .unwrap_or_else(|| panic!("the origin lies on Face {face} of the {} of the placement", faces.len()));
-        let mut nearest: Option<(Vec2, f64)> = None;
+        let mut nearest: Option<(Vec2, &Surface, f64)> = None;
         for &id in hits {
             let f = state.world().face(id);
             let (uv, distance) = f.surface().project(point, f.uv_box());
             let nearer = match nearest {
                 None => true,
-                Some((_, best)) => match compare_with_tolerance(distance, best, LINEAR_RESOLUTION) {
+                Some((_, _, best)) => match compare_with_tolerance(distance, best, LINEAR_RESOLUTION) {
                     Comparison::Less => true,
                     // Both hold the point within the resolution: the first is kept.
                     Comparison::Within | Comparison::Greater => false,
                 },
             };
             if nearer {
-                nearest = Some((uv, distance));
+                nearest = Some((uv, f.surface(), distance));
             }
         }
-        let (uv, _) = nearest.expect("a reference of the Faces resolves to at least one Face");
-        SurfacePlace { face, uv }
+        let (uv, surface, _) = nearest.expect("a reference of the Faces resolves to at least one Face");
+        SurfacePlace {
+            face,
+            parameters: surface.carried(uv),
+        }
     }
 
     /// The flattening of the Faces.
@@ -356,6 +360,53 @@ impl SurfacePlacement {
             t1,
             exact: piece.exact,
         }
+    }
+}
+
+impl FacesLaidFlat for SurfacePlacement {
+    /// R of the flattening ([`Flattening::turns`]).
+    fn turn_motion(&self) -> Option<Motion2> {
+        self.flattening.turns().motion()
+    }
+
+    /// The place of [`Flattening::place_of`], on the reference of its Face, with its parameters as they are carried.
+    ///
+    /// # Cost
+    /// That of [`Flattening::place_of`].
+    fn place_of(&self, p: Vec2) -> Option<PointPlace> {
+        let place = self.flattening.place_of(p, None)?;
+        let surface = &self.flattening.patches()[place.patch].surface;
+        Some(PointPlace {
+            place: SurfacePlace {
+                face: self.faces[place.patch].reference,
+                parameters: surface.carried(place.uv),
+            },
+            turn: place.turn,
+        })
+    }
+
+    /// The point of the flat at the parameters of `place` carried to the Surface of each Face of its reference: on the
+    /// first Face that holds them (a Face split upstream: the piece that contains them), else on the first where the
+    /// development reaches them, beyond the Face; none where no Face of the reference is left or none reaches them.
+    ///
+    /// # Cost
+    /// Per Face of the reference a carrying of the parameters and a test of its region.
+    fn point_at(&self, place: &SurfacePlace) -> Option<Vec2> {
+        let mut beyond = None;
+        for (f, face) in self.faces.iter().enumerate() {
+            if face.reference != place.face {
+                continue;
+            }
+            let uv = self.flattening.patches()[f].surface.parameters_of(&place.parameters);
+            if !self.flattening.development(f).covers(uv) {
+                continue;
+            }
+            if self.flattening.holds(f, uv) {
+                return Some(self.flattening.point(f, uv));
+            }
+            beyond = beyond.or(Some((f, uv)));
+        }
+        beyond.map(|(f, uv)| self.flattening.point(f, uv))
     }
 }
 

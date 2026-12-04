@@ -1,6 +1,8 @@
 //! The sketch: its data, the index of its names, reading access, and the low-level changes the editing methods are
 //! built from.
 
+use std::sync::Arc;
+
 use pm_arena::{Arena, PersistentMap};
 use pm_geometry::Frame;
 use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, NameCounters, Token};
@@ -12,6 +14,7 @@ use crate::derivation::{Derivation, DerivationKind, Derived};
 use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, SketchPoint};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
+use crate::place::{FacesLaidFlat, FacesMemory};
 use crate::solve::{Diagnosis, solve};
 
 /// The space a sketch lies in: the plane z = 0 of its coordinate system, or the whole space of it.
@@ -63,14 +66,15 @@ impl FramePlane {
 /// spatial sketch has the planes of its frame (`frame_planes`, named [`Sketch::frame_plane_name`]), which are never
 /// removed or changed, and a planar one has none; a Surface Sketch is planar and has its boundary (`boundary`, a
 /// derivation of kind [`crate::DerivationKind::Boundary`], the only one of its kind), which is never removed or changed
-/// in kind, and every other sketch has none; every name in `index` denotes a living object with this name, and every
-/// object is in `index`; the derivation of every point and entity exists; the stored coordinates and radii are the
-/// result of the last solve and the start values of the next; `analysis` belongs to the last structural change.
+/// in kind, and what it knows of its Faces (`faces`), and every other sketch has neither; every name in `index`
+/// denotes a living object with this name, and every object is in `index`; the derivation of every point and entity
+/// exists; the stored coordinates and radii are the result of the last solve and the start values of the next;
+/// `analysis` belongs to the last structural change.
 /// Established by [`Sketch::new`], [`Sketch::new_spatial`] and [`Sketch::new_on_faces`] and kept by the editing
 /// methods, which solve after every change and, except `drag`, analyse.
 ///
 /// # Cost
-/// About 352 bytes inline; on the heap 40 bytes per point, about 110 per entity, 40 per constraint, about 60 per
+/// 728 bytes inline; on the heap 40 bytes per point, about 110 per entity, 40 per constraint, about 60 per
 /// derivation and an entry of the index per object, in nodes shared between versions.
 #[derive(Clone, Debug)]
 pub struct Sketch {
@@ -84,6 +88,8 @@ pub struct Sketch {
     frame_planes: Option<[EntityId; 3]>,
     /// The boundary of the Faces of a Surface Sketch; none in every other sketch.
     boundary: Option<DerivationId>,
+    /// What a Surface Sketch knows of its Faces; none in every other sketch.
+    faces: Option<FacesMemory>,
     points: Arena<SketchPointId, SketchPoint>,
     entities: Arena<EntityId, Entity>,
     constraints: Arena<ConstraintId, SketchConstraint>,
@@ -117,17 +123,24 @@ impl Sketch {
     }
 
     /// A Surface Sketch: a planar sketch on the flattening of Faces, with the name of its feature (e.g. "Surface
-    /// Sketch 1") and the frame the feature gives it (the tangent plane of the Faces at the origin), empty but for its
-    /// origin and the boundary of its Faces: a derivation of kind [`crate::DerivationKind::Boundary`] that yields
-    /// `boundary`, made with the sketch and never removed, as a spatial sketch has the planes of its frame.
+    /// Sketch 1"), the frame the feature gives it (the tangent plane of the Faces at the origin) and the Faces laid
+    /// flat (`faces`), empty but for its origin and the boundary of its Faces: a derivation of kind
+    /// [`crate::DerivationKind::Boundary`] that yields `boundary`, made with the sketch and never removed, as a
+    /// spatial sketch has the planes of its frame.
     ///
     /// # Preconditions
     /// `frame` is right-handed; `boundary` has the invariants of [`Derived`] and is planar.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for a curve of the boundary that is degenerate.
-    pub fn new_on_faces(name: Name, frame: Frame, boundary: &Derived) -> Result<Sketch, SketchError> {
-        let empty = Sketch::new(name, frame);
+    pub fn new_on_faces(
+        name: Name,
+        frame: Frame,
+        faces: Arc<dyn FacesLaidFlat>,
+        boundary: &Derived,
+    ) -> Result<Sketch, SketchError> {
+        let mut empty = Sketch::new(name, frame);
+        empty.set_faces_memory(FacesMemory::Laid(faces));
         let mut work = empty.clone();
         work.add_derivation(DerivationKind::Boundary, Vec::new(), false, boundary)?;
         let boundary = work
@@ -147,6 +160,20 @@ impl Sketch {
     /// sketch. A sketch is a Surface Sketch exactly when it has one.
     pub fn boundary(&self) -> Option<DerivationId> {
         self.boundary
+    }
+
+    /// What a Surface Sketch knows of its Faces; none in every other sketch.
+    pub(crate) fn faces_memory(&self) -> Option<&FacesMemory> {
+        self.faces.as_ref()
+    }
+
+    /// Sets what a Surface Sketch knows of its Faces, when it is made, restored from its content or laid on Faces.
+    ///
+    /// # Preconditions
+    /// The sketch is planar.
+    pub(crate) fn set_faces_memory(&mut self, memory: FacesMemory) {
+        assert!(self.space == SketchSpace::Planar, "a Surface Sketch is planar");
+        self.faces = Some(memory);
     }
 
     /// Makes the derivation `id` the boundary of a Surface Sketch, when the sketch is restored from its content.
@@ -205,6 +232,7 @@ impl Sketch {
             origin,
             frame_planes,
             boundary: None,
+            faces: None,
             points,
             entities,
             constraints: Arena::new(),

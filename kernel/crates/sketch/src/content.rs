@@ -5,14 +5,18 @@
 //! the solver and every list of the sketch follow; a sketch built from its content therefore solves like
 //! the original.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use pm_geometry::Frame;
 use pm_naming::{Name, NameCounters, Reference};
-use pm_numerics::Vec3;
+use pm_numerics::{Motion2, Vec3};
 
 use crate::constraint::Constraint;
 use crate::derivation::{Derivation, DerivationKind};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
+use crate::place::{FacesMemory, KeptPlaces, PointPlace};
 use crate::sketch::{Sketch, SketchSpace};
 
 /// A point of the content: its name and its solved position in the coordinates of the sketch.
@@ -24,6 +28,16 @@ pub struct ContentPoint {
     pub position: Vec3,
     /// The name of the derivation it belongs to, if any.
     pub derivation: Option<Name>,
+    /// Its place on the Faces of a Surface Sketch ([`Sketch::place_of_point`]); none in every other sketch, for a
+    /// point of a derivation and for a point the Faces have no place for.
+    pub place: Option<PointPlace>,
+}
+
+/// What the content of a Surface Sketch keeps of its Faces besides the places of its points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContentFaces {
+    /// R: the motion by which the flat goes around, none where it does not ([`Sketch::turn_motion`]).
+    pub turn_motion: Option<Motion2>,
 }
 
 /// An entity of the content, on the names of its points.
@@ -73,6 +87,8 @@ pub struct ContentConstraint {
 pub struct SketchContent {
     /// The space the sketch lies in.
     pub space: SketchSpace,
+    /// What a Surface Sketch keeps of its Faces; none in every other sketch.
+    pub faces: Option<ContentFaces>,
     /// The next number of every kind of object.
     pub counters: NameCounters,
     /// The next number of a piece after a split or trim.
@@ -97,6 +113,9 @@ impl Sketch {
     pub fn content(&self) -> SketchContent {
         SketchContent {
             space: self.space(),
+            faces: self.faces_memory().map(|_| ContentFaces {
+                turn_motion: self.turn_motion(),
+            }),
             counters: self.counters().clone(),
             next_piece: self.next_piece(),
             derivations: self
@@ -111,10 +130,11 @@ impl Sketch {
             points: self
                 .points()
                 .filter(|&(id, _)| id != self.origin())
-                .map(|(_, p)| ContentPoint {
+                .map(|(id, p)| ContentPoint {
                     name: p.name.clone(),
                     position: p.position,
                     derivation: p.derivation.map(|d| self.derivation(d).name.clone()),
+                    place: self.place_of_point(id),
                 })
                 .collect(),
             entities: self
@@ -145,10 +165,14 @@ impl Sketch {
     /// The points and entities of a derivation keep the place they had when the content was taken; the sketch
     /// feature brings them up to date with the model at its next regeneration.
     ///
+    /// A Surface Sketch keeps the places of its points and R as the content has them, until its feature lays it on its
+    /// Faces ([`Sketch::laid_on`]).
+    ///
     /// # Preconditions
     /// `frame` is right-handed; every name of the content is unique; positions and radii are finite; every
     /// derivation has at least one source but the boundary, which has none; at most one derivation is the boundary,
-    /// and only in a planar sketch, which it makes a Surface Sketch.
+    /// and only in a planar sketch, which it makes a Surface Sketch; the content keeps Faces (`faces`) exactly if it
+    /// has the boundary, and only a point of a Surface Sketch that belongs to no derivation has a place.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] for a reference to an object the content lacks; [`SketchError::WrongEntityKind`] for a
@@ -180,16 +204,35 @@ impl Sketch {
                 sketch.set_boundary(id);
             }
         }
+        assert_eq!(
+            content.faces.is_some(),
+            sketch.boundary().is_some(),
+            "a Surface Sketch keeps its Faces, every other sketch none"
+        );
+        let mut places = BTreeMap::new();
         for point in content.points {
+            assert!(
+                point.place.is_none() || (content.faces.is_some() && point.derivation.is_none()),
+                "only a point of a Surface Sketch outside every derivation has a place"
+            );
             match &point.derivation {
                 Some(d) => {
                     let d = sketch.derivation_id(d)?;
                     sketch.insert_derived_point(point.name, point.position, d);
                 }
                 None => {
-                    sketch.insert_named_point(point.name, point.position);
+                    let id = sketch.insert_named_point(point.name, point.position);
+                    if let Some(place) = point.place {
+                        places.insert(id, place);
+                    }
                 }
             }
+        }
+        if let Some(faces) = content.faces {
+            sketch.set_faces_memory(FacesMemory::Kept(Arc::new(KeptPlaces {
+                turn_motion: faces.turn_motion,
+                places,
+            })));
         }
         for entity in content.entities {
             let geometry = entity.geometry.try_map(|p| sketch.point_id(p))?;

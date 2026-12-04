@@ -202,6 +202,10 @@ impl SideKind {
 /// the edge; none where the edge has none of that kind. A candidate is only a proposal: whoever takes one measures it
 /// against the ruled loft ([`ruled_side`]).
 ///
+/// The parameters of the surface follow the edge, so that they denote the same place on the side when the edge
+/// changes: the cylinder and the cone take the frame of the circle, u its angle from the x axis of the circle and v the
+/// height over its plane; the plane lies at the middle of the edge with its axes along the ruling and along the edge.
+///
 /// # Cost
 /// O(1).
 fn candidate(kind: SideKind, lane: LaneRef<'_>, (t0, t1): (f64, f64), images: &[SideImage<'_>; 2]) -> Option<Surface> {

@@ -52,6 +52,7 @@ mod blend_conic;
 mod blend_folds;
 mod blend_surface;
 mod blend_trace;
+mod carried;
 mod chart;
 mod circle;
 mod circle2;
@@ -139,6 +140,7 @@ pub use blend_surface::{
     TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS,
 };
 pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
+pub use carried::CarriedParameters;
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;
 pub use circle2::Circle2;

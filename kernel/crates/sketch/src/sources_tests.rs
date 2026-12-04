@@ -15,7 +15,7 @@ use crate::entity::{EntityGeometry, FixedCurveEntity, LineEntity};
 use crate::error::SketchError;
 use crate::sketch::{Sketch, SketchSpace};
 use crate::sources::PointOnSource;
-use crate::test_support::{SOLVED, condition, created, empty, ground, sketch_name};
+use crate::test_support::{Mantle, SOLVED, condition, created, empty, ground, sketch_name};
 
 /// The name of model object `number`, e.g. an edge.
 fn model(number: u32) -> Name {
@@ -183,7 +183,8 @@ fn a_sketch_on_faces_keeps_its_boundary_through_edits_and_its_content() {
         key: DerivedKey::new(Token::Projected, vec![edge]),
         geometry: EntityGeometry::Line(LineEntity { start, end }),
     });
-    let sketch = Sketch::new_on_faces(sketch_name(), Frame::WORLD, &boundary).expect("the boundary solves");
+    let sketch =
+        Sketch::new_on_faces(sketch_name(), Frame::WORLD, Mantle::of(1.0), &boundary).expect("the boundary solves");
     let id = sketch.boundary().expect("a sketch on Faces has its boundary");
     let derivation = sketch.derivation(id);
     assert_eq!(derivation.kind, DerivationKind::Boundary);

@@ -11,7 +11,12 @@ face: number,
 /**
  * The parameters (u, v) on its Surface.
  */
-uv: [number, number], } | { "type": "near", 
+uv: [number, number], 
+/**
+ * Per direction (u, v) the range of the data of the Surface in which the parameter keeps its share when the
+ * Surface is replaced upstream; none where it keeps its value.
+ */
+ranges: [[number, number] | null, [number, number] | null], } | { "type": "near", 
 /**
  * The index of the Face among the Faces of the sketch.
  */

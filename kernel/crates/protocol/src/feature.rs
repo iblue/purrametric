@@ -500,6 +500,9 @@ pub enum SurfaceOrigin {
         face: u32,
         /// The parameters (u, v) on its Surface.
         uv: [f64; 2],
+        /// Per direction (u, v) the range of the data of the Surface in which the parameter keeps its share when the
+        /// Surface is replaced upstream; none where it keeps its value.
+        ranges: [Option<[f64; 2]>; 2],
     },
     /// The place of a Face nearest to a point, e.g. the point of the Face under the pointer where the user opened the
     /// sketch.

@@ -50,8 +50,11 @@ fn middle_of(part: &Part, at: usize, reference: &Reference, index: u32) -> Surfa
     let Some(Located::Face(face)) = state.locate(reference.name()) else {
         panic!("a Face")
     };
-    let uv = state.world().face(face).uv_box().center();
-    SurfacePlace { face: index, uv }
+    let f = state.world().face(face);
+    SurfacePlace {
+        face: index,
+        parameters: f.surface().carried(f.uv_box().center()),
+    }
 }
 
 /// Inserts a Surface Sketch on `faces` with its origin at `origin` and the edits `edits` at the marker, and
@@ -63,9 +66,10 @@ fn surface_sketch(
     edits: &[SketchEdit],
 ) -> Result<(usize, Vec<Vec<Name>>), FeatureError> {
     let input = part.state_after(part.features().len() - 1).expect("computed").clone();
-    let placement = SurfacePlacement::new(&input, &resolve_faces(&faces, &input)?, &origin)?;
+    let placement = Arc::new(SurfacePlacement::new(&input, &resolve_faces(&faces, &input)?, &origin)?);
     let name = part.new_feature_name(Token::Sketch);
-    let sketch = Sketch::new_on_faces(name.clone(), placement.frame(), placement.boundary()).expect("the boundary");
+    let sketch = Sketch::new_on_faces(name.clone(), placement.frame(), placement.clone(), placement.boundary())
+        .expect("the boundary");
     let (sketch, names) = sketch.edit(edits).expect("the edits apply");
     let feature = SketchFeature::placed(name, SketchPlacement::Faces { faces, origin }, sketch);
     let at = part.insert(Feature::Sketch(feature));
@@ -220,7 +224,7 @@ fn the_origin_near_a_point_is_the_foot_of_the_point_on_the_face() {
         let place = SurfacePlacement::place_near(state, &faces, 0, point);
         assert_eq!(place.face, 0);
         let face = state.world().face(faces[0][0]);
-        let foot = face.surface().eval(place.uv.x, place.uv.y);
+        let foot = face.surface().eval(place.parameters.uv.x, place.parameters.uv.y);
         assert!((foot - (across * RADIUS + n)).length() < CARRIED, "{foot:?}");
     }
 }
@@ -309,7 +313,7 @@ fn a_line_across_a_round_is_a_chain_of_images_with_the_length_of_the_line() {
     let placement = SurfacePlacement::new(&input, &resolve_faces(&faces, &input).expect("resolved"), &origin)
         .expect("the three Faces lie flat");
     let side = middle_of(&part, at, &faces[2], 2);
-    let target = placement.flattening().point(2, side.uv);
+    let target = placement.flattening().point(2, side.parameters.uv);
     let (sketch, names) =
         surface_sketch(&mut part, faces.to_vec(), origin, &line_edits(Vec2::ZERO, target)).expect("lies flat");
     let state = part.state_after(sketch).expect("computed");
@@ -338,7 +342,10 @@ fn a_line_across_a_round_is_a_chain_of_images_with_the_length_of_the_line() {
         Some(Located::Face(f)) => f,
         _ => panic!("the side"),
     });
-    assert!(end.coincides(surface.surface().eval(side.uv.x, side.uv.y), CARRIED));
+    assert!(end.coincides(
+        surface.surface().eval(side.parameters.uv.x, side.parameters.uv.y),
+        CARRIED
+    ));
 }
 
 #[test]
@@ -630,4 +637,227 @@ fn the_boundary_follows_the_faces_and_its_points_stay_where_they_are_named() {
         ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) - ys.iter().copied().fold(f64::INFINITY, f64::min)
     };
     assert!(near(spread(&before), HEIGHT) && near(spread(&after), 2.0 * HEIGHT));
+}
+
+/// The point named `name` of `sketch`.
+fn point_named(sketch: &Sketch, name: &Name) -> pm_sketch::SketchPointId {
+    match sketch.object(name) {
+        Ok(pm_sketch::SketchObject::Point(id)) => id,
+        found => panic!("{name:?} is no point: {found:?}"),
+    }
+}
+
+/// The positions in space of the points `points` (by name) of the Surface Sketch at `sketch` in `part`.
+fn points_in_space(part: &Part, sketch: usize, points: &[Name]) -> Vec<Vec3> {
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    points
+        .iter()
+        .map(|name| {
+            let position = entry.sketch.point(point_named(&entry.sketch, name)).position;
+            entry.place().point_in_space(position).expect("on the Faces")
+        })
+        .collect()
+}
+
+#[test]
+fn a_wider_cylinder_keeps_the_angle_the_height_and_the_turn_of_every_point() {
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    // A point on the main turn, and one a turn on.
+    let turn = TAU * RADIUS;
+    let edits = line_edits(Vec2::new(1.0, 0.5), Vec2::new(turn + 2.0, -0.5));
+    let (sketch, names) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("the mantle lies flat");
+    let points = [names[0][0].clone(), names[1][0].clone()];
+    let before = points_in_space(&part, sketch, &points);
+    // The circle of the cylinder with the radius 5.
+    let wider = 5.0;
+    let name = part.features()[0].name().clone();
+    let (circle_sketch, _) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
+        .edit(&circle(0.0, 0.0, wider))
+        .expect("a circle");
+    part.replace(
+        0,
+        Feature::Sketch(SketchFeature::new(
+            name,
+            PlaneChoice::Base(BasePlane::Top),
+            false,
+            circle_sketch,
+        )),
+    );
+    part.regenerate(0).expect("regenerates");
+    let after = points_in_space(&part, sketch, &points);
+    let n = BasePlane::Top.frame(false).z();
+    for (p, q) in before.iter().zip(&after) {
+        assert!(near(from_axis(*q), wider), "{q:?} on the wider mantle");
+        assert!(near(p.dot(n), q.dot(n)), "the height of {p:?} kept: {q:?}");
+        let (a, b) = (*p - n * p.dot(n), *q - n * q.dot(n));
+        assert!(near(
+            a.normalized()
+                .expect("off the axis")
+                .dot(b.normalized().expect("off the axis")),
+            1.0
+        ));
+    }
+    // In the flat: x scales with the radius, the turn stays.
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let x = |name: &Name| entry.sketch.point(point_named(&entry.sketch, name)).position.x;
+    assert!(near(x(&points[0]), wider / RADIUS));
+    assert!(near(x(&points[1]), TAU * wider + 2.0 * wider / RADIUS));
+}
+
+#[test]
+fn a_point_on_a_round_keeps_its_place_across_the_round_when_the_radius_changes() {
+    let (mut part, at, faces) = rounded_block(1.0);
+    let round = faces[1].clone();
+    let origin = middle_of(&part, at, &round, 0);
+    // Within the round of radius 1 along and across it, whichever way the flat lays it.
+    let edits = line_edits(Vec2::new(0.3, 0.4), Vec2::new(-0.5, -0.6));
+    let (sketch, names) = surface_sketch(&mut part, vec![round], origin, &edits).expect("the round lies flat");
+    let points = [names[0][0].clone(), names[1][0].clone()];
+    let before = points_in_space(&part, sketch, &points);
+    let Feature::Fillet(fillet) = &part.features()[at] else {
+        panic!("the fillet")
+    };
+    let wider = 2.0;
+    let fillet = fillet.with_radius(wider);
+    part.replace(at, Feature::Fillet(fillet));
+    part.regenerate(at).expect("regenerates");
+    let after = points_in_space(&part, sketch, &points);
+    // The planes of the lid and the side; the round runs along their meeting.
+    let state = part.state_after(at).expect("computed");
+    let plane = |reference: &Reference| {
+        let Some(Located::Face(face)) = state.locate(reference.name()) else {
+            panic!("a Face")
+        };
+        let pm_geometry::Surface::Plane(plane) = state.world().face(face).surface() else {
+            panic!("a planar Face")
+        };
+        (plane.frame().origin(), plane.frame().z())
+    };
+    let (lid, side) = (plane(&faces[0]), plane(&faces[2]));
+    let along = lid.1.cross(side.1).normalized().expect("the planes meet");
+    // The angle about the axis of the round, from the lid towards the side, as a share of the quarter turn.
+    let across = |p: Vec3, r: f64| {
+        let (to_lid, to_side) = ((lid.0 - p).dot(lid.1).abs(), (side.0 - p).dot(side.1).abs());
+        let (c, s) = (1.0 - to_lid / r, 1.0 - to_side / r);
+        pm_numerics::atan2(s, c) / (PI / 2.0)
+    };
+    for (p, q) in before.iter().zip(&after) {
+        assert!(
+            near(across(*p, 1.0), across(*q, wider)),
+            "{p:?} and {q:?} across the round"
+        );
+        assert!(near(p.dot(along), q.dot(along)), "{p:?} and {q:?} along the round");
+    }
+}
+
+#[test]
+fn a_point_on_the_wall_of_a_hole_keeps_its_angle_and_its_height_when_the_hole_widens() {
+    // The wall of a pocket faces into its axis: its Surface is the cylinder of the circle, the Face reversed on it
+    // (facing inward), and its flat is the mirror image of that of the mantle of a boss.
+    let mut block = crate::tests::block();
+    let top = face_reference(&block.part, 1, Token::End);
+    let pocket_sketch = sketch_on(&mut block.part, PlaneChoice::On(top.clone()), &circle(5.0, 5.0, 2.0));
+    let scope = vec![crate::tests::body_reference(&block.part, 1)];
+    let blind = ExtrudeExtent::OneSide(EndCondition::Blind(2.0));
+    let at = crate::tests::extrude_into(
+        &mut block.part,
+        pocket_sketch,
+        &[0],
+        blind,
+        true,
+        ToolOperation::Remove(scope),
+    )
+    .expect("the pocket is cut");
+    let mut part = block.part;
+    let wall = {
+        let state = part.state_after(at).expect("computed");
+        let (_, face) = state
+            .world()
+            .faces()
+            .iter()
+            .find(|(_, f)| matches!(f.surface(), pm_geometry::Surface::Cylinder(_)))
+            .expect("the wall of the pocket");
+        Reference::new(state, face.name().clone()).expect("the wall exists")
+    };
+    let origin = middle_of(&part, at, &wall, 0);
+    let edits = line_edits(Vec2::new(0.5, 0.3), Vec2::new(-1.0, -0.4));
+    let (sketch, names) = surface_sketch(&mut part, vec![wall.clone()], origin, &edits).expect("the wall lies flat");
+    let points = [names[0][0].clone(), names[1][0].clone()];
+    // The cylinder of the wall: its axis, and the angle and the height of a point about it.
+    let axis = |part: &Part| {
+        let state = part.state_after(at).expect("computed");
+        let Some(Located::Face(face)) = state.locate(wall.name()) else {
+            panic!("the wall")
+        };
+        let face = state.world().face(face);
+        assert_eq!(
+            face.facing(),
+            pm_topology::Facing::Inward,
+            "the wall faces into the hole"
+        );
+        let pm_geometry::Surface::Cylinder(cylinder) = face.surface() else {
+            panic!("a cylindrical wall")
+        };
+        *cylinder.frame()
+    };
+    let about = |frame: &pm_geometry::Frame, p: Vec3| {
+        let local = p - frame.origin();
+        let (x, y, z) = (local.dot(frame.x()), local.dot(frame.y()), local.dot(frame.z()));
+        (pm_numerics::atan2(y, x), z, Vec2::new(x, y).length())
+    };
+    let before_frame = axis(&part);
+    let before = points_in_space(&part, sketch, &points);
+    // The pocket widens to the radius 3.
+    let name = part.features()[pocket_sketch].name().clone();
+    let (wider, _) = Sketch::new(name.clone(), BasePlane::Top.frame(false))
+        .edit(&circle(5.0, 5.0, 3.0))
+        .expect("a circle");
+    part.replace(
+        pocket_sketch,
+        Feature::Sketch(SketchFeature::new(name, PlaneChoice::On(top), false, wider)),
+    );
+    part.regenerate(pocket_sketch).expect("regenerates");
+    let after_frame = axis(&part);
+    let after = points_in_space(&part, sketch, &points);
+    for (p, q) in before.iter().zip(&after) {
+        let ((a, h, r), (b, k, s)) = (about(&before_frame, *p), about(&after_frame, *q));
+        assert!(near(r, 2.0) && near(s, 3.0), "{p:?} at the radius {r}, {q:?} at {s}");
+        assert!(
+            near(a, b) && near(h, k),
+            "{p:?} and {q:?} at the angles {a} and {b}, the heights {h} and {k}"
+        );
+    }
+}
+
+#[test]
+fn the_faces_laid_flat_give_back_the_point_of_every_place_on_every_turn() {
+    use pm_sketch::FacesLaidFlat;
+    let (part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let input = part.state_after(at).expect("computed").clone();
+    let origin = middle_of(&part, at, &mantle, 0);
+    let placement = SurfacePlacement::new(&input, &resolve_faces(&[mantle], &input).expect("resolved"), &origin)
+        .expect("the mantle lies flat");
+    let r = placement.turn_motion().expect("the mantle goes around");
+    let turn = TAU * RADIUS;
+    // On the main turn, on the turns before and after it, and beyond the rings on the Surface of the mantle.
+    for (p, expected) in [
+        (Vec2::new(0.5, 1.0), 0),
+        (Vec2::new(-2.0, -1.0), 0),
+        (Vec2::new(0.5 + turn, 1.0), 1),
+        (Vec2::new(0.5 - 2.0 * turn, 0.0), -2),
+        (Vec2::new(1.0, HEIGHT), 0),
+    ] {
+        let place = placement.place_of(p).expect("a place");
+        assert_eq!((place.place.face, place.turn), (0, expected), "{p:?}");
+        let back = placement.point_at(&place.place).expect("a point");
+        assert!(
+            (r.power(place.turn).apply(back) - p).length() < 1e-9,
+            "{p:?} came back at {back:?}"
+        );
+    }
 }

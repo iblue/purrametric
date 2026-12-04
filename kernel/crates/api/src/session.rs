@@ -890,8 +890,8 @@ impl SessionState {
     /// `quality`.
     ///
     /// The sketch opens in the frame its last regeneration placed it in. A sketch that was not computed (e.g. because
-    /// a derivation lost its source) opens as it was stored, in the frame of its placement on its input
-    /// ([`SketchFeature::frame`]), so that the user can repair it.
+    /// a derivation lost its source) opens as it was stored, in the frame of its placement on its input and a Surface
+    /// Sketch on its Faces there ([`SketchFeature::sketch_placed`]), so that the user can repair it.
     ///
     /// # Errors
     /// Those of finding the feature; [`Refusal::WrongState`] with `InputComputed` if a feature before it fails, and
@@ -915,7 +915,7 @@ impl SessionState {
             Some(entry) => (entry.sketch.clone(), entry.faces_shared()),
             None => {
                 let (frame, faces) = f.placed_on(&base).map_err(|_| Refusal::WrongState("SketchPlaced"))?;
-                (f.sketch().with_frame(frame), faces)
+                (f.sketch_placed(frame, faces.as_ref()), faces)
             }
         };
         self.sketch = Some(OpenSketch {
