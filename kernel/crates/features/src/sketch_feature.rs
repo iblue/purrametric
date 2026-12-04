@@ -235,8 +235,9 @@ impl SketchFeature {
     /// [`FeatureError::Reference`] for the placement or a source, with [`ReferenceError::WrongKind`] for a placement
     /// that is neither a face nor a construction plane or a source a derivation does not take;
     /// [`crate::ParameterError::NotPlanarFace`]; [`crate::ParameterError::SilhouetteUnsupported`]; the errors of
-    /// [`SurfacePlacement::new`]; [`FeatureError::Sketch`] with `PlanarOnly` for a derivation from sources in a Surface
-    /// Sketch, with `NotOffsettable` for an offset that degenerates, with `Lost` for what the derivations no longer
+    /// [`SurfacePlacement::new`]; [`FeatureError::Sketch`] with `PlanarOnly` for a derivation in a Surface Sketch, with
+    /// `LeavesFaces` for a source of a Surface Sketch whose image leaves its Faces, with `NotOffsettable` for an offset
+    /// that degenerates, with `Lost` for what the derivations no longer
     /// yield although the sketch uses it, `NotConverged` or `Overconstrained` from solving, or the error of the
     /// regions.
     ///
@@ -306,12 +307,7 @@ impl SketchFeature {
                 if !derivation.kind.accepts(source.kind()) {
                     return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
                 }
-                let found = ctx.resolve(index, source.kind(), Need::Many)?.hits;
-                // A derivation takes the objects of a sketch through its frame: a Surface Sketch has none.
-                if found.iter().any(|&hit| ctx.input().on_faces(hit)) {
-                    return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
-                }
-                hits.extend(found);
+                hits.extend(ctx.resolve(index, source.kind(), Need::Many)?.hits);
                 index += 1;
             }
             derived.push(

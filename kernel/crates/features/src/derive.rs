@@ -423,13 +423,16 @@ impl State {
     /// the projection), and for `Intersection` the points where the curves cross the plane, keyed `Pierce` by their
     /// curve and ranked in the order along it where one curve crosses more than once. The order of the result follows
     /// the order of `hits` and, for a face or a region, of its loops and lanes; points and entities each occur once.
+    /// The objects of a sketch are taken where their sketch puts them into space, those of a Surface Sketch as their
+    /// images on its Faces, a curve across Edges as a chain of pieces ([`curve_sources`]).
     ///
     /// # Preconditions
-    /// The objects live in this state and are of kinds the derivation accepts ([`DerivationKind::accepts`]), none of a
-    /// Surface Sketch ([`State::on_faces`]), whose objects no frame carries into space; the kind is not the boundary,
-    /// which takes nothing from objects ([`flat_yield`] yields it).
+    /// The objects live in this state and are of kinds the derivation accepts ([`DerivationKind::accepts`]); the kind
+    /// is not the boundary, which takes nothing from objects ([`flat_yield`] yields it).
     ///
     /// # Errors
+    /// [`FeatureError::Sketch`] with [`SketchError::LeavesFaces`] for an object of a Surface Sketch whose image leaves
+    /// its Faces, and the error of its image ([`crate::SketchPlace::whole_image`]);
     /// [`FeatureError::Sketch`] with the error of an offset that degenerates; [`FeatureError::Parameter`] with
     /// [`ParameterError::ProjectionUnsupported`] (`Convert`, `Offset`) for the first curve, of a face among them, on a
     /// surface whose image cannot be fitted (the image of any other curve is an entity, a fixed curve where it is no
@@ -449,10 +452,16 @@ impl State {
         frame: &Frame,
         space: SketchSpace,
     ) -> Result<Derived, FeatureError> {
-        let sources = || -> Vec<Source> { hits.iter().flat_map(|&hit| self.sources_of(hit)).collect() };
+        let sources = || -> Result<Vec<Source>, FeatureError> {
+            let mut sources = Vec::new();
+            for &hit in hits {
+                sources.extend(self.sources_of(hit)?);
+            }
+            Ok(sources)
+        };
         if space == SketchSpace::Spatial {
             return match kind {
-                DerivationKind::Convert => in_space(sources(), frame).map_err(FeatureError::Parameter),
+                DerivationKind::Convert => in_space(sources()?, frame).map_err(FeatureError::Parameter),
                 DerivationKind::Plane => self.fixed_planes(hits, frame),
                 DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
                 DerivationKind::Offset { .. } | DerivationKind::Intersection | DerivationKind::Silhouette => {
@@ -461,12 +470,12 @@ impl State {
             };
         }
         match kind {
-            DerivationKind::Convert => projection(sources(), frame).map_err(FeatureError::Parameter),
-            DerivationKind::Offset { distance } => projection(sources(), frame)
+            DerivationKind::Convert => projection(sources()?, frame).map_err(FeatureError::Parameter),
+            DerivationKind::Offset { distance } => projection(sources()?, frame)
                 .map_err(FeatureError::Parameter)?
                 .offset(distance)
                 .map_err(FeatureError::Sketch),
-            DerivationKind::Intersection => crossings(&sources(), frame).map_err(FeatureError::Parameter),
+            DerivationKind::Intersection => crossings(&sources()?, frame).map_err(FeatureError::Parameter),
             DerivationKind::Silhouette => self.silhouette(hits, frame).map_err(FeatureError::Parameter),
             DerivationKind::Plane => Err(FeatureError::Sketch(SketchError::SpatialOnly(self.name_of(hits[0])))),
             DerivationKind::Boundary => panic!("the boundary is yielded by the Faces of a Surface Sketch"),
@@ -534,7 +543,8 @@ impl State {
                     .sketch
                     .entities()
                     .filter(|(_, e)| !e.construction && !matches!(e.geometry, EntityGeometry::Point(_)))
-                    .flat_map(move |(e, _)| self.entity_sources(s, e))
+                    // An entity of a Surface Sketch whose image is not whole offers nothing to snap to.
+                    .flat_map(move |(e, _)| self.entity_sources(s, e).unwrap_or_default())
             });
         let mut curves = Vec::new();
         for source in edges.chain(entities) {
@@ -662,9 +672,13 @@ impl State {
         Ok(derived)
     }
 
-    /// What an object offers a derivation.
-    fn sources_of(&self, hit: Located) -> Vec<Source> {
-        match hit {
+    /// What an object offers a derivation: the objects of a sketch where it puts them into space ([`SketchPlace`]).
+    ///
+    /// # Errors
+    /// For an entity or a point of a Surface Sketch, those of its image ([`SketchPlace::whole_image`],
+    /// [`State::point_of`]), with [`SketchError::LeavesFaces`] where it leaves the Faces.
+    fn sources_of(&self, hit: Located) -> Result<Vec<Source>, FeatureError> {
+        Ok(match hit {
             Located::Face(f) => self
                 .face_edges(f)
                 .into_iter()
@@ -672,15 +686,11 @@ impl State {
                 .collect(),
             Located::Edge(e) => vec![Source::Curve(Box::new(self.edge_source(e)))],
             Located::Vertex(v) => vec![Source::Point(self.name_of(hit), self.world().vertex(v).point())],
-            Located::SketchEntity(s, e) => self.entity_sources(s, e),
-            Located::SketchPoint(s, p) => {
-                let entry = self.sketch_at(s);
-                let point = entry.sketch.point(p);
-                vec![Source::Point(
-                    point.name.clone(),
-                    entry.sketch.frame().global(point.position),
-                )]
-            }
+            Located::SketchEntity(s, e) => self.entity_sources(s, e)?,
+            Located::SketchPoint(..) => vec![Source::Point(
+                self.name_of(hit),
+                self.point_of(hit)?.expect("a point of a sketch has a place"),
+            )],
             Located::Region(s, r) => self.region_sources(s, r),
             Located::Curve(c) => vec![Source::Curve(Box::new(self.construction_curve_source(c)))],
             Located::Body(_)
@@ -694,7 +704,7 @@ impl State {
                      construction curves"
                 )
             }
-        }
+        })
     }
 
     /// A region of a sketch as curves: the pieces of its loops, loop by loop in the direction of travel, each carried
@@ -775,70 +785,139 @@ impl State {
         )
     }
 
-    /// An entity of a sketch: its curve carried into the world with its points by their names, the point of a point
-    /// entity, or the strokes of a text, each a curve of its own named after its stroke; nothing for an entity that is
-    /// degenerate where it was solved (a solved sketch of a state has none).
-    fn entity_sources(&self, s: u32, e: EntityId) -> Vec<Source> {
+    /// An entity of a sketch where its sketch puts it into space ([`crate::SketchPlace`]): its curve with its points by
+    /// their names, the point of a point entity, or the strokes of a text, each a curve of its own named after its
+    /// stroke ([`curve_sources`]); nothing for an entity that is degenerate where it was solved (a solved sketch of a
+    /// state has none).
+    ///
+    /// # Errors
+    /// Those of [`curve_sources`]; [`SketchError::LeavesFaces`] for a point of a Surface Sketch beyond its Faces.
+    fn entity_sources(&self, s: u32, e: EntityId) -> Result<Vec<Source>, FeatureError> {
         let entry = self.sketch_at(s);
-        let sketch = &entry.sketch;
-        let to_world = sketch.frame().to_world();
+        let (sketch, place) = (&entry.sketch, entry.place());
         let entity = sketch.entity(e);
-        let point = |p: SketchPointId| {
-            let point = sketch.point(p);
-            (point.name.clone(), to_world.apply_point(point.position))
+        let named = |p: SketchPointId| sketch.point(p).name.clone();
+        let point = |p: SketchPointId| -> Result<(Name, Vec3), FeatureError> {
+            let at = self.point_of(Located::SketchPoint(s, p))?;
+            Ok((named(p), at.expect("a point of a sketch has a place")))
         };
         let (center, mid) = match &entity.geometry {
             // A plane has no curve and no point to take.
-            EntityGeometry::FixedPlane(_) => return Vec::new(),
+            EntityGeometry::FixedPlane(_) => return Ok(Vec::new()),
             EntityGeometry::Point(p) => {
-                let (name, at) = point(p.point);
-                return vec![Source::Point(name, at)];
+                let (name, at) = point(p.point)?;
+                return Ok(vec![Source::Point(name, at)]);
             }
             EntityGeometry::Text(_) => {
-                let strokes = sketch.entity_curves(e).unwrap_or_default();
-                return strokes
-                    .into_iter()
-                    .map(|stroke| {
-                        Source::Curve(Box::new(CurveSource::named(
-                            stroke.name.clone(),
-                            stroke.curve.curve.transformed(&to_world),
-                            stroke.curve.t0,
-                            stroke.curve.t1,
-                            LINEAR_RESOLUTION,
-                            None,
-                            role(Token::Center, &stroke.name),
-                            role(Token::Mid, &stroke.name),
-                        )))
-                    })
-                    .collect();
+                let mut sources = Vec::new();
+                for stroke in sketch.entity_curves(e).unwrap_or_default() {
+                    let (center, mid) = (role(Token::Center, &stroke.name), role(Token::Mid, &stroke.name));
+                    let curve = &stroke.curve;
+                    sources.extend(curve_sources(
+                        place,
+                        &stroke.name,
+                        (&curve.curve, curve.t0, curve.t1),
+                        (None, &point),
+                        center,
+                        mid,
+                    )?);
+                }
+                return Ok(sources);
             }
             EntityGeometry::Line(_)
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::FixedCurve(_) => (role(Token::Center, &entity.name), role(Token::Mid, &entity.name)),
-            EntityGeometry::Circle(c) => (projected(&point(c.center).0), role(Token::Mid, &entity.name)),
-            EntityGeometry::Arc(a) => (projected(&point(a.center).0), projected(&point(a.mid).0)),
-            EntityGeometry::Ellipse(el) => (projected(&point(el.center).0), role(Token::Mid, &entity.name)),
-            EntityGeometry::EllipticalArc(el) => (projected(&point(el.center).0), projected(&point(el.mid).0)),
+            EntityGeometry::Circle(c) => (projected(&named(c.center)), role(Token::Mid, &entity.name)),
+            EntityGeometry::Arc(a) => (projected(&named(a.center)), projected(&named(a.mid))),
+            EntityGeometry::Ellipse(el) => (projected(&named(el.center)), role(Token::Mid, &entity.name)),
+            EntityGeometry::EllipticalArc(el) => (projected(&named(el.center)), projected(&named(el.mid))),
         };
         let Some(c) = sketch.entity_curve(e).ok().flatten() else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let ends = match (c.start, c.end) {
-            (Some(a), Some(b)) => Some([point(a), point(b)]),
+            (Some(a), Some(b)) => Some([a, b]),
             _ => None,
         };
-        vec![Source::Curve(Box::new(CurveSource::named(
-            entity.name.clone(),
-            c.curve.transformed(&to_world),
-            c.t0,
-            c.t1,
+        curve_sources(place, &entity.name, (&c.curve, c.t0, c.t1), (ends, &point), center, mid)
+    }
+}
+
+/// The curve of a sketch at `place`, over its range, named `name`, as sources: its image in space taken whole
+/// ([`crate::SketchPlace::whole_image`]). An image of one piece is one source keyed `Projected` by `name`, with the
+/// points at its ends (none for a closed curve; each named and placed by `point`, once the image is whole) and the keys
+/// `center` and `mid`. An image of several pieces (a curve of a Surface Sketch across the Edges of its Faces) is one
+/// source per piece, keyed `Projected` by `name` and ranked along the curve, with the centre and the middle of each in
+/// their roles by its key; the point where piece i ends and the next begins is keyed `Corner` by `name` and ranked by
+/// i, and where a closed curve closes by its last piece; the ends of an open curve are its points.
+///
+/// # Errors
+/// Those of [`crate::SketchPlace::whole_image`], which name the curve; then those of `point`.
+///
+/// # Cost
+/// That of the image, and the curve and a few keys per piece.
+fn curve_sources<P: Copy>(
+    place: crate::SketchPlace<'_>,
+    name: &Name,
+    (curve, t0, t1): (&Curve, f64, f64),
+    (ends, point): (Option<[P; 2]>, impl Fn(P) -> Result<(Name, Vec3), FeatureError>),
+    center: DerivedKey,
+    mid: DerivedKey,
+) -> Result<Vec<Source>, FeatureError> {
+    let mut image = place.whole_image(curve, t0, t1, name)?;
+    let ends = match ends {
+        Some([a, b]) => Some([point(a)?, point(b)?]),
+        None => None,
+    };
+    if image.len() == 1 {
+        let (curve, t0, t1) = image.pop().expect("one piece");
+        return Ok(vec![Source::Curve(Box::new(CurveSource::named(
+            name.clone(),
+            curve,
+            t0,
+            t1,
             LINEAR_RESOLUTION,
             ends,
             center,
             mid,
-        )))]
+        )))]);
     }
+    let last = image.len() - 1;
+    let rank = |i: usize| FIRST_NUMBER + u32::try_from(i).expect("an image has fewer pieces than u32 counts");
+    let corner = |i: usize| DerivedKey::ranked(Token::Corner, vec![name.clone()], rank(i));
+    Ok(image
+        .into_iter()
+        .enumerate()
+        .map(|(i, (curve, t0, t1))| {
+            let start = match (i, &ends) {
+                (0, Some([(start, at), _])) => (projected(start), *at),
+                (0, None) => (corner(last), curve.eval(t0)),
+                _ => (corner(i - 1), curve.eval(t0)),
+            };
+            let end = match (i == last, &ends) {
+                (true, Some([_, (end, at)])) => (projected(end), *at),
+                (true, None) | (false, _) => (corner(i), curve.eval(t1)),
+            };
+            let key = DerivedKey::ranked(Token::Projected, vec![name.clone()], rank(i));
+            let in_role = |role: Token| DerivedKey {
+                role,
+                sources: key.sources.clone(),
+                rank: key.rank,
+            };
+            Source::Curve(Box::new(CurveSource {
+                name: name.clone(),
+                center: in_role(Token::Center),
+                mid: in_role(Token::Mid),
+                key,
+                curve,
+                t0,
+                t1,
+                tol: LINEAR_RESOLUTION,
+                ends: Some([start, end]),
+            }))
+        })
+        .collect())
 }
 
 /// A piece of an edge of a region: its segment, and the nodes at `t0` and `t1` of it, empty for a closed curve that is

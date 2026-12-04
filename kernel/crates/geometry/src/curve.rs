@@ -427,6 +427,32 @@ impl Curve {
             },
         }
     }
+
+    /// The unit direction the tangent of the curve turns about over [t0, t1], from which a frame carried along it
+    /// takes its binormal: the normal of the plane the curve lies in ([`Curve::plane`] within `tol`), for a straight
+    /// curve, which lies in every plane through its line, a perpendicular of its chord ([`Vec3::any_perpendicular`]),
+    /// and the axis of a helix ([`SurfaceCurve::winding`]); none for a curve in space without one.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both in the domain; the curve has a length over the range; `tol` is a length.
+    ///
+    /// # Cost
+    /// O(1), for a NURBS curve O(control points), no allocation.
+    pub fn turning_axis(&self, t0: f64, t1: f64, tol: f64) -> Option<Vec3> {
+        match self.plane(tol) {
+            CurvePlane::Straight => {
+                let along = (self.eval(t1) - self.eval(t0))
+                    .normalized()
+                    .expect("a curve whose turning axis is asked has a length over its range");
+                Some(along.any_perpendicular())
+            }
+            CurvePlane::In(plane) => Some(plane.frame().z()),
+            CurvePlane::Spatial => match self {
+                Curve::Surface(curve) => curve.winding().map(|winding| winding.axis),
+                Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => None,
+            },
+        }
+    }
 }
 
 /// A short description for developers (logs, traces, debuggers), e.g. `circle r=5`. Never shown to the user of the
@@ -1287,6 +1313,51 @@ mod tests {
         let lifted = |by: f64| bezier([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, by), Vec3::Y]).plane(1e-6);
         assert_eq!(lifted(1e-3), CurvePlane::Spatial);
         assert!(matches!(lifted(1e-8), CurvePlane::In(_)));
+    }
+
+    #[test]
+    fn a_curve_turns_about_the_normal_of_its_plane_or_the_axis_of_its_helix() {
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Y));
+        let across = line
+            .turning_axis(0.0, 2.0, 1e-9)
+            .expect("a straight curve lies in a plane");
+        assert!(
+            (across.length() - 1.0).abs() < 1e-12 && across.dot(Vec3::Y).abs() < 1e-12,
+            "{across:?}"
+        );
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("a frame");
+        assert_eq!(
+            Curve::Circle(Circle::new(frame, 2.0)).turning_axis(0.0, 1.0, 1e-9),
+            Some(frame.z())
+        );
+        assert_eq!(
+            Curve::Ellipse(Ellipse::new(frame, 3.0, 1.0)).turning_axis(0.0, 1.0, 1e-9),
+            Some(frame.z())
+        );
+        let spatial = bezier([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 1.0), Vec3::Y]);
+        assert_eq!(spatial.turning_axis(0.0, 1.0, 1e-9), None);
+        // On a cylinder: a helix turns about the axis; a curve that is no helix in space has no axis.
+        let cylinder = Surface::Cylinder(crate::cylinder::Cylinder::new(frame, 2.0));
+        let on = |pcurve: PCurve| Curve::Surface(Arc::new(SurfaceCurve::new(cylinder.clone(), pcurve)));
+        let helix = on(PCurve::Line2(crate::line2::Line2::new(
+            pm_numerics::Vec2::ZERO,
+            pm_numerics::Vec2::new(1.0, 0.5),
+        )));
+        assert_eq!(helix.turning_axis(0.0, 3.0, 1e-9), Some(frame.z()));
+        let wavy = on(PCurve::Sinusoid2(crate::sinusoid2::Sinusoid2::new(
+            pm_numerics::Vec2::new(0.5, 1.0),
+            0.7,
+            0.3,
+            -0.2,
+        )));
+        assert_eq!(wavy.turning_axis(0.0, 1.0, 1e-9), None);
+        // On a plane: its normal, as for every curve in it.
+        let plane = Surface::Plane(Plane::new(frame));
+        let in_plane = Curve::Surface(Arc::new(SurfaceCurve::new(
+            plane,
+            PCurve::Line2(crate::line2::Line2::new(pm_numerics::Vec2::ZERO, pm_numerics::Vec2::X)),
+        )));
+        assert_eq!(in_plane.turning_axis(0.0, 1.0, 1e-9), Some(frame.z()));
     }
 
     /// Asserts that `image`, with the map (scale, shift) of [`Curve::projected_along`], is `curve` moved along

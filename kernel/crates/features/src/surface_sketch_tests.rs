@@ -23,15 +23,15 @@ use crate::{
 };
 
 /// The radius of the cylinder of [`cylinder`].
-const RADIUS: f64 = 3.0;
+pub(crate) const RADIUS: f64 = 3.0;
 /// The height of the cylinder of [`cylinder`].
-const HEIGHT: f64 = 4.0;
+pub(crate) const HEIGHT: f64 = 4.0;
 /// The accuracy of what the flat carries onto the Faces and back: the accuracy of a fitted development.
-const CARRIED: f64 = 1e-6;
+pub(crate) const CARRIED: f64 = 1e-6;
 
 /// A cylinder of radius [`RADIUS`] about the normal of Top through the origin, [`HEIGHT`] high: the part and the index
 /// of its extrusion.
-fn cylinder() -> (Part, usize) {
+pub(crate) fn cylinder() -> (Part, usize) {
     let mut part = Part::new(Arc::new(Collect::default()));
     let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, RADIUS));
     let at = extrude_with(
@@ -45,7 +45,7 @@ fn cylinder() -> (Part, usize) {
 }
 
 /// The place in the middle of the box of the parameters of the Face of `reference` in the state after `at`.
-fn middle_of(part: &Part, at: usize, reference: &Reference, index: u32) -> SurfacePlace {
+pub(crate) fn middle_of(part: &Part, at: usize, reference: &Reference, index: u32) -> SurfacePlace {
     let state = part.state_after(at).expect("computed");
     let Some(Located::Face(face)) = state.locate(reference.name()) else {
         panic!("a Face")
@@ -59,7 +59,7 @@ fn middle_of(part: &Part, at: usize, reference: &Reference, index: u32) -> Surfa
 
 /// Inserts a Surface Sketch on `faces` with its origin at `origin` and the edits `edits` at the marker, and
 /// regenerates it: its index and the names of the edits, or the error of its placement or its regeneration.
-fn surface_sketch(
+pub(crate) fn surface_sketch(
     part: &mut Part,
     faces: Vec<Reference>,
     origin: SurfacePlace,
@@ -77,12 +77,12 @@ fn surface_sketch(
 }
 
 /// The edits of the points `a` and `b` of the flat and the line between them (edits 0, 1 and 2).
-fn line_edits(a: Vec2, b: Vec2) -> Vec<SketchEdit> {
+pub(crate) fn line_edits(a: Vec2, b: Vec2) -> Vec<SketchEdit> {
     line_edits_after(0, a, b)
 }
 
 /// The edits of [`line_edits`] after `first` edits of the same batch: its points are edits `first` and `first` + 1.
-fn line_edits_after(first: usize, a: Vec2, b: Vec2) -> Vec<SketchEdit> {
+pub(crate) fn line_edits_after(first: usize, a: Vec2, b: Vec2) -> Vec<SketchEdit> {
     vec![
         SketchEdit::AddPoint {
             position: Vec3::new(a.x, a.y, 0.0),
@@ -101,13 +101,13 @@ fn line_edits_after(first: usize, a: Vec2, b: Vec2) -> Vec<SketchEdit> {
 }
 
 /// The distance of `p` from the axis of the cylinder of [`cylinder`].
-fn from_axis(p: Vec3) -> f64 {
+pub(crate) fn from_axis(p: Vec3) -> f64 {
     let n = BasePlane::Top.frame(false).z();
     (p - n * p.dot(n)).length()
 }
 
 /// The length of the curve over [t0, t1].
-fn length(curve: &Curve, t0: f64, t1: f64) -> f64 {
+pub(crate) fn length(curve: &Curve, t0: f64, t1: f64) -> f64 {
     curve.length(t0, t1).expect("a length")
 }
 
@@ -262,7 +262,7 @@ fn what_leaves_the_faces_is_refused_where_it_is_taken_whole() {
 
 /// A block 20 × 10 × 5 with the Edge between its lid and a side rounded with `radius`: the part, the index of the
 /// fillet and the lid, the round and the side, in this order.
-fn rounded_block(radius: f64) -> (Part, usize, [Reference; 3]) {
+pub(crate) fn rounded_block(radius: f64) -> (Part, usize, [Reference; 3]) {
     let mut block = crate::tests::block();
     let lid = face_reference(&block.part, 1, Token::End);
     let edge = {
@@ -557,7 +557,7 @@ fn a_cone_up_to_its_apex_has_no_smooth_cover() {
 
 /// A cylinder with a Surface Sketch on its mantle holding a circle of radius 1 about (0, 0) of the flat: the part, the
 /// index of the sketch and the names of the edits of the circle.
-fn sketch_on_cylinder() -> (Part, usize, Vec<Vec<Name>>) {
+pub(crate) fn sketch_on_cylinder() -> (Part, usize, Vec<Vec<Name>>) {
     let (mut part, at) = cylinder();
     let mantle = face_reference(&part, at, Token::Side);
     let origin = middle_of(&part, at, &mantle, 0);
@@ -567,30 +567,10 @@ fn sketch_on_cylinder() -> (Part, usize, Vec<Vec<Name>>) {
 
 #[test]
 fn what_needs_a_plane_or_a_frame_refuses_a_surface_sketch() {
-    // A Convert in a planar sketch from the circle.
     let (mut part, sketch, names) = sketch_on_cylinder();
     let state = part.state_after(sketch).expect("computed");
     let circle_ref = Reference::new(state, names[1][0].clone()).expect("the circle");
     let center_ref = Reference::new(state, names[0][0].clone()).expect("the center");
-    let name = part.new_feature_name(Token::Sketch);
-    let (planar, _) = Sketch::new(name.clone(), BasePlane::Front.frame(false))
-        .edit(&[convert(vec![circle_ref.clone()], false)])
-        .expect("the edit applies");
-    let at = part.insert(Feature::Sketch(SketchFeature::new(
-        name,
-        PlaneChoice::Base(BasePlane::Front),
-        false,
-        planar,
-    )));
-    let error = part
-        .regenerate(at)
-        .expect_err("Convert takes no object of a Surface Sketch")
-        .error;
-    assert!(
-        matches!(error, FeatureError::Reference(_, ReferenceError::WrongKind)),
-        "{error:?}"
-    );
-    part.remove(at);
     // A helix on the circle: its base circle has no plane.
     let name = part.new_feature_name(Token::Helix);
     let size = HelixSize::PitchRevolutions {

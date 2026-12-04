@@ -27,7 +27,7 @@ use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::plane_choice::PointChoice;
-use crate::reference::{Located, Need, ReferenceError};
+use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{ProfileNames, ProfileResult, Tool, marker, profile_contours, profile_sheet, resolve_profiles};
 
@@ -548,12 +548,14 @@ impl LoftFeature {
     }
 
     /// The guides (step 6 of [`LoftFeature::regenerate`]): the chosen curves joined into chains, entities of a sketch at
-    /// the points they share and carried into space by the frame of their sketch, edges of the state at their vertices;
-    /// each chain one guide, in the order of its first reference.
+    /// the points they share and put into space where their sketch lies ([`crate::SketchPlace::path_in_space`]: by its
+    /// frame, or as their images on the Faces of a Surface Sketch), edges of the state at their vertices; each chain one
+    /// guide, in the order of its first reference.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a guide, with [`ReferenceError::WrongKind`] for an entity of a Surface Sketch;
-    /// [`ParameterError::GuideNotCurve`] for a point of a sketch;
+    /// [`FeatureError::Reference`] for a guide that does not resolve; [`ParameterError::GuideNotCurve`] for a point of a
+    /// sketch; [`FeatureError::Sketch`] with [`SketchError::LeavesFaces`] for an entity of a Surface Sketch whose image
+    /// leaves its Faces;
     /// [`ParameterError::GuidesBranch`] for three or more curves at one point; [`FeatureError::Sketch`] if an entity
     /// gives no valid curve.
     ///
@@ -569,10 +571,6 @@ impl LoftFeature {
             let resolution = ctx.resolve_among(first + g, &kinds, Need::One)?;
             match resolution.hits[..] {
                 [Located::SketchEntity(sketch, entity)] => {
-                    // A guide is carried into space by the frame of its sketch: a Surface Sketch has none.
-                    if ctx.input().on_faces(resolution.hits[0]) {
-                        return Err(FeatureError::Reference(first + g, ReferenceError::WrongKind));
-                    }
                     let entry = &ctx.input().sketch_at(sketch).sketch;
                     if entry.entity_curve(entity).map_err(FeatureError::Sketch)?.is_none() {
                         return Err(FeatureError::Parameter(ParameterError::GuideNotCurve {
@@ -593,6 +591,7 @@ impl LoftFeature {
             |references: &[usize]| -> Vec<Name> { references.iter().map(|&g| self.guides[g].name().clone()).collect() };
         let mut guides: Vec<(usize, ResolvedGuide)> = Vec::new();
         for (&sketch, chosen) in &entities {
+            let place = ctx.input().sketch_at(sketch).place();
             let entry = &ctx.input().sketch_at(sketch).sketch;
             let reference_of = |entity: &Name| {
                 chosen
@@ -609,11 +608,10 @@ impl LoftFeature {
                 }
                 other => FeatureError::Sketch(other),
             })?;
-            let to_world = entry.frame().to_world();
             for path in paths {
                 let references: Vec<usize> = path.entities.iter().map(reference_of).collect();
                 let sheet = SheetGuide {
-                    chain: path.chain.transformed(&to_world),
+                    chain: place.path_in_space(&path)?.chain,
                     tol: LINEAR_RESOLUTION,
                 };
                 guides.push(first_of(&references, sheet, names(&references)));

@@ -25,7 +25,7 @@ use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
-use crate::reference::{Located, Need, ReferenceError};
+use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
     ProfileNames, ProfileResult, Tool, ToolMotion, marker, profile_contours, resolve_profiles, sketch_names,
@@ -606,11 +606,13 @@ impl SweepFeature {
     }
 
     /// The chain of the path as chosen, and the transform from its coordinates into space: those of its sketch for a
-    /// path of one sketch.
+    /// path of one sketch placed by its frame; a path of a Surface Sketch is its image in space
+    /// ([`crate::SketchPlace::path_in_space`]).
     ///
     /// # Errors
-    /// [`FeatureError::Reference`], with [`ReferenceError::WrongKind`] for an entity of a Surface Sketch;
-    /// [`FeatureError::Sketch`] for entities that form no chain.
+    /// [`FeatureError::Reference`] for a reference that does not resolve; [`FeatureError::Sketch`] for entities that
+    /// form no chain, and with [`pm_sketch::SketchError::LeavesFaces`] for an entity of a Surface Sketch whose image
+    /// leaves its Faces.
     fn path_chain(&self, ctx: &mut Regeneration<'_>) -> Result<(SketchPath, Transform), FeatureError> {
         let first = self.first_path();
         let mut by_sketch: Vec<(u32, Vec<EntityId>)> = Vec::new();
@@ -618,10 +620,6 @@ impl SweepFeature {
         for index in first..first + self.path.len() {
             for hit in ctx.resolve_among(index, &SweepFeature::PATH_KINDS, Need::Many)?.hits {
                 match hit {
-                    // A path is carried into space by the frame of its sketch: a Surface Sketch has none.
-                    Located::SketchEntity(..) if ctx.input().on_faces(hit) => {
-                        return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
-                    }
                     Located::SketchEntity(sketch, entity) => match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
                         Some((_, entities)) => entities.push(entity),
                         None => by_sketch.push((sketch, vec![entity])),
@@ -637,7 +635,10 @@ impl SweepFeature {
             ([(sketch, entities)], true) => {
                 let entry = ctx.input().sketch_at(*sketch);
                 let path = entry.sketch.path(entities).map_err(FeatureError::Sketch)?;
-                (path, entry.sketch.frame().to_world())
+                match entry.place().to_world() {
+                    Some(to_world) => (path, to_world),
+                    None => (entry.place().path_in_space(&path)?, Transform::IDENTITY),
+                }
             }
             _ => {
                 // The chains of every sketch in space and the construction curves, each a path of its own, joined where
@@ -645,17 +646,14 @@ impl SweepFeature {
                 let mut chains = Vec::new();
                 for (sketch, entities) in &by_sketch {
                     let entry = ctx.input().sketch_at(*sketch);
-                    let to_world = entry.sketch.frame().to_world();
-                    let paths = entry.sketch.paths(entities).map_err(FeatureError::Sketch)?;
-                    chains.extend(paths.iter().map(|path| path.transformed(&to_world)));
+                    for path in entry.sketch.paths(entities).map_err(FeatureError::Sketch)? {
+                        chains.push(entry.place().path_in_space(&path)?);
+                    }
                 }
                 for &c in &curves {
                     let entry = ctx.input().curve_at(c);
-                    // A helix carries the profile about its axis, the screw; no other construction curve exists.
-                    let direction = match &entry.curve {
-                        Curve::Surface(curve) => curve.winding().map(|w| w.axis),
-                        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => None,
-                    };
+                    // A helix carries the profile about its axis, the screw.
+                    let direction = entry.curve.turning_axis(entry.t0, entry.t1, LINEAR_RESOLUTION);
                     chains.push(SketchPath::of_curve(
                         entry.name.clone(),
                         entry.curve.clone(),

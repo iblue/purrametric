@@ -15,7 +15,7 @@
 //!
 //! **Cost:** O(e log e) for e entities, one curve per entity.
 
-use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, CurvePlane, JointKind, continued_chain, link_chains};
+use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, JointKind, continued_chain, link_chains};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Transform, Vec3};
 
@@ -201,27 +201,18 @@ impl SketchPath {
 }
 
 impl Sketch {
-    /// The direction of the frame of a sweep along the curve of an entity, the unit normal of a plane it lies in: in a
-    /// planar sketch its plane, z; in a spatial sketch the plane of its curve ([`pm_geometry::Curve::plane`] within the
-    /// linear resolution), any one along a straight curve, which carries a profile the same way in each; none for a
-    /// curve in no plane (also a fixed curve whose range lies in a plane its whole curve leaves, which is not
-    /// examined).
+    /// The direction of the frame of a sweep along the curve of an entity: in a planar sketch the normal of its plane,
+    /// z; in a spatial sketch the axis its curve turns about ([`pm_geometry::Curve::turning_axis`] within the linear
+    /// resolution): the normal of the plane of its curve, any one along a straight curve, which carries a profile the
+    /// same way in each, the axis of a helix; none for a curve in space without one (also a fixed curve whose range
+    /// lies in a plane its whole curve leaves, which is not examined).
     ///
     /// # Cost
     /// O(1), for a spline O(control points).
     fn piece_direction(&self, curve: &EntityCurve) -> Option<Vec3> {
         match self.space() {
             SketchSpace::Planar => Some(Vec3::Z),
-            SketchSpace::Spatial => match curve.curve.plane(LINEAR_RESOLUTION) {
-                CurvePlane::Straight => {
-                    let along = (curve.curve.eval(curve.t1) - curve.curve.eval(curve.t0))
-                        .normalized()
-                        .expect("the curve of an entity has a length");
-                    Some(along.any_perpendicular())
-                }
-                CurvePlane::In(plane) => Some(plane.frame().z()),
-                CurvePlane::Spatial => None,
-            },
+            SketchSpace::Spatial => curve.curve.turning_axis(curve.t0, curve.t1, LINEAR_RESOLUTION),
         }
     }
 

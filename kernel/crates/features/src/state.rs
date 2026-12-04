@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_cache::Cache;
-use pm_geometry::{Curve, CurveEval, Frame};
+use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name};
-use pm_numerics::{Box3, Transform, Vec3, equal_exact, same_parameter};
-use pm_sketch::{Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPiece, SketchSpace};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, Transform, Vec3, equal_exact, same_parameter};
+use pm_sketch::{Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace};
 use pm_topology::{BodyId, World};
 
 use crate::error::{FeatureError, FeatureWarning};
@@ -109,13 +109,41 @@ impl<'a> SketchPlace<'a> {
         Some(found)
     }
 
-    /// The curve `curve` of the sketch over [t0, t1] in space as one Curve, for whoever takes it whole: as
-    /// [`SketchPlace::curve_in_space`]; none where the image on the Faces of a Surface Sketch is a chain of Curves
-    /// across Edges, which is no one Curve.
+    /// The curve `curve` of the sketch over [t0, t1] in space taken whole, for whoever takes a curve whole (a path, a
+    /// guide, Convert, Pierce): as [`SketchPlace::curve_in_space`], in pieces in the order along the curve, but on the
+    /// Faces of a Surface Sketch only where the pieces of its image cover the whole range, a chain of Curves across the
+    /// Edges it crosses.
     ///
     /// # Errors
     /// Those of [`SketchPlace::curve_in_space`]; [`SketchError::LeavesFaces`] with `name` where the image on the Faces
     /// does not cover the whole curve.
+    ///
+    /// # Preconditions
+    /// As for [`SketchPlace::curve_in_space`].
+    ///
+    /// # Cost
+    /// That of [`SketchPlace::curve_in_space`].
+    pub fn whole_image(self, curve: &Curve, t0: f64, t1: f64, name: &Name) -> Result<Vec<RangedCurve>, FeatureError> {
+        let faces = match self {
+            SketchPlace::Frame(frame) => return Ok(vec![(curve.transformed(&frame.to_world()), t0, t1)]),
+            SketchPlace::Faces(faces) => faces,
+        };
+        let pieces = faces.curve_image(curve, t0, t1)?;
+        let covered = pieces.first().is_some_and(|p| same_parameter(p.range.0, t0))
+            && pieces.last().is_some_and(|p| same_parameter(p.range.1, t1))
+            && pieces.windows(2).all(|w| same_parameter(w[0].range.1, w[1].range.0));
+        if !covered {
+            return Err(FeatureError::Sketch(SketchError::LeavesFaces(name.clone())));
+        }
+        Ok(pieces.into_iter().map(|p: ImagePiece| (p.curve, p.t0, p.t1)).collect())
+    }
+
+    /// The curve `curve` of the sketch over [t0, t1] in space as one Curve, for whoever takes it whole: its image
+    /// ([`SketchPlace::whole_image`]) where that is one piece; none where the image on the Faces of a Surface Sketch is
+    /// a chain of Curves across Edges, which is no one Curve.
+    ///
+    /// # Errors
+    /// Those of [`SketchPlace::whole_image`].
     ///
     /// # Preconditions
     /// As for [`SketchPlace::curve_in_space`].
@@ -129,20 +157,56 @@ impl<'a> SketchPlace<'a> {
         t1: f64,
         name: &Name,
     ) -> Result<Option<RangedCurve>, FeatureError> {
-        let faces = match self {
-            SketchPlace::Frame(frame) => return Ok(Some((curve.transformed(&frame.to_world()), t0, t1))),
-            SketchPlace::Faces(faces) => faces,
-        };
-        let pieces = faces.curve_image(curve, t0, t1)?;
-        let covered = pieces.first().is_some_and(|p| same_parameter(p.range.0, t0))
-            && pieces.last().is_some_and(|p| same_parameter(p.range.1, t1))
-            && pieces.windows(2).all(|w| same_parameter(w[0].range.1, w[1].range.0));
-        if !covered {
-            return Err(FeatureError::Sketch(SketchError::LeavesFaces(name.clone())));
+        let mut pieces = self.whole_image(curve, t0, t1, name)?;
+        Ok(match pieces.len() {
+            1 => pieces.pop(),
+            _ => None,
+        })
+    }
+
+    /// The path `path` of the sketch in space, for a sweep and the guide of a loft: moved by the frame of a sketch in a
+    /// plane or in space; on the Faces of a Surface Sketch the image of each of its pieces taken whole
+    /// ([`SketchPlace::whole_image`]) in the direction of travel, every piece of an image named after its entity, with
+    /// the axis its curve turns about ([`Curve::turning_axis`]) as its direction, and the point where it starts as a
+    /// corner (none for a closed path of one piece, as for a closed entity alone).
+    ///
+    /// # Errors
+    /// Those of [`SketchPlace::whole_image`], naming the entity whose image is not whole.
+    ///
+    /// # Preconditions
+    /// `path` is a path of the sketch, in its coordinates.
+    ///
+    /// # Cost
+    /// A clone of every curve through a frame; on Faces the image of every piece.
+    pub fn path_in_space(self, path: &SketchPath) -> Result<SketchPath, FeatureError> {
+        if let SketchPlace::Frame(frame) = self {
+            return Ok(path.transformed(&frame.to_world()));
         }
-        Ok(match <[ImagePiece; 1]>::try_from(pieces) {
-            Ok([piece]) => Some((piece.curve, piece.t0, piece.t1)),
-            Err(_) => None,
+        let (mut pieces, mut entities, mut directions) = (Vec::new(), Vec::new(), Vec::new());
+        for (piece, name) in path.chain.pieces().iter().zip(&path.entities) {
+            let mut image = self.whole_image(&piece.curve, piece.t0, piece.t1, name)?;
+            if piece.reversed {
+                image.reverse();
+            }
+            for (curve, t0, t1) in image {
+                directions.push(curve.turning_axis(t0, t1, LINEAR_RESOLUTION));
+                entities.push(name.clone());
+                pieces.push(ChainPiece::new(curve, t0, t1, piece.reversed));
+            }
+        }
+        let closed = path.chain.is_closed();
+        let mut corners: Vec<Vec3> = match (closed, pieces.as_slice()) {
+            (true, [_]) => Vec::new(),
+            _ => pieces.iter().map(ChainPiece::start).collect(),
+        };
+        if !closed {
+            corners.push(pieces.last().expect("a path has a piece").end());
+        }
+        Ok(SketchPath {
+            chain: CurveChain::new(pieces, closed),
+            entities,
+            directions,
+            corners,
         })
     }
 }
