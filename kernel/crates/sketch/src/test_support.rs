@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use pm_font::test_support::SampleFonts;
+use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, CubicEnds, Frame};
 use pm_naming::{Name, Token};
 use pm_numerics::{Motion2, Vec2, Vec3, Vector};
@@ -324,8 +325,8 @@ impl Mantle {
 }
 
 impl FacesLaidFlat for Mantle {
-    fn turn_motion(&self) -> Option<Motion2> {
-        Some(Motion2::translation(Vec2::new(self.width(), 0.0)))
+    fn turns(&self) -> Turns {
+        Turns::Beside(Motion2::translation(Vec2::new(self.width(), 0.0)))
     }
 
     fn place_of(&self, p: Vec2) -> Option<PointPlace> {
@@ -343,6 +344,6 @@ impl FacesLaidFlat for Mantle {
     fn point_at(&self, place: &SurfacePlace) -> Option<Vec2> {
         let uv = place.parameters.uv;
         let main = Vec2::new(self.radius * uv.x, uv.y);
-        Some(self.turn_motion().expect("a band").power(self.moved).apply(main))
+        Some(self.turns().power(self.moved).apply(main))
     }
 }

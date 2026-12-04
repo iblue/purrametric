@@ -14,7 +14,9 @@
 //!
 //! **Rows**, in this order: the implicit equations of the entities ascending by ID (an arc keeps start, mid and end
 //! equally far from its centre and mid equally far from start and end; an ellipse keeps its semi-axes perpendicular,
-//! an arc of one also its start, mid and end on the ellipse; a spline has none), the held points (the origin at (0, 0), then
+//! an arc of one also its start, mid and end on the ellipse; a spline has none; a copy on another turn of a Surface
+//! Sketch has none, it follows its original), every copy of a point at its original moved by Rᵗᵘʳⁿ ascending by ID
+//! (a copy of a circle shares the radius of its original), the held points (the origin at (0, 0), then
 //! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the
 //! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the order they were added, so the
 //! newer of two contradicting constraints is the one reported.
@@ -35,7 +37,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_numerics::{LINEAR_RESOLUTION, Matrix, Vec3, Vector, compare_exact, larger_exact, smaller_exact};
+use pm_numerics::{LINEAR_RESOLUTION, Matrix, Motion2, Vec2, Vec3, Vector, compare_exact, larger_exact, smaller_exact};
 
 use pm_geometric_algorithms::prelude::GeometricAlgorithmsCurve;
 use pm_geometry::{Curve, CurveEval, unroll};
@@ -386,6 +388,13 @@ enum Equation {
     },
     /// The coordinates of point − at.
     Fix { point: usize, at: Vec3 },
+    /// The coordinates of point − motion(original), in the plane: the copy of a point on another turn of a Surface
+    /// Sketch at its original moved by Rᵗᵘʳⁿ.
+    OnTurn {
+        point: usize,
+        original: usize,
+        motion: Motion2,
+    },
     /// |b − a| − value.
     Distance { a: usize, b: usize, value: f64 },
     /// |da| · (angle from da to db − target), the angle difference wrapped into [−π, π], in the plane.
@@ -444,9 +453,11 @@ impl Equation {
             | Equation::EndContinuity { across, .. } => across.count,
             Equation::Symmetric { across, .. } => across.count + 1,
             Equation::ArcsTangentInSpace { across_radius, .. } => 1 + usize::from(*across_radius),
-            Equation::SameCenter { .. } | Equation::Midpoint { .. } | Equation::Fix { .. } | Equation::AtJet { .. } => {
-                dimension
-            }
+            Equation::SameCenter { .. }
+            | Equation::Midpoint { .. }
+            | Equation::Fix { .. }
+            | Equation::OnTurn { .. }
+            | Equation::AtJet { .. } => dimension,
             Equation::Coordinate { .. }
             | Equation::OnPlane { .. }
             | Equation::Perpendicular { .. }
@@ -644,6 +655,23 @@ impl Equation {
                 let (qa, qb) = (at.point(a).minus(&p), at.point(b).minus(&p));
                 let (r, ga, gb) = cross_over_length(qa.value, qb.value, Axis::Z);
                 rows.row(r).spatial(ga, &qa).spatial(gb, &qb);
+            }
+            Equation::OnTurn {
+                point,
+                original,
+                motion,
+            } => {
+                // motion(o) = (c·ox − s·oy, s·ox + c·oy) + shift.
+                let (rotation, o) = (motion.rotation(), Vec2::new(at.x[original], at.x[original + 1]));
+                let image = motion.apply(o);
+                rows.row(at.x[point] - image.x)
+                    .grad(1.0, &Grad::unit(point))
+                    .grad(-rotation.x, &Grad::unit(original))
+                    .grad(rotation.y, &Grad::unit(original + 1));
+                rows.row(at.x[point + 1] - image.y)
+                    .grad(1.0, &Grad::unit(point + 1))
+                    .grad(-rotation.y, &Grad::unit(original))
+                    .grad(-rotation.x, &Grad::unit(original + 1));
             }
             Equation::SameCenter { a, b } => {
                 for k in 0..at.dimension {
@@ -913,11 +941,20 @@ impl System {
                 start.push(p.position[k]);
             }
         }
+        // A copy of a circle on another turn shares the radius of its original, which has the lower ID.
         let mut radii = BTreeMap::new();
         for (id, e) in sketch.entities() {
             if let EntityGeometry::Circle(c) = &e.geometry {
-                radii.insert(id, start.len());
-                start.push(c.radius);
+                match e.copy {
+                    Some(copy) => {
+                        let column = radii[&copy.of];
+                        radii.insert(id, column);
+                    }
+                    None => {
+                        radii.insert(id, start.len());
+                        start.push(c.radius);
+                    }
+                }
             }
         }
         let mut on_curve: BTreeMap<EntityId, Vec<SketchPointId>> = BTreeMap::new();
@@ -959,7 +996,7 @@ impl System {
             curves: Vec::new(),
             jets: Vec::new(),
         };
-        for (id, e) in sketch.entities() {
+        for (id, e) in sketch.own_entities() {
             match &e.geometry {
                 EntityGeometry::Arc(a) => {
                     builder.push(
@@ -1003,6 +1040,24 @@ impl System {
                 | EntityGeometry::Text(_)
                 | EntityGeometry::FixedCurve(_)
                 | EntityGeometry::FixedPlane(_) => {}
+            }
+        }
+        // A copy on another turn lies at its original moved by Rᵗᵘʳⁿ, owned by no constraint: the copy follows the
+        // original as the entities of the original's points do.
+        for (id, p) in sketch.points() {
+            if let Some(copy) = p.copy {
+                let motion = sketch
+                    .turn_motion()
+                    .expect("a sketch with copies on other turns goes around, which the solve checks first")
+                    .power(copy.turn);
+                builder.push(
+                    None,
+                    Equation::OnTurn {
+                        point: builder.column(id),
+                        original: builder.column(copy.of),
+                        motion,
+                    },
+                );
             }
         }
         // The origin stays at (0, 0), owned by no constraint: a constraint that pulls it away is the one in conflict.

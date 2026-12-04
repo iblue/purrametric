@@ -60,8 +60,9 @@ pub enum SketchError {
     /// `path`: the chosen entities form no single chain: they branch at a point, fall apart, or a closed entity is
     /// chosen together with others. The chosen entities, sorted.
     NotAChain(Vec<Name>),
-    /// The object belongs to a derivation and follows what it is derived from: it cannot be deleted, split, trimmed,
-    /// extended or moved on its own, and two of its points (or one and the origin) cannot be merged.
+    /// The object belongs to a derivation and follows what it is derived from, or is the copy of an entity on another
+    /// turn and follows its original: it cannot be deleted, split, trimmed, extended or moved on its own, and two of
+    /// its points (or one and the origin) cannot be merged.
     Derived(Name),
     /// The offset of the entity taken from this source degenerates: an arc or a circle whose radius would not stay above
     /// the linear resolution, a line cut back to nothing at a corner, or neighbours whose offsets cross nowhere.
@@ -78,7 +79,8 @@ pub enum SketchError {
     /// z, which a planar sketch, whose points have z = 0, has not. The line or the first point it refers to.
     SpatialOnly(Name),
     /// Objects a derivation no longer yields (its source changed, e.g. an edge left the face it was converted from)
-    /// while constraints or entities of the user still use them. Sorted.
+    /// while constraints or entities of the user still use them, or copies on other turns of a Surface Sketch whose
+    /// Faces no longer form a band. Sorted.
     Lost(Vec<Name>),
     /// A point inserted into the spline by control points would give it a knot more often than its degree less two
     /// allows: it would lose the continuity of the second derivative there (a spline of degree 1 or 2 takes no point
@@ -89,6 +91,12 @@ pub enum SketchError {
     /// The spline by control points is no cubic, which a spline through points is: as one it would be another curve.
     /// The spline.
     NotCubic(Name),
+    /// Surface Sketch: the point or entity is named on another turn, but the sketch does not go around (it is no
+    /// Surface Sketch, or its Faces form no band), so it has no other turn. The point or entity.
+    NoOtherTurn(Name),
+    /// Surface Sketch: the curve lies on its own copy on another turn, so that on its Faces it lies over itself (on a
+    /// cylinder, a line along the circumference that is longer than the circumference). The entity or stroke.
+    OverlapsItself(Name),
     /// Surface Sketch: the entity or point is taken as a whole on the Faces (a path, a guide, a point in space), but
     /// it leaves them: part of it lies beyond the Faces or beyond the cut. The entity or point.
     LeavesFaces(Name),

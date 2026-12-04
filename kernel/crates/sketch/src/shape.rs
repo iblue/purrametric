@@ -746,7 +746,7 @@ mod tests {
         let (general, mid) = general.add_point(mid).expect("a free point");
         let [start, end] = [points[0].clone(), points[1].clone()].map(|p| match p {
             SketchRef::Name(name) => name,
-            SketchRef::Created { .. } => panic!("a name"),
+            SketchRef::Created { .. } | SketchRef::OnTurn { .. } => panic!("a name"),
         });
         let (general, arc) = general
             .add_entity(

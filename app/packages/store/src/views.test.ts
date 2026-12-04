@@ -332,7 +332,7 @@ describe('sketchStatus', () => {
     feature: 1,
     space: 'planar',
     frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
-    points: [{ name: 2, position: [0, 0, 0], defined: true, derivation: null }],
+    points: [{ name: 2, position: [0, 0, 0], defined: true, derivation: null, copy: null }],
     origin: 2,
     entities: [],
     constraints: [],
@@ -357,7 +357,10 @@ describe('sketchStatus', () => {
 
   it('is under-defined when a point moves freely', () => {
     expect(
-      sketchStatus({ ...sketch, points: [{ name: 2, position: [0, 0, 0], defined: false, derivation: null }] }),
+      sketchStatus({
+        ...sketch,
+        points: [{ name: 2, position: [0, 0, 0], defined: false, derivation: null, copy: null }],
+      }),
     ).toBe('under');
   });
 });

@@ -8,7 +8,9 @@
 //! neither cut nor are cut; the centres of arcs and ellipses are no points on a curve and cut nothing. The cuts are
 //! the nodes of the arrangement ([`crate::graph`], steps 2 to 4) of these curves with the points of the point
 //! entities as marks, without joining the edges lying on each other: two curves that overlap are cut at both ends of
-//! the shared stretch, and the stretch is a piece of each.
+//! the shared stretch, and the stretch is a piece of each. In a Surface Sketch whose flat goes around, a curve is also
+//! cut where a copy of another curve, or of itself, on another turn crosses, touches or ends on it: there they meet on
+//! the Faces ([`crate::graph`], step 2).
 //!
 //! | Curve | Pieces |
 //! |---|---|
@@ -18,8 +20,9 @@
 //!
 //! **Names.** A piece is named after its entity with a link `Piece` in the sketch whose key is `Evidence::Around` of
 //! what bounds it at its two ends: at an end of the entity the point of the sketch at that end, at a cut every other
-//! curve and every point entity there. Pieces of one entity with equal evidence (a line that crosses a circle twice)
-//! are ranked by their boxes, as twins are; the pieces of an entity share one split group. A reference to the entity
+//! curve and every point entity there, a curve that meets it there on another turn included. Pieces of one entity
+//! with equal evidence (a line that crosses a circle twice) are ranked by their boxes, as twins are; the pieces of an
+//! entity share one split group. A reference to the entity
 //! relates to each of its pieces as their whole (`Inside`), one to a piece to the uncut entity as a piece of it
 //! (`Contains`).
 //!
@@ -127,7 +130,7 @@ impl Sketch {
         let mut curves = Vec::new();
         let mut entities = Vec::new();
         let mut marks: Vec<(Name, Vec3)> = Vec::new();
-        for (id, e) in self.entities() {
+        for (id, e) in self.own_entities() {
             if let EntityGeometry::Point(p) = &e.geometry {
                 marks.push((e.name.clone(), self.point(p.point).position));
             } else if self.is_cut_into_pieces(id)
@@ -146,12 +149,20 @@ impl Sketch {
         for (m, &node) in cuts.marks.iter().enumerate() {
             marks_at[node].push(&marks[m].0);
         }
-        // What bounds a piece of curve `c` at the node `node` where it is cut: every other curve and every point
-        // entity there.
+        // What bounds a piece of curve `c` at the node `node` where it is cut: every other curve there, in the flat or
+        // on another turn, and every point entity there.
         let at_cut = |c: usize, node: usize| -> Vec<Name> {
-            let others = cuts.passing[node].iter().filter(|&&o| o != c);
+            let mut others: Vec<usize> = cuts.passing[node]
+                .iter()
+                .chain(&cuts.meeting[node])
+                .copied()
+                .filter(|&o| o != c)
+                .collect();
+            others.sort_unstable();
+            others.dedup();
             others
-                .map(|&o| cuts.curves[o].name.clone())
+                .into_iter()
+                .map(|o| cuts.curves[o].name.clone())
                 .chain(marks_at[node].iter().map(|&n| n.clone()))
                 .collect()
         };

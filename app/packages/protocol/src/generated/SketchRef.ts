@@ -34,4 +34,12 @@ curve: NameId,
 /**
  * The point of the sketch as it lies before the batch.
  */
-near: NameId, };
+near: NameId, } | { "type": "onTurn", 
+/**
+ * The point or the entity, as in [`SketchRef::Name`].
+ */
+name: NameId, 
+/**
+ * The turn, counted from the object: negative against the direction of the turns, 0 the object itself.
+ */
+turn: number, };

@@ -156,6 +156,7 @@ function openSketch(line: number): Revived<SketchView> {
         defined: true,
         polylines: [new Float32Array(0)],
         derivation: null,
+        copy: null,
       },
     ],
     constraints: [],

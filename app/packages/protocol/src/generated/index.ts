@@ -187,6 +187,7 @@ export * from './TimeCheck';
 export * from './ToolOperation';
 export * from './TrimKeep';
 export * from './TrimTool';
+export * from './TurnCopyView';
 export * from './U32Buffer';
 export * from './U32Tag';
 export * from './UpTo';

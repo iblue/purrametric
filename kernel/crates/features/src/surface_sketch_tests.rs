@@ -842,7 +842,7 @@ fn the_faces_laid_flat_give_back_the_point_of_every_place_on_every_turn() {
     let origin = middle_of(&part, at, &mantle, 0);
     let placement = SurfacePlacement::new(&input, &resolve_faces(&[mantle], &input).expect("resolved"), &origin)
         .expect("the mantle lies flat");
-    let r = placement.turn_motion().expect("the mantle goes around");
+    let r = placement.turns().motion().expect("the mantle goes around");
     let turn = TAU * RADIUS;
     // On the main turn, on the turns before and after it, and beyond the rings on the Surface of the mantle.
     for (p, expected) in [

@@ -53,7 +53,7 @@ use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
     ContentPoint, ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry,
     FixedCurveEntity, FixedPlaneEntity, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, PointEntity,
-    PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, ValueConstraint as V,
+    PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy, ValueConstraint as V,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1659,9 +1659,20 @@ struct PointFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     derivation: Option<NameIndex>,
     /// The place of a point of a Surface Sketch on its Faces; missing in every other sketch, for a point of a
-    /// derivation and where the Faces had no place for it.
+    /// derivation or a copy and where the Faces had no place for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     place: Option<PointPlaceFile>,
+    /// The point this one is the copy of on another turn of a Surface Sketch; missing for every other point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy: Option<TurnCopyFile>,
+}
+
+/// The original of a copy on another turn of a Surface Sketch and the turn, counted from the original.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TurnCopyFile {
+    of: NameIndex,
+    turn: i32,
 }
 
 /// A derivation of a sketch.
@@ -1706,6 +1717,9 @@ struct EntityFile {
     /// The derivation the entity belongs to; missing for an entity of the user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     derivation: Option<NameIndex>,
+    /// The entity this one is the copy of on another turn of a Surface Sketch; missing for every other entity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy: Option<TurnCopyFile>,
 }
 
 /// The kind of an entity on its points.
@@ -2021,6 +2035,7 @@ fn spline_handles(
             derivation: None,
             // A handle of an older file: the solve after the next regeneration gives it its place.
             place: None,
+            copy: None,
         });
         entities.push(ContentEntity {
             name: leg,
@@ -2030,6 +2045,7 @@ fn spline_handles(
             }),
             construction: true,
             derivation: None,
+            copy: None,
         });
         let EntityGeometry::InterpolatingSpline(spline) = &mut entities[index].geometry else {
             unreachable!("a derivative was read for a spline")
@@ -3175,6 +3191,10 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                     ranges: ranges_file(&place.place.parameters),
                     turn: place.turn,
                 }),
+                copy: p.copy.as_ref().map(|c| TurnCopyFile {
+                    of: table.name(&c.of),
+                    turn: c.turn,
+                }),
             })
             .collect(),
         entities: content
@@ -3243,6 +3263,10 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                 },
                 construction: e.construction,
                 derivation: e.derivation.as_ref().map(|d| table.name(d)),
+                copy: e.copy.as_ref().map(|c| TurnCopyFile {
+                    of: table.name(&c.of),
+                    turn: c.turn,
+                }),
             })
             .collect(),
         constraints: content
@@ -4687,7 +4711,7 @@ impl NameReader<'_> {
                 let name = unique(self.at(p.name)?)?;
                 let place = match &p.place {
                     None => None,
-                    Some(_) if kind != SketchKindFile::Faces || p.derivation.is_some() => {
+                    Some(_) if kind != SketchKindFile::Faces || p.derivation.is_some() || p.copy.is_some() => {
                         return Err(Refusal::BadRequest(format!(
                             "{} has a place on Faces, but is no point of the user in a Surface Sketch",
                             name.to_text()
@@ -4705,11 +4729,25 @@ impl NameReader<'_> {
                         })
                     }
                 };
+                let copy = match &p.copy {
+                    None => None,
+                    Some(_) if kind != SketchKindFile::Faces => {
+                        return Err(Refusal::BadRequest(format!(
+                            "{} is a copy on another turn, but its sketch is no Surface Sketch",
+                            name.to_text()
+                        )));
+                    }
+                    Some(c) => Some(TurnCopy {
+                        of: self.at(c.of)?,
+                        turn: c.turn,
+                    }),
+                };
                 Ok(ContentPoint {
                     name,
                     position: Vec2::from(p.position).with_z(p.z.unwrap_or(0.0)),
                     derivation: p.derivation.map(|d| self.at(d)).transpose()?,
                     place,
+                    copy,
                 })
             })
             .collect::<Result<Vec<_>, Refusal>>()?;
@@ -4839,6 +4877,19 @@ impl NameReader<'_> {
                     },
                     construction: e.construction,
                     derivation: e.derivation.map(|d| self.at(d)).transpose()?,
+                    copy: match &e.copy {
+                        None => None,
+                        Some(_) if kind != SketchKindFile::Faces => {
+                            return Err(Refusal::BadRequest(format!(
+                                "{} is a copy on another turn, but its sketch is no Surface Sketch",
+                                self.at(e.name)?.to_text()
+                            )));
+                        }
+                        Some(c) => Some(TurnCopy {
+                            of: self.at(c.of)?,
+                            turn: c.turn,
+                        }),
+                    },
                 })
             })
             .collect::<Result<_, Refusal>>()?;

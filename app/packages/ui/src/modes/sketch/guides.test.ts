@@ -26,10 +26,10 @@ describe('directionsAt', () => {
     const sketch = {
       ...TEST_SKETCH,
       points: [
-        { name: 20, position: [0, 0, 0] as const, defined: false, derivation: null },
-        { name: 21, position: [5, 0, 0] as const, defined: false, derivation: null },
-        { name: 22, position: [0, 5, 0] as const, defined: false, derivation: null },
-        { name: 23, position: [-5, 0, 0] as const, defined: false, derivation: null },
+        { name: 20, position: [0, 0, 0] as const, defined: false, derivation: null, copy: null },
+        { name: 21, position: [5, 0, 0] as const, defined: false, derivation: null, copy: null },
+        { name: 22, position: [0, 5, 0] as const, defined: false, derivation: null, copy: null },
+        { name: 23, position: [-5, 0, 0] as const, defined: false, derivation: null, copy: null },
       ],
       entities: [
         {
@@ -39,6 +39,7 @@ describe('directionsAt', () => {
           defined: false,
           polylines: [new Float32Array()],
           derivation: null,
+          copy: null,
         },
       ],
     };
@@ -59,12 +60,12 @@ describe('directionsAt', () => {
 const ARC_AND_LINE = lookupSketch({
   ...TEST_SKETCH,
   points: [
-    { name: 20, position: [0, 0, 0], defined: false, derivation: null },
-    { name: 21, position: [5, 0, 0], defined: false, derivation: null },
-    { name: 22, position: [0, 5, 0], defined: false, derivation: null },
-    { name: 23, position: [-5, 0, 0], defined: false, derivation: null },
-    { name: 24, position: [10, 10, 0], defined: false, derivation: null },
-    { name: 25, position: [20, 10, 0], defined: false, derivation: null },
+    { name: 20, position: [0, 0, 0], defined: false, derivation: null, copy: null },
+    { name: 21, position: [5, 0, 0], defined: false, derivation: null, copy: null },
+    { name: 22, position: [0, 5, 0], defined: false, derivation: null, copy: null },
+    { name: 23, position: [-5, 0, 0], defined: false, derivation: null, copy: null },
+    { name: 24, position: [10, 10, 0], defined: false, derivation: null, copy: null },
+    { name: 25, position: [20, 10, 0], defined: false, derivation: null, copy: null },
   ],
   entities: [
     {
@@ -74,6 +75,7 @@ const ARC_AND_LINE = lookupSketch({
       defined: false,
       polylines: [new Float32Array()],
       derivation: null,
+      copy: null,
     },
     {
       name: 31,
@@ -82,6 +84,7 @@ const ARC_AND_LINE = lookupSketch({
       defined: false,
       polylines: [new Float32Array()],
       derivation: null,
+      copy: null,
     },
     {
       name: 32,
@@ -90,6 +93,7 @@ const ARC_AND_LINE = lookupSketch({
       defined: false,
       polylines: [new Float32Array()],
       derivation: null,
+      copy: null,
     },
   ],
   constraints: [{ name: 40, constraint: { type: 'pointOnCurve', point: 25, curve: 32 }, dimension: null }],
@@ -181,6 +185,7 @@ describe('nearestLines', () => {
       defined: false,
       polylines: [new Float32Array()],
       derivation: null,
+      copy: null,
     })),
   });
 

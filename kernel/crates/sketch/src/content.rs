@@ -14,7 +14,7 @@ use pm_numerics::{Motion2, Vec3};
 
 use crate::constraint::Constraint;
 use crate::derivation::{Derivation, DerivationKind};
-use crate::entity::EntityGeometry;
+use crate::entity::{EntityGeometry, TurnCopy};
 use crate::error::SketchError;
 use crate::place::{FacesMemory, KeptPlaces, PointPlace};
 use crate::sketch::{Sketch, SketchSpace};
@@ -29,8 +29,10 @@ pub struct ContentPoint {
     /// The name of the derivation it belongs to, if any.
     pub derivation: Option<Name>,
     /// Its place on the Faces of a Surface Sketch ([`Sketch::place_of_point`]); none in every other sketch, for a
-    /// point of a derivation and for a point the Faces have no place for.
+    /// point of a derivation or a copy and for a point the Faces have no place for.
     pub place: Option<PointPlace>,
+    /// The point it is the copy of on another turn of a Surface Sketch, by name; none for every other point.
+    pub copy: Option<TurnCopy<Name>>,
 }
 
 /// What the content of a Surface Sketch keeps of its Faces besides the places of its points.
@@ -51,6 +53,8 @@ pub struct ContentEntity {
     pub construction: bool,
     /// The name of the derivation it belongs to, if any.
     pub derivation: Option<Name>,
+    /// The entity it is the copy of on another turn of a Surface Sketch, by name; none for every other entity.
+    pub copy: Option<TurnCopy<Name>>,
 }
 
 /// A derivation of the content: everything but what it yields, which the points and entities of the content name it
@@ -135,6 +139,10 @@ impl Sketch {
                     position: p.position,
                     derivation: p.derivation.map(|d| self.derivation(d).name.clone()),
                     place: self.place_of_point(id),
+                    copy: p.copy.map(|c| TurnCopy {
+                        of: self.point(c.of).name.clone(),
+                        turn: c.turn,
+                    }),
                 })
                 .collect(),
             entities: self
@@ -145,6 +153,10 @@ impl Sketch {
                     geometry: self.named_geometry(id),
                     construction: e.construction,
                     derivation: e.derivation.map(|d| self.derivation(d).name.clone()),
+                    copy: e.copy.map(|c| TurnCopy {
+                        of: self.entity(c.of).name.clone(),
+                        turn: c.turn,
+                    }),
                 })
                 .collect(),
             constraints: self
@@ -172,12 +184,16 @@ impl Sketch {
     /// `frame` is right-handed; every name of the content is unique; positions and radii are finite; every
     /// derivation has at least one source but the boundary, which has none; at most one derivation is the boundary,
     /// and only in a planar sketch, which it makes a Surface Sketch; the content keeps Faces (`faces`) exactly if it
-    /// has the boundary, and only a point of a Surface Sketch that belongs to no derivation has a place.
+    /// has the boundary, and only a point of a Surface Sketch that belongs to no derivation and is no copy has a
+    /// place.
     ///
     /// # Errors
-    /// [`SketchError::Unknown`] for a reference to an object the content lacks; [`SketchError::WrongEntityKind`] for a
-    /// reference to an object of another class, a constraint on entities of the wrong kind or a fixed curve or plane
-    /// that belongs to no derivation;
+    /// [`SketchError::Unknown`] for a reference to an object the content lacks, also an original that does not come
+    /// before its copy; [`SketchError::WrongEntityKind`] for a reference to an object of another class, a constraint
+    /// on entities of the wrong kind, a fixed curve or plane that belongs to no derivation, or a copy that is not one
+    /// (outside a Surface Sketch, of a copy, on turn 0, of a point of a derivation, or an entity whose geometry is not
+    /// that of its original on the turn); [`SketchError::NoOtherTurn`] for a copy in a sketch whose Faces do not go
+    /// around;
     /// [`SketchError::OutOfRange`] for a value outside the range of its dimension;
     /// [`SketchError::Degenerate`] for an entity on coinciding points or a circle without a radius above the linear
     /// resolution; the errors of the solve (see [`Sketch::edit`]).
@@ -210,20 +226,37 @@ impl Sketch {
             "a Surface Sketch keeps its Faces, every other sketch none"
         );
         let mut places = BTreeMap::new();
+        let turn_motion = content.faces.and_then(|f| f.turn_motion);
         for point in content.points {
             assert!(
-                point.place.is_none() || (content.faces.is_some() && point.derivation.is_none()),
-                "only a point of a Surface Sketch outside every derivation has a place"
+                point.place.is_none()
+                    || (content.faces.is_some() && point.derivation.is_none() && point.copy.is_none()),
+                "only a point of a Surface Sketch outside every derivation that is no copy has a place"
             );
             match &point.derivation {
                 Some(d) => {
+                    if point.copy.is_some() {
+                        return Err(SketchError::WrongEntityKind(point.name));
+                    }
                     let d = sketch.derivation_id(d)?;
                     sketch.insert_derived_point(point.name, point.position, d);
                 }
                 None => {
+                    let name = point.name.clone();
                     let id = sketch.insert_named_point(point.name, point.position);
                     if let Some(place) = point.place {
                         places.insert(id, place);
+                    }
+                    if let Some(copy) = point.copy {
+                        let of = sketch.point_id(&copy.of)?;
+                        let original = sketch.point(of);
+                        if copy.turn == 0 || original.copy.is_some() || original.derivation.is_some() {
+                            return Err(SketchError::WrongEntityKind(name));
+                        }
+                        if turn_motion.is_none() {
+                            return Err(SketchError::NoOtherTurn(name));
+                        }
+                        sketch.set_point_copy(id, TurnCopy { of, turn: copy.turn });
                     }
                 }
             }
@@ -237,15 +270,34 @@ impl Sketch {
         for entity in content.entities {
             let geometry = entity.geometry.try_map(|p| sketch.point_id(p))?;
             // Only a derivation yields a fixed curve or plane: the planes of the frame the sketch has with itself.
-            if let (EntityGeometry::FixedCurve(_) | EntityGeometry::FixedPlane(_), None) =
-                (&geometry, &entity.derivation)
+            if let (EntityGeometry::FixedCurve(_) | EntityGeometry::FixedPlane(_), None, None) =
+                (&geometry, &entity.derivation, &entity.copy)
             {
                 return Err(SketchError::WrongEntityKind(entity.name));
             }
+            let name = entity.name.clone();
             let id = sketch.insert_checked_entity(entity.name, geometry, entity.construction)?;
             if let Some(d) = &entity.derivation {
+                if entity.copy.is_some() {
+                    return Err(SketchError::WrongEntityKind(name));
+                }
                 let d = sketch.derivation_id(d)?;
                 sketch.set_entity_derivation(id, d);
+            }
+            if let Some(copy) = entity.copy {
+                let of = sketch.entity_id(&copy.of)?;
+                if copy.turn == 0 || sketch.entity(of).copy.is_some() {
+                    return Err(SketchError::WrongEntityKind(name));
+                }
+                // The copy has the kind and the points of its original on the turn; its numbers (a radius, a moved
+                // curve) are those of the original.
+                let copied = sketch.copied_geometry(TurnCopy { of, turn: copy.turn })?;
+                let geometry = &sketch.entity(id).geometry;
+                if copied.token() != geometry.token() || copied.points() != geometry.points() {
+                    return Err(SketchError::WrongEntityKind(name));
+                }
+                sketch.set_geometry(id, copied);
+                sketch.set_entity_copy(id, TurnCopy { of, turn: copy.turn });
             }
         }
         for constraint in content.constraints {

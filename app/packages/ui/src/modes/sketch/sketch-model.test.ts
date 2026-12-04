@@ -97,7 +97,15 @@ const withSpline = (ends: SplineEndsSpec<NameId>) =>
   lookupSketch({
     ...TEST_SKETCH,
     entities: [
-      { name: 80, geometry: spline(ends), construction: false, derivation: null, defined: false, polylines: [] },
+      {
+        name: 80,
+        geometry: spline(ends),
+        construction: false,
+        derivation: null,
+        copy: null,
+        defined: false,
+        polylines: [],
+      },
     ],
     constraints: [],
   });

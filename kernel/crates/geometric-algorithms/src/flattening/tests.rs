@@ -940,3 +940,146 @@ fn a_band_around_the_tube_of_a_torus_is_not_developable() {
     let error = Flattening::new(vec![torus_band(FRAC_PI_2)], Vec::new(), origin).expect_err("curved");
     assert_eq!(error, FlatteningError::NotDevelopable(vec![0]));
 }
+
+/// The turns k whose copies of sampled points of `b`, within the reach and unrolled with the turn, land in `a`: what
+/// [`Turns::reaching`] must hold, by sampling `b` on a grid.
+fn sampled_meetings(turns: Turns, a: &Box2, b: &Box2) -> Vec<i32> {
+    // The grid of samples per side and the turns tried each way.
+    let (grid, tried) = (24, 40);
+    let mut found = Vec::new();
+    for i in 0..=grid {
+        for j in 0..=grid {
+            let (s, t) = (i as f64 / grid as f64, j as f64 / grid as f64);
+            let x = Vec2::new(b.min.x + s * (b.max.x - b.min.x), b.min.y + t * (b.max.y - b.min.y));
+            for k in -tried..=tried {
+                let y = turns.power(k).apply(x);
+                let lands = match turns {
+                    Turns::None | Turns::Beside(_) => true,
+                    Turns::About { center, angle, .. } => {
+                        let reach = atan2(-center.y, -center.x);
+                        let unrolled = |p: Vec2| unroll(atan2(p.y - center.y, p.x - center.x), reach, TAU);
+                        let moved = unrolled(x) + k as f64 * angle;
+                        (moved - reach).abs() < PI && (unrolled(y) - moved).abs() < 1e-9
+                    }
+                };
+                if lands && a.contains(y) && !found.contains(&k) {
+                    found.push(k);
+                }
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+#[test]
+fn along_a_translation_the_turns_reaching_are_those_whose_copies_meet() {
+    let turns = Turns::Beside(Motion2::translation(Vec2::new(3.0, 4.0)));
+    let a = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(9.0, 2.0));
+    for b in [
+        Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)),
+        Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(-19.0, -18.0)),
+        Box2::new(Vec2::new(40.0, -3.0), Vec2::new(41.0, -2.0)),
+    ] {
+        let range = turns.reaching(&a, &b);
+        let exact: Vec<i32> = (-40..=40)
+            .filter(|&k| a.intersects(&b.translated(Vec2::new(3.0, 4.0) * k as f64)))
+            .collect();
+        for k in &exact {
+            assert!(range.contains(k), "{k} in {range:?}");
+        }
+        for k in sampled_meetings(turns, &a, &b) {
+            assert!(range.contains(&k), "{k} in {range:?}");
+        }
+        // The extents along and across the translation bound the copies to within a turn on either side.
+        match exact.first() {
+            None => assert!(range.is_empty(), "{range:?}"),
+            Some(&first) => assert!(
+                first - 1 <= *range.start() && *range.end() <= exact[exact.len() - 1] + 1,
+                "{range:?} against {exact:?}"
+            ),
+        }
+    }
+    assert!(Turns::None.reaching(&a, &a).is_empty());
+}
+
+#[test]
+fn about_a_rotation_the_turns_reaching_hold_every_meeting_within_the_reach() {
+    let center = Vec2::new(1.0, 2.0);
+    // Turns of a narrow cone, of one wider than half a revolution, and backwards.
+    for angle in [0.8, 4.4, -1.3] {
+        let turns = Turns::About {
+            motion: Motion2::rotation_about(center, angle),
+            center,
+            angle,
+        };
+        let boxes = [
+            Box2::new(Vec2::new(2.0, 2.5), Vec2::new(3.0, 3.5)),
+            Box2::new(Vec2::new(-2.0, 0.0), Vec2::new(-1.0, 1.5)),
+            Box2::new(Vec2::new(0.5, 1.5), Vec2::new(4.0, 2.5)),
+            Box2::new(Vec2::new(-3.0, 1.0), Vec2::new(-1.5, 3.0)),
+        ];
+        for a in &boxes {
+            for b in &boxes {
+                let range = turns.reaching(a, b);
+                for k in sampled_meetings(turns, a, b) {
+                    assert!(range.contains(&k), "angle {angle}: {k} in {range:?} for {a:?}, {b:?}");
+                }
+            }
+        }
+        // Boxes at distances from the centre that do not overlap never meet.
+        let near = Box2::new(Vec2::new(1.5, 2.0), Vec2::new(2.0, 2.5));
+        let far = Box2::new(Vec2::new(10.0, 2.0), Vec2::new(11.0, 3.0));
+        assert!(turns.reaching(&near, &far).is_empty());
+    }
+}
+
+#[test]
+fn the_copy_ranges_of_a_curve_hold_exactly_its_points_whose_copies_reach() {
+    let center = Vec2::new(0.0, 5.0);
+    let curves = [
+        // A line across the cut of the reach, below the centre, one beside it, and a circle around the centre.
+        (PCurve::Line2(Line2::new(Vec2::new(-6.0, 7.0), Vec2::X)), (0.0, 12.0)),
+        (
+            PCurve::Line2(Line2::new(Vec2::new(-3.0, -2.0), Vec2::new(0.6, 0.8))),
+            (0.0, 9.0),
+        ),
+        (
+            PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 4.0), Vec2::X, Vec2::Y), 2.5)),
+            (0.0, TAU),
+        ),
+    ];
+    for angle in [0.75 * PI, 1.4 * PI, -0.6 * PI] {
+        let turns = Turns::About {
+            motion: Motion2::rotation_about(center, angle),
+            center,
+            angle,
+        };
+        for (curve, range) in &curves {
+            for k in [-2, -1, 1, 2] {
+                let parts = turns.copy_ranges(curve, *range, k).expect("intersects");
+                // The samples and the distance from a cut within which a sample is not decided.
+                let (samples, margin) = (200, 1e-6);
+                for i in 0..=samples {
+                    let t = range.0 + (range.1 - range.0) * i as f64 / samples as f64;
+                    let held = parts.iter().any(|&(lo, hi)| lo + margin < t && t < hi - margin);
+                    let near_cut = parts
+                        .iter()
+                        .any(|&(lo, hi)| (t - lo).abs() <= margin || (t - hi).abs() <= margin);
+                    let reaches = turns.copy_reaches(curve.eval(t), k);
+                    assert!(
+                        near_cut || held == reaches,
+                        "angle {angle}, turn {k}, t {t}: {held} against {reaches}"
+                    );
+                }
+            }
+        }
+    }
+    // Without a rotation the whole range.
+    let (curve, range) = &curves[0];
+    let beside = Turns::Beside(Motion2::translation(Vec2::new(4.0, 0.0)));
+    assert_eq!(
+        beside.copy_ranges(curve, *range, 3).expect("no intersection"),
+        vec![*range]
+    );
+}

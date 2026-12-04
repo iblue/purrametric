@@ -38,9 +38,14 @@ mod tests;
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
+use std::ops::RangeInclusive;
 
-use pm_geometry::{Development, PCurve, Surface, unroll};
-use pm_numerics::{Box2, Motion2, Vec2, atan2, compare_exact};
+use pm_geometry::{Development, Line2, PCurve, PCurveEval, Surface, unroll};
+use pm_numerics::{
+    Box2, LINEAR_RESOLUTION, Motion2, Vec2, atan2, compare_exact, largest_exact, sin_cos, smallest_exact,
+};
+
+use crate::{GeometricAlgorithmsPCurve, IntersectionError};
 
 pub use boundary::FlatCurve;
 pub use layout::{JOIN_PARTS, SWEEP_PARTS};
@@ -152,6 +157,240 @@ impl Turns {
     pub fn power(&self, k: i32) -> Motion2 {
         self.motion().map_or(Motion2::IDENTITY, |r| r.power(k))
     }
+
+    /// The turns k for which the copy under Rᵏ of what lies in the box `b` of the flat can meet what lies in the box
+    /// `a`, both within the reach; empty without R. With a translation: those that the extents of the boxes along R
+    /// let meet, where their extents across R overlap at all. With a rotation: those whose angles about the centre,
+    /// unrolled within the reach, let the copy of `b` meet `a`, where the distances of the boxes from the centre
+    /// overlap at all; a box around the centre or over the cut of the reach spans the whole reach. The range may hold
+    /// turns whose copies miss `a`, never one whose copy meets it.
+    ///
+    /// # Preconditions
+    /// The boxes are not empty.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::Turns;
+    /// use pm_numerics::{Box2, Motion2, Vec2};
+    ///
+    /// let turns = Turns::Beside(Motion2::translation(Vec2::new(10.0, 0.0)));
+    /// let a = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(25.0, 1.0));
+    /// let b = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    /// assert_eq!(turns.reaching(&a, &b), 0..=2);
+    /// assert!(Turns::None.reaching(&a, &b).is_empty());
+    /// ```
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn reaching(&self, a: &Box2, b: &Box2) -> RangeInclusive<i32> {
+        match *self {
+            Turns::None => NO_TURNS,
+            Turns::Beside(r) => {
+                let shift = r.shift();
+                let width = shift.length();
+                let across = Vec2::new(-shift.y, shift.x);
+                let along = |bx: &Box2, d: Vec2| {
+                    let at = bx.corners().map(|c| c.dot(d) / width);
+                    (
+                        smallest_exact(
+                            at,
+                            f64::INFINITY,
+                            "the extent of a box along a direction, from its corners",
+                        ),
+                        largest_exact(
+                            at,
+                            f64::NEG_INFINITY,
+                            "the extent of a box along a direction, from its corners",
+                        ),
+                    )
+                };
+                // The copies move along R only: their extent across R is that of b.
+                let ((a_lo, a_hi), (b_lo, b_hi)) = (along(a, across), along(b, across));
+                if compare_exact(a_hi, b_lo, "extents of conservative boxes") == Ordering::Less
+                    || compare_exact(b_hi, a_lo, "extents of conservative boxes") == Ordering::Less
+                {
+                    return NO_TURNS;
+                }
+                let ((a_lo, a_hi), (b_lo, b_hi)) = (along(a, shift), along(b, shift));
+                whole_turns((a_lo - b_hi) / width, (a_hi - b_lo) / width)
+            }
+            Turns::About { center, angle, .. } => {
+                let reach = origin_angle(center);
+                let from_center = |bx: &Box2| {
+                    let far = bx.corners().map(|c| (c - center).length());
+                    (
+                        bx.distance_to(center),
+                        largest_exact(far, 0.0, "the farthest corner of a box, which is its farthest point"),
+                    )
+                };
+                let ((a_near, a_far), (b_near, b_far)) = (from_center(a), from_center(b));
+                if compare_exact(a_far, b_near, "distances from the centre of conservative boxes") == Ordering::Less
+                    || compare_exact(b_far, a_near, "distances from the centre of conservative boxes") == Ordering::Less
+                {
+                    return NO_TURNS;
+                }
+                let around = |bx: &Box2| {
+                    let whole = (reach - PI, reach + PI);
+                    if bx.contains(center) {
+                        return whole;
+                    }
+                    let at = bx.corners().map(|c| angle_about(center, c));
+                    let lo = smallest_exact(
+                        at,
+                        f64::INFINITY,
+                        "the angles of the corners of a box, spanning its extremes",
+                    );
+                    let hi = largest_exact(
+                        at,
+                        f64::NEG_INFINITY,
+                        "the angles of the corners of a box, spanning its extremes",
+                    );
+                    // A box beside the centre spans at most half a revolution; corners farther apart lie on both
+                    // sides of the cut of the reach.
+                    match compare_exact(hi - lo, PI, "the span of the angles against half a revolution") {
+                        Ordering::Greater => whole,
+                        Ordering::Less | Ordering::Equal => (lo, hi),
+                    }
+                };
+                let ((a_lo, a_hi), (b_lo, b_hi)) = (around(a), around(b));
+                // The copy of b spans [b_lo + kφ, b_hi + kφ]; it meets [a_lo, a_hi] for these k.
+                let (lo, hi) = ((a_lo - b_hi) / angle, (a_hi - b_lo) / angle);
+                match compare_exact(angle, 0.0, "the unrolled angle of R, never zero for a rotation") {
+                    Ordering::Greater => whole_turns(lo, hi),
+                    Ordering::Less | Ordering::Equal => whole_turns(hi, lo),
+                }
+            }
+        }
+    }
+}
+
+impl Turns {
+    /// True if the copy k turns on of the point `q` of the flat lies within the reach, carried with the turns: always
+    /// with a translation; with a rotation, where the angle of `q` about the centre, unrolled within the reach, stays
+    /// within half a revolution of the origin when the angle of R is added k times. A copy carried beyond lies over the
+    /// flat of another turn: the same place of the plane, another place of the Faces.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::PI;
+    ///
+    /// use pm_geometric_algorithms::Turns;
+    /// use pm_numerics::{Motion2, Vec2};
+    ///
+    /// let center = Vec2::new(0.0, 5.0);
+    /// let angle = 0.75 * PI;
+    /// let turns = Turns::About { motion: Motion2::rotation_about(center, angle), center, angle };
+    /// assert!(turns.copy_reaches(Vec2::ZERO, 1));
+    /// assert!(!turns.copy_reaches(Vec2::ZERO, 2), "one and a half revolutions on");
+    /// assert!(Turns::Beside(Motion2::translation(Vec2::new(1.0, 0.0))).copy_reaches(Vec2::ZERO, 7));
+    /// ```
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn copy_reaches(&self, q: Vec2, k: i32) -> bool {
+        match *self {
+            Turns::None | Turns::Beside(_) => true,
+            Turns::About { center, angle, .. } => {
+                let carried = angle_about(center, q) + f64::from(k) * angle;
+                compare_exact(
+                    (carried - origin_angle(center)).abs(),
+                    PI,
+                    "the carried angle about the centre against the cut, which is the reach by definition",
+                ) == Ordering::Less
+            }
+        }
+    }
+
+    /// The parts of `curve` over `range` whose copies k turns on lie within the reach ([`Turns::copy_reaches`]), in
+    /// the order along it: the whole range without a rotation. With one, the points whose copies reach are bounded by
+    /// two rays from the centre, the cut of the reach and the ray that k turns carry onto it; the range is cut where
+    /// the curve meets them ([`ray_crossings`]), and the parts whose middle reaches are kept.
+    ///
+    /// # Errors
+    /// Those of the intersection of the curve with the rays.
+    ///
+    /// # Cost
+    /// With a rotation two intersections of the curve with a line.
+    pub fn copy_ranges(&self, curve: &PCurve, range: (f64, f64), k: i32) -> Result<Vec<(f64, f64)>, IntersectionError> {
+        let Turns::About { center, angle, .. } = *self else {
+            return Ok(vec![range]);
+        };
+        let Some(cut) = cut_direction(center) else {
+            return Ok(vec![range]);
+        };
+        let (sin, cos) = sin_cos(-f64::from(k) * angle);
+        let carried_onto_cut = Vec2::new(cos * cut.x - sin * cut.y, sin * cut.x + cos * cut.y);
+        let mut cuts = vec![range.0, range.1];
+        for direction in [cut, carried_onto_cut] {
+            cuts.extend(ray_crossings(curve, range, center, direction)?);
+        }
+        cuts.sort_by(|a, b| compare_exact(*a, *b, "parameters on one curve, sorted exactly"));
+        Ok(cuts
+            .windows(2)
+            .map(|w| (w[0], w[1]))
+            .filter(|&(lo, hi)| {
+                compare_exact(lo, hi, "consecutive parameters, of which equal ones bound nothing") == Ordering::Less
+                    && self.copy_reaches(curve.eval((lo + hi) / 2.0), k)
+            })
+            .collect())
+    }
+}
+
+/// The angle of the origin about the centre `center` of a rotation R: the middle of the reach.
+fn origin_angle(center: Vec2) -> f64 {
+    atan2(-center.y, -center.x)
+}
+
+/// The angle of `p` about the centre `center` of a rotation R, unrolled about the angle of the origin: within (−π, π]
+/// of it inside the reach.
+pub(super) fn angle_about(center: Vec2, p: Vec2) -> f64 {
+    let d = p - center;
+    unroll(atan2(d.y, d.x), origin_angle(center), TAU)
+}
+
+/// The direction of the cut of the reach of a rotation R about `center`: the ray from the centre away from the origin,
+/// beyond which the flat does not reach. None where the centre is the origin.
+fn cut_direction(center: Vec2) -> Option<Vec2> {
+    center.normalized()
+}
+
+/// The parameters of `curve` over `range` where it meets the ray from `center` in the unit direction `direction`: where
+/// it crosses or touches it and the ends of the sections lying on it, in no particular order.
+///
+/// # Errors
+/// Those of the intersection of the curve with the ray.
+///
+/// # Cost
+/// One intersection of the curve with a line.
+pub(super) fn ray_crossings(
+    curve: &PCurve,
+    range: (f64, f64),
+    center: Vec2,
+    direction: Vec2,
+) -> Result<Vec<f64>, IntersectionError> {
+    let b = curve.bounding_box(range.0, range.1);
+    // Beyond the farthest point of the curve, so that the ray crosses all of it.
+    let far = b.distance_to(center) + b.diagonal() + CUT_TOLERANCE;
+    let ray = PCurve::Line2(Line2::new(center, direction));
+    let x = curve.intersect_pcurve(&ray, range.0, range.1, 0.0, far, LINEAR_RESOLUTION)?;
+    Ok(x.points
+        .iter()
+        .map(|p| p.t)
+        .chain(x.overlaps.iter().flat_map(|o| [o.t0, o.t1]))
+        .collect())
+}
+
+/// The empty range of turns.
+#[allow(
+    clippy::reversed_empty_ranges,
+    reason = "the empty range of turns, which yields none by intent"
+)]
+const NO_TURNS: RangeInclusive<i32> = 1..=0;
+
+/// The whole numbers in [lo, hi]: the turns whose copies fall within that many turns.
+fn whole_turns(lo: f64, hi: f64) -> RangeInclusive<i32> {
+    // Saturating: a range beyond the turns an i32 counts is clipped to them.
+    (lo.ceil() as i32)..=(hi.floor() as i32)
 }
 
 /// The place of a point of the flat on the patches: the patch, the parameters on its surface (in the main turn of a
@@ -409,33 +648,15 @@ impl Flattening {
         self.regions[f].holds(uv)
     }
 
-    /// The angle of `p` about the centre of a rotation R, unrolled about the angle of the origin: within (−π, π] of it
-    /// inside the reach.
-    fn angle_about(&self, center: Vec2, p: Vec2) -> f64 {
-        let d = p - center;
-        unroll(atan2(d.y, d.x), atan2(-center.y, -center.x), TAU)
-    }
-
     /// The middle of the box of the loops of patch `f` in its parameter plane: a start for Newton on it.
     fn middle_of(&self, f: usize) -> Vec2 {
         self.regions[f].middle()
     }
 
     /// True if the point `p` of the flat lies within the reach: always without a rotation R; with one, less than half a
-    /// revolution about its centre from the origin.
+    /// revolution about its centre from the origin ([`Turns::copy_reaches`] on the main turn).
     pub fn reaches(&self, p: Vec2) -> bool {
-        match self.turns {
-            Turns::None | Turns::Beside(_) => true,
-            Turns::About { center, .. } => {
-                let origin = atan2(-center.y, -center.x);
-                let off = self.angle_about(center, p) - origin;
-                compare_exact(
-                    off.abs(),
-                    PI,
-                    "the angle about the centre against the cut, which is the reach by definition",
-                ) == Ordering::Less
-            }
-        }
+        self.turns.copy_reaches(p, 0)
     }
 
     /// The turns that may hold `p`, nearest first: the turn whose copy of the middle of the main turn is nearest, and
@@ -449,7 +670,7 @@ impl Flattening {
                 ((p - middle).dot(t) / t.dot(t)).round() as i32
             }
             Turns::About { center, angle, .. } => {
-                ((self.angle_about(center, p) - self.angle_about(center, middle)) / angle).round() as i32
+                ((angle_about(center, p) - angle_about(center, middle)) / angle).round() as i32
             }
         };
         vec![k, k - 1, k + 1]

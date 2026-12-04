@@ -58,7 +58,13 @@ const SMOOTH_SKETCH: Revived<SketchView> = {
   ...TEST_SKETCH,
   points: [
     ...TEST_SKETCH.points,
-    ...SMOOTH_POINTS.map((name) => ({ name, position: [name, 0, 0] as const, defined: false, derivation: null })),
+    ...SMOOTH_POINTS.map((name) => ({
+      name,
+      position: [name, 0, 0] as const,
+      defined: false,
+      derivation: null,
+      copy: null,
+    })),
   ],
   entities: [
     ...TEST_SKETCH.entities,
@@ -69,6 +75,7 @@ const SMOOTH_SKETCH: Revived<SketchView> = {
       defined: false,
       polylines: [],
       derivation: null,
+      copy: null,
     })),
   ],
 };

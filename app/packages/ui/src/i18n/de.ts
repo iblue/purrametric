@@ -1759,6 +1759,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Stelle wählen.',
   'error.Sketch.DegreeLimit': '{o0} hat bereits den höchsten Grad.',
   'error.Sketch.LeavesFaces': '{o0} verlässt die Flächen seiner Skizze. Es auf den Flächen halten.',
+  'error.Sketch.OverlapsItself':
+    '{o0} liegt auf den Flächen über sich selbst: Es läuft um sie herum und auf seinem eigenen Anfang weiter. Es kürzer als einmal herum machen.',
+  'error.Sketch.NoOtherTurn':
+    '{o0} hat keine andere Umdrehung: Nur eine Skizze auf Flächen, die ringsum laufen, wiederholt sich. Es auf seiner Umdrehung verwenden.',
   'error.Sketch.NotCubic':
     'Nur ein kubischer Kontrollpunkt-Spline wird ohne Formänderung zu einem Spline durch Punkte. {o0} ist nicht kubisch.',
   'error.Sketch.SpatialOnly': '{o0} gilt nur in einer räumlichen Skizze.',

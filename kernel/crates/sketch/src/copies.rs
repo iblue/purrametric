@@ -1,0 +1,252 @@
+//! Copies of points and entities on other turns of a Surface Sketch.
+//!
+//! Where the Faces of a Surface Sketch go around, its flat repeats every turn by the motion R
+//! ([`Sketch::turn_motion`]).
+//! A relation may name a point or an entity on another turn: its copy under Rᵏ, with k fixed when the relation is made.
+//! The copy is a point or an entity of the sketch ([`TurnCopy`]), made when an edit first names it
+//! ([`crate::SketchRef::OnTurn`]) and kept while something uses it:
+//!
+//! - **A copy point** has unknowns of its own, tied to its original by an equation of the solver (the copy is Rᵏ of
+//!   the original), so that entities share it like every point: a line from p to the copy of p one turn on is a ring
+//!   around a cylinder.
+//! - **A copy entity** has the kind of its original and the copies of its points on its turn (a circle its radius,
+//!   which the solver keeps equal; a fixed curve its curve moved by Rᵏ). It has no equations of its own and is
+//!   construction: no geometry of the sketch, only what relations name. Its curve is the shadow of the original's.
+//!
+//! **Settling** ([`Sketch::settle_copies`]), after every batch of edits and every update of the derivations: a copy
+//! entity takes the copies of the points of its original again; a copy whose original is gone goes, with what needs
+//! it; a copy that nothing uses goes.
+
+use pm_geometry::CurveEval;
+use pm_naming::Name;
+use pm_numerics::Motion2;
+
+use crate::entity::{EntityGeometry, FixedCurveEntity, TurnCopy};
+use crate::error::SketchError;
+use crate::id::{EntityId, SketchPointId};
+use crate::sketch::Sketch;
+
+impl Sketch {
+    /// The point `of` on `turn` turns from it: itself for turn 0, otherwise its copy there, made if it does not exist
+    /// yet (module doc). The copy of a copy is the copy of its original.
+    ///
+    /// # Errors
+    /// [`SketchError::NoOtherTurn`] with the point if the sketch does not go around (no Surface Sketch, or Faces that
+    /// form no band).
+    ///
+    /// # Preconditions
+    /// `of` is a point of the sketch.
+    ///
+    /// # Cost
+    /// O(points) to find an existing copy.
+    pub(crate) fn point_on_turn(&mut self, of: SketchPointId, turn: i32) -> Result<SketchPointId, SketchError> {
+        let (of, turn) = match self.point(of).copy {
+            Some(copy) => (copy.of, copy.turn + turn),
+            None => (of, turn),
+        };
+        if turn == 0 {
+            return Ok(of);
+        }
+        let motion = self.motion_of_turn(turn, &self.point(of).name)?;
+        let copy = TurnCopy { of, turn };
+        if let Some((id, _)) = self.points().find(|(_, p)| p.copy == Some(copy)) {
+            return Ok(id);
+        }
+        let position = self.point(of).position;
+        let at = motion.apply(pm_numerics::Vec2::new(position.x, position.y)).with_z(0.0);
+        let (id, _) = self.insert_point(at);
+        self.set_point_copy(id, copy);
+        Ok(id)
+    }
+
+    /// The entity `of` on `turn` turns from it: itself for turn 0, otherwise its copy there, made with the copies of
+    /// its points if it does not exist yet (module doc). The copy of a copy is the copy of its original.
+    ///
+    /// # Errors
+    /// [`SketchError::NoOtherTurn`] with the entity if the sketch does not go around; [`SketchError::WrongEntityKind`]
+    /// for a text or a plane of a frame, which have no copies.
+    ///
+    /// # Preconditions
+    /// `of` is an entity of the sketch.
+    ///
+    /// # Cost
+    /// O(entities + points) to find or make the copies.
+    pub(crate) fn entity_on_turn(&mut self, of: EntityId, turn: i32) -> Result<EntityId, SketchError> {
+        let (of, turn) = match self.entity(of).copy {
+            Some(copy) => (copy.of, copy.turn + turn),
+            None => (of, turn),
+        };
+        if turn == 0 {
+            return Ok(of);
+        }
+        let copy = TurnCopy { of, turn };
+        if let Some((id, _)) = self.entities().find(|(_, e)| e.copy == Some(copy)) {
+            return Ok(id);
+        }
+        let geometry = self.copied_geometry(copy)?;
+        let name = self.new_entity_name(geometry.token());
+        let id = self.insert_entity(name, geometry, true);
+        self.set_entity_copy(id, copy);
+        Ok(id)
+    }
+
+    /// Brings the copies up to date after a batch of edits or an update of the derivations (module doc): where the
+    /// sketch goes around, every copy entity takes the copies of the points of its original (or its moved curve)
+    /// again, its constraints checked against its kind; every copy that nothing uses goes. Copies in a sketch that no
+    /// longer goes around are left for the solve, which refuses them as lost.
+    ///
+    /// # Returns
+    /// True if a copy went, which changes the structure of the sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] if the original of a copy entity changed its kind and a constraint on the
+    /// copy needs the old one, or became a text.
+    ///
+    /// # Cost
+    /// O(copies · (entities + constraints + points)).
+    pub(crate) fn settle_copies(&mut self) -> Result<bool, SketchError> {
+        let entities_before = self.entities().count();
+        let points_before = self.points().count();
+        // What nothing uses goes first, so that no copy is brought up to date in vain.
+        let unused: Vec<EntityId> = self
+            .entities()
+            .filter(|(id, e)| e.copy.is_some() && self.constraints_on_entity(*id).is_empty())
+            .map(|(id, _)| id)
+            .collect();
+        for id in unused {
+            self.delete_entity(id);
+        }
+        if self.turn_motion().is_some() {
+            let copies: Vec<EntityId> = self
+                .entities()
+                .filter(|(_, e)| e.copy.is_some())
+                .map(|(id, _)| id)
+                .collect();
+            for id in copies {
+                self.recopy(id)?;
+            }
+        }
+        let unused: Vec<SketchPointId> = self
+            .points()
+            .filter(|(id, p)| p.copy.is_some() && !self.is_point_used(*id))
+            .map(|(id, _)| id)
+            .collect();
+        for id in unused {
+            self.remove_point(id);
+        }
+        Ok(self.entities().count() != entities_before || self.points().count() != points_before)
+    }
+
+    /// Brings the copy entity `id` up to date with its original: the kind of the original on the copies of its points,
+    /// made where they do not exist yet, the constraints on the copy checked against its kind, and its old points that
+    /// nothing uses any more gone.
+    ///
+    /// # Errors
+    /// [`SketchError::NoOtherTurn`] if the sketch does not go around; [`SketchError::WrongEntityKind`] if the original
+    /// changed its kind and a constraint on the copy needs the old one, or became a text.
+    ///
+    /// # Preconditions
+    /// `id` is a copy.
+    pub(crate) fn recopy(&mut self, id: EntityId) -> Result<(), SketchError> {
+        let copy = self
+            .entity(id)
+            .copy
+            .expect("only a copy is brought up to date with its original");
+        let geometry = self.copied_geometry(copy)?;
+        let old = self.entity(id).geometry.points();
+        self.set_geometry(id, geometry);
+        for c in self.constraints_on_entity(id) {
+            self.check_constraint(&self.constraint(c).constraint)?;
+        }
+        self.remove_unused(&old);
+        Ok(())
+    }
+
+    /// The copies of the point on other turns, ascending by ID.
+    ///
+    /// # Cost
+    /// O(points).
+    pub(crate) fn copies_of_point(&self, of: SketchPointId) -> Vec<SketchPointId> {
+        self.points()
+            .filter(|(_, p)| p.copy.is_some_and(|c| c.of == of))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// The copies of the entity on other turns, ascending by ID.
+    ///
+    /// # Cost
+    /// O(entities).
+    pub(crate) fn copies_of_entity(&self, of: EntityId) -> Vec<EntityId> {
+        self.entities()
+            .filter(|(_, e)| e.copy.is_some_and(|c| c.of == of))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// True if an entity, a constraint or a copy on another turn uses the point: it cannot go without them.
+    ///
+    /// # Cost
+    /// O(entities + constraints + points).
+    pub(crate) fn is_point_used(&self, p: SketchPointId) -> bool {
+        !self.entities_on_point(p).is_empty()
+            || !self.constraints_on_point(p).is_empty()
+            || !self.copies_of_point(p).is_empty()
+    }
+
+    /// True if a constraint or a copy on another turn uses the entity: it cannot go without them.
+    ///
+    /// # Cost
+    /// O(entities + constraints).
+    pub(crate) fn is_entity_used(&self, e: EntityId) -> bool {
+        !self.constraints_on_entity(e).is_empty() || !self.copies_of_entity(e).is_empty()
+    }
+
+    /// Rᵗᵘʳⁿ, the motion of the turn `turn` of the sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::NoOtherTurn`] with `name` if the sketch does not go around.
+    pub(crate) fn motion_of_turn(&self, turn: i32, name: &Name) -> Result<Motion2, SketchError> {
+        self.turn_motion()
+            .map(|r| r.power(turn))
+            .ok_or_else(|| SketchError::NoOtherTurn(name.clone()))
+    }
+
+    /// The geometry of the copy `copy` of an entity: the kind of the original on the copies of its points on the turn,
+    /// a circle with its radius, a fixed curve with its curve moved by Rᵗᵘʳⁿ; made where they do not exist yet.
+    ///
+    /// # Errors
+    /// [`SketchError::NoOtherTurn`] if the sketch does not go around; [`SketchError::WrongEntityKind`] for a text or a
+    /// plane of a frame.
+    pub(crate) fn copied_geometry(
+        &mut self,
+        copy: TurnCopy<EntityId>,
+    ) -> Result<EntityGeometry<SketchPointId>, SketchError> {
+        let original = self.entity(copy.of).clone();
+        let motion = self.motion_of_turn(copy.turn, &original.name)?;
+        let geometry = match &original.geometry {
+            EntityGeometry::Text(_) | EntityGeometry::FixedPlane(_) => {
+                return Err(SketchError::WrongEntityKind(original.name));
+            }
+            EntityGeometry::FixedCurve(f) => EntityGeometry::FixedCurve(FixedCurveEntity {
+                curve: std::sync::Arc::new(
+                    f.curve
+                        .similar(&motion.in_space())
+                        .expect("a rigid motion moves every curve, keeping its parameter"),
+                ),
+                t0: f.t0,
+                t1: f.t1,
+                ends: f.ends,
+            }),
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::ControlPointSpline(_) => original.geometry.clone(),
+        };
+        geometry.try_map(|p| self.point_on_turn(*p, copy.turn))
+    }
+}

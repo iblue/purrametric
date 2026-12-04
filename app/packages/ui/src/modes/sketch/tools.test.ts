@@ -703,6 +703,7 @@ describe('TEXT_TOOL', () => {
         defined: false,
         polylines: [],
         derivation: null,
+        copy: null,
       },
     ],
   });
@@ -788,6 +789,7 @@ const splineEntity = (entity: number, geometry: ViewGeometry): Revived<SketchEnt
   defined: false,
   polylines: [],
   derivation: null,
+  copy: null,
 });
 
 describe('INSERT_SPLINE_POINT_TOOL', () => {
@@ -827,7 +829,7 @@ describe('INSERT_SPLINE_POINT_TOOL', () => {
 /** The test sketch with a point 60 on line 1000 at (4, 0), the middle of line 4 as well. */
 const WITH_POINT_ON_LINES = lookupSketch({
   ...TEST_SKETCH,
-  points: [...TEST_SKETCH.points, { name: 60, position: [4, 0, 0], defined: false, derivation: null }],
+  points: [...TEST_SKETCH.points, { name: 60, position: [4, 0, 0], defined: false, derivation: null, copy: null }],
   constraints: [
     ...TEST_SKETCH.constraints,
     { name: 61, constraint: { type: 'pointOnCurve', point: 60, curve: LINE_1 }, dimension: null },
@@ -863,6 +865,7 @@ describe('FILLET_TOOL', () => {
         defined: false,
         polylines: [],
         derivation: null,
+        copy: null,
       },
     ],
   });

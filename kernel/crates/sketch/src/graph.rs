@@ -12,6 +12,16 @@
 //!    circle against another curve by the signed distance), in space in a spatial one
 //!    ([`GeometricAlgorithmsCurve::intersect_curve`]); points (crossing or touching) and the ends of sections lying on
 //!    each other become intersection points with their parameter on both curves.
+//!
+//!    **Copies.** In a Surface Sketch whose flat goes around ([`Sketch::turns`]), two curves also meet where one meets
+//!    a copy of the other under Rᵏ on another turn, and a curve where it meets a copy of itself. The candidates are the
+//!    turns whose copies of the box of the one can meet the box of the other ([`Turns::reaching`]), the pairs from the
+//!    tree queried with the box moved back by Rᵏ; each copy is the curve moved by Rᵏ, its parameter kept, over the
+//!    parts whose copies lie within the reach ([`Turns::copy_ranges`]): beyond the reach of a flat that turns about a
+//!    centre, a copy would lie over the flat of another turn, the same place of the plane but another of the Faces.
+//!    The point on the other curve lies at R⁻ᵏ of the point on the one, a node of its own. Sections lying on a copy
+//!    give intersection points at their ends; a curve lying on a copy of itself is `OverlapsItself`. A Surface Sketch
+//!    restored from its content meets no copies until its feature hands its Faces over.
 //! 3. **Nodes:** the end points of the curves (points of the sketch, and the ends of the strokes of texts, which are
 //!    no points of the sketch), the intersection points and the marks; two that lie at most the linear resolution
 //!    apart are one node (connected components). Its position is that of the sketch point with the smallest ID among
@@ -29,11 +39,11 @@
 use std::ops;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{CurveIntersection, CurveOverlap, DistanceCheck, IntersectionError};
-use pm_geometry::{Curve, CurveEval, representative_from, unroll};
+use pm_geometric_algorithms::{CurveIntersection, CurveOverlap, DistanceCheck, IntersectionError, Turns};
+use pm_geometry::{Curve, CurveEval, Frame, PCurve, Plane, representative_from, unroll};
 use pm_naming::Name;
 use pm_numerics::{
-    Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Placement, Range, Vec3, bridges, classify,
+    Box2, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Placement, Range, Vec3, bridges, classify,
     compare_exact, consecutive_stops,
 };
 
@@ -71,13 +81,15 @@ pub(crate) struct Arrangement {
     pub(crate) edges: Vec<Edge>,
 }
 
-/// An intersection point of two curves: an index into the curves with a < b, the parameters on both and the point.
+/// An intersection point of two curves: an index into the curves with a ≤ b, the parameters on both, the point on
+/// `a`, and the turn of the copy of `b` that meets `a` there (0 in the flat itself; `b` passes R⁻ᵗᵘʳⁿ of the point).
 pub(crate) struct Hit {
     pub(crate) a: usize,
     pub(crate) b: usize,
     pub(crate) t: f64,
     pub(crate) s: f64,
     pub(crate) position: Vec3,
+    pub(crate) turn: i32,
 }
 
 /// Where a curve passes a point of the arrangement: its parameter, the point, and whether it is an end of the curve.
@@ -89,22 +101,27 @@ struct Occurrence {
 }
 
 /// A point where two entities of a sketch meet, as step 2 finds it: a crossing, a touching or an end of a section
-/// where they lie on each other.
+/// where they lie on each other, in the flat or, in a Surface Sketch that goes around, with a copy of the second on
+/// another turn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EntityIntersection {
     /// The parameter on the first entity's curve.
     pub t: f64,
     /// The parameter on the second entity's curve.
     pub s: f64,
-    /// The point, in the coordinates of the sketch.
+    /// The point on the first entity's curve, in the coordinates of the sketch.
     pub position: Vec3,
+    /// The turn of the copy of the second entity that meets the first there: 0 where they meet in the flat; the
+    /// second passes R⁻ᵗᵘʳⁿ of the point.
+    pub turn: i32,
 }
 
 impl Sketch {
     /// The points where the curves named `a` and `b` meet, entities or strokes of texts ([`Sketch::named_curve`]), as
     /// the regions intersect them (step 2 with the linear resolution as the tolerance, construction geometry
-    /// included), ascending by the parameter on `a`. Empty if either has no single curve (a point entity, a text) or
-    /// is no curve of this sketch.
+    /// included), in the flat and on other turns, ascending by the parameter on `a`. Where `a` crosses itself or
+    /// meets its own copy is no such point. Empty if either has no single curve (a point entity, a text) or is no
+    /// curve of this sketch.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] for an entity without a valid curve; [`SketchError::IntersectionFailed`] if the
@@ -123,13 +140,15 @@ impl Sketch {
                 None => return Ok(Vec::new()),
             }
         }
-        let (hits, _) = intersections(&curves, 1, self.space())?;
+        let (hits, _) = intersections(&curves, 1, self.space(), self.turns())?;
         let mut points: Vec<EntityIntersection> = hits
             .iter()
+            .filter(|h| h.b != h.a)
             .map(|h| EntityIntersection {
                 t: h.t,
                 s: h.s,
                 position: h.position,
+                turn: h.turn,
             })
             .collect();
         points.sort_by(|p, q| {
@@ -153,7 +172,7 @@ impl Sketch {
     /// That of [`Sketch::cut_curves`] and O(e) for the bridges.
     pub(crate) fn arrangement(&self) -> Result<Arrangement, SketchError> {
         let mut curves = Vec::new();
-        for (id, e) in self.entities() {
+        for (id, e) in self.own_entities() {
             if !e.construction {
                 curves.extend(self.entity_curves(id)?);
             }
@@ -179,11 +198,12 @@ impl Sketch {
     /// O(n log n) for the candidates of n curves, one intersection per candidate pair, O(k log k) for k points and
     /// marks, a query of a tree of the curves per node; the lists of curves, points and edges are allocated per call.
     pub(crate) fn cut_curves(&self, curves: Vec<NamedCurve>, marks: &[Vec3]) -> Result<Cuts, SketchError> {
-        let (hits, overlaps) = intersections(&curves, curves.len(), self.space())?;
+        let (hits, overlaps) = intersections(&curves, curves.len(), self.space(), self.turns())?;
         let Passes {
             nodes,
             occurrences,
             marks: mark_nodes,
+            meeting,
         } = self.nodes(&curves, &hits, marks)?;
         let mut passing: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
         for (c, list) in occurrences.iter().enumerate() {
@@ -207,6 +227,7 @@ impl Sketch {
             edges_of,
             overlaps,
             passing,
+            meeting,
             marks: mark_nodes,
         })
     }
@@ -234,6 +255,18 @@ impl Sketch {
         }
         let first_hit = positions.len();
         positions.extend(hits.iter().map(|h| h.position));
+        // Where the other curve of a hit with a copy passes it: R⁻ᵏ of the point, on its own turn.
+        let mut on_b: Vec<usize> = (first_hit..first_hit + hits.len()).collect();
+        for (h, hit) in hits.iter().enumerate() {
+            if hit.turn != 0 {
+                let motion = self
+                    .turn_motion()
+                    .expect("a hit with a copy lies in a sketch whose flat goes around")
+                    .power(-hit.turn);
+                on_b[h] = positions.len();
+                positions.push(motion.apply(hit.position.xy()).with_z(0.0));
+            }
+        }
         let first_mark = positions.len();
         positions.extend_from_slice(marks);
         let item_of_end = |p: SketchPointId| ends.binary_search(&p).expect("every end point is an item");
@@ -258,15 +291,14 @@ impl Sketch {
             }
         }
         for (h, hit) in hits.iter().enumerate() {
-            let item = first_hit + h;
             occurrences[hit.a].push(Occurrence {
                 t: hit.t,
-                item,
+                item: first_hit + h,
                 end: false,
             });
             occurrences[hit.b].push(Occurrence {
                 t: hit.s,
-                item,
+                item: on_b[h],
                 end: false,
             });
         }
@@ -296,28 +328,41 @@ impl Sketch {
             }
         }
         passes_through_nodes(curves, &nodes, &mut occurrences);
+        let mut meeting: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        for (h, hit) in hits.iter().enumerate().filter(|(_, hit)| hit.turn != 0) {
+            meeting[node_of[first_hit + h]].push(hit.b);
+            meeting[node_of[on_b[h]]].push(hit.a);
+        }
+        for list in &mut meeting {
+            list.sort_unstable();
+            list.dedup();
+        }
         Ok(Passes {
             marks: (first_mark..first_mark + marks.len()).map(|m| node_of[m]).collect(),
             nodes,
             occurrences,
+            meeting,
         })
     }
 }
 
-/// What step 3 gives: the nodes, where every curve passes them, and the node of every mark.
+/// What step 3 gives: the nodes, where every curve passes them, the node of every mark, and per node the curves
+/// that meet it on another turn.
 ///
-/// Invariant: every item of an occurrence and every mark indexes `nodes`. Established by [`Sketch::cut_curves`].
+/// Invariant: every item of an occurrence and every mark indexes `nodes`; `meeting` has one list per node, ascending
+/// and each curve once. Established by [`Sketch::cut_curves`].
 struct Passes {
     nodes: Vec<Vec3>,
     occurrences: Vec<Vec<Occurrence>>,
     marks: Vec<usize>,
+    meeting: Vec<Vec<usize>>,
 }
 
 /// Steps 2 to 4 of the arrangement: the curves cut at their nodes, before the edges lying on each other are joined.
 ///
 /// Invariant: `edges_of` has one range per curve, the ranges follow each other and cover `edges`, and the edges of a
 /// curve run along it (an open curve from its start to its end, a closed one around from its first node); `passing`
-/// has one list per node, the curves passing it ascending and each once; `marks` has the node of every mark. Every
+/// and `meeting` have one list per node, the curves ascending and each once; `marks` has the node of every mark. Every
 /// curve passes the nodes its edges begin and end at. Established by [`Sketch::cut_curves`].
 pub(crate) struct Cuts {
     /// The curves, in the order given.
@@ -332,6 +377,9 @@ pub(crate) struct Cuts {
     pub(crate) overlaps: Vec<(usize, usize, CurveOverlap)>,
     /// Per node the curves passing it.
     pub(crate) passing: Vec<Vec<usize>>,
+    /// Per node the curves whose copies on another turn meet the curves passing it there (see the module): they cut
+    /// there on the Faces without passing the node in the flat.
+    pub(crate) meeting: Vec<Vec<usize>>,
     /// Per mark its node.
     pub(crate) marks: Vec<usize>,
 }
@@ -418,19 +466,22 @@ fn passes_through_nodes(curves: &[NamedCurve], nodes: &[Vec3], occurrences: &mut
 /// curve with the others for trimming (1, the hits then all have a = 0), those of the curves of a sketch with each
 /// other and with the curves after them for the points a pointer snaps to. A curve among the first that may cross
 /// itself is intersected with itself as well ([`self_hits`]): its hits have a = b, at two parameters of it. The curves
-/// are intersected as the curves of a sketch of `space` ([`intersect_in`]).
+/// are intersected as the curves of a sketch of `space` ([`intersect_in`]). Where the flat goes around by `turns`, the
+/// curves meet copies too ([`copy_hits`]); the sections lying on each other are those in the flat itself.
 ///
 /// # Errors
-/// [`SketchError::IntersectionFailed`] with the names of the first pair whose intersection fails.
+/// [`SketchError::IntersectionFailed`] with the names of the first pair whose intersection fails;
+/// [`SketchError::OverlapsItself`] for a curve that lies on a copy of itself.
 ///
 /// # Cost
 /// O(n log n) for the candidates of n curves and one intersection per candidate pair, and per curve that may cross
-/// itself those of [`self_hits`]; the lists are allocated.
+/// itself those of [`self_hits`]; those of [`copy_hits`]; the lists are allocated.
 #[allow(clippy::type_complexity, reason = "a step of the regions and of trimming")]
 pub(crate) fn intersections(
     curves: &[NamedCurve],
     firsts: usize,
     space: SketchSpace,
+    turns: Turns,
 ) -> Result<(Vec<Hit>, Vec<(usize, usize, pm_geometric_algorithms::CurveOverlap)>), SketchError> {
     let mut hits = Vec::new();
     let mut overlaps = Vec::new();
@@ -458,6 +509,7 @@ pub(crate) fn intersections(
                     t: p.t,
                     s: p.s,
                     position: p.position,
+                    turn: 0,
                 });
             }
             for o in &x.overlaps {
@@ -468,6 +520,7 @@ pub(crate) fn intersections(
                         t,
                         s,
                         position: ca.curve.eval(t),
+                        turn: 0,
                     });
                 }
                 overlaps.push((i, j, *o));
@@ -480,10 +533,93 @@ pub(crate) fn intersections(
                 t,
                 s,
                 position,
+                turn: 0,
             });
         }
     }
+    copy_hits(curves, firsts, &boxes, &tree, turns, &mut hits)?;
     Ok((hits, overlaps))
+}
+
+/// Step 2 with the copies on other turns (see the module), appended to `hits`: for every curve among the first
+/// `firsts` and every turn k ≠ 0 whose copies can reach its box, the curves whose boxes its box moved back by Rᵏ meets,
+/// each pair once (a later curve, or the curve itself on a later turn), intersected with the parts of the copy that
+/// lie within the reach. Nothing without R.
+///
+/// # Errors
+/// [`SketchError::IntersectionFailed`] with the names of the pair whose intersection fails;
+/// [`SketchError::OverlapsItself`] for a curve that lies on a copy of itself.
+///
+/// # Cost
+/// Per curve its curve in the plane of the flat ([`GeometricAlgorithmsCurve::on_plane`]); per curve and turn a query of
+/// the tree, per candidate pair the parts of the copy (two intersections with a line where the flat turns about a
+/// centre) and one intersection per part.
+fn copy_hits(
+    curves: &[NamedCurve],
+    firsts: usize,
+    boxes: &[Box3],
+    tree: &BoxTree,
+    turns: Turns,
+    hits: &mut Vec<Hit>,
+) -> Result<(), SketchError> {
+    if turns.motion().is_none() {
+        return Ok(());
+    }
+    let in_plane = |b: &Box3| Box2::new(b.min.xy(), b.max.xy());
+    let all = in_plane(&boxes.iter().fold(Box3::empty(), |all, b| all.union(b)));
+    // The curves of the flat, whose parts within the reach the turns find.
+    let plane = Plane::new(Frame::WORLD);
+    let flat: Vec<PCurve> = curves
+        .iter()
+        .map(|c| c.curve.curve.on_plane(&plane, c.curve.t0, c.curve.t1).0)
+        .collect();
+    for i in 0..firsts.min(curves.len()) {
+        let own = in_plane(&boxes[i]);
+        for k in turns.reaching(&own, &all) {
+            if k == 0 {
+                continue;
+            }
+            // The boxes whose copies under Rᵏ meet the box of i: those that meet it moved back by R⁻ᵏ.
+            let back = turns.power(-k);
+            let moved = Box2::from_points(own.corners().map(|c| back.apply(c)));
+            let query = Box3::new(moved.min.with_z(boxes[i].min.z), moved.max.with_z(boxes[i].max.z));
+            let forward = turns.power(k).in_space();
+            for j in tree.query(&query) {
+                if j < i || (j == i && k < 0) {
+                    continue;
+                }
+                let failed = |_| SketchError::IntersectionFailed {
+                    a: curves[i].name.clone(),
+                    b: curves[j].name.clone(),
+                };
+                let (ca, cb) = (&curves[i].curve, &curves[j].curve);
+                let copy = cb
+                    .curve
+                    .similar(&forward)
+                    .expect("a rigid motion moves every curve, keeping its parameter");
+                for part in turns.copy_ranges(&flat[j], (cb.t0, cb.t1), k).map_err(failed)? {
+                    let x =
+                        intersect_in(SketchSpace::Planar, &ca.curve, (ca.t0, ca.t1), &copy, part).map_err(failed)?;
+                    if j == i && !x.overlaps.is_empty() {
+                        return Err(SketchError::OverlapsItself(curves[i].name.clone()));
+                    }
+                    let ends = x.overlaps.iter().flat_map(|o| [(o.t0, o.s0), (o.t1, o.s1)]);
+                    let points = x.points.iter().map(|p| (p.t, p.s));
+                    for (t, s) in points.chain(ends) {
+                        hits.push(Hit {
+                            a: i,
+                            b: j,
+                            t,
+                            s,
+                            position: ca.curve.eval(t),
+                            turn: k,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The intersection of the curve `a` over `range_a` with `b` over `range_b` within the linear resolution, as the curves of

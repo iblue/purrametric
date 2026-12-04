@@ -58,7 +58,7 @@ fn a_point_has_its_place_and_its_turn_and_the_origin_none() {
         None,
         "the feature keeps the place of the origin"
     );
-    assert_eq!(sketch.turn_motion(), mantle.turn_motion());
+    assert_eq!(sketch.turn_motion(), mantle.turns().motion());
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn on_a_wider_mantle_a_point_keeps_its_angle_its_height_and_its_turn() {
     assert!((at(&laid, points[0]) - Vec2::new(2.5, 3.0)).length() < 1e-12);
     // One turn on, on the wider turn.
     assert!((at(&laid, points[1]) - Vec2::new(2.5 + wider.width(), -1.0)).length() < 1e-12);
-    assert_eq!(laid.turn_motion(), wider.turn_motion());
+    assert_eq!(laid.turn_motion(), wider.turns().motion());
 }
 
 #[test]

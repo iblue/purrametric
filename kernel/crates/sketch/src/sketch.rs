@@ -11,7 +11,7 @@ use pm_numerics::Vec3;
 use crate::analysis::{SketchAnalysis, analyze};
 use crate::constraint::{Constraint, SketchConstraint};
 use crate::derivation::{Derivation, DerivationKind, Derived};
-use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, SketchPoint};
+use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, SketchPoint, TurnCopy};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 use crate::place::{FacesLaidFlat, FacesMemory};
@@ -202,6 +202,7 @@ impl Sketch {
             name: origin_name.clone(),
             position: Vec3::ZERO,
             derivation: None,
+            copy: None,
         });
         let mut index = PersistentMap::new();
         index.set(origin_name, SketchObject::Point(origin));
@@ -218,6 +219,7 @@ impl Sketch {
                     }),
                     construction: true,
                     derivation: None,
+                    copy: None,
                 });
                 index.set(name, SketchObject::Entity(id));
                 id
@@ -334,14 +336,21 @@ impl Sketch {
         &self.analysis
     }
 
-    /// Every point, ascending by ID (the order of creation).
+    /// Every point, ascending by ID (the order of creation), the copies on other turns of a Surface Sketch included.
     pub fn points(&self) -> impl Iterator<Item = (SketchPointId, &SketchPoint)> + '_ {
         self.points.iter()
     }
 
-    /// Every entity, ascending by ID.
+    /// Every entity, ascending by ID, the copies on other turns of a Surface Sketch included; the geometry of the
+    /// sketch alone is [`Sketch::own_entities`].
     pub fn entities(&self) -> impl Iterator<Item = (EntityId, &Entity)> + '_ {
         self.entities.iter()
+    }
+
+    /// Every entity that is geometry of the sketch, ascending by ID: all but the copies on other turns of a Surface
+    /// Sketch, which only stand for their originals where relations name them there.
+    pub fn own_entities(&self) -> impl Iterator<Item = (EntityId, &Entity)> + '_ {
+        self.entities.iter().filter(|(_, e)| e.copy.is_none())
     }
 
     /// Every constraint, ascending by ID.
@@ -454,35 +463,39 @@ impl Sketch {
         }
     }
 
-    /// True if the point is held where it is: the origin, or a point of a derivation. Such a point stays when it is
-    /// merged with another, and two of them cannot be merged.
+    /// True if the point is held where it is: the origin, a point of a derivation, or a copy on another turn of a
+    /// Surface Sketch (held at its original moved by Rᵗᵘʳⁿ). Such a point stays when it is merged with another, and two
+    /// of them cannot be merged.
     pub fn is_held(&self, id: SketchPointId) -> bool {
-        id == self.origin || self.point(id).derivation.is_some()
+        let point = self.point(id);
+        id == self.origin || point.derivation.is_some() || point.copy.is_some()
     }
 
     /// Why a point cannot be deleted or moved by an edit, as an error: [`SketchError::Origin`] for the origin,
-    /// [`SketchError::Derived`] with its name for a point of a derivation; nothing for a point that is not held
-    /// ([`Sketch::is_held`]).
+    /// [`SketchError::Derived`] with its name for a point of a derivation or a copy on another turn; nothing for a
+    /// point that is not held ([`Sketch::is_held`]).
     pub(crate) fn refuse_held(&self, id: SketchPointId) -> Result<(), SketchError> {
         if id == self.origin {
             return Err(SketchError::Origin);
         }
-        match self.point(id).derivation {
-            Some(_) => Err(SketchError::Derived(self.point(id).name.clone())),
-            None => Ok(()),
+        let point = self.point(id);
+        match (point.derivation, point.copy) {
+            (Some(_), _) | (_, Some(_)) => Err(SketchError::Derived(point.name.clone())),
+            (None, None) => Ok(()),
         }
     }
 
     /// The derivation the entity belongs to, as an error for the editing methods that change an entity on its own:
-    /// [`SketchError::Derived`] if it belongs to one, [`SketchError::Origin`] for a plane of the frame, which the sketch
-    /// keeps as its origin, otherwise nothing.
+    /// [`SketchError::Derived`] if it is a copy on another turn or belongs to a derivation, [`SketchError::Origin`] for
+    /// a plane of the frame, which the sketch keeps as its origin, otherwise nothing.
     pub(crate) fn refuse_derived(&self, id: EntityId) -> Result<(), SketchError> {
         if self.is_frame_plane(id) {
             return Err(SketchError::Origin);
         }
-        match self.entity(id).derivation {
-            Some(_) => Err(SketchError::Derived(self.entity(id).name.clone())),
-            None => Ok(()),
+        let entity = self.entity(id);
+        match (entity.derivation, entity.copy) {
+            (Some(_), _) | (_, Some(_)) => Err(SketchError::Derived(entity.name.clone())),
+            (None, None) => Ok(()),
         }
     }
 
@@ -535,6 +548,7 @@ impl Sketch {
             name: name.clone(),
             position: self.placed(position),
             derivation,
+            copy: None,
         });
         self.index.set(name, SketchObject::Point(id));
         id
@@ -586,9 +600,34 @@ impl Sketch {
             geometry,
             construction,
             derivation: None,
+            copy: None,
         });
         self.index.set(name, SketchObject::Entity(id));
         id
+    }
+
+    /// Marks a point as the copy `copy` on another turn (see [`crate::TurnCopy`]).
+    ///
+    /// # Preconditions
+    /// The point and the original exist; the original is no copy; the turn is not 0.
+    pub(crate) fn set_point_copy(&mut self, id: SketchPointId, copy: TurnCopy<SketchPointId>) {
+        assert!(
+            copy.turn != 0 && self.point(copy.of).copy.is_none(),
+            "a copy is of an original on another turn"
+        );
+        self.points.get_mut(id).copy = Some(copy);
+    }
+
+    /// Marks an entity as the copy `copy` on another turn (see [`crate::TurnCopy`]).
+    ///
+    /// # Preconditions
+    /// The entity and the original exist; the original is no copy; the turn is not 0.
+    pub(crate) fn set_entity_copy(&mut self, id: EntityId, copy: TurnCopy<EntityId>) {
+        assert!(
+            copy.turn != 0 && self.entity(copy.of).copy.is_none(),
+            "a copy is of an original on another turn"
+        );
+        self.entities.get_mut(id).copy = Some(copy);
     }
 
     /// Marks an entity as yielded by a derivation.
@@ -781,11 +820,28 @@ impl Sketch {
             .collect()
     }
 
-    /// Replaces `remove` by `keep` in every entity and constraint and deletes `remove`.
+    /// Replaces `remove` by `keep` in every entity and constraint and deletes `remove`; the copies of `remove` on other
+    /// turns become those of `keep` there.
     ///
     /// # Preconditions
-    /// Both points exist and differ; `remove` is not the origin; no entity uses both where it needs two points.
+    /// Both points exist and differ and are no copies of one original; `remove` is not the origin; no entity uses both
+    /// where it needs two points.
     pub(crate) fn replace_point(&mut self, keep: SketchPointId, remove: SketchPointId) {
+        let original = |s: &Sketch, p: SketchPointId| s.point(p).copy.map_or(p, |c| c.of);
+        assert!(
+            original(self, keep) != original(self, remove),
+            "a point is not replaced by a copy of its own original"
+        );
+        let copies: Vec<(SketchPointId, i32)> = self
+            .points()
+            .filter_map(|(id, p)| p.copy.filter(|c| c.of == remove).map(|c| (id, c.turn)))
+            .collect();
+        for (copy, turn) in copies {
+            let target = self
+                .point_on_turn(keep, turn)
+                .expect("a point with copies on other turns lies in a sketch that goes around");
+            self.replace_point(target, copy);
+        }
         let swap = |p: &SketchPointId| if *p == remove { keep } else { *p };
         for e in self.entities_on_point(remove) {
             let geometry = self.entity(e).geometry.map(swap);
@@ -798,18 +854,17 @@ impl Sketch {
         self.remove_point(remove);
     }
 
-    /// Removes those of `candidates` that no entity and no constraint refers to any more, e.g. the ends of a deleted
-    /// line. A point the user created on its own is never a candidate; a point of a derivation goes with its
+    /// Removes those of `candidates` that nothing uses any more ([`Sketch::is_point_used`]), e.g. the ends of a
+    /// deleted line. A point the user created on its own is never a candidate; a point of a derivation goes with its
     /// derivation, not here.
     ///
     /// # Cost
-    /// O(candidates · (entities + constraints)).
+    /// O(candidates · (entities + constraints + points)).
     pub(crate) fn remove_unused(&mut self, candidates: &[SketchPointId]) {
         for &p in candidates {
             if p != self.origin
                 && self.points.try_get(p).is_some_and(|point| point.derivation.is_none())
-                && self.entities_on_point(p).is_empty()
-                && self.constraints_on_point(p).is_empty()
+                && !self.is_point_used(p)
             {
                 self.remove_point(p);
             }

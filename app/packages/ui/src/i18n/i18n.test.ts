@@ -110,7 +110,7 @@ describe('the codes of a Surface Sketch', () => {
       'SketchOnFaces',
     ]
       .map((code) => `Parameter.${code}`)
-      .concat(['Sketch.LeavesFaces']);
+      .concat(['Sketch.LeavesFaces', 'Sketch.NoOtherTurn', 'Sketch.OverlapsItself']);
     for (const locale of LOCALES) {
       for (const code of codes) {
         expect([locale, code, Object.hasOwn(DICTIONARIES[locale], `error.${code}`)]).toEqual([locale, code, true]);

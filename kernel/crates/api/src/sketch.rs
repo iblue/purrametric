@@ -24,7 +24,7 @@ use pm_protocol::sketch::{
     BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate,
     DimensionGeometryView, DimensionView, EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView,
     SketchDerivationView, SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef, SketchSpaceView,
-    SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec,
+    SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec, TurnCopyView,
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, Derivation,
@@ -191,7 +191,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
     let mut found: Vec<Outside> = Vec::new();
     for (reference, kind) in references {
         let used = match reference {
-            WireRef::Name { name } | WireRef::PointOf { curve: name, .. } => {
+            WireRef::Name { name } | WireRef::PointOf { curve: name, .. } | WireRef::OnTurn { name, .. } => {
                 let name = known(name, names)?;
                 sketch.object(&name).is_err().then_some(Outside::Object(name, kind))
             }
@@ -535,6 +535,10 @@ impl<'a> Translation<'a> {
                     .expect("every pierce of the batch was resolved at its front");
                 Ok(point.clone())
             }
+            WireRef::OnTurn { name, turn } => Ok(SketchRef::OnTurn {
+                of: Box::new(self.named(known(name, self.names)?, DerivationKind::Convert)?),
+                turn,
+            }),
         }
     }
 
@@ -546,7 +550,7 @@ impl<'a> Translation<'a> {
     fn plane_reference(&self, reference: &WireRef, at: usize, ops: &[SketchOp]) -> Result<SketchRef, Refusal> {
         match *reference {
             WireRef::Name { name } => self.named(known(name, self.names)?, DerivationKind::Plane),
-            WireRef::Created { .. } | WireRef::PointOf { .. } | WireRef::Pierce { .. } => {
+            WireRef::Created { .. } | WireRef::PointOf { .. } | WireRef::Pierce { .. } | WireRef::OnTurn { .. } => {
                 self.reference(reference, at, ops)
             }
         }
@@ -849,6 +853,7 @@ pub fn dimension_candidates(
             .map(|pick| match translation.named(pick.clone(), DerivationKind::Convert)? {
                 SketchRef::Name(name) => Ok(name),
                 SketchRef::Created { edit, index } => Ok(created[edit][index].clone()),
+                SketchRef::OnTurn { .. } => panic!("a name refers to an object on its own turn"),
             })
             .collect::<Result<Vec<Name>, Refusal>>()?;
         let candidates = with_derivations
@@ -908,7 +913,7 @@ pub fn snap_point_views(
             }
         })
         .transpose()?;
-    let points = snap_points(&sketch.snap_curves(), outside, anchor).map_err(Refusal::Sketch)?;
+    let points = snap_points(&sketch.snap_curves(), outside, anchor, sketch.turns()).map_err(Refusal::Sketch)?;
     Ok(points
         .into_iter()
         .map(|point| SnapPointView {
@@ -1606,6 +1611,10 @@ pub fn sketch_view(
             position: p.position.into(),
             defined: analysis.is_determined(&p.name),
             derivation: p.derivation.map(|d| names.id(&sketch.derivation(d).name)),
+            copy: p.copy.map(|c| TurnCopyView {
+                of: names.id(&sketch.point(c.of).name),
+                turn: c.turn,
+            }),
         })
         .collect();
     let entities = sketch
@@ -1624,6 +1633,10 @@ pub fn sketch_view(
                 .map(|polyline| writer.push_f32(&flat(polyline, None)))
                 .collect(),
             derivation: e.derivation.map(|d| names.id(&sketch.derivation(d).name)),
+            copy: e.copy.map(|c| TurnCopyView {
+                of: names.id(&sketch.entity(c.of).name),
+                turn: c.turn,
+            }),
         })
         .collect();
     let constraints = sketch

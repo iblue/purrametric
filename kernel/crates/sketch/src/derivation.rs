@@ -377,6 +377,7 @@ impl Sketch {
             lost.sort();
             return Err(SketchError::Lost(lost));
         }
+        changed |= work.settle_copies()?;
         let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
         let mut sketch = solved.sketch;
         if changed {
@@ -422,19 +423,22 @@ impl Sketch {
         Ok(created)
     }
 
-    /// Removes a derivation with its entities and the constraints on them. A point of the derivation that an entity or
-    /// a constraint of the user still uses (e.g. the end of a line drawn onto a vertex of the model) becomes a point
-    /// of the user at its place, with a new name; the others go.
+    /// Removes a derivation with its entities, their copies on other turns and the constraints on them. A point of the
+    /// derivation that something of the user still uses (e.g. the end of a line drawn onto a vertex of the model)
+    /// becomes a point of the user at its place, with a new name, and keeps its copies; the others go.
     pub(crate) fn remove_derivation(&mut self, id: DerivationId) {
         let entities: Vec<EntityId> = self.derived_entities(id);
         for e in entities {
+            for copy in self.copies_of_entity(e) {
+                self.delete_entity(copy);
+            }
             for c in self.constraints_on_entity(e) {
                 self.delete_constraint(c);
             }
             self.remove_entity_only(e);
         }
         for p in self.derived_points(id) {
-            if self.entities_on_point(p).is_empty() && self.constraints_on_point(p).is_empty() {
+            if !self.is_point_used(p) {
                 self.remove_point(p);
             } else {
                 let (free, _) = self.insert_point(self.point(p).position);
@@ -537,7 +541,7 @@ impl Sketch {
             if entities.contains(&old) {
                 continue;
             }
-            if self.constraints_on_entity(old).is_empty() {
+            if !self.is_entity_used(old) {
                 changed = true;
                 self.remove_entity_only(old);
             } else {
@@ -548,7 +552,7 @@ impl Sketch {
             if points.contains(&old) {
                 continue;
             }
-            if self.entities_on_point(old).is_empty() && self.constraints_on_point(old).is_empty() {
+            if !self.is_point_used(old) {
                 changed = true;
                 self.remove_point(old);
             } else {

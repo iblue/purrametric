@@ -49,6 +49,7 @@ mod bridge;
 mod constraint;
 mod content;
 mod contours;
+mod copies;
 mod curve;
 mod cut;
 mod derivation;
@@ -95,6 +96,8 @@ mod continuity_tests;
 #[cfg(test)]
 mod control_point_tests;
 #[cfg(test)]
+mod copies_tests;
+#[cfg(test)]
 mod fixed_curve_tests;
 #[cfg(test)]
 mod place_tests;
@@ -121,7 +124,7 @@ pub use edit::{FIRST_YIELDED, SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
 pub use entity::{
     ArcEntity, CLOSED_CONTROL_POINTS, CLOSED_SPLINE_POINTS, CircleEntity, ControlPointSplineEntity, EllipseEntity,
     EllipticalArcEntity, Entity, EntityGeometry, FixedCurveEntity, FixedPlaneEntity, InterpolatingSplineEntity,
-    LineEntity, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint,
+    LineEntity, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint, TurnCopy,
 };
 pub use error::SketchError;
 pub use fillet::FILLET_CREATES;

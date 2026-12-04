@@ -7,7 +7,9 @@
 
 use crate::boxes::Box2;
 use crate::math::{atan2, sin_cos, sqrt};
-use crate::vector::Vec2;
+use crate::matrix3::Mat3;
+use crate::transform::Transform;
+use crate::vector::{Vec2, Vec3};
 
 /// A rigid motion of the plane that keeps its orientation: p ↦ Rot·p + shift, Rot the rotation by an angle about the
 /// origin.
@@ -222,6 +224,29 @@ impl Motion2 {
     /// The angle of the rotation, in (−π, π].
     pub fn angle(&self) -> f64 {
         atan2(self.sin, self.cos)
+    }
+
+    /// The motion as a rigid motion of space that keeps the plane z = 0: the rotation about the z axis by the angle of
+    /// the motion, then its shift within the plane.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_numerics::{Motion2, Vec2, Vec3};
+    ///
+    /// let m = Motion2::new(FRAC_PI_2, Vec2::new(1.0, 0.0));
+    /// let t = m.in_space();
+    /// assert!(t.apply_point(Vec3::new(1.0, 0.0, 2.0)).coincides(Vec3::new(1.0, 1.0, 2.0), 1e-15));
+    /// assert!(t.is_rigid());
+    /// ```
+    pub fn in_space(&self) -> Transform {
+        let linear = Mat3::from_columns(
+            Vec3::new(self.cos, self.sin, 0.0),
+            Vec3::new(-self.sin, self.cos, 0.0),
+            Vec3::Z,
+        );
+        Transform::new(linear, self.shift.with_z(0.0))
     }
 
     /// The motion `self` followed by `next`: p ↦ next(self(p)).
@@ -492,5 +517,22 @@ mod tests {
                     < 1e-14
             );
         }
+    }
+
+    #[test]
+    fn in_space_a_motion_moves_the_plane_as_in_the_plane_and_keeps_the_heights() {
+        let m = Motion2::new(0.7, Vec2::new(-2.0, 3.0));
+        let t = m.in_space();
+        for p in [Vec2::ZERO, Vec2::new(1.5, -0.5), Vec2::new(-4.0, 2.0)] {
+            let moved = t.apply_point(p.with_z(5.0));
+            assert!(moved.coincides(m.apply(p).with_z(5.0), 1e-14), "{p:?}");
+        }
+        assert!(t.is_rigid() && !t.is_mirror());
+        assert!(
+            Motion2::IDENTITY
+                .in_space()
+                .apply_point(Vec3::new(1.0, 2.0, 3.0))
+                .coincides(Vec3::new(1.0, 2.0, 3.0), 0.0)
+        );
     }
 }

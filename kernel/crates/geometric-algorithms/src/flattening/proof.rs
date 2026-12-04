@@ -32,7 +32,7 @@ use pm_numerics::{
 use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve};
 
 use super::boundary::FlatCurve;
-use super::{Flattening, FlatteningError, Turns};
+use super::{Flattening, FlatteningError, Turns, angle_about};
 use crate::result::Contact;
 
 /// How far beside an image the count of places is taken, in the plane: half the tolerance of the intersections of the
@@ -313,7 +313,7 @@ fn rings(flattening: &Flattening, cover: &Cover) -> Result<Vec<Ring>, Flattening
         let mut turn = 0;
         let mut angle = match cover {
             Cover::Plane => 0.0,
-            Cover::Polar(c) => flattening.angle_about(*c, curves[first].ends().0),
+            Cover::Polar(c) => angle_about(*c, curves[first].ends().0),
         };
         let winds = loop {
             done[at] = true;

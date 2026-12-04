@@ -191,6 +191,27 @@ impl Box2 {
         self.min.x <= p.x && p.x <= self.max.x && self.min.y <= p.y && p.y <= self.max.y
     }
 
+    /// The four corners: corner k takes `max` in the coordinates whose bit is set in k (x = 1, y = 2), `min` in the
+    /// others.
+    ///
+    /// # Preconditions
+    /// The box is not empty.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// let b = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(2.0, 3.0));
+    /// assert_eq!(b.corners(), [Vec2::new(0.0, 1.0), Vec2::new(2.0, 1.0), Vec2::new(0.0, 3.0), Vec2::new(2.0, 3.0)]);
+    /// ```
+    pub fn corners(&self) -> [Vec2; 4] {
+        assert!(!self.is_empty(), "the empty box has no corners");
+        std::array::from_fn(|k| {
+            let pick = |bit: usize, lo: f64, hi: f64| if k & bit == 0 { lo } else { hi };
+            Vec2::new(pick(1, self.min.x, self.max.x), pick(2, self.min.y, self.max.y))
+        })
+    }
+
     /// The point of the box nearest to `p`: `p` itself in the box, coordinate by coordinate its end beyond that.
     ///
     /// # Preconditions

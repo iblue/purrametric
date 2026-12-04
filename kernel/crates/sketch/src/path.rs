@@ -379,7 +379,7 @@ impl Sketch {
         }
         let construction = self.entity(entity).construction;
         let mut runs: Vec<(EntityId, EntityCurve, (SketchPointId, SketchPointId))> = Vec::new();
-        for (e, entry) in self.entities() {
+        for (e, entry) in self.own_entities() {
             if entry.construction != construction {
                 continue;
             }

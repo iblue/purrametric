@@ -44,12 +44,13 @@ function spline(name: number, points: number[], ends: SplineEndsSpec<number>): S
     defined: false,
     polylines: [],
     derivation: null,
+    copy: null,
   };
 }
 
 /** A point of the user on the x axis, as the kernel sends it. */
 function point(name: number, x: number): SketchPointView {
-  return { name, position: [x, 0, 0], defined: false, derivation: null };
+  return { name, position: [x, 0, 0], defined: false, derivation: null, copy: null };
 }
 
 /** The spline by control points 61, 62, 63 and 67 that `openSketch` adds when asked to. */
@@ -63,6 +64,7 @@ const CONTROL_SPLINE_VIEW: SketchEntityView = {
   defined: false,
   polylines: [],
   derivation: null,
+  copy: null,
 };
 
 /** The test kernel, whose opened sketch holds the two splines and the line, and the entities `more` after them. */
@@ -90,6 +92,7 @@ const withSplines =
               defined: false,
               polylines: [],
               derivation: null,
+              copy: null,
             },
             spline(HANDLED_SPLINE, [61, 63], { type: 'open', start: 64, end: 67 }),
             ...more,
@@ -279,6 +282,7 @@ const SPLINES: Revived<SketchView> = {
       defined: false,
       polylines: [],
       derivation: null,
+      copy: null,
     },
     {
       name: 91,
@@ -287,6 +291,7 @@ const SPLINES: Revived<SketchView> = {
       defined: false,
       polylines: [],
       derivation: null,
+      copy: null,
     },
     {
       name: 92,
@@ -295,6 +300,7 @@ const SPLINES: Revived<SketchView> = {
       defined: false,
       polylines: [],
       derivation: null,
+      copy: null,
     },
   ],
 };

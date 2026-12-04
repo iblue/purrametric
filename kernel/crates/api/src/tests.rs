@@ -25,7 +25,7 @@ use pm_protocol::part::{
 };
 use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, DerivationKindSpec, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef,
-    SketchView, SnapKindView, SnapPointView, SplitPlaceSpec,
+    SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView,
 };
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
 use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
@@ -3551,6 +3551,112 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
             .filter(|d| d.kind == DerivationKindSpec::Boundary)
             .count(),
         1
+    );
+}
+
+#[test]
+fn a_ring_around_the_mantle_ends_on_its_point_one_turn_on_and_survives_the_file() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let views = extruded_cylinder(&mut ui);
+    let mantle = views[0].faces.iter().find(|f| !f.planar).expect("the mantle").face;
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::SurfaceSketch {
+                faces: vec![mantle],
+                origin: SurfaceOrigin::Near {
+                    face: 0,
+                    point: [5.5, 0.0, 4.0],
+                },
+            },
+        },
+        quality: None,
+    }));
+    let feature = inserted.features[2].name;
+    sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [1.0, 2.0, 0.0],
+        }],
+    }));
+    let point = drawn.points.last().expect("the point").name;
+    let (ring, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddEntity {
+            geometry: EntitySpec::Line {
+                start: SketchRef::Name { name: point },
+                end: SketchRef::OnTurn { name: point, turn: 1 },
+            },
+            construction: false,
+        }],
+    }));
+    let copy = ring
+        .points
+        .iter()
+        .find(|p| p.copy.is_some())
+        .expect("the point one turn on");
+    assert_eq!(copy.copy, Some(TurnCopyView { of: point, turn: 1 }));
+    let width = std::f64::consts::TAU * 5.0;
+    assert!((copy.position[0] - (1.0 + width)).abs() < 1e-6 && (copy.position[1] - 2.0).abs() < 1e-6);
+    assert!(
+        ring.entities.iter().all(|e| e.copy.is_none()),
+        "the ring is the user's line"
+    );
+    // The copy one turn back is the point itself.
+    let (fixed, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Fix {
+                point: SketchRef::OnTurn {
+                    name: copy.name,
+                    turn: -1,
+                },
+            },
+        }],
+    }));
+    assert_eq!(fixed.points.len(), ring.points.len());
+    let (finished, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    assert_eq!(finished.features[2].status, FeatureStatus::Ok);
+    // The file keeps the copy with its original and its turn and writes it again as it read it.
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains("\"copy\":{"), "the copy in the file");
+    let mut fresh = Ui::new();
+    fresh.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (reopened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert_eq!(reopened.features[2].status, FeatureStatus::Ok);
+    let ReplyBody::PartFile { content: written } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(written, content);
+    // A sketch in a plane has no other turn.
+    let mut planar = Ui::new();
+    block(&mut planar, 10.0);
+    let (view, _) = part(planar.send(RequestBody::EndPreview));
+    let (opened, _) = sketch(planar.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+        quality: None,
+    }));
+    let corner = opened.points[1].name;
+    let RequestError::Sketch { error } = planar.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Fix {
+                point: SketchRef::OnTurn { name: corner, turn: 1 },
+            },
+        }],
+    }) else {
+        panic!("a sketch error")
+    };
+    assert_eq!(
+        (error.code.as_str(), error.objects.as_slice()),
+        ("Sketch.NoOtherTurn", [corner].as_slice())
     );
 }
 

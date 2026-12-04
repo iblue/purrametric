@@ -996,6 +996,12 @@ impl Coded for SketchError {
             SketchError::LeavesFaces(name) => {
                 data.segment("LeavesFaces").objects([name]);
             }
+            SketchError::NoOtherTurn(name) => {
+                data.segment("NoOtherTurn").objects([name]);
+            }
+            SketchError::OverlapsItself(name) => {
+                data.segment("OverlapsItself").objects([name]);
+            }
             SketchError::NotOffsettable(name) => {
                 data.segment("NotOffsettable").objects([name]);
             }

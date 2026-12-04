@@ -239,7 +239,7 @@ class FakeKernel {
           feature: body.feature,
           space: 'planar',
           frame: FRAME,
-          points: [{ name: 50, position: [0, 0, 0], defined: true, derivation: null }],
+          points: [{ name: 50, position: [0, 0, 0], defined: true, derivation: null, copy: null }],
           origin: 50,
           entities: [],
           constraints: [],
@@ -270,6 +270,7 @@ class FakeKernel {
           position: [1, 2, 0],
           defined: true,
           derivation: null,
+          copy: null,
         }));
         return {
           kind: 'ok',

@@ -1672,6 +1672,10 @@ export const en = {
     'A point there would make {o0} less smooth than its degree allows. Raise its degree first, or choose another place.',
   'error.Sketch.DegreeLimit': '{o0} already has the highest degree.',
   'error.Sketch.LeavesFaces': '{o0} leaves the faces of its sketch. Keep it on the faces.',
+  'error.Sketch.OverlapsItself':
+    '{o0} lies over itself on the faces: it runs around them and on along its own start. Make it shorter than once around.',
+  'error.Sketch.NoOtherTurn':
+    '{o0} has no other turn: only a sketch on faces that go around repeats. Use it on the turn where it is.',
   'error.Sketch.NotCubic':
     'Only a cubic spline by control points becomes a spline through points without changing its shape. {o0} is not cubic.',
   'error.Sketch.SpatialOnly': '{o0} applies only in a spatial sketch.',

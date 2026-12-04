@@ -260,6 +260,14 @@ pub enum SketchRef {
         /// The point of the sketch as it lies before the batch.
         near: NameId,
     },
+    /// A point or an entity on another turn of a Surface Sketch whose Faces go around: its copy `turn` turns on, as
+    /// the sketch shows it in its shadows, made where it does not exist yet. The copy follows the original.
+    OnTurn {
+        /// The point or the entity, as in [`SketchRef::Name`].
+        name: NameId,
+        /// The turn, counted from the object: negative against the direction of the turns, 0 the object itself.
+        turn: i32,
+    },
 }
 
 /// A point a curve is built on, for [`SketchRef::PointOf`].
@@ -947,6 +955,19 @@ pub struct SketchPointView {
     pub defined: bool,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
+    /// The point it is the copy of on another turn of a Surface Sketch: it follows its original.
+    pub copy: Option<TurnCopyView>,
+}
+
+/// The original of a copy on another turn of a Surface Sketch, which the copy follows, and the turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TurnCopyView {
+    /// The original: a point or an entity that is no copy.
+    pub of: NameId,
+    /// The turn of the copy, counted from the original; never 0.
+    pub turn: i32,
 }
 
 /// A derivation of the open sketch.
@@ -983,6 +1004,9 @@ pub struct SketchEntityView {
     pub polylines: Vec<F32Buffer>,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
+    /// The entity it is the copy of on another turn of a Surface Sketch: construction that follows its original, the
+    /// shadow of the original there that relations name.
+    pub copy: Option<TurnCopyView>,
 }
 
 /// One end of a bridge.

@@ -68,6 +68,7 @@ pub enum DragPull {
 /// resolution is still solved.
 ///
 /// # Errors
+/// [`SketchError::Lost`] with the copies on other turns of a Surface Sketch whose Faces no longer go around;
 /// [`SketchError::Overconstrained`] with the contradicting constraints, if `diagnosis` asks for it and there are
 /// some; otherwise [`SketchError::NotConverged`] with the constraint of the largest residual.
 ///
@@ -81,6 +82,23 @@ pub(crate) fn solve(
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
     Trace::span(Span::SketchSolve, Module::Sketch, || {
+        if sketch.turn_motion().is_none() {
+            let mut copies: Vec<Name> = sketch
+                .points()
+                .filter(|(_, p)| p.copy.is_some())
+                .map(|(_, p)| p.name.clone())
+                .chain(
+                    sketch
+                        .entities()
+                        .filter(|(_, e)| e.copy.is_some())
+                        .map(|(_, e)| e.name.clone()),
+                )
+                .collect();
+            if !copies.is_empty() {
+                copies.sort();
+                return Err(SketchError::Lost(copies));
+            }
+        }
         let system = System::new(sketch, before);
         let n = system.unknowns();
         let start = system.start();

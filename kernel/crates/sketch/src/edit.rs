@@ -33,11 +33,19 @@ use crate::solve::{Diagnosis, solve};
 use crate::text::{TextContent, TextEntity};
 
 /// A reference to an object of the sketch in an edit: an existing name, or an object an earlier edit of the same
-/// batch creates.
+/// batch creates, or a point or an entity on another turn of a Surface Sketch.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchRef {
     /// An object by its name; one an earlier edit of the batch created may also be named.
     Name(Name),
+    /// The point or entity `of` on `turn` turns from it: its copy there under Rᵗᵘʳⁿ, made where it does not exist yet
+    /// (see [`crate::TurnCopy`]); `of` itself for turn 0. Only points and entities have copies.
+    OnTurn {
+        /// The point or entity.
+        of: Box<SketchRef>,
+        /// The turn, counted from `of`.
+        turn: i32,
+    },
     /// The `index`-th object that edit `edit` of the batch creates, both counted from 0, in the order the edit
     /// returns its names (see [`SketchEdit`]).
     Created {
@@ -307,6 +315,7 @@ impl Sketch {
             let names = work.apply(edit, &created)?;
             created.push(names);
         }
+        work.settle_copies()?;
         let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
         let analysis = analyze(&solved.sketch, &solved.system, &solved.jacobian);
         let mut sketch = solved.sketch;
@@ -514,25 +523,60 @@ impl Sketch {
         self.edit(&[edit]).map(|(sketch, _)| sketch)
     }
 
-    /// The name a reference denotes.
-    fn reference(&self, r: &SketchRef, created: &[Vec<Name>]) -> Name {
+    /// The name a reference to an object without copies on other turns denotes (a constraint, a derivation).
+    ///
+    /// # Errors
+    /// [`SketchError::NoOtherTurn`] for a reference on another turn, which only points and entities have.
+    fn reference(&self, r: &SketchRef, created: &[Vec<Name>]) -> Result<Name, SketchError> {
         match r {
-            SketchRef::Name(name) => name.clone(),
+            SketchRef::Name(name) => Ok(name.clone()),
             SketchRef::Created { edit, index } => {
                 assert!(
                     *edit < created.len() && *index < created[*edit].len(),
                     "a reference to an object created in the batch names an earlier edit and one of its objects, got \
                      edit {edit}, object {index}"
                 );
-                created[*edit][*index].clone()
+                Ok(created[*edit][*index].clone())
             }
+            SketchRef::OnTurn { of, .. } => Err(SketchError::NoOtherTurn(self.reference(of, created)?)),
+        }
+    }
+
+    /// The point a reference denotes; on another turn its copy there, made where it does not exist yet.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] for a name that is no point of the sketch;
+    /// [`SketchError::NoOtherTurn`] for another turn of a sketch that does not go around.
+    fn resolve_point(&mut self, r: &SketchRef, created: &[Vec<Name>]) -> Result<SketchPointId, SketchError> {
+        match r {
+            SketchRef::OnTurn { of, turn } => {
+                let of = self.resolve_point(of, created)?;
+                self.point_on_turn(of, *turn)
+            }
+            SketchRef::Name(_) | SketchRef::Created { .. } => self.point_id(&self.reference(r, created)?),
+        }
+    }
+
+    /// The entity a reference denotes; on another turn its copy there, made where it does not exist yet.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] for a name that is no entity of the sketch;
+    /// [`SketchError::NoOtherTurn`] for another turn of a sketch that does not go around;
+    /// [`SketchError::WrongEntityKind`] for a text or a plane of a frame on another turn.
+    fn resolve_entity(&mut self, r: &SketchRef, created: &[Vec<Name>]) -> Result<EntityId, SketchError> {
+        match r {
+            SketchRef::OnTurn { of, turn } => {
+                let of = self.resolve_entity(of, created)?;
+                self.entity_on_turn(of, *turn)
+            }
+            SketchRef::Name(_) | SketchRef::Created { .. } => self.entity_id(&self.reference(r, created)?),
         }
     }
 
     /// Applies one edit to this working copy and returns the names it created.
     fn apply(&mut self, edit: &SketchEdit, created: &[Vec<Name>]) -> Result<Vec<Name>, SketchError> {
-        let point = |s: &Sketch, r: &SketchRef| s.point_id(&s.reference(r, created));
-        let entity = |s: &Sketch, r: &SketchRef| s.entity_id(&s.reference(r, created));
+        let point = |s: &mut Sketch, r: &SketchRef| s.resolve_point(r, created);
+        let entity = |s: &mut Sketch, r: &SketchRef| s.resolve_entity(r, created);
         match edit {
             SketchEdit::AddPoint { position } => Ok(vec![self.insert_point(*position).1]),
             SketchEdit::AddEntity { geometry, construction } => {
@@ -559,7 +603,28 @@ impl Sketch {
                 self.insert_shape(&shape, *construction)
             }
             SketchEdit::AddConstraint { constraint } => {
-                let constraint = constraint.try_map(|r| point(self, r), |r| entity(self, r))?;
+                // Every reference resolved first (on another turn its copy made), then the constraint mapped onto them.
+                let mut points = Vec::new();
+                for r in constraint.points() {
+                    let id = point(self, &r)?;
+                    points.push((r, id));
+                }
+                let mut entities = Vec::new();
+                for r in constraint.entities() {
+                    let id = entity(self, &r)?;
+                    entities.push((r, id));
+                }
+                fn found<T: Copy>(resolved: &[(SketchRef, T)], r: &SketchRef) -> T {
+                    resolved
+                        .iter()
+                        .find(|(s, _)| s == r)
+                        .map(|&(_, id)| id)
+                        .expect("every reference of the constraint was resolved")
+                }
+                let constraint = constraint.try_map(
+                    |r| Ok::<_, SketchError>(found(&points, r)),
+                    |r| Ok::<_, SketchError>(found(&entities, r)),
+                )?;
                 self.check_constraint(&constraint)?;
                 let raised = self.start_continuity(&constraint);
                 let mut made = vec![self.insert_constraint(constraint).1];
@@ -567,7 +632,7 @@ impl Sketch {
                 Ok(made)
             }
             SketchEdit::RemoveConstraint { constraint } => {
-                let id = self.constraint_id(&self.reference(constraint, created))?;
+                let id = self.constraint_id(&self.reference(constraint, created)?)?;
                 self.delete_constraint(id);
                 Ok(Vec::new())
             }
@@ -643,7 +708,7 @@ impl Sketch {
                 self.bridge([a, b])
             }
             SketchEdit::SetValue { constraint, value } => {
-                let name = self.reference(constraint, created);
+                let name = self.reference(constraint, created)?;
                 let id = self.constraint_id(&name)?;
                 let changed = self
                     .constraint(id)
@@ -674,7 +739,7 @@ impl Sketch {
                                 == Ordering::Equal),
                     "the label of a dimension lies in the space of its sketch, got {label:?}"
                 );
-                let id = self.constraint_id(&self.reference(constraint, created))?;
+                let id = self.constraint_id(&self.reference(constraint, created)?)?;
                 self.set_label(id, Some(*label));
                 Ok(Vec::new())
             }
@@ -696,7 +761,7 @@ impl Sketch {
                 self.add_derivation(*kind, sources.clone(), *construction, derived)
             }
             SketchEdit::RemoveDerivation { derivation } => {
-                let id = self.derivation_id(&self.reference(derivation, created))?;
+                let id = self.derivation_id(&self.reference(derivation, created)?)?;
                 if self.boundary() == Some(id) {
                     return Err(SketchError::Origin);
                 }
@@ -708,7 +773,7 @@ impl Sketch {
                 kind,
                 derived,
             } => {
-                let id = self.derivation_id(&self.reference(derivation, created))?;
+                let id = self.derivation_id(&self.reference(derivation, created)?)?;
                 if self.boundary() == Some(id) {
                     return Err(SketchError::Origin);
                 }
@@ -906,11 +971,18 @@ impl Sketch {
         Ok(names.to_vec())
     }
 
-    /// Deletes an entity, its constraints and its points that nothing uses afterwards. The legs of a spline go with it
-    /// ([`EntityGeometry::leg_pairs`]): they shape nothing else; so do its handles and control points, where nothing
-    /// else uses them.
+    /// Deletes an entity on every turn (its copies on other turns of a Surface Sketch with it), its constraints and its
+    /// points that nothing uses afterwards. The legs of a spline go with it ([`EntityGeometry::leg_pairs`]): they shape
+    /// nothing else; so do its handles and control points, where nothing else uses them.
     pub(crate) fn delete_entity(&mut self, id: EntityId) {
-        let legs = self.entity(id).geometry.leg_pairs();
+        for copy in self.copies_of_entity(id) {
+            self.delete_entity(copy);
+        }
+        // A copy on another turn has no legs of its own: the copies of the legs of its original are copies themselves.
+        let legs = match self.entity(id).copy {
+            Some(_) => Vec::new(),
+            None => self.entity(id).geometry.leg_pairs(),
+        };
         self.delete_legs(&legs);
         for c in self.constraints_on_entity(id) {
             self.delete_constraint(c);
@@ -920,14 +992,36 @@ impl Sketch {
         self.remove_unused(&points);
     }
 
-    /// Deletes a point of the user, the entities that need it (each as [`Sketch::delete_entity`] deletes it) and the
-    /// constraints on it; the other entities on it go on without it ([`EntityGeometry::without_point`]).
+    /// Deletes a point of the user on every turn (its copies on other turns of a Surface Sketch with it), the entities
+    /// that need it there (each as [`Sketch::delete_entity`] deletes it) and the constraints on it; the other entities
+    /// on it go on without it ([`EntityGeometry::without_point`]), their copies with them.
     ///
     /// # Errors
-    /// [`SketchError::Derived`] for a point of a derivation, [`SketchError::Origin`] for the origin: both are held
-    /// where they are ([`Sketch::is_held`]).
+    /// [`SketchError::Derived`] for a point of a derivation or a copy, [`SketchError::Origin`] for the origin: they
+    /// are held where they are ([`Sketch::is_held`]); [`SketchError::NoOtherTurn`] if the point has copies in a
+    /// sketch that no longer goes around, whose copies of entities cannot follow.
     pub(crate) fn delete_point(&mut self, id: SketchPointId) -> Result<(), SketchError> {
         self.refuse_held(id)?;
+        let copies = self.copies_of_point(id);
+        self.delete_point_and_uses(id);
+        for copy in copies {
+            // The copies of the entities that went on without the point follow them; what else is on the copy goes
+            // with it as on the point.
+            for e in self.entities_on_point(copy) {
+                if self.entity(e).copy.is_some() {
+                    self.recopy(e)?;
+                }
+            }
+            if self.has_point(copy) {
+                self.delete_point_and_uses(copy);
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes the point, the entities that need it and the constraints on it; the other entities on it go on without
+    /// it. Its copies on other turns stay.
+    fn delete_point_and_uses(&mut self, id: SketchPointId) {
         // The points of the entities on it, of which those nothing uses afterwards go, whatever the order of the
         // entities: a spline that goes on without its end point no longer uses the handle of that end. An entity gone
         // with another one (the leg of a handle with its spline) is passed.
@@ -955,13 +1049,20 @@ impl Sketch {
             }
             self.remove_point(id);
         }
-        Ok(())
     }
 
     /// Replaces `remove` by `keep` everywhere and deletes `remove`; a held point among them stays.
+    ///
+    /// # Errors
+    /// [`SketchError::Derived`] for two held points; [`SketchError::Degenerate`] for an entity whose points would
+    /// coincide, and with `remove` for a point and its own copy on another turn, which never lie at one place.
     fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
         if keep == remove {
             return Ok(());
+        }
+        let original = |p: SketchPointId| self.point(p).copy.map_or(p, |c| c.of);
+        if original(keep) == original(remove) {
+            return Err(SketchError::Degenerate(self.point(remove).name.clone()));
         }
         let (keep, remove) = match (self.is_held(keep), self.is_held(remove)) {
             (true, true) => {

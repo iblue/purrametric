@@ -20,11 +20,11 @@
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
-use pm_geometry::{Development, Line2, PCurve, PCurveEval};
+use pm_geometry::{Development, PCurve, PCurveEval};
 use pm_numerics::{Box2, LINEAR_RESOLUTION, SolveError, Vec2, compare_exact};
 
 use super::boundary::moved;
-use super::{Flattening, Turns};
+use super::{Flattening, Turns, cut_direction, ray_crossings};
 use crate::GeometricAlgorithmsPCurve;
 
 /// How near two cuts of a curve may lie along it and be one: the sum of the tolerances of the images of the two sides
@@ -223,34 +223,11 @@ impl Flattening {
     /// # Errors
     /// [`PiecesError::NotCut`] where the intersection fails.
     fn cut_of(&self, curve: &PCurve, range: (f64, f64), center: Vec2) -> Result<Vec<Cut>, PiecesError> {
-        let Some(away) = center.normalized() else {
+        let Some(cut) = cut_direction(center) else {
             return Ok(Vec::new());
         };
-        let b = curve.bounding_box(range.0, range.1);
-        let far = b.distance_to(center) + b.diagonal() + CUT_TOLERANCE;
-        let ray = PCurve::Line2(Line2::new(center, away));
-        let x = curve
-            .intersect_pcurve(&ray, range.0, range.1, 0.0, far, LINEAR_RESOLUTION)
-            .map_err(|_| PiecesError::NotCut(None))?;
-        let mut cuts: Vec<Cut> = x
-            .points
-            .iter()
-            .map(|p| Cut {
-                s: p.t,
-                lanes: Vec::new(),
-            })
-            .collect();
-        for o in &x.overlaps {
-            cuts.push(Cut {
-                s: o.t0,
-                lanes: Vec::new(),
-            });
-            cuts.push(Cut {
-                s: o.t1,
-                lanes: Vec::new(),
-            });
-        }
-        Ok(cuts)
+        let crossings = ray_crossings(curve, range, center, cut).map_err(|_| PiecesError::NotCut(None))?;
+        Ok(crossings.into_iter().map(|s| Cut { s, lanes: Vec::new() }).collect())
     }
 
     /// The piece of `curve` between the cuts `a` and `b`, if that part lies on a patch within the reach.

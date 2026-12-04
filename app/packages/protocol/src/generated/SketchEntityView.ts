@@ -2,6 +2,7 @@
 import type { EntitySpec } from "./EntitySpec";
 import type { F32Buffer } from "./F32Buffer";
 import type { NameId } from "./NameId";
+import type { TurnCopyView } from "./TurnCopyView";
 
 /**
  * An entity of the open sketch.
@@ -32,4 +33,9 @@ polylines: Array<F32Buffer>,
 /**
  * The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
  */
-derivation: NameId | null, };
+derivation: NameId | null, 
+/**
+ * The entity it is the copy of on another turn of a Surface Sketch: construction that follows its original, the
+ * shadow of the original there that relations name.
+ */
+copy: TurnCopyView | null, };

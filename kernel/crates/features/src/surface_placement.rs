@@ -32,11 +32,11 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPiece, FlatPlace, Flattening, FlatteningError, PiecesError,
+    FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPiece, FlatPlace, Flattening, FlatteningError, PiecesError, Turns,
 };
 use pm_geometry::{Curve, Frame, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_naming::{FIRST_NUMBER, NO_RANK, Name, Token};
-use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, compare_exact, compare_with_tolerance};
+use pm_numerics::{Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance};
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{Derived, DerivedKey, FacesLaidFlat, PointPlace, SurfacePlace};
 use pm_topology::{Direction, FaceId, FaceRef, Facing, LaneId, LaneRef};
@@ -364,9 +364,9 @@ impl SurfacePlacement {
 }
 
 impl FacesLaidFlat for SurfacePlacement {
-    /// R of the flattening ([`Flattening::turns`]).
-    fn turn_motion(&self) -> Option<Motion2> {
-        self.flattening.turns().motion()
+    /// Those of the flattening ([`Flattening::turns`]).
+    fn turns(&self) -> Turns {
+        self.flattening.turns()
     }
 
     /// The place of [`Flattening::place_of`], on the reference of its Face, with its parameters as they are carried.

@@ -13,16 +13,30 @@ use pm_naming::{Name, Token};
 use pm_numerics::{Vec3, compare_exact, equal_exact, smaller_exact};
 
 use crate::curve::beyond_resolution;
-use crate::id::{DerivationId, SketchPointId};
+use crate::id::{DerivationId, EntityId, SketchPointId};
 use crate::text::TextEntity;
+
+/// The copy of a point or an entity of a Surface Sketch on another turn: the original moved by Rᵗᵘʳⁿ, R the motion by
+/// which the flat of the sketch goes around its Faces (see [`crate::Sketch::turn_motion`]).
+///
+/// # Cost
+/// 8 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TurnCopy<T> {
+    /// The original: a point or an entity that is no copy itself.
+    pub of: T,
+    /// The turn of the copy, counted from the original: never 0.
+    pub turn: i32,
+}
 
 /// A point of a sketch: its own object with coordinates. Entities refer to points instead of storing coordinates.
 ///
 /// Invariant: in a planar sketch `position.z` is exactly 0. Established by the sketch, which writes no other z there. A
-/// point of a derivation lies where the derivation puts it.
+/// point of a derivation lies where the derivation puts it; a copy belongs to no derivation and lies at its original
+/// moved by Rᵗᵘʳⁿ.
 ///
 /// # Cost
-/// 40 bytes.
+/// 48 bytes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPoint {
     /// Sketch 1 / Point 7, given when the point is created.
@@ -32,6 +46,8 @@ pub struct SketchPoint {
     /// The derivation the point belongs to, if it is taken from outside the sketch: the solver holds it where the
     /// derivation puts it.
     pub derivation: Option<DerivationId>,
+    /// The point this one is the copy of on another turn of a Surface Sketch; none for every other point.
+    pub copy: Option<TurnCopy<SketchPointId>>,
 }
 
 /// An entity of a sketch.
@@ -49,6 +65,10 @@ pub struct Entity {
     /// The derivation the entity belongs to, if it is taken from outside the sketch: its points and its radius are
     /// held where the derivation puts them.
     pub derivation: Option<DerivationId>,
+    /// The entity this one is the copy of on another turn of a Surface Sketch; none for every other entity. A copy has
+    /// the kind of its original, the copies of its points on its turn and, for a circle, its radius; it is
+    /// construction and no geometry of its own, only what relations name.
+    pub copy: Option<TurnCopy<EntityId>>,
 }
 
 /// The kind of an entity with its points. `P` refers to a point: inside the sketch a [`SketchPointId`], at the

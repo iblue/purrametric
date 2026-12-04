@@ -11,15 +11,18 @@
 //! nearest q is taken, and R_newᵏ of it is the start value of the next solve. The main turn lies at the origin before
 //! and after the change, so q and its new counterpart lie close even where R changed much. A point without a place
 //! (beyond the reach of the old flat) or whose place has no point on the new Faces keeps its position, as in every
-//! planar sketch; so does every point of a derivation, which the derivation places anew.
+//! planar sketch; so does every point of a derivation, which the derivation places anew. A copy of a point on another
+//! turn has no place of its own: it starts at its original moved by R_newᵏ.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, Frame};
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, compare_with_tolerance};
 
+use crate::entity::TurnCopy;
 use crate::id::SketchPointId;
 use crate::sketch::Sketch;
 
@@ -58,8 +61,9 @@ pub struct PointPlace {
 /// The Faces of a Surface Sketch laid flat, as the sketch asks them. Implemented by the feature that places the
 /// sketch; the sketch holds them as data, as it holds its frame.
 pub trait FacesLaidFlat: fmt::Debug + Send + Sync {
-    /// R: the motion by which the flat goes around; none where it does not.
-    fn turn_motion(&self) -> Option<Motion2>;
+    /// How the flat goes around: R, with a rotation also its centre and its angle unrolled; [`Turns::None`] where it
+    /// does not.
+    fn turns(&self) -> Turns;
 
     /// The place on the Faces of the point `p` of the flat: on the Face whose image holds it, or beyond every Face on
     /// the Surface of the nearest, where it continues; none where the Faces have no place for it (beyond the reach of
@@ -108,18 +112,24 @@ impl Sketch {
         }
     }
 
+    /// How the flat of a Surface Sketch goes around, as its Faces laid flat give it; [`Turns::None`] in every other
+    /// sketch and in a Surface Sketch restored from its content before its feature handed its Faces over.
+    pub fn turns(&self) -> Turns {
+        self.faces_laid_flat().map_or(Turns::None, |faces| faces.turns())
+    }
+
     /// R of a Surface Sketch: the motion by which its flat goes around, none where it does not or in every other
     /// sketch.
     pub fn turn_motion(&self) -> Option<Motion2> {
         match self.faces_memory()? {
-            FacesMemory::Laid(faces) => faces.turn_motion(),
+            FacesMemory::Laid(faces) => faces.turns().motion(),
             FacesMemory::Kept(kept) => kept.turn_motion,
         }
     }
 
     /// The place on its Faces of the point `id` of a Surface Sketch; none in every other sketch, for the origin, whose
-    /// place the feature keeps, for a point of a derivation, which the derivation places, and for a point the Faces
-    /// have no place for.
+    /// place the feature keeps, for a point of a derivation, which the derivation places, for a copy on another turn,
+    /// which follows its original, and for a point the Faces have no place for.
     ///
     /// # Preconditions
     /// `id` is a point of the sketch.
@@ -129,7 +139,7 @@ impl Sketch {
     pub fn place_of_point(&self, id: SketchPointId) -> Option<PointPlace> {
         let memory = self.faces_memory()?;
         let point = self.point(id);
-        if id == self.origin() || point.derivation.is_some() {
+        if id == self.origin() || point.derivation.is_some() || point.copy.is_some() {
             return None;
         }
         match memory {
@@ -151,7 +161,7 @@ impl Sketch {
     pub fn laid_on(&self, frame: Frame, faces: Arc<dyn FacesLaidFlat>) -> Sketch {
         assert!(self.boundary().is_some(), "only a Surface Sketch is laid on Faces");
         let old = self.turn_motion();
-        let new = faces.turn_motion();
+        let new = faces.turns().motion();
         let power = |motion: Option<Motion2>, k: i32| motion.map_or(Motion2::IDENTITY, |r| r.power(k));
         let mut moved = Vec::new();
         for (id, point) in self.points() {
@@ -181,6 +191,15 @@ impl Sketch {
         let mut sketch = self.with_frame(frame);
         for (id, position) in moved {
             sketch.set_position(id, position);
+        }
+        if let Some(r) = new {
+            let copies: Vec<(SketchPointId, TurnCopy<SketchPointId>)> =
+                sketch.points().filter_map(|(id, p)| p.copy.map(|c| (id, c))).collect();
+            for (id, copy) in copies {
+                let original = sketch.point(copy.of).position;
+                let start = r.power(copy.turn).apply(Vec2::new(original.x, original.y));
+                sketch.set_position(id, Vec3::new(start.x, start.y, 0.0));
+            }
         }
         sketch.set_faces_memory(FacesMemory::Laid(faces));
         sketch

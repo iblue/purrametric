@@ -15,6 +15,8 @@
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
 //! - **Constraints on the extent of the original** (`EqualLength`, `Midpoint`, `ArcAngle`) refer to a length no
 //!   piece has; they go.
+//! - **On every turn:** a constraint on the copy of the original on another turn of a Surface Sketch goes to the copy
+//!   of the piece there by the same rules; an operand on another turn of the same original lies on the same carrier.
 //!
 //! A cut that falls within the linear resolution of a point that exists uses that point instead of a new one, the same
 //! tolerance at which `regions` joins points into one node: a point of the curve at the parameter of the cut (a fit point
@@ -45,7 +47,7 @@ use crate::entity::{
 };
 use crate::error::SketchError;
 use crate::graph::intersections;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::sketch::{Sketch, in_plane};
 
 /// Factor of the reach of an extension over [`MODEL_EXTENT`]: two points of the model space lie at most 2·√3 ≈ 3.5
@@ -62,8 +64,10 @@ struct Cut {
     t: f64,
     /// The point.
     position: Vec3,
-    /// The entity that cuts there, the entity itself where it crosses itself.
+    /// The entity that cuts there, the entity itself where it crosses itself or meets a copy of itself.
     other: EntityId,
+    /// The turn of the copy of `other` that cuts there: 0 where it cuts in the flat itself.
+    turn: i32,
 }
 
 /// An end of a piece.
@@ -87,6 +91,16 @@ struct Created {
     constraints: Vec<Name>,
     /// The points of the cuts so far, new and existing ones.
     cuts: Vec<SketchPointId>,
+}
+
+/// An entity that is split, on one turn of a Surface Sketch: the original itself, or its copy on another turn.
+struct TurnView {
+    /// The entity on the turn.
+    entity: EntityId,
+    /// Its geometry before the split.
+    geometry: EntityGeometry<SketchPointId>,
+    /// The pieces on the turn, in the order along it, with their geometry.
+    pieces: Vec<(EntityId, EntityGeometry<SketchPointId>)>,
 }
 
 impl Sketch {
@@ -568,7 +582,7 @@ impl Sketch {
             name: self.entity(entity).name.clone(),
             curve: curve.clone(),
         }];
-        for (other, _) in self.entities() {
+        for (other, _) in self.own_entities() {
             if other != entity {
                 for curve in self.entity_curves(other)? {
                     ids.push(other);
@@ -576,18 +590,28 @@ impl Sketch {
                 }
             }
         }
-        let (hits, _) = intersections(&curves, 1, self.space())?;
+        let (hits, _) = intersections(&curves, 1, self.space(), self.turns())?;
         let mut cuts = Vec::with_capacity(hits.len());
         for h in &hits {
-            let cut = |t| Cut {
-                t,
+            cuts.push(Cut {
+                t: h.t,
                 position: h.position,
                 other: ids[h.b],
-            };
-            cuts.push(cut(h.t));
+                turn: h.turn,
+            });
             if h.b == h.a {
-                // Where the curve crosses itself it is cut at both parameters.
-                cuts.push(cut(h.s));
+                // Where the curve crosses itself, or meets its copy, it is cut at both parameters: at s it passes the
+                // point moved back to its own turn, on its copy the other way.
+                let position = match h.turn {
+                    0 => h.position,
+                    turn => self.turns().power(-turn).apply(h.position.xy()).with_z(0.0),
+                };
+                cuts.push(Cut {
+                    t: h.s,
+                    position,
+                    other: ids[h.b],
+                    turn: -h.turn,
+                });
             }
         }
         if curve.closed {
@@ -604,13 +628,15 @@ impl Sketch {
                 "parameters on one curve sorted exactly, an order with a tolerance would not be transitive",
             )
             .then(a.other.cmp(&b.other))
+            .then(a.turn.cmp(&b.turn))
         });
         let mut unique: Vec<Cut> = Vec::with_capacity(cuts.len());
         for c in cuts {
             match unique.last_mut() {
                 Some(last) if same_place(curve, last.t, c.t) => {
-                    if c.other < last.other {
+                    if (c.other, c.turn) < (last.other, last.turn) {
                         last.other = c.other;
+                        last.turn = c.turn;
                     }
                 }
                 _ => unique.push(c),
@@ -624,8 +650,9 @@ impl Sketch {
 
     /// The end a cut becomes, at an existing point within the linear resolution if there is one (see the module): a fit
     /// point of the curve there, the point of another cut, or an end point of the cutting entity; otherwise at a new
-    /// point kept on the cutting entity ([`Sketch::hold_on`]). Those points lie within the resolution of each other, so
-    /// which one it is makes no difference to the shape.
+    /// point kept on the cutting entity ([`Sketch::hold_on`]), where it cuts on another turn on its copy there (made
+    /// for it; a text, which has no copies, holds no point anyway). Those points lie within the resolution of each
+    /// other, so which one it is makes no difference to the shape.
     fn cut_end(
         &mut self,
         geometry: &EntityGeometry<SketchPointId>,
@@ -638,7 +665,9 @@ impl Sketch {
             None => {
                 // A fit point of the curve at this position lies at another parameter, where it passes it again.
                 let own: Vec<SketchPointId> = self.fit_points(geometry).into_iter().map(|(_, p)| p).collect();
-                let ends = self.entity(cut.other).geometry.ends();
+                // A cut on another turn has its turn: the flat goes around, so only a text has no copy.
+                let holder = self.entity_on_turn(cut.other, cut.turn).ok();
+                let ends = holder.and_then(|h| self.entity(h).geometry.ends());
                 let existing = ends
                     .into_iter()
                     .flat_map(|(a, b)| [a, b])
@@ -648,7 +677,7 @@ impl Sketch {
                 let point = existing.unwrap_or_else(|| {
                     let (point, name) = self.insert_point(cut.position);
                     created.points.push(name);
-                    created.constraints.extend(self.hold_on(point, cut.other));
+                    created.constraints.extend(holder.and_then(|h| self.hold_on(point, h)));
                     point
                 });
                 PieceEnd {
@@ -742,53 +771,56 @@ impl Sketch {
                 created.constraints.push(name);
             }
         }
-        let first = ids[0];
-        let ends: Vec<SketchPointId> = pieces
+        // The original on every turn: itself with the pieces, and each copy of it on another turn with the copies of
+        // the pieces there. A constraint goes to the pieces on the turn of each operand by the same rules.
+        let mut views = vec![TurnView {
+            entity: original,
+            geometry: e.geometry.clone(),
+            pieces: ids.iter().copied().zip(pieces.iter().cloned()).collect(),
+        }];
+        for copy in self.copies_of_entity(original) {
+            let turn = self.entity(copy).copy.expect("a copy of the original is a copy").turn;
+            let mut copied = Vec::with_capacity(ids.len());
+            for &id in &ids {
+                let piece = self.entity_on_turn(id, turn)?;
+                copied.push((piece, self.entity(piece).geometry.clone()));
+            }
+            views.push(TurnView {
+                entity: copy,
+                geometry: self.entity(copy).geometry.clone(),
+                pieces: copied,
+            });
+        }
+        let mut constraints: Vec<ConstraintId> = views
             .iter()
-            .filter_map(EntityGeometry::ends)
-            .flat_map(|(a, b)| [a, b])
+            .flat_map(|v| self.constraints_on_entity(v.entity))
             .collect();
-        let with_end = |p: SketchPointId| {
-            pieces
-                .iter()
-                .zip(&ids)
-                .find(|(g, _)| g.ends().is_some_and(|(a, b)| a == p || b == p))
-                .map(|(_, &id)| id)
-        };
-        for c in self.constraints_on_entity(original) {
+        constraints.sort_unstable();
+        constraints.dedup();
+        for c in constraints {
             let constraint = self.constraint(c).constraint.clone();
-            let target = match &constraint {
-                Constraint::Geometric(
-                    GeometricConstraint::EqualLength { .. } | GeometricConstraint::Midpoint { .. },
-                )
-                | Constraint::Value(ValueConstraint::ArcAngle { .. }) => None,
-                Constraint::Geometric(GeometricConstraint::PointOnCurve { point, .. }) => {
-                    (!ends.contains(point)).then_some(first)
-                }
-                Constraint::Geometric(
-                    GeometricConstraint::Tangent { curve_a, curve_b }
-                    | GeometricConstraint::CurvatureContinuous { curve_a, curve_b }
-                    | GeometricConstraint::G3 { curve_a, curve_b },
-                ) => {
-                    let other = if *curve_a == original { *curve_b } else { *curve_a };
-                    if other == original {
-                        Some(first)
-                    } else {
-                        match e.geometry.shared_end(&self.entity(other).geometry) {
-                            Some(p) => with_end(p),
-                            None => Some(first),
-                        }
-                    }
-                }
-                Constraint::Geometric(_) | Constraint::Value(_) => Some(first),
-            };
-            match target {
-                Some(t) => {
-                    let moved = constraint.map(|p| *p, |x| if *x == original { t } else { *x });
+            let operands = constraint.entities();
+            let mut targets = Vec::with_capacity(views.len());
+            for view in views.iter().filter(|v| operands.contains(&v.entity)) {
+                targets.push((view.entity, self.piece_for(&constraint, view, &views)));
+            }
+            match targets
+                .iter()
+                .map(|&(from, to)| to.map(|to| (from, to)))
+                .collect::<Option<Vec<_>>>()
+            {
+                Some(targets) => {
+                    let moved = constraint.map(
+                        |p| *p,
+                        |x| targets.iter().find(|(from, _)| from == x).map_or(*x, |&(_, to)| to),
+                    );
                     self.set_constraint(c, moved);
                 }
                 None => self.delete_constraint(c),
             }
+        }
+        for view in &views[1..] {
+            self.delete_entity(view.entity);
         }
         self.remove_entity_only(original);
         self.retire(&e.geometry, &pieces);
@@ -797,6 +829,49 @@ impl Sketch {
         names.extend(legs);
         names.extend(created.constraints);
         Ok(names)
+    }
+
+    /// The piece of `view` that a constraint on the entity of `view` goes to when the entity is split (module doc),
+    /// none if the constraint goes. `views` are the entity on every turn of the split: an operand on another turn of
+    /// the same original lies on the same carrier.
+    fn piece_for(
+        &self,
+        constraint: &Constraint<SketchPointId, EntityId>,
+        view: &TurnView,
+        views: &[TurnView],
+    ) -> Option<EntityId> {
+        let first = view.pieces[0].0;
+        match constraint {
+            Constraint::Geometric(GeometricConstraint::EqualLength { .. } | GeometricConstraint::Midpoint { .. })
+            | Constraint::Value(ValueConstraint::ArcAngle { .. }) => None,
+            Constraint::Geometric(GeometricConstraint::PointOnCurve { point, .. }) => {
+                let at_end = view
+                    .pieces
+                    .iter()
+                    .filter_map(|(_, g)| g.ends())
+                    .any(|(a, b)| a == *point || b == *point);
+                (!at_end).then_some(first)
+            }
+            Constraint::Geometric(
+                GeometricConstraint::Tangent { curve_a, curve_b }
+                | GeometricConstraint::CurvatureContinuous { curve_a, curve_b }
+                | GeometricConstraint::G3 { curve_a, curve_b },
+            ) => {
+                let other = if *curve_a == view.entity { *curve_b } else { *curve_a };
+                if views.iter().any(|v| v.entity == other) {
+                    return Some(first);
+                }
+                match view.geometry.shared_end(&self.entity(other).geometry) {
+                    Some(p) => view
+                        .pieces
+                        .iter()
+                        .find(|(_, g)| g.ends().is_some_and(|(a, b)| a == p || b == p))
+                        .map(|&(id, _)| id),
+                    None => Some(first),
+                }
+            }
+            Constraint::Geometric(_) | Constraint::Value(_) => Some(first),
+        }
     }
 }
 
