@@ -7,6 +7,7 @@ import type { SketchDerivationView } from "./SketchDerivationView";
 import type { SketchEntityView } from "./SketchEntityView";
 import type { SketchPointView } from "./SketchPointView";
 import type { SketchSpaceView } from "./SketchSpaceView";
+import type { SurfaceSketchView } from "./SurfaceSketchView";
 
 /**
  * The open sketch as the UI draws it.
@@ -71,4 +72,9 @@ canRedo: boolean,
  * A number that changes whenever the state of the sketch's history does, and only then: not with a preview or a
  * drag. What the UI asked about the sketch stays valid while it stays the same.
  */
-revision: number, };
+revision: number, 
+/**
+ * What a Surface Sketch adds: its Faces laid into the flat and its turns; none for a sketch in a plane or in
+ * space.
+ */
+surface: SurfaceSketchView | null, };

@@ -4,7 +4,7 @@
 use pm_geometry::{Line2, Nurbs, PCurve, PCurveEval};
 use pm_numerics::{Motion2, Vec2};
 
-use super::{FlatPatch, FlatteningError, PatchMap};
+use super::{FlatPatch, FlatteningError, PatchMap, Turns};
 
 /// The image in the plane of a lane, or of a curve of a patch: its point at the parameter t of the lane is
 /// `curve`(scale · t + shift).
@@ -153,16 +153,28 @@ fn fitted(exact: impl Fn(f64) -> Vec2, breaks: Vec<f64>) -> Option<PCurve> {
         .map(|(curve, _)| PCurve::Nurbs2(std::sync::Arc::new(curve)))
 }
 
-/// The images of every lane of `patches`, in the order of the patches, loops and lanes.
+/// The images of every lane of `patches`, in the order of the patches, loops and lanes, each on the main turn where it
+/// starts: the image of a lane of a patch that winds is the copy under `turns` whose start, in the direction of travel,
+/// lies in the window of the patch, wherever the parameters of the lane put it.
 ///
 /// # Errors
-/// As for [`FlatCurve::of_lane`].
-pub(super) fn flat_curves(patches: &[FlatPatch], maps: &[PatchMap]) -> Result<Vec<FlatCurve>, FlatteningError> {
+/// As for [`FlatCurve::of_lane`] and [`FlatCurve::moved`].
+pub(super) fn flat_curves(
+    patches: &[FlatPatch],
+    maps: &[PatchMap],
+    turns: Turns,
+) -> Result<Vec<FlatCurve>, FlatteningError> {
     let mut curves = Vec::new();
     for (f, patch) in patches.iter().enumerate() {
         for (l, lanes) in patch.loops.iter().enumerate() {
-            for i in 0..lanes.len() {
-                curves.push(FlatCurve::of_lane(patches, maps, (f, l, i))?);
+            for (i, lane) in lanes.iter().enumerate() {
+                let image = FlatCurve::of_lane(patches, maps, (f, l, i))?;
+                let start = if lane.backwards { lane.range.1 } else { lane.range.0 };
+                let (_, turn) = maps[f].reduced(lane.pcurve.eval(start));
+                curves.push(match turn {
+                    0 => image,
+                    _ => image.moved(&turns.power(-turn))?,
+                });
             }
         }
     }

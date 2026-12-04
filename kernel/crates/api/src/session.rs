@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pm_analysis::MeshQuality;
 use pm_errors::Bug;
 use pm_features::{
-    BugSink, Feature, FeatureFailure, KERNEL_VERSION, Located, Part, SketchFeature, SketchPlace, State,
+    BugSink, Feature, FeatureFailure, KERNEL_VERSION, LaidFaces, Located, Part, SketchFeature, SketchPlace, State,
     SurfacePlacement,
 };
 use pm_naming::Name;
@@ -167,13 +167,21 @@ struct OpenSketch {
     previewed: Option<Sketch>,
     /// The state before the sketch: what its derivations take geometry from.
     input: State,
-    /// The Faces of a Surface Sketch laid flat on `input`, which place it; none for a sketch in a plane or in space.
-    faces: Option<Arc<SurfacePlacement>>,
+    /// The Faces of a Surface Sketch laid flat on `input`; none for a sketch in a plane or in space.
+    faces: Option<OpenFaces>,
     /// The edges and the curves of the shown sketches of `input` in the plane of the sketch, which the pointer snaps
     /// to, once they were asked for, with the hidden features they leave out. Neither the input nor the frame changes
     /// while a sketch is open, and projecting every curve is the costly part of the question that is asked again at
     /// every click; hiding or showing a sketch meanwhile makes them anew.
     snap_curves: Option<(Vec<Name>, Arc<Vec<SnapCurve>>)>,
+}
+
+/// The Faces of an open Surface Sketch: their placement, which places the sketch, and the Faces laid into the flat for
+/// drawing it. Both are made once when the sketch opens: neither the input nor the Faces change while it is open.
+#[derive(Clone)]
+struct OpenFaces {
+    placement: Arc<SurfacePlacement>,
+    laid: Arc<LaidFaces>,
 }
 
 impl OpenSketch {
@@ -590,7 +598,8 @@ impl SessionState {
                 let (state, _) = self.shown(*view)?;
                 let open = self.sketch.as_ref().map(|open| {
                     let sketch = open.shown();
-                    (sketch, SketchPlace::of(sketch.frame(), open.faces.as_deref()))
+                    let placement = open.faces.as_ref().map(|faces| &*faces.placement);
+                    (sketch, SketchPlace::of(sketch.frame(), placement))
                 });
                 let combs = comb_views(
                     &state,
@@ -887,7 +896,7 @@ impl SessionState {
     }
 
     /// Opens the sketch of a sketch feature, cancelling an open one; the base view shows what the sketch builds on, at
-    /// `quality`.
+    /// `quality`, and the Faces of a Surface Sketch are laid into the flat at it.
     ///
     /// The sketch opens in the frame its last regeneration placed it in. A sketch that was not computed (e.g. because
     /// a derivation lost its source) opens as it was stored, in the frame of its placement on its input and a Surface
@@ -918,6 +927,10 @@ impl SessionState {
                 (f.sketch_placed(frame, faces.as_ref()), faces)
             }
         };
+        let faces = faces.map(|placement| OpenFaces {
+            laid: Arc::new(placement.laid_faces(&base, quality)),
+            placement,
+        });
         self.sketch = Some(OpenSketch {
             feature: f.header().name().clone(),
             history: Arc::new(SketchHistory::new(sketch)),
@@ -959,6 +972,7 @@ impl SessionState {
             can_undo: open.history.has_previous(),
             can_redo: open.history.has_next(),
             revision: open.history.revision(),
+            surface: open.faces.as_ref().map(|faces| (&*faces.placement, &*faces.laid)),
         };
         ReplyBody::Sketch {
             sketch: Box::new(sketch_view(open.shown(), parts, &mut self.names, writer)),

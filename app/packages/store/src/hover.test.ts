@@ -167,6 +167,7 @@ function openSketch(line: number): Revived<SketchView> {
     canUndo: false,
     canRedo: false,
     revision: 0,
+    surface: null,
   };
 }
 

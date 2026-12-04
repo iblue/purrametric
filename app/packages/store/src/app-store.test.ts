@@ -250,6 +250,7 @@ class FakeKernel {
           derivations: [],
           canUndo: false,
           canRedo: false,
+          surface: null,
         };
         return { kind: 'ok', body: { type: 'sketch', sketch: this.sketch, views: [emptyView('Base')] } };
       case 'editSketch': {

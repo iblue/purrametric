@@ -10,21 +10,25 @@ use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
 use pm_features::prelude::*;
-use pm_features::{FeatureError, Need, ParameterError, ReferenceError, SketchEntry, SketchPlace, State};
+use pm_features::{
+    FeatureError, LaidFaces, Need, ParameterError, ReferenceError, SketchEntry, SketchPlace, State, SurfacePlacement,
+};
 use pm_font::FontSource;
+use pm_geometric_algorithms::Turns;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CubicEnds, Curve, Frame};
 use pm_naming::{Name, Reference, Token};
-use pm_numerics::{LINEAR_RESOLUTION, NearestPlace, Vec2, Vec3, compare_exact};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, NearestPlace, Vec2, Vec3, compare_exact, largest_exact};
 use pm_protocol::EnvelopeWriter;
 use pm_protocol::NameId;
 use pm_protocol::feature::BasePlane;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint, SketchPieceView};
 use pm_protocol::sketch::{
     BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate,
-    DimensionGeometryView, DimensionView, EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView,
-    SketchDerivationView, SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef, SketchSpaceView,
-    SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec, TurnCopyView,
+    DimensionGeometryView, DimensionView, EntitySpec, FrameView, LaidFaceView, RegionView, ShapeSpec,
+    SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef,
+    SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec,
+    SurfaceSketchView, TurnCopyView, TurnView,
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, Derivation,
@@ -1591,12 +1595,16 @@ pub struct SketchViewParts<'a> {
     pub can_redo: bool,
     /// The revision of the sketch's history.
     pub revision: u32,
+    /// For a Surface Sketch, the placement on its Faces and the Faces laid into the flat.
+    pub surface: Option<(&'a SurfacePlacement, &'a LaidFaces)>,
 }
 
-/// The open sketch as the UI draws it, in the sketch's coordinates, its curves and regions at the default quality.
+/// The open sketch as the UI draws it, in the sketch's coordinates, its curves and regions at the default quality; for
+/// a Surface Sketch its Faces in the flat and the turns that reach as far as the sketch does ([`surface_view`]).
 ///
 /// # Cost
-/// O(objects) plus the sampling of every entity and, with regions, the regions and their triangulation.
+/// O(objects) plus the sampling of every entity, with regions the regions and their triangulation, and for a Surface
+/// Sketch the copying of its laid Faces into the envelope.
 pub fn sketch_view(
     sketch: &Sketch,
     parts: SketchViewParts<'_>,
@@ -1617,6 +1625,7 @@ pub fn sketch_view(
             }),
         })
         .collect();
+    let mut content = Box2::from_points(sketch.points().map(|(_, p)| p.position.xy()));
     let entities = sketch
         .entities()
         .map(|(id, e)| SketchEntityView {
@@ -1630,7 +1639,10 @@ pub fn sketch_view(
             defined: analysis.is_determined(&e.name),
             polylines: entity_polylines(sketch, id, default_quality())
                 .iter()
-                .map(|polyline| writer.push_f32(&flat(polyline, None)))
+                .map(|polyline| {
+                    content = content.union(&Box2::from_points(polyline.iter().map(|p| p.xy())));
+                    writer.push_f32(&flat(polyline, None))
+                })
                 .collect(),
             derivation: e.derivation.map(|d| names.id(&sketch.derivation(d).name)),
             copy: e.copy.map(|c| TurnCopyView {
@@ -1681,6 +1693,78 @@ pub fn sketch_view(
         can_undo: parts.can_undo,
         can_redo: parts.can_redo,
         revision: parts.revision,
+        surface: parts
+            .surface
+            .map(|(placement, laid)| surface_view(placement, laid, &content, names, writer)),
+    }
+}
+
+/// What the view of a Surface Sketch adds (`SurfaceSketchView`): its Faces laid into the flat, and the turns shown
+/// around the sketch, whose box in the flat is `content` ([`Turns::shown`]), each with its motion, its label
+/// ([`Turns::label`]) and, with turns about a point, the outline of its sector ([`Turns::sector_outline`]) and the cut
+/// out to the farthest point of the sketch and the Faces from the centre, where every turn ends.
+///
+/// # Cost
+/// The copying of the laid Faces into the envelope, and O(1) per turn shown.
+fn surface_view(
+    placement: &SurfacePlacement,
+    laid: &LaidFaces,
+    content: &Box2,
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> SurfaceSketchView {
+    let flattening = placement.flattening();
+    let (turns, extent) = (flattening.turns(), flattening.extent());
+    let mut polyline = |points: &[Vec2]| writer.push_f32(&flat_xy(points));
+    let joins = laid.joins.iter().map(|j| polyline(j)).collect();
+    let cuts = laid.cuts.iter().map(|c| polyline(c)).collect();
+    let faces = laid
+        .faces
+        .iter()
+        .map(|face| LaidFaceView {
+            face: names.id(&placement.faces()[face.face].name),
+            flat: writer.push_f32(&flat_xy(&face.flat)),
+            positions: writer.push_f32(&flat(&face.points, None)),
+            normals: writer.push_f32(&flat(&face.normals, None)),
+            triangles: writer.push_u32(&face.triangles),
+            outline: face.outline.iter().map(|chain| writer.push_u32(chain)).collect(),
+        })
+        .collect();
+    let drawn = content.union(&extent);
+    // Rotations keep the distance from the centre, so every turn of what is drawn lies within this radius.
+    let reach = turns.cut().map(|(center, direction)| {
+        let radius = largest_exact(
+            drawn.corners().map(|c| (c - center).length()),
+            0.0,
+            "the farthest corner of a box, which is its farthest point",
+        );
+        (center, direction, radius)
+    });
+    let shown = turns
+        .shown(content, &extent)
+        .map(|k| {
+            let motion = turns.power(k);
+            let (rotation, shift) = (motion.rotation(), motion.shift());
+            TurnView {
+                turn: k,
+                motion: [rotation.x, rotation.y, shift.x, shift.y],
+                label: (k != 0).then(|| turns.label(k, &extent).into()),
+                clip: reach.and_then(|(_, _, radius)| {
+                    let outline = turns.sector_outline(k, radius)?;
+                    Some(outline.into_iter().map(Into::into).collect())
+                }),
+            }
+        })
+        .collect();
+    SurfaceSketchView {
+        faces,
+        joins,
+        cuts,
+        turns: shown,
+        cut: reach.map(|(center, direction, radius)| [center.into(), (center + direction * radius).into()]),
+        face_count: placement.faces().len() as u32,
+        largest_strain: flattening.largest_strain(),
+        goes_around: !matches!(turns, Turns::None),
     }
 }
 
@@ -1875,6 +1959,11 @@ pub fn curve_kind(curve: &Curve) -> CurveKind {
 /// Points as `x, y, z` per point in `f32`, carried into the world by `frame` if given.
 pub fn flat(points: &[Vec3], frame: Option<&Frame>) -> Vec<f32> {
     single(&Vec3::flatten(points.iter().map(|&p| frame.map_or(p, |f| f.global(p)))))
+}
+
+/// Points of a plane as `x, y` per point in `f32`.
+pub fn flat_xy(points: &[Vec2]) -> Vec<f32> {
+    single(&Vec2::flatten(points.iter().copied()))
 }
 
 /// Coordinates in `f32`, as the buffers of the protocol carry them: the only narrowing of the kernel's numbers.

@@ -925,6 +925,72 @@ pub struct SketchView {
     /// A number that changes whenever the state of the sketch's history does, and only then: not with a preview or a
     /// drag. What the UI asked about the sketch stays valid while it stays the same.
     pub revision: u32,
+    /// What a Surface Sketch adds: its Faces laid into the flat and its turns; none for a sketch in a plane or in
+    /// space.
+    pub surface: Option<SurfaceSketchView>,
+}
+
+/// What the view of a Surface Sketch adds: its Faces laid into the flat, the turns of the flat that are shown, and what
+/// the flat does to lengths. Points of the flat are in the sketch's coordinates, where its sketch lies.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SurfaceSketchView {
+    /// The Faces, each laid into the flat on the main turn.
+    pub faces: Vec<LaidFaceView>,
+    /// The Edges between two Faces that lie on each other inside the main turn, drawn solid: `x, y` per point of the
+    /// flat.
+    pub joins: Vec<F32Buffer>,
+    /// Where the main turn ends and the next one begins, drawn dashed: `x, y` per point of the flat.
+    pub cuts: Vec<F32Buffer>,
+    /// The turns shown, in increasing order, the main turn 0 among them: as far as the sketch reaches and one more on
+    /// each side, or with turns about a point up to the cut.
+    pub turns: Vec<TurnView>,
+    /// With turns about a point, the cut beyond which the flat does not reach, drawn as a line: from the centre to as
+    /// far as the turns are drawn.
+    pub cut: Option<[[f64; 2]; 2]>,
+    /// The number of Faces of the sketch.
+    pub face_count: u32,
+    /// The largest relative change of a length from the Faces to the flat: 0 where every length is true.
+    pub largest_strain: f64,
+    /// Whether the flat goes around: the Faces form a band, and the flat repeats in turns.
+    pub goes_around: bool,
+}
+
+/// A Face of a Surface Sketch laid into the flat on the main turn: its mesh, with the point in the flat and the point on
+/// the Face of every corner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LaidFaceView {
+    /// The Face.
+    pub face: NameId,
+    /// `x, y` per corner: its point in the flat.
+    pub flat: F32Buffer,
+    /// `x, y, z` per corner: its point on the Face, in world coordinates.
+    pub positions: F32Buffer,
+    /// `x, y, z` per corner: the normal of the Face there, out of the material.
+    pub normals: F32Buffer,
+    /// Indices into the corners, three per triangle.
+    pub triangles: U32Buffer,
+    /// The outline of the triangles in the flat: closed chains of indices into the corners, to be filled even-odd.
+    pub outline: Vec<U32Buffer>,
+}
+
+/// A turn of the flat of a Surface Sketch that the view shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TurnView {
+    /// Its number: 0 for the main turn, k for the turn the motion R carries the main turn onto k times.
+    pub turn: i32,
+    /// Rᵏ, which carries the main turn onto this one, as `[c, s, x, y]`: (px, py) goes to
+    /// (c·px − s·py + x, s·px + c·py + y).
+    pub motion: [f64; 4],
+    /// Where its label is drawn; none for the main turn, which is not labelled.
+    pub label: Option<[f64; 2]>,
+    /// The part of the flat the turn is drawn in, as a polygon; none where it is drawn in the whole plane.
+    pub clip: Option<Vec<[f64; 2]>>,
 }
 
 /// A coordinate system: origin and unit axes, in world coordinates.

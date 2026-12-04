@@ -343,6 +343,7 @@ describe('sketchStatus', () => {
     derivations: [],
     canUndo: false,
     canRedo: false,
+    surface: null,
   };
 
   it('holds its origin and points, and nothing else', () => {

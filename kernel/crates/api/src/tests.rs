@@ -9797,3 +9797,112 @@ fn a_text_is_placed_by_its_origin_and_height_in_a_font_the_session_was_given() {
     let above = drawn.points.iter().find(|p| p.name == top).expect("the top");
     assert_eq!(above.position, [40.0, 47.2, 0.0]);
 }
+
+/// The values of the `f32` buffer whose entry in the header of `envelope` is `buffer`.
+fn f32s(envelope: &[u8], buffer: &serde_json::Value) -> Vec<f32> {
+    let buffers = pm_protocol::split_envelope(envelope).expect("an envelope").buffers;
+    let at = |key: &str| usize::try_from(buffer[key].as_u64().expect("a buffer")).expect("an offset");
+    let (offset, len) = (at("offset"), at("len"));
+    buffers[offset..offset + 4 * len]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&b| f32::from_le_bytes(b))
+        .collect()
+}
+
+#[test]
+fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reaches() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let views = extruded_cylinder(&mut ui);
+    let mantle = views[0].faces.iter().find(|f| !f.planar).expect("the mantle").face;
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::SurfaceSketch {
+                faces: vec![mantle],
+                origin: SurfaceOrigin::Near {
+                    face: 0,
+                    point: [5.5, 0.0, 4.0],
+                },
+            },
+        },
+        quality: None,
+    }));
+    // A sketch in a plane adds nothing.
+    let (planar, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: inserted.features[0].name,
+        quality: None,
+    }));
+    assert_eq!(planar.surface, None);
+    let (reply, header, envelope) = ui.send_raw(RequestBody::OpenSketch {
+        feature: inserted.features[2].name,
+        quality: None,
+    });
+    let ReplyResult::Ok { body } = reply.result else {
+        panic!("opened")
+    };
+    let (opened, _) = sketch(body);
+    let surface = opened.surface.as_ref().expect("a Surface Sketch adds its Faces");
+    assert_eq!((surface.face_count, surface.goes_around), (1, true));
+    assert_eq!(surface.largest_strain, 0.0, "a cylinder unrolls");
+    assert_eq!(surface.faces.len(), 1);
+    assert_eq!(surface.faces[0].face, mantle);
+    // Every corner has a point in the flat and one on the mantle; the triangles of the flat hold the area of the
+    // mantle once.
+    let face = &header["result"]["body"]["sketch"]["surface"]["faces"][0];
+    let flat = f32s(&envelope, &face["flat"]);
+    let positions = f32s(&envelope, &face["positions"]);
+    assert_eq!(flat.len() / 2, positions.len() / 3);
+    assert_eq!(f32s(&envelope, &face["normals"]).len(), positions.len());
+    for p in positions.as_chunks::<3>().0 {
+        let radius = pm_numerics::Vec2::new(f64::from(p[0]), f64::from(p[1])).length();
+        assert!(
+            (radius - 5.0).abs() < 0.05 && p[2] > -1e-4 && p[2] < 10.0 + 1e-4,
+            "{p:?}"
+        );
+    }
+    let triangles = face["triangles"]["len"].as_u64().expect("a buffer");
+    assert!(triangles > 0 && triangles % 3 == 0);
+    // The main turn ends twice, along the height of the mantle; no Edge joins it to itself inside.
+    assert_eq!((surface.cuts.len(), surface.joins.len()), (2, 0));
+    // The turns: the main one as it is, and beside it as far as the sketch reaches and one more on each side, each
+    // labelled at its middle; a cylinder has no cut.
+    let numbers: Vec<i32> = surface.turns.iter().map(|t| t.turn).collect();
+    assert!(numbers.windows(2).all(|w| w[1] == w[0] + 1), "{numbers:?}");
+    assert!(numbers.contains(&-1) && numbers.contains(&1), "{numbers:?}");
+    let circumference = std::f64::consts::TAU * 5.0;
+    for turn in &surface.turns {
+        let [c, s, x, y] = turn.motion;
+        assert!(
+            (c - 1.0).abs() < 1e-12 && s.abs() < 1e-12 && y.abs() < 1e-9,
+            "{:?}",
+            turn.motion
+        );
+        assert!(
+            (x - f64::from(turn.turn) * circumference).abs() < 1e-9,
+            "{:?}",
+            turn.motion
+        );
+        assert_eq!(turn.label.is_some(), turn.turn != 0);
+        assert_eq!(turn.clip, None);
+    }
+    assert_eq!(surface.cut, None);
+    // The rings of the boundary start at the seam, on the main turn, and reach into turn 1; the main turn's label lies
+    // at its middle, and the others a turn apart.
+    assert_eq!(numbers, [-2, -1, 0, 1, 2]);
+    let label = surface.turns[3].label.expect("turn 1 is labelled");
+    assert!((label[0] - circumference).abs() < 1e-6, "{label:?}");
+    // A point three and a quarter turns on takes the turns shown that far, and one more.
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [3.25 * circumference, 0.0, 0.0],
+        }],
+    }));
+    let surface = drawn.surface.as_ref().expect("still a Surface Sketch");
+    let farther: Vec<i32> = surface.turns.iter().map(|t| t.turn).collect();
+    assert_eq!(farther, [-2, -1, 0, 1, 2, 3, 4]);
+}

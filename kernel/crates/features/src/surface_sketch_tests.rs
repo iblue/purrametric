@@ -974,3 +974,98 @@ fn on_developable_faces_the_lengths_in_the_metric_of_the_faces_are_the_lengths_o
         }
     }
 }
+
+/// The chord and the angle of the meshes of the tests of the Faces laid flat.
+const LAID_QUALITY: (f64, f64) = (0.01, 0.2);
+
+/// The Faces of `placement` laid flat, from the meshes of `state`.
+fn laid_on(placement: &SurfacePlacement, state: &crate::State) -> crate::LaidFaces {
+    placement.laid_faces(state, pm_analysis::MeshQuality::new(LAID_QUALITY.0, LAID_QUALITY.1))
+}
+
+/// The area of the triangles of `face` in the flat.
+fn flat_area(face: &crate::LaidFace) -> f64 {
+    face.triangles
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| {
+            let [a, b, c] = [0, 1, 2].map(|k| face.flat[t[k] as usize]);
+            ((b - a).cross(c - a) / 2.0).abs()
+        })
+        .sum()
+}
+
+/// The length of a polyline of the flat.
+fn polyline_length(points: &[Vec2]) -> f64 {
+    points.windows(2).map(|w| (w[1] - w[0]).length()).sum()
+}
+
+#[test]
+fn the_mantle_laid_into_the_flat_covers_one_turn_and_is_cut_where_the_next_begins() {
+    let (part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let state = part.state_after(at).expect("computed");
+    let placement = SurfacePlacement::new(state, &resolve_faces(&[mantle], state).expect("resolved"), &origin)
+        .expect("the mantle lies flat");
+    let laid = laid_on(&placement, state);
+    assert_eq!(laid.faces.len(), 1);
+    let face = &laid.faces[0];
+    // The mantle unrolls exactly: the triangles of the flat hold its area once.
+    let area = flat_area(face);
+    assert!((area - TAU * RADIUS * HEIGHT).abs() < 1e-9, "{area}");
+    // Every corner lies on the mantle within the chord of the mesh, and its point in the flat is the point of its
+    // place on it; corners on the rings lie on the boundary, where the place continues the Surface.
+    let surface = &placement.flattening().patches()[0].surface;
+    for (k, p) in face.points.iter().enumerate() {
+        assert!((from_axis(*p) - RADIUS).abs() < LAID_QUALITY.0, "{p:?}");
+        let place = placement.flattening().place_of(face.flat[k], None).expect("a place");
+        let on_faces = surface.eval(place.uv.x, place.uv.y);
+        assert!(on_faces.coincides(*p, LAID_QUALITY.0), "{on_faces:?} against {p:?}");
+        assert!(face.normals[k].dot((*p - Vec3::new(0.0, 0.0, p.z)).normalized().expect("off the axis")) > 0.99);
+    }
+    // The main turn ends at both ends of the window, along the height of the mantle; nothing joins inside.
+    assert_eq!(laid.cuts.len(), 2);
+    for cut in &laid.cuts {
+        assert!(near(polyline_length(cut), HEIGHT), "{}", polyline_length(cut));
+    }
+    assert!(laid.joins.is_empty());
+    // The outline, filled even-odd, holds the same area.
+    let outline: f64 = face
+        .outline
+        .iter()
+        .map(|chain| {
+            chain
+                .windows(2)
+                .map(|w| face.flat[w[0] as usize].cross(face.flat[w[1] as usize]) / 2.0)
+                .sum::<f64>()
+        })
+        .sum();
+    assert!((outline.abs() - area).abs() < 1e-9, "{outline} against {area}");
+}
+
+#[test]
+fn faces_joined_inside_the_main_turn_are_laid_beside_each_other_with_their_edges_between_them() {
+    let (part, at, faces) = rounded_block(1.0);
+    let origin = middle_of(&part, at, &faces[0], 0);
+    let state = part.state_after(at).expect("computed");
+    let placement = SurfacePlacement::new(state, &resolve_faces(&faces, state).expect("resolved"), &origin)
+        .expect("the three Faces lie flat");
+    let laid = laid_on(&placement, state);
+    assert_eq!(laid.faces.len(), 3);
+    // Two Edges join the round to the lid and to the side, each drawn once; the flat does not go around.
+    assert_eq!(laid.joins.len(), 2, "{:?}", laid.joins.len());
+    assert!(laid.cuts.is_empty());
+    // Each Edge lies on the outlines of both its Faces: its ends are corners of both.
+    for join in &laid.joins {
+        for end in [join[0], join[join.len() - 1]] {
+            let holding = laid
+                .faces
+                .iter()
+                .filter(|f| f.flat.iter().any(|c| c.coincides(end, LINEAR_RESOLUTION)))
+                .count();
+            assert_eq!(holding, 2, "{end:?}");
+        }
+    }
+}

@@ -183,6 +183,7 @@ const SKETCH: SketchView = {
   derivations: [],
   canUndo: false,
   canRedo: false,
+  surface: null,
 };
 
 /** Where the names of objects created in the test sketch start. */

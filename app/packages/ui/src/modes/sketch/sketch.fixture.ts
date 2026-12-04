@@ -87,6 +87,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
   canUndo: false,
   canRedo: false,
   revision: 0,
+  surface: null,
 };
 
 /** The distance ratio of `RATIO_SKETCH`. */

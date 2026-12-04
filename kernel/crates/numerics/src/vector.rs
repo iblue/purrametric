@@ -386,6 +386,15 @@ impl Vec2 {
         // The sign of the dot product of parallel directions: ±1 within the angle the parallel test leaves open.
         self.is_parallel_within(other, size, tol) && self.dot(other) > 0.0
     }
+
+    /// The coordinates x, y of every point in order: the flat lists that drawings take, e.g. the buffers of the
+    /// protocol.
+    ///
+    /// # Cost
+    /// One allocation of two numbers per point.
+    pub fn flatten(points: impl IntoIterator<Item = Vec2>) -> Vec<f64> {
+        points.into_iter().flat_map(<[f64; 2]>::from).collect()
+    }
 }
 
 impl Add for Vec2 {
@@ -1359,6 +1368,9 @@ mod tests {
         let points = [Vec3::new(1.0, 2.0, 3.0), Vec3::new(-4.0, 5.0, -6.0)];
         assert_eq!(Vec3::flatten(points), vec![1.0, 2.0, 3.0, -4.0, 5.0, -6.0]);
         assert!(Vec3::flatten([]).is_empty());
+        let points = [Vec2::new(1.0, 2.0), Vec2::new(-4.0, 5.0)];
+        assert_eq!(Vec2::flatten(points), vec![1.0, 2.0, -4.0, 5.0]);
+        assert!(Vec2::flatten([]).is_empty());
     }
 
     #[test]

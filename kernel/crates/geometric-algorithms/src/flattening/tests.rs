@@ -1083,3 +1083,312 @@ fn the_copy_ranges_of_a_curve_hold_exactly_its_points_whose_copies_reach() {
         vec![*range]
     );
 }
+
+/// A grid mesh of `rows` × `columns` cells over [u0, u1] × [v0, v1]: its corners and its triangles, counterclockwise.
+fn grid_mesh(u: (f64, f64), v: (f64, f64), columns: usize, rows: usize) -> (Vec<Vec2>, Vec<u32>) {
+    let mut corners = Vec::new();
+    for j in 0..=rows {
+        for i in 0..=columns {
+            corners.push(Vec2::new(
+                u.0 + (u.1 - u.0) * i as f64 / columns as f64,
+                v.0 + (v.1 - v.0) * j as f64 / rows as f64,
+            ));
+        }
+    }
+    let at = |i: usize, j: usize| (j * (columns + 1) + i) as u32;
+    let mut triangles = Vec::new();
+    for j in 0..rows {
+        for i in 0..columns {
+            triangles.extend([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+            triangles.extend([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+        }
+    }
+    (corners, triangles)
+}
+
+/// The signed area of the triangles of `corners`.
+fn mesh_area(corners: &[Vec2], triangles: &[u32]) -> f64 {
+    triangles
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| {
+            let [a, b, c] = [0, 1, 2].map(|k| corners[t[k] as usize]);
+            (b - a).cross(c - a) / 2.0
+        })
+        .sum()
+}
+
+#[test]
+fn the_mesh_of_a_band_is_laid_onto_the_main_turn_cut_where_its_window_ends() {
+    // The mesh closes at u = 0; the window of the origin's band is centred on u = 0.3, so it ends at 0.3 ± π.
+    let flat = cylinder_band(0.3);
+    let (uvs, triangles) = grid_mesh((0.0, TAU), (0.0, 3.0), 13, 2);
+    let laid = flat.laid_mesh(0, &uvs, &triangles);
+    let Some(window) = flat.maps[0].window else {
+        panic!("a band winds")
+    };
+    let (start, end) = (window.start, window.start + window.period);
+    // Every corner in the window, on the main turn, where its sources say.
+    for (k, uv) in laid.uvs.iter().enumerate() {
+        assert!(uv.x >= start - 1e-12 && uv.x <= end + 1e-12, "{uv:?}");
+        assert!(laid.flat[k].coincides(flat.point(0, *uv), 1e-12));
+        let (a, b, w) = laid.sources[k];
+        let given = uvs[a as usize] * (1.0 - w) + uvs[b as usize] * w;
+        let periods = (given.x - uv.x) / TAU;
+        assert!((periods - periods.round()).abs() < 1e-9 && (given.y - uv.y).abs() < 1e-12);
+    }
+    // Every triangle lies on the main turn; the pieces cover the band: the area in the flat is 2 · 2π · 3.
+    for t in laid.triangles.as_chunks::<3>().0 {
+        let middle = (laid.flat[t[0] as usize] + laid.flat[t[1] as usize] + laid.flat[t[2] as usize]) * (1.0 / 3.0);
+        assert_eq!(flat.place_of(middle, None).expect("a place").turn, 0);
+    }
+    let area = mesh_area(&laid.flat, &laid.triangles);
+    assert!((area - 2.0 * TAU * 3.0).abs() < 1e-9, "{area}");
+    // The cuts run along both ends of the window, over the height of the band on each.
+    assert!(!laid.cuts.is_empty());
+    let mut lengths: [f64; 2] = [0.0, 0.0];
+    for chain in &laid.cuts {
+        for w in chain.windows(2) {
+            let (p, q) = (laid.uvs[w[0] as usize], laid.uvs[w[1] as usize]);
+            assert_eq!(p.x, q.x);
+            assert!(p.x == start || p.x == end, "{p:?}");
+            lengths[usize::from(p.x == end)] += (q.y - p.y).abs();
+        }
+    }
+    assert!(
+        (lengths[0] - 3.0).abs() < 1e-12 && (lengths[1] - 3.0).abs() < 1e-12,
+        "{lengths:?}"
+    );
+    assert_eq!(laid.cuts.len(), 2, "one chain along each end");
+    // The outline closes, and filled even-odd it holds the area of the band.
+    let outline_area: f64 = laid
+        .outline
+        .iter()
+        .map(|chain| {
+            assert_eq!(chain.first(), chain.last());
+            chain
+                .windows(2)
+                .map(|w| laid.flat[w[0] as usize].cross(laid.flat[w[1] as usize]) / 2.0)
+                .sum::<f64>()
+        })
+        .sum();
+    assert!((outline_area - area).abs() < 1e-9, "{outline_area} against {area}");
+}
+
+#[test]
+fn a_mesh_whose_seam_is_the_end_of_the_window_is_laid_without_cuts_inside() {
+    // The origin at u = π: the window [0, 2π] is the period of the mesh, which is laid as it is, its ends the cuts.
+    let flat = cylinder_band(PI);
+    let (uvs, triangles) = grid_mesh((0.0, TAU), (0.0, 3.0), 8, 1);
+    let laid = flat.laid_mesh(0, &uvs, &triangles);
+    assert_eq!(laid.triangles.len(), triangles.len());
+    assert_eq!(laid.uvs.len(), uvs.len());
+    assert_eq!(laid.cuts.len(), 2);
+    assert!(
+        laid.cuts.iter().all(|chain| chain.len() == 2),
+        "one side of the grid along each end"
+    );
+    let area = mesh_area(&laid.flat, &laid.triangles);
+    assert!((area - 2.0 * TAU * 3.0).abs() < 1e-9, "{area}");
+}
+
+#[test]
+fn a_patch_that_does_not_wind_is_laid_as_it_is() {
+    let flat = Flattening::new(
+        vec![rectangle(0.0, 0.0, 4.0, 3.0, [None; 4])],
+        Vec::new(),
+        FlatOrigin {
+            patch: 0,
+            uv: Vec2::new(1.0, 1.0),
+        },
+    )
+    .expect("a flattening");
+    let (uvs, triangles) = grid_mesh((0.0, 4.0), (0.0, 3.0), 3, 2);
+    let laid = flat.laid_mesh(0, &uvs, &triangles);
+    assert_eq!(laid.triangles, triangles);
+    assert!(laid.cuts.is_empty());
+    // The outline is the rectangle, once around: 2 · (3 + 2) sides of the grid.
+    assert_eq!(laid.outline.len(), 1);
+    assert_eq!(laid.outline[0].len(), 11);
+    for (k, uv) in uvs.iter().enumerate() {
+        assert!(laid.flat[k].coincides(*uv - Vec2::new(1.0, 1.0), 1e-12));
+    }
+    assert_eq!(flat.laid_polyline(0, &uvs[..2]).len(), 1);
+}
+
+#[test]
+fn a_polyline_around_a_band_is_laid_in_parts_that_end_at_the_window() {
+    let flat = cylinder_band(0.3);
+    let ring: Vec<Vec2> = (0..=16).map(|i| Vec2::new(TAU * i as f64 / 16.0, 1.5)).collect();
+    let parts = flat.laid_polyline(0, &ring);
+    assert_eq!(parts.len(), 2);
+    let length: f64 = parts
+        .iter()
+        .flat_map(|part| part.windows(2).map(|w| (w[1] - w[0]).length()))
+        .sum();
+    assert!((length - 2.0 * TAU).abs() < 1e-9, "{length}");
+    for p in parts.iter().flatten() {
+        let place = flat.place_of(*p, None).expect("a place");
+        assert!(
+            place.turn == 0 || (place.uv.x - 0.3).abs() > PI - 1e-9,
+            "{p:?} on turn {}",
+            place.turn
+        );
+    }
+}
+
+#[test]
+fn the_turn_across_a_join_is_zero_inside_the_main_turn_and_one_where_it_ends() {
+    let (h, s) = (3.0, PI);
+    let half = |from: f64, joins: [usize; 2]| {
+        patch(
+            cylinder(2.0),
+            vec![
+                lane(Vec2::new(from, 0.0), Vec2::X, s, false, None),
+                lane(Vec2::new(from + s, 0.0), Vec2::Y, h, false, Some(joins[0])),
+                lane(Vec2::new(from, h), Vec2::X, s, true, None),
+                lane(Vec2::new(from, 0.0), Vec2::Y, h, true, Some(joins[1])),
+            ],
+        )
+    };
+    let joins = vec![
+        FlatJoin {
+            sides: [(0, 0, 1), (1, 0, 3)],
+        },
+        FlatJoin {
+            sides: [(1, 0, 1), (0, 0, 3)],
+        },
+    ];
+    let flat = Flattening::new(
+        vec![half(0.0, [0, 1]), half(PI, [1, 0])],
+        joins,
+        FlatOrigin {
+            patch: 0,
+            uv: Vec2::new(0.3, 1.0),
+        },
+    )
+    .expect("a flattening");
+    let turns = [flat.join_turn(0), flat.join_turn(1)];
+    assert_eq!(turns.iter().filter(|&&k| k == 0).count(), 1, "{turns:?}");
+    let closing = turns.iter().position(|&k| k != 0).expect("one join closes the band");
+    let k = turns[closing];
+    assert_eq!(k.abs(), 1);
+    // The second side moved by Rᵏ lies on the first.
+    let [first, second] = flat.joins()[closing].sides;
+    let image = |side: (usize, usize, usize)| {
+        let lane = &flat.patches()[side.0].loops[side.1][side.2];
+        flat.point(side.0, lane.pcurve.eval(lane.range.0 + 0.5))
+    };
+    assert!(flat.turns().power(k).apply(image(second)).coincides(image(first), 1e-9));
+    // Around a point the ring of squares comes back: no join ends the main turn.
+    let (patches, joins) = squares(fourth_square(true), true);
+    let around = Flattening::new(patches, joins, origin_in_first()).expect("a ring around an inner vertex");
+    assert!((0..around.joins().len()).all(|j| around.join_turn(j) == 0));
+}
+
+#[test]
+fn about_a_rotation_the_shown_turns_fill_the_reach_and_each_shows_its_sector() {
+    let center = Vec2::new(0.0, 5.0);
+    let main = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0));
+    for angle in [0.75 * PI, 0.3, -0.45] {
+        let turns = Turns::About {
+            motion: Motion2::rotation_about(center, angle),
+            center,
+            angle,
+        };
+        let shown = turns.shown(&main, &main);
+        assert!(shown.contains(&0));
+        // A sample of the main turn copied k turns on reaches for a shown k only, and lies in its sector.
+        let samples: Vec<Vec2> = (0..=4)
+            .flat_map(|i| (0..=4).map(move |j| Vec2::new(-1.0 + 0.5 * i as f64, -1.0 + 0.5 * j as f64)))
+            .collect();
+        for k in (shown.start() - 3)..=(shown.end() + 3) {
+            for &q in &samples {
+                if turns.copy_reaches(q, k) {
+                    assert!(
+                        shown.contains(&k),
+                        "angle {angle}: turn {k} reaches at {q:?} but is not shown"
+                    );
+                    let (from, to) = turns.sector(k).expect("a turn that reaches has a sector");
+                    let p = turns.power(k).apply(q) - center;
+                    let at = unroll(atan2(p.y, p.x), (from + to) / 2.0, TAU);
+                    assert!(
+                        at > from - 1e-9 && at < to + 1e-9,
+                        "turn {k}: {at} not in ({from}, {to})"
+                    );
+                }
+            }
+        }
+        // The label of a shadow lies on it, within its sector, and the outline of the sector holds every copy that
+        // reaches: out to the radius of the farthest sample.
+        let radius = samples.iter().map(|q| (*q - center).length()).fold(0.0, f64::max);
+        for k in shown.clone() {
+            let outline = turns.sector_outline(k, radius).expect("a rotation outlines its turns");
+            let label = turns.label(k, &main);
+            assert!(
+                turns.copy_reaches(turns.power(-k).apply(label), k),
+                "turn {k}: label {label:?}"
+            );
+            assert!(inside(&outline, label), "turn {k}: label {label:?}");
+            for &q in &samples {
+                if turns.copy_reaches(q, k) {
+                    assert!(inside(&outline, turns.power(k).apply(q)), "turn {k}: copy of {q:?}");
+                }
+            }
+        }
+        // The cut lies at the angle of the reach turned by half a revolution, away from the origin.
+        let (at, direction) = turns.cut().expect("a rotation has a cut");
+        assert!(at.coincides(center, 0.0) && direction.coincides(Vec2::new(0.0, 1.0), 1e-12));
+    }
+    // Without a rotation nothing is cut.
+    let beside = Turns::Beside(Motion2::translation(Vec2::new(3.0, 0.0)));
+    assert_eq!(beside.sector(2), None);
+    assert_eq!(beside.cut(), None);
+    assert_eq!(beside.sector_outline(2, 1.0), None);
+    // Beside, the label of a turn is the middle of the main turn moved there.
+    assert_eq!(beside.label(2, &main), Vec2::new(6.0, 0.0));
+}
+
+/// Whether `p` lies inside the polygon `outline` (crossings of a ray to +x).
+fn inside(outline: &[Vec2], p: Vec2) -> bool {
+    let mut crossings = 0;
+    for (k, &a) in outline.iter().enumerate() {
+        let b = outline[(k + 1) % outline.len()];
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+            crossings += 1;
+        }
+    }
+    crossings % 2 == 1
+}
+
+#[test]
+fn the_images_of_the_lanes_and_the_box_lie_on_the_main_turn_whichever_period_the_lanes_are_given_in() {
+    // The same band, its upper ring given one and two periods on.
+    let shifted = |periods: f64| {
+        let mut patch = band(cylinder(2.0), 3.0);
+        patch.loops[1][0] = lane(Vec2::new(periods * TAU, 3.0), Vec2::X, TAU, true, None);
+        Flattening::new(
+            vec![patch],
+            Vec::new(),
+            FlatOrigin {
+                patch: 0,
+                uv: Vec2::new(0.3, 1.0),
+            },
+        )
+        .expect("a flattening")
+    };
+    let plain = cylinder_band(0.3);
+    // The window is one turn about the origin: half the circumference on either side of x = 0.
+    let half = TAU * 2.0 / 2.0;
+    for flat in [shifted(1.0), shifted(2.0)] {
+        for (image, expected) in flat.boundary().iter().zip(plain.boundary()) {
+            let (start, end) = image.ends();
+            assert!(start.x > -half - 1e-9 && start.x < half + 1e-9, "{start:?}");
+            assert!(start.coincides(expected.ends().0, 1e-9) && end.coincides(expected.ends().1, 1e-9));
+        }
+        let extent = flat.extent();
+        assert!(extent.min.x > -half - 1e-9 && extent.max.x < half + 1e-9, "{extent:?}");
+        assert!(extent.center().x.abs() < 0.5, "{extent:?}");
+    }
+}

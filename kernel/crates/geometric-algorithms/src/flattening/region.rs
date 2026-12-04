@@ -91,9 +91,9 @@ impl PatchRegion {
         self.bounds.center()
     }
 
-    /// The points of the polylines of the loops.
-    pub(super) fn points(&self) -> impl Iterator<Item = Vec2> + '_ {
-        self.loops.iter().flatten().copied()
+    /// The polylines of the loops, in the parameters of the patch.
+    pub(super) fn loops(&self) -> &[Vec<Vec2>] {
+        &self.loops
     }
 
     /// True if `uv` lies on the patch, for a patch that winds in any period copy of it: the signed count of the

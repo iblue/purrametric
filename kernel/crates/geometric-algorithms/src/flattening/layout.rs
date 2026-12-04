@@ -30,6 +30,8 @@ pub(super) struct Layout {
     pub(super) extent: Box2,
     /// The box of the image of each patch on the main turn.
     pub(super) boxes: Vec<Box2>,
+    /// Per join the turn across it: its second side moved by Rᵏ lies on its first (0 for the joins of the tree).
+    pub(super) join_turns: Vec<i32>,
 }
 
 /// A way around with its motion: how a patch reached around it lies against the patch as placed.
@@ -160,9 +162,13 @@ pub(super) fn lay_out(
         "the patches of a flattening are connected through their joins"
     );
 
-    // The boxes of the patches and of the main turn.
+    // The boxes of the patches and of the main turn: of the polylines of their loops laid onto the main turn, where they
+    // cross the lines of their windows included.
     let boxes: Vec<Box2> = (0..patches.len())
-        .map(|f| Box2::from_points(regions[f].points().map(|uv| maps[f].point(uv))))
+        .map(|f| {
+            let laid = regions[f].loops().iter().flat_map(|lp| maps[f].laid_polyline(lp));
+            Box2::from_points(laid.flatten())
+        })
         .collect();
     let extent = boxes
         .iter()
@@ -227,7 +233,13 @@ pub(super) fn lay_out(
         });
     }
     let (turns, exponents) = agreed_turns(&ways, extent)?;
+    let mut join_turns = vec![0; joins.len()];
     for (way, exponent) in ways.iter().zip(exponents) {
+        // A way through a join outside the tree starts with that join; its motion takes the second side's patch onto
+        // the place the join gives it.
+        if let Some(&closing) = way.path.joins.first() {
+            join_turns[closing] = exponent;
+        }
         if way.path.joins.is_empty() {
             let w = maps[way.path.patches[0]]
                 .window
@@ -241,6 +253,7 @@ pub(super) fn lay_out(
         turns,
         extent,
         boxes,
+        join_turns,
     })
 }
 

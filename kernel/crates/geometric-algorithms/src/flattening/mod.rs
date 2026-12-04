@@ -27,6 +27,7 @@
 //! proves it.
 
 mod boundary;
+mod laid;
 mod layout;
 mod pieces;
 #[cfg(test)]
@@ -42,12 +43,14 @@ use std::ops::RangeInclusive;
 
 use pm_geometry::{Development, Line2, PCurve, PCurveEval, Surface, unroll};
 use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, Motion2, Vec2, atan2, compare_exact, largest_exact, sin_cos, smallest_exact,
+    Box2, LINEAR_RESOLUTION, Motion2, Vec2, atan2, compare_exact, larger_exact, largest_exact, sin_cos, smaller_exact,
+    smallest_exact,
 };
 
 use crate::{GeometricAlgorithmsPCurve, IntersectionError};
 
 pub use boundary::FlatCurve;
+pub use laid::LaidMesh;
 pub use layout::{JOIN_PARTS, SWEEP_PARTS};
 pub use pieces::{CUT_TOLERANCE, FlatCrossing, FlatPiece, PiecesError};
 pub use proof::{ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, PROBE_DEPTH, PROBE_OFFSET};
@@ -215,7 +218,6 @@ impl Turns {
                 whole_turns((a_lo - b_hi) / width, (a_hi - b_lo) / width)
             }
             Turns::About { center, angle, .. } => {
-                let reach = origin_angle(center);
                 let from_center = |bx: &Box2| {
                     let far = bx.corners().map(|c| (c - center).length());
                     (
@@ -229,38 +231,145 @@ impl Turns {
                 {
                     return NO_TURNS;
                 }
-                let around = |bx: &Box2| {
-                    let whole = (reach - PI, reach + PI);
-                    if bx.contains(center) {
-                        return whole;
-                    }
-                    let at = bx.corners().map(|c| angle_about(center, c));
-                    let lo = smallest_exact(
-                        at,
-                        f64::INFINITY,
-                        "the angles of the corners of a box, spanning its extremes",
-                    );
-                    let hi = largest_exact(
-                        at,
-                        f64::NEG_INFINITY,
-                        "the angles of the corners of a box, spanning its extremes",
-                    );
-                    // A box beside the centre spans at most half a revolution; corners farther apart lie on both
-                    // sides of the cut of the reach.
-                    match compare_exact(hi - lo, PI, "the span of the angles against half a revolution") {
-                        Ordering::Greater => whole,
-                        Ordering::Less | Ordering::Equal => (lo, hi),
-                    }
-                };
-                let ((a_lo, a_hi), (b_lo, b_hi)) = (around(a), around(b));
+                let ((a_lo, a_hi), (b_lo, b_hi)) = (angles_of(center, a), angles_of(center, b));
                 // The copy of b spans [b_lo + kφ, b_hi + kφ]; it meets [a_lo, a_hi] for these k.
-                let (lo, hi) = ((a_lo - b_hi) / angle, (a_hi - b_lo) / angle);
-                match compare_exact(angle, 0.0, "the unrolled angle of R, never zero for a rotation") {
-                    Ordering::Greater => whole_turns(lo, hi),
-                    Ordering::Less | Ordering::Equal => whole_turns(hi, lo),
-                }
+                turns_between((a_lo - b_hi) / angle, (a_hi - b_lo) / angle, angle)
             }
         }
+    }
+
+    /// The turns a view of the flat shows around `content`, the box of what it draws, where `extent` is the box of the
+    /// main turn: with a translation, every turn whose copy of the main turn can meet the content or the main turn
+    /// ([`Turns::reaching`]) and one more on each side; with a rotation, every turn whose copy of the main turn lies
+    /// partly within the reach, so that the turns fill it up to the cut ([`Turns::sector`]); turn 0 alone without R.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::Turns;
+    /// use pm_numerics::{Box2, Motion2, Vec2};
+    ///
+    /// let turns = Turns::Beside(Motion2::translation(Vec2::new(10.0, 0.0)));
+    /// let main = Box2::new(Vec2::new(-5.0, 0.0), Vec2::new(5.0, 3.0));
+    /// let content = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(12.0, 2.0));
+    /// // Turn 1 meets the content, turn −1 touches the main turn; one more on each side.
+    /// assert_eq!(turns.shown(&content, &main), -2..=2);
+    /// assert_eq!(Turns::None.shown(&content, &main), 0..=0);
+    /// ```
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn shown(&self, content: &Box2, extent: &Box2) -> RangeInclusive<i32> {
+        match *self {
+            Turns::None => 0..=0,
+            Turns::Beside(_) => {
+                let reached = self.reaching(&content.union(extent), extent);
+                (reached.start() - 1)..=(reached.end() + 1)
+            }
+            Turns::About { center, angle, .. } => {
+                let reach = origin_angle(center);
+                let (lo, hi) = angles_of(center, extent);
+                // The copy spans [lo + kφ, hi + kφ]; it lies partly within (reach − π, reach + π) for these k.
+                turns_between((reach - PI - hi) / angle, (reach + PI - lo) / angle, angle)
+            }
+        }
+    }
+
+    /// With a rotation, the angles about the centre between which the copy of the flat k turns on lies within the
+    /// reach ([`Turns::copy_reaches`]): the reach, (a − π, a + π) about the angle a of the origin, less the part the
+    /// turns carried the copy past the cut, (a − π + max(kφ, 0), a + π + min(kφ, 0)). None without a rotation, where
+    /// every turn lies wholly within the flat, and for a turn carried past the whole reach.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn sector(&self, k: i32) -> Option<(f64, f64)> {
+        let Turns::About { center, angle, .. } = *self else {
+            return None;
+        };
+        let (reach, carried) = (origin_angle(center), f64::from(k) * angle);
+        let (from, to) = match compare_exact(
+            carried,
+            0.0,
+            "the sign of the angle a whole number of turns carry the flat, exact for the turn 0",
+        ) {
+            Ordering::Greater => (reach - PI + carried, reach + PI),
+            Ordering::Less => (reach - PI, reach + PI + carried),
+            Ordering::Equal => (reach - PI, reach + PI),
+        };
+        match compare_exact(from, to, "the ends of a sector, of which equal ones hold nothing") {
+            Ordering::Less => Some((from, to)),
+            Ordering::Equal | Ordering::Greater => None,
+        }
+    }
+
+    /// With a rotation, the cut of the reach: the centre and the unit direction of the ray from it away from the
+    /// origin, beyond which the flat does not reach. None without a rotation, and where the centre is the origin.
+    pub fn cut(&self) -> Option<(Vec2, Vec2)> {
+        let Turns::About { center, .. } = *self else {
+            return None;
+        };
+        cut_direction(center).map(|direction| (center, direction))
+    }
+
+    /// Where the label of turn k is drawn: the middle of the copy k turns on of the main turn, whose box is `extent`,
+    /// as far as it is shown. Without a rotation Rᵏ of the middle of `extent`; with one, the point at the distance of
+    /// that middle from the centre, at the middle of the angles the copy spans within its sector ([`Turns::sector`]).
+    ///
+    /// # Preconditions
+    /// The copy is shown: `k` lies in [`Turns::shown`] for the main turn `extent`.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn label(&self, k: i32, extent: &Box2) -> Vec2 {
+        let middle = extent.center();
+        let Turns::About { center, angle, .. } = *self else {
+            return self.power(k).apply(middle);
+        };
+        let (from, to) = self.sector(k).expect("a shown turn has a sector");
+        let (lo, hi) = angles_of(center, extent);
+        let carried = f64::from(k) * angle;
+        let (lo, hi) = (
+            larger_exact(
+                lo + carried,
+                from,
+                "the angles the copy spans and its sector, of which the shown part is the common one",
+            ),
+            smaller_exact(
+                hi + carried,
+                to,
+                "the angles the copy spans and its sector, of which the shown part is the common one",
+            ),
+        );
+        let (sin, cos) = sin_cos((lo + hi) / 2.0);
+        center + Vec2::new(cos, sin) * (middle - center).length()
+    }
+
+    /// With a rotation, the outline of the part of the plane in which turn k is shown: the sector of the turn
+    /// ([`Turns::sector`]) out to `radius` from the centre, as a polygon from the centre along the arc and back, whose
+    /// corners on the arc lie so far out that its sides hold the arc. None without a rotation, where every turn is shown
+    /// in the whole plane, and for a turn carried past the whole reach.
+    ///
+    /// # Preconditions
+    /// `radius` is positive and finite.
+    ///
+    /// # Cost
+    /// O(corners): one per step of a fixed angle along the arc.
+    pub fn sector_outline(&self, k: i32, radius: f64) -> Option<Vec<Vec2>> {
+        let Turns::About { center, .. } = *self else {
+            return None;
+        };
+        let (from, to) = self.sector(k)?;
+        let steps = ((to - from) / SECTOR_STEP).ceil();
+        let step = (to - from) / steps;
+        // A side between corners at the distance r / cos(step / 2) passes the centre at r.
+        let (_, half) = sin_cos(step / 2.0);
+        let far = radius / half;
+        let mut outline = Vec::with_capacity(steps as usize + 2);
+        outline.push(center);
+        outline.extend((0..=steps as usize).map(|i| {
+            let (sin, cos) = sin_cos(from + step * i as f64);
+            center + Vec2::new(cos, sin) * far
+        }));
+        Some(outline)
     }
 }
 
@@ -336,6 +445,42 @@ impl Turns {
     }
 }
 
+/// The angles about the centre `center` of a rotation that the box `bx` spans, unrolled about the angle of the origin
+/// ([`angle_about`]): the whole reach for a box around the centre or over the cut of the reach.
+fn angles_of(center: Vec2, bx: &Box2) -> (f64, f64) {
+    let reach = origin_angle(center);
+    let whole = (reach - PI, reach + PI);
+    if bx.contains(center) {
+        return whole;
+    }
+    let at = bx.corners().map(|c| angle_about(center, c));
+    let lo = smallest_exact(
+        at,
+        f64::INFINITY,
+        "the angles of the corners of a box, spanning its extremes",
+    );
+    let hi = largest_exact(
+        at,
+        f64::NEG_INFINITY,
+        "the angles of the corners of a box, spanning its extremes",
+    );
+    // A box beside the centre spans at most half a revolution; corners farther apart lie on both sides of the cut of
+    // the reach.
+    match compare_exact(hi - lo, PI, "the span of the angles against half a revolution") {
+        Ordering::Greater => whole,
+        Ordering::Less | Ordering::Equal => (lo, hi),
+    }
+}
+
+/// The whole numbers of turns k for which k · `angle` lies between `lo` · `angle` and `hi` · `angle`: [lo, hi] for a
+/// positive angle, [hi, lo] for a negative one.
+fn turns_between(lo: f64, hi: f64, angle: f64) -> RangeInclusive<i32> {
+    match compare_exact(angle, 0.0, "the unrolled angle of R, never zero for a rotation") {
+        Ordering::Greater => whole_turns(lo, hi),
+        Ordering::Less | Ordering::Equal => whole_turns(hi, lo),
+    }
+}
+
 /// The angle of the origin about the centre `center` of a rotation R: the middle of the reach.
 fn origin_angle(center: Vec2) -> f64 {
     atan2(-center.y, -center.x)
@@ -379,6 +524,11 @@ pub(super) fn ray_crossings(
         .chain(x.overlaps.iter().flat_map(|o| [o.t0, o.t1]))
         .collect())
 }
+
+/// The largest angle between two corners of the outline of a sector ([`Turns::sector_outline`]): a sixteenth of a
+/// revolution, at which the corners lie 2 % beyond the radius (1 / cos(π / 16)), so that the outline stays close to the
+/// arc it holds.
+const SECTOR_STEP: f64 = TAU / 16.0;
 
 /// The empty range of turns.
 #[allow(
@@ -503,8 +653,10 @@ pub struct Flattening {
     extent: Box2,
     /// The box of the image of each patch on the main turn.
     boxes: Vec<Box2>,
-    /// The images of every lane on the main turn, in the order of the patches, loops and lanes.
+    /// The images of every lane, each on the main turn where it starts ([`Flattening::lanes`]).
     lanes: Vec<FlatCurve>,
+    /// Per join the turn across it ([`Flattening::join_turn`]).
+    join_turns: Vec<i32>,
     /// The curves of the boundary of the main turn in the plane: the images of the lanes that belong to no join.
     boundary: Vec<FlatCurve>,
 }
@@ -549,7 +701,7 @@ impl Flattening {
         );
         let regions: Vec<PatchRegion> = patches.iter().map(PatchRegion::new).collect();
         let layout = layout::lay_out(&patches, &joins, &regions, origin)?;
-        let lanes = boundary::flat_curves(&patches, &layout.maps)?;
+        let lanes = boundary::flat_curves(&patches, &layout.maps, layout.turns)?;
         let boundary = lanes
             .iter()
             .filter(|c| patches[c.lane.0].loops[c.lane.1][c.lane.2].join.is_none())
@@ -563,6 +715,7 @@ impl Flattening {
             turns: layout.turns,
             extent: layout.extent,
             boxes: layout.boxes,
+            join_turns: layout.join_turns,
             lanes,
             boundary,
         };
@@ -585,12 +738,15 @@ impl Flattening {
         self.turns
     }
 
-    /// The box of the main turn in the plane.
+    /// The box of the main turn in the plane: of the polylines of the loops of the patches in their parameters
+    /// ([`Flattening::laid_polyline`]), so that it may fall short of an image that bulges between their points, e.g. a
+    /// ring of a cone.
     pub fn extent(&self) -> Box2 {
         self.extent
     }
 
-    /// The images of every lane on the main turn, in the order of the patches, loops and lanes.
+    /// The images of every lane, in the order of the patches, loops and lanes, each on the main turn where it starts:
+    /// a lane around a patch that winds runs on beyond the window of its patch into the next turn.
     pub fn lanes(&self) -> &[FlatCurve] {
         &self.lanes
     }
@@ -598,6 +754,16 @@ impl Flattening {
     /// The curves of the boundary of the main turn in the plane: the images of the lanes that belong to no join.
     pub fn boundary(&self) -> &[FlatCurve] {
         &self.boundary
+    }
+
+    /// The turn k across join `j`: its second side, on the main turn, moved by Rᵏ lies on its first. 0 where both sides
+    /// lie on each other on the main turn (every join of the layout's tree, and one that closes a way around a hole);
+    /// otherwise ±1, a join where the main turn ends and the next begins.
+    ///
+    /// # Preconditions
+    /// `j` names a join.
+    pub fn join_turn(&self, j: usize) -> i32 {
+        self.join_turns[j]
     }
 
     /// The development of patch `f`.
@@ -615,7 +781,8 @@ impl Flattening {
         self.maps[f].against
     }
 
-    /// The largest strain of the flattening: zero, because every patch is unrolled.
+    /// The largest strain of the flattening, as the largest relative change of a length from the patches to the flat:
+    /// zero, because every patch is unrolled.
     pub fn largest_strain(&self) -> f64 {
         0.0
     }
