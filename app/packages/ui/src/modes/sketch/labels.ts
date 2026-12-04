@@ -1,7 +1,9 @@
 // The texts of the sketch in a language: the names of the kinds of constraints, and the values of dimensions with their
-// units, which the sketch painter writes.
+// units, which the sketch painter writes; and what the status line says of the flat of a Surface Sketch.
 import { displayValue } from '../../features/expression';
-import { formatTurn, type Locale, type MessageKey, translate } from '../../i18n/i18n';
+import type { Revived, SurfaceSketchView } from '@purrametric/protocol';
+
+import { formatTurn, type Locale, type MessageKey, pluralKey, translate } from '../../i18n/i18n';
 import { unitOf, type ValueConstraint } from './dimensions';
 import type { ViewConstraint } from './sketch-model';
 import type { SketchLabels } from './painter';
@@ -92,4 +94,25 @@ export function sketchLabels(locale: Locale): SketchLabels {
     workPlane: (plane) => translate(locale, `sketch.workPlane.${plane}`),
     turn: (turn) => formatTurn(locale, turn),
   };
+}
+
+/** The relative change of a length as a percentage. */
+const PERCENT = 100;
+
+/**
+ * What the flat of a Surface Sketch is, for the status line: how many Faces it lays out, whether every length on them is
+ * true in the flat or by how much the lengths change at most, and whether it goes around.
+ *
+ * # Preconditions
+ * None.
+ */
+export function flatStatus(locale: Locale, surface: Revived<SurfaceSketchView>): string {
+  const faces = translate(locale, pluralKey(locale, 'sketch.flat.faces', surface.faceCount), {
+    count: surface.faceCount,
+  });
+  const flat =
+    surface.largestStrain === null
+      ? translate(locale, 'sketch.flat.true', { faces })
+      : translate(locale, 'sketch.flat.strained', { faces, percent: surface.largestStrain * PERCENT });
+  return surface.goesAround ? translate(locale, 'sketch.flat.around', { flat }) : flat;
 }

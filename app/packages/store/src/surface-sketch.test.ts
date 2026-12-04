@@ -46,13 +46,13 @@ function sketchWith(surface: Revived<SurfaceSketchView> | null): Revived<SketchV
 describe('keptFlat', () => {
   it('keeps nothing of a sketch in a plane, or of a reply that does not lay the Faces', () => {
     expect(keptFlat(sketchWith(null))).toBeNull();
-    const surface = { laid: null, turns: [], cut: null, faceCount: 1, largestStrain: 0, goesAround: true };
+    const surface = { laid: null, turns: [], cut: null, faceCount: 1, largestStrain: null, goesAround: true };
     expect(keptFlat(sketchWith(surface))).toBeNull();
   });
 
   it('keeps the laid Faces in arrays of their own, apart from the envelope', () => {
     const laid = laidInEnvelope();
-    const surface = { laid, turns: [], cut: null, faceCount: 1, largestStrain: 0, goesAround: false };
+    const surface = { laid, turns: [], cut: null, faceCount: 1, largestStrain: null, goesAround: false };
     const sketch = sketchWith(surface);
     const kept = keptFlat(sketch)?.laid;
     expect(keptFlat(sketch)?.frame).toBe(sketch.frame);

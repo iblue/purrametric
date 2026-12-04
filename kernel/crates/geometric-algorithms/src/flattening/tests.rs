@@ -146,7 +146,7 @@ fn a_rectangle_of_a_plane_lies_flat_as_it_is() {
         );
     }
     assert!((flat.extent().diagonal() - pm_numerics::sqrt(20.0)).abs() < 1e-12);
-    assert_eq!(flat.largest_strain(), 0.0);
+    assert_eq!(flat.largest_strain(), None, "an unrolled patch keeps every length");
 }
 
 #[test]

@@ -980,8 +980,9 @@ pub struct SurfaceSketchView {
     pub cut: Option<[[f64; 2]; 2]>,
     /// The number of Faces of the sketch.
     pub face_count: u32,
-    /// The largest relative change of a length from the Faces to the flat: 0 where every length is true.
-    pub largest_strain: f64,
+    /// The largest relative change of a length from the Faces to the flat; none where every length is true by
+    /// construction (every Face is unrolled).
+    pub largest_strain: Option<f64>,
     /// Whether the flat goes around: the Faces form a band, and the flat repeats in turns.
     pub goes_around: bool,
 }

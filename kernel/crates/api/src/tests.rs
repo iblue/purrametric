@@ -9937,7 +9937,7 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
     let (opened, _) = sketch(body);
     let surface = opened.surface.as_ref().expect("a Surface Sketch adds its Faces");
     assert_eq!((surface.face_count, surface.goes_around), (1, true));
-    assert_eq!(surface.largest_strain, 0.0, "a cylinder unrolls");
+    assert_eq!(surface.largest_strain, None, "a cylinder unrolls");
     let laid = surface
         .laid
         .as_ref()

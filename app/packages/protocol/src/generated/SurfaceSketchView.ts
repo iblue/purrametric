@@ -27,9 +27,10 @@ cut: [[number, number], [number, number]] | null,
  */
 faceCount: number, 
 /**
- * The largest relative change of a length from the Faces to the flat: 0 where every length is true.
+ * The largest relative change of a length from the Faces to the flat; none where every length is true by
+ * construction (every Face is unrolled).
  */
-largestStrain: number, 
+largestStrain: number | null, 
 /**
  * Whether the flat goes around: the Faces form a band, and the flat repeats in turns.
  */

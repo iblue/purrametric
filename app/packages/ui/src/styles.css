@@ -1226,6 +1226,9 @@ button {
 .st-sketch.status-under {
   color: #1d5fd1;
 }
+.st-flat {
+  white-space: nowrap;
+}
 .st-units {
   font-weight: 600;
 }

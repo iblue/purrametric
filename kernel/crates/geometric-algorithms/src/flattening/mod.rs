@@ -781,10 +781,10 @@ impl Flattening {
         self.maps[f].against
     }
 
-    /// The largest strain of the flattening, as the largest relative change of a length from the patches to the flat:
-    /// zero, because every patch is unrolled.
-    pub fn largest_strain(&self) -> f64 {
-        0.0
+    /// The largest strain of the flattening, as the largest relative change of a length from the patches to the flat;
+    /// none where every length is true by construction, as it is here: every patch is unrolled.
+    pub fn largest_strain(&self) -> Option<f64> {
+        None
     }
 
     /// Φ_f: the point of the flat at the parameters `uv` of patch `f`, on the turn their period copy puts it.

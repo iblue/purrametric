@@ -74,6 +74,22 @@ export function formatNumber(locale: Locale, value: number): string {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: DISPLAY_FRACTION_DIGITS }).format(value);
 }
 
+/** The stem of the keys of a text that has a form for one and a form for every other count (`.one`, `.other`). */
+export type PluralKey = {
+  [K in MessageKey]: K extends `${infer Stem}.one` ? (`${Stem}.other` extends MessageKey ? Stem : never) : never;
+}[MessageKey];
+
+/**
+ * The key of the form of a text for a count in a language: the form for one where the language says one, the form for
+ * every other count otherwise. The languages of the UI tell no other forms apart.
+ *
+ * # Preconditions
+ * None.
+ */
+export function pluralKey(locale: Locale, stem: PluralKey, count: number): MessageKey {
+  return new Intl.PluralRules(locale).select(count) === 'one' ? `${stem}.one` : `${stem}.other`;
+}
+
 /**
  * Formats a number of turns of the flat of a Surface Sketch for a language, with its sign as the label of a turn shows
  * it (e.g. +1, −1).

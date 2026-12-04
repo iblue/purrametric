@@ -177,7 +177,7 @@ export const SURFACE_SKETCH: Revived<SketchView> = {
     ],
     cut: null,
     faceCount: 1,
-    largestStrain: 0,
+    largestStrain: null,
     goesAround: true,
   },
 };
@@ -200,7 +200,7 @@ export const ROUND_SKETCH: Revived<SketchView> = {
     ],
     cut: null,
     faceCount: 1,
-    largestStrain: 0,
+    largestStrain: null,
     goesAround: true,
   },
 };

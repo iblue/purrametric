@@ -10,6 +10,7 @@ import {
   formatTime,
   formatTurn,
   isMessageKey,
+  pluralKey,
   listMessage,
   listText,
   LOCALES,
@@ -512,5 +513,23 @@ describe('listText', () => {
     expect(listText('en', ['A', 'B'])).toBe('A and B');
     expect(listText('en', ['A'])).toBe('A');
     expect(listText('en', [])).toBe('');
+  });
+});
+
+describe('pluralKey', () => {
+  it('takes the form for one where the language says one, and the other form for every other count', () => {
+    for (const locale of LOCALES) {
+      expect(pluralKey(locale, 'sketch.flat.faces', 1)).toBe('sketch.flat.faces.one');
+      for (const count of [0, 2, 21, 1.5]) {
+        expect(pluralKey(locale, 'sketch.flat.faces', count)).toBe('sketch.flat.faces.other');
+      }
+    }
+  });
+
+  it('has both forms in every language', () => {
+    for (const locale of LOCALES) {
+      expect(DICTIONARIES[locale]['sketch.flat.faces.one']).toContain('{count}');
+      expect(DICTIONARIES[locale]['sketch.flat.faces.other']).toContain('{count}');
+    }
   });
 });

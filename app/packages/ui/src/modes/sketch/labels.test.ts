@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { translate } from '../../i18n/i18n';
-import { constraintKindKey, sketchLabels } from './labels';
+import { constraintKindKey, flatStatus, sketchLabels } from './labels';
 
 describe('sketchLabels', () => {
   const labels = sketchLabels('en');
@@ -35,6 +35,36 @@ describe('constraintKindKey', () => {
     expect(constraintKindKey({ type: 'pointLineDistance', point: 1, line: 2, value: 3 })).toBe('constraint.distance');
     expect(constraintKindKey({ type: 'horizontalDistance', a: 1, b: 2, value: 3 })).toBe(
       'constraint.horizontalDistance',
+    );
+  });
+});
+
+describe('flatStatus', () => {
+  const flat = { laid: null, turns: [], cut: null, faceCount: 3, largestStrain: null, goesAround: false };
+
+  it('counts the Faces and says that every length is true where they unroll', () => {
+    expect(flatStatus('en', flat)).toBe('3 faces · lengths true');
+    expect(flatStatus('de', flat)).toBe('3 Flächen · Längen wahr');
+  });
+
+  it('writes one Face in the form for one', () => {
+    expect(flatStatus('en', { ...flat, faceCount: 1 })).toBe('1 face · lengths true');
+    expect(flatStatus('de', { ...flat, faceCount: 1 })).toBe('1 Fläche · Längen wahr');
+  });
+
+  it('says by how much the lengths change at most, as a percentage in the numbers of the language', () => {
+    expect(flatStatus('en', { ...flat, largestStrain: 0.024 })).toBe(
+      '3 faces · lengths change by up to 2.4 % in the flat',
+    );
+    expect(flatStatus('de', { ...flat, largestStrain: 0.024 })).toBe(
+      '3 Flächen · Längen ändern sich in der Abwicklung um bis zu 2,4 %',
+    );
+  });
+
+  it('adds that the flat goes around where the Faces form a band', () => {
+    expect(flatStatus('en', { ...flat, goesAround: true })).toBe('3 faces · lengths true · goes around');
+    expect(flatStatus('de', { ...flat, faceCount: 1, goesAround: true })).toBe(
+      '1 Fläche · Längen wahr · läuft ringsum',
     );
   });
 });
