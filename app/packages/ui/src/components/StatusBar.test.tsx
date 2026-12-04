@@ -61,7 +61,17 @@ describe('the status bar', () => {
   });
 
   it('says by how much the lengths change where the flat strains them', async () => {
-    const { container } = await openSketch(onFaces({ ...BAND, faceCount: 1, largestStrain: 0.024, goesAround: false }));
+    const { container } = await openSketch(
+      onFaces({ ...BAND, faceCount: 1, largestStrain: 0.024, largestAngleChange: 0, goesAround: false }),
+    );
     expect(container.querySelector('.st-flat')?.textContent).toBe('1 face · lengths change by up to 2.4 % in the flat');
+  });
+
+  it('adds by how much the angles change where the flat changes them', async () => {
+    const strained = { ...BAND, faceCount: 3, largestStrain: 0.024, largestAngleChange: 0.0227, goesAround: false };
+    const { container } = await openSketch(onFaces(strained));
+    expect(container.querySelector('.st-flat')?.textContent).toBe(
+      '3 faces · lengths change by up to 2.4 %, angles by up to 1.3° in the flat',
+    );
   });
 });

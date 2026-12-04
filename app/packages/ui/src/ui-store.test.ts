@@ -96,13 +96,13 @@ describe('shadowsShown', () => {
 
   it('is the share of the flat while the shadows fade or rest there', () => {
     for (const shadows of [0, 0.4, 1]) {
-      const unwrapped: Unwrapped = { camera, shown: { kind: 'flat', shadows, fading: 'in' } };
+      const unwrapped: Unwrapped = { camera, shown: { kind: 'flat', shadows, fading: 'in' }, strain: null };
       expect(shadowsShown(unwrapped)).toBe(shadows);
     }
   });
 
   it('is whole wrapped and while the Faces move', () => {
     expect(shadowsShown(null)).toBe(1);
-    expect(shadowsShown({ camera, shown: { kind: 'moving', toward: 'flat', stage: null } })).toBe(1);
+    expect(shadowsShown({ camera, shown: { kind: 'moving', toward: 'flat', stage: null }, strain: null })).toBe(1);
   });
 });

@@ -277,6 +277,25 @@ export const SURFACE_HEIGHT = 2;
  * plane y = 0 with x along the flat and z along its height, and the turns −1 and +1 beside it.
  */
 export function surfaceSketchAnswer(request: Request): ScriptedAnswer {
+  return surfaceSketchOf(request, false);
+}
+
+/** The largest relative change of a length in the flat of `strainedSurfaceSketchAnswer`. */
+export const STRAINED_LENGTHS = 0.024;
+
+/** The largest change of an angle in the flat of `strainedSurfaceSketchAnswer`, in radians. */
+export const STRAINED_ANGLES = 0.0227;
+
+/** The changes of the flat of `strainedSurfaceSketchAnswer` at the four corners of its Face: length, angle. */
+export const STRAINED_CHANGES = [0, 0, 0.012, 0.01, STRAINED_LENGTHS, STRAINED_ANGLES, 0, 0] as const;
+
+/** As `surfaceSketchAnswer`, but the flat strains the Face: the largest changes are those above, at its corners. */
+export function strainedSurfaceSketchAnswer(request: Request): ScriptedAnswer {
+  return surfaceSketchOf(request, true);
+}
+
+/** The answer of `surfaceSketchAnswer` for the Face unrolled, or strained by the flat as given above. */
+function surfaceSketchOf(request: Request, strained: boolean): ScriptedAnswer {
   if (request.body.type === 'unwrapStage') {
     return surfaceStage(request.body.stage);
   }
@@ -296,7 +315,7 @@ export function surfaceSketchAnswer(request: Request): ScriptedAnswer {
         sideNormals: pack.f32(outward(6)),
         triangles: pack.u32([0, 1, 2, 0, 2, 3]),
         outline: [pack.u32([0, 1, 2, 3, 0])],
-        changes: pack.f32([0, 0, 0, 0, 0, 0, 0, 0]),
+        changes: pack.f32(strained ? STRAINED_CHANGES : [0, 0, 0, 0, 0, 0, 0, 0]),
       },
     ],
     joins: [],
@@ -313,8 +332,8 @@ export function surfaceSketchAnswer(request: Request): ScriptedAnswer {
     turns: [turn(0), turn(-1), turn(1)],
     cut: null,
     faceCount: 1,
-    largestStrain: null,
-    largestAngleChange: null,
+    largestStrain: strained ? STRAINED_LENGTHS : null,
+    largestAngleChange: strained ? STRAINED_ANGLES : null,
   };
   return {
     ...answered,

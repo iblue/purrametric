@@ -1,24 +1,38 @@
-// GLSL of the face analyses: zebra stripes (reflected or isophotes), draft analysis and curvature maps, each a variant
+// GLSL of the face analyses: zebra stripes (reflected or isophotes), draft analysis, curvature maps and the strain tint, each a variant
 // of one fragment shader compiled when the analysis is first shown. The faces are coloured flatly by the analysis and
 // shaded a little by the view, so that the shape stays readable; the section cuts and caps them as it does the shading.
 import { EMPHASIS_LEVELS } from '../../emphasis';
 import { CURVATURE_FLAT_LIMIT, CURVATURE_QUANTITIES } from '../curvature';
-import { CURVATURE_FLAT, CURVATURE_NONE, CURVATURE_RAMP, ZEBRA_DARK, ZEBRA_LIGHT } from '../palette';
+import { STRAIN_LEAST_LARGEST, STRAIN_QUANTITIES } from '../strain';
+import {
+  CURVATURE_FLAT,
+  CURVATURE_NONE,
+  CURVATURE_RAMP,
+  STRAIN_LARGEST,
+  STRAIN_NONE,
+  ZEBRA_DARK,
+  ZEBRA_LIGHT,
+} from '../palette';
 import { HEADER, SECTION, SECTION_CAP } from './common';
 import { FACE_OVERLAP, SURFACE_DEPTH } from './overlap';
 import { faceVertex, QUADRATIC_NORMAL, SURFACE_INPUTS } from './surface';
 
 /** The kinds of face analyses, each a variant of the shader. */
-export type AnalysisKind = 'zebra' | 'draft' | 'curvature';
+export type AnalysisKind = 'zebra' | 'draft' | 'curvature' | 'strain';
+
+/** Whether an analysis colours by values per corner (the curvature map and the strain tint). */
+export function hasCornerValues(kind: AnalysisKind): boolean {
+  return kind === 'curvature' || kind === 'strain';
+}
 
 /** A colour as a GLSL constant. */
 function glslColor([r, g, b]: readonly [number, number, number]): string {
   return `vec3(${r.toFixed(4)}, ${g.toFixed(4)}, ${b.toFixed(4)})`;
 }
 
-/** The vertex shader of an analysis: that of the faces, with the values of the corners for curvature maps. */
+/** The vertex shader of an analysis: that of the faces, with the values of the corners where it has them. */
 export function analysisVertex(kind: AnalysisKind): string {
-  return faceVertex(kind === 'curvature');
+  return faceVertex(hasCornerValues(kind));
 }
 
 /** The colouring of zebra stripes for the normal in world and in view coordinates. */
@@ -137,8 +151,37 @@ vec3 analysisColor(vec3 world, vec3 n) {
 }
 `;
 
+/** The colouring of the strain tint for the values of the corner (length, angle) and the shaded normal in view space. */
+const STRAIN = `
+in vec3 vValues;
+// The quantity (see the numbers below) and the change that shows fully.
+uniform int uQuantity;
+uniform float uLargest;
+const int QUANTITY_LENGTH = ${STRAIN_QUANTITIES.length};
+const int QUANTITY_ANGLE = ${STRAIN_QUANTITIES.angle};
+const vec3 UNTINTED = ${glslColor(STRAIN_NONE)};
+const vec3 LARGEST = ${glslColor(STRAIN_LARGEST)};
+// The least span the change is divided by: see strainPosition, which this mirrors.
+const float LEAST_LARGEST = ${STRAIN_LEAST_LARGEST.toExponential()};
+// The shading by the view: the share of the colour seen edge on, the rest growing towards facing the viewer.
+const float SHADE_EDGE_ON = 0.66;
+const float SHADE_FACING = 0.34;
+vec3 analysisColor(vec3 world, vec3 n) {
+  float shade = SHADE_EDGE_ON + SHADE_FACING * abs(n.z);
+  if (vValues.z < 0.5) return UNTINTED * shade;
+  float change = uQuantity == QUANTITY_ANGLE ? vValues.y : vValues.x;
+  float t = min(1.0, abs(change) / max(uLargest, LEAST_LARGEST));
+  return mix(UNTINTED, LARGEST, t) * shade;
+}
+`;
+
 /** The colouring of each kind. */
-const COLORING: Readonly<Record<AnalysisKind, string>> = { zebra: ZEBRA, draft: DRAFT, curvature: CURVATURE };
+const COLORING: Readonly<Record<AnalysisKind, string>> = {
+  zebra: ZEBRA,
+  draft: DRAFT,
+  curvature: CURVATURE,
+  strain: STRAIN,
+};
 
 /**
  * The fragment shader of an analysis: the colour of `analysisColor` for the quadratic normal (flipped on back faces,

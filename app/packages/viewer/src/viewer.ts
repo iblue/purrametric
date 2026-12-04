@@ -652,8 +652,9 @@ class ViewerImpl implements Viewer {
     }
     uploaded.rows = rows;
     uploaded.looks = looks;
-    // The values of a curvature map, expanded for the corners of the geometry.
-    const values = this.analysis?.kind === 'curvature' ? this.analysis.values : null;
+    // The values of a curvature map or strain tint, expanded for the corners of the geometry.
+    const values =
+      this.analysis?.kind === 'curvature' || this.analysis?.kind === 'strain' ? this.analysis.values : null;
     if (values !== null && (uploaded.values !== values || uploaded.geometry !== geometry)) {
       buffers.uploadValues(expandCornerValues(geometry, values), geometry.cornerCount);
       uploaded.values = values;

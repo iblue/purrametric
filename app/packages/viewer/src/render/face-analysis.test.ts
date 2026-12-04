@@ -7,10 +7,20 @@ import { cubeFrame } from '../testing/frames';
 import { near } from '../testing/matchers';
 import { CURVATURE_FLAT_LIMIT, curvaturePosition, curvatureValue } from './curvature';
 import { keepingValues, normalizedAnalysis } from './face-analysis';
-import { CURVATURE_RAMP, CURVATURE_RAMP_CSS, cssColor, DRAFT_CSS_COLORS, DRAFT_POSITIVE } from './palette';
+import {
+  CURVATURE_RAMP,
+  CURVATURE_RAMP_CSS,
+  cssColor,
+  DRAFT_CSS_COLORS,
+  DRAFT_POSITIVE,
+  STRAIN_LARGEST,
+  STRAIN_NONE,
+  STRAIN_RAMP_CSS,
+} from './palette';
 import { Renderer } from './renderer';
 import { analysisFragment } from './shaders/analysis';
 import { SURFACE_FRAGMENT } from './shaders/surface';
+import { STRAIN_LEAST_LARGEST, strainPosition } from './strain';
 
 /** A curvature map of the mean curvature with the given values. */
 function curvatureMap(values: ReadonlyMap<number, Float32Array>): FaceAnalysis {
@@ -48,6 +58,47 @@ describe('keepingValues', () => {
     const first = curvatureMap(new Map([[1, sphere]]));
     expect(keepingValues(null, first)).toBe(first);
     expect(keepingValues(draft, first)).toBe(first);
+  });
+});
+
+/** A strain tint of the given quantity with the given values. */
+function tint(map: ReadonlyMap<number, Float32Array>, quantity: 'length' | 'angle'): FaceAnalysis {
+  return { kind: 'strain', quantity, largest: 0.05, values: map };
+}
+
+describe('keepingValues of a strain tint', () => {
+  const values = new Float32Array(4);
+
+  it('keeps the values of a tint built anew around the same arrays, with the settings of the new one', () => {
+    const before = tint(new Map([[1, values]]), 'length');
+    const kept = keepingValues(before, tint(new Map([[1, values]]), 'angle'));
+    expect(kept.kind === 'strain' && kept.quantity).toBe('angle');
+    expect(kept.kind === 'strain' && before.kind === 'strain' && kept.values === before.values).toBe(true);
+  });
+
+  it('takes the new analysis where the values differ or the previous analysis is of another kind', () => {
+    const before = tint(new Map([[1, values]]), 'length');
+    const other = tint(new Map([[1, new Float32Array(4)]]), 'length');
+    expect(keepingValues(before, other)).toBe(other);
+    expect(keepingValues(curvatureMap(new Map([[1, values]])), before)).toBe(before);
+  });
+});
+
+describe('strainPosition', () => {
+  it('runs from 0 for no change to 1 for the largest, linearly in between', () => {
+    expect(strainPosition(0, 0.04)).toBe(0);
+    expect(strainPosition(0.01, 0.04)).toBeCloseTo(0.25);
+    expect(strainPosition(0.04, 0.04)).toBe(1);
+  });
+
+  it('does not tell the sign of a change and stays at 1 beyond the largest', () => {
+    expect(strainPosition(-0.01, 0.04)).toBe(strainPosition(0.01, 0.04));
+    expect(strainPosition(0.5, 0.04)).toBe(1);
+  });
+
+  it('shows no tint for no change even when the largest is 0', () => {
+    expect(strainPosition(0, 0)).toBe(0);
+    expect(strainPosition(STRAIN_LEAST_LARGEST, 0)).toBe(1);
   });
 });
 
@@ -98,6 +149,7 @@ describe('the colours of the analyses', () => {
   it('gives the legends the colours the shader draws', () => {
     expect(CURVATURE_RAMP_CSS).toEqual(CURVATURE_RAMP.map((c) => cssColor(c)));
     expect(DRAFT_CSS_COLORS.positive).toBe(cssColor(DRAFT_POSITIVE));
+    expect(STRAIN_RAMP_CSS).toEqual([cssColor(STRAIN_NONE), cssColor(STRAIN_LARGEST)]);
   });
 });
 

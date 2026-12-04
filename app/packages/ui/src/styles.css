@@ -1775,6 +1775,22 @@ p.evaluate-legend {
   width: 14px;
   height: 14px;
 }
+/* The legend of the strain tint, at the foot of the view. */
+.strain-legend {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  width: 160px;
+  margin: 0;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 6px;
+  font-size: 12px;
+}
 .debug-panel {
   display: flex;
   flex-direction: column;

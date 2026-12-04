@@ -30,12 +30,15 @@ describe('faceVertex', () => {
 });
 
 describe('the shaders of the analyses', () => {
-  it('give each kind its colouring, and only curvature maps the values of the corners', () => {
+  it('give each kind its colouring, and only curvature maps and the strain tint the values of the corners', () => {
     expect(analysisVertex('curvature')).toContain('aValues');
     expect(analysisVertex('zebra')).not.toContain('aValues');
     expect(analysisFragment('zebra')).toContain('uStripes');
     expect(analysisFragment('draft')).toContain('uPull');
     expect(analysisFragment('curvature')).toContain('in vec3 vValues');
     expect(analysisFragment('draft')).not.toContain('uStripes');
+    expect(analysisVertex('strain')).toContain('aValues');
+    expect(analysisFragment('strain')).toContain('uLargest');
+    expect(analysisFragment('strain')).toContain('in vec3 vValues');
   });
 });

@@ -352,8 +352,29 @@ export interface CurvatureAnalysis {
   readonly values: ReadonlyMap<NameId, Float32Array>;
 }
 
+/** What the strain tint shows: the relative change of a length, or the change of an angle (radians). */
+export type StrainQuantity = 'length' | 'angle';
+
+/**
+ * Strain tint: the faces of a Surface Sketch laid flat, coloured by how much the flat changes them, from no change
+ * (`STRAIN_RAMP_CSS` first) to `largest` (last) and beyond it (see `strainPosition`), the changes interpolated over the
+ * triangles. Faces without values are drawn untinted.
+ */
+export interface StrainAnalysis {
+  readonly kind: 'strain';
+  readonly quantity: StrainQuantity;
+  /** The change that the tint shows fully, in the unit of the quantity. Invariant: finite and positive. */
+  readonly largest: number;
+  /**
+   * The changes at the points of each face's mesh, by face name: two floats per point, the relative change of a length
+   * and the change of an angle in radians, in the order of the points of the mesh the viewer shows. A face whose
+   * values do not match its mesh is shown without values.
+   */
+  readonly values: ReadonlyMap<NameId, Float32Array>;
+}
+
 /** An analysis that colours the faces, one at a time. */
-export type FaceAnalysis = ZebraAnalysis | DraftAnalysis | CurvatureAnalysis;
+export type FaceAnalysis = ZebraAnalysis | DraftAnalysis | CurvatureAnalysis | StrainAnalysis;
 
 /** How the marks of an analysis are drawn. */
 export interface MarkStyle {
@@ -749,7 +770,9 @@ export {
   ORIGIN_COLOR,
   parseCssHexColor,
   REGION_FILL_CSS,
+  STRAIN_RAMP_CSS,
 } from './render/palette';
+export { strainPosition } from './render/strain';
 export { CURVATURE_FLAT_LIMIT, curvaturePosition, curvatureValue } from './render/curvature';
 export {
   DEFAULT_BUILD_DIRECTION,

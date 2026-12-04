@@ -237,7 +237,7 @@ describe('withRegions', () => {
 
 describe('facesOfSurfaceSketch', () => {
   const camera = { orientation: [0, 0, 0, 1], target: [0, 0, 0], height: 10 } as const;
-  const shown = (s: Unwrapped['shown']): Unwrapped => ({ camera, shown: s });
+  const shown = (s: Unwrapped['shown']): Unwrapped => ({ camera, shown: s, strain: null });
 
   it('shows the Faces wrapped at rest on the model and flat at rest in the flat, fading or not', () => {
     expect(facesOfSurfaceSketch(null)).toBe('wrapped');

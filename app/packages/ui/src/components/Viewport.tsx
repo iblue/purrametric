@@ -50,6 +50,7 @@ import { useShownDebugValues } from './debug-values';
 import { DimensionEditor } from './DimensionEditor';
 import { commandAction } from './PageHeader';
 import { RequestLog } from './RequestLog';
+import { StrainLegend } from './StrainLegend';
 import { Toasts } from './Toasts';
 import { useCommandContext } from './use-commands';
 import { useViewSelector, ViewSelectorTag } from './ViewSelector';
@@ -742,6 +743,7 @@ export function Viewport() {
       {unavailable && <div className="viewport-missing">{t('viewport.unavailable')}</div>}
       <Hud />
       <ShownAnalyses />
+      <StrainLegend />
       <SketchComb />
       <Confirm />
       <ConnectionBanner />

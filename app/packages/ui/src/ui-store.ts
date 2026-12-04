@@ -2,6 +2,7 @@
 // sketcher's tool, the active selection field of a page, menus, editors and dialogs. Nothing here is sent to the
 // kernel.
 import type { BasePlane, NameId, Revived, UnwrapStageView } from '@purrametric/protocol';
+import type { StrainQuantity } from '@purrametric/viewer/api';
 import type { Held, SafeStorage } from '@purrametric/store';
 import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, StandardView, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -121,6 +122,11 @@ export interface Unwrapped {
   readonly camera: CameraState;
   /** What the view shows of the Faces now. */
   readonly shown: UnwrapShown;
+  /**
+   * What the strain tint shows on the Faces in the flat (see `StrainQuantity`), or none: no tint, as Unwrap starts.
+   * The tint is shown only while the Faces are at rest in the flat.
+   */
+  readonly strain: StrainQuantity | null;
 }
 
 /** What the view shows of the Faces of a Surface Sketch that is not at rest on them (see `Unwrapped`). */

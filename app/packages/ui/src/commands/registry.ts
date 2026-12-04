@@ -33,6 +33,7 @@ import {
   raiseDegreeOps,
 } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
+import { flatChangesSomething } from '../modes/sketch/strain-tint';
 import type { SketchToolId } from '../modes/sketch/tools';
 import {
   changeEvaluateSettings,
@@ -129,6 +130,18 @@ function inPlaneInSpace(context: CommandContext): boolean {
 /** Whether a Surface Sketch is open whose Faces the kernel laid flat: it can be drawn wrapped and unwrapped. */
 function inSurfaceSketch(context: CommandContext): boolean {
   return inSketch(context) && context.state.sketch?.surface != null && context.state.flat !== null;
+}
+
+/**
+ * Whether the strain tint is offered: a Surface Sketch is open whose flat changes lengths (see `strainTintOffered` of
+ * the sketch module) and its Faces are at rest in the flat, where the tint is shown.
+ */
+function strainTintOffered(context: CommandContext): boolean {
+  return (
+    inSurfaceSketch(context) &&
+    flatChangesSomething(context.state.sketch?.surface) &&
+    context.uiState.unwrapped?.shown.kind === 'flat'
+  );
 }
 
 /** Whether a sketch is open in whose space a tool or a constraint kind exists, by the sets of the space. */
@@ -399,7 +412,9 @@ const SKETCH_COMMANDS: readonly Command[] = [
     enabled: (context) => inSurfaceSketch(context) && context.uiState.unwrapped === null && context.viewer !== null,
     run({ ui, viewer }) {
       if (viewer) {
-        ui.setState({ unwrapped: { camera: viewer.camera(), shown: { kind: 'moving', toward: 'flat', stage: null } } });
+        ui.setState({
+          unwrapped: { camera: viewer.camera(), shown: { kind: 'moving', toward: 'flat', stage: null }, strain: null },
+        });
       }
     },
   }),
@@ -419,6 +434,34 @@ const SKETCH_COMMANDS: readonly Command[] = [
         ui.setState({
           unwrapped: { ...unwrapped, shown: { kind: 'flat', shadows: unwrapped.shown.shadows, fading: 'out' } },
         });
+      }
+    },
+  }),
+  command({
+    id: 'strainTint',
+    icon: 'strainTint',
+    label: 'command.strainTint',
+    tip: 'tip.strainTint',
+    enabled: strainTintOffered,
+    active: ({ uiState }) => uiState.unwrapped?.strain != null,
+    run({ ui }) {
+      const { unwrapped } = ui.getState();
+      if (unwrapped) {
+        ui.setState({ unwrapped: { ...unwrapped, strain: unwrapped.strain === null ? 'length' : null } });
+      }
+    },
+  }),
+  command({
+    id: 'strainTintAngles',
+    icon: 'strainTintAngles',
+    label: 'command.strainTintAngles',
+    tip: 'tip.strainTintAngles',
+    enabled: (context) => strainTintOffered(context) && context.uiState.unwrapped?.strain != null,
+    active: ({ uiState }) => uiState.unwrapped?.strain === 'angle',
+    run({ ui }) {
+      const { unwrapped } = ui.getState();
+      if (unwrapped?.strain != null) {
+        ui.setState({ unwrapped: { ...unwrapped, strain: unwrapped.strain === 'angle' ? 'length' : 'angle' } });
       }
     },
   }),
@@ -1052,6 +1095,8 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'construction',
     'unwrap',
     'wrap',
+    'strainTint',
+    'strainTintAngles',
     'grid',
     'angleRaster',
     'sketchComb',

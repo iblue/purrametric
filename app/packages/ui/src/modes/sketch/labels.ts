@@ -2,11 +2,13 @@
 // units, which the sketch painter writes; and what the status line says of the flat of a Surface Sketch.
 import { displayValue } from '../../features/expression';
 import type { Revived, SurfaceSketchView } from '@purrametric/protocol';
+import type { StrainQuantity } from '@purrametric/viewer/api';
 
 import { formatTurn, type Locale, type MessageKey, pluralKey, translate } from '../../i18n/i18n';
 import { unitOf, type ValueConstraint } from './dimensions';
 import type { ViewConstraint } from './sketch-model';
 import type { SketchLabels } from './painter';
+import { largestChange } from './strain-tint';
 
 /**
  * The key of the name of a constraint's kind, e.g. `Tangent` or `Radius`: the label of the command that adds it, where
@@ -96,12 +98,10 @@ export function sketchLabels(locale: Locale): SketchLabels {
   };
 }
 
-/** The relative change of a length as a percentage. */
-const PERCENT = 100;
-
 /**
  * What the flat of a Surface Sketch is, for the status line: how many Faces it lays out, whether every length on them is
- * true in the flat or by how much the lengths change at most, and whether it goes around.
+ * true in the flat or by how much the lengths change at most and, where the flat changes angles, the angles, and
+ * whether it goes around.
  *
  * # Preconditions
  * None.
@@ -110,9 +110,25 @@ export function flatStatus(locale: Locale, surface: Revived<SurfaceSketchView>):
   const faces = translate(locale, pluralKey(locale, 'sketch.flat.faces', surface.faceCount), {
     count: surface.faceCount,
   });
+  const percent = surface.largestStrain === null ? null : displayValue('percent', surface.largestStrain);
+  const angles = largestChange(surface, 'angle');
   const flat =
-    surface.largestStrain === null
+    percent === null
       ? translate(locale, 'sketch.flat.true', { faces })
-      : translate(locale, 'sketch.flat.strained', { faces, percent: surface.largestStrain * PERCENT });
+      : angles === null
+        ? translate(locale, 'sketch.flat.strained', { faces, percent })
+        : translate(locale, 'sketch.flat.strainedAngles', { faces, percent, degrees: displayValue('angle', angles) });
   return surface.goesAround ? translate(locale, 'sketch.flat.around', { flat }) : flat;
+}
+
+/**
+ * The largest change the strain tint shows fully, for its legend: a percentage for lengths, degrees for angles.
+ *
+ * # Preconditions
+ * None.
+ */
+export function strainLegendMark(locale: Locale, quantity: StrainQuantity, largest: number): string {
+  return translate(locale, `strain.largest.${quantity}`, {
+    value: displayValue(quantity === 'length' ? 'percent' : 'angle', largest),
+  });
 }

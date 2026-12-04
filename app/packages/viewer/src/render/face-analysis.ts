@@ -1,4 +1,4 @@
-// The face analyses (zebra stripes, draft analysis, curvature maps): the drawing of the faces in an analysis with the
+// The face analyses (zebra stripes, draft analysis, curvature maps, strain tint): the drawing of the faces in an analysis with the
 // variant of its kind, compiled when the analysis is first shown.
 import type { FaceAnalysis, Vec3 } from '../api';
 import { check } from '../bug';
@@ -14,7 +14,8 @@ import { bindTexture } from './gl/resources';
 import type { CornerValueBuffer } from './gpu-buffers';
 import { ANALYSIS_TINT_WEIGHT, CAP_COLOR, DRAFT_NEEDED, DRAFT_NEGATIVE, DRAFT_POSITIVE, FACE_TINT } from './palette';
 import { CURVATURE_QUANTITIES } from './curvature';
-import { analysisFragment, analysisVertex } from './shaders/analysis';
+import { analysisFragment, analysisVertex, hasCornerValues } from './shaders/analysis';
+import { STRAIN_QUANTITIES } from './strain';
 import { UNIT_SLOT_STATES, unbindTextures } from './texture-units';
 
 /** A direction of an analysis as a unit vector. */
@@ -40,21 +41,27 @@ export function normalizedAnalysis(analysis: FaceAnalysis): FaceAnalysis {
     case 'draft':
       return { ...analysis, pull: unit(analysis.pull) };
     case 'curvature':
+    case 'strain':
       return analysis;
   }
 }
 
 /**
- * The analysis `next`, as a curvature map with the values of `previous` where both are curvature maps whose values are
- * the same arrays by face: so that a map the UI builds anew around the same values (e.g. on every change of the hover)
- * keeps the values the viewer expanded and uploaded for it, which it compares by identity. Any other analysis is
- * `next` itself.
+ * The analysis `next`, with the values of `previous` where both are analyses of the same kind with values (curvature map
+ * or strain tint) whose values are the same arrays by face: so that an analysis the UI builds anew around the same
+ * values (e.g. on every change of the hover) keeps the values the viewer expanded and uploaded for it, which it
+ * compares by identity. Any other analysis is `next` itself.
  *
  * # Cost
  * O(f) for the f faces with values.
  */
 export function keepingValues(previous: FaceAnalysis | null, next: FaceAnalysis): FaceAnalysis {
-  if (previous?.kind !== 'curvature' || next.kind !== 'curvature' || previous.values === next.values) {
+  if (
+    (previous?.kind !== 'curvature' && previous?.kind !== 'strain') ||
+    previous.kind !== next.kind ||
+    !('values' in next) ||
+    previous.values === next.values
+  ) {
     return next;
   }
   const before = previous.values;
@@ -91,6 +98,7 @@ type AnalysisUniforms =
   | 'uQuantity'
   | 'uRange'
   | 'uBands'
+  | 'uLargest'
   | OverlapUniforms;
 
 const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
@@ -115,6 +123,7 @@ const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
   'uQuantity',
   'uRange',
   'uBands',
+  'uLargest',
   ...OVERLAP_UNIFORMS,
 ];
 
@@ -134,7 +143,7 @@ export class FaceAnalysisShading {
     programs: ProgramCache,
   ) {
     this.variants = new ProgramVariants(programs, (kind) => {
-      check(kind === 'zebra' || kind === 'draft' || kind === 'curvature', `no analysis ${kind}`);
+      check(kind === 'zebra' || kind === 'draft' || kind === 'curvature' || kind === 'strain', `no analysis ${kind}`);
       return { vertex: analysisVertex(kind), fragment: analysisFragment(kind), uniforms: ANALYSIS_UNIFORMS };
     });
   }
@@ -194,13 +203,17 @@ export class FaceAnalysisShading {
         gl.uniform2f(u.uRange, analysis.range.min, analysis.range.max);
         gl.uniform1f(u.uBands, analysis.bands);
         break;
+      case 'strain':
+        gl.uniform1i(u.uQuantity, STRAIN_QUANTITIES[analysis.quantity]);
+        gl.uniform1f(u.uLargest, analysis.largest);
+        break;
     }
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, faces.buffers.states.texture);
     gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
     bindOverlap(gl, u, view, overlap);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
-    if (analysis.kind === 'curvature') {
+    if (hasCornerValues(analysis.kind)) {
       faces.values.draw();
     } else {
       faces.buffers.faces.draw(gl.TRIANGLES);

@@ -12,6 +12,10 @@ import {
   renderShell,
   SURFACE_AROUND,
   SURFACE_HEIGHT,
+  STRAINED_ANGLES,
+  STRAINED_CHANGES,
+  STRAINED_LENGTHS,
+  strainedSurfaceSketchAnswer,
   surfaceSketchAnswer,
   ViewerDouble,
 } from '../../components/shell.fixture';
@@ -34,9 +38,9 @@ const PLANAR = 13;
 const LOOKED_FROM = { orientation: [0, 0.6, 0, 0.8], target: [1, 2, 3], height: 40 } as const;
 
 /** Opens the sketch of the test part as a Surface Sketch on the curved face, with a viewer double. */
-async function openSurfaceSketch() {
+async function openSurfaceSketch(answer: (request: Request) => ScriptedAnswer = surfaceSketchAnswer) {
   const viewer = new ViewerDouble();
-  const rendered = renderShell({ languages: ['en'], viewer, answer: surfaceSketchAnswer });
+  const rendered = renderShell({ languages: ['en'], viewer, answer });
   fireEvent.doubleClick(await screen.findByText(`${t('token.Sketch')} 1`));
   await waitFor(() => expect(rendered.app.store.getState().flat).not.toBeNull());
   const overlay = rendered.container.querySelector('canvas.overlay');
@@ -353,5 +357,90 @@ describe('the derivations of a Surface Sketch', () => {
     expect(transport.requestsOf('editSketch')[0]?.ops).toEqual([
       { type: 'derive', kind: { type: 'convert' }, sources: [CURVED], construction: false },
     ]);
+  });
+});
+
+/** Opens the strained sketch and unwraps it, so that its Faces rest in the flat. */
+async function unwrapped() {
+  const opened = await openSurfaceSketch(strainedSurfaceSketchAnswer);
+  await unwrap(opened.viewer, opened.environment);
+  return opened;
+}
+
+/** Whether the command of the button `label` is disabled. */
+function off(label: MessageKey): boolean {
+  return commandButton(label).hasAttribute('disabled');
+}
+
+describe('the strain tint of a Surface Sketch', () => {
+  it('is offered only in the flat of a strained sketch, and off until chosen', async () => {
+    const { viewer, environment } = await openSurfaceSketch(strainedSurfaceSketchAnswer);
+    // Wrapped, there is no flat to tint.
+    expect(off('command.strainTint')).toBe(true);
+    await unwrap(viewer, environment);
+    expect(off('command.strainTint')).toBe(false);
+    expect(off('command.strainTintAngles')).toBe(true);
+    expect(viewer.analysis).toBeNull();
+    expect(screen.queryByRole('figure', { name: t('strain.legend') })).toBeNull();
+  });
+
+  it('is not offered where the flat changes no length', async () => {
+    const { viewer, environment } = await openSurfaceSketch();
+    await unwrap(viewer, environment);
+    expect(off('command.strainTint')).toBe(true);
+  });
+
+  it('tints the Faces by the changes of lengths, scaled to the largest, with a legend that names it', async () => {
+    const { viewer } = await unwrapped();
+    fireEvent.click(commandButton('command.strainTint'));
+    await waitFor(() => expect(viewer.analysis?.kind).toBe('strain'));
+    expect(viewer.analysis).toEqual({
+      kind: 'strain',
+      quantity: 'length',
+      largest: STRAINED_LENGTHS,
+      values: new Map([[CURVED, new Float32Array(STRAINED_CHANGES)]]),
+    });
+    const legend = screen.getByRole('figure', { name: t('strain.legend') });
+    expect(legend.textContent).toContain(t('strain.legend.length'));
+    expect(legend.textContent).toContain('2.4 %');
+    expect(off('command.strainTintAngles')).toBe(false);
+  });
+
+  it('switches between lengths and angles, each scaled to its own largest change', async () => {
+    const { viewer } = await unwrapped();
+    fireEvent.click(commandButton('command.strainTint'));
+    fireEvent.click(commandButton('command.strainTintAngles'));
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'strain', quantity: 'angle' }));
+    expect(viewer.analysis).toMatchObject({ largest: STRAINED_ANGLES });
+    expect(screen.getByRole('figure', { name: t('strain.legend') }).textContent).toContain('1.3°');
+    fireEvent.click(commandButton('command.strainTintAngles'));
+    await waitFor(() => expect(viewer.analysis).toMatchObject({ quantity: 'length', largest: STRAINED_LENGTHS }));
+  });
+
+  it('is removed by turning it off', async () => {
+    const { viewer } = await unwrapped();
+    fireEvent.click(commandButton('command.strainTint'));
+    await waitFor(() => expect(viewer.analysis).not.toBeNull());
+    fireEvent.click(commandButton('command.strainTint'));
+    await waitFor(() => expect(viewer.analysis).toBeNull());
+    expect(screen.queryByRole('figure', { name: t('strain.legend') })).toBeNull();
+    expect(off('command.strainTintAngles')).toBe(true);
+  });
+
+  it('is off again after Wrap and Unwrap', async () => {
+    const { viewer, environment } = await unwrapped();
+    fireEvent.click(commandButton('command.strainTint'));
+    await waitFor(() => expect(viewer.analysis).not.toBeNull());
+    fireEvent.click(commandButton('command.wrap'));
+    environment.frame(0);
+    await frameShowing(environment, SHADOW_FADE_MS, () => expect(viewer.calls).toContain('turnTo'));
+    // Wrap moves the Faces back, and the tint with the flat is gone.
+    await frameShowing(environment, 0, () => expect(viewer.analysis).toBeNull());
+    await frameShowing(environment, UNWRAP_MOVE_MS / 2, () => expect(curvedPositions(viewer)).toEqual(atStage(0.5)));
+    await frameShowing(environment, UNWRAP_MOVE_MS / 2, () =>
+      expect(shownBase(viewer).faces.get(PLANAR)).toBeDefined(),
+    );
+    await unwrap(viewer, environment);
+    expect(viewer.analysis).toBeNull();
   });
 });

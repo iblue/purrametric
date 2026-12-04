@@ -40,7 +40,8 @@ function timed(refuses: (stage: number) => boolean = () => false) {
     await Promise.resolve();
   };
   const shown = () => ui.getState().unwrapped?.shown ?? null;
-  const start = (unwrapped: Unwrapped['shown']) => ui.setState({ unwrapped: { camera: CAMERA, shown: unwrapped } });
+  const start = (unwrapped: Unwrapped['shown']) =>
+    ui.setState({ unwrapped: { camera: CAMERA, shown: unwrapped, strain: null } });
   return { ui, environment, asked, answer, shown, start, motion };
 }
 

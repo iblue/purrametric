@@ -541,6 +541,17 @@ export const CURVATURE_FLAT_CSS = cssColor(CURVATURE_FLAT);
 export const CURVATURE_NONE_CSS = cssColor(CURVATURE_NONE);
 
 /**
+ * The colours of the strain tint of a Surface Sketch, from where the flat changes nothing to where it changes most:
+ * the blue-grey of a plain face, so that an unstrained place looks untinted, and a warm orange, so that the strain
+ * reads as a warning, apart from the hover, the selection and the error red.
+ */
+export const STRAIN_NONE: Vec3 = [0.74, 0.79, 0.86];
+export const STRAIN_LARGEST: Vec3 = [0.96, 0.5, 0.1];
+
+/** The CSS colours of the strain tint, from no change to the largest, for its legend. */
+export const STRAIN_RAMP_CSS: readonly string[] = [cssColor(STRAIN_NONE), cssColor(STRAIN_LARGEST)];
+
+/**
  * The CSS colour of a plain sketch region, for what the UI fills on the overlay, so that a region shows alike on the
  * overlay and in the view.
  */

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { translate } from '../../i18n/i18n';
-import { constraintKindKey, flatStatus, sketchLabels } from './labels';
+import { RADIANS_PER_DEGREE } from '../../features/expression';
+import { constraintKindKey, flatStatus, sketchLabels, strainLegendMark } from './labels';
 
 describe('sketchLabels', () => {
   const labels = sketchLabels('en');
@@ -61,11 +62,21 @@ describe('flatStatus', () => {
   });
 
   it('says by how much the lengths change at most, as a percentage in the numbers of the language', () => {
-    expect(flatStatus('en', { ...flat, largestStrain: 0.024 })).toBe(
+    expect(flatStatus('en', { ...flat, largestStrain: 0.024, largestAngleChange: 0 })).toBe(
       '3 faces · lengths change by up to 2.4 % in the flat',
     );
-    expect(flatStatus('de', { ...flat, largestStrain: 0.024 })).toBe(
+    expect(flatStatus('de', { ...flat, largestStrain: 0.024, largestAngleChange: 0 })).toBe(
       '3 Flächen · Längen ändern sich in der Abwicklung um bis zu 2,4 %',
+    );
+  });
+
+  it('adds by how much the angles change at most, in degrees, where the flat changes them', () => {
+    const strained = { ...flat, largestStrain: 0.024, largestAngleChange: 1.3 * RADIANS_PER_DEGREE };
+    expect(flatStatus('en', strained)).toBe(
+      '3 faces · lengths change by up to 2.4 %, angles by up to 1.3° in the flat',
+    );
+    expect(flatStatus('de', strained)).toBe(
+      '3 Flächen · Längen ändern sich in der Abwicklung um bis zu 2,4 %, Winkel um bis zu 1,3°',
     );
   });
 
@@ -74,5 +85,14 @@ describe('flatStatus', () => {
     expect(flatStatus('de', { ...flat, faceCount: 1, goesAround: true })).toBe(
       '1 Fläche · Längen wahr · läuft ringsum',
     );
+  });
+});
+
+describe('strainLegendMark', () => {
+  it('writes the largest change of lengths as a percentage and of angles in degrees, in the numbers of the language', () => {
+    expect(strainLegendMark('en', 'length', 0.024)).toBe('2.4 %');
+    expect(strainLegendMark('de', 'length', 0.024)).toBe('2,4 %');
+    expect(strainLegendMark('en', 'angle', 1.3 * RADIANS_PER_DEGREE)).toBe('1.3°');
+    expect(strainLegendMark('de', 'angle', 1.3 * RADIANS_PER_DEGREE)).toBe('1,3°');
   });
 });

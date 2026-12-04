@@ -151,6 +151,17 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M13.5 19.5H21V11H13.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
     `<path d="M18.5 5H9M11.5 2.5L9 5L11.5 7.5" stroke="${A}" stroke-width="${ACTION}"/>`,
+  // A sheet laid flat, tinted warm towards its right where the flat changes it most.
+  strainTint:
+    `<path d="M4 6H20V18H4Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M10 6H20V18H10Z" fill="${WARN_FILL}" stroke="none" opacity="0.55"/>` +
+    `<path d="M15 6H20V18H15Z" fill="${WARN_FILL}" stroke="none"/>` +
+    `<path d="M4 6H20V18H4Z" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  // The same sheet seen at a corner whose angle the flat changes: the corner with its angle, the change in the accent.
+  strainTintAngles:
+    `<path d="M4 18H20V6Z" fill="${WARN_FILL}" stroke="none" opacity="0.55"/>` +
+    `<path d="M4 18H20V6Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M13 18A9 9 0 0 1 11.4 13" stroke="${A}" stroke-width="${ACTION}"/>`,
   exitSketch:
     `<path d="M10.5 3L23.49 10.5L10.5 18L-2.49 10.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
     ` stroke-width="${OUTLINE}"/>` +

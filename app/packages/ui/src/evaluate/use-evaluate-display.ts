@@ -8,6 +8,7 @@ import { activeView, basePlanesOf, type EvaluationQuery, viewObjects } from '@pu
 import type { CurvatureAnalysis, FaceAnalysis, ValueRange, Viewer } from '@purrametric/viewer/api';
 import { useEffect, useMemo } from 'react';
 
+import { useStrainTint } from '../components/use-strain-tint';
 import { useAppState, useUi, useUiContext } from '../context';
 import { viewerSection } from './section';
 import { evaluatedView } from './views';
@@ -66,8 +67,18 @@ function useCurvatureMap(on: boolean): void {
   useEffect(() => () => void app.actions.evaluate('curvatureMap', null), [app]);
 }
 
-/** The analysis the viewer colours the faces with, from the settings and, for curvature, the kernel's map. */
+/**
+ * The analysis the viewer colours the faces with: the strain tint of an open Surface Sketch while it is shown, else
+ * the one of the Evaluate tools, from the settings and, for curvature, the kernel's map.
+ */
 function useFaceAnalysis(): FaceAnalysis | null {
+  const strain = useStrainTint();
+  const evaluated = useEvaluatedAnalysis();
+  return strain ?? evaluated;
+}
+
+/** The analysis of the Evaluate tools, none while none is on. */
+function useEvaluatedAnalysis(): FaceAnalysis | null {
   const kind = useUi((state) => state.faceAnalysis);
   const settings = useUi((state) => state.evaluateSettings);
   const map = useAppState((state) => state.evaluations.curvatureMap);
