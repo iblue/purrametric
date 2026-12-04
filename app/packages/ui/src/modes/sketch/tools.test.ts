@@ -1172,9 +1172,12 @@ describe('EXTEND_TOOL in space', () => {
   });
 });
 
+/** Picks of objects on the main turn. */
+const onMain = (...objects: number[]) => objects.map((object) => ({ name: object, turn: 0 }));
+
 /** The kernel's candidates of line 1000 from (0, 0) to (10, 0): its aligned and horizontal length. */
 const LINE_CANDIDATES: readonly Candidate[] = (['pointPointDistance', 'horizontalDistance'] as const).map((type) => ({
-  constraint: { type, a: 1, b: 2, value: 10 },
+  constraint: { type, a: name(1), b: name(2), value: 10 },
   dimension: {
     value: 10,
     geometry: { type: 'linear', a: [0, 0, 0], b: [10, 0, 0], axis: type === 'horizontalDistance' ? [1, 0, 0] : null },
@@ -1187,10 +1190,10 @@ describe('DIMENSION_TOOL', () => {
   it('asks the kernel what a pick allows, and shows what the pointer points at with its label there', () => {
     const { instance, effects } = run(DIMENSION_TOOL, [
       event('down', free(5, 0), curve(LINE_1)),
-      { type: 'candidates', picks: [LINE_1], candidates: LINE_CANDIDATES },
+      { type: 'candidates', picks: onMain(LINE_1), candidates: LINE_CANDIDATES },
       event('move', free(5, 4)),
     ]);
-    expect(effects).toEqual([{ type: 'measure', picks: [LINE_1] }]);
+    expect(effects).toEqual([{ type: 'measure', picks: onMain(LINE_1) }]);
     const preview = instance.preview(null);
     expect(preview.picked).toEqual([LINE_1]);
     expect(preview.dimension?.candidate.constraint.type).toBe('horizontalDistance');
@@ -1200,7 +1203,7 @@ describe('DIMENSION_TOOL', () => {
   it('places the dimension on a click beside the geometry and then opens the editor of its value', () => {
     const { instance, effects } = run(DIMENSION_TOOL, [
       event('down', free(5, 0), curve(LINE_1)),
-      { type: 'candidates', picks: [LINE_1], candidates: LINE_CANDIDATES },
+      { type: 'candidates', picks: onMain(LINE_1), candidates: LINE_CANDIDATES },
       event('move', free(12, 3)),
       event('down', free(12, 3)),
     ]);
@@ -1225,14 +1228,14 @@ describe('DIMENSION_TOOL', () => {
   it('takes a second pick and measures both, and places on any click after two picks', () => {
     const { effects } = run(DIMENSION_TOOL, [
       event('down', free(0, 5), point(3)),
-      { type: 'candidates', picks: [3], candidates: [] },
+      { type: 'candidates', picks: onMain(3), candidates: [] },
       event('down', free(5, 0), curve(LINE_1)),
-      { type: 'candidates', picks: [3, LINE_1], candidates: LINE_CANDIDATES.slice(0, 1) },
+      { type: 'candidates', picks: onMain(3, LINE_1), candidates: LINE_CANDIDATES.slice(0, 1) },
       event('down', free(20, 20), point(5)),
     ]);
     expect(effects.filter((e) => e.type === 'measure')).toEqual([
-      { type: 'measure', picks: [3] },
-      { type: 'measure', picks: [3, LINE_1] },
+      { type: 'measure', picks: onMain(3) },
+      { type: 'measure', picks: onMain(3, LINE_1) },
     ]);
     expect(batches(effects)).toHaveLength(1);
   });
@@ -1241,7 +1244,7 @@ describe('DIMENSION_TOOL', () => {
     const { instance, effects } = run(DIMENSION_TOOL, [
       event('down', free(5, 0), curve(LINE_1)),
       event('down', free(0, 5), point(3)),
-      { type: 'candidates', picks: [LINE_1], candidates: LINE_CANDIDATES },
+      { type: 'candidates', picks: onMain(LINE_1), candidates: LINE_CANDIDATES },
       event('down', free(30, 30)),
     ]);
     expect(instance.preview(null).dimension).toBeNull();
@@ -1254,7 +1257,7 @@ describe('DIMENSION_TOOL', () => {
       [event('down', free(3, 9), { kind: 'face', name: MODEL.face }), event('down', free(3, 9), curve(MODEL.line))],
       modelContext(),
     );
-    expect(effects).toEqual([{ type: 'measure', picks: [MODEL.line] }]);
+    expect(effects).toEqual([{ type: 'measure', picks: onMain(MODEL.line) }]);
   });
 
   it('drops its picks on escape, then leaves', () => {
@@ -1910,6 +1913,61 @@ describe('the tools on the turns of a Surface Sketch', () => {
     expect([second?.curve, second?.contact]).toEqual([
       turned(named(4), -1),
       { type: 'near', position: [-35, 5, 0], flip: DEFAULT_BRIDGE_END.flip },
+    ]);
+  });
+
+  it('picks an object for a dimension on the turn it is found on, and the same object on two turns twice', () => {
+    const { effects } = run(
+      DIMENSION_TOOL,
+      [event('down', free(10, 0), seenPoint(2, 0)), event('down', free(50, 0), seenPoint(2, 1))],
+      surfaceContext(),
+    );
+    expect(effects).toEqual([
+      { type: 'measure', picks: [{ name: 2, turn: 0 }] },
+      {
+        type: 'measure',
+        picks: [
+          { name: 2, turn: 0 },
+          { name: 2, turn: 1 },
+        ],
+      },
+    ]);
+    // The same object on the same turn is no second pick.
+    const again = run(
+      DIMENSION_TOOL,
+      [event('down', free(50, 0), seenPoint(2, 1)), event('down', free(50, 0), seenPoint(2, 1))],
+      surfaceContext(),
+    );
+    expect(again.effects.filter((effect) => effect.type === 'measure')).toHaveLength(1);
+  });
+
+  it('places a dimension across turns on the references the kernel gave it, with the copy on its turn', () => {
+    const across: Candidate = {
+      constraint: { type: 'pointPointDistance', a: named(2), b: turned(named(2), 1), value: 40 },
+      dimension: {
+        value: 40,
+        geometry: { type: 'linear', a: [10, 0, 0], b: [50, 0, 0], axis: null },
+        anchor: [30, 0, 0],
+        label: null,
+      },
+    };
+    const picks = [
+      { name: 2, turn: 0 },
+      { name: 2, turn: 1 },
+    ];
+    const { effects } = run(
+      DIMENSION_TOOL,
+      [
+        event('down', free(10, 0), seenPoint(2, 0)),
+        event('down', free(50, 0), seenPoint(2, 1)),
+        { type: 'candidates', picks, candidates: [across] },
+        event('down', free(30, 5)),
+      ],
+      surfaceContext(),
+    );
+    expect(batch(effects)).toEqual([
+      { type: 'addConstraint', constraint: across.constraint },
+      { type: 'setLabel', constraint: created(0), label: [0, 5, 0] },
     ]);
   });
 

@@ -20,6 +20,7 @@ import {
   type CapturedObject,
   type DebugInspection,
   type DimensionCandidate,
+  type DimensionPick,
   type FeatureEdit,
   type FeatureView,
   composeView,
@@ -371,10 +372,10 @@ export interface AppActions {
   /** Shows the open sketch as its history has it again, after a preview. */
   endSketchPreview(): Promise<SketchOpResult>;
   /**
-   * The dimensions one or two objects of the open sketch allow, measured by the kernel, in the order it offers them;
-   * none if the kernel refused or did not answer.
+   * The dimensions one or two objects of the open sketch allow, each picked on its turn of the flat of a Surface
+   * Sketch, measured by the kernel, in the order it offers them; none if the kernel refused or did not answer.
    */
-  dimensionCandidates(picks: readonly NameId[]): Promise<readonly Revived<DimensionCandidate>[] | null>;
+  dimensionCandidates(picks: readonly Revived<DimensionPick>[]): Promise<readonly Revived<DimensionCandidate>[] | null>;
   /**
    * The tangent chain of an edge or a curve of a sketch, as the kernel finds it: the object and the edges (curves) that
    * continue it tangentially, in the order of the chain; while a sketch is open among its curves, otherwise in the

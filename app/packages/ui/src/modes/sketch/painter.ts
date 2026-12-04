@@ -105,8 +105,8 @@ export const FLAT_EDGE_WIDTH = 1;
 
 /** The texts the painter writes, from the translations. Symbols are drawings (see `drawBadge`), no text. */
 export interface SketchLabels {
-  /** The text of a dimension with its value and unit. */
-  dimension(constraint: ValueConstraint): string;
+  /** The text of a dimension with its value and unit, of the sketch or offered on references. */
+  dimension(constraint: Pick<ValueConstraint, 'type' | 'value'>): string;
   /** The name of a work plane of a 3D sketch. */
   workPlane(plane: WorkPlane): string;
   /** The label of a turn of the flat of a Surface Sketch, e.g. +1. */

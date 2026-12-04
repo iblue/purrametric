@@ -20,7 +20,7 @@ use crate::measure::{
 };
 use crate::model::{MeshQualityView, ModelView, ViewKind};
 use crate::name::{NameId, NameNode};
-use crate::sketch::{DimensionCandidate, FrameView, SketchOp, SketchView, SnapPointView};
+use crate::sketch::{DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView};
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -167,8 +167,8 @@ pub enum RequestBody {
     CancelSketch,
     /// The dimensions one or two objects of the open sketch allow, measured, for the smart dimension of the UI.
     DimensionCandidates {
-        /// The objects, in the order the user picked them.
-        picks: Vec<NameId>,
+        /// The objects, in the order the user picked them, each on the turn it was picked on.
+        picks: Vec<DimensionPick>,
     },
     /// The points of the open sketch's curves and of the edges of the model before it that the pointer snaps to, as
     /// the current state of the sketch's history has them: not a preview or a drag, whose own objects are no targets.

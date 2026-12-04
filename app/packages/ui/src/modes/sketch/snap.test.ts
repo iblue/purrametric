@@ -1,5 +1,5 @@
 import type { NameId } from '@purrametric/protocol';
-import type { SketchPosition } from '@purrametric/store';
+import { named, type SketchPosition } from '@purrametric/store';
 import { CURVE_PICK_RADIUS, POINT_PICK_RADIUS, type ScreenPoint } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
@@ -937,7 +937,7 @@ describe('constraintOps on a plane', () => {
 const LINE_CANDIDATES: readonly Candidate[] = (
   ['pointPointDistance', 'horizontalDistance', 'verticalDistance'] as const
 ).map((type, i) => ({
-  constraint: { type, a: 1, b: 2, value: [5, 4, 3][i] ?? 0 },
+  constraint: { type, a: named(1), b: named(2), value: [5, 4, 3][i] ?? 0 },
   dimension: {
     value: [5, 4, 3][i] ?? 0,
     geometry: {
@@ -953,7 +953,7 @@ const LINE_CANDIDATES: readonly Candidate[] = (
 
 /** The angle of 90° at (0, 0) from the x axis counterclockwise, and its supplement, of lines 1000 and 4. */
 const ANGLE_CANDIDATES: readonly Candidate[] = [false, true].map((supplementary) => ({
-  constraint: { type: 'angle', lineA: LINE_1, lineB: 4, value: Math.PI / 2, supplementary },
+  constraint: { type: 'angle', lineA: named(LINE_1), lineB: named(4), value: Math.PI / 2, supplementary },
   dimension: {
     value: Math.PI / 2,
     geometry: {
@@ -999,7 +999,7 @@ describe('chooseCandidate', () => {
     const spatial: readonly Candidate[] = (
       ['pointPointDistance', 'horizontalDistance', 'verticalDistance', 'depthDistance'] as const
     ).map((type, i) => ({
-      constraint: { type, a: 1, b: 2, value: 1 },
+      constraint: { type, a: named(1), b: named(2), value: 1 },
       dimension: {
         value: 1,
         geometry: {

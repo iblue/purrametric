@@ -935,3 +935,45 @@ fn a_crossing_with_a_copy_is_a_snap_point_on_both_curves() {
     let flat = snap_points(&sketch.snap_curves(), &[], None, Turns::None, 0..=0).expect("intersects");
     assert!(!flat.iter().any(|p| matches!(p.kind, SnapKind::Intersection { .. })));
 }
+
+#[test]
+fn an_object_on_another_turn_by_its_name_is_its_copy_there_which_names_its_original() {
+    let (mut sketch, point, line) = ring();
+    let point_name = sketch.point(point).name.clone();
+    let line_name = sketch.entity(line).name.clone();
+    // Turn 0 is the object itself, which is no copy.
+    assert_eq!(sketch.object_on_turn(&point_name, 0), Ok(point_name.clone()));
+    assert_eq!(sketch.original_of(&point_name), None);
+    // The copy one turn on exists: the end of the ring.
+    let EntityGeometry::Line(l) = &sketch.entity(line).geometry else {
+        panic!("a line");
+    };
+    let end = sketch.point(l.end).name.clone();
+    assert_eq!(sketch.object_on_turn(&point_name, 1), Ok(end.clone()));
+    assert_eq!(sketch.original_of(&end), Some((point_name.clone(), 1)));
+    // Two turns back is made, at the point moved by R⁻², and the copy of a copy is that of the original.
+    let entities_before = sketch.entities().count();
+    let back = sketch.object_on_turn(&end, -3).expect("a copy");
+    assert_eq!(sketch.original_of(&back), Some((point_name.clone(), -2)));
+    let back_id = sketch.point_id(&back).expect("a point");
+    assert!((at(&sketch, back_id) - Vec2::new(1.0 - 2.0 * TAU, 2.0)).length() < NEAR);
+    let line_back = sketch.object_on_turn(&line_name, -1).expect("a copy of the line");
+    assert_eq!(sketch.original_of(&line_back), Some((line_name.clone(), -1)));
+    assert_eq!(sketch.entities().count(), entities_before + 1);
+}
+
+#[test]
+fn an_object_on_another_turn_by_its_name_is_refused_where_it_has_none() {
+    let (mut sketch, _, _, radius) = tangent_on_the_next_turn();
+    assert_eq!(
+        sketch.object_on_turn(&radius, 1),
+        Err(SketchError::WrongEntityKind(radius.clone()))
+    );
+    assert_eq!(sketch.original_of(&radius), None);
+    let unknown = sketch_name();
+    assert_eq!(
+        sketch.object_on_turn(&unknown, 1),
+        Err(SketchError::Unknown(unknown.clone()))
+    );
+    assert_eq!(sketch.original_of(&unknown), None);
+}

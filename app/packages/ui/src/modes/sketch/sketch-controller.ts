@@ -14,7 +14,7 @@ import { directionsAt, directionsOf, directionsOn, nearestLines, type OutsideCur
 import { sketchLabels } from './labels';
 import { paintSketch } from './painter';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
-import { framePlaneOf, lookupSketch, outsideKind, type SketchLookup } from './sketch-model';
+import { framePlaneOf, lookupSketch, outsideKind, type Seen, type SketchLookup } from './sketch-model';
 import {
   hitTest,
   type ModelPick,
@@ -399,7 +399,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   };
 
   /** Asks the kernel for the dimensions a pick allows and tells the tool that asked, if it is still the active one. */
-  const measure = (picks: readonly NameId[]) => {
+  const measure = (picks: readonly Seen[]) => {
     const asker = tool;
     void app.actions.dimensionCandidates(picks).then((candidates) => {
       if (tool === asker) {

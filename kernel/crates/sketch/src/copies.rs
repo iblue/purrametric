@@ -23,7 +23,7 @@ use pm_numerics::Motion2;
 
 use crate::entity::{EntityGeometry, FixedCurveEntity, TurnCopy};
 use crate::error::SketchError;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
 
 impl Sketch {
@@ -88,6 +88,53 @@ impl Sketch {
         let id = self.insert_entity(name, geometry, true);
         self.set_entity_copy(id, copy);
         Ok(id)
+    }
+
+    /// The point or the entity named `name` on `turn` turns from it (see `point_on_turn` and `entity_on_turn`): its own
+    /// name for turn 0, otherwise the name of its copy there, made if it does not exist yet. A copy that nothing uses
+    /// goes at the next settling, so this is for measuring on another turn outside an edit, e.g. the dimensions that a
+    /// pick on another turn allows, on a working copy of the sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] for a name of no object of the sketch; [`SketchError::WrongEntityKind`] with the name for
+    /// a constraint or a derivation, which lie on no turn; [`SketchError::NoOtherTurn`] for another turn of a sketch
+    /// that does not go around; [`SketchError::WrongEntityKind`] for a text or a plane of a frame on another turn.
+    ///
+    /// # Cost
+    /// O(entities + points) to find or make the copy.
+    pub fn object_on_turn(&mut self, name: &Name, turn: i32) -> Result<Name, SketchError> {
+        match self.object(name)? {
+            SketchObject::Point(point) => {
+                let id = self.point_on_turn(point, turn)?;
+                Ok(self.point(id).name.clone())
+            }
+            SketchObject::Entity(entity) => {
+                let id = self.entity_on_turn(entity, turn)?;
+                Ok(self.entity(id).name.clone())
+            }
+            SketchObject::Constraint(_) | SketchObject::Derivation(_) => {
+                Err(SketchError::WrongEntityKind(name.clone()))
+            }
+        }
+    }
+
+    /// The original of the copy of a point or an entity named `name`, with the turn of the copy counted from it; none
+    /// for an object that is no copy or a name of no point or entity.
+    ///
+    /// # Cost
+    /// One lookup in the index.
+    pub fn original_of(&self, name: &Name) -> Option<(Name, i32)> {
+        match self.object(name).ok()? {
+            SketchObject::Point(point) => {
+                let copy = self.point(point).copy?;
+                Some((self.point(copy.of).name.clone(), copy.turn))
+            }
+            SketchObject::Entity(entity) => {
+                let copy = self.entity(entity).copy?;
+                Some((self.entity(copy.of).name.clone(), copy.turn))
+            }
+            SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+        }
     }
 
     /// Brings the copies up to date after a batch of edits or an update of the derivations (module doc): where the

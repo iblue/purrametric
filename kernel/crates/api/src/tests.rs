@@ -24,8 +24,8 @@ use pm_protocol::part::{
     FeatureEdit, FeatureStatus, NamedBody, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody,
 };
 use pm_protocol::sketch::{
-    ConstraintSpec, CurvePoint, DerivationKindSpec, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef,
-    SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
+    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchOp, SketchPointView,
+    SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
 };
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
 use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
@@ -1994,8 +1994,9 @@ fn a_dimension_candidate_is_added_with_its_label_and_kept_in_the_file() {
     }));
     // The bottom side of the rectangle, 20 long, horizontal.
     let line = opened.entities[0].name;
-    let ReplyBody::DimensionCandidates { candidates } = ui.send(RequestBody::DimensionCandidates { picks: vec![line] })
-    else {
+    let ReplyBody::DimensionCandidates { candidates } = ui.send(RequestBody::DimensionCandidates {
+        picks: vec![DimensionPick { name: line, turn: 0 }],
+    }) else {
         panic!("candidates")
     };
     assert_eq!(candidates.len(), 2, "aligned and horizontal, no vertical extent");
@@ -2005,11 +2006,11 @@ fn a_dimension_candidate_is_added_with_its_label_and_kept_in_the_file() {
     let ConstraintSpec::PointPointDistance { a, b, value } = aligned.constraint else {
         panic!("the aligned distance first")
     };
-    let constraint = ConstraintSpec::PointPointDistance {
-        a: SketchRef::Name { name: a },
-        b: SketchRef::Name { name: b },
-        value,
-    };
+    assert!(
+        matches!((a, b), (SketchRef::Name { .. }, SketchRef::Name { .. })),
+        "on the names of the points of the sketch"
+    );
+    let constraint = ConstraintSpec::PointPointDistance { a, b, value };
     let (dimensioned, _) = sketch(ui.send(RequestBody::EditSketch {
         ops: vec![
             SketchOp::AddConstraint { constraint },
@@ -2035,7 +2036,9 @@ fn a_dimension_candidate_is_added_with_its_label_and_kept_in_the_file() {
         "a horizontal constraint is no dimension"
     );
     let ReplyBody::DimensionCandidates { candidates } = ui.send(RequestBody::DimensionCandidates {
-        picks: vec![dimensioned.points[1].name, dimensioned.points[3].name],
+        picks: [dimensioned.points[1].name, dimensioned.points[3].name]
+            .map(|name| DimensionPick { name, turn: 0 })
+            .to_vec(),
     }) else {
         panic!("candidates")
     };
@@ -2780,16 +2783,16 @@ fn the_dimensions_of_picks_outside_the_sketch_name_the_picks() {
     let mut ui = Ui::new();
     let (_, end) = sketch_beside_a_block(&mut ui);
     let (v0, v1) = (end.vertices[0].vertex, end.vertices[1].vertex);
-    let ReplyBody::DimensionCandidates { candidates } =
-        ui.send(RequestBody::DimensionCandidates { picks: vec![v0, v1] })
-    else {
+    let ReplyBody::DimensionCandidates { candidates } = ui.send(RequestBody::DimensionCandidates {
+        picks: [v0, v1].map(|name| DimensionPick { name, turn: 0 }).to_vec(),
+    }) else {
         panic!("candidates")
     };
     let ConstraintSpec::PointPointDistance { a, b, value } = candidates[0].constraint else {
         panic!("a distance between the vertices, got {:?}", candidates[0].constraint);
     };
-    assert_eq!((a, b), (v0, v1));
     let named = |n| SketchRef::Name { name: n };
+    assert_eq!((a, b), (named(v0), named(v1)));
     let (dimensioned, _) = sketch(ui.send(RequestBody::EditSketch {
         ops: vec![
             SketchOp::AddPoint {
@@ -2797,7 +2800,7 @@ fn the_dimensions_of_picks_outside_the_sketch_name_the_picks() {
             },
             SketchOp::AddConstraint {
                 constraint: ConstraintSpec::PointPointDistance {
-                    a: named(a),
+                    a,
                     b: created(0),
                     value,
                 },
@@ -10048,4 +10051,91 @@ fn a_surface_sketch_offers_the_points_to_snap_to_on_every_turn_its_view_shows() 
         );
     }
     assert_eq!(quadrants.len(), 4 * shown.len());
+}
+
+#[test]
+fn a_dimension_between_a_point_and_its_copy_on_another_turn_measures_across_the_turn() {
+    let mut ui = Ui::new();
+    let (planar, surface_sketch, _) = surface_sketch_on_a_mantle(&mut ui);
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: surface_sketch,
+        quality: None,
+    }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [1.0, 2.0, 0.0],
+        }],
+    }));
+    let point = drawn.created[0][0];
+    let pick = |name, turn| DimensionPick { name, turn };
+    let ReplyBody::DimensionCandidates { candidates } = ui.send(RequestBody::DimensionCandidates {
+        picks: vec![pick(point, 0), pick(point, 1)],
+    }) else {
+        panic!("candidates")
+    };
+    // The circumference of the mantle of radius 5 is one turn.
+    let width = std::f64::consts::TAU * 5.0;
+    let ConstraintSpec::PointPointDistance { a, b, value } = candidates[0].constraint else {
+        panic!("a distance first, got {:?}", candidates[0].constraint)
+    };
+    assert_eq!(a, SketchRef::Name { name: point });
+    assert_eq!(
+        b,
+        SketchRef::OnTurn {
+            of: TurnedRef::Name { name: point },
+            turn: 1
+        }
+    );
+    assert!((value - width).abs() < 1e-6, "{value}");
+    // Adding it makes the copy, and the dimension measures what was measured.
+    let (dimensioned, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: candidates[0].constraint.clone(),
+        }],
+    }));
+    let copy = dimensioned
+        .points
+        .iter()
+        .find(|p| p.copy == Some(TurnCopyView { of: point, turn: 1 }))
+        .expect("the copy one turn on")
+        .name;
+    let dimension = dimensioned
+        .constraints
+        .iter()
+        .find_map(|c| c.dimension.as_ref())
+        .expect("the dimension");
+    assert!((dimension.value - width).abs() < 1e-6);
+    // The copy picked as itself is named by its original, and a turn on from it is one more.
+    let ReplyBody::DimensionCandidates { candidates } = ui.send(RequestBody::DimensionCandidates {
+        picks: vec![pick(copy, 1), pick(point, 0)],
+    }) else {
+        panic!("candidates")
+    };
+    let ConstraintSpec::PointPointDistance { a, value, .. } = candidates[0].constraint else {
+        panic!("a distance first")
+    };
+    assert_eq!(
+        a,
+        SketchRef::OnTurn {
+            of: TurnedRef::Name { name: point },
+            turn: 2
+        }
+    );
+    assert!((value - 2.0 * width).abs() < 1e-6, "{value}");
+    // A sketch in a plane has no other turn.
+    ui.send(RequestBody::CancelSketch);
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: planar,
+        quality: None,
+    }));
+    let origin = opened.points[0].name;
+    let RequestError::Sketch { error } = ui.refused(RequestBody::DimensionCandidates {
+        picks: vec![pick(origin, 1)],
+    }) else {
+        panic!("a sketch error")
+    };
+    assert_eq!(
+        (error.code.as_str(), error.objects.as_slice()),
+        ("Sketch.NoOtherTurn", [origin].as_slice())
+    );
 }

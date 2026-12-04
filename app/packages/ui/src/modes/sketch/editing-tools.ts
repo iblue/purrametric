@@ -670,8 +670,8 @@ export const BRIDGE_TOOL: SketchTool<BridgeState> = {
 
 /** The state of the dimension tool. */
 export interface DimensionState {
-  /** The points and entities picked so far, at most two. */
-  readonly picks: readonly NameId[];
+  /** The points and entities picked so far, at most two, each as found on its turn. */
+  readonly picks: readonly Seen[];
   /** The kernel's dimensions for the picks; none while they are measured. */
   readonly candidates: readonly Candidate[];
   /** Where the pointer is, in the sketch's coordinates. */
@@ -684,7 +684,8 @@ const NO_PICKS: DimensionState = { picks: [], candidates: [], cursor: null, plac
 
 /**
  * The smart dimension. A click on a point, a line, a circle or an arc picks it (two at most), of the sketch or of the
- * model before it (a vertex or an edge, whose reference geometry the kernel takes in); the kernel offers the
+ * model before it (a vertex or an edge, whose reference geometry the kernel takes in), on the turn it is found on (its
+ * copy there, which the kernel measures and the dimension names); the kernel offers the
  * dimensions the picks allow, and the one the pointer points at is shown with its label at the pointer (see
  * `chooseCandidate`). A click beside the geometry, on a pick again, or any click after two picks places it with the
  * value it measures, which changes nothing, and opens the editor of its value. Escape drops the picks, then the tool.
@@ -726,10 +727,10 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
       case 'down': {
         const { hit, position, screen } = event.input;
         // A face or a plane takes no dimension.
-        const name =
-          hit === null || hit.kind === 'label' || hit.kind === 'face' || hit.kind === 'plane' ? null : hit.name;
-        if (name !== null && state.picks.length < 2 && !state.picks.includes(name)) {
-          const picks = [...state.picks, name];
+        const pick: Seen | null =
+          hit?.kind === 'point' || hit?.kind === 'curve' ? { name: hit.name, turn: hit.turn } : null;
+        if (pick !== null && state.picks.length < 2 && !state.picks.some((picked) => samePick(picked, pick))) {
+          const picks = [...state.picks, pick];
           return {
             state: { ...state, picks, candidates: [], cursor: position },
             effects: [{ type: 'measure', picks }],
@@ -750,7 +751,7 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
     const candidate = state.placed === null ? chooseCandidate(state.candidates, state.cursor) : null;
     return {
       ...NO_PREVIEW,
-      picked: state.picks,
+      picked: state.picks.map(({ name }) => name),
       dimension: candidate && state.cursor && { candidate, label: state.cursor },
     };
   },
@@ -760,7 +761,18 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
   marksSnap: () => false,
 };
 
-/** Whether two picks are the same, in the same order. */
-function samePicks(a: readonly NameId[], b: readonly NameId[]): boolean {
-  return a.length === b.length && a.every((name, i) => name === b[i]);
+/** Whether two picks are the same object on the same turn. */
+function samePick(a: Seen, b: Seen): boolean {
+  return a.name === b.name && a.turn === b.turn;
+}
+
+/** Whether two lists of picks are the same, in the same order. */
+function samePicks(a: readonly Seen[], b: readonly Seen[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((pick, i) => {
+      const other = b[i];
+      return other !== undefined && samePick(pick, other);
+    })
+  );
 }

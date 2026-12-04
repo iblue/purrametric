@@ -53,6 +53,7 @@ export * from './DeleteFaceOption';
 export * from './DerivationKindSpec';
 export * from './DimensionCandidate';
 export * from './DimensionGeometryView';
+export * from './DimensionPick';
 export * from './DimensionView';
 export * from './DirectionTarget';
 export * from './DirectionView';

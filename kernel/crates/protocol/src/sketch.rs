@@ -1226,14 +1226,27 @@ pub enum DimensionGeometryView {
     },
 }
 
+/// An object picked for a dimension (see [`crate::part::RequestBody::DimensionCandidates`]), as found on a turn of the
+/// flat of a Surface Sketch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DimensionPick {
+    /// A point or an entity of the sketch, or an object of the model before it, as in [`SketchRef::Name`].
+    pub name: NameId,
+    /// The turn it was picked on: 0 for the object itself, as in every other sketch; otherwise its copy there, as
+    /// [`SketchRef::OnTurn`] refers to it.
+    pub turn: i32,
+}
+
 /// A dimension a selection allows (see [`crate::part::RequestBody::DimensionCandidates`]): the constraint with the
 /// value it measures now, so that adding it changes no geometry, and where it lies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct DimensionCandidate {
-    /// The dimension.
-    pub constraint: ConstraintSpec<NameId>,
+    /// The dimension, on the references an operation adds it with: an object picked on another turn as its copy there.
+    pub constraint: ConstraintSpec<SketchRef>,
     /// What it measures and where it lies.
     pub dimension: DimensionView,
 }

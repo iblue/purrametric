@@ -81,7 +81,7 @@ export type ToolEvent =
   /** The tool's last batch was refused, or no kernel answered. */
   | { readonly type: 'refused' }
   /** The kernel measured the dimensions a pick allows (none if it did not answer), after a `measure` effect. */
-  | { readonly type: 'candidates'; readonly picks: readonly NameId[]; readonly candidates: readonly Candidate[] };
+  | { readonly type: 'candidates'; readonly picks: readonly Seen[]; readonly candidates: readonly Candidate[] };
 
 /** What a tool asks for. */
 export type ToolEffect =
@@ -106,7 +106,7 @@ export type ToolEffect =
   /** Let the user type a value: of a dimension, or the distance of an offset. */
   | { readonly type: 'dimension'; readonly draft: DimensionDraft; readonly place: ValuePlace }
   /** Ask the kernel for the dimensions a pick allows; the tool gets them as `candidates`. */
-  | { readonly type: 'measure'; readonly picks: readonly NameId[] }
+  | { readonly type: 'measure'; readonly picks: readonly Seen[] }
   /** Let the user type the string of a text, which becomes the selection. */
   | { readonly type: 'editText'; readonly text: NameId }
   /** Leave the tool for the selection. */

@@ -55,8 +55,8 @@ export function constraintKindKey(constraint: ViewConstraint): MessageKey {
 }
 
 /** The key of a dimension's text by the kind of value. */
-function dimensionKey(constraint: ValueConstraint): MessageKey {
-  switch (constraint.type) {
+function dimensionKey(type: ValueConstraint['type']): MessageKey {
+  switch (type) {
     case 'diameter':
       return 'dimension.diameter';
     case 'radius':
@@ -86,7 +86,7 @@ function dimensionKey(constraint: ValueConstraint): MessageKey {
 export function sketchLabels(locale: Locale): SketchLabels {
   return {
     dimension: (constraint) =>
-      translate(locale, dimensionKey(constraint), {
+      translate(locale, dimensionKey(constraint.type), {
         value: displayValue(unitOf(constraint.type), constraint.value),
       }),
     workPlane: (plane) => translate(locale, `sketch.workPlane.${plane}`),

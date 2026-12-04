@@ -57,8 +57,10 @@ export interface DimensionDraft {
   readonly value: number;
 }
 
-/** Whether a constraint is a dimension. */
-export function isDimension(constraint: ViewConstraint): constraint is ValueConstraint {
+/** Whether a constraint, of the sketch or in an operation, is a dimension. */
+export function isDimension<C extends ViewConstraint | OpConstraint>(
+  constraint: C,
+): constraint is Extract<C, { readonly value: number }> {
   return 'value' in constraint;
 }
 
@@ -226,35 +228,10 @@ export function chooseCandidate(candidates: readonly Candidate[], cursor: Sketch
   return first;
 }
 
-/** A dimension of the kernel on references to its objects, as an operation adds it. */
-export function dimensionOnRefs(constraint: ValueConstraint): NewDimension {
-  const r = named;
-  switch (constraint.type) {
-    case 'pointPointDistance':
-    case 'horizontalDistance':
-    case 'verticalDistance':
-    case 'depthDistance':
-      return { ...constraint, a: r(constraint.a), b: r(constraint.b) };
-    case 'pointLineDistance':
-      return { ...constraint, point: r(constraint.point), line: r(constraint.line) };
-    case 'lineLineDistance':
-    case 'angle':
-      return { ...constraint, lineA: r(constraint.lineA), lineB: r(constraint.lineB) };
-    case 'radius':
-    case 'diameter':
-      return { ...constraint, circle: r(constraint.circle) };
-    case 'arcAngle':
-      return { ...constraint, arc: r(constraint.arc) };
-    case 'distanceRatio':
-      return { ...constraint, a: r(constraint.a), b: r(constraint.b), c: r(constraint.c), d: r(constraint.d) };
-    case 'curveFraction':
-      return { ...constraint, point: r(constraint.point), curve: r(constraint.curve) };
-  }
-}
-
 /**
  * The batch that places a candidate with its label at `label` (in the sketch's coordinates): the dimension with the
- * value it measures, which changes no geometry, and its label as the offset from the dimension's anchor.
+ * value it measures, which changes no geometry, on the references the kernel gave it (a pick on another turn of a
+ * Surface Sketch as its copy there), and its label as the offset from the dimension's anchor.
  *
  * # Preconditions
  * The candidate is a dimension.
@@ -265,7 +242,7 @@ export function placementOps(candidate: Candidate, label: SketchPosition): reado
     return [];
   }
   return [
-    { type: 'addConstraint', constraint: dimensionOnRefs(constraint) },
+    { type: 'addConstraint', constraint },
     {
       type: 'setLabel',
       constraint: { type: 'created', op: 0, index: 0 },

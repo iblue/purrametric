@@ -26,10 +26,10 @@ use pm_protocol::feature::BasePlane;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint, SketchPieceView};
 use pm_protocol::sketch::{
     BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate,
-    DimensionGeometryView, DimensionView, EntitySpec, FrameView, LaidFaceView, LaidFacesView, RegionView, ShapeSpec,
-    SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef,
-    SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec,
-    SurfaceSketchView, TurnCopyView, TurnView, TurnedRef,
+    DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView, LaidFaceView, LaidFacesView,
+    RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp, SketchPointView,
+    SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec,
+    SplitPlaceSpec, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef,
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, Derivation,
@@ -830,31 +830,38 @@ pub fn dimension_view(measured: &MeasuredDimension, label: Option<Vec3>) -> Dime
     }
 }
 
-/// The dimensions a selection of the open sketch allows, measured, on the session's names. A pick outside the sketch
-/// stands for its reference geometry, as in an operation ([`sketch_edits`]): the dimensions are measured on the sketch
-/// with the implicit derivations the picks need, and name the picks themselves, so that adding one adds them.
+/// The dimensions a selection of the open sketch allows, measured, on references of the session's names. A pick
+/// outside the sketch stands for its reference geometry, as in an operation ([`sketch_edits`]): the dimensions are
+/// measured on the sketch with the implicit derivations the picks need, and name the picks themselves, so that adding
+/// one adds them. A pick on another turn of a Surface Sketch is measured as its copy there and named as
+/// [`WireRef::OnTurn`], so that adding the dimension makes the copy.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a name the session never gave or of no object of the sketch or before it; those of
-/// [`sketch_edits`] for a pick outside the sketch, and of the sketch for its implicit derivations.
+/// [`sketch_edits`] for a pick outside the sketch, and of the sketch for its implicit derivations and for a pick on
+/// another turn of a sketch that does not go around.
 ///
 /// # Cost
-/// O(1) per candidate, plus a solve and an analysis of the sketch if a pick lies outside it.
+/// O(1) per candidate, plus a solve and an analysis of the sketch if a pick lies outside it, and O(points + entities)
+/// per pick on another turn to find or make its copy.
 pub fn dimension_candidates(
     scope: SketchScope<'_>,
-    picks: &[NameId],
+    picks: &[DimensionPick],
     names: &mut NameTable,
 ) -> Result<Vec<DimensionCandidate>, Refusal> {
-    let picked = picks.iter().map(|&p| known(p, names)).collect::<Result<Vec<_>, _>>()?;
+    let picked = picks
+        .iter()
+        .map(|pick| Ok((known(pick.name, names)?, pick.turn)))
+        .collect::<Result<Vec<_>, Refusal>>()?;
     let outside: Vec<Outside> = picked
         .iter()
-        .filter(|n| scope.sketch.object(n).is_err())
-        .map(|n| Outside::Object(n.clone(), DerivationKind::Convert))
+        .filter(|(n, _)| scope.sketch.object(n).is_err())
+        .map(|(n, _)| Outside::Object(n.clone(), DerivationKind::Convert))
         .collect();
-    let (measured, back) = {
+    let (measured, back, measuring) = {
         let translation = Translation::new(scope, names, outside)?;
         let edits: Vec<SketchEdit> = translation.implicit.iter().map(|i| i.edit.clone()).collect();
-        let (with_derivations, created) = if edits.is_empty() {
+        let (mut with_derivations, created) = if edits.is_empty() {
             (scope.sketch.clone(), Vec::new())
         } else {
             scope.sketch.edit(&edits).map_err(Refusal::Sketch)?
@@ -868,26 +875,40 @@ pub fn dimension_candidates(
             .collect();
         let objects = picked
             .iter()
-            .map(|pick| match translation.named(pick.clone(), DerivationKind::Convert)? {
-                SketchRef::Name(name) => Ok(name),
-                SketchRef::Created { edit, index } => Ok(created[edit][index].clone()),
-                SketchRef::OnTurn { .. } => panic!("a name refers to an object on its own turn"),
+            .map(|(pick, turn)| {
+                let object = match translation.named(pick.clone(), DerivationKind::Convert)? {
+                    SketchRef::Name(name) => name,
+                    SketchRef::Created { edit, index } => created[edit][index].clone(),
+                    SketchRef::OnTurn { .. } => panic!("a name refers to an object on its own turn"),
+                };
+                with_derivations.object_on_turn(&object, *turn).map_err(Refusal::Sketch)
             })
             .collect::<Result<Vec<Name>, Refusal>>()?;
         let candidates = with_derivations
             .dimension_candidates(&objects)
             .map_err(|e| Refusal::BadRequest(format!("a pick of no object of the sketch: {e:?}")))?;
-        (candidates, back)
+        (candidates, back, with_derivations)
     };
     let pick_of = |name: &Name| {
         back.iter()
             .find(|(yielded, _)| yielded == name)
             .map_or_else(|| name.clone(), |(_, pick)| pick.clone())
     };
+    let mut reference = |name: &Name| match measuring.original_of(name) {
+        Some((original, turn)) => WireRef::OnTurn {
+            of: TurnedRef::Name {
+                name: names.id(&pick_of(&original)),
+            },
+            turn,
+        },
+        None => WireRef::Name {
+            name: names.id(&pick_of(name)),
+        },
+    };
     Ok(measured
         .iter()
         .map(|c| DimensionCandidate {
-            constraint: constraint_spec(&c.constraint, |n| names.id(&pick_of(n))),
+            constraint: constraint_spec(&c.constraint, &mut reference),
             dimension: dimension_view(&c.measured, None),
         })
         .collect())

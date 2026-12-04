@@ -7,19 +7,17 @@ describe('sketchLabels', () => {
   const labels = sketchLabels('en');
 
   it('writes a dimension with its kind, a length in millimetres and an angle in degrees', () => {
-    expect(labels.dimension({ type: 'pointPointDistance', a: 1, b: 2, value: 12.5 })).toBe(
+    expect(labels.dimension({ type: 'pointPointDistance', value: 12.5 })).toBe(
       translate('en', 'dimension.length', { value: 12.5 }),
     );
-    expect(labels.dimension({ type: 'diameter', circle: 1, value: 6 })).toBe(
-      translate('en', 'dimension.diameter', { value: 6 }),
-    );
-    expect(labels.dimension({ type: 'arcAngle', arc: 1, value: Math.PI / 2 })).toBe(
+    expect(labels.dimension({ type: 'diameter', value: 6 })).toBe(translate('en', 'dimension.diameter', { value: 6 }));
+    expect(labels.dimension({ type: 'arcAngle', value: Math.PI / 2 })).toBe(
       translate('en', 'dimension.angle', { value: 90 }),
     );
   });
 
   it('writes a distance ratio as a factor, without a unit of length', () => {
-    const text = labels.dimension({ type: 'distanceRatio', a: 1, b: 2, c: 3, d: 4, parts: 3, value: 0.25 });
+    const text = labels.dimension({ type: 'distanceRatio', value: 0.25 });
     expect(text).toBe(translate('en', 'dimension.ratio', { value: 0.25 }));
     expect(text).toBe('×0.25');
   });

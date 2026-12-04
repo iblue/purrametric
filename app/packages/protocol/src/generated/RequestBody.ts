@@ -3,6 +3,7 @@ import type { Bytes } from "./Bytes";
 import type { ContinuityLevel } from "./ContinuityLevel";
 import type { ContinuityScope } from "./ContinuityScope";
 import type { ContinuityTolerancesView } from "./ContinuityTolerancesView";
+import type { DimensionPick } from "./DimensionPick";
 import type { DirectionTarget } from "./DirectionTarget";
 import type { FeatureEdit } from "./FeatureEdit";
 import type { IsolineDirections } from "./IsolineDirections";
@@ -126,9 +127,9 @@ target: [number, number, number], } | { "type": "endDrag" } | { "type": "undoSke
  */
 quality: MeshQualityView | null, } | { "type": "cancelSketch" } | { "type": "dimensionCandidates", 
 /**
- * The objects, in the order the user picked them.
+ * The objects, in the order the user picked them, each on the turn it was picked on.
  */
-picks: Array<NameId>, } | { "type": "snapPoints", 
+picks: Array<DimensionPick>, } | { "type": "snapPoints", 
 /**
  * Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
  * feet from there.
