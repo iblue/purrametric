@@ -15,7 +15,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Cholesky, SolveError, SymmetricEnvelope, Vec2, Vec3, Vector, acos, cos, orient, sqrt};
+use pm_numerics::{Cholesky, SolveError, SymmetricEnvelope, Vec2, Vec3, Vector, acos, orient, sqrt};
 
 /// The highest degree of the fill plus one: the basis functions not zero at a point.
 pub(super) const MAX_ORDER: usize = 8;
@@ -207,42 +207,6 @@ pub(super) fn ders_basis_funs<const M: usize>(
         }
         f *= (p - k) as f64;
     }
-}
-
-/// Newton on a node of a Gauss-Legendre rule stops once a step is below this: the spacing of `f64` near 1.
-const NEWTON_STEP: f64 = 1e-16;
-/// Newton steps on a node at most.
-const NEWTON_ROUNDS: usize = 100;
-
-/// The nodes and weights of the Gauss-Legendre rule of n points on [−1, 1].
-pub(super) fn gauss_legendre(n: usize) -> (Vec<f64>, Vec<f64>) {
-    let mut x = vec![0.0; n];
-    let mut w = vec![0.0; n];
-    let m = n.div_ceil(2);
-    for i in 0..m {
-        let mut z = cos(std::f64::consts::PI * (i as f64 + 0.75) / (n as f64 + 0.5));
-        let mut dp = 0.0;
-        for _ in 0..NEWTON_ROUNDS {
-            let (mut p1, mut p2) = (1.0, 0.0);
-            for j in 0..n {
-                let p3 = p2;
-                p2 = p1;
-                p1 = ((2 * j + 1) as f64 * z * p2 - j as f64 * p3) / (j + 1) as f64;
-            }
-            dp = n as f64 * (z * p1 - p2) / (z * z - 1.0);
-            let z1 = z;
-            z = z1 - p1 / dp;
-            if (z - z1).abs() < NEWTON_STEP {
-                break;
-            }
-        }
-        x[i] = -z;
-        x[n - 1 - i] = z;
-        let wi = 2.0 / ((1.0 - z * z) * dp * dp);
-        w[i] = wi;
-        w[n - 1 - i] = wi;
-    }
-    (x, w)
 }
 
 /// A symmetric positive definite matrix of half bandwidth `b`, its lower triangle within the band, and once

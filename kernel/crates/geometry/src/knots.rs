@@ -10,7 +10,7 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Comparison, Vec2, Vec3, classify, compare_exact, larger_exact, parameter_resolution_at, same_parameter,
+    Comparison, Vec2, Vec3, VectorSpace, classify, compare_exact, larger_exact, parameter_resolution_at, same_parameter,
 };
 
 use crate::derivatives::MAX_DERIVATIVE_ORDER;
@@ -69,7 +69,8 @@ pub enum NurbsError {
 
 /// Inserts the knot `u` once into B-spline data that a [`KnotVector`] does not hold yet, in every line of homogeneous
 /// control points (w · P, w), without moving the spline: e.g. to bring a knot of a file to the full multiplicity at
-/// which a spline falls apart into two pieces. Algorithm: Boehm's insertion.
+/// which a spline falls apart into two pieces, or to refine a spline map of the plane. Algorithm: Boehm's insertion,
+/// for points of any vector space.
 ///
 /// # Parameters
 /// - `degree`: the degree of the spline.
@@ -95,7 +96,7 @@ pub enum NurbsError {
 /// assert_eq!(knots, [0.0, 0.0, 0.5, 1.0, 1.0]);
 /// assert_eq!(lines[0][1].0, Vec3::X);
 /// ```
-pub fn insert_knot(degree: usize, knots: &mut Vec<f64>, lines: &mut [Vec<(Vec3, f64)>], u: f64) {
+pub fn insert_knot<P: VectorSpace>(degree: usize, knots: &mut Vec<f64>, lines: &mut [Vec<(P, f64)>], u: f64) {
     // The span [k_k, k_k+1] of the range that holds u, the last one; at the end of the range k_n the one before it.
     let points = knots.len() - degree - 1;
     let k = knots

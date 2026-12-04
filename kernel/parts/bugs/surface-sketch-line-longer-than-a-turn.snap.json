@@ -1,0 +1,64 @@
+{
+  "test": "bugs/surface-sketch-line-longer-than-a-turn",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 208786.95933893372,
+      "area": 46879.592869795706,
+      "centroid": [
+        -4.051900060907605e-15,
+        -5.0,
+        1.8417727549580025e-15
+      ],
+      "min": [
+        -81.52236089799882,
+        -10.0,
+        -81.52236089799882
+      ],
+      "max": [
+        81.52236089799882,
+        0.0,
+        81.52236089799882
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 145,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "SurfaceSketch 1",
+      "counters": {
+        "Classifications": 1,
+        "CurveEvaluations": 139,
+        "LeafCopies": 5,
+        "Projections": 44,
+        "SurfaceEvaluations": 6
+      }
+    }
+  ]
+}

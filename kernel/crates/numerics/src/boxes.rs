@@ -242,6 +242,26 @@ impl Box2 {
         self.min.x <= other.max.x && other.min.x <= self.max.x && self.min.y <= other.max.y && other.min.y <= self.max.y
     }
 
+    /// True if the segment from `a` to `b` shares at least one point with the box, as [`Box3::intersects_segment`].
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    /// assert!(unit.intersects_segment(Vec2::new(-1.0, 0.5), Vec2::new(2.0, 0.5)));
+    /// assert!(unit.intersects_segment(Vec2::new(0.2, 0.2), Vec2::new(0.3, 0.3)), "a segment inside");
+    /// assert!(!unit.intersects_segment(Vec2::new(-1.0, 2.0), Vec2::new(2.0, 1.5)), "above it");
+    /// assert!(unit.intersects_segment(Vec2::new(1.0, 2.0), Vec2::new(1.0, 1.0)), "ending on its corner");
+    /// ```
+    pub fn intersects_segment(&self, a: Vec2, b: Vec2) -> bool {
+        self.clip_line(a, b - a)
+            .is_some_and(|line| line.meet_exact(Range::new(0.0, 1.0)).is_some())
+    }
+
     /// The range of t in which the line `origin` + t · `direction` lies in the box, as [`Box3::clip_line`].
     ///
     /// # Cost

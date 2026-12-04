@@ -108,7 +108,7 @@ pub struct BentFlat<'b, 'a> {
 
 impl Flattening {
     /// The bending of the patches from their surfaces into the flat (module doc); none if a patch has a computed
-    /// development, which has no family in closed form.
+    /// development or a map of least strain, which have no family in closed form.
     ///
     /// # Cost
     /// O(patches + joins), one evaluation of the surface per patch.
@@ -118,7 +118,7 @@ impl Flattening {
                 Development::Plane => Some(Family::Plane),
                 Development::Cylinder { radius } => Some(Family::Cylinder { radius }),
                 Development::Cone { radius, sin_half_angle } => Some(Family::Cone { radius, sin_half_angle }),
-                Development::Computed(_) => None,
+                Development::Computed(_) | Development::Strained(_) => None,
             })
             .collect::<Option<Vec<Family>>>()?;
         let origin = self.origin;

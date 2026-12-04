@@ -1,0 +1,443 @@
+//! A bicubic Hermite map of a region of a parameter plane into a plane, on a grid: per node its point and its
+//! derivatives by u, by v and by u and v; per cell the bicubic that takes them at its four corners, C1 across the
+//! cells. E.g. the computed development of a surface ([`crate::Development::Computed`]) and the map of least strain of a
+//! Face that cannot be unrolled ([`crate::Development::Strained`]). The map is linear in the data of its nodes
+//! ([`GridMap::weights`]), which a least-squares solve for them uses; halving its cells keeps it exactly
+//! ([`GridMap::refined`]).
+//!
+//! Where the grid closes around a periodic surface in one direction, it spans exactly one period there, and a point
+//! beyond it is the point a whole number of periods back moved by the motion once around as often.
+
+use std::cmp::Ordering;
+
+use pm_numerics::{
+    Comparison, FIT_ACCURACY, Motion2, NEWTON_MAX_STEPS, TENTH, Vec2, compare_exact, compare_with_tolerance,
+    same_parameter,
+};
+
+use crate::periodic::periods_between;
+
+/// A node of a [`GridMap`]: the point of the map and its derivatives there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GridNode {
+    /// The point.
+    pub point: Vec2,
+    /// The derivative by u.
+    pub du: Vec2,
+    /// The derivative by v.
+    pub dv: Vec2,
+    /// The second derivative by u and v.
+    pub duv: Vec2,
+}
+
+impl GridNode {
+    /// The data of the node in the order of [`GridMap::weights`]: the point, du, dv and duv.
+    pub fn data(&self) -> [Vec2; 4] {
+        [self.point, self.du, self.dv, self.duv]
+    }
+
+    /// The node of the data `data` in the order of [`GridNode::data`].
+    pub fn of(data: [Vec2; 4]) -> GridNode {
+        GridNode {
+            point: data[0],
+            du: data[1],
+            dv: data[2],
+            duv: data[3],
+        }
+    }
+}
+
+/// How the point and the derivatives of a [`GridMap`] at a parameter point depend on the data of the nodes of its cell:
+/// `weights[c][k][w]` is the weight of datum k (the point, du, dv, duv: [`GridNode::data`]) of corner c in the point
+/// (w = 0), the derivative by u (1), by v (2) and by u and v (3). The corners are (i, j), (i + 1, j), (i, j + 1),
+/// (i + 1, j + 1) for the cell (i, j).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CellWeights {
+    /// The cell: the indices of its first lines in u and v.
+    cell: (usize, usize),
+    /// The weights, by corner, datum and derivative.
+    weights: [[[f64; 4]; 4]; 4],
+}
+
+impl CellWeights {
+    /// The grid indices (i, j) of corner `c` of the cell.
+    fn corner(&self, c: usize) -> (usize, usize) {
+        (self.cell.0 + c % 2, self.cell.1 + c / 2)
+    }
+}
+
+/// A bicubic Hermite map on a grid (module doc).
+///
+/// Invariant: `us` and `vs` strictly increasing, at least two each; `nodes` holds us.len() · vs.len() nodes, row by
+/// row in v ([`GridMap::index`]); where `period` is set, the grid spans exactly one period in its direction, the motion
+/// a proper rigid motion. Established by [`GridMap::new`].
+///
+/// # Cost
+/// 64 bytes per node and the lines of the grid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridMap {
+    us: Vec<f64>,
+    vs: Vec<f64>,
+    nodes: Vec<GridNode>,
+    period: Option<(usize, f64, Motion2)>,
+}
+
+impl GridMap {
+    /// The map on the lines `us` and `vs` with the data `nodes`, row by row in v; where `period` = (axis, p, motion),
+    /// the grid closes around in direction `axis` (0 for u, 1 for v) with the period p, and going once around moves
+    /// the map by `motion`.
+    ///
+    /// # Preconditions
+    /// The lines strictly increasing, at least two each, finite; one node per line pair; with a period, the grid spans
+    /// it exactly in its direction.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{GridMap, GridNode};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // The identity on the unit square, as one cell.
+    /// let node = |u: f64, v: f64| GridNode { point: Vec2::new(u, v), du: Vec2::X, dv: Vec2::Y, duv: Vec2::ZERO };
+    /// let lines = vec![0.0, 1.0];
+    /// let map = GridMap::new(lines.clone(), lines, vec![node(0.0, 0.0), node(0.0, 1.0), node(1.0, 0.0), node(1.0, 1.0)], None);
+    /// assert!((map.point(Vec2::new(0.3, 0.6)) - Vec2::new(0.3, 0.6)).length() < 1e-15);
+    /// ```
+    pub fn new(us: Vec<f64>, vs: Vec<f64>, nodes: Vec<GridNode>, period: Option<(usize, f64, Motion2)>) -> GridMap {
+        let increasing = |lines: &[f64]| {
+            lines.len() >= 2
+                && lines.iter().all(|l| l.is_finite())
+                && lines
+                    .windows(2)
+                    .all(|w| compare_exact(w[0], w[1], "lines of a grid as given") == Ordering::Less)
+        };
+        assert!(
+            increasing(&us) && increasing(&vs),
+            "the lines of a grid increase strictly, at least two each: {us:?}, {vs:?}"
+        );
+        assert_eq!(nodes.len(), us.len() * vs.len(), "one node per pair of lines");
+        GridMap { us, vs, nodes, period }
+    }
+
+    /// The lines of the grid in u.
+    pub fn us(&self) -> &[f64] {
+        &self.us
+    }
+
+    /// The lines of the grid in v.
+    pub fn vs(&self) -> &[f64] {
+        &self.vs
+    }
+
+    /// The nodes, row by row in v ([`GridMap::index`]).
+    pub fn nodes(&self) -> &[GridNode] {
+        &self.nodes
+    }
+
+    /// The direction the grid closes around in, its period and the motion once around; none where it does not.
+    pub fn period(&self) -> Option<(usize, f64, Motion2)> {
+        self.period
+    }
+
+    /// The index of the node (i, j) in [`GridMap::nodes`].
+    pub fn index(&self, i: usize, j: usize) -> usize {
+        i * self.vs.len() + j
+    }
+
+    /// The parameters `uv` brought into the grid across the period, and how many periods that took.
+    pub fn reduced(&self, uv: Vec2) -> (Vec2, i32) {
+        match self.period {
+            Some((axis, p, _)) => {
+                let lo = if axis == 0 { self.us[0] } else { self.vs[0] };
+                let t = if axis == 0 { uv.x } else { uv.y };
+                let k = periods_between(lo + p / 2.0, t, p);
+                let moved = if axis == 0 {
+                    Vec2::new(uv.x - k * p, uv.y)
+                } else {
+                    Vec2::new(uv.x, uv.y - k * p)
+                };
+                (moved, k as i32)
+            }
+            None => (uv, 0),
+        }
+    }
+
+    /// The cell holding `uv` (in the grid, not reduced) and its local coordinates in [0, 1]²; the outermost cell beyond
+    /// the grid.
+    pub fn cell(&self, uv: Vec2) -> (usize, usize, f64, f64) {
+        let locate = |lines: &[f64], t: f64| -> (usize, f64) {
+            let after = lines.partition_point(|&l| {
+                compare_exact(
+                    l,
+                    t,
+                    "lines of the grid against a parameter; at a line either cell gives the same",
+                ) != Ordering::Greater
+            });
+            let i = after.clamp(1, lines.len() - 1) - 1;
+            (i, (t - lines[i]) / (lines[i + 1] - lines[i]))
+        };
+        let (i, s) = locate(&self.us, uv.x);
+        let (j, t) = locate(&self.vs, uv.y);
+        (i, j, s, t)
+    }
+
+    /// How the map and its derivatives at `uv` (in the grid, not reduced) depend on the data of the nodes of its cell
+    /// ([`CellWeights`]): the products of the cubic Hermite bases in u and v, with the slopes of the nodes scaled by
+    /// the widths of the cell and the derivatives by their inverses.
+    ///
+    /// # Cost
+    /// O(1).
+    fn weights(&self, uv: Vec2) -> CellWeights {
+        let (i, j, s, t) = self.cell(uv);
+        let hu = self.us[i + 1] - self.us[i];
+        let hv = self.vs[j + 1] - self.vs[j];
+        // The cubic Hermite basis at x for the value and the slope at 0 and at 1, and its derivative.
+        let basis = |x: f64| {
+            let (x2, x3) = (x * x, x * x * x);
+            [
+                2.0 * x3 - 3.0 * x2 + 1.0,
+                x3 - 2.0 * x2 + x,
+                -2.0 * x3 + 3.0 * x2,
+                x3 - x2,
+            ]
+        };
+        let slope = |x: f64| {
+            let x2 = x * x;
+            [
+                6.0 * x2 - 6.0 * x,
+                3.0 * x2 - 4.0 * x + 1.0,
+                -6.0 * x2 + 6.0 * x,
+                3.0 * x2 - 2.0 * x,
+            ]
+        };
+        let (bu, bv, du, dv) = (basis(s), basis(t), slope(s), slope(t));
+        let mut weights = [[[0.0; 4]; 4]; 4];
+        for (c, corner) in weights.iter_mut().enumerate() {
+            let (a, b) = (c % 2, c / 2);
+            // The weights of the value and of the slope of side a in u, side b in v, and their derivatives.
+            let value_u = [bu[2 * a], du[2 * a] / hu];
+            let slope_u = [bu[2 * a + 1] * hu, du[2 * a + 1]];
+            let value_v = [bv[2 * b], dv[2 * b] / hv];
+            let slope_v = [bv[2 * b + 1] * hv, dv[2 * b + 1]];
+            let of = |fu: [f64; 2], fv: [f64; 2]| [fu[0] * fv[0], fu[1] * fv[0], fu[0] * fv[1], fu[1] * fv[1]];
+            *corner = [
+                of(value_u, value_v),
+                of(slope_u, value_v),
+                of(value_u, slope_v),
+                of(slope_u, slope_v),
+            ];
+        }
+        CellWeights { cell: (i, j), weights }
+    }
+
+    /// The point of the map at `uv` (in the grid, not reduced) and its derivatives by u, by v and by u and v.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn derivatives(&self, uv: Vec2) -> [Vec2; 4] {
+        let w = self.weights(uv);
+        let mut found = [Vec2::ZERO; 4];
+        for (c, corner) in w.weights.iter().enumerate() {
+            let (i, j) = w.corner(c);
+            let data = self.nodes[self.index(i, j)].data();
+            for (k, datum) in corner.iter().enumerate() {
+                for (slot, weight) in found.iter_mut().zip(datum) {
+                    *slot = *slot + data[k] * *weight;
+                }
+            }
+        }
+        found
+    }
+
+    /// The point at `uv`, continued across the period by the motion once around.
+    pub fn point(&self, uv: Vec2) -> Vec2 {
+        let (reduced, k) = self.reduced(uv);
+        let p = self.derivatives(reduced)[0];
+        match self.period {
+            Some((_, _, t)) => t.power(k).apply(p),
+            None => p,
+        }
+    }
+
+    /// The derivatives by u and v at `uv`, continued across the period.
+    pub fn jacobian(&self, uv: Vec2) -> [Vec2; 2] {
+        let (reduced, k) = self.reduced(uv);
+        let [_, du, dv, _] = self.derivatives(reduced);
+        match self.period {
+            Some((_, _, t)) => {
+                let turn = t.power(k);
+                [turn.apply_vector(du), turn.apply_vector(dv)]
+            }
+            None => [du, dv],
+        }
+    }
+
+    /// The parameters of `p` near `near` by Newton, from `near` and then from the node nearest `p`; none where Newton
+    /// does not reach `p` within a tenth of [`FIT_ACCURACY`] on the grid.
+    ///
+    /// # Cost
+    /// Up to [`NEWTON_MAX_STEPS`] evaluations twice, and O(nodes) to find the nearest node.
+    pub fn parameters(&self, p: Vec2, near: Vec2) -> Option<Vec2> {
+        let newton = |start: Vec2| -> Option<Vec2> {
+            let mut uv = start;
+            for _ in 0..NEWTON_MAX_STEPS {
+                let residual = p - self.point(uv);
+                if compare_with_tolerance(residual.length(), 0.0, FIT_ACCURACY / TENTH) != Comparison::Greater {
+                    return Some(uv);
+                }
+                let [ju, jv] = self.jacobian(uv);
+                let det = ju.cross(jv);
+                if compare_exact(det, 0.0, "a determinant, zero only where the map is singular") == Ordering::Equal {
+                    return None;
+                }
+                uv = uv + Vec2::new(residual.cross(jv) / det, ju.cross(residual) / det);
+                if !uv.is_finite() || !self.holds(uv) {
+                    return None;
+                }
+            }
+            None
+        };
+        newton(near).or_else(|| {
+            let nearest = self
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(k, n)| (k, (n.point - p).length()))
+                .fold(None, |best: Option<(usize, f64)>, (k, d)| match best {
+                    Some((_, b))
+                        if compare_exact(b, d, "distances to nodes, the nearest of which starts Newton")
+                            != Ordering::Greater =>
+                    {
+                        best
+                    }
+                    _ => Some((k, d)),
+                })?
+                .0;
+            let start = Vec2::new(self.us[nearest / self.vs.len()], self.vs[nearest % self.vs.len()]);
+            newton(start)
+        })
+    }
+
+    /// True if `uv` lies on the grid, in a closing direction in any of its copies.
+    pub fn holds(&self, uv: Vec2) -> bool {
+        let (reduced, _) = self.reduced(uv);
+        let within = |lines: &[f64], t: f64| {
+            let (lo, hi) = (lines[0], lines[lines.len() - 1]);
+            compare_exact(t, lo, "parameters against the lines of the grid") != Ordering::Less
+                && compare_exact(t, hi, "parameters against the lines of the grid") != Ordering::Greater
+                || same_parameter(t, lo)
+                || same_parameter(t, hi)
+        };
+        within(&self.us, reduced.x) && within(&self.vs, reduced.y)
+    }
+}
+
+impl GridMap {
+    /// The map on every other line of its grid in each direction with an even number of cells, more than `cells`: the
+    /// nodes on the kept lines with their data. Not the same map in general, only where the map is one bicubic on each
+    /// new cell; e.g. a coarse start for a solve that refines ([`GridMap::refined`]).
+    ///
+    /// # Cost
+    /// The nodes kept, copied.
+    pub fn coarsened(&self, cells: usize) -> GridMap {
+        let keeps = |lines: &[f64]| {
+            let n = lines.len() - 1;
+            n > cells && n.is_multiple_of(2)
+        };
+        let (by_u, by_v) = (keeps(&self.us), keeps(&self.vs));
+        let kept = |lines: &[f64], halve: bool| -> Vec<usize> {
+            (0..lines.len()).filter(|k| !halve || k.is_multiple_of(2)).collect()
+        };
+        let (iu, iv) = (kept(&self.us, by_u), kept(&self.vs, by_v));
+        let nodes = iu
+            .iter()
+            .flat_map(|&i| iv.iter().map(move |&j| (i, j)))
+            .map(|(i, j)| self.nodes[self.index(i, j)])
+            .collect();
+        GridMap::new(
+            iu.iter().map(|&i| self.us[i]).collect(),
+            iv.iter().map(|&j| self.vs[j]).collect(),
+            nodes,
+            self.period,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A grid over [0, 2] × [0, 1] with 2 by 1 cells whose nodes take the map (u, v) ↦ (u² v, u + v³) and its
+    /// derivatives: within one cell a bicubic, so the Hermite map is exact on it.
+    fn polynomial() -> GridMap {
+        polynomial_on(2, 1)
+    }
+
+    /// The map of [`polynomial`] on `nu` by `nv` equal cells over [0, 2] × [0, 1].
+    fn polynomial_on(nu: usize, nv: usize) -> GridMap {
+        let f = |u: f64, v: f64| {
+            GridNode::of([
+                Vec2::new(u * u * v, u + v * v * v),
+                Vec2::new(2.0 * u * v, 1.0),
+                Vec2::new(u * u, 3.0 * v * v),
+                Vec2::new(2.0 * u, 0.0),
+            ])
+        };
+        let lines = |n: usize, width: f64| -> Vec<f64> { (0..=n).map(|k| width * k as f64 / n as f64).collect() };
+        let (us, vs) = (lines(nu, 2.0), lines(nv, 1.0));
+        let nodes = us.iter().flat_map(|&u| vs.iter().map(move |&v| f(u, v))).collect();
+        GridMap::new(us, vs, nodes, None)
+    }
+
+    #[test]
+    fn a_bicubic_is_taken_exactly_with_its_derivatives() {
+        let map = polynomial();
+        for &(u, v) in &[(0.3, 0.7), (1.5, 0.2), (1.0, 0.5), (2.0, 1.0)] {
+            let [p, du, dv, duv] = map.derivatives(Vec2::new(u, v));
+            assert!(
+                (p - Vec2::new(u * u * v, u + v * v * v)).length() < 1e-12,
+                "{p:?} at {u}, {v}"
+            );
+            assert!((du - Vec2::new(2.0 * u * v, 1.0)).length() < 1e-12);
+            assert!((dv - Vec2::new(u * u, 3.0 * v * v)).length() < 1e-12);
+            assert!((duv - Vec2::new(2.0 * u, 0.0)).length() < 1e-12);
+            assert_eq!(map.jacobian(Vec2::new(u, v)), [du, dv]);
+        }
+    }
+
+    #[test]
+    fn a_coarsened_grid_keeps_every_other_line_where_it_has_more_cells_than_asked() {
+        // The polynomial on 8 by 4 cells: down to at most 2 per direction where the count is even.
+        let map = polynomial_on(8, 4);
+        let coarse = map.coarsened(2);
+        assert_eq!((coarse.us().len(), coarse.vs().len()), (5, 3));
+        // A bicubic on every new cell: the polynomial stays.
+        for &(u, v) in &[(0.3, 0.7), (1.7, 0.1)] {
+            let uv = Vec2::new(u, v);
+            assert!((coarse.point(uv) - map.point(uv)).length() < 1e-12);
+        }
+        assert_eq!(map.coarsened(8), map, "no direction has more than 8 cells");
+    }
+
+    #[test]
+    fn the_parameters_of_a_point_are_found_where_the_map_is_regular() {
+        let map = polynomial();
+        let uv = Vec2::new(1.2, 0.6);
+        let found = map
+            .parameters(map.point(uv), Vec2::new(1.0, 0.5))
+            .expect("regular there");
+        assert!((found - uv).length() < 1e-6);
+        assert!(map.holds(uv) && !map.holds(Vec2::new(2.5, 0.5)));
+    }
+
+    #[test]
+    fn across_the_period_the_map_moves_once_around() {
+        // A strip over one period 2 in u that moves by 3 along x once around.
+        let node = |u: f64, v: f64| GridNode::of([Vec2::new(1.5 * u, v), Vec2::new(1.5, 0.0), Vec2::Y, Vec2::ZERO]);
+        let (us, vs) = (vec![0.0, 1.0, 2.0], vec![0.0, 1.0]);
+        let nodes = us.iter().flat_map(|&u| vs.iter().map(move |&v| node(u, v))).collect();
+        let map = GridMap::new(us, vs, nodes, Some((0, 2.0, Motion2::translation(Vec2::new(3.0, 0.0)))));
+        let at = map.point(Vec2::new(2.5, 0.5));
+        assert!((at - Vec2::new(3.75, 0.5)).length() < 1e-12, "{at:?}");
+        assert_eq!(map.reduced(Vec2::new(2.5, 0.5)).1, 1);
+    }
+}

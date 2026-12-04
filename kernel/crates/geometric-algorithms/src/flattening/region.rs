@@ -134,6 +134,117 @@ impl PatchRegion {
     }
 }
 
+impl PatchRegion {
+    /// True if the boundary of the region meets the box `part` of the parameter plane: a segment of a polyline of a
+    /// loop, in any period copy along the period the loops wind around, shares a point with it. A box the boundary does
+    /// not meet lies wholly on the patch or wholly beyond it, as its middle does ([`PatchRegion::holds`]).
+    ///
+    /// # Cost
+    /// O(points of the polylines), times three for a patch that winds.
+    pub(super) fn crosses(&self, part: &Box2) -> bool {
+        let shifts = |period: Option<f64>| -> Vec<f64> {
+            match period {
+                Some(p) => vec![-p, 0.0, p],
+                None => vec![0.0],
+            }
+        };
+        // The box is brought next to the box of the loops in every periodic direction first, as the point of `holds`.
+        let near = |t: f64, lo: f64, hi: f64, period: Option<f64>| match period {
+            Some(p) => p * (((lo + hi) / 2.0 - t) / p).round(),
+            None => 0.0,
+        };
+        let middle = part.center();
+        let moved = part.translated(Vec2::new(
+            near(middle.x, self.bounds.min.x, self.bounds.max.x, self.periods.0),
+            near(middle.y, self.bounds.min.y, self.bounds.max.y, self.periods.1),
+        ));
+        shifts(self.periods.0).into_iter().any(|du| {
+            shifts(self.periods.1).into_iter().any(|dv| {
+                let copy = moved.translated(-Vec2::new(du, dv));
+                self.loops.iter().any(|polyline| {
+                    polyline
+                        .windows(2)
+                        .any(|pair| copy.intersects_segment(pair[0], pair[1]))
+                })
+            })
+        })
+    }
+}
+
+impl PatchRegion {
+    /// The area of the patch within the box `part` of the parameter plane and the centroid of that piece; the area 0
+    /// and the middle of the box where none of the patch lies in it. Each loop is clipped to the box (Sutherland and
+    /// Hodgman: a polygon clipped by a convex window; the edges along the window that it adds where the loop leaves and
+    /// enters again cancel in the sums), and its signed area and first moments added, the holes counting negatively,
+    /// as they run the other way.
+    ///
+    /// # Preconditions
+    /// The loops close in the parameter plane: the patch winds around no period.
+    ///
+    /// # Cost
+    /// O(points of the polylines) and a few small allocations per loop.
+    pub(super) fn clipped(&self, part: &Box2) -> (f64, Vec2) {
+        assert!(
+            self.periods.0.is_none() && self.periods.1.is_none(),
+            "a region clipped to a box closes in the parameter plane"
+        );
+        let (mut area, mut moment) = (0.0, Vec2::ZERO);
+        for polyline in &self.loops {
+            let mut polygon: Vec<Vec2> = polyline.clone();
+            // Each side of the box in turn: the axis, its value, and whether the inside lies above it.
+            for (axis, at, above) in [
+                (0, part.min.x, true),
+                (0, part.max.x, false),
+                (1, part.min.y, true),
+                (1, part.max.y, false),
+            ] {
+                let inside = |p: Vec2| match compare_exact(
+                    p.component(axis),
+                    at,
+                    "points of the polylines against a side of the box, decided as built",
+                ) {
+                    Ordering::Greater => above,
+                    Ordering::Less => !above,
+                    Ordering::Equal => true,
+                };
+                let mut clipped = Vec::with_capacity(polygon.len() + 4);
+                for k in 0..polygon.len() {
+                    let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+                    let (in_a, in_b) = (inside(a), inside(b));
+                    if in_a {
+                        clipped.push(a);
+                    }
+                    if in_a != in_b {
+                        // Where the segment crosses the line of the side; the two ends lie on either side of it.
+                        let t = (at - a.component(axis)) / (b.component(axis) - a.component(axis));
+                        clipped.push((a + (b - a) * t).with_component(axis, at));
+                    }
+                }
+                polygon = clipped;
+                if polygon.is_empty() {
+                    break;
+                }
+            }
+            for k in 0..polygon.len() {
+                let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+                let cross = a.cross(b);
+                area += cross / 2.0;
+                moment = moment + (a + b) * (cross / 6.0);
+            }
+        }
+        let area = area * f64::from(self.inside);
+        let moment = moment * f64::from(self.inside);
+        match compare_exact(
+            area,
+            0.0,
+            "a sum of signed areas, zero exactly where nothing of the patch is inside",
+        ) {
+            Ordering::Greater => (area, moment * (1.0 / area)),
+            Ordering::Less | Ordering::Equal => (0.0, part.center()),
+        }
+    }
+}
+
 /// The signed count of the crossings of `polyline` with the ray from `q` towards +v (module doc), or towards −u where
 /// `turned`, each segment taken half open at its end so that a vertex on the ray counts once.
 fn crossings(polyline: &[Vec2], q: Vec2, turned: bool) -> i32 {

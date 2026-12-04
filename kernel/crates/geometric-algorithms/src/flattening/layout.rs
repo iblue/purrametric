@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use pm_geometry::{Development, DevelopmentError, PCurveEval, SurfaceEval};
 use pm_numerics::{
@@ -11,6 +12,7 @@ use pm_numerics::{
 };
 
 use super::region::PatchRegion;
+use super::strain::{StrainError, least_strain};
 use super::{FlatJoin, FlatOrigin, FlatPatch, FlatPath, FlatteningError, PatchMap, Turns, Window};
 
 /// The parts into which a join is divided to fit the placement of a patch to its neighbour: the motion is fitted to
@@ -32,6 +34,8 @@ pub(super) struct Layout {
     pub(super) boxes: Vec<Box2>,
     /// Per join the turn across it: its second side moved by Rᵏ lies on its first (0 for the joins of the tree).
     pub(super) join_turns: Vec<i32>,
+    /// The largest strain of the patches of least strain; none where every patch is unrolled.
+    pub(super) largest_strain: Option<f64>,
 }
 
 /// A way around with its motion: how a patch reached around it lies against the patch as placed.
@@ -96,6 +100,7 @@ pub(super) fn lay_out(
         })
         .collect();
     let mut maps = Vec::with_capacity(patches.len());
+    let mut largest_strain: Option<f64> = None;
     let mut curved = Vec::new();
     for (f, patch) in patches.iter().enumerate() {
         let mut region = regions[f].bounds();
@@ -105,16 +110,32 @@ pub(super) fn lay_out(
                 region.max.with_component(w.axis, w.start + w.period),
             );
         }
-        match Development::of(&patch.surface, region, |uv| regions[f].holds(uv)) {
-            Ok(development) => maps.push(PatchMap {
-                development,
-                against: patch.against,
-                place: Motion2::IDENTITY,
-                window: windows[f],
-            }),
-            Err(DevelopmentError::NotDevelopable { .. }) => curved.push(f),
+        let development = match Development::of(&patch.surface, region, |uv| regions[f].holds(uv)) {
+            Ok(development) => development,
+            // A patch alone that cannot be unrolled takes the strain: the map of least strain from its development
+            // integrated along its parameter lines.
+            Err(DevelopmentError::NotDevelopable { .. }) if patches.len() == 1 && windows[f].is_none() => {
+                let start =
+                    Development::integrated(&patch.surface, region).map_err(|_| FlatteningError::NotComputed(f))?;
+                let strained = least_strain(&patch.surface, &start, &regions[f]).map_err(|error| match error {
+                    StrainError::NotComputed => FlatteningError::NotComputed(f),
+                    StrainError::Folds => FlatteningError::Folds(vec![f]),
+                })?;
+                largest_strain = Some(strained.largest);
+                Development::Strained(Arc::new(strained.map))
+            }
+            Err(DevelopmentError::NotDevelopable { .. }) => {
+                curved.push(f);
+                continue;
+            }
             Err(DevelopmentError::NotComputed) => return Err(FlatteningError::NotComputed(f)),
-        }
+        };
+        maps.push(PatchMap {
+            development,
+            against: patch.against,
+            place: Motion2::IDENTITY,
+            window: windows[f],
+        });
     }
     if !curved.is_empty() {
         return Err(FlatteningError::NotDevelopable(curved));
@@ -254,6 +275,7 @@ pub(super) fn lay_out(
         extent,
         boxes,
         join_turns,
+        largest_strain,
     })
 }
 

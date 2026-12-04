@@ -18,7 +18,8 @@
 
 use pm_numerics::{Vec2, Vec3};
 
-use super::support::{Banded, MAX_DERS, MAX_ORDER, V3, ders_basis_funs, find_span, gauss_legendre, powi, v2};
+use super::support::{Banded, MAX_DERS, MAX_ORDER, V3, ders_basis_funs, find_span, powi, v2};
+use pm_numerics::gauss_legendre;
 
 /// The basis functions' buffers of the cache: degrees below this.
 pub const ORDER: usize = 8;

@@ -1370,6 +1370,8 @@ export const en = {
   'error.Parameter.NoSmoothCover': 'The surface of {o0} has a tip there. Sketch on faces that stay clear of it.',
   'error.Parameter.FlatteningOverlaps':
     '{objects} wind over themselves when laid flat. Fewer faces, winding less than once, can be laid flat.',
+  'error.Parameter.FlatteningFolds':
+    '{objects} fold over themselves when laid flat: they are curved too strongly. Choose fewer or flatter faces.',
   'error.Parameter.FlatteningFails': 'The faces could not be laid flat at {o0}: a failure of the kernel.',
   'error.Parameter.NothingSplit':
     'No curve of {o0} splits a face: each lies on an edge of the faces, beyond them, or ends inside them. Draw curves that close or run from edge to edge.',

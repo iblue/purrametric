@@ -37,6 +37,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
@@ -115,7 +116,7 @@ pub struct SmoothNeighbours {
 /// The flattening, a name and an index per Face, and the boundary yield; shared by the state behind an `Arc`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SurfacePlacement {
-    flattening: Flattening,
+    flattening: Arc<Flattening>,
     faces: Vec<PlacedFace>,
     /// The patch of the origin.
     origin: usize,
@@ -137,8 +138,8 @@ impl SurfacePlacement {
     /// # Errors
     /// [`FeatureError::Parameter`] with [`ParameterError::NotTangent`], [`ParameterError::NoSmoothCover`],
     /// [`ParameterError::NoFlattening`], [`ParameterError::NotDevelopable`],
-    /// [`ParameterError::DevelopmentsDoNotFit`], [`ParameterError::FlatteningOverlaps`] or
-    /// [`ParameterError::FlatteningFails`] (module doc); [`FeatureError::Reference`] with
+    /// [`ParameterError::DevelopmentsDoNotFit`], [`ParameterError::FlatteningOverlaps`],
+    /// [`ParameterError::FlatteningFolds`] or [`ParameterError::FlatteningFails`] (module doc); [`FeatureError::Reference`] with
     /// [`ReferenceError::Lost`] for the reference of the origin if none of its Faces holds the origin, its parameters
     /// carried to the Surface of each ([`pm_geometry::Surface::parameters_of`]).
     ///
@@ -212,13 +213,14 @@ impl SurfacePlacement {
             patch: origin_patch,
             uv: origin_uv,
         };
-        let flattening = Flattening::new(patches, joins, flat_origin).map_err(|error| match error {
+        let flattening = Flattening::shared(patches, joins, flat_origin).map_err(|error| match error {
             FlatteningError::NotDevelopable(patches) => parameter(ParameterError::NotDevelopable(names(&patches))),
             FlatteningError::DevelopmentsDoNotFit(paths) => parameter(ParameterError::DevelopmentsDoNotFit(
                 paths.iter().map(|path| names(&path.patches)).collect(),
             )),
             FlatteningError::Reflects(_) => parameter(ParameterError::NoFlattening(names(&all))),
             FlatteningError::Overlaps(patches) => parameter(ParameterError::FlatteningOverlaps(names(&patches))),
+            FlatteningError::Folds(patches) => parameter(ParameterError::FlatteningFolds(names(&patches))),
             FlatteningError::NotComputed(f) => parameter(ParameterError::FlatteningFails {
                 face: placed[f].1.name.clone(),
             }),

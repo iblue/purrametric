@@ -108,6 +108,7 @@ describe('the codes of a Surface Sketch', () => {
       'NotDevelopable',
       'NoSmoothCover',
       'FlatteningOverlaps',
+      'FlatteningFolds',
       'FlatteningFails',
       'SketchOnFaces',
     ]

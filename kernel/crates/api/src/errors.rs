@@ -341,6 +341,9 @@ impl Coded for ParameterError {
             ParameterError::FlatteningOverlaps(faces) => {
                 data.segment("FlatteningOverlaps").objects(faces);
             }
+            ParameterError::FlatteningFolds(faces) => {
+                data.segment("FlatteningFolds").objects(faces);
+            }
             ParameterError::FlatteningFails { face } => {
                 data.segment("FlatteningFails").objects([face]);
             }

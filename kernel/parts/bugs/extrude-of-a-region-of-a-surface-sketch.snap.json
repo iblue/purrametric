@@ -1,0 +1,93 @@
+{
+  "test": "bugs/extrude-of-a-region-of-a-surface-sketch",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 20,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 209344.27757030784,
+      "area": 47164.13247582381,
+      "centroid": [
+        -0.12665691717479546,
+        -4.999954562250365,
+        -0.19261186247875878
+      ],
+      "min": [
+        -81.52236089799882,
+        -10.0,
+        -81.52236089799882
+      ],
+      "max": [
+        81.52236089799882,
+        0.0,
+        81.52236089799882
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · End(SurfaceSketch 1 · Region() ‹SurfaceSketch 1: Twin, Bounded(SurfaceSketch 1 / Line 1 Left, SurfaceSketch 1 / Line 2 Left, SurfaceSketch 1 / Line 3 Left, SurfaceSketch 1 / Line 4 Left, SurfaceSketch 1 / Line 5 Left, SurfaceSketch 1 / Line 6 Left)›)",
+        "Extrude 2 · Side(SurfaceSketch 1 / Line 1)",
+        "Extrude 2 · Side(SurfaceSketch 1 / Line 2)",
+        "Extrude 2 · Side(SurfaceSketch 1 / Line 3)",
+        "Extrude 2 · Side(SurfaceSketch 1 / Line 4)",
+        "Extrude 2 · Side(SurfaceSketch 1 / Line 5)",
+        "Extrude 2 · Side(SurfaceSketch 1 / Line 6)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 145,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "SurfaceSketch 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 264,
+        "LeafCopies": 6,
+        "NewtonSolves": 8,
+        "NewtonSteps": 2,
+        "Projections": 59,
+        "SurfaceEvaluations": 85
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 38,
+        "Classifications": 143,
+        "CurveEvaluations": 26561,
+        "CurveSurfaceIntersections": 22,
+        "FaceIntersections": 7,
+        "Fits": 4,
+        "IsolationParts": 352,
+        "LeafCopies": 19,
+        "NewtonSolves": 1598,
+        "NewtonSteps": 384,
+        "Projections": 2282,
+        "RootSteps": 32,
+        "SubdivisionPairs": 4,
+        "SurfaceEvaluations": 31474,
+        "SurfaceIntersections": 7
+      }
+    }
+  ]
+}

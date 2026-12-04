@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Surface Sketches on Faces of a part with a sweep, a chamfer and meowNURBS fills: on the side of the sweep, whose rim is a sinusoid in its parameters (it panicked bringing the rim into the sketch), on the 45 degree chamfer cone, wider than half a turn (its boundary overlapped itself), and on a fill, which cannot be unrolled (refused as not developable)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 423956.0338948079
+area = 39212.1606487745
+centroid = [-0.005448001556037199, -14.029783430940563, -0.12286449639928756]

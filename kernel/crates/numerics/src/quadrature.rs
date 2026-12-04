@@ -16,6 +16,7 @@ use pm_trace::{Counter, Trace};
 
 use crate::boxes::Box2;
 use crate::linalg::max_abs;
+use crate::math::cos;
 use crate::range::Range;
 use crate::solve::SolveError;
 use crate::vector::Vec2;
@@ -631,6 +632,62 @@ fn cut_at(polygon: Vec<Vec2>, lines: &[f64], coordinate: impl Fn(Vec2) -> f64) -
     }
     parts.push(rest);
     parts
+}
+
+/// Newton on a node of a Gauss–Legendre rule stops once a step is below this: the spacing of `f64` near 1.
+const LEGENDRE_NEWTON_STEP: f64 = 1e-16;
+/// Newton steps on a node of a Gauss–Legendre rule at most; it converges in a handful from the classical start.
+const LEGENDRE_NEWTON_ROUNDS: usize = 100;
+
+/// The nodes and weights of the Gauss–Legendre rule of `n` points on [−1, 1], ascending: exact for polynomials of degree
+/// 2n − 1. The nodes are the roots of the Legendre polynomial of degree n, found by Newton from the classical start
+/// cos(π (i + 3/4) / (n + 1/2)).
+///
+/// # Preconditions
+/// n > 0.
+///
+/// # Cost
+/// O(n²) per Newton step, a few steps per node, and two allocations.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::gauss_legendre;
+///
+/// // Three points: ±√(3/5) and 0 with the weights 5/9, 8/9, 5/9; exact for x⁴.
+/// let (x, w) = gauss_legendre(3);
+/// assert!((x[2] - (0.6f64).sqrt()).abs() < 1e-15 && (w[1] - 8.0 / 9.0).abs() < 1e-15);
+/// let integral: f64 = x.iter().zip(&w).map(|(x, w)| w * x.powi(4)).sum();
+/// assert!((integral - 0.4).abs() < 1e-15);
+/// ```
+pub fn gauss_legendre(n: usize) -> (Vec<f64>, Vec<f64>) {
+    assert!(n > 0, "a rule has a point");
+    let mut x = vec![0.0; n];
+    let mut w = vec![0.0; n];
+    let m = n.div_ceil(2);
+    for i in 0..m {
+        let mut z = cos(std::f64::consts::PI * (i as f64 + 0.75) / (n as f64 + 0.5));
+        let mut dp = 0.0;
+        for _ in 0..LEGENDRE_NEWTON_ROUNDS {
+            let (mut p1, mut p2) = (1.0, 0.0);
+            for j in 0..n {
+                let p3 = p2;
+                p2 = p1;
+                p1 = ((2 * j + 1) as f64 * z * p2 - j as f64 * p3) / (j + 1) as f64;
+            }
+            dp = n as f64 * (z * p1 - p2) / (z * z - 1.0);
+            let z1 = z;
+            z = z1 - p1 / dp;
+            if (z - z1).abs() < LEGENDRE_NEWTON_STEP {
+                break;
+            }
+        }
+        x[i] = -z;
+        x[n - 1 - i] = z;
+        let wi = 2.0 / ((1.0 - z * z) * dp * dp);
+        w[i] = wi;
+        w[n - 1 - i] = wi;
+    }
+    (x, w)
 }
 
 #[cfg(test)]

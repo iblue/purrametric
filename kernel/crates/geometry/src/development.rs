@@ -26,16 +26,17 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Motion2, NEWTON_MAX_STEPS, PARAMETER_RESOLUTION, TENTH, Vec2,
-    Vec3, atan2, classify, compare_exact, compare_with_tolerance, larger_exact, same_parameter, sin_cos,
+    Box2, Comparison, LINEAR_RESOLUTION, Motion2, PARAMETER_RESOLUTION, TENTH, Vec2, Vec3, atan2, classify,
+    compare_exact, compare_with_tolerance, larger_exact, same_parameter, sin_cos,
 };
 
 use crate::circle2::Circle2;
 use crate::eval::{PCurveEval, SurfaceEval};
 use crate::frame::Frame2;
+use crate::grid_map::{GridMap, GridNode};
 use crate::line2::Line2;
 use crate::pcurve::PCurve;
-use crate::periodic::{periods_between, unroll};
+use crate::periodic::unroll;
 use crate::surface::Surface;
 
 /// The cells per direction of the first grid of a computed development. A surface without curvature in its parameter
@@ -93,6 +94,10 @@ pub enum Development {
     },
     /// Computed on a grid over a region of any other surface.
     Computed(Arc<ComputedDevelopment>),
+    /// Not a development: the map of least strain on a grid over a region of a surface that cannot be unrolled, which
+    /// keeps lengths only where the surface allows, computed with the Faces around it (the flattening of a Surface
+    /// Sketch). It keeps the orientation of the parameter plane where the flattening proved it.
+    Strained(Arc<GridMap>),
 }
 
 /// Why a surface has no development over a region.
@@ -159,6 +164,7 @@ impl Development {
                 surface,
                 region,
                 Some(&inside),
+                true,
             )?))),
         }
     }
@@ -188,8 +194,25 @@ impl Development {
     /// evaluations of the second derivatives of the surface; about 30 000 evaluations for a grid of 32 × 32.
     pub fn computed(surface: &Surface, region: Box2) -> Result<Development, DevelopmentError> {
         Ok(Development::Computed(Arc::new(ComputedDevelopment::new(
-            surface, region, None,
+            surface, region, None, true,
         )?)))
+    }
+
+    /// The development of `surface` integrated along the parameter lines on the first grid of [`Development::computed`]
+    /// over `region`, neither refined nor measured: on a surface that cannot be unrolled, a map of the grid that keeps
+    /// the lengths along the u line through its middle and along every v line, but not between the v lines, where the
+    /// surface is curved. E.g. the start of a map of least strain.
+    ///
+    /// # Errors
+    /// [`DevelopmentError::NotComputed`] where the surface is not regular over the grid.
+    ///
+    /// # Preconditions
+    /// As for [`Development::of`].
+    ///
+    /// # Cost
+    /// One grid of [`Development::computed`].
+    pub fn integrated(surface: &Surface, region: Box2) -> Result<GridMap, DevelopmentError> {
+        Ok(ComputedDevelopment::new(surface, region, None, false)?.grid)
     }
 
     /// The point of the development at the parameters `uv`.
@@ -205,7 +228,8 @@ impl Development {
                 let (sin, cos) = sin_cos(-uv.x * sin_half_angle);
                 Vec2::new(cos, sin) * (radius / sin_half_angle + uv.y)
             }
-            Development::Computed(c) => c.point(uv),
+            Development::Computed(c) => c.grid.point(uv),
+            Development::Strained(grid) => grid.point(uv),
         }
     }
 
@@ -236,7 +260,8 @@ impl Development {
                     Comparison::Within | Comparison::Less => false,
                 }
             }
-            Development::Computed(c) => c.holds(uv),
+            Development::Computed(c) => c.grid.holds(uv),
+            Development::Strained(grid) => grid.holds(uv),
         }
     }
 
@@ -254,7 +279,8 @@ impl Development {
                 let distance = radius / sin_half_angle + uv.y;
                 [Vec2::new(sin, -cos) * (distance * sin_half_angle), radial]
             }
-            Development::Computed(c) => c.jacobian(uv),
+            Development::Computed(c) => c.grid.jacobian(uv),
+            Development::Strained(grid) => grid.jacobian(uv),
         }
     }
 
@@ -291,7 +317,8 @@ impl Development {
                 );
                 Some(Vec2::new(u, distance - radius / sin_half_angle))
             }
-            Development::Computed(c) => c.parameters(p, near),
+            Development::Computed(c) => c.grid.parameters(p, near),
+            Development::Strained(grid) => grid.parameters(p, near),
         }
     }
 
@@ -312,7 +339,8 @@ impl Development {
             (Development::Cone { sin_half_angle, .. }, 0) => {
                 Some(Motion2::rotation_about(Vec2::ZERO, -period * sin_half_angle))
             }
-            (Development::Computed(c), _) => c.period.filter(|(a, _, _)| *a == axis).map(|(_, _, t)| t),
+            (Development::Computed(c), _) => c.grid.period().filter(|(a, _, _)| *a == axis).map(|(_, _, t)| t),
+            (Development::Strained(grid), _) => grid.period().filter(|(a, _, _)| *a == axis).map(|(_, _, t)| t),
             _ => None,
         }
     }
@@ -385,7 +413,7 @@ impl Development {
                 let circle = Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, y), distance);
                 Some((PCurve::Circle2(circle), sign * rate, sign * -sin_half_angle * o.x))
             }
-            Development::Computed(_) => None,
+            Development::Computed(_) | Development::Strained(_) => None,
         }
     }
 
@@ -491,45 +519,37 @@ impl Development {
                     PCurve::Ellipse2(_) | PCurve::Nurbs2(_) | PCurve::Sinusoid2(_) => None,
                 }
             }
-            Development::Computed(_) => None,
+            Development::Computed(_) | Development::Strained(_) => None,
+        }
+    }
+
+    /// The grid of a computed development or a map of least strain; none for the closed forms.
+    pub fn grid(&self) -> Option<&GridMap> {
+        match self {
+            Development::Computed(c) => Some(&c.grid),
+            Development::Strained(grid) => Some(grid),
+            Development::Plane | Development::Cylinder { .. } | Development::Cone { .. } => None,
         }
     }
 
     /// True for the closed forms: a plane, a cylinder and a cone.
     pub fn is_closed_form(&self) -> bool {
-        !matches!(self, Development::Computed(_))
+        !matches!(self, Development::Computed(_) | Development::Strained(_))
     }
 }
 
-/// A node of the grid of a computed development: the point, the angle θ of the image of e₁ and the derivatives of the
-/// map, P_u, P_v and P_uv.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Node {
-    point: Vec2,
-    angle: f64,
-    du: Vec2,
-    dv: Vec2,
-    duv: Vec2,
-}
-
-/// The development of a surface computed on a grid, as the module describes.
+/// The development of a surface computed on a grid, as the module describes: the map on its grid, a [`GridMap`].
 ///
-/// Invariant: `us` and `vs` strictly increasing, at least two each; `nodes` holds (us.len() · vs.len()) nodes, row by
-/// row in v. Where `period` is set, the grid spans exactly one period in its direction. Established by
-/// [`ComputedDevelopment::new`].
+/// Invariant: the grid's nodes are the integrated development and its derivatives from the frame; where it has a
+/// period, its motion is the development once around. Established by [`ComputedDevelopment::new`].
 ///
 /// # Cost
-/// 64 bytes per node, the parameters of the grid lines, and the surface for the measure of the paths.
+/// That of its [`GridMap`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComputedDevelopment {
-    us: Vec<f64>,
-    vs: Vec<f64>,
+    grid: GridMap,
     /// The node the integration starts from.
     base: (usize, usize),
-    nodes: Vec<Node>,
-    /// The direction (0 for u, 1 for v) in which the grid closes around the surface, its period and the motion of the
-    /// development once around.
-    period: Option<(usize, f64, Motion2)>,
 }
 
 /// The state integrated along a path: the angle θ of the image of e₁ and the point.
@@ -627,11 +647,13 @@ impl ComputedDevelopment {
     /// The development of `surface` over `region` ([`Development::computed`]). With `measured`, the change of lengths
     /// over the nodes for which it holds is measured on every grid, and a grid on which it exceeds
     /// [`LINEAR_RESOLUTION`] ends the computation with [`DevelopmentError::NotDevelopable`]: on a curved surface the
-    /// derivatives of the nodes do not fit their points, and the refinement would not converge.
+    /// derivatives of the nodes do not fit their points, and the refinement would not converge. Without `refined`, the
+    /// first grid as integrated ([`Development::integrated`]).
     fn new(
         surface: &Surface,
         region: Box2,
         measured: Option<&dyn Fn(Vec2) -> bool>,
+        refined: bool,
     ) -> Result<ComputedDevelopment, DevelopmentError> {
         let (pu, pv) = surface.periods();
         let closes = |width: f64, period: Option<f64>| {
@@ -715,6 +737,9 @@ impl ComputedDevelopment {
             ComputedDevelopment::on_grid(surface, us, vs, (bu, bv), period, lever)
         };
         let mut grid = build(parts)?;
+        if !refined {
+            return Ok(grid);
+        }
         measure(&grid)?;
         loop {
             parts *= 2;
@@ -724,12 +749,13 @@ impl ComputedDevelopment {
                 return Err(DevelopmentError::NotComputed);
             }
             let finer = build(parts)?;
-            let change = finer
-                .us
+            let fine = &finer.grid;
+            let change = fine
+                .us()
                 .iter()
                 .enumerate()
-                .flat_map(|(i, &u)| finer.vs.iter().enumerate().map(move |(j, &v)| (i, j, Vec2::new(u, v))))
-                .map(|(i, j, uv)| (finer.nodes[finer.index(i, j)].point - grid.point(uv)).length())
+                .flat_map(|(i, &u)| fine.vs().iter().enumerate().map(move |(j, &v)| (i, j, Vec2::new(u, v))))
+                .map(|(i, j, uv)| (fine.nodes()[fine.index(i, j)].point - grid.grid.point(uv)).length())
                 .fold(0.0, |a, b| {
                     larger_exact(a, b, "distances, the largest of which is asked for")
                 });
@@ -804,186 +830,9 @@ impl ComputedDevelopment {
             }
         };
         Ok(ComputedDevelopment {
-            us,
-            vs,
+            grid: GridMap::new(us, vs, nodes, period),
             base,
-            nodes,
-            period,
         })
-    }
-
-    /// The index of the node (i, j).
-    fn index(&self, i: usize, j: usize) -> usize {
-        i * self.vs.len() + j
-    }
-
-    /// The parameters `uv` brought into the grid across the period, and how many periods that took.
-    fn reduced(&self, uv: Vec2) -> (Vec2, i32) {
-        match self.period {
-            Some((axis, p, _)) => {
-                let lo = if axis == 0 { self.us[0] } else { self.vs[0] };
-                let t = if axis == 0 { uv.x } else { uv.y };
-                let k = periods_between(lo + p / 2.0, t, p);
-                let moved = if axis == 0 {
-                    Vec2::new(uv.x - k * p, uv.y)
-                } else {
-                    Vec2::new(uv.x, uv.y - k * p)
-                };
-                (moved, k as i32)
-            }
-            None => (uv, 0),
-        }
-    }
-
-    /// The cell holding `uv` and its local coordinates in [0, 1]²; the outermost cell beyond the grid.
-    fn cell(&self, uv: Vec2) -> (usize, usize, f64, f64) {
-        let locate = |lines: &[f64], t: f64| -> (usize, f64) {
-            let after = lines.partition_point(|&l| {
-                compare_exact(
-                    l,
-                    t,
-                    "lines of the grid against a parameter; at a line either cell gives the same",
-                ) != Ordering::Greater
-            });
-            let i = after.clamp(1, lines.len() - 1) - 1;
-            (i, (t - lines[i]) / (lines[i + 1] - lines[i]))
-        };
-        let (i, s) = locate(&self.us, uv.x);
-        let (j, t) = locate(&self.vs, uv.y);
-        (i, j, s, t)
-    }
-
-    /// The bicubic Hermite map in the cell holding `uv`: the point and the derivatives by u and v.
-    fn hermite(&self, uv: Vec2) -> (Vec2, Vec2, Vec2) {
-        let (i, j, s, t) = self.cell(uv);
-        let hu = self.us[i + 1] - self.us[i];
-        let hv = self.vs[j + 1] - self.vs[j];
-        // The cubic Hermite basis and its derivative at x for the values and slopes at 0 and 1.
-        let basis = |x: f64| {
-            let (x2, x3) = (x * x, x * x * x);
-            [
-                2.0 * x3 - 3.0 * x2 + 1.0,
-                x3 - 2.0 * x2 + x,
-                -2.0 * x3 + 3.0 * x2,
-                x3 - x2,
-            ]
-        };
-        let slope = |x: f64| {
-            let x2 = x * x;
-            [
-                6.0 * x2 - 6.0 * x,
-                3.0 * x2 - 4.0 * x + 1.0,
-                -6.0 * x2 + 6.0 * x,
-                3.0 * x2 - 2.0 * x,
-            ]
-        };
-        let (bu, bv, du, dv) = (basis(s), basis(t), slope(s), slope(t));
-        let corner = |a: usize, b: usize| self.nodes[self.index(i + a, j + b)];
-        // The value and the u slope (times hu) of the Hermite cubic in v at the u side a.
-        let mut point = Vec2::ZERO;
-        let mut by_u = Vec2::ZERO;
-        let mut by_v = Vec2::ZERO;
-        for (a, (wu, wdu)) in [(0usize, (bu[0], du[0])), (1, (bu[2], du[2]))] {
-            for (b, (wv, wdv)) in [(0usize, (bv[0], dv[0])), (1, (bv[2], dv[2]))] {
-                let n = corner(a, b);
-                let su = if a == 0 { (bu[1], du[1]) } else { (bu[3], du[3]) };
-                let sv = if b == 0 { (bv[1], dv[1]) } else { (bv[3], dv[3]) };
-                point = point
-                    + n.point * (wu * wv)
-                    + n.du * (su.0 * hu * wv)
-                    + n.dv * (wu * sv.0 * hv)
-                    + n.duv * (su.0 * hu * sv.0 * hv);
-                by_u = by_u
-                    + n.point * (wdu * wv)
-                    + n.du * (su.1 * hu * wv)
-                    + n.dv * (wdu * sv.0 * hv)
-                    + n.duv * (su.1 * hu * sv.0 * hv);
-                by_v = by_v
-                    + n.point * (wu * wdv)
-                    + n.du * (su.0 * hu * wdv)
-                    + n.dv * (wu * sv.1 * hv)
-                    + n.duv * (su.0 * hu * sv.1 * hv);
-            }
-        }
-        (point, by_u * (1.0 / hu), by_v * (1.0 / hv))
-    }
-
-    /// The point at `uv`, continued across the period by the motion once around.
-    fn point(&self, uv: Vec2) -> Vec2 {
-        let (reduced, k) = self.reduced(uv);
-        let p = self.hermite(reduced).0;
-        match self.period {
-            Some((_, _, t)) => t.power(k).apply(p),
-            None => p,
-        }
-    }
-
-    /// The derivatives by u and v at `uv`.
-    fn jacobian(&self, uv: Vec2) -> [Vec2; 2] {
-        let (reduced, k) = self.reduced(uv);
-        let (_, du, dv) = self.hermite(reduced);
-        match self.period {
-            Some((_, _, t)) => {
-                let turn = t.power(k);
-                [turn.apply_vector(du), turn.apply_vector(dv)]
-            }
-            None => [du, dv],
-        }
-    }
-
-    /// The parameters of `p` near `near` by Newton, from `near` and then from the node nearest `p`.
-    fn parameters(&self, p: Vec2, near: Vec2) -> Option<Vec2> {
-        let newton = |start: Vec2| -> Option<Vec2> {
-            let mut uv = start;
-            for _ in 0..NEWTON_MAX_STEPS {
-                let residual = p - self.point(uv);
-                if compare_with_tolerance(residual.length(), 0.0, FIT_ACCURACY / TENTH) != Comparison::Greater {
-                    return Some(uv);
-                }
-                let [ju, jv] = self.jacobian(uv);
-                let det = ju.cross(jv);
-                if compare_exact(det, 0.0, "a determinant, zero only where the map is singular") == Ordering::Equal {
-                    return None;
-                }
-                uv = uv + Vec2::new(residual.cross(jv) / det, ju.cross(residual) / det);
-                if !uv.is_finite() || !self.holds(uv) {
-                    return None;
-                }
-            }
-            None
-        };
-        newton(near).or_else(|| {
-            let nearest = self
-                .nodes
-                .iter()
-                .enumerate()
-                .map(|(k, n)| (k, (n.point - p).length()))
-                .fold(None, |best: Option<(usize, f64)>, (k, d)| match best {
-                    Some((_, b))
-                        if compare_exact(b, d, "distances to nodes, the nearest of which starts Newton")
-                            != Ordering::Greater =>
-                    {
-                        best
-                    }
-                    _ => Some((k, d)),
-                })?
-                .0;
-            let start = Vec2::new(self.us[nearest / self.vs.len()], self.vs[nearest % self.vs.len()]);
-            newton(start)
-        })
-    }
-
-    /// True if `uv` lies on the grid, in a closing direction in any of its copies.
-    fn holds(&self, uv: Vec2) -> bool {
-        let (reduced, _) = self.reduced(uv);
-        let within = |lines: &[f64], t: f64| {
-            let (lo, hi) = (lines[0], lines[lines.len() - 1]);
-            compare_exact(t, lo, "parameters against the lines of the grid") != Ordering::Less
-                && compare_exact(t, hi, "parameters against the lines of the grid") != Ordering::Greater
-                || same_parameter(t, lo)
-                || same_parameter(t, hi)
-        };
-        within(&self.us, reduced.x) && within(&self.vs, reduced.y)
     }
 
     /// The largest distance, over the nodes for which `inside` holds, between the development reached along u then v
@@ -994,7 +843,7 @@ impl ComputedDevelopment {
         inside: &dyn Fn(Vec2) -> bool,
         lever: f64,
     ) -> Result<f64, DevelopmentError> {
-        let (nu, nv) = (self.us.len(), self.vs.len());
+        let (nu, nv) = (self.grid.us().len(), self.grid.vs().len());
         let (mid_u, mid_v) = self.base;
         let tol = LINEAR_RESOLUTION / TENTH / (nu + nv) as f64;
         let fail = DevelopmentError::NotComputed;
@@ -1005,13 +854,13 @@ impl ComputedDevelopment {
             };
             nv
         ];
-        let u0 = self.us[mid_u];
+        let u0 = self.grid.us()[mid_u];
         for j in (mid_v + 1)..nv {
             column[j] = integrate(
                 surface,
-                Vec2::new(u0, self.vs[j - 1]),
+                Vec2::new(u0, self.grid.vs()[j - 1]),
                 1,
-                self.vs[j],
+                self.grid.vs()[j],
                 &column[j - 1],
                 tol,
                 lever,
@@ -1021,9 +870,9 @@ impl ComputedDevelopment {
         for j in (0..mid_v).rev() {
             column[j] = integrate(
                 surface,
-                Vec2::new(u0, self.vs[j + 1]),
+                Vec2::new(u0, self.grid.vs()[j + 1]),
                 1,
-                self.vs[j],
+                self.grid.vs()[j],
                 &column[j + 1],
                 tol,
                 lever,
@@ -1032,25 +881,41 @@ impl ComputedDevelopment {
         }
         let mut largest: f64 = 0.0;
         for (j, &start) in column.iter().enumerate() {
-            let v = self.vs[j];
+            let v = self.grid.vs()[j];
             let mut state = start;
             let mut measure = |i: usize, s: &State| {
-                let uv = Vec2::new(self.us[i], v);
+                let uv = Vec2::new(self.grid.us()[i], v);
                 if inside(uv) {
-                    let d = (self.nodes[self.index(i, j)].point - s.point).length();
+                    let d = (self.grid.nodes()[self.grid.index(i, j)].point - s.point).length();
                     largest = larger_exact(largest, d, "distances, the largest of which is asked for");
                 }
             };
             measure(mid_u, &state);
             for i in (mid_u + 1)..nu {
-                state =
-                    integrate(surface, Vec2::new(self.us[i - 1], v), 0, self.us[i], &state, tol, lever).ok_or(fail)?;
+                state = integrate(
+                    surface,
+                    Vec2::new(self.grid.us()[i - 1], v),
+                    0,
+                    self.grid.us()[i],
+                    &state,
+                    tol,
+                    lever,
+                )
+                .ok_or(fail)?;
                 measure(i, &state);
             }
             state = start;
             for i in (0..mid_u).rev() {
-                state =
-                    integrate(surface, Vec2::new(self.us[i + 1], v), 0, self.us[i], &state, tol, lever).ok_or(fail)?;
+                state = integrate(
+                    surface,
+                    Vec2::new(self.grid.us()[i + 1], v),
+                    0,
+                    self.grid.us()[i],
+                    &state,
+                    tol,
+                    lever,
+                )
+                .ok_or(fail)?;
                 measure(i, &state);
             }
         }
@@ -1059,7 +924,7 @@ impl ComputedDevelopment {
 }
 
 /// The node at `uv` with the integrated `state`: its point, and the derivatives of the map from the frame there.
-fn node(surface: &Surface, uv: Vec2, state: &State) -> Option<Node> {
+fn node(surface: &Surface, uv: Vec2, state: &State) -> Option<GridNode> {
     let d = surface.derivatives(uv.x, uv.y, 2);
     let (su, sv, suv) = (d.at(1, 0), d.at(0, 1), d.at(1, 1));
     let length = su.length();
@@ -1069,9 +934,8 @@ fn node(surface: &Surface, uv: Vec2, state: &State) -> Option<Node> {
     let turn = Motion2::new(state.angle, Vec2::ZERO);
     let omega_v = suv.dot(e2) / length;
     let length_v = suv.dot(su) / length;
-    Some(Node {
+    Some(GridNode {
         point: state.point,
-        angle: state.angle,
         du: turn.apply_vector(Vec2::new(length, 0.0)),
         dv: turn.apply_vector(Vec2::new(sv.dot(e1), sv.dot(e2))),
         duv: turn.apply_vector(Vec2::new(length_v, omega_v * length)),

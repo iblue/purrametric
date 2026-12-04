@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A line on the mantle of a cylinder longer than one turn around it: the slit it cuts is wider than a period of the cylinder, which the tessellation of the mantle could not place (loops cross)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 208786.95933893372
+area = 46879.592869795706
+centroid = [-0.000000000000004051900060907605, -5.0, 0.0000000000000018417727549580025]

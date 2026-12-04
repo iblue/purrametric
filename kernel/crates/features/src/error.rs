@@ -310,6 +310,9 @@ pub enum ParameterError {
     },
     /// Surface Sketch: the flat lies over itself; the Faces that come to lie over each other, sorted.
     FlatteningOverlaps(Vec<Name>),
+    /// Surface Sketch: laid flat with the least strain, these Faces fold over themselves: they are curved too strongly
+    /// to be laid flat. Sorted.
+    FlatteningFolds(Vec<Name>),
     /// Surface Sketch: the flattening of the Face could not be computed (a failure of the kernel).
     FlatteningFails {
         /// The Face.

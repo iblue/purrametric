@@ -1430,6 +1430,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Fläche von {o0} hat dort eine Spitze. Auf Flächen skizzieren, die ihr fernbleiben.',
   'error.Parameter.FlatteningOverlaps':
     '{objects} winden sich beim Abwickeln über sich selbst. Weniger Flächen, die sich weniger als einmal herumwinden, lassen sich abwickeln.',
+  'error.Parameter.FlatteningFolds':
+    '{objects} falten sich beim Abwickeln über sich selbst: Sie sind zu stark gekrümmt. Weniger oder flachere Flächen wählen.',
   'error.Parameter.FlatteningFails': 'Die Flächen ließen sich bei {o0} nicht abwickeln: ein Fehler des Kernels.',
   'error.Parameter.NothingSplit':
     'Keine Kurve von {o0} teilt eine Fläche: Jede liegt auf einer Kante der Flächen, außerhalb von ihnen oder endet in ihnen. Kurven zeichnen, die sich schließen oder von Kante zu Kante laufen.',

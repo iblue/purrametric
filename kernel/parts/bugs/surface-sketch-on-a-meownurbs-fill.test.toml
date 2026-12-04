@@ -1,0 +1,20 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A Surface Sketch on a meowNURBS fill, a Face of double curvature, laid flat with the least strain (refused as not developable before)."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 8
+vertices = 6
+genus = 0
+area = 46827.08170676044
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 1
+edges = 6
+vertices = 6
+genus = 0
+area = 52.5086778603958

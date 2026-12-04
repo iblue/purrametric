@@ -37,12 +37,16 @@ mod pieces;
 mod pieces_tests;
 mod proof;
 mod region;
+mod strain;
+#[cfg(test)]
+mod strain_tests;
 #[cfg(test)]
 mod tests;
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 use std::ops::RangeInclusive;
+use std::sync::{Arc, Mutex};
 
 use pm_geometry::{Development, Line2, PCurve, PCurveEval, Surface, unroll};
 use pm_numerics::{
@@ -119,8 +123,11 @@ pub struct FlatPath {
 /// Why a set of patches has no flattening.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FlatteningError {
-    /// These patches cannot be unrolled ([`pm_geometry::DevelopmentError::NotDevelopable`]).
+    /// These patches cannot be unrolled ([`pm_geometry::DevelopmentError::NotDevelopable`]), and are not laid flat
+    /// with the least strain here.
     NotDevelopable(Vec<usize>),
+    /// The map of least strain folds these patches: they are curved too strongly to be laid flat together.
+    Folds(Vec<usize>),
     /// The developments do not fit: every way named does not come back to itself or to its copy under R.
     DevelopmentsDoNotFit(Vec<FlatPath>),
     /// The join can only be laid out by a reflection: the patches have no two sides.
@@ -811,13 +818,71 @@ pub struct Flattening {
     origin: FlatOrigin,
     /// The curves of the boundary of the main turn in the plane: the images of the lanes that belong to no join.
     boundary: Vec<FlatCurve>,
+    /// The largest strain of the patches of least strain ([`Flattening::largest_strain`]).
+    largest_strain: Option<f64>,
     /// The images of every lane within the reach ([`Flattening::lanes_in_reach`]).
     lanes_in_reach: Vec<FlatCurve>,
     /// Those of them that belong to no join ([`Flattening::boundary_in_reach`]).
     boundary_in_reach: Vec<FlatCurve>,
 }
 
+/// The flattenings computed lately, newest first, by their inputs ([`Flattening::shared`]).
+type Recent = Vec<(
+    (Vec<FlatPatch>, Vec<FlatJoin>, FlatOrigin),
+    Result<Arc<Flattening>, FlatteningError>,
+)>;
+
+/// The flattenings [`Flattening::shared`] keeps: those of the last few sets of Faces laid flat, as a sketch, its
+/// regeneration and the features on its regions lay out the same Faces again and again. Each holds its maps, up to a
+/// few megabytes for a Face of least strain. Depends on nothing else.
+pub const FLATTENINGS_KEPT: usize = 16;
+
+/// The flattenings computed lately ([`Flattening::shared`]).
+static RECENT: Mutex<Recent> = Mutex::new(Vec::new());
+
 impl Flattening {
+    /// The flattening of `patches`, `joins` and `origin` ([`Flattening::new`]), shared: where one of the last
+    /// [`FLATTENINGS_KEPT`] had equal inputs, it is taken again, its outcome as it was. Laying the same Faces flat
+    /// again, as a sketch and its regeneration do, and the features on its regions, then costs a comparison of the
+    /// inputs. The outcome is that of [`Flattening::new`] whether it is taken again or computed: a cache that changes
+    /// only the speed.
+    ///
+    /// # Errors
+    /// As for [`Flattening::new`].
+    ///
+    /// # Preconditions
+    /// As for [`Flattening::new`].
+    ///
+    /// # Cost
+    /// A comparison of the inputs with each kept, O(size of the inputs); otherwise [`Flattening::new`].
+    pub fn shared(
+        patches: Vec<FlatPatch>,
+        joins: Vec<FlatJoin>,
+        origin: FlatOrigin,
+    ) -> Result<Arc<Flattening>, FlatteningError> {
+        let inputs = (patches, joins, origin);
+        let recent = |kept: &mut Recent| -> Option<Result<Arc<Flattening>, FlatteningError>> {
+            let at = kept.iter().position(|(key, _)| *key == inputs)?;
+            let entry = kept.remove(at);
+            let outcome = entry.1.clone();
+            kept.insert(0, entry);
+            Some(outcome)
+        };
+        if let Some(outcome) = recent(&mut RECENT.lock().expect("no thread panics while holding the flattenings")) {
+            return outcome;
+        }
+        // Computed without the lock, so that other flattenings go on meanwhile; equal inputs computed twice at once give
+        // the same outcome, and the first kept stays.
+        let outcome = Flattening::new(inputs.0.clone(), inputs.1.clone(), inputs.2).map(Arc::new);
+        let mut kept = RECENT.lock().expect("no thread panics while holding the flattenings");
+        if let Some(earlier) = recent(&mut kept) {
+            return earlier;
+        }
+        kept.insert(0, (inputs, outcome.clone()));
+        kept.truncate(FLATTENINGS_KEPT);
+        outcome
+    }
+
     /// The flattening of `patches`, joined by `joins`, laid out from `origin` (module doc).
     ///
     /// # Parameters
@@ -871,6 +936,7 @@ impl Flattening {
             extent: layout.extent,
             boxes: layout.boxes,
             join_turns: layout.join_turns,
+            largest_strain: layout.largest_strain,
             origin,
             lanes,
             boundary,
@@ -960,9 +1026,9 @@ impl Flattening {
     }
 
     /// The largest strain of the flattening, as the largest relative change of a length from the patches to the flat;
-    /// none where every length is true by construction, as it is here: every patch is unrolled.
+    /// none where every length is true by construction: every patch is unrolled.
     pub fn largest_strain(&self) -> Option<f64> {
-        None
+        self.largest_strain
     }
 
     /// Φ_f: the point of the flat at the parameters `uv` of patch `f`, on the turn their period copy puts it.

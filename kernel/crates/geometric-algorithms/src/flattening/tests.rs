@@ -1645,3 +1645,85 @@ fn the_lanes_within_the_reach_of_a_cone_wider_than_half_a_turn_cover_each_lane_o
     assert_eq!(narrow.lanes_in_reach(), narrow.lanes());
     assert_eq!(narrow.boundary_in_reach(), narrow.boundary());
 }
+
+/// A patch of the sphere of radius 10 about z over u ∈ [0, 0.5] and v ∈ [−0.25, 0.25], about the equator.
+fn sphere_square() -> FlatPatch {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let (a, b, c, d) = (
+        Vec2::new(0.0, -0.25),
+        Vec2::new(0.5, -0.25),
+        Vec2::new(0.5, 0.25),
+        Vec2::new(0.0, 0.25),
+    );
+    patch(
+        Surface::Sphere(pm_geometry::Sphere::new(frame, 10.0)),
+        vec![
+            segment(a, b, None),
+            segment(b, c, None),
+            segment(c, d, None),
+            segment(d, a, None),
+        ],
+    )
+}
+
+#[test]
+fn a_patch_of_a_sphere_lies_flat_with_the_least_strain_and_its_places_and_pieces_hold() {
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(0.25, 0.0),
+    };
+    let flat = Flattening::new(vec![sphere_square()], Vec::new(), origin).expect("strained");
+    let strain = flat.largest_strain().expect("a patch of a sphere is strained");
+    assert!(strain > 1e-4 && strain < 2e-2, "{strain}");
+    assert_eq!(flat.turns(), Turns::None);
+    // The origin at (0, 0), S_u there along +x.
+    assert!(flat.point(0, origin.uv).coincides(Vec2::ZERO, 1e-9));
+    let along = flat.patches()[0].surface.derivatives(0.25, 0.0, 1).at(1, 0);
+    let image = flat.point(0, Vec2::new(0.25 + 1e-6, 0.0));
+    assert!(image.y.abs() < 1e-9 * along.length(), "{image:?}");
+    // A point of the patch is found again at its parameters.
+    for uv in [Vec2::new(0.1, -0.2), Vec2::new(0.45, 0.15)] {
+        let place = flat.place_of(flat.point(0, uv), None).expect("a place");
+        assert!(place.on_patch && place.uv.coincides(uv, 1e-9), "{place:?}");
+    }
+    // A line across the flat lies on the patch in one piece, its image on the sphere within the fit.
+    let line = PCurve::Line2(Line2::new(
+        Vec2::new(-1.5, -0.5),
+        Vec2::new(1.0, 0.3).normalized().expect("a direction"),
+    ));
+    let pieces = flat.pieces(&line, (0.0, 3.0)).expect("cut");
+    assert_eq!(pieces.len(), 1);
+    let piece = &pieces[0];
+    for k in 0..=8 {
+        let s = piece.range.0 + (piece.range.1 - piece.range.0) * f64::from(k) / 8.0;
+        let uv = piece.pcurve.eval(piece.scale * s + piece.shift);
+        assert!(flat.point(0, uv).coincides(line.eval(s), FIT_ACCURACY), "at {s}");
+    }
+}
+
+#[test]
+fn flattenings_of_equal_inputs_are_shared_and_of_others_computed() {
+    let origin = |u: f64| FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(u, 0.0),
+    };
+    let a = Flattening::shared(vec![sphere_square()], Vec::new(), origin(0.25)).expect("strained");
+    let b = Flattening::shared(vec![sphere_square()], Vec::new(), origin(0.25)).expect("strained");
+    assert!(
+        std::sync::Arc::ptr_eq(&a, &b),
+        "the same inputs give the flattening kept"
+    );
+    let c = Flattening::shared(vec![sphere_square()], Vec::new(), origin(0.2)).expect("strained");
+    assert!(!std::sync::Arc::ptr_eq(&a, &c));
+    assert_eq!(
+        *c,
+        Flattening::new(vec![sphere_square()], Vec::new(), origin(0.2)).expect("strained")
+    );
+    // An outcome that is an error is shared too.
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(FRAC_PI_4, PI),
+    };
+    let error = Flattening::shared(vec![torus_band(FRAC_PI_2)], Vec::new(), origin).expect_err("curved");
+    assert_eq!(error, FlatteningError::NotDevelopable(vec![0]));
+}
