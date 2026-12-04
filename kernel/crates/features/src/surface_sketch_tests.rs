@@ -861,3 +861,116 @@ fn the_faces_laid_flat_give_back_the_point_of_every_place_on_every_turn() {
         );
     }
 }
+
+/// The metric of the Faces in the flat of a placement: on a Face, the first fundamental form of its Surface pulled
+/// back through Ψ (g = J⁻ᵀ·G·J⁻¹, J the derivatives of Φ, turned by the turn of the point); beyond the Faces the flat's
+/// own. Its derivatives are not given: the tests measure lengths with it, not their gradients.
+#[derive(Debug)]
+struct MetricOfFaces(SurfacePlacement);
+
+impl pm_geometry::PlaneMetric for MetricOfFaces {
+    fn form(&self, p: Vec2) -> pm_geometry::MetricForm {
+        let flattening = self.0.flattening();
+        let Some(place) = flattening.place_of(p, None).filter(|place| place.on_patch) else {
+            return pm_geometry::MetricForm::FLAT;
+        };
+        let turn = flattening
+            .turns()
+            .motion()
+            .map_or(pm_numerics::Motion2::IDENTITY, |r| r.power(place.turn));
+        let [ju, jv] = flattening.jacobian(place.patch, place.uv).map(|j| turn.apply_vector(j));
+        let s = flattening.patches()[place.patch]
+            .surface
+            .derivatives(place.uv.x, place.uv.y, 1);
+        let (su, sv) = (s.at(1, 0), s.at(0, 1));
+        // J⁻¹ by its rows: the steps in (u, v) per step in x and in y.
+        let det = ju.x * jv.y - jv.x * ju.y;
+        let (du, dv) = (
+            Vec2::new(jv.y, -jv.x) * (1.0 / det),
+            Vec2::new(-ju.y, ju.x) * (1.0 / det),
+        );
+        // The step in space per step in x and in y.
+        let (sx, sy) = (su * du.x + sv * dv.x, su * du.y + sv * dv.y);
+        pm_geometry::MetricForm {
+            value: pm_geometry::SymmetricForm2 {
+                xx: sx.dot(sx),
+                xy: sx.dot(sy),
+                yy: sy.dot(sy),
+            },
+            by_x: pm_geometry::SymmetricForm2::ZERO,
+            by_y: pm_geometry::SymmetricForm2::ZERO,
+        }
+    }
+}
+
+#[test]
+fn on_developable_faces_the_lengths_in_the_metric_of_the_faces_are_the_lengths_of_the_flat() {
+    use pm_geometry::MetricLength;
+    let target = LINEAR_RESOLUTION / 100.0;
+    // The general integral in the metric of the Faces against the planar formulas: segments and arcs on the mantle of
+    // a cylinder (also across the end of the main turn), and on a lid, its round and a side.
+    let (part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let input = part.state_after(at).expect("computed").clone();
+    let origin = middle_of(&part, at, &mantle, 0);
+    let on_cylinder = SurfacePlacement::new(&input, &resolve_faces(&[mantle], &input).expect("resolved"), &origin)
+        .expect("the mantle lies flat");
+    let (part, at, faces) = rounded_block(1.0);
+    let input = part.state_after(at).expect("computed").clone();
+    let origin = middle_of(&part, at, &faces[0], 0);
+    let on_block = SurfacePlacement::new(&input, &resolve_faces(&faces, &input).expect("resolved"), &origin)
+        .expect("the three Faces lie flat");
+    let side = on_block
+        .flattening()
+        .point(2, middle_of(&part, at, &faces[2], 2).parameters.uv);
+    let turn = TAU * RADIUS;
+    for (placement, segments) in [
+        (
+            on_cylinder,
+            vec![
+                (Vec2::new(-1.0, -1.5), Vec2::new(2.0, 1.0)),
+                (Vec2::new(turn / 2.0 - 1.0, 0.0), Vec2::new(turn / 2.0 + 1.0, 0.5)),
+            ],
+        ),
+        (on_block, vec![(Vec2::ZERO, side), (Vec2::new(0.5, -1.0), side * 0.8)]),
+    ] {
+        let metric = MetricOfFaces(placement);
+        for (a, b) in segments {
+            let measured = metric.length_of_segment(a, b, target).expect("converges");
+            assert!(near(measured.length, (b - a).length()), "{a:?} to {b:?}: {measured:?}");
+            // The arc over the segment as its chord, bulging by a third of its half.
+            let (middle, half) = ((a + b) * 0.5, (b - a) * 0.5);
+            let across = Vec2::new(-half.y, half.x);
+            let radius = (half.length() * half.length() + across.length() * across.length() / 9.0)
+                / (2.0 * across.length() / 3.0);
+            let center = middle + across * ((across.length() / 3.0 - radius) / across.length());
+            let (from, to) = (a - center, b - center);
+            let start = pm_numerics::atan2(from.y, from.x);
+            let sweep = {
+                let s = pm_numerics::atan2(to.y, to.x) - start;
+                if s < -PI {
+                    s + TAU
+                } else if s > PI {
+                    s - TAU
+                } else {
+                    s
+                }
+            };
+            let arc = |t: f64| {
+                let theta = start + t * sweep;
+                let (c, s) = (pm_numerics::cos(theta), pm_numerics::sin(theta));
+                pm_geometry::CurveJet::<0> {
+                    point: center + Vec2::new(c, s) * radius,
+                    tangent: Vec2::new(-s, c) * (radius * sweep),
+                    point_by: [],
+                    tangent_by: [],
+                }
+            };
+            let measured = metric.length_of_curve(arc, 0.0, 1.0, target).expect("converges");
+            assert!(
+                near(measured.length, radius * sweep.abs()),
+                "the arc over {a:?} to {b:?}: {measured:?}"
+            );
+        }
+    }
+}
