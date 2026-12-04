@@ -36,9 +36,9 @@ use pm_features::{
     MeowNurbsFeature, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
     PointDefinition, PointFeature, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature,
-    SketchPlacement, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven,
-    Variation, VariedNumber, Vary,
+    SketchPlacement, SplitLineFeature, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::Continuity;
@@ -624,6 +624,11 @@ enum FeatureFile {
         bodies: Vec<ReferenceFile>,
         thickness: f64,
         side: HollowSideFile,
+    },
+    SplitLine {
+        name: NameIndex,
+        suppressed: bool,
+        sketch: ReferenceFile,
     },
     Hole {
         name: NameIndex,
@@ -2873,6 +2878,11 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 HollowSide::Outside => HollowSideFile::Outside,
             },
         },
+        Feature::SplitLine(f) => FeatureFile::SplitLine {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            sketch: reference(f.sketch(), table),
+        },
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -4588,6 +4598,9 @@ impl NameReader<'_> {
                 };
                 Feature::Hollow(HollowFeature::new(self.at(*name)?, faces, bodies, *thickness, side))
             }
+            FeatureFile::SplitLine { name, sketch, .. } => {
+                Feature::SplitLine(SplitLineFeature::new(self.at(*name)?, self.reference(sketch)?))
+            }
             FeatureFile::Hole {
                 name,
                 locations,
@@ -4659,6 +4672,7 @@ impl NameReader<'_> {
         | FeatureFile::Knit { suppressed, .. }
         | FeatureFile::Thicken { suppressed, .. }
         | FeatureFile::Hollow { suppressed, .. }
+        | FeatureFile::SplitLine { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

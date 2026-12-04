@@ -22,10 +22,10 @@ use pm_features::{
     PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
     PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
     ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature,
-    SketchPlacement, State, SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide,
-    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
-    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
-    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
+    SketchPlacement, SplitLineFeature, State, SurfacePlacement, SweepFeature, ThickenFeature,
+    ThickenSide as KernelThickenSide, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
+    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
+    TransformFeature, TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
     resolve_faces, seed_numbers,
 };
@@ -404,6 +404,9 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         },
         Feature::DeleteBody(f) => FeatureSpec::DeleteBody {
             bodies: f.bodies().iter().map(|r| names.id(r.name())).collect(),
+        },
+        Feature::SplitLine(f) => FeatureSpec::SplitLine {
+            sketch: Some(names.id(f.sketch().name())),
         },
         Feature::TrimSurface(f) => FeatureSpec::TrimSurface {
             targets: f.targets().iter().map(|r| names.id(r.name())).collect(),
@@ -932,6 +935,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Thicken { .. } => Token::Thicken,
         FeatureSpec::Transform { .. } => Token::Transform,
         FeatureSpec::Hollow { .. } => Token::Hollow,
+        FeatureSpec::SplitLine { .. } => Token::SplitLine,
     }
 }
 
@@ -1209,7 +1213,7 @@ pub fn build_feature(
         FeatureSpec::Point { definition } => {
             let definition = match definition {
                 PointDefinition::OnCurve { curve, share } => KernelPointDefinition::OnCurve {
-                    curve: awaited(*curve, input, names)?,
+                    curve: awaited(*curve, CONSTRUCTION_REFERENCE, input, names)?,
                     share: *share,
                 },
             };
@@ -1223,7 +1227,7 @@ pub fn build_feature(
             start_angle,
             reverse,
         } => {
-            let circle = awaited(*circle, input, names)?;
+            let circle = awaited(*circle, CONSTRUCTION_REFERENCE, input, names)?;
             let size = match *size {
                 HelixSize::PitchRevolutions { pitch, revolutions } => {
                     KernelHelixSize::PitchRevolutions { pitch, revolutions }
@@ -1332,6 +1336,10 @@ pub fn build_feature(
             let bodies = references(bodies, "a delete body feature removes at least one body", input, names)?;
             Ok(Feature::DeleteBody(DeleteBodyFeature::new(name, bodies)))
         }
+        FeatureSpec::SplitLine { sketch } => Ok(Feature::SplitLine(SplitLineFeature::new(
+            name,
+            awaited(*sketch, "a split line needs its sketch", input, names)?,
+        ))),
         FeatureSpec::Transform { bodies, motion, copy } => {
             let bodies = references(bodies, "a transform moves at least one body", input, names)?;
             let motion = kernel_motion(motion, input, names)?;
@@ -1525,11 +1533,11 @@ fn kernel_definition(
             ],
         },
         PlaneDefinition::NormalToLine { line, point } => KernelDefinition::NormalToLine {
-            line: awaited(*line, input, names)?,
+            line: awaited(*line, CONSTRUCTION_REFERENCE, input, names)?,
             point: kernel_point(point, input, names)?,
         },
         PlaneDefinition::NormalToCurve { curve, point } => KernelDefinition::NormalToCurve {
-            curve: awaited(*curve, input, names)?,
+            curve: awaited(*curve, CONSTRUCTION_REFERENCE, input, names)?,
             point: kernel_point(point, input, names)?,
         },
         PlaneDefinition::Middle { of } => KernelDefinition::Middle {
@@ -1544,7 +1552,7 @@ fn kernel_definition(
                     other_bisector: *other_bisector,
                 },
                 PlaneMiddle::Line { line } => KernelMiddle::Line {
-                    line: awaited(*line, input, names)?,
+                    line: awaited(*line, CONSTRUCTION_REFERENCE, input, names)?,
                 },
                 PlaneMiddle::Points { first, second } => KernelMiddle::Points {
                     first: kernel_point(first, input, names)?,
@@ -1558,7 +1566,7 @@ fn kernel_definition(
             angle,
             reverse,
         } => KernelDefinition::AtAngle {
-            line: awaited(*line, input, names)?,
+            line: awaited(*line, CONSTRUCTION_REFERENCE, input, names)?,
             from: match from {
                 None => None,
                 Some(AngleFrom::Plane { plane }) => Some(KernelAngleFrom::Plane(kernel_choice(plane, input, names)?)),
@@ -1571,14 +1579,22 @@ fn kernel_definition(
     })
 }
 
-/// The reference to the line or the curve of a construction plane or point, or to the circle of a helix, made in
-/// `input`.
+/// What a construction plane, point or curve lacks without the object it is built on.
+const CONSTRUCTION_REFERENCE: &str = "a construction object needs its line or curve";
+
+/// The reference to an object a draft awaits until it is picked (the line or the curve of a construction plane or
+/// point, the circle of a helix, the sketch of a split line), made in `input`; `missing` says what lacks without one.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] without one; those of [`reference`].
-fn awaited(line: Option<NameId>, input: &mut Input<'_>, names: &NameTable) -> Result<Reference, Refusal> {
-    let line = line.ok_or_else(|| Refusal::BadRequest("a construction object needs its line or curve".to_string()))?;
-    reference(line, input, names)
+/// [`Refusal::BadRequest`] with `missing` without one; those of [`reference`].
+fn awaited(
+    name: Option<NameId>,
+    missing: &str,
+    input: &mut Input<'_>,
+    names: &NameTable,
+) -> Result<Reference, Refusal> {
+    let name = name.ok_or_else(|| Refusal::BadRequest(missing.to_string()))?;
+    reference(name, input, names)
 }
 
 /// The kernel's choice of a point, its reference made in `input`.
@@ -1925,6 +1941,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }
         Some(FeatureSpec::DeleteFace { faces, .. }) => found.extend(faces),
         Some(FeatureSpec::DeleteBody { bodies }) => found.extend(bodies),
+        Some(FeatureSpec::SplitLine { sketch }) => found.extend(sketch),
         Some(FeatureSpec::Transform { bodies, motion, .. }) => {
             found.extend(bodies);
             found.extend(motion.names());

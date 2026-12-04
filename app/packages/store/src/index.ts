@@ -152,6 +152,7 @@ export {
   facesAndEdgesBesides,
   facesWithEdges,
   isTopologyOf,
+  sketchOfCurve,
   sketchOfRegion,
   sketchProfile,
   type ViewObject,

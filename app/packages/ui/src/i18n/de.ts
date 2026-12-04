@@ -207,6 +207,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.deleteFace':
     'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche, oder die Flächen ringsum schließen das Loch.',
   'tip.deleteBody': 'Körper aus dem Teil entfernen, Volumenkörper oder Flächen.',
+  'tip.splitLine': 'Die Flächen einer Flächenskizze entlang ihrer Kurven in die Stücke teilen, die ihre Bereiche sind.',
   'tip.extendSurface': 'Randkanten von Flächenkörpern um einen Abstand entlang ihrer Fläche nach außen verschieben.',
   'tip.offsetSurface': 'Flächen in einem Abstand entlang ihrer Normalen als neuen Flächenkörper kopieren.',
   'tip.knit':
@@ -761,6 +762,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'deleteBody.section': 'Zu löschende Körper',
   'deleteBody.bodies': 'Körper',
   'deleteBody.bodiesHint': 'Eine Fläche jedes Körpers wählen, der entfernt wird.',
+  'splitLine.section': 'Skizze, an der geteilt wird',
+  'splitLine.sketch': 'Flächenskizze',
+  'splitLine.sketchHint': 'Eine Flächenskizze im Baum wählen, oder eine ihrer Kurven oder Bereiche.',
   'transform.bodiesSection': 'Zu bewegende Körper',
   'transform.bodies': 'Körper',
   'transform.bodiesHint': 'Eine Fläche jedes Körpers wählen, der bewegt wird.',
@@ -1180,6 +1184,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Helix': 'Helix',
   'token.SurfaceSketch': 'Flächenskizze',
   'token.Boundary': 'Rand',
+  'token.SplitLine': 'Trennlinie',
   'token.Extrude': 'Extrusion',
   'token.Cut': 'Schnitt',
   'token.Revolve': 'Rotation',
@@ -1425,6 +1430,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.FlatteningOverlaps':
     '{objects} winden sich beim Abwickeln über sich selbst. Weniger Flächen, die sich weniger als einmal herumwinden, lassen sich abwickeln.',
   'error.Parameter.FlatteningFails': 'Die Flächen ließen sich bei {o0} nicht abwickeln: ein Fehler des Kernels.',
+  'error.Parameter.NothingSplit':
+    'Keine Kurve von {o0} teilt eine Fläche: Jede liegt auf einer Kante der Flächen, außerhalb von ihnen oder endet in ihnen. Kurven zeichnen, die sich schließen oder von Kante zu Kante laufen.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
   'error.Parameter.NoRoomForWalls':
     'Die Wände füllen {o0} ganz aus: Für diese Dicke ist darin kein Platz, nichts wird ausgehöhlt.',

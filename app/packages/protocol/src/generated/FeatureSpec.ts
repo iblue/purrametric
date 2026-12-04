@@ -460,4 +460,8 @@ thickness: number,
 /**
  * On which side of the faces of the solids the walls lie.
  */
-side: HollowSide, };
+side: HollowSide, } | { "type": "splitLine", 
+/**
+ * The Surface Sketch. None while a draft awaits it.
+ */
+sketch: NameId | null, };

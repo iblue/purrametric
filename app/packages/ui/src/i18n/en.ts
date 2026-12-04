@@ -196,6 +196,7 @@ export const en = {
   'tip.deleteFace':
     'Remove faces from their bodies. What remains of a body is a surface, or the faces around close the hole.',
   'tip.deleteBody': 'Remove bodies from the part, solids or surfaces.',
+  'tip.splitLine': 'Split the faces of a surface sketch along its curves, into the pieces its regions are.',
   'tip.extendSurface': 'Move boundary edges of surface bodies outward along their surfaces by a distance.',
   'tip.offsetSurface': 'Copy faces at a distance along their normals as a new surface body.',
   'tip.knit':
@@ -736,6 +737,9 @@ export const en = {
   'deleteBody.section': 'Bodies to delete',
   'deleteBody.bodies': 'Bodies',
   'deleteBody.bodiesHint': 'Pick a face of each body to remove.',
+  'splitLine.section': 'Sketch to split along',
+  'splitLine.sketch': 'Surface sketch',
+  'splitLine.sketchHint': 'Pick a surface sketch in the tree, or one of its curves or regions.',
   'transform.bodiesSection': 'Bodies to move',
   'transform.bodies': 'Bodies',
   'transform.bodiesHint': 'Pick a face of each body to move.',
@@ -1136,6 +1140,7 @@ export const en = {
   'token.Helix': 'Helix',
   'token.SurfaceSketch': 'Surface Sketch',
   'token.Boundary': 'Boundary',
+  'token.SplitLine': 'Split Line',
   'token.Extrude': 'Extrude',
   'token.Cut': 'Cut',
   'token.Revolve': 'Revolve',
@@ -1365,6 +1370,8 @@ export const en = {
   'error.Parameter.FlatteningOverlaps':
     '{objects} wind over themselves when laid flat. Fewer faces, winding less than once, can be laid flat.',
   'error.Parameter.FlatteningFails': 'The faces could not be laid flat at {o0}: a failure of the kernel.',
+  'error.Parameter.NothingSplit':
+    'No curve of {o0} splits a face: each lies on an edge of the faces, beyond them, or ends inside them. Draw curves that close or run from edge to edge.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
   'error.Parameter.NoRoomForWalls':
     'The walls fill {o0} entirely: there is no room for this thickness inside it, nothing is hollowed.',

@@ -21,6 +21,7 @@ import {
   facesAndEdgesBesides,
   facesWithEdges,
   isTopologyOf,
+  sketchOfCurve,
   sketchOfRegion,
   sketchProfile,
   viewMiddle,
@@ -51,6 +52,26 @@ describe('the questions about a view', () => {
     expect(bodyOfFace(view, 2)).toBeNull();
     expect(sketchOfRegion(view, 21)).toBe(20);
     expect(sketchOfRegion(view, 1)).toBeNull();
+  });
+
+  it('finds the sketch of a curve', () => {
+    const view = composeView(
+      EMPTY_VIEW,
+      change({
+        sketches: [
+          {
+            feature: 20,
+            pieces: [],
+            frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
+            curves: [{ entity: 22, curve: null, polylines: [], middle: null }],
+            points: [],
+            regions: [],
+          },
+        ],
+      }),
+    );
+    expect(sketchOfCurve(view, 22)).toBe(20);
+    expect(sketchOfCurve(view, 20)).toBeNull();
   });
 });
 

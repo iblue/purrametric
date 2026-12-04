@@ -10498,3 +10498,100 @@ fn a_dimension_between_a_point_and_its_copy_on_another_turn_measures_across_the_
         ("Sketch.NoOtherTurn", [origin].as_slice())
     );
 }
+
+#[test]
+fn a_split_line_splits_the_faces_of_a_surface_sketch_along_its_curves_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (planar, surface_sketch, _) = surface_sketch_on_a_mantle(&mut ui);
+    let split = FeatureSpec::SplitLine {
+        sketch: Some(surface_sketch),
+    };
+    // A draft awaiting its sketch is no feature yet.
+    assert!(matches!(
+        ui.refused(RequestBody::Preview {
+            edit: FeatureEdit::Insert {
+                spec: FeatureSpec::SplitLine { sketch: None },
+            },
+            quality: None,
+        }),
+        RequestError::BadRequest { .. }
+    ));
+    // Without a curve the sketch splits nothing.
+    let (empty, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert { spec: split.clone() },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &empty.features[3].status else {
+        panic!("nothing split: {:?}", empty.features[3].status);
+    };
+    assert_eq!(
+        (error.code.as_str(), error.objects.as_slice()),
+        ("Parameter.NothingSplit", [surface_sketch].as_slice())
+    );
+    ui.send(RequestBody::EndPreview);
+    // A ring around the mantle splits it into two bands.
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: surface_sketch,
+        quality: None,
+    }));
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [1.0, 2.0, 0.0],
+        }],
+    }));
+    let point = drawn.created[0][0];
+    let (ringed, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddEntity {
+            geometry: EntitySpec::Line {
+                start: SketchRef::Name { name: point },
+                end: SketchRef::OnTurn {
+                    of: TurnedRef::Name { name: point },
+                    turn: 1,
+                },
+            },
+            construction: false,
+        }],
+    }));
+    let line = ringed.created[0][0];
+    let (finished, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    assert_eq!(finished.features[2].status, FeatureStatus::Ok);
+    let faces_before = views[0].bodies[0].faces.len();
+    let (inserted, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: split.clone() },
+        quality: None,
+    }));
+    assert_eq!(inserted.features[3].status, FeatureStatus::Ok);
+    assert_eq!(inserted.features[3].spec, split);
+    assert_eq!(inserted.features[2].consumed_by, Some(inserted.features[3].name));
+    assert_eq!(views[0].bodies[0].faces.len(), faces_before + 1, "two bands");
+    // The ring is an Edge named after its line.
+    let line_text = ui.text(line);
+    let rings: Vec<String> = views[0]
+        .faces
+        .iter()
+        .flat_map(|f| &f.edges)
+        .map(|e| ui.text(e.edge))
+        .filter(|text| text.contains(&line_text))
+        .collect();
+    assert!(!rings.is_empty(), "an Edge named after {line_text}");
+    // Saved and opened again, the part has the same features and Faces.
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, opened_views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features.len(), 4);
+    assert!(matches!(opened.features[3].spec, FeatureSpec::SplitLine { .. }));
+    assert_eq!(opened.features[3].status, FeatureStatus::Ok);
+    assert_eq!(opened_views[0].bodies[0].faces.len(), faces_before + 1);
+    // A sketch in a plane has no Faces to split.
+    let (refused, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::SplitLine { sketch: Some(planar) },
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &refused.features[4].status else {
+        panic!("a planar sketch is refused: {:?}", refused.features[4].status);
+    };
+    assert_eq!(error.code, "Reference.WrongKind");
+}

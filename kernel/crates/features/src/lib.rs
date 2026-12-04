@@ -64,6 +64,7 @@ mod regeneration;
 mod revolve;
 mod seed;
 mod sketch_feature;
+mod split_line;
 mod state;
 mod surface_laid;
 mod surface_placement;
@@ -118,6 +119,7 @@ pub use regeneration::Regeneration;
 pub use revolve::{RevolveExtent, RevolveFeature};
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
+pub use split_line::SplitLineFeature;
 pub use state::{CurveEntry, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
 pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces, LaidRegion};
 pub use surface_placement::{ImagePiece, PlacedFace, SmoothNeighbours, SurfacePlacement};
@@ -194,6 +196,8 @@ mod point_tests;
 mod seed_tests;
 #[cfg(test)]
 mod spline_tests;
+#[cfg(test)]
+mod split_line_tests;
 #[cfg(test)]
 mod surface_regions_tests;
 #[cfg(test)]

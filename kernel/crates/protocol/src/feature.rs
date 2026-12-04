@@ -335,6 +335,12 @@ pub enum FeatureSpec {
         /// On which side of the faces of the solids the walls lie.
         side: HollowSide,
     },
+    /// The Faces of a Surface Sketch split along its curves, as the regions of the sketch split them; the new Edges are
+    /// named after the entities lying on them.
+    SplitLine {
+        /// The Surface Sketch. None while a draft awaits it.
+        sketch: Option<NameId>,
+    },
 }
 
 /// How a transform moves its bodies.

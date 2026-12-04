@@ -38,6 +38,7 @@ import { PLANE_FEATURE } from './plane-feature';
 import { POINT_FEATURE } from './point-feature';
 import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
+import { SPLIT_LINE_FEATURE } from './split-line-feature';
 import { SPATIAL_SKETCH_FEATURE } from './spatial-sketch-feature';
 import { SURFACE_SKETCH_FEATURE } from './surface-sketch-feature';
 import { SWEEP_FEATURE } from './sweep-feature';
@@ -55,6 +56,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   plane: PLANE_FEATURE,
   point: POINT_FEATURE,
   helix: HELIX_FEATURE,
+  splitLine: SPLIT_LINE_FEATURE,
   extrude: EXTRUDE_FEATURE,
   revolve: REVOLVE_FEATURE,
   sweep: SWEEP_FEATURE,
@@ -146,6 +148,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.thicken, spec);
     case 'transform':
       return apply(FEATURES.transform, spec);
+    case 'splitLine':
+      return apply(FEATURES.splitLine, spec);
   }
 }
 

@@ -315,6 +315,12 @@ pub enum ParameterError {
         /// The Face.
         face: Name,
     },
+    /// Split Line: no curve of the Surface Sketch splits a Face: every curve lies on an Edge of the Faces, beyond them,
+    /// or has the same piece of the Faces on both sides.
+    NothingSplit {
+        /// The sketch.
+        sketch: Name,
+    },
     /// Extrude with `Add`, `Remove` or `Intersect`: no reference in the scope.
     EmptyScope,
     /// Extrude with a scope, mirror with merging: a resolved body is a sheet, and the boolean only takes solids.
@@ -630,6 +636,8 @@ pub enum OperationKind {
     Thicken,
     /// The image of a body under a similarity.
     Transform,
+    /// The curves of a Surface Sketch imprinted into its Faces.
+    Imprint,
 }
 
 /// The error of an operation, as the operation reports it.

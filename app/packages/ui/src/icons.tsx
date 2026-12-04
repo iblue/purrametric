@@ -130,6 +130,15 @@ const BODIES = {
     ` stroke-width="${ACTION}"/>` +
     `<circle cx="6.5" cy="15.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="17.5" cy="8.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // The curved sheet of the Surface Sketch, split along a curve across it into a light and a darker piece.
+  splitLine:
+    `<path d="M3 9C3 5 9 3.5 12 6.5C15 9.5 21 8 21 4L21 9.5C21 13.5 15 15 12 12C9 9 3 10.5 3 14.5Z"` +
+    ` fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M3 14.5C3 10.5 9 9 12 12C15 15 21 13.5 21 9.5L21 15C21 19 15 20.5 12 17.5C9 14.5 3 16 3 20Z"` +
+    ` fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M3 9C3 5 9 3.5 12 6.5C15 9.5 21 8 21 4L21 15C21 19 15 20.5 12 17.5C9 14.5 3 16 3 20Z"` +
+    ` stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3 14.5C3 10.5 9 9 12 12C15 15 21 13.5 21 9.5" stroke="${A}" stroke-width="${ACTION}"/>`,
   // A sheet rolled round on the left and laid flat on the right; the arrow runs from the roll to the flat.
   unwrap:
     `<path d="M3.5 19.5V10A3.25 3.25 0 0 1 10 10V19.5" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +

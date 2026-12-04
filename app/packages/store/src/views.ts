@@ -87,6 +87,22 @@ export function sketchOfRegion(view: ComposedView, region: NameId): NameId | nul
 }
 
 /**
+ * The sketch feature that owns a curve of the view (an entity of a sketch), or none if the name is no curve of a sketch
+ * in it.
+ *
+ * # Cost
+ * O(curves of the view's sketches).
+ */
+export function sketchOfCurve(view: ComposedView, curve: NameId): NameId | null {
+  for (const sketch of view.sketches) {
+    if (sketch.curves.some((candidate) => candidate.entity === curve)) {
+      return sketch.feature;
+    }
+  }
+  return null;
+}
+
+/**
  * The regions of a sketch of the view that form its profile as a whole (the kernel's even-odd rule: a contour inside
  * another one is a hole of it), in the view's order; none if the view does not show the sketch.
  *

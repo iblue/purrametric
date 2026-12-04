@@ -344,6 +344,9 @@ impl Coded for ParameterError {
             ParameterError::FlatteningFails { face } => {
                 data.segment("FlatteningFails").objects([face]);
             }
+            ParameterError::NothingSplit { sketch } => {
+                data.segment("NothingSplit").objects([sketch]);
+            }
             ParameterError::EmptyScope => {
                 data.segment("EmptyScope");
             }

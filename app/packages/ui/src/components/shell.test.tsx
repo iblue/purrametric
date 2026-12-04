@@ -521,6 +521,7 @@ describe('Shell', () => {
           'Plane',
           'ConstructionPoint',
           'Helix',
+          'SplitLine',
           'Extrude',
           'Revolve',
           'Sweep',

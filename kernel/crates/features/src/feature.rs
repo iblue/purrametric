@@ -28,6 +28,7 @@ use crate::point_feature::PointFeature;
 use crate::regeneration::Regeneration;
 use crate::revolve::RevolveFeature;
 use crate::sketch_feature::{SketchFeature, SketchPlacement};
+use crate::split_line::SplitLineFeature;
 use crate::state::State;
 use crate::sweep_feature::SweepFeature;
 use crate::thicken::ThickenFeature;
@@ -128,6 +129,8 @@ pub enum Feature {
     Transform(TransformFeature),
     /// Solids hollowed into walls of a thickness, open at the faces chosen.
     Hollow(HollowFeature),
+    /// The Faces of a Surface Sketch split along its curves.
+    SplitLine(SplitLineFeature),
 }
 
 impl Feature {
@@ -159,6 +162,7 @@ impl Feature {
             Feature::Thicken(f) => f.header(),
             Feature::Transform(f) => f.header(),
             Feature::Hollow(f) => f.header(),
+            Feature::SplitLine(f) => f.header(),
         }
     }
 
@@ -199,6 +203,7 @@ impl Feature {
             Feature::Thicken(_) => Token::Thicken,
             Feature::Transform(_) => Token::Transform,
             Feature::Hollow(_) => Token::Hollow,
+            Feature::SplitLine(_) => Token::SplitLine,
         }
     }
 
@@ -235,6 +240,7 @@ impl Feature {
             Feature::Thicken(f) => f.header_mut(),
             Feature::Transform(f) => f.header_mut(),
             Feature::Hollow(f) => f.header_mut(),
+            Feature::SplitLine(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -276,6 +282,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::SplitLine(_)
             | Feature::Knit(_) => false,
         }
     }
@@ -338,6 +345,7 @@ impl Feature {
             Feature::Thicken(f) => f.references(),
             Feature::Transform(f) => f.references(),
             Feature::Hollow(f) => f.references(),
+            Feature::SplitLine(f) => f.references(),
         }
     }
 
@@ -373,6 +381,7 @@ impl Feature {
             Feature::Thicken(f) => f.set_reference(index, reference),
             Feature::Transform(f) => f.set_reference(index, reference),
             Feature::Hollow(f) => f.set_reference(index, reference),
+            Feature::SplitLine(f) => f.set_reference(index, reference),
         }
     }
 
@@ -461,7 +470,8 @@ impl Feature {
             | Feature::MeowNurbs(_)
             | Feature::Knit(_)
             | Feature::Thicken(_)
-            | Feature::Hollow(_) => None,
+            | Feature::Hollow(_)
+            | Feature::SplitLine(_) => None,
         }
     }
 
@@ -496,7 +506,8 @@ impl Feature {
             | Feature::MeowNurbs(_)
             | Feature::Knit(_)
             | Feature::Thicken(_)
-            | Feature::Hollow(_) => {}
+            | Feature::Hollow(_)
+            | Feature::SplitLine(_) => {}
         }
     }
 
@@ -529,7 +540,8 @@ impl Feature {
             | Feature::Knit(_)
             | Feature::Thicken(_)
             | Feature::Transform(_)
-            | Feature::Hollow(_) => Vec::new(),
+            | Feature::Hollow(_)
+            | Feature::SplitLine(_) => Vec::new(),
         }
     }
 
@@ -612,6 +624,7 @@ impl Feature {
             Feature::Hole(f) => f.locations().iter().collect(),
             Feature::PlanarSurface(f) => f.boundary().iter().collect(),
             Feature::MeowNurbs(f) => f.references(),
+            Feature::SplitLine(f) => f.references(),
             Feature::Boolean(_)
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
@@ -681,6 +694,7 @@ impl Feature {
             Feature::Thicken(f) => f.regenerate(ctx),
             Feature::Transform(f) => f.regenerate(ctx),
             Feature::Hollow(f) => f.regenerate(ctx),
+            Feature::SplitLine(f) => f.regenerate(ctx),
         }
     }
 
@@ -727,6 +741,7 @@ impl Feature {
             | Feature::Thicken(_)
             | Feature::Transform(_)
             | Feature::Hollow(_)
+            | Feature::SplitLine(_)
             | Feature::Knit(_) => Ok(Vec::new()),
         }
     }
