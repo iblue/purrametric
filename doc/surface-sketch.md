@@ -1,11 +1,11 @@
 # Surface Sketch: sketching on Faces that are not planar
 
-**Status:** signed off by the user (2026-12-04), after two revisions of the proposal of 2026-12-03. Nothing is built.
+**Status:** signed off by the user (2026-12-04), after two revisions of the proposal of 2026-12-03; revised the same day after a review, with the user's decisions on developments that do not fit, on a flat that lies over itself and on poles. The differential geometry is to be checked by mathematicians (Open points). Nothing is built.
 
 This document specifies the Surface Sketch:
 
 - a sketch that lies on one Face that is not planar, or on several Faces joined tangentially;
-- the flattening that carries the sketch onto those Faces;
+- the flattening that carries the sketch onto those Faces, and the Faces it refuses;
 - how the sketch measures on them and remembers where it lies;
 - how it goes around Faces that close around the part;
 - what its curves become, what a Body takes from it (Split Line, Extrude, paths and guides), and what the user sees while drawing.
@@ -21,6 +21,7 @@ The sketch itself is the planar sketch of `pm-sketch`. What a sketch takes from 
 5. **Following changes.** When the Faces change (a radius, a refitted Surface, an added Face), the sketch stays where it was on them and solves again.
 6. **The user always sees what they are doing:** which Faces they draw on, where a curve lands on the Faces, and where lengths in the flat are not lengths on the Faces.
 7. **Uses.** A Body takes what is drawn. **Split Line** splits the Faces along the curves. **Extrude** raises (Add) or sinks (Remove) regions by a depth along the normals of the Faces. A sweep and a loft take the curves as paths and guides, and Convert and Pierce take them as Curves.
+8. **Refusal with a reason.** Faces that cannot be laid flat by these rules are refused: developable Faces that cannot keep their true lengths together, a flat that would lie over itself, a point where a Surface is not smooth. The sketch is then not created, and the message says why and what to do.
 
 ## Principle
 
@@ -30,10 +31,12 @@ The sketch keeps its kind. It is planar (`SketchSpace::Planar`): its unknowns ar
 
 A planar sketch lies on a plane by an affine map, its `Frame`. A Surface Sketch lies on its Faces by their **flattening** Φ: for each Face f, a map Φ_f from the parameter plane of its Surface S_f onto the plane of the sketch, (u, v) ↦ (x, y), with the inverse Ψ_f. Together these maps lay the Faces out in the plane as one piece (section 3), repeated where the Faces go around (section 4). A point (x, y) of the sketch lies on the Face f under it, at S_f(Ψ_f(x, y)).
 
+Φ is a map of the Faces; Φ_f is only its expression in the parameters of S_f. At a pole, where a whole parameter line of S_f is one point, Φ_f is constant along that line, and Ψ_f gives the pole with any u. What Φ must be (smooth, one-to-one) it must be as a map of the Faces (section 2).
+
 Consequences:
 
 - **The sketch works in the flat.** The sketch draws, snaps and solves in the flat. A line is straight there, an arc is circular, and the planar entities keep their kinds.
-- **Images lie exactly on the Faces.** The **image** of an entity is, on each Face it crosses, the Curve on S_f over the PCurve Ψ_f ∘ c, analytic wherever it is one (section 8). These pieces form a chain, cut at the Edges the entity crosses. Each piece lies exactly on its Surface, however accurately Φ is computed.
+- **Images lie exactly on the Faces.** The **image** of an entity is, on each Face it crosses, the Curve on S_f over the PCurve Ψ_f ∘ c, analytic wherever it is one (section 8). These pieces form a chain, cut at the Edges the entity crosses and at the poles it runs through. Each piece lies exactly on its Surface, however accurately Φ is computed.
 - **Frame.** The frame of the sketch (`Sketch::frame`) is the tangent plane of the Faces at the origin of the sketch, the plane of the unwrapped view. Everything that places the sketch in the world asks the placement (section 14), never the frame alone.
 
 **Not chosen:**
@@ -45,9 +48,15 @@ Consequences:
 
 ### 2. The flattening unrolls what can be unrolled and strains the rest as little as possible
 
-**Rule: every Face that can be unrolled (a developable Surface: a plane, a cylinder, a cone, an extrusion, a developable NURBS Surface) is unrolled. Its flattening is its development, which keeps every length and angle on it. The Faces that cannot be unrolled take the strain, as little as possible: Φ minimizes E(Φ) = Σ_f ∫∫ ‖ε_f‖² dA over them, under the joins of section 3 and the turns of section 4.** Here ε_f = (g_f⁻¹ J_fᵀ J_f − I) / 2 is the Green–Lagrange strain, g_f the first fundamental form of S_f, J_f the Jacobian of Φ_f, and dA the element of area. Each Face counts over its parameter box. E belongs to the Surfaces, not to their parameterization: it measures how much Faces made of a thin elastic sheet must stretch to lie flat.
+**Rule: every Face that can be unrolled (a developable Surface: a plane, a cylinder, a cone, an extrusion, a developable NURBS Surface) is unrolled. Its flattening is its development, which keeps every length and angle on it, and the developable Faces are laid out rigidly: each is moved as a whole to meet its neighbours along their shared smooth Edges. The Faces that cannot be unrolled take the strain, as little as possible: Φ minimizes E(Φ) = Σ_f ∫∫_f tr(ε_f²) dA over them, under the joins of section 3 and the turns of section 4.**
 
-So true lengths hold wherever they can: on every developable Face, even among Faces that are not, and on the curves drawn there, which stay exact (section 8). Only Faces of double curvature distort.
+- ε_f = (g_f⁻¹ J_fᵀ J_f − I) / 2 is the Green–Lagrange strain: g_f is the first fundamental form of S_f, J_f the Jacobian of Φ_f, both in the parameters of a chart of the Face (below), and dA the element of area.
+- tr(ε_f²) is the sum of the squares of the two principal strains. It does not depend on the parameterization; the sum of the squares of the entries of the matrix ε_f would.
+- Each Face counts over itself (the region its Loops bound on its Surface), not over its parameter box: what lies outside the Face on its Surface does not shape the flat.
+
+So E belongs to the Faces, not to their parameterization: it measures how much Faces made of a thin elastic sheet must stretch to lie flat.
+
+True lengths therefore hold on every developable Face, even among Faces that are not, and on the curves drawn there, which stay exact (section 8); where they cannot all hold, the sketch is refused (below). Only Faces of double curvature distort.
 
 **The origin fixes the flat's place in the plane.** E does not change when the flat is moved in its plane. The origin o, a place on the Faces (section 6), goes to (0, 0), and the direction of S_u at o goes to +x. The sketch looks at the Faces from the side they face: y = n × x, with n the normal of the Face at o. So Φ_f keeps the orientation of (S_u, S_v) on a Face along its Surface and reverses it on a Face against it.
 
@@ -61,10 +70,42 @@ So true lengths hold wherever they can: on every developable Face, even among Fa
 
 Developable Faces joined along a smooth Edge meet exactly: each is moved as a whole to meet the other along their shared Edge. Both developments of the Edge agree, because it has the same length on both sides and, with the same tangent plane on both sides, the same geodesic curvature.
 
-**What the method must deliver** (the method itself is an implementation idea, below):
+#### The developments must fit
 
-- **Smoothness:** Φ_f is smooth (C2) and one-to-one on every Face, and C1 across joins.
-- **Proven no fold:** the Faces do not fold in the flat, which the method proves. Where it cannot, the flattening fails with `FlatteningFolds`.
+**Rule: laid out rigidly, the developable Faces must fit the flat. Along every closed path through developable Faces joined along smooth Edges, the layout must come back to itself, or, once around a band, to its copy under R (section 4), with the same R for every such path. Where it does not, the developable Faces cannot all keep their true lengths, and the sketch is not created: `DevelopmentsDoNotFit`, naming the Faces of every path that does not come back.**
+
+A closed path on developable Faces comes back moved: turned by the Gaussian curvature it encloses (Gauss–Bonnet), and in general shifted as well. Around a band it comes back moved by the motion its developments give. No strain of the Faces inside the path changes either, because the path itself is rigid. The message says that these Faces cannot be laid flat together with their true lengths, and that removing one Face of each named path from the Faces of the sketch lets the rest be laid flat.
+
+| Developable Faces | Result |
+|---|---|
+| one Face, or Faces among which no closed path runs | fit |
+| a plate around a drilled hole | fit: the plate comes back to itself |
+| a plate around a hole and the fillet into the hole, the bore not among the Faces | fit: the plate comes back to itself and fixes R as the identity (section 4) |
+| a ring around a band whose Faces all give the same motion: the sides and fillets of a rounded block (a translation by the length of the ring) | fit; they fix R |
+| the top of a box with rounded corners, its fillets and the blends at its corners, without the sides | fit: no closed path on developable Faces runs around a corner |
+| the same with the sides and the fillets between them | `DevelopmentsDoNotFit`: around each corner, the path through the top, the sides and their fillets comes back turned by a quarter turn, the curvature of the corner |
+| a stepped shaft: two cylinders of different radius, with fillets and a shoulder between them | `DevelopmentsDoNotFit`: the cylinders give translations by 2π·r₁ and 2π·r₂, the shoulder none |
+| a boss on a plate, with the fillet at its base | `DevelopmentsDoNotFit`: the plate comes back to itself, the boss moves by 2π·r |
+| a cone and a cylinder joined by a fillet | `DevelopmentsDoNotFit`: a rotation against a translation |
+
+#### The flattening is a map of the Faces on a smooth cover
+
+**Rule: every point of the Faces, their boundary included, lies in a chart in which its Surface is regular (a smooth parameterization of a piece of it with S_u × S_v ≠ 0). Away from the poles, the parameters of the Surface are such a chart. A pole where the Surface is smooth gets a chart of its own around it, in which it is an ordinary point. Where a Face reaches a point at which its Surface has no such chart, the sketch is not created: `NoSmoothCover`, naming the Face and the point.**
+
+A pole is smooth where the Surface has one tangent plane there: its normals, approached from every direction, agree within the angular resolution. The message says that the Surface has a tip there, and that the sketch can lie on Faces that stay clear of it.
+
+| Pole | Result |
+|---|---|
+| the pole of a sphere; of a revolved Surface whose profile meets the axis at a right angle; a side of a NURBS patch contracted to a point with one tangent plane | an ordinary point, in a chart around it |
+| the apex of a cone; a pole of a spindle torus; a side of a NURBS patch contracted to a tip or a crease | `NoSmoothCover` for a Face that reaches it |
+| a pole that lies on the Surface but outside every Face of the sketch | nothing: the Faces count over themselves |
+
+#### What the method must deliver
+
+The method itself is an implementation idea (below). Whatever it is, it must deliver:
+
+- **Smoothness:** Φ is smooth on every Face in the charts of its cover: C2 where the Surface is, and at least C1 at a smooth pole. It is C1 across joins.
+- **Proven one-to-one:** no point of the flat lies on two places of the Faces (section 4). The method proves it. A fold is refused with `FlatteningFolds`, an overlap with `FlatteningOverlaps`.
 - **Accuracy:** the development where it has no closed form, and the least strain, are refined until the map changes by less than the linear resolution anywhere over the Faces.
 - **Determinism and speed:** the result is deterministic, and Ψ is cheap enough to map the moved curves at every step of a drag.
 
@@ -80,7 +121,7 @@ So a curve drawn across a smooth Edge continues on the next Face, tangent on the
 |---|---|
 | one Face | section 2 |
 | Faces connected through smooth Edges (a plane, a fillet and a cylinder; the pieces of a split Face) | one flat |
-| two Faces of the set that also share a sharp Edge | joined along the smooth Edges; the sharp Edge is a boundary on both sides |
+| two Faces of the set that also share a sharp Edge | joined along the smooth Edges; the sharp Edge is a boundary on both sides. Its two sides are laid out apart: a gap between them lies beyond the Faces; where they overlap, `FlatteningOverlaps` (section 4) |
 | a Face that meets the others only at sharp Edges or at a Vertex, or that belongs to another Body | refused: `NotTangent`, naming the Face |
 | planar Faces among them | as every other developable Face; a set of planar Faces alone is a valid Surface Sketch, although the UI offers Surface Sketch only on Faces that are not planar |
 | a Face of the set lost upstream | `FeatureError::Reference` |
@@ -90,27 +131,45 @@ So a curve drawn across a smooth Edge continues on the next Face, tangent on the
 
 The Faces, joined along their smooth Edges, form one surface D. A way around D is a **hole** or a **band**.
 
-**Rule: a hole was cut out of a Surface. A boundary Loop around it lies on one Surface of the Faces, and that Surface continues beyond the Loop and closes there smoothly. A band goes around by itself: no Surface of the Faces closes it. Around a hole the flat is one piece. Around a band it continues by a motion R of the plane, which the flattening finds together with Φ: going around once moves the flat by R.**
+**Rule: a hole was cut out of a Surface. A boundary Loop around it lies on one Surface of the Faces, and that Surface continues beyond the Loop and closes there smoothly. A band goes around by itself: no Surface of the Faces closes it. Around a hole the flat is one piece. Around a band it continues by a motion R of the plane: going around once moves the flat by R. Where developable Faces go around the band, their developments fix R (section 2); otherwise the flattening finds R together with Φ. Where R is the identity, every turn is the main turn, and the flat is one piece, as around a hole.**
 
-Around a band, the flat is therefore not one image of the Faces but a row of them: the **main turn** and its copies under R^k, the **turns** k = …, −1, 0, 1, …, each of them the Faces once more. A point of the plane on turn k lies on the Faces where the point R^−k(x, y) of the main turn lies. A pole where the Surface is smooth (the pole of a sphere, or of a revolved NURBS Surface) is an ordinary point of D. The apex of a cone is a corner, so a cone does not close smoothly over its apex: a Face around a cone is a band.
+Around a band, the flat is therefore not one image of the Faces but a row of them: the **main turn** and its copies under R^k, the **turns** k = …, −1, 0, 1, …, each of them the Faces once more. A point of the plane on turn k lies on the Faces where the point R^−k(x, y) of the main turn lies. A pole where the Surface is smooth (the pole of a sphere, or of a revolved NURBS Surface) is an ordinary point of D (section 2). The apex of a cone is a corner, so a cone does not close smoothly over its apex: a Face around a frustum of a cone is a band, and a Face that reaches the apex has no smooth cover there.
 
 | Faces | Way around | Flat |
 |---|---|---|
 | a piece of a Surface, Faces joined without a ring, a cap of a sphere over its pole | none | one piece |
 | a plate with a drilled hole; a dome with a vent, at its pole or not; a NURBS Surface with a cut-out | a hole | one piece |
 | a band of a sphere between two parallels | a hole: the sphere closes on either side | one piece, strained like every Face of a sphere |
+| a plate around a hole with the fillet into the hole, the bore not among the Faces | a band whose R is the identity (the plate fixes it) | one piece |
 | a Face around a cylinder; a ring of Faces that unrolls into a strip (the sides and fillets of a rounded block) | a band | turns side by side, shifted by R without end |
-| a Face around a cone (a frustum, or up to its apex); a ring of a torus; a NURBS tube | a band | turns about a point c (on a cone, by 2π · sin α about the image of its apex), out to half a turn on each side of the middle of the main turn; beyond lies the **cut**, a ray from c |
+| a Face around a frustum of a cone; a ring of a torus; a NURBS tube | a band | turns about a point c (on a cone, by 2π · sin α about the image of its apex), out to half a turn on each side of the middle of the main turn; beyond lies the **cut**, a ray from c |
 | any number of holes together with at most one band | as above | as above |
-| two bands (a whole torus, a T of tubes), or closed with no boundary (a whole sphere) | – | `NoFlattening`: no row of copies lays it out in a plane |
+| a Face that reaches the apex of a cone or a pole of a spindle torus | – | `NoSmoothCover` (section 2) |
+| two bands (a whole torus, a T of tubes), closed with no boundary (a whole sphere), or a ring of a sheet without two sides (a Möbius strip: going around would reflect the flat) | – | `NoFlattening`: no row of copies under a motion lays it out in a plane |
 
 **The main turn** is every Face once, laid out from the Face of the origin across the joins, and cut where the band closes: at the seam of a Face closed around its Surface, or at the Edge where laying out a ring of Faces meets itself again. The main turn and its cut are only how the flat is drawn. The mapping is the same on every turn.
 
 **Turns about a point overlap.** Copies turned about c overlap one another after a full turn, so a point on the far side of c would lie on two turns. The flat therefore reaches half a turn to each side of the main turn, and beyond the cut a point lies on no turn (section 9). A curve that winds farther around c than that, such as a spiral around the apex of a cone, has no place in a plane; a helix on a cone is the Helix feature.
 
+#### The flat does not lie over itself
+
+**Rule: within the reach of the flat (every turn of a band, out to the cut about a point), no point of the plane lies on two places of the Faces. Where the flat would lie over itself, the sketch is not created: `FlatteningOverlaps`, naming the Faces that come to lie over each other.**
+
+A flat that is not one-to-one would make every rule that reads a place from a point of the plane ambiguous: the Face under a point (section 1), Ψ, picking, where two curves meet (section 7), and the turn of a point. Folds, where Φ reverses its orientation in the small, are the same failure; they come from Faces curved too strongly for the least strain (`FlatteningFolds`).
+
+| Faces | Result |
+|---|---|
+| a strip that curls in the flat by more than a full turn: the flight of a screw conveyor or the flank of a thread over more than about one turn (its outer edge is longer than its inner one, so each turn curls nearly once around) | `FlatteningOverlaps` |
+| a band about a point whose main turn itself spans more than a full turn about it | `FlatteningOverlaps` |
+| a band whose copies under R reach into each other (a wide band that curves in the flat by more than its turns lie apart) | `FlatteningOverlaps` |
+| two Faces of the set whose sides of a shared sharp Edge overlap in the flat (section 3) | `FlatteningOverlaps` |
+| Faces curved so strongly that the least strain folds them | `FlatteningFolds` |
+
+**What proves it:** the determinant of Φ is positive in every chart, and the images of the boundary of the main turn and of its copies within the reach (the boundary curves of section 9 and the two sides of the cut), oriented as boundaries of the Faces, wind at most once around every point of the plane. With a positive determinant, the number of places of the Faces over a point of the plane is that winding number. The message of `FlatteningOverlaps` says that the Faces wind over themselves when laid flat, and that fewer Faces, winding less than once, can be laid flat. The message of `FlatteningFolds` says that the Faces are curved too strongly to be laid flat together, and that fewer Faces can be.
+
 ### 5. The sketch measures lengths on its Faces
 
-**Rule: what holds a length holds the length on the Faces, and a dimension shows that length.** A length is measured along the image of the segment or the curve that a planar sketch measures. Every other relation is a condition in the flat:
+**Rule: what holds a length holds the length on the Faces, and a dimension shows that length.** A length is measured along the segment or the curve that a planar sketch measures, in the **metric of the sketch**: on the Faces their own, so that the length there is the length of the image; beyond them (outside the Faces, over a hole, beyond the cut, between the two sides of a sharp Edge) the flat's own. Every other relation is a condition in the flat:
 
 - incidence: coincident, on a curve, concentric, tangent, G2, G3, midpoint;
 - the directions of the flat: horizontal, vertical, parallel, perpendicular, collinear, symmetric;
@@ -118,26 +177,30 @@ Around a band, the flat is therefore not one image of the Faces but a row of the
 
 On a curved Face an angle exists only where two curves meet, and directions at different places cannot be compared; the flat gives every direction a meaning. Where the Faces are developable, an angle in the flat is the angle on the Faces at every point where the curves meet.
 
-| Relation or dimension | The length on the Faces |
+A segment that leaves the Faces still has a length, during a solve and after the Faces shrank (section 6): the metric of the sketch is defined over the whole plane, and the length is continuous in the ends of the segment.
+
+| Relation or dimension | The length, in the metric of the sketch |
 |---|---|
-| length of a line, an arc or a spline | the length of its image |
-| distance of two points | the length of the image of the segment between them in the flat |
-| distance of a point from a line, distance of two lines | the length of the image of the segment across the line in the flat |
-| distance in x or in y | the length of the image of the segment along x or y in the flat, from the one point to the line through the other |
-| radius, diameter | the length of the image of the circle or the arc, divided by its angle in the flat (by half of it for the diameter) |
+| length of a line, an arc or a spline | its length |
+| distance of two points | the length of the segment between them in the flat |
+| distance of a point from a line, distance of two lines | the length of the segment across the line in the flat |
+| distance in x or in y | the length of the segment along x or y in the flat, from the one point to the line through the other |
+| radius, diameter | the length of the circle or the arc, divided by its angle in the flat (by half of it for the diameter) |
 | Equal length, Equal radius | the lengths above, equal |
 
-On developable Faces each of these lengths is the length in the flat, so the equations of the planar sketch hold unchanged. That is the special case, tested against the general one. On other Faces, the residual is the length integrated along the segment or the curve in the metric of the Faces.
+On developable Faces the metric of the sketch is the flat's own everywhere, so the equations of the planar sketch hold unchanged. That is the special case, tested against the general one. Elsewhere, the residual is the length integrated along the segment or the curve in the metric of the sketch, split where it crosses the boundary of the Faces.
 
 ### 6. The sketch remembers where its points lie on the Faces
 
-**Rule: after every solve, the sketch keeps the place of every point on its Faces: the Face, the parameters on its Surface, and the turn. When the Faces change (a radius, a refitted Surface, a Face added or removed), every place is carried to the new Faces and flattened by the new Φ, and the result is the start value of the solve. Then the constraints decide; what they leave free stays where it was on the Faces.**
+**Rule: after every solve, the sketch keeps the place of every point on its Faces: the Face, the parameters on its Surface, and the turn. When the Faces change (a radius, a refitted Surface, a Face added or removed), every place is carried to the new Faces and flattened by the new Φ onto the new main turn. Of that point and its copies one turn on and one back, the one nearest to where the point lay on the old main turn is taken, and the kept turn is counted from it. The result is the start value of the solve. Then the constraints decide; what they leave free stays where it was on the Faces.**
 
-- A free point stays at its angle on a cylinder whose radius changes. A ring closed across one turn stays closed, because R changes with the Faces. A curve keeps the number of turns it runs around.
+In formulas: with p the point's last position in the flat and k its turn, q = R_old^−k(p) is where it lay on the old main turn. The new place gives the point q′ on the new main turn; of q′, R_new(q′) and R_new^−1(q′), the one nearest q is taken, and R_new^k of it is the start value. The main turn lies at the origin before and after the change, so q and its new counterpart are close even where R changed much.
+
+- A free point stays at its angle on a cylinder whose radius changes. A ring closed across one turn stays closed, because R changes with the Faces. A curve keeps the number of turns it runs around, also when the cut of the main turn moves (a seam that moved upstream, a Face added to the ring, a moved origin).
 - A dimensioned length keeps its length on the Faces, because a dimension holds the length on them (section 5).
 - While the Faces do not change, the flat coordinates of the last solve are the start values, as in every planar sketch.
 
-**Carrying a place:** a parameter keeps its value along a direction in which its Surface is periodic or unbounded (the angle and the height of a cylinder, a cone, a sphere or a torus), and its share of the range along a bounded one (a NURBS Surface, whose parameters change with its knots and keep their share). A place on a Face that was split upstream lies on the piece that contains its parameters. A place that lies beyond the new Faces is still a start value; if its point stays beyond the Faces after the solve, its entities have no image there (section 9).
+**Carrying a place:** a parameter keeps its value along a direction in which its Surface is periodic or unbounded (the angle and the height of a cylinder, a cone, a sphere or a torus), and its share of the range along a bounded one (a NURBS Surface, whose parameters change with its knots and keep their share). A place at a pole is the pole, and stays the pole. A place on a Face that was split upstream lies on the piece that contains its parameters. A place that lies beyond the new Faces is still a start value; if its point stays beyond the Faces after the solve, its entities have no image there (section 9).
 
 **The origin is a place like every other**, carried by the same rule, and the flat is laid out from it again.
 
@@ -154,6 +217,8 @@ The sketch gets R from its feature as data, just as it gets its frame.
 
 **Rule: the image of an entity on a Face is the Curve on its Surface over Ψ_f ∘ c. That Curve is exact wherever Ψ_f carries the entity's curve to a kind of PCurve (Line2, Circle2, Ellipse2, Sinusoid2, Nurbs2), and it is the analytic Curve (a line, a circle, an ellipse) wherever it is one. A curve fitted within the accuracy of the kernel's fits (a Nurbs2 by `Surface::fit_pcurve`) is used only where no exact one exists.** Turning a Curve on a Surface into the analytic Curve it is happens in one place in `pm-geometry`. Nothing does that in general today; the intersections do it for their own cases, and they will use the same function.
 
+**An image is cut at a pole it runs through.** A PCurve cannot pass a pole, because u jumps there. Each piece ends on the pole, with u there the limit along the piece, as the kernel's intersection curves through a pole do.
+
 | Face | Entity in the flat | Image |
 |---|---|---|
 | a plane | every entity | the same entity: a line, a circle or an arc, an ellipse, a spline (Φ is a motion) |
@@ -166,21 +231,22 @@ The sketch gets R from its feature as data, just as it gets its frame.
 | a cone | an arc about the image of the apex | an arc of a circle (a parallel) |
 | a cone | every other entity | the Curve on the cone over a fitted spline in (u, v) |
 | every other Face | every entity | the Curve on its Surface over a fitted spline in (u, v) |
+| a Face with a smooth pole | an entity through the image of the pole | cut at the pole; each piece as above |
 | any Face | a fixed curve converted from a Curve on the Faces (section 10) | that Curve itself |
 
 On a cylinder, an ellipse in space (the section of the cylinder by an oblique plane) is a sinusoid in the flat, not a line. A sketch has no sinusoid entity, but such a Curve comes into the sketch by Convert from an Edge and keeps its exact image.
 
 ### 9. What lies beyond the Faces
 
-In the flat, the Faces are the images of their Loops under Φ on every turn. **An entity lies on the Faces where it lies inside one of these images. Beyond them, and beyond the cut, it lies on nothing and has no image.**
+In the flat, the Faces are the images of their Loops under Φ on every turn. **An entity lies on the Faces where it lies inside one of these images. Beyond them, and beyond the cut, it lies on nothing and has no image.** Lengths there are measured in the flat (section 5).
 
 The sketch holds the boundary of its Faces (their Edges that are not joins, holes included) as the fixed curves of an implicit derivation, made with the sketch and never removed, as a 3D sketch holds the planes of its frame. These curves are named after the Edges. With them, the user sees where the Faces end and can put points on their Edges and Vertices, and the curves of the sketch are cut at the boundary.
 
 | Entity | Image |
 |---|---|
-| inside the Faces, on any turn | the whole curve, as a chain across the Edges it crosses |
+| inside the Faces, on any turn | the whole curve, as a chain across the Edges it crosses and the poles it runs through |
 | crossing the boundary of the Faces or the cut | the pieces inside, cut there |
-| outside the Faces, over a hole, or beyond the cut | none |
+| outside the Faces, over a hole, between the two sides of a sharp Edge, or beyond the cut | none |
 
 What takes an image as a whole (a path, a guide, Convert) refuses an entity that leaves the Faces, with `LeavesFaces` naming the entity. What takes pieces (the regions, Split Line, Extrude) takes the pieces inside.
 
@@ -216,6 +282,7 @@ The user draws on curved Faces as on a plane, and never has to guess where a cur
 
 - **Opening.** The context menu of a Face that is not planar (`FaceMesh.planar` false) offers Surface Sketch. The tab Sketch offers the same command, which asks for a Face. The sketch opens on that Face, and the point under the pointer becomes the origin.
 - **Choosing the Faces.** The page of the sketch has the field **Faces**. While the field is active, a click on a Face adds or removes it. A Face that is not joined to the set by a smooth Edge is refused, and the reason is shown at the Face. The button **Add Tangent Faces** adds every Face joined to the set by smooth Edges, as Select Tangent Chain does for Edges. While the field is active, the Faces that can be added are outlined.
+- **Refusal.** A set of Faces that cannot be laid flat (`DevelopmentsDoNotFit`, `NoSmoothCover`, `FlatteningOverlaps`, `FlatteningFolds`, `NoFlattening`) is refused as a whole: the command does not create the sketch, and the field keeps the Faces it had before the click or Add Tangent Faces. The message, from the i18n, says why and what to do (section 2, section 4, Errors), and the Faces, paths or points the error names are outlined on the model. When the Faces of an existing sketch stop fitting after an upstream change, the sketch fails as a feature does, with the same message.
 - **Display.** The Faces of the sketch are shown as they are; the rest of the model is faded.
 
 #### Drawing on the Faces (wrapped)
@@ -249,77 +316,92 @@ For every point, the kernel sends its place on the Faces and its place in the fl
 ### 14. Where it lives
 
 - **pm-geometry:**
-  - `Flattening` of a set of patches (a Surface over a box), with joins (a pair of PCurves of one Edge on two patches), the band and its seam, and the origin, all given as data. It provides Φ_f, Ψ_f, R and the largest strain, together with the developments and the least strain.
+  - `Flattening` of a set of patches (a Surface over the region of a Face), with joins (a pair of PCurves of one Edge on two patches), the band and its seam, and the origin, all given as data. It provides Φ_f, Ψ_f, R and the largest strain, together with the developments and their fit, the smooth cover with its charts at the poles, the least strain, and the proof that the flat is one-to-one. It reports the joins that close a path that does not come back and the patches that overlap; it knows no Faces.
   - The analytic Curve of a PCurve on a Surface, in one place (section 8).
-  - The length of the image of a segment or a curve, with its derivatives (section 5).
+  - The length of a segment or a curve in the metric of the sketch, with its derivatives (section 5).
 - **pm-sketch:**
   - R as data, and references to a point or an entity on another turn.
   - The cuts of curves with their copies.
-  - Length relations measured through a metric that the feature hands over (the flat's own on developable Faces).
+  - Length relations measured through a metric that the feature hands over (the flat's own on developable Faces and beyond the Faces).
   - The places of the points.
   - The implicit derivation of the boundary (built on `FixedCurveEntity`, which exists).
 - **pm-features:**
   - The placement `SketchPlacement::Faces { faces, origin }`.
-  - The checks of the set of Faces (`NotTangent`), and the holes and bands (`NoFlattening`), decided from the topology and the Surfaces of the Faces and passed to the flattening as data.
+  - The checks of the set of Faces (`NotTangent`), the holes and bands and the Faces without two sides (`NoFlattening`), and the points without a smooth cover (`NoSmoothCover`), decided from the topology and the Surfaces of the Faces and passed to the flattening as data; the errors of the flattening (`DevelopmentsDoNotFit`, `FlatteningOverlaps`, `FlatteningFolds`) named by the Faces of the patches and joins it reports.
   - The flattening, kept in the cache per set of Faces and Surfaces.
   - The carrying of the places.
-  - The image of an entity, of a point and of a region, computed **in one place**: the placement of the sketch. Today about 20 places call `frame().to_world()` themselves; they will ask the placement instead.
+  - The image of an entity, of a point and of a region, computed **in one place**: the placement of the sketch. Today about 20 files ask the frame of a sketch themselves; they will ask the placement instead.
   - The regions by imprint, Split Line, and the Extrude of a Surface Sketch.
 - **Protocol and file:**
   - The placement `faces`, and the places of the points (in the file, so that a reopened sketch follows its Faces as before).
   - The view of a Surface Sketch adds the flat coordinates of the Faces' mesh on the main turn, R, the images with both places of every point, and the largest strain.
+  - The errors that refuse a set of Faces, with the Faces, paths and points they name.
   - The protocol gets a new version.
-- **UI:** the command and the field Faces; the wrapped and unwrapped views with their turns; the animation; the status line and the strain tint.
+- **UI:** the command and the field Faces with its refusals; the wrapped and unwrapped views with their turns; the animation; the status line and the strain tint.
 
 ### Errors
 
-| Error | When |
-|---|---|
-| `FeatureError::Reference` | a Face is lost |
-| `NotTangent` | a Face is not joined to the others by a smooth Edge; names the Face |
-| `NoFlattening` | the Faces form two bands, or close without a boundary |
-| `FlatteningFolds` | the flattening folds the Faces (they are curved too strongly) |
-| `FlatteningFails` | the flattening does not converge |
-| `OverlapsItself`, `LeavesFaces` | per entity, naming it |
-| `NotOnFaces` | Convert of a source that does not lie on the Faces |
-| `NothingSplit` | Split Line: no curve splits a Face |
-| the errors of Thicken and of the Boolean | Extrude of a Surface Sketch |
+| Error | When | The message says |
+|---|---|---|
+| `FeatureError::Reference` | a Face is lost | as for every lost reference |
+| `NotTangent` | a Face is not joined to the others by a smooth Edge; names the Face | the Face is not joined to the others tangentially; choose Faces that are |
+| `NoFlattening` | the Faces form two bands, close without a boundary, or have no two sides | these Faces close on themselves and cannot be laid out in a plane; leave out Faces so that they open |
+| `DevelopmentsDoNotFit` | the developable Faces cannot keep their true lengths together (section 2); names the Faces of every path that does not come back | these Faces cannot be laid flat together with their true lengths (for example cylinders of different diameter around one band, or the Faces around a rounded corner); remove one Face of each outlined path |
+| `NoSmoothCover` | a Face reaches a point where its Surface is not smooth (section 2); names the Face and the point | the Surface has a tip there; sketch on Faces that stay clear of it |
+| `FlatteningOverlaps` | the flat lies over itself (section 4); names the Faces that come to lie over each other | the Faces wind over themselves when laid flat; fewer Faces, winding less than once, can be laid flat |
+| `FlatteningFolds` | the least strain folds the Faces | the Faces are curved too strongly to be laid flat together; fewer Faces can be |
+| `FlatteningFails` | the flattening does not converge | a failure of the kernel |
+| `OverlapsItself`, `LeavesFaces` | per entity, naming it | as for errors of entities |
+| `NotOnFaces` | Convert of a source that does not lie on the Faces | the source does not lie on the Faces |
+| `NothingSplit` | Split Line: no curve splits a Face | no curve of the sketch splits a Face |
+| the errors of Thicken and of the Boolean | Extrude of a Surface Sketch | theirs |
 
 ## Cost
 
 - **Flattening:** closed forms O(1) per point. The computed development and the least strain are computed once per set of Faces and Surfaces and kept in the cache. Their cost depends on the method chosen when it is built; the estimate for the idea below is 0.1 to 0.3 s for one Face of double curvature.
-- **Images:** exact ones O(1); fitted ones one `Surface::fit_pcurve` of Ψ_f ∘ c per entity and Face.
-- **Lengths on the Faces:** free on developable Faces (the planar equations). Elsewhere, per length relation and Gauss–Newton step, a quadrature along the segment or the curve with the first and second derivatives of S and Ψ (16 to 32 points).
-- **Places:** about 32 bytes per point (the Face, two parameters, the turn); carrying them costs one evaluation per point per change of the Faces.
+- **Fit of the developments:** one comparison of two motions per join that closes a path; O(number of joins).
+- **One-to-one:** once per flattening, the crossings of the boundary curves of the main turn and of its copies within the reach in the plane, and one winding number per piece of the plane they bound.
+- **Images:** exact ones O(1); fitted ones one `Surface::fit_pcurve` of Ψ_f ∘ c per entity and Face, one more per pole the entity runs through.
+- **Lengths on the Faces:** free on developable Faces (the planar equations). Elsewhere, per length relation and Gauss–Newton step, a quadrature along the segment or the curve with the first and second derivatives of S and Ψ (16 to 32 points), split where it crosses the boundary of the Faces.
+- **Places:** about 32 bytes per point (the Face, two parameters, the turn); carrying them costs one evaluation per point per change of the Faces, and the comparison with two copies.
 - **Turns in the sketch:** one more kind of reference in `quantity.rs` (a quantity moved by a fixed motion). The cuts test each pair of curves against the copies their boxes reach.
 - **Regions:** one imprint into a copy of the Faces per regeneration of the sketch.
 - **Dragging:** after every solve, the images of the moved entities as polylines (Ψ per point): closed form on developable Faces with a closed form, Newton otherwise.
-- **Code:** the consumers of the sketch's frame (about 20 places) move to the placement.
+- **Code:** the consumers of the sketch's frame (about 20 files) move to the placement.
 
 ## Order of the work
 
-1. `Flattening` in pm-geometry: the developments (closed forms, and computed ones), the least strain between them, joins, holes and bands, R, and the proof against folds. Also the analytic Curve of a PCurve on a Surface.
-2. The Surface Sketch in the kernel: the placement with its Faces and origin; the checks of the set; R; places and their carrying; lengths on the Faces; references to another turn and the cuts with copies; the derivation of the boundary; the exact images as chains across Edges; the errors; protocol and file.
-3. The UI, unwrapped: the command and the field Faces; the main turn and the shadow turns with every curve on them; the status line and the strain tint.
+Steps 2 to 7 depend only on what the flattening provides, not on how it is computed. They are built first on developable Faces, whose flattening is exact and mostly in closed form, so that every result can be checked against the closed forms. The least strain comes last.
+
+1. `Flattening` in pm-geometry for developable Faces: the closed forms and the computed developments, the rigid layout across joins and its fit (`DevelopmentsDoNotFit`), holes and bands, R, and the proof that the flat is one-to-one (`FlatteningOverlaps`). Also the analytic Curve of a PCurve on a Surface.
+2. The Surface Sketch in the kernel: the placement with its Faces and origin; the checks of the set; R; places and their carrying; lengths in the metric of the sketch (the general integral, tested against the planar equations on developable Faces); references to another turn and the cuts with copies; the derivation of the boundary; the exact images as chains across Edges; the errors; protocol and file. Until step 8, a set with a Face that cannot be unrolled is refused with an error of its own (`NotDevelopable`), which step 8 removes.
+3. The UI, unwrapped: the command and the field Faces with its refusals; the main turn and the shadow turns with every curve on them; the status line.
 4. The UI, wrapped: the pointer on the mesh with its turn kept by continuity, and snapping across turns; the animation.
 5. Paths and guides, and Convert and Pierce of the images.
 6. The regions by imprint, and Split Line.
 7. The Extrude of a Surface Sketch.
+8. The least strain for Faces of double curvature: the smooth cover with its charts at the poles (`NoSmoothCover`), the least strain, the proof against folds (`FlatteningFolds`), the images through a pole, and the strain tint.
 
 ## Implementation ideas
 
 These are not part of the sign-off. They are what is to be tried first, and decided while the code is written.
 
-- **The least strain:** a bicubic B-spline map per Face of double curvature over its box, its control points as the unknowns. A developable Face is a rigid piece with three unknowns (its motion). The residuals are the components of ε at the Gauss points of each span, weighted by the square root of the element of area, and the joins and R at the Gauss points of the shared Edges. ε is quadratic in the control points, so the residuals and their derivatives are exact.
+- **The fit of the developments:** lay out the developable Faces along a spanning tree of their joins. Every join outside the tree closes a path; compare the two placements of its Edge with the linear resolution over the size of the flat. Within: the path comes back. Otherwise, a path once around the band gives R (all such paths must give the same), and any other path is `DevelopmentsDoNotFit`.
+- **The least strain:** a bicubic B-spline map per Face of double curvature over its box, with only the basis functions whose support meets the Face as unknowns. A developable Face is a rigid piece with three unknowns (its motion). The residuals are the principal strains at the Gauss points of each span that lie in the Face (the kernel's quadrature over trimmed Faces), weighted by the square root of the element of area, and the joins and R at the Gauss points of the shared Edges. ε is quadratic in the control points, so the residuals and their derivatives are exact.
+- **Charts at a smooth pole:** the Surface as a graph over its tangent plane at the pole; Φ there a B-spline over that chart, joined C1 to the map over (u, v) as along a join.
 - **Solving it:** Gauss–Newton on the normal equations, which are banded within a Face and coupled along the joins. A sparse decomposition in the order of the Faces, or conjugate gradients; whichever measures better.
 - **Start values:** on each Face, the map that keeps lengths along the parameter lines through a point, laid out from the Face of the origin. Whether Gauss–Newton reaches a sector from there on a band of double curvature is to be measured.
-- **Refinement and folds:** a span is halved where the map changes between two refinements by more than the accuracy. Per span, det J_f is a polynomial of degree 5 in u and in v, and its Bernstein coefficients prove it positive.
+- **Refinement and folds:** a span is halved where the map changes between two refinements by more than the accuracy. Per span, det J_f is a polynomial of degree 5 in u and in v, and its Bernstein coefficients prove it positive. A span that reaches beyond the Face is halved until its pieces outside the Face drop out or the proof holds.
+- **Overlaps:** the boundary curves of the main turn in the flat (the fixed curves of section 9) and their copies, intersected with the kernel's planar curve intersection; the winding number at one point of each piece of the plane they bound.
 - **The developments of an extrusion and of a developable NURBS Surface:** along their rulings, or as the least strain with its minimum 0.
 - **Ψ:** by Newton, starting from the closed form or from a grid of the map.
+- **Images through a pole:** cut as the intersection curves through a pole are. Whether `Surface::fit_pcurve` fits a piece that ends on a pole as it is, or needs that end held, is to be measured; it refuses a curve that runs through one.
 
 ## Open points
 
-None. Mirror and pattern are later (below).
+- **Check of the differential geometry** by mathematicians: the strain energy and its invariance (section 2), the fit of the developments and its relation to the curvature enclosed (section 2), the smooth cover at poles (section 2), the proof that the flat is one-to-one (section 4), and the metric of the sketch (section 5).
+
+Mirror and pattern are later (below).
 
 ## Later
 
@@ -347,3 +429,9 @@ None. Mirror and pattern are later (below).
   - Open points: the accuracy as proposed; the start values and the solver to be decided while coding; the origin to be proposed (now a place, section 6); changed images inherent; Convert of sources off the Faces unclear (now refused, the Projected Curve does it); keys for the turn later; the Projected Curve another feature.
   - Revised: sections 2, 4 to 8, 10, 12 and 13; Wrap became the Extrude of a Surface Sketch; developable Faces are always unrolled exactly.
 - 2026-12-04: signed off by the user. Afterwards, mirror and pattern moved from the open points to later, with the user's direction so far.
+- 2026-12-04, review after the sign-off, and the user's decisions:
+  - The rigid developable Faces need not fit together: two of them around one band can give different motions R (a stepped shaft, a boss on a plate, a cone and a cylinder), and a ring of them around a corner of double curvature does not close. The user's decision: such Faces are not unrolled; the sketch is not created, with a message that says why and what to do (`DevelopmentsDoNotFit`). Where a ring fixes R as the identity, the flat is one piece.
+  - A positive determinant proves no fold, but not that the flat is one-to-one: a screw flight over two turns, a band whose copies reach into each other, the two sides of a sharp Edge. The user's decision: disallowed, with a descriptive message (`FlatteningOverlaps`); the proof by the winding number of the boundary.
+  - At a pole the map in (u, v) is not one-to-one, and a curve through the pole cannot be fitted as one PCurve. The user's decision: a smooth cover; where there is none, an error (`NoSmoothCover`). A cone up to its apex is therefore refused; a frustum is not. Images are cut at a pole.
+  - As proposed by the review: the strain energy with the invariant norm, over the Faces themselves rather than their parameter boxes; lengths beyond the Faces measured in the flat; the turn of a place kept across a moved cut by the nearest copy on the main turn; Faces without two sides refused; developable Faces first in the order of the work.
+  - The differential geometry is to be checked by mathematicians.
