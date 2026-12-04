@@ -48,9 +48,9 @@ use std::f64::consts::{PI, TAU};
 use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex};
 
-use pm_geometry::{Development, Line2, PCurve, PCurveEval, Surface, unroll};
+use pm_geometry::{Development, Line2, PCurve, PCurveEval, Surface, SurfaceEval, SymmetricForm2, unroll};
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Motion2, Vec2, atan2, compare_exact, larger_exact, largest_exact,
+    Box2, Comparison, LINEAR_RESOLUTION, Motion2, Vec2, asin, atan2, compare_exact, larger_exact, largest_exact,
     same_parameter, sin_cos, smaller_exact, smallest_exact,
 };
 
@@ -118,6 +118,56 @@ pub struct FlatPath {
     pub joins: Vec<usize>,
     /// The patches.
     pub patches: Vec<usize>,
+}
+
+/// How much a flat changes its patches at most: the lengths and the angles, both from the principal stretches λ₁ ≥ λ₂
+/// of the map at a point, the largest and the smallest factor by which it changes a length there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LargestChange {
+    /// The largest relative change of a length: max |λ − 1|.
+    pub length: f64,
+    /// The largest change of the angle between two directions, in radians: 2 arcsin((λ₁ − λ₂) / (λ₁ + λ₂)), which a
+    /// pair of directions at ±45° to the principal ones takes.
+    pub angle: f64,
+}
+
+impl LargestChange {
+    /// No change: a map that keeps every length.
+    pub const NONE: LargestChange = LargestChange {
+        length: 0.0,
+        angle: 0.0,
+    };
+
+    /// The changes at a point where the map has the principal stretches `stretches`, the larger first.
+    ///
+    /// # Preconditions
+    /// Both stretches positive.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::LargestChange;
+    ///
+    /// // Stretched by 10 % one way and kept the other: lengths change by 10 %, a right angle by about 5.4°.
+    /// let change = LargestChange::of_stretches((1.1, 1.0));
+    /// assert!((change.length - 0.1).abs() < 1e-12);
+    /// assert!((change.angle - 2.0 * (0.1f64 / 2.1).asin()).abs() < 1e-12);
+    /// ```
+    pub fn of_stretches((larger, smaller): (f64, f64)) -> LargestChange {
+        let larger_of = |a: f64, b: f64| larger_exact(a, b, "changes, the larger of which counts");
+        LargestChange {
+            length: larger_of((larger - 1.0).abs(), (smaller - 1.0).abs()),
+            angle: 2.0 * asin((larger - smaller) / (larger + smaller)),
+        }
+    }
+
+    /// The larger change of each kind of `self` and `other`.
+    pub fn with(self, other: LargestChange) -> LargestChange {
+        let larger_of = |a: f64, b: f64| larger_exact(a, b, "changes, the larger of which counts");
+        LargestChange {
+            length: larger_of(self.length, other.length),
+            angle: larger_of(self.angle, other.angle),
+        }
+    }
 }
 
 /// Why a set of patches has no flattening.
@@ -815,8 +865,8 @@ pub struct Flattening {
     origin: FlatOrigin,
     /// The curves of the boundary of the main turn in the plane: the images of the lanes that belong to no join.
     boundary: Vec<FlatCurve>,
-    /// The largest strain of the patches of least strain ([`Flattening::largest_strain`]).
-    largest_strain: Option<f64>,
+    /// The largest change of the patches of least strain ([`Flattening::largest_change`]).
+    largest_change: Option<LargestChange>,
     /// The images of every lane within the reach ([`Flattening::lanes_in_reach`]).
     lanes_in_reach: Vec<FlatCurve>,
     /// Those of them that belong to no join ([`Flattening::boundary_in_reach`]).
@@ -933,7 +983,7 @@ impl Flattening {
             extent: layout.extent,
             boxes: layout.boxes,
             join_turns: layout.join_turns,
-            largest_strain: layout.largest_strain,
+            largest_change: layout.largest_change,
             origin,
             lanes,
             boundary,
@@ -1022,10 +1072,26 @@ impl Flattening {
         self.maps[f].against
     }
 
-    /// The largest strain of the flattening, as the largest relative change of a length from the patches to the flat;
-    /// none where every length is true by construction: every patch is unrolled.
-    pub fn largest_strain(&self) -> Option<f64> {
-        self.largest_strain
+    /// The largest change of lengths and angles from the patches to the flat; none where every length is true by
+    /// construction: every patch is unrolled.
+    pub fn largest_change(&self) -> Option<LargestChange> {
+        self.largest_change
+    }
+
+    /// The principal stretches of Φ_f at the parameters `uv` of patch `f`, the larger first: the largest and the
+    /// smallest factor by which the flat changes a length on the patch there ([`SymmetricForm2::stretches`] of JᵀJ
+    /// against the first fundamental form of the surface). Both 1 on a patch that is unrolled.
+    ///
+    /// # Preconditions
+    /// `f` names a patch; `uv` lies in the domain of its development, where its surface is regular.
+    ///
+    /// # Cost
+    /// The first derivatives of the surface and of Φ_f at `uv`.
+    pub fn stretches(&self, f: usize, uv: Vec2) -> (f64, f64) {
+        let d = self.patches[f].surface.derivatives(uv.x, uv.y, 1);
+        let surface = SymmetricForm2::gram(d.at(1, 0), d.at(0, 1));
+        let [ju, jv] = self.jacobian(f, uv);
+        SymmetricForm2::gram(ju, jv).stretches(&surface)
     }
 
     /// Φ_f: the point of the flat at the parameters `uv` of patch `f`, on the turn their period copy puts it.

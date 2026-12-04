@@ -39,4 +39,10 @@ triangles: U32Buffer,
 /**
  * The outline of the triangles in the flat: closed chains of indices into the corners, to be filled even-odd.
  */
-outline: Array<U32Buffer>, };
+outline: Array<U32Buffer>, 
+/**
+ * `length, angle` per corner: how much the flat changes the Face there, the relative change of a length and the
+ * change of the angle between two directions in radians, at most (0, 0 on a Face that is unrolled): what the strain
+ * tint shows.
+ */
+changes: F32Buffer, };

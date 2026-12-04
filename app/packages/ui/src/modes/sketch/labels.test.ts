@@ -40,7 +40,15 @@ describe('constraintKindKey', () => {
 });
 
 describe('flatStatus', () => {
-  const flat = { laid: null, turns: [], cut: null, faceCount: 3, largestStrain: null, goesAround: false };
+  const flat = {
+    laid: null,
+    turns: [],
+    cut: null,
+    faceCount: 3,
+    largestStrain: null,
+    largestAngleChange: null,
+    goesAround: false,
+  };
 
   it('counts the Faces and says that every length is true where they unroll', () => {
     expect(flatStatus('en', flat)).toBe('3 faces · lengths true');

@@ -13,7 +13,7 @@ use pm_numerics::{
 
 use super::region::PatchRegion;
 use super::strain::{Bent, Holonomy, Problem, Rigid, Side, StrainError, Tie, Winding, solve};
-use super::{FlatJoin, FlatOrigin, FlatPatch, FlatPath, FlatteningError, PatchMap, Turns, Window};
+use super::{FlatJoin, FlatOrigin, FlatPatch, FlatPath, FlatteningError, LargestChange, PatchMap, Turns, Window};
 
 /// The parts into which a join is divided to fit the placement of a patch to its neighbour: the motion is fitted to
 /// the points at their bounds, nine with the ends. Two points fix a motion; eight parts see a misfit anywhere along a
@@ -34,8 +34,8 @@ pub(super) struct Layout {
     pub(super) boxes: Vec<Box2>,
     /// Per join the turn across it: its second side moved by Rᵏ lies on its first (0 for the joins of the tree).
     pub(super) join_turns: Vec<i32>,
-    /// The largest strain of the patches of least strain; none where every patch is unrolled.
-    pub(super) largest_strain: Option<f64>,
+    /// The largest change of the patches of least strain; none where every patch is unrolled.
+    pub(super) largest_change: Option<LargestChange>,
 }
 
 /// A way around with its motion: how a patch reached around it lies against the patch as placed.
@@ -123,7 +123,7 @@ pub(super) fn lay_out(
         );
     }
     // The patches that cannot be unrolled take the strain, solved with the developable ones joined to them.
-    let mut largest_strain: Option<f64> = None;
+    let mut largest_change: Option<LargestChange> = None;
     if developments.iter().any(Option::is_none) {
         let (bent, largest) = bent(
             patches,
@@ -137,7 +137,7 @@ pub(super) fn lay_out(
         for (f, development) in bent {
             developments[f] = Some(development);
         }
-        largest_strain = Some(largest);
+        largest_change = Some(largest);
     }
     let mut maps: Vec<PatchMap> = developments
         .into_iter()
@@ -285,7 +285,7 @@ pub(super) fn lay_out(
         extent,
         boxes,
         join_turns,
-        largest_strain,
+        largest_change,
     })
 }
 
@@ -540,7 +540,7 @@ fn swept_angle(center: Vec2, points: &[Vec2]) -> f64 {
 /// once around. Without a way around, the identity.
 ///
 /// # Returns
-/// Per bent patch its development, and the largest strain.
+/// Per bent patch its development, and the largest change of lengths and angles.
 ///
 /// # Errors
 /// [`FlatteningError::NotComputed`] where a start or the solve fails; [`FlatteningError::Folds`] for a patch the map
@@ -555,7 +555,7 @@ fn bent(
     developments: &[Option<Development>],
     boxes: &[Box2],
     origin: FlatOrigin,
-) -> Result<(Vec<(usize, Development)>, f64), FlatteningError> {
+) -> Result<(Vec<(usize, Development)>, LargestChange), FlatteningError> {
     let n = patches.len();
     let developable = |f: usize| developments[f].is_some();
     // The maps of the developable patches, placed within their components below.

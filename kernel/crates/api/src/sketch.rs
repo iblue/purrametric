@@ -1853,6 +1853,13 @@ fn surface_view(
                 side_normals: writer.push_f32(&flat(&face.side_normals, None)),
                 triangles: writer.push_u32(&face.triangles),
                 outline: face.outline.iter().map(|chain| writer.push_u32(chain)).collect(),
+                changes: writer.push_f32(
+                    &face
+                        .changes
+                        .iter()
+                        .flat_map(|change| [change.length as f32, change.angle as f32])
+                        .collect::<Vec<f32>>(),
+                ),
             })
             .collect(),
         joins: laid.joins.iter().map(|j| writer.push_f32(&flat_xy(j))).collect(),
@@ -1889,7 +1896,8 @@ fn surface_view(
         turns: shown,
         cut: reach.map(|(center, direction, radius)| [center.into(), (center + direction * radius).into()]),
         face_count: placement.faces().len() as u32,
-        largest_strain: flattening.largest_strain(),
+        largest_strain: flattening.largest_change().map(|change| change.length),
+        largest_angle_change: flattening.largest_change().map(|change| change.angle),
         goes_around: !matches!(turns, Turns::None),
     }
 }

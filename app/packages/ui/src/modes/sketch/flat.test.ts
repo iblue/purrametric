@@ -86,6 +86,7 @@ const LAID: Revived<LaidFacesView> = {
       sideNormals: new Float32Array(18).fill(-1),
       triangles: new Uint32Array([0, 1, 2, 0, 2, 3]),
       outline: [new Uint32Array([0, 1, 2, 3])],
+      changes: new Float32Array(8),
     },
     {
       face: 9,
@@ -95,6 +96,7 @@ const LAID: Revived<LaidFacesView> = {
       sideNormals: new Float32Array(9),
       triangles: new Uint32Array([0, 1, 2]),
       outline: [new Uint32Array([0, 1, 2])],
+      changes: new Float32Array(6),
     },
   ],
   joins: [],

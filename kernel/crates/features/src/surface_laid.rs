@@ -39,7 +39,7 @@
 use std::cmp::Ordering;
 
 use pm_analysis::{AnalysisFaceRef, MeshQuality};
-use pm_geometric_algorithms::{LaidMesh, OverlayCorner, overlay};
+use pm_geometric_algorithms::{LaidMesh, LargestChange, OverlayCorner, overlay};
 use pm_numerics::{Transform, Vec2, Vec3, compare_exact};
 use pm_topology::{FaceId, World};
 
@@ -72,6 +72,9 @@ pub struct LaidFace {
     pub triangles: Vec<u32>,
     /// The outline of the triangles in the flat ([`LaidMesh::outline`]): closed chains of corners.
     pub outline: Vec<Vec<u32>>,
+    /// Per corner how much the flat changes lengths and angles of the Face there ([`Flattening::stretches`]): none on
+    /// a Face that is unrolled.
+    pub changes: Vec<LargestChange>,
 }
 
 /// The Faces of a Surface Sketch laid into the flat (module doc).
@@ -179,6 +182,10 @@ impl SurfacePlacement {
                     laid.cuts.extend(parts);
                 }
             }
+            let changes = window_uvs
+                .iter()
+                .map(|&uv| LargestChange::of_stretches(flattening.stretches(f, uv)))
+                .collect();
             laid.faces.push(LaidFace {
                 face: f,
                 uvs: window_uvs,
@@ -188,6 +195,7 @@ impl SurfacePlacement {
                 side_normals,
                 triangles,
                 outline,
+                changes,
             });
         }
         laid

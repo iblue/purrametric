@@ -35,6 +35,7 @@ function cylinderFace(face: NameId, from: number, to: number, steps: number, mir
     flat: new Float32Array(flat),
     positions: new Float32Array(positions),
     normals: new Float32Array(positions.length),
+    changes: new Float32Array(flat.length),
     sideNormals: new Float32Array(3 * triangles.length),
     triangles: new Uint32Array(triangles),
     outline: [],

@@ -130,6 +130,7 @@ export const LAID_SQUARE: Revived<LaidFacesView> = {
       sideNormals: new Float32Array(18),
       triangles: new Uint32Array([0, 1, 2, 0, 2, 3]),
       outline: [new Uint32Array([0, 1, 2, 3])],
+      changes: new Float32Array(8),
     },
   ],
   joins: [new Float32Array([5, -5, 5, 5])],
@@ -179,6 +180,7 @@ export const SURFACE_SKETCH: Revived<SketchView> = {
     cut: null,
     faceCount: 1,
     largestStrain: null,
+    largestAngleChange: null,
     goesAround: true,
   },
 };
@@ -202,6 +204,7 @@ export const ROUND_SKETCH: Revived<SketchView> = {
     cut: null,
     faceCount: 1,
     largestStrain: null,
+    largestAngleChange: null,
     goesAround: true,
   },
 };

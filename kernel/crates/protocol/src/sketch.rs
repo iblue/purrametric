@@ -983,6 +983,9 @@ pub struct SurfaceSketchView {
     /// The largest relative change of a length from the Faces to the flat; none where every length is true by
     /// construction (every Face is unrolled).
     pub largest_strain: Option<f64>,
+    /// The largest change of the angle between two directions from the Faces to the flat, in radians; none where every
+    /// Face is unrolled, which keeps every angle.
+    pub largest_angle_change: Option<f64>,
     /// Whether the flat goes around: the Faces form a band, and the flat repeats in turns.
     pub goes_around: bool,
 }
@@ -1025,6 +1028,10 @@ pub struct LaidFaceView {
     pub triangles: U32Buffer,
     /// The outline of the triangles in the flat: closed chains of indices into the corners, to be filled even-odd.
     pub outline: Vec<U32Buffer>,
+    /// `length, angle` per corner: how much the flat changes the Face there, the relative change of a length and the
+    /// change of the angle between two directions in radians, at most (0, 0 on a Face that is unrolled): what the strain
+    /// tint shows.
+    pub changes: F32Buffer,
 }
 
 /// The Faces of a Surface Sketch at a stage of the movement between the Faces and its flat: where Unwrap and Wrap show

@@ -10,9 +10,13 @@
 //! that unroll without strain the metric of the sketch is that one, so that its lengths are the special case of the
 //! general integral, and the planar formulas give them.
 
+use std::cmp::Ordering;
 use std::fmt;
 
-use pm_numerics::{Integrand, Quadrature, QuadratureTarget, SolveError, Vec2, compare_exact, max_abs, sqrt};
+use pm_numerics::{
+    InnerProductSpace, Integrand, Quadrature, QuadratureTarget, SolveError, Vec2, compare_exact, larger_exact, max_abs,
+    sqrt,
+};
 
 /// A symmetric form of the plane (a 2 × 2 symmetric matrix): xx, xy = yx and yy.
 ///
@@ -74,6 +78,56 @@ impl SymmetricForm2 {
             xy: self.xy + other.xy,
             yy: self.yy + other.yy,
         }
+    }
+
+    /// The form of the two vectors `a` and `b` (their Gram matrix): a·a, a·b and b·b, e.g. the first fundamental form
+    /// of a surface from S_u and S_v, or JᵀJ of a map of the plane from its derivatives.
+    pub fn gram<V: InnerProductSpace>(a: V, b: V) -> SymmetricForm2 {
+        SymmetricForm2 {
+            xx: a.dot(a),
+            xy: a.dot(b),
+            yy: b.dot(b),
+        }
+    }
+
+    /// The square roots of the eigenvalues of this form against `other`, the larger first: √λ with det(self − λ·other)
+    /// = 0. With `self` = JᵀJ of a map and `other` the metric of its domain, the principal stretches of the map: the
+    /// largest and the smallest factor by which it changes a length.
+    ///
+    /// # Preconditions
+    /// `other` is positive definite and `self` positive semidefinite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SymmetricForm2;
+    ///
+    /// // A map that doubles x and keeps y, against the identity: stretches 2 and 1.
+    /// let map = SymmetricForm2 { xx: 4.0, xy: 0.0, yy: 1.0 };
+    /// assert_eq!(map.stretches(&SymmetricForm2::IDENTITY), (2.0, 1.0));
+    /// ```
+    pub fn stretches(&self, other: &SymmetricForm2) -> (f64, f64) {
+        // det(C − λ g) = det g · λ² − (g_xx C_yy + g_yy C_xx − 2 g_xy C_xy) · λ + det C.
+        let det_g = other.xx * other.yy - other.xy * other.xy;
+        assert!(
+            compare_exact(det_g, 0.0, "a determinant, positive for a positive definite form") == Ordering::Greater,
+            "the form stretches are taken against is positive definite, got {other:?}"
+        );
+        let b = other.xx * self.yy + other.yy * self.xx - 2.0 * other.xy * self.xy;
+        let c = self.xx * self.yy - self.xy * self.xy;
+        let (half, product) = (b / (2.0 * det_g), c / det_g);
+        let spread = sqrt(larger_exact(
+            half * half - product,
+            0.0,
+            "a discriminant of a symmetric pair, not negative but for rounding",
+        ));
+        let root = |lambda: f64| {
+            sqrt(larger_exact(
+                lambda,
+                0.0,
+                "an eigenvalue of a semidefinite pair, not negative",
+            ))
+        };
+        (root(half + spread), root(half - spread))
     }
 }
 
@@ -478,5 +532,32 @@ mod tests {
             ),
             (24, 72, 32 + 32 * SEGMENT_UNKNOWNS, 8 + 8 * SEGMENT_UNKNOWNS)
         );
+    }
+
+    #[test]
+    fn the_stretches_against_a_form_are_those_of_the_map_in_its_metric() {
+        // A map of the plane with the singular values 3 and 0.5, against the identity.
+        let (c, s) = (0.6, 0.8);
+        let rotate = |v: Vec2| Vec2::new(c * v.x - s * v.y, s * v.x + c * v.y);
+        let (ju, jv) = (rotate(Vec2::new(3.0, 0.0)), rotate(Vec2::new(0.0, 0.5)));
+        let (a, b) = SymmetricForm2::gram(ju, jv).stretches(&SymmetricForm2::IDENTITY);
+        assert!((a - 3.0).abs() < 1e-12 && (b - 0.5).abs() < 1e-12, "{a} {b}");
+        // Against a metric g = Lᵀ L the stretches are those of J L⁻¹: here the metric of a scaled and sheared plane.
+        let l = [[2.0, 0.5], [0.0, 1.5]];
+        let g = SymmetricForm2 {
+            xx: l[0][0] * l[0][0],
+            xy: l[0][0] * l[0][1],
+            yy: l[0][1] * l[0][1] + l[1][1] * l[1][1],
+        };
+        // J = (the map of singular values 3 and 0.5) · L, so that J L⁻¹ has them.
+        let column = |k: usize| {
+            let (x, y) = (Vec2::new(3.0 * c, 3.0 * s), Vec2::new(-0.5 * s, 0.5 * c));
+            x * l[0][k] + y * l[1][k]
+        };
+        let (a, b) = SymmetricForm2::gram(column(0), column(1)).stretches(&g);
+        assert!((a - 3.0).abs() < 1e-12 && (b - 0.5).abs() < 1e-12, "{a} {b}");
+        // A map that keeps every length.
+        let (a, b) = g.stretches(&g);
+        assert!((a - 1.0).abs() < 1e-14 && (b - 1.0).abs() < 1e-14);
     }
 }

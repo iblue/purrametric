@@ -32,6 +32,11 @@ faceCount: number,
  */
 largestStrain: number | null, 
 /**
+ * The largest change of the angle between two directions from the Faces to the flat, in radians; none where every
+ * Face is unrolled, which keeps every angle.
+ */
+largestAngleChange: number | null, 
+/**
  * Whether the flat goes around: the Faces form a band, and the flat repeats in turns.
  */
 goesAround: boolean, };

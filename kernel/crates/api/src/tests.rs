@@ -10061,6 +10061,7 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
     let surface = opened.surface.as_ref().expect("a Surface Sketch adds its Faces");
     assert_eq!((surface.face_count, surface.goes_around), (1, true));
     assert_eq!(surface.largest_strain, None, "a cylinder unrolls");
+    assert_eq!(surface.largest_angle_change, None, "and keeps every angle");
     let laid = surface
         .laid
         .as_ref()
@@ -10074,6 +10075,10 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
     let positions = f32s(&envelope, &face["positions"]);
     assert_eq!(flat.len() / 2, positions.len() / 3);
     assert_eq!(f32s(&envelope, &face["normals"]).len(), positions.len());
+    // An unrolled Face changes no length and no angle anywhere: what the strain tint shows is zero at every corner.
+    let changes = f32s(&envelope, &face["changes"]);
+    assert_eq!(changes.len(), flat.len());
+    assert!(changes.iter().all(|c| c.abs() < 1e-6), "{:?}", &changes[..4]);
     for p in positions.as_chunks::<3>().0 {
         let radius = pm_numerics::Vec2::new(f64::from(p[0]), f64::from(p[1])).length();
         assert!(

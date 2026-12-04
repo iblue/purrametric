@@ -146,7 +146,11 @@ fn a_rectangle_of_a_plane_lies_flat_as_it_is() {
         );
     }
     assert!((flat.extent().diagonal() - pm_numerics::sqrt(20.0)).abs() < 1e-12);
-    assert_eq!(flat.largest_strain(), None, "an unrolled patch keeps every length");
+    assert_eq!(
+        flat.largest_change(),
+        None,
+        "an unrolled patch keeps every length and angle"
+    );
 }
 
 #[test]
@@ -1013,7 +1017,7 @@ fn a_band_around_the_tube_of_a_torus_lies_flat_beside_itself_strained() {
         );
     };
     assert!((r.shift().length() - TAU).abs() < 0.5, "once around the tube: {r:?}");
-    let largest = flat.largest_strain().expect("strained");
+    let largest = flat.largest_change().expect("strained").length;
     assert!(largest > 0.1 && largest < 0.3, "largest strain {largest}");
     // The origin lies at (0, 0), and a period on the flat is moved by R.
     assert!(flat.point(0, origin.uv).length() < LINEAR_RESOLUTION);
@@ -1695,8 +1699,28 @@ fn a_patch_of_a_sphere_lies_flat_with_the_least_strain_and_its_places_and_pieces
         uv: Vec2::new(0.25, 0.0),
     };
     let flat = Flattening::new(vec![sphere_square()], Vec::new(), origin).expect("strained");
-    let strain = flat.largest_strain().expect("a patch of a sphere is strained");
+    let largest = flat.largest_change().expect("a patch of a sphere is strained");
+    let strain = largest.length;
     assert!(strain > 1e-4 && strain < 2e-2, "{strain}");
+    // The stretches at a place give changes no larger than the largest, and some of them reach it; a sphere's flat
+    // changes angles as it changes lengths.
+    let mut most = LargestChange::NONE;
+    for k in 0..=10 {
+        for j in 0..=10 {
+            let uv = Vec2::new(0.5 * f64::from(k) / 10.0, -0.25 + 0.5 * f64::from(j) / 10.0);
+            let change = LargestChange::of_stretches(flat.stretches(0, uv));
+            assert!(
+                change.length <= largest.length * 1.01 + 1e-6,
+                "{change:?} beyond {largest:?} at {uv:?}"
+            );
+            most = most.with(change);
+        }
+    }
+    assert!(most.length > 0.5 * largest.length, "{most:?} against {largest:?}");
+    assert!(
+        largest.angle > 0.0 && most.angle > 0.5 * largest.angle,
+        "{most:?} against {largest:?}"
+    );
     assert_eq!(flat.turns(), Turns::None);
     // The origin at (0, 0), S_u there along +x.
     assert!(flat.point(0, origin.uv).coincides(Vec2::ZERO, 1e-9));

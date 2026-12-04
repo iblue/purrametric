@@ -16,6 +16,7 @@ function laidInEnvelope(): Revived<LaidFacesView> {
         sideNormals: new Float32Array(envelope, 96, 9).fill(4),
         triangles: new Uint32Array(envelope, 132, 3),
         outline: [new Uint32Array(envelope, 144, 4)],
+        changes: new Float32Array(6).fill(5),
       },
     ],
     joins: [new Float32Array(envelope, 160, 4)],
@@ -47,13 +48,29 @@ function sketchWith(surface: Revived<SurfaceSketchView> | null): Revived<SketchV
 describe('keptFlat', () => {
   it('keeps nothing of a sketch in a plane, or of a reply that does not lay the Faces', () => {
     expect(keptFlat(sketchWith(null))).toBeNull();
-    const surface = { laid: null, turns: [], cut: null, faceCount: 1, largestStrain: null, goesAround: true };
+    const surface = {
+      laid: null,
+      turns: [],
+      cut: null,
+      faceCount: 1,
+      largestStrain: null,
+      largestAngleChange: null,
+      goesAround: true,
+    };
     expect(keptFlat(sketchWith(surface))).toBeNull();
   });
 
   it('keeps the laid Faces in arrays of their own, apart from the envelope', () => {
     const laid = laidInEnvelope();
-    const surface = { laid, turns: [], cut: null, faceCount: 1, largestStrain: null, goesAround: false };
+    const surface = {
+      laid,
+      turns: [],
+      cut: null,
+      faceCount: 1,
+      largestStrain: null,
+      largestAngleChange: null,
+      goesAround: false,
+    };
     const sketch = sketchWith(surface);
     const kept = keptFlat(sketch)?.laid;
     expect(keptFlat(sketch)?.frame).toBe(sketch.frame);

@@ -32,7 +32,7 @@ fn least_strain(surface: &Surface, start: &GridMap, region: &PatchRegion) -> Res
     };
     solve(&problem).map(|Solution { maps, largest, .. }| Strained {
         map: maps.into_iter().next().expect("one map"),
-        largest,
+        largest: largest.length,
     })
 }
 
@@ -282,9 +282,7 @@ fn a_ring_of_a_torus_lies_flat_turning_about_a_point_c2_across_its_window() {
         holonomy: Holonomy::Free(twist),
         size: Box2::from_points(start.nodes().iter().map(|n| n.point)).diagonal(),
     };
-    let started = std::time::Instant::now();
     let solution = solve(&problem).expect("a ring of a torus lies flat");
-    let elapsed = started.elapsed();
     let map = &solution.maps[0];
     // Once around, the map comes back moved by R, which turns about a point.
     for v in [0.0, 0.7, 1.5] {
@@ -303,16 +301,14 @@ fn a_ring_of_a_torus_lies_flat_turning_about_a_point_c2_across_its_window() {
         let [ku, kv] = map.jacobian(Vec2::new(tau + 1e-9, v));
         assert!(ju.coincides(ku, 1e-6) && jv.coincides(kv, 1e-6), "at v = {v}");
     }
-    // A quarter of a tube of radius 2 strains by a few percent laid flat.
+    // A quarter of a tube of radius 2 strains by a few percent laid flat, and changes angles by a few degrees.
+    let largest = solution.largest;
     assert!(
-        solution.largest > 1e-3 && solution.largest < 0.1,
-        "largest strain {}",
-        solution.largest
+        largest.length > 1e-3 && largest.length < 0.1,
+        "largest strain {largest:?}"
     );
-    eprintln!(
-        "ring: {elapsed:?}, R {:?} angle {}, largest {}",
-        solution.turn,
-        solution.turn.angle(),
-        solution.largest
+    assert!(
+        largest.angle > 0.0 && largest.angle < 0.2,
+        "largest change of an angle {largest:?}"
     );
 }

@@ -22,6 +22,7 @@ const BAND: SurfaceSketchView = {
   cut: null,
   faceCount: 2,
   largestStrain: null,
+  largestAngleChange: null,
   goesAround: true,
 };
 

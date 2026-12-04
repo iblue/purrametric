@@ -73,6 +73,7 @@ use std::cmp::Ordering;
 
 use pm_geometry::{
     DEVELOPMENT_START_CELLS, GridMap, GridNode, PCurve, PCurveEval, SplineMap, SplineWeights, Surface, SurfaceEval,
+    SymmetricForm2,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, Motion2, SymmetricEnvelope, TENTH, Twist2, Vec2, Vector,
@@ -80,8 +81,8 @@ use pm_numerics::{
     larger_exact, same_parameter, sqrt,
 };
 
-use super::PatchMap;
 use super::region::PatchRegion;
+use super::{LargestChange, PatchMap};
 
 /// The points per direction of the Gauss–Legendre rule per knot span: 3 · 4² = 48 residuals per span, more than the 32
 /// coordinates of the control points that act on it, so that the strain determines the map on a span the patch only
@@ -263,9 +264,8 @@ pub(super) struct Solution {
     pub(super) places: Vec<Motion2>,
     /// R as solved.
     pub(super) turn: Motion2,
-    /// The largest relative change of a length from the bent patches to the flat: max |λ − 1| over the principal
-    /// stretches λ.
-    pub(super) largest: f64,
+    /// The largest change of lengths and angles from the bent patches to the flat.
+    pub(super) largest: LargestChange,
 }
 
 /// Why the bent patches have no flat.
@@ -580,17 +580,13 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
     }
     let maps = flat_maps(problem, &state);
     let unknowns = Unknowns::of(problem, &state, false);
-    let mut largest: f64 = 0.0;
+    let mut largest = LargestChange::NONE;
     for (p, bent) in problem.bent.iter().enumerate() {
         if folds(&maps[p], bent.region) {
             return Err(StrainError::Folds(p));
         }
         let samples = samples(p, bent, &state.splines[p], &levels[p])?;
-        largest = larger_exact(
-            largest,
-            largest_strain(problem, &state, &unknowns, &samples),
-            "changes, the largest of which is asked for",
-        );
+        largest = largest.with(largest_change(problem, &state, &unknowns, &samples));
     }
     Ok(Solution {
         maps,
@@ -1859,32 +1855,19 @@ fn stepped(state: &State, unknowns: &Unknowns, step: &dyn Fn(usize) -> f64) -> S
     State { splines, places, turn }
 }
 
-/// The largest |λ − 1| over `samples` on the patch, λ the principal stretches of `spline` there.
-fn largest_strain(problem: &Problem<'_>, state: &State, unknowns: &Unknowns, samples: &[Sample]) -> f64 {
+/// The largest change of lengths and angles over `samples` on the patch, from the principal stretches of its map there
+/// ([`LargestChange::of_stretches`]): M = L⁻¹ JᵀJ L⁻ᵀ against the identity.
+fn largest_change(problem: &Problem<'_>, state: &State, unknowns: &Unknowns, samples: &[Sample]) -> LargestChange {
+    let mut derivatives = Derivatives::default();
     samples
         .iter()
         .filter_map(|sample| sample.linv.map(|linv| (sample, linv)))
         .map(|(sample, linv)| {
-            let mut derivatives = Derivatives::default();
             derivatives_at(problem, state, unknowns, sample, false, &mut derivatives);
-            let [m11, m12, m22] = metric(linv, products(derivatives.along));
-            let (half, det) = ((m11 + m22) / 2.0, m11 * m22 - m12 * m12);
-            let spread = sqrt(larger_exact(
-                half * half - det,
-                0.0,
-                "a discriminant of a symmetric matrix, not negative but for rounding",
-            ));
-            let stretches = [
-                sqrt(larger_exact(half + spread, 0.0, "an eigenvalue of JᵀJ, not negative")),
-                sqrt(larger_exact(half - spread, 0.0, "an eigenvalue of JᵀJ, not negative")),
-            ];
-            stretches.iter().map(|l| (l - 1.0).abs()).fold(0.0, |m: f64, d| {
-                larger_exact(m, d, "changes, the largest of which is asked for")
-            })
+            let [xx, xy, yy] = metric(linv, products(derivatives.along));
+            LargestChange::of_stretches(SymmetricForm2 { xx, xy, yy }.stretches(&SymmetricForm2::IDENTITY))
         })
-        .fold(0.0, |m: f64, d| {
-            larger_exact(m, d, "changes, the largest of which is asked for")
-        })
+        .fold(LargestChange::NONE, LargestChange::with)
 }
 
 /// The Bézier control points of the cell (i, j) of `map`, 4 by 4, row by row in u: from the Hermite data of its

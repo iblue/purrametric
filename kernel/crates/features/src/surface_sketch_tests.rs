@@ -572,7 +572,7 @@ fn a_band_of_double_curvature_lies_flat_strained_and_a_whole_torus_has_no_flat()
     let faces = resolve_faces(std::slice::from_ref(&tube), &input).expect("the tube");
     let placement = SurfacePlacement::new(&input, &faces, &origin).expect("a band lies flat");
     assert!(matches!(placement.flattening().turns(), Turns::Beside(_)));
-    let largest = placement.flattening().largest_strain().expect("strained");
+    let largest = placement.flattening().largest_change().expect("strained").length;
     assert!(largest > 0.1 && largest < 0.4, "largest strain {largest}");
     surface_sketch(&mut part, vec![tube.clone()], origin, &[]).expect("a Surface Sketch on the band");
     // A whole torus is closed in itself: no boundary, no flat.

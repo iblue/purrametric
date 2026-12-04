@@ -296,6 +296,7 @@ export function surfaceSketchAnswer(request: Request): ScriptedAnswer {
         sideNormals: pack.f32(outward(6)),
         triangles: pack.u32([0, 1, 2, 0, 2, 3]),
         outline: [pack.u32([0, 1, 2, 3, 0])],
+        changes: pack.f32([0, 0, 0, 0, 0, 0, 0, 0]),
       },
     ],
     joins: [],
@@ -307,7 +308,14 @@ export function surfaceSketchAnswer(request: Request): ScriptedAnswer {
     label: k === 0 ? null : [k * w + w / 2, h / 2],
     clip: null,
   });
-  const surface = { laid, turns: [turn(0), turn(-1), turn(1)], cut: null, faceCount: 1, largestStrain: null };
+  const surface = {
+    laid,
+    turns: [turn(0), turn(-1), turn(1)],
+    cut: null,
+    faceCount: 1,
+    largestStrain: null,
+    largestAngleChange: null,
+  };
   return {
     ...answered,
     body: { ...answered.body, sketch: { ...answered.body.sketch, surface: { ...surface, goesAround: true } } },
