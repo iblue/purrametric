@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
-    AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
-    Frame2, GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
+    AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse2, ExtrusionSurface, Frame, Frame2,
+    GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
     NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, SectionMap, Sinusoid2, Sphere, Surface,
     SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, periods_between, representative_from,
 };
@@ -2350,40 +2350,17 @@ pub(crate) fn on_cylinder(curve: &Curve, cylinder: &Cylinder) -> Option<PCurve> 
     )))
 }
 
-/// The frame in space of a frame in the plane of `plane`: the axes mapped by the plane, z = x × y (right-handed, so
-/// a clockwise curve in the plane gets the axis against the normal of the plane).
-fn frame_of(plane: &Plane, frame: &Frame2) -> Frame {
-    let f = plane.frame();
-    let (x, y) = (f.in_plane(frame.x()), f.in_plane(frame.y()));
-    Frame::from_axes(plane.eval(frame.origin().x, frame.origin().y), x, y, x.cross(y))
-}
-
-/// See [`crate::GeometricAlgorithmsPCurve::on`]. A side of an intersection curve, a sinusoid and a line whose direction
-/// is no unit vector have no analytic image with their parameter: they become curves on the plane.
+/// See [`crate::GeometricAlgorithmsPCurve::on`]: the analytic curve on the plane ([`PCurve::analytic_on`]) where it
+/// keeps the parameter of the curve in the plane. A line runs at unit speed in space, so a line in the plane that takes
+/// over the parameter of its edge at another speed stays a curve on the plane, as do a sinusoid and a side of an
+/// intersection curve, which have no analytic image.
 pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
-    match pcurve {
-        // A curve keeps the parameter of the curve in the plane, and a line runs at unit speed: a line in the plane
-        // that takes over the parameter of its edge at another speed stays a curve on the plane.
-        PCurve::Line2(line) if line.direction().is_unit() => {
-            let origin = line.origin();
-            Curve::Line(Line::new(
-                plane.eval(origin.x, origin.y),
-                plane.frame().in_plane(line.direction()),
-            ))
+    match (pcurve, pcurve.analytic_on(&Surface::Plane(*plane))) {
+        (PCurve::Line2(line), Some((curve, _, _))) if line.direction().is_unit() => curve,
+        (PCurve::Line2(_), _) | (_, None) => {
+            Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone())))
         }
-        PCurve::Line2(_) => Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone()))),
-        PCurve::Circle2(circle) => Curve::Circle(Circle::new(frame_of(plane, circle.frame()), circle.radius())),
-        PCurve::Ellipse2(ellipse) => Curve::Ellipse(Ellipse::new(
-            frame_of(plane, ellipse.frame()),
-            ellipse.major(),
-            ellipse.minor(),
-        )),
-        // The frame of a plane is orthonormal, so the map keeps lengths; the winding moves the curve per period by a
-        // vector of the plane.
-        PCurve::Nurbs2(n) => Curve::Nurbs(Arc::new(
-            n.embedded(|p| plane.eval(p.x, p.y), |v| plane.frame().in_plane(v)),
-        )),
-        PCurve::Sinusoid2(_) => Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Plane(*plane), pcurve.clone()))),
+        (_, Some((curve, _, _))) => curve,
     }
 }
 
@@ -2397,6 +2374,7 @@ mod tests {
 
     use super::*;
     use crate::GeometricAlgorithmsCurve;
+    use pm_geometry::Ellipse;
 
     use pm_geometry::{ChainPiece, CurveChain, LoftAnchor, NurbsCurve};
 

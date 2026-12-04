@@ -302,6 +302,27 @@ impl Motion2 {
         result
     }
 
+    /// The motion conjugated by the reflection in the x axis, m ∘ self ∘ m with m(x, y) = (x, −y): the same motion seen
+    /// in the mirrored plane, e.g. of a development that is mirrored before it is placed. The angle changes its sign,
+    /// the shift is mirrored.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Motion2, Vec2};
+    ///
+    /// let m = Motion2::new(0.4, Vec2::new(1.0, 2.0));
+    /// let mirror = |p: Vec2| Vec2::new(p.x, -p.y);
+    /// let p = Vec2::new(-0.5, 3.0);
+    /// assert!(m.mirrored().apply(p).coincides(mirror(m.apply(mirror(p))), 1e-14));
+    /// ```
+    pub fn mirrored(&self) -> Motion2 {
+        Motion2 {
+            cos: self.cos,
+            sin: -self.sin,
+            shift: Vec2::new(self.shift.x, -self.shift.y),
+        }
+    }
+
     /// The largest distance between the images of a point of `region` under this motion and under `other`. The
     /// difference of two motions is affine in the point, and the length of an affine map is convex, so its largest
     /// value over a box lies at a corner.
@@ -450,5 +471,26 @@ mod tests {
         let region = Box2::new(Vec2::new(-3.0, -4.0), Vec2::new(3.0, 4.0));
         let d = a.deviation_over(&Motion2::IDENTITY, &region);
         assert!((d - 5e-6).abs() < 1e-12, "{d}");
+    }
+
+    #[test]
+    fn the_mirrored_motion_is_the_motion_seen_in_a_mirror() {
+        let mirror = |p: Vec2| Vec2::new(p.x, -p.y);
+        for m in [
+            Motion2::new(0.4, Vec2::new(1.0, 2.0)),
+            Motion2::rotation_about(Vec2::new(-1.0, 3.0), 2.5),
+            Motion2::IDENTITY,
+        ] {
+            let seen = m.mirrored();
+            for p in [Vec2::ZERO, Vec2::new(1.0, -2.0), Vec2::new(-3.0, 0.5)] {
+                assert!(seen.apply(p).coincides(mirror(m.apply(mirror(p))), 1e-14));
+            }
+            assert!((seen.angle() + m.angle()).abs() < 1e-14);
+            assert!(
+                seen.mirrored()
+                    .deviation_over(&m, &Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0)))
+                    < 1e-14
+            );
+        }
     }
 }

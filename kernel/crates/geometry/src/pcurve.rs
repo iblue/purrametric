@@ -4,14 +4,23 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use pm_numerics::{Box2, Range, Vec2, Vec3, compare_exact, same_parameter};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box2, Comparison, Range, Vec2, Vec3, compare_exact, compare_with_tolerance, larger_exact,
+    same_parameter,
+};
 
+use crate::circle::Circle;
 use crate::circle2::Circle2;
+use crate::curve::Curve;
 use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
+use crate::domain::ParameterAxis;
+use crate::ellipse::Ellipse;
 use crate::ellipse2::Ellipse2;
 use crate::eval::{PCurveEval, SurfaceEval};
+use crate::frame::Frame;
 use crate::frame::Frame2;
+use crate::line::Line;
 use crate::line2::Line2;
 use crate::nurbs::NurbsCurve2;
 use crate::sinusoid2::Sinusoid2;
@@ -216,6 +225,236 @@ impl PCurve {
         }
     }
 
+    /// The image of the curve under the affine map A(p) = `linear`[0] · p.x + `linear`[1] · p.y + `offset` of the plane,
+    /// e.g. the development of a cylinder or a rigid motion: of the same kind where a kind represents it, with the
+    /// parameter of this curve up to an affine map t′ = scale · t + shift with scale > 0, as
+    /// [`crate::Curve::projected_along`] in space: the point of this curve at t goes to the point of the image at t′.
+    ///
+    /// - A line goes to a line, a NURBS curve to the NURBS curve of the mapped control points, both with the same
+    ///   parameter.
+    /// - A circle or an ellipse goes to the ellipse of the images of its semi-axes as conjugate semi-diameters
+    ///   ([`Ellipse2::from_conjugate_diameters`]); to a circle where these form a frame, perpendicular and of equal
+    ///   length within [`pm_numerics::ANGULAR_RESOLUTION`] relative to the radius, the resolution the axes of a frame
+    ///   are held to.
+    /// - A sinusoid goes to a sinusoid where A keeps the directions of u and of v, which a sinusoid needs; elsewhere no
+    ///   kind represents it.
+    ///
+    /// # Parameters
+    /// - `linear`: the images of the unit vectors along u and along v, the columns of the linear part.
+    /// - `offset`: the image of the origin.
+    ///
+    /// # Returns
+    /// The image and (scale, shift); none for a sinusoid under a map that turns its directions.
+    ///
+    /// # Preconditions
+    /// The linear part is invertible: `linear`[0] × `linear`[1] ≠ 0.
+    ///
+    /// # Cost
+    /// O(1) for a line and a conic, O(control points) and one allocation for a NURBS curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle2, Frame2, PCurve, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A circle in the parameter plane of a cylinder of radius 2, unrolled by (u, v) -> (2u, v): an ellipse.
+    /// let frame = Frame2::new(Vec2::new(1.0, 0.0), Vec2::X, Vec2::Y);
+    /// let circle = PCurve::Circle2(Circle2::new(frame, 0.5));
+    /// let (image, scale, shift) =
+    ///     circle.affine_image([Vec2::new(2.0, 0.0), Vec2::Y], Vec2::ZERO).expect("a conic has an image");
+    /// assert!(matches!(image, PCurve::Ellipse2(_)));
+    /// let p = circle.eval(0.3);
+    /// assert!(image.eval(scale * 0.3 + shift).coincides(Vec2::new(2.0 * p.x, p.y), 1e-12));
+    /// ```
+    pub fn affine_image(&self, linear: [Vec2; 2], offset: Vec2) -> Option<(PCurve, f64, f64)> {
+        let [lu, lv] = linear;
+        assert!(
+            compare_exact(
+                lu.cross(lv),
+                0.0,
+                "the precondition that the map is invertible, as given"
+            ) != Ordering::Equal,
+            "an affine map of the plane is invertible, got the columns {lu:?} and {lv:?}"
+        );
+        let vector = |d: Vec2| lu * d.x + lv * d.y;
+        let point = |p: Vec2| offset + vector(p);
+        let conic = |frame: &Frame2, a: f64, b: f64| -> (PCurve, f64, f64) {
+            let (p, r) = (vector(frame.x() * a), vector(frame.y() * b));
+            let (lp, lr) = (p.length(), r.length());
+            let size = larger_exact(
+                lp,
+                lr,
+                "lengths of the two semi-diameters, the larger of which is the size",
+            );
+            let (pu, ru) = (p * (1.0 / lp), r * (1.0 / lr));
+            let round = pu.is_perpendicular_within(ru, 1.0, ANGULAR_RESOLUTION)
+                && compare_with_tolerance(lp, lr, ANGULAR_RESOLUTION * size) == Comparison::Within;
+            if round {
+                let frame = Frame2::new(point(frame.origin()), pu, ru);
+                (PCurve::Circle2(Circle2::new(frame, (lp + lr) / 2.0)), 1.0, 0.0)
+            } else {
+                let (ellipse, shift) = Ellipse2::from_conjugate_diameters(point(frame.origin()), p, r);
+                (PCurve::Ellipse2(ellipse), 1.0, shift)
+            }
+        };
+        match self {
+            PCurve::Line2(l) => Some((
+                PCurve::Line2(Line2::new(point(l.origin()), vector(l.direction()))),
+                1.0,
+                0.0,
+            )),
+            PCurve::Circle2(c) => Some(conic(c.frame(), c.radius(), c.radius())),
+            PCurve::Ellipse2(e) => Some(conic(e.frame(), e.major(), e.minor())),
+            PCurve::Sinusoid2(w) => {
+                let diagonal = compare_exact(
+                    lu.y,
+                    0.0,
+                    "an entry of the map, exactly zero where the map keeps the axes, as a sinusoid needs",
+                ) == Ordering::Equal
+                    && compare_exact(
+                        lv.x,
+                        0.0,
+                        "an entry of the map, exactly zero where the map keeps the axes, as a sinusoid needs",
+                    ) == Ordering::Equal;
+                diagonal.then(|| {
+                    let (cos, sin) = w.wave();
+                    (
+                        PCurve::Sinusoid2(Sinusoid2::new(
+                            point(w.origin()),
+                            w.rate() * lu.x,
+                            cos * lv.y,
+                            sin * lv.y,
+                        )),
+                        1.0,
+                        0.0,
+                    )
+                })
+            }
+            PCurve::Nurbs2(n) => Some((PCurve::Nurbs2(std::sync::Arc::new(n.moved(point, vector))), 1.0, 0.0)),
+        }
+    }
+
+    /// The analytic curve in space that this curve describes on `surface`, where there is one: the one place where a
+    /// curve on a surface becomes the line, the circle, the ellipse or the curve with control points it is. Its
+    /// parameter is that of this curve up to t′ = scale · t + shift: the point of this curve at t on the surface is the
+    /// point of the result at t′.
+    ///
+    /// - On a plane, whose parameters are lengths along orthonormal axes: a line goes to a line, a circle to a circle,
+    ///   an ellipse to an ellipse, a NURBS curve to the NURBS curve of its control points; a sinusoid has no analytic
+    ///   image.
+    /// - On every surface, a line along a parameter direction (no step across it) is the parameter line there
+    ///   ([`SurfaceEval::parameter_line`]) where that is a line, a circle or an ellipse: a ruling or a circle of a
+    ///   cylinder, a generator or a parallel of a cone, a parallel or a meridian of a sphere or a torus.
+    /// - On a cylinder, a sinusoid of rate ±1 (u advances by one radian per unit of t) is the section of the cylinder
+    ///   by a plane, an ellipse ([`crate::Ellipse::from_conjugate_diameters`]).
+    ///
+    /// Every other curve, e.g. a helix on a cylinder (an oblique line), has none, and stays the curve on the surface.
+    /// The steps of a line and the rate of a sinusoid are compared exactly: they are what the curve was built with, and
+    /// a curve that is a parameter line or a section only within the noise is no such curve.
+    ///
+    /// # Returns
+    /// The curve and (scale, shift), scale not zero, negative where the result runs against this curve; none where
+    /// there is no analytic curve.
+    ///
+    /// # Preconditions
+    /// The curve lies in the domain of `surface`.
+    ///
+    /// # Cost
+    /// O(1) for a line and a conic, O(control points) and one allocation for a NURBS curve on a plane.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Cylinder, Frame, Line2, PCurve, Surface, CurveEval, PCurveEval};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // A circle of a cylinder of radius 2, run backwards from u = 1 at the height 3.
+    /// let cylinder = Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let line = PCurve::Line2(Line2::new(Vec2::new(1.0, 3.0), Vec2::new(-1.0, 0.0)));
+    /// let (circle, scale, shift) = line.analytic_on(&cylinder).expect("a circle of the cylinder");
+    /// assert!(matches!(circle, Curve::Circle(_)));
+    /// assert!(circle.eval(scale * 0.4 + shift).dist(line.eval_on(&cylinder, 0.4)) < 1e-12);
+    /// ```
+    pub fn analytic_on(&self, surface: &Surface) -> Option<(Curve, f64, f64)> {
+        if let Surface::Plane(plane) = surface {
+            let f = plane.frame();
+            let frame = |frame: &Frame2| {
+                let (x, y) = (f.in_plane(frame.x()), f.in_plane(frame.y()));
+                Frame::from_axes(plane.eval(frame.origin().x, frame.origin().y), x, y, x.cross(y))
+            };
+            return match self {
+                PCurve::Line2(line) => {
+                    let o = line.origin();
+                    let speed = line.direction().length();
+                    let direction = f.in_plane(line.direction() * (1.0 / speed));
+                    Some((Curve::Line(Line::new(plane.eval(o.x, o.y), direction)), speed, 0.0))
+                }
+                PCurve::Circle2(c) => Some((Curve::Circle(Circle::new(frame(c.frame()), c.radius())), 1.0, 0.0)),
+                PCurve::Ellipse2(e) => Some((
+                    Curve::Ellipse(Ellipse::new(frame(e.frame()), e.major(), e.minor())),
+                    1.0,
+                    0.0,
+                )),
+                PCurve::Nurbs2(n) => Some((
+                    Curve::Nurbs(std::sync::Arc::new(
+                        n.embedded(|p| plane.eval(p.x, p.y), |v| f.in_plane(v)),
+                    )),
+                    1.0,
+                    0.0,
+                )),
+                PCurve::Sinusoid2(_) => None,
+            };
+        }
+        match self {
+            PCurve::Line2(line) => {
+                let (o, d) = (line.origin(), line.direction());
+                let along =
+                    |axis: ParameterAxis, at: f64, start: f64, step: f64| match surface.parameter_line(axis, at)? {
+                        c @ (Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_)) => Some((c, step, start)),
+                        _ => None,
+                    };
+                if compare_exact(
+                    d.y,
+                    0.0,
+                    "a step of a line as built, exactly zero along a parameter line",
+                ) == Ordering::Equal
+                {
+                    along(ParameterAxis::U, o.y, o.x, d.x)
+                } else if compare_exact(
+                    d.x,
+                    0.0,
+                    "a step of a line as built, exactly zero along a parameter line",
+                ) == Ordering::Equal
+                {
+                    along(ParameterAxis::V, o.x, o.y, d.y)
+                } else {
+                    None
+                }
+            }
+            PCurve::Sinusoid2(w) => {
+                let Surface::Cylinder(cylinder) = surface else {
+                    return None;
+                };
+                let rate = w.rate();
+                if compare_exact(
+                    rate.abs(),
+                    1.0,
+                    "the rate of a sinusoid as built, exactly 1 for the section of a cylinder by a plane",
+                ) != Ordering::Equal
+                {
+                    return None;
+                }
+                let (f, r) = (cylinder.frame(), cylinder.radius());
+                let (a, b) = w.wave();
+                let o = w.origin();
+                let p = f.radial(o.x) * r + f.z() * a;
+                let q = f.radial_derivative(o.x, 1) * (rate * r) + f.z() * b;
+                let (ellipse, shift) = Ellipse::from_conjugate_diameters(f.origin() + f.z() * o.y, p, q);
+                Some((Curve::Ellipse(ellipse), 1.0, shift))
+            }
+            PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Nurbs2(_) => None,
+        }
+    }
+
     /// The point in space at `t`: the curve evaluated in the parameter plane of `surface`, the surface at that (u, v).
     /// E.g. the point of a lane on the surface of its face.
     pub fn eval_on(&self, surface: &Surface, t: f64) -> Vec3 {
@@ -248,6 +487,183 @@ mod tests {
         assert_eq!(c.eval(1.5), Vec2::new(1.0, 3.0));
         assert_eq!(c.shifted(Vec2::new(1.0, 1.0)).eval(0.0), Vec2::new(2.0, 1.0));
         assert!(std::mem::size_of::<PCurve>() <= 72);
+    }
+
+    /// The affine map (u, v) ↦ `columns`[0]·u + `columns`[1]·v + `offset`.
+    fn apply(columns: [Vec2; 2], offset: Vec2, p: Vec2) -> Vec2 {
+        offset + columns[0] * p.x + columns[1] * p.y
+    }
+
+    /// Checks that `image` with (scale, shift) is the image of `curve` under the map, at points of [t0, t1].
+    fn is_image(curve: &PCurve, columns: [Vec2; 2], offset: Vec2, image: &(PCurve, f64, f64), t0: f64, t1: f64) {
+        let (c, scale, shift) = image;
+        assert!(*scale > 0.0);
+        for i in 0..=20 {
+            let t = t0 + (t1 - t0) * i as f64 / 20.0;
+            let want = apply(columns, offset, curve.eval(t));
+            assert!(
+                (c.eval(scale * t + shift) - want).length() < 1e-12,
+                "at {t}: {:?} against {want:?}",
+                c.eval(scale * t + shift)
+            );
+        }
+    }
+
+    #[test]
+    fn an_affine_image_keeps_the_kind_where_one_represents_it() {
+        let frame = Frame2::new(Vec2::new(1.0, -0.5), Vec2::new(0.6, 0.8), Vec2::new(-0.8, 0.6));
+        let circle = PCurve::Circle2(Circle2::new(frame, 0.7));
+        let ellipse = PCurve::Ellipse2(Ellipse2::new(frame, 0.9, 0.4));
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.3, 0.2), Vec2::new(2.0, -1.0)));
+        let sinusoid = PCurve::Sinusoid2(Sinusoid2::new(Vec2::new(0.1, 0.4), 1.5, 0.3, -0.2));
+        let stretch = [Vec2::new(3.0, 0.0), Vec2::new(0.0, 1.0)];
+        let (s, c) = pm_numerics::sin_cos(0.7);
+        let turn = [Vec2::new(c, s), Vec2::new(-s, c)];
+        let mirror = [Vec2::new(c, s), Vec2::new(s, -c)];
+        let shear = [Vec2::new(1.0, 0.0), Vec2::new(0.5, 2.0)];
+        let offset = Vec2::new(-2.0, 5.0);
+        for columns in [stretch, turn, mirror, shear] {
+            for curve in [&circle, &ellipse, &line] {
+                let image = curve
+                    .affine_image(columns, offset)
+                    .expect("a line and a conic have an image");
+                is_image(curve, columns, offset, &image, -1.0, 4.0);
+            }
+        }
+        // A rigid motion, mirrored or not, keeps a circle a circle; a stretch makes it an ellipse.
+        for columns in [turn, mirror] {
+            let (image, _, _) = circle.affine_image(columns, offset).expect("an image");
+            assert!(matches!(image, PCurve::Circle2(_)), "{image:?}");
+        }
+        let mirrored = circle.affine_image(mirror, offset).expect("an image").0;
+        let PCurve::Circle2(c2) = &mirrored else { unreachable!() };
+        assert!(c2.frame().is_mirrored(), "a mirror turns the circle the other way");
+        assert!(matches!(
+            circle.affine_image(stretch, offset).expect("an image").0,
+            PCurve::Ellipse2(_)
+        ));
+        // A sinusoid follows a map that keeps the axes, not one that turns them.
+        let image = sinusoid
+            .affine_image(stretch, offset)
+            .expect("a sinusoid under a stretch");
+        is_image(&sinusoid, stretch, offset, &image, -1.0, 4.0);
+        assert!(sinusoid.affine_image(turn, offset).is_none());
+    }
+
+    #[test]
+    fn a_nurbs_curve_maps_with_its_control_points() {
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0];
+        let knots = std::sync::Arc::new(crate::KnotVector::new(3, knots, false).expect("knots"));
+        let points = vec![
+            Vec2::ZERO,
+            Vec2::new(1.0, 2.0),
+            Vec2::new(2.0, -1.0),
+            Vec2::new(3.0, 0.5),
+            Vec2::new(4.0, 1.0),
+        ];
+        let weights = vec![1.0, 0.5, 2.0, 1.0, 1.0];
+        let nurbs = PCurve::Nurbs2(std::sync::Arc::new(
+            crate::Nurbs::new(knots, points, weights).expect("a curve"),
+        ));
+        let columns = [Vec2::new(0.5, 1.0), Vec2::new(-2.0, 0.3)];
+        let image = nurbs
+            .affine_image(columns, Vec2::new(1.0, 1.0))
+            .expect("a NURBS curve has an image");
+        is_image(&nurbs, columns, Vec2::new(1.0, 1.0), &image, 0.0, 2.0);
+    }
+
+    /// Checks that the analytic curve of `pcurve` on `surface` is the curve on the surface, at points of [t0, t1].
+    fn is_analytic(pcurve: &PCurve, surface: &Surface, t0: f64, t1: f64) -> Curve {
+        let (curve, scale, shift) = pcurve.analytic_on(surface).expect("an analytic curve");
+        assert!(matches!(
+            curve,
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_)
+        ));
+        for i in 0..=16 {
+            let t = t0 + (t1 - t0) * i as f64 / 16.0;
+            let (want, got) = (
+                pcurve.eval_on(surface, t),
+                crate::CurveEval::eval(&curve, scale * t + shift),
+            );
+            assert!(got.dist(want) < 1e-12, "at {t}: {got:?} against {want:?}");
+        }
+        curve
+    }
+
+    #[test]
+    fn a_curve_on_a_surface_is_the_analytic_curve_it_describes() {
+        use crate::{Cone, Cylinder, Plane, Sphere};
+        use pm_numerics::Vec3;
+        let frame = Frame::new(Vec3::new(1.0, 2.0, -1.0), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("a frame");
+        let line = |o: Vec2, d: Vec2| PCurve::Line2(Line2::new(o, d));
+        let f2 = Frame2::new(Vec2::new(0.5, 0.2), Vec2::new(0.6, -0.8), Vec2::new(-0.8, -0.6));
+        // On a plane every kind but the sinusoid, a line at any speed.
+        let plane = Surface::Plane(Plane::new(frame));
+        assert!(matches!(
+            is_analytic(&line(Vec2::ZERO, Vec2::new(3.0, 4.0)), &plane, -1.0, 2.0),
+            Curve::Line(_)
+        ));
+        assert!(matches!(
+            is_analytic(&PCurve::Circle2(Circle2::new(f2, 2.0)), &plane, 0.0, 6.0),
+            Curve::Circle(_)
+        ));
+        let ellipse = PCurve::Ellipse2(Ellipse2::new(f2, 2.0, 1.0));
+        assert!(matches!(is_analytic(&ellipse, &plane, 0.0, 6.0), Curve::Ellipse(_)));
+        let knots = std::sync::Arc::new(
+            crate::KnotVector::new(3, vec![0.0; 4].into_iter().chain(vec![1.0; 4]).collect(), false).expect("knots"),
+        );
+        let points = vec![
+            Vec2::ZERO,
+            Vec2::new(1.0, 2.0),
+            Vec2::new(2.0, -1.0),
+            Vec2::new(3.0, 0.5),
+        ];
+        let nurbs = PCurve::Nurbs2(std::sync::Arc::new(
+            crate::Nurbs::new(knots, points, vec![1.0, 0.5, 2.0, 1.0]).expect("a curve"),
+        ));
+        assert!(matches!(is_analytic(&nurbs, &plane, 0.0, 1.0), Curve::Nurbs(_)));
+        let section = PCurve::Sinusoid2(Sinusoid2::new(Vec2::new(0.3, 1.0), 1.0, 0.5, -0.2));
+        assert!(section.analytic_on(&plane).is_none());
+        // On a cylinder: rulings and circles either way, the sections of rate ±1; a helix and other rates have none.
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        assert!(matches!(
+            is_analytic(&line(Vec2::new(0.4, 1.0), Vec2::new(0.0, -2.0)), &cylinder, 0.0, 3.0),
+            Curve::Line(_)
+        ));
+        for d in [1.0, -0.5] {
+            let circle = line(Vec2::new(0.4, 1.0), Vec2::new(d, 0.0));
+            assert!(matches!(is_analytic(&circle, &cylinder, -1.0, 7.0), Curve::Circle(_)));
+        }
+        assert!(line(Vec2::ZERO, Vec2::new(1.0, 0.3)).analytic_on(&cylinder).is_none());
+        for rate in [1.0, -1.0] {
+            let section = PCurve::Sinusoid2(Sinusoid2::new(Vec2::new(0.3, 1.0), rate, 0.5, -0.2));
+            assert!(matches!(is_analytic(&section, &cylinder, 0.0, 6.0), Curve::Ellipse(_)));
+        }
+        assert!(
+            PCurve::Sinusoid2(Sinusoid2::new(Vec2::ZERO, 2.0, 0.5, 0.1))
+                .analytic_on(&cylinder)
+                .is_none()
+        );
+        assert!(PCurve::Circle2(Circle2::new(f2, 0.3)).analytic_on(&cylinder).is_none());
+        // On a cone a generator and a parallel; on a sphere a parallel and a meridian.
+        let cone = Surface::Cone(Cone::new(frame, 1.0, 0.4));
+        assert!(matches!(
+            is_analytic(&line(Vec2::new(0.4, 0.5), Vec2::new(0.0, 1.0)), &cone, 0.0, 2.0),
+            Curve::Line(_)
+        ));
+        assert!(matches!(
+            is_analytic(&line(Vec2::new(0.4, 0.5), Vec2::new(-1.0, 0.0)), &cone, 0.0, 2.0),
+            Curve::Circle(_)
+        ));
+        let sphere = Surface::Sphere(Sphere::new(frame, 3.0));
+        assert!(matches!(
+            is_analytic(&line(Vec2::new(0.4, 0.5), Vec2::new(1.0, 0.0)), &sphere, 0.0, 2.0),
+            Curve::Circle(_)
+        ));
+        assert!(matches!(
+            is_analytic(&line(Vec2::new(0.4, -0.5), Vec2::new(0.0, 1.0)), &sphere, 0.0, 1.0),
+            Curve::Circle(_)
+        ));
     }
 
     #[test]

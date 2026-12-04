@@ -156,6 +156,107 @@ pub(crate) fn intersect_curve_in_plane(
     intersect(a, b, (t0, t1), (s0, s1), tol, Some(normal), [&nothing_beyond; 2])
 }
 
+/// The most halvings of a piece of a curve while it is cut into pieces that do not cross themselves
+/// ([`self_crossings`]): after 20 a piece is a millionth (2⁻²⁰) of its span, over which the tangent of a regular curve
+/// turns by far less than a right angle. Bounds the search only for a curve that is not regular. Depends on the
+/// parametrization, not on the size.
+const SIMPLE_PIECE_HALVINGS: usize = 20;
+
+/// See [`crate::GeometricAlgorithmsCurve::self_crossings`]: none for a line, a circle or an ellipse, which never meet
+/// themselves within a period; every other curve is cut at its spans and then halved until the tangents of every piece
+/// lie within less than a right angle of one direction (its tangent cone, [`CurveEval::tangent_cone`]), so that the
+/// piece runs forward along that direction and cannot meet itself, and every two pieces whose boxes meet are
+/// intersected, in the plane with the normal `normal` where one is given. The joint of two neighbouring pieces is where
+/// they meet, no point of the curve meeting itself, and is left out; so is the joint of the ends of a `closed` curve.
+pub(crate) fn self_crossings(
+    curve: &Curve,
+    (t0, t1): (f64, f64),
+    closed: bool,
+    tol: f64,
+    normal: Option<Vec3>,
+) -> Result<CurveIntersection, IntersectionError> {
+    match curve {
+        Curve::Line(_) => return Ok(CurveIntersection::default()),
+        Curve::Circle(_) | Curve::Ellipse(_) => {
+            let period = curve.period().expect("a circle and an ellipse are periodic");
+            assert!(
+                compare_parameters(t1 - t0, period) != Comparison::Greater,
+                "a periodic curve meets itself only beyond its period, over [{t0}, {t1}] of period {period}"
+            );
+            return Ok(CurveIntersection::default());
+        }
+        Curve::Nurbs(_) | Curve::Surface(_) => {}
+    }
+    // The pieces, as the parameters between them: the spans, each halved while its tangents may turn by a right angle.
+    let mut pieces: Vec<f64> = Vec::new();
+    for span in curve.spans(t0, t1).windows(2) {
+        let mut stack = vec![(span[0], span[1], 0)];
+        let mut ends = Vec::new();
+        while let Some((lo, hi, depth)) = stack.pop() {
+            let turns = compare_exact(
+                curve.tangent_cone(lo, hi).half_angle(),
+                PI / 2.0,
+                "the half angle of a cone grown outward against a right angle: at a tie a tangent may be across",
+            ) != Ordering::Less;
+            if turns && depth < SIMPLE_PIECE_HALVINGS {
+                let mid = (lo + hi) / 2.0;
+                stack.push((mid, hi, depth + 1));
+                stack.push((lo, mid, depth + 1));
+            } else {
+                ends.push(lo);
+            }
+        }
+        pieces.extend(ends);
+    }
+    pieces.push(t1);
+    let count = pieces.len() - 1;
+    let boxes: Vec<Box3> = pieces
+        .windows(2)
+        .map(|w| curve.bounding_box(w[0], w[1]).expanded(tol))
+        .collect();
+    let tree = pm_numerics::BoxTree::new(boxes.clone());
+    let mut found = CurveIntersection::default();
+    for (k, b) in boxes.iter().enumerate() {
+        for l in tree.query(b) {
+            if l <= k {
+                continue;
+            }
+            let (range_k, range_l) = ((pieces[k], pieces[k + 1]), (pieces[l], pieces[l + 1]));
+            let x = match normal {
+                Some(n) => intersect_curve_in_plane(curve, curve, range_k, range_l, tol, n)?,
+                None => intersect(curve, curve, range_k, range_l, tol, None, [&nothing_beyond; 2])?,
+            };
+            // The joints of neighbours: the end of piece k at the start of piece l, and on a closed curve the end of the
+            // last at the start of the first.
+            let joint = |t: f64, s: f64| {
+                (l == k + 1 && same_parameter(t, range_k.1) && same_parameter(s, range_l.0))
+                    || (closed
+                        && k == 0
+                        && l == count - 1
+                        && same_parameter(t, range_k.0)
+                        && same_parameter(s, range_l.1))
+            };
+            found.points.extend(x.points.into_iter().filter(|p| !joint(p.t, p.s)));
+            found.overlaps.extend(x.overlaps);
+        }
+    }
+    found.points.sort_by(|a, b| {
+        compare_exact(
+            a.t,
+            b.t,
+            "parameters of points, sorted exactly: a tolerance would not be transitive",
+        )
+    });
+    found.overlaps.sort_by(|a, b| {
+        compare_exact(
+            a.t0,
+            b.t0,
+            "parameters of sections, sorted exactly: a tolerance would not be transitive",
+        )
+    });
+    Ok(found)
+}
+
 /// See [`crate::GeometricAlgorithmsPCurve::intersect_pcurve`]: both curves carried onto the plane z = 0 and
 /// intersected there as curves in a common plane (a line against a curve without a closed form by the signed
 /// distance, see the module); a pair without a closed form over the hulls of the spans of each curve that come within
@@ -2754,9 +2855,9 @@ mod tests {
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
     use super::*;
-    use crate::Hints;
     use crate::surface_test_support::{frame as support_frame, region, rim_blend};
     use crate::surface_traced::traced;
+    use crate::{GeometricAlgorithmsCurve, Hints};
 
     const TOL: f64 = LINEAR_RESOLUTION;
 
@@ -4622,5 +4723,79 @@ mod tests {
         let joined = pair.join_shallow(found);
         let at: Vec<f64> = joined.iter().map(|point| point.t / period).collect();
         assert_eq!(at, [0.3, 1.6]);
+    }
+
+    /// A cubic in the plane of `frame()` through the control points (a, b) given.
+    fn cubic_in_plane(points: [(f64, f64); 4]) -> Curve {
+        let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+        let points = points.iter().map(|&(a, b)| at(a, b)).collect();
+        Curve::Nurbs(Arc::new(Nurbs::new(knots, points, vec![1.0; 4]).expect("a curve")))
+    }
+
+    #[test]
+    fn a_curve_crosses_itself_where_its_loop_closes_and_nowhere_else() {
+        // A loop: the control points cross over, the curve is symmetric to t = 1/2 in its height.
+        let looped = cubic_in_plane([(0.0, 0.0), (4.0, 2.0), (-1.0, 2.0), (3.0, 0.0)]);
+        for normal in [Some(frame().z()), None] {
+            let x = looped
+                .self_crossings((0.0, 1.0), false, TOL, normal)
+                .expect("converges");
+            assert_eq!(x.points.len(), 1, "{normal:?}");
+            assert!(x.overlaps.is_empty());
+            let p = x.points[0];
+            assert!(p.t < p.s);
+            assert!((p.t + p.s - 1.0).abs() < 1e-9, "symmetric: {p:?}");
+            assert_eq!(p.contact, Contact::Transversal);
+            assert!(looped.eval(p.t).dist(looped.eval(p.s)) < TOL);
+            // The same over a range that ends before the loop closes: nothing.
+            let open = looped
+                .self_crossings((0.0, p.s - 0.05), false, TOL, normal)
+                .expect("converges");
+            assert!(open.points.is_empty());
+        }
+        // A bow without a loop meets itself nowhere.
+        let bow = cubic_in_plane([(0.0, 0.0), (1.0, 2.0), (2.0, 2.0), (3.0, 0.0)]);
+        assert!(
+            bow.self_crossings((0.0, 1.0), false, TOL, Some(frame().z()))
+                .expect("converges")
+                .points
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_closed_curve_meets_itself_at_its_ends_only_as_its_joint() {
+        // A closed cubic: first and last control point the same.
+        let closed = cubic_in_plane([(0.0, 0.0), (4.0, 3.0), (-4.0, 3.0), (0.0, 0.0)]);
+        let x = closed
+            .self_crossings((0.0, 1.0), true, TOL, Some(frame().z()))
+            .expect("converges");
+        assert!(x.points.is_empty(), "{x:?}");
+        // Not known as closed, its ends are a point where it meets itself.
+        let x = closed
+            .self_crossings((0.0, 1.0), false, TOL, Some(frame().z()))
+            .expect("converges");
+        assert_eq!(x.points.len(), 1);
+        assert!(x.points[0].t < 1e-9 && x.points[0].s > 1.0 - 1e-9, "{x:?}");
+    }
+
+    #[test]
+    fn lines_circles_and_ellipses_never_meet_themselves_within_a_period() {
+        let line = Curve::Line(Line::new(at(0.0, 0.0), dir(1.0, 0.5)));
+        let circle = Curve::Circle(Circle::new(frame(), 2.0));
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        for (curve, range) in [(line, (-5.0, 5.0)), (circle, (0.0, TAU)), (ellipse, (0.5, 0.5 + TAU))] {
+            let x = curve
+                .self_crossings(range, false, TOL, Some(frame().z()))
+                .expect("closed form");
+            assert_eq!(x, CurveIntersection::default());
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "meets itself only beyond its period")]
+    fn a_circle_over_more_than_its_period_is_a_violated_precondition() {
+        let circle = Curve::Circle(Circle::new(frame(), 2.0));
+        let _ = circle.self_crossings((0.0, TAU + 0.5), false, TOL, Some(frame().z()));
     }
 }

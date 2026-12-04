@@ -4,8 +4,8 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_numerics::{
-    Box3, Range, SolveError, Transform, UpperBound, Vec3, atan2, compare_exact, cos_sin_derivative, larger_exact,
-    sin_cos, smaller_exact, sqrt,
+    Box3, InnerProductSpace, Range, SolveError, Transform, UpperBound, Vec3, atan2, compare_exact, cos_sin_derivative,
+    larger_exact, sin_cos, smaller_exact, sqrt,
 };
 
 use crate::analytic_box::{box3, conic_box};
@@ -177,24 +177,58 @@ impl Ellipse {
             normal.normalized().is_some(),
             "the conjugate semi-diameters of an ellipse are not parallel, got {p:?} and {r:?}"
         );
+        let axes = PrincipalAxes::of(p, r);
+        let frame = Frame::new(centre, normal, axes.major).expect("the major axis lies in the plane of the ellipse");
+        (Ellipse::new(frame, axes.a, axes.b), axes.shift)
+    }
+}
+
+/// The principal axes of the ellipse C(t) = centre + p · cos t + r · sin t of two conjugate semi-diameters p and r, in
+/// the plane or in space: the major axis at the angle t₀ with tan 2t₀ = 2 p · r / (|p|² − |r|²), where |C − centre| is
+/// largest, and the minor axis a quarter turn on, so that C(t) is the point at t − t₀ of the ellipse along them.
+///
+/// Invariant: `major` and `minor` are perpendicular, of the lengths `a` ≥ `b`, and C(t) = centre + major · cos(t +
+/// shift) + minor · sin(t + shift). Established by [`PrincipalAxes::of`].
+pub(crate) struct PrincipalAxes<V> {
+    /// The semi-axis at the largest distance, as a vector.
+    pub(crate) major: V,
+    /// The semi-axis a quarter turn on, as a vector.
+    pub(crate) minor: V,
+    /// The semi-axis a = |major|.
+    pub(crate) a: f64,
+    /// The semi-axis b = |minor|.
+    pub(crate) b: f64,
+    /// The shift −t₀ of the parameter.
+    pub(crate) shift: f64,
+}
+
+impl<V: InnerProductSpace> PrincipalAxes<V> {
+    /// The principal axes of the conjugate semi-diameters `p` and `r`.
+    ///
+    /// # Preconditions
+    /// p and r are not parallel.
+    pub(crate) fn of(p: V, r: V) -> PrincipalAxes<V> {
         let t0 = atan2(2.0 * p.dot(r), p.dot(p) - r.dot(r)) / 2.0;
         let (s, c) = sin_cos(t0);
         let (major, minor) = (p * c + r * s, r * c - p * s);
-        let frame = Frame::new(centre, normal, major).expect("the major axis lies in the plane of the ellipse");
-        let (a, b) = (major.length(), minor.length());
-        let a_major = larger_exact(
-            a,
-            b,
-            "the semi-axes at the extremes of the distance, apart unless the ellipse is round, where a tie of rounding \
-             changes nothing",
-        );
-        let b_minor = smaller_exact(
-            a,
-            b,
-            "the semi-axes at the extremes of the distance, apart unless the ellipse is round, where a tie of rounding \
-             changes nothing",
-        );
-        (Ellipse::new(frame, a_major, b_minor), -t0)
+        let (a, b) = (sqrt(major.dot(major)), sqrt(minor.dot(minor)));
+        PrincipalAxes {
+            major,
+            minor,
+            a: larger_exact(
+                a,
+                b,
+                "the semi-axes at the extremes of the distance, apart unless the ellipse is round, where a tie of \
+                      rounding changes nothing",
+            ),
+            b: smaller_exact(
+                a,
+                b,
+                "the semi-axes at the extremes of the distance, apart unless the ellipse is round, where a tie of \
+                      rounding changes nothing",
+            ),
+            shift: -t0,
+        }
     }
 }
 

@@ -40,6 +40,7 @@ mod curve_distance;
 mod curve_surface;
 mod enclosed_surface;
 mod flatten;
+mod flattening;
 #[cfg(test)]
 mod imported_edge_tests;
 #[cfg(test)]
@@ -79,6 +80,10 @@ pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft,
 pub use curve_distance::CurveFoot;
 pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
+pub use flattening::{
+    ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, FlatCurve, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPath, FlatPlace,
+    Flattening, FlatteningError, JOIN_PARTS, PROBE_DEPTH, PROBE_OFFSET, REGION_CHORD_SHARE, SWEEP_PARTS, Turns,
+};
 pub use march::IntersectionContinuation;
 pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};
 pub use meownurbs::{FillEdge, GuideCurve, Guides, MeowBeside, MeowEdge, MeowFailure, MeowFill, MeowSource, meow_fill};
@@ -628,6 +633,56 @@ pub trait GeometricAlgorithmsCurve {
         other_range: (f64, f64),
         tol: f64,
         normal: Vec3,
+    ) -> Result<CurveIntersection, IntersectionError>;
+
+    /// The points where the curve over `range` crosses or touches itself, and the sections where it lies on itself:
+    /// the intersection of the curve with itself, without the trivial one of every point with itself.
+    ///
+    /// # Parameters
+    /// - `range`: the range [t0, t1] of the curve.
+    /// - `closed`: true if the curve is closed over the range, its end the joint with its start, which is then no
+    ///   point where it meets itself.
+    /// - `tol`: the distance within which the curve meets itself, in mm.
+    /// - `normal`: the unit normal of the plane the curve lies in, to intersect its pieces there
+    ///   ([`GeometricAlgorithmsCurve::intersect_curve_in_plane`]); none for a curve in space.
+    ///
+    /// # Returns
+    /// The points with t < s (both parameters of the curve), ascending by t, and the sections with [t0, t1] before
+    /// [s0, s1], as [`GeometricAlgorithmsCurve::intersect_curve`] gives them. None for a line, a circle or an ellipse.
+    ///
+    /// # Preconditions
+    /// t0 < t1; a periodic curve spans at most its period; the curve is regular; with `normal`, the curve lies in a
+    /// plane with that normal within the tolerance.
+    ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsCurve::intersect_curve`] for a pair of its pieces.
+    ///
+    /// # Cost
+    /// For a curve without a closed form its spans, a tangent cone per piece and per halving, and an intersection per
+    /// pair of pieces whose boxes meet, mostly the neighbours; allocations of the pieces and their tree.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, KnotVector, Nurbs};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A cubic with a loop: its control points cross over, so the curve crosses itself once.
+    /// let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+    /// let points = vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 2.0, 0.0), Vec3::new(-1.0, 2.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
+    /// let curve = Curve::Nurbs(Arc::new(Nurbs::new(knots, points, vec![1.0; 4]).expect("a curve")));
+    /// let x = curve.self_crossings((0.0, 1.0), false, 1e-5, Some(Vec3::Z)).expect("converges");
+    /// assert_eq!(x.points.len(), 1);
+    /// assert!(x.points[0].t < x.points[0].s);
+    /// ```
+    fn self_crossings(
+        &self,
+        range: (f64, f64),
+        closed: bool,
+        tol: f64,
+        normal: Option<Vec3>,
     ) -> Result<CurveIntersection, IntersectionError>;
 
     /// [`GeometricAlgorithmsCurve::intersect_curve`], knowing with `beyond` what continues this curve and `other`
@@ -2049,6 +2104,16 @@ impl GeometricAlgorithmsCurve for Curve {
         normal: Vec3,
     ) -> Result<CurveIntersection, IntersectionError> {
         curve_curve::intersect_curve_in_plane(self, other, range, other_range, tol, normal)
+    }
+
+    fn self_crossings(
+        &self,
+        range: (f64, f64),
+        closed: bool,
+        tol: f64,
+        normal: Option<Vec3>,
+    ) -> Result<CurveIntersection, IntersectionError> {
+        curve_curve::self_crossings(self, range, closed, tol, normal)
     }
 
     fn intersect_curve_knowing(

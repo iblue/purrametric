@@ -26,8 +26,6 @@
 //! 5. **Bridges:** for the regions, an edge on no cycle of the graph (Tarjan, O(nodes + edges)) bounds no area; on
 //!    both its sides lies the same. All bridges go at once, which changes nothing for the other edges.
 
-use std::cmp::Ordering;
-use std::f64::consts::FRAC_PI_2;
 use std::ops;
 
 use pm_geometric_algorithms::prelude::*;
@@ -36,7 +34,7 @@ use pm_geometry::{Curve, CurveEval, representative_from, unroll};
 use pm_naming::Name;
 use pm_numerics::{
     Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Placement, Range, Vec3, bridges, classify,
-    compare_exact, consecutive_stops, same_parameter,
+    compare_exact, consecutive_stops,
 };
 
 use crate::curve::{EntityCurve, NamedCurve};
@@ -512,91 +510,31 @@ fn intersect_in(
     }
 }
 
-/// The most halvings of a piece of a curve while it is cut into pieces that do not cross themselves ([`self_hits`]):
-/// after 20 a piece is a millionth (2⁻²⁰) of its span, over which the tangent of a regular curve turns by far less than
-/// a right angle. Bounds the search only for a curve that is not regular, which no entity yields. Depends on the
-/// parametrization, not on the size.
-const SIMPLE_PIECE_HALVINGS: usize = 20;
-
-/// The points where the curve `arranged` crosses or touches itself, (t, s, position) with t < s: none for a line, a
-/// circle or an ellipse, which never cross themselves; a spline is cut at its spans and then halved until the tangents
-/// of every piece lie within less than a right angle of one direction (its tangent cone, [`CurveEval::tangent_cone`]),
-/// so that the piece runs forward along that direction and cannot meet itself, and every two pieces whose boxes meet
-/// are intersected in the plane of the sketch. The joint of two neighbouring pieces is where they meet, no point of
-/// the curve meeting itself, and is left out; the pieces lie on each other nowhere, the curve being regular.
+/// The points where the curve `arranged` crosses or touches itself, (t, s, position) with t < s
+/// ([`GeometricAlgorithmsCurve::self_crossings`] in the plane of the sketch or in space): none for a line, a circle or
+/// an ellipse. The sections where a curve lies on itself are left out: the curve of an entity is regular and spans at
+/// most a period, so it has none.
 ///
 /// # Errors
 /// [`SketchError::IntersectionFailed`] with the name of the curve if the intersection of two of its pieces fails.
 ///
 /// # Cost
-/// For a spline its spans, a tangent cone per piece and per halving, and an intersection per pair of pieces whose
-/// boxes meet, mostly the neighbours; allocations of the pieces and their tree.
+/// That of [`GeometricAlgorithmsCurve::self_crossings`].
 fn self_hits(arranged: &NamedCurve, space: SketchSpace) -> Result<Vec<(f64, f64, Vec3)>, SketchError> {
-    let EntityCurve { curve, t0, t1, .. } = &arranged.curve;
-    let (t0, t1) = (*t0, *t1);
-    match curve {
-        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => return Ok(Vec::new()),
-        Curve::Nurbs(_) | Curve::Surface(_) => {}
-    }
-    // The pieces, as the parameters between them: the spans, each halved while its tangents may turn by a right angle.
-    let mut pieces: Vec<f64> = Vec::new();
-    for span in curve.spans(t0, t1).windows(2) {
-        let mut stack = vec![(span[0], span[1], 0)];
-        let mut ends = Vec::new();
-        while let Some((lo, hi, depth)) = stack.pop() {
-            let turns = compare_exact(
-                curve.tangent_cone(lo, hi).half_angle(),
-                FRAC_PI_2,
-                "the half angle of a cone grown outward against a right angle: at a tie a tangent may be across",
-            ) != Ordering::Less;
-            if turns && depth < SIMPLE_PIECE_HALVINGS {
-                let mid = (lo + hi) / 2.0;
-                stack.push((mid, hi, depth + 1));
-                stack.push((lo, mid, depth + 1));
-            } else {
-                ends.push(lo);
-            }
-        }
-        pieces.extend(ends);
-    }
-    pieces.push(t1);
-    let count = pieces.len() - 1;
-    let boxes: Vec<Box3> = pieces
-        .windows(2)
-        .map(|w| curve.bounding_box(w[0], w[1]).expanded(LINEAR_RESOLUTION))
-        .collect();
-    let tree = BoxTree::new(boxes.clone());
-    let closed = arranged.curve.closed;
-    let mut hits = Vec::new();
-    for (k, b) in boxes.iter().enumerate() {
-        for l in tree.query(b) {
-            if l <= k {
-                continue;
-            }
-            let (range_k, range_l) = ((pieces[k], pieces[k + 1]), (pieces[l], pieces[l + 1]));
-            let x =
-                intersect_in(space, curve, range_k, curve, range_l).map_err(|_| SketchError::IntersectionFailed {
-                    a: arranged.name.clone(),
-                    b: arranged.name.clone(),
-                })?;
-            // The joints of neighbours: the end of piece k at the start of piece l, and on a closed curve the end of the
-            // last at the start of the first.
-            let joint = |t: f64, s: f64| {
-                (l == k + 1 && same_parameter(t, range_k.1) && same_parameter(s, range_l.0))
-                    || (closed
-                        && k == 0
-                        && l == count - 1
-                        && same_parameter(t, range_k.0)
-                        && same_parameter(s, range_l.1))
-            };
-            for p in &x.points {
-                if !joint(p.t, p.s) {
-                    hits.push((p.t, p.s, p.position));
-                }
-            }
-        }
-    }
-    Ok(hits)
+    let EntityCurve {
+        curve, t0, t1, closed, ..
+    } = &arranged.curve;
+    let normal = match space {
+        SketchSpace::Planar => Some(Vec3::Z),
+        SketchSpace::Spatial => None,
+    };
+    let x = curve
+        .self_crossings((*t0, *t1), *closed, LINEAR_RESOLUTION, normal)
+        .map_err(|_| SketchError::IntersectionFailed {
+            a: arranged.name.clone(),
+            b: arranged.name.clone(),
+        })?;
+    Ok(x.points.iter().map(|p| (p.t, p.s, p.position)).collect())
 }
 
 /// Step 4 for one curve: its edges between consecutive nodes, appended to `edges`. Consecutive passes of the same node

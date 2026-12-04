@@ -30,7 +30,11 @@ use pm_numerics::{
     Vec3, atan2, compare_exact, compare_with_tolerance, larger_exact, same_parameter, sin_cos,
 };
 
+use crate::circle2::Circle2;
 use crate::eval::SurfaceEval;
+use crate::frame::Frame2;
+use crate::line2::Line2;
+use crate::pcurve::PCurve;
 use crate::periodic::{periods_between, unroll};
 use crate::surface::Surface;
 
@@ -41,8 +45,8 @@ pub const DEVELOPMENT_START_CELLS: usize = 8;
 
 /// The most cells per direction of a computed development. Each refinement halves the cells, and the error of a
 /// bicubic Hermite map falls by 16 per halving: from the first grid of [`DEVELOPMENT_START_CELLS`], five refinements
-/// reduce it by about 10⁶, the ratio of the size of a part to the accuracy of the map, [`LINEAR_RESOLUTION`]. A surface that needs more is not smooth
-/// enough to be unrolled within the accuracy.
+/// reduce it by about 10⁶, the ratio of the size of a part to the accuracy of the map, [`LINEAR_RESOLUTION`]. A
+/// surface that needs more is not smooth enough to be unrolled within the accuracy.
 pub const DEVELOPMENT_MAX_CELLS: usize = 256;
 
 /// The share of the size of the region by which the grid of a computed development reaches beyond it on each side in
@@ -279,6 +283,78 @@ impl Development {
             }
             (Development::Computed(c), _) => c.period.filter(|(a, _, _)| *a == axis).map(|(_, _, t)| t),
             _ => None,
+        }
+    }
+
+    /// The exact image of the curve `pcurve` of the parameter plane under the development, where a kind of curve in the
+    /// plane represents it, with its parameter up to t′ = scale · t + shift, scale > 0, as
+    /// [`PCurve::affine_image`]: on the plane and the cylinder, whose developments are affine, the affine image; on a
+    /// cone a generator (a line with no step in u) goes to a line through the image of the apex, and a parallel (a
+    /// line with no step in v) to an arc about it; every other curve, and every curve under a computed development,
+    /// has no exact image.
+    ///
+    /// # Returns
+    /// The image and (scale, shift); none where no kind represents it, and for a parallel through the apex.
+    ///
+    /// # Cost
+    /// As for [`PCurve::affine_image`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Development, Line2, PCurve, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A parallel of a cone with sin α = 0.5 and the radius 1 at v = 0: an arc of radius 2 about the apex.
+    /// let cone = Development::Cone { radius: 1.0, sin_half_angle: 0.5 };
+    /// let parallel = PCurve::Line2(Line2::new(Vec2::new(0.2, 0.0), Vec2::new(1.0, 0.0)));
+    /// let (image, scale, shift) = cone.image(&parallel).expect("a parallel is an arc");
+    /// assert!(matches!(image, PCurve::Circle2(_)));
+    /// assert!(image.eval(scale * 0.7 + shift).coincides(cone.point(parallel.eval(0.7)), 1e-12));
+    /// ```
+    pub fn image(&self, pcurve: &PCurve) -> Option<(PCurve, f64, f64)> {
+        match self {
+            Development::Plane => pcurve.affine_image([Vec2::X, Vec2::Y], Vec2::ZERO),
+            Development::Cylinder { radius } => pcurve.affine_image([Vec2::new(*radius, 0.0), Vec2::Y], Vec2::ZERO),
+            Development::Cone { radius, sin_half_angle } => {
+                let PCurve::Line2(line) = pcurve else {
+                    return None;
+                };
+                let (o, d) = (line.origin(), line.direction());
+                if compare_exact(
+                    d.x,
+                    0.0,
+                    "a step of a line in the parameter plane, exactly zero along a parameter line",
+                ) == Ordering::Equal
+                {
+                    let radial = self.jacobian(o)[1];
+                    return Some((PCurve::Line2(Line2::new(self.point(o), radial * d.y)), 1.0, 0.0));
+                }
+                if compare_exact(
+                    d.y,
+                    0.0,
+                    "a step of a line in the parameter plane, exactly zero along a parameter line",
+                ) != Ordering::Equal
+                {
+                    return None;
+                }
+                let distance = radius / sin_half_angle + o.y;
+                if compare_exact(
+                    distance,
+                    0.0,
+                    "the distance from the apex along a generator, zero at the apex",
+                ) != Ordering::Greater
+                {
+                    return None;
+                }
+                // The angle of the image is θ = −sin α · u, u = o.u + d.u · t: the frame turns the way θ runs.
+                let rate = -sin_half_angle * d.x;
+                let turning =
+                    compare_exact(rate, 0.0, "a product of non-zero factors, its sign exact") == Ordering::Greater;
+                let (y, sign) = if turning { (Vec2::Y, 1.0) } else { (-Vec2::Y, -1.0) };
+                let circle = Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, y), distance);
+                Some((PCurve::Circle2(circle), sign * rate, sign * -sin_half_angle * o.x))
+            }
+            Development::Computed(_) => None,
         }
     }
 

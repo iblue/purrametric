@@ -8,8 +8,8 @@ use pm_numerics::{Box2, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, sqrt};
 
 use crate::development::{Development, DevelopmentError};
 use crate::{
-    Circle, Cone, Curve, Cylinder, ExtrusionSurface, Frame, KnotVector, NurbsSurface, Plane, Sphere, Surface,
-    SurfaceEval,
+    Circle, Circle2, Cone, Curve, Cylinder, ExtrusionSurface, Frame, Frame2, KnotVector, Line2, NurbsSurface, PCurve,
+    PCurveEval, Plane, Sphere, Surface, SurfaceEval,
 };
 
 fn frame() -> Frame {
@@ -270,4 +270,63 @@ fn the_rule_flips_at_the_linear_resolution() {
         Development::of(&bump(above), region, |_| true),
         Err(DevelopmentError::NotDevelopable { .. })
     ));
+}
+
+/// Checks that `image` with (scale, shift) is the image of `curve` under `development`, at points of [t0, t1].
+fn is_developed(development: &Development, curve: &PCurve, image: &(PCurve, f64, f64), t0: f64, t1: f64) {
+    let (c, scale, shift) = image;
+    assert!(*scale > 0.0);
+    for i in 0..=20 {
+        let t = t0 + (t1 - t0) * i as f64 / 20.0;
+        let want = development.point(curve.eval(t));
+        assert!((c.eval(scale * t + shift) - want).length() < 1e-12, "at {t}");
+    }
+}
+
+#[test]
+fn the_image_of_a_curve_is_exact_where_a_kind_represents_it() {
+    let line = |o: Vec2, d: Vec2| PCurve::Line2(Line2::new(o, d));
+    let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(0.5, 1.0), Vec2::X, Vec2::Y), 0.3));
+    let cylinder = Development::Cylinder { radius: 2.0 };
+    for curve in [
+        line(Vec2::ZERO, Vec2::new(1.0, 0.0)),
+        line(Vec2::new(0.2, 0.1), Vec2::new(0.4, 1.0)),
+        circle.clone(),
+    ] {
+        let image = cylinder.image(&curve).expect("an affine development has every image");
+        is_developed(&cylinder, &curve, &image, -1.0, 2.0);
+    }
+    assert!(matches!(
+        cylinder.image(&circle).expect("an image").0,
+        PCurve::Ellipse2(_)
+    ));
+    let plane = Development::Plane;
+    assert!(matches!(plane.image(&circle).expect("an image").0, PCurve::Circle2(_)));
+    // On a cone: a generator to a line through the apex, a parallel to an arc about it, either way round; an oblique
+    // line has no exact image.
+    let cone = Development::Cone {
+        radius: 1.0,
+        sin_half_angle: 0.4,
+    };
+    let generator = line(Vec2::new(0.7, 0.2), Vec2::new(0.0, 1.5));
+    let image = cone.image(&generator).expect("a generator is a line");
+    is_developed(&cone, &generator, &image, 0.0, 1.0);
+    assert!(matches!(image.0, PCurve::Line2(_)));
+    for d in [1.0, -2.0] {
+        let parallel = line(Vec2::new(0.3, 0.5), Vec2::new(d, 0.0));
+        let image = cone.image(&parallel).expect("a parallel is an arc");
+        assert!(matches!(image.0, PCurve::Circle2(_)));
+        is_developed(&cone, &parallel, &image, -1.0, 2.0);
+    }
+    assert!(cone.image(&line(Vec2::ZERO, Vec2::new(1.0, 1.0))).is_none());
+    assert!(cone.image(&circle).is_none());
+    // A parallel at the apex is a point.
+    assert!(cone.image(&line(Vec2::new(0.0, -2.5), Vec2::X)).is_none());
+    let computed =
+        Development::computed(&cylinder_surface(), Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))).expect("computed");
+    assert!(computed.image(&line(Vec2::ZERO, Vec2::X)).is_none());
+}
+
+fn cylinder_surface() -> Surface {
+    cylinder()
 }

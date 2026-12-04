@@ -8,6 +8,7 @@ use pm_numerics::{Box2, Range, Vec2, compare_exact, cos_sin_derivative, sin_cos}
 use crate::analytic_box::{box2, conic_box, conic_derivative_extent};
 use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
+use crate::ellipse::PrincipalAxes;
 use crate::eval::PCurveEval;
 use crate::frame::Frame2;
 use crate::pcurve::PCurve;
@@ -42,6 +43,52 @@ impl Ellipse2 {
             "the semi-axes of an ellipse satisfy major >= minor > 0, got {major} and {minor}"
         );
         Ellipse2 { frame, major, minor }
+    }
+
+    /// The ellipse c(t) = `centre` + p · cos t + r · sin t of the two conjugate semi-diameters p and r, e.g. the image
+    /// of a circle under an affine map of the plane, as [`crate::Ellipse::from_conjugate_diameters`] in space: its
+    /// frame is mirrored where r lies clockwise of p, so that it runs the same way.
+    ///
+    /// # Returns
+    /// The ellipse and the shift of the parameter: the point at t above is the point of the ellipse at t + shift.
+    ///
+    /// # Preconditions
+    /// p and r are not parallel (p × r ≠ 0).
+    ///
+    /// # Cost
+    /// O(1): an arc tangent, a sine and a cosine, four square roots.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Ellipse2, PCurveEval};
+    /// use pm_numerics::{Vec2, sin_cos};
+    ///
+    /// // A circle of radius 1 stretched by 2 along x and sheared: its image through the conjugate semi-diameters.
+    /// let (p, r) = (Vec2::new(2.0, 0.0), Vec2::new(0.5, -1.0));
+    /// let (ellipse, shift) = Ellipse2::from_conjugate_diameters(Vec2::new(1.0, 1.0), p, r);
+    /// let (s, c) = sin_cos(0.8);
+    /// assert!(ellipse.eval(0.8 + shift).coincides(Vec2::new(1.0, 1.0) + p * c + r * s, 1e-12));
+    /// assert!(ellipse.frame().is_mirrored());
+    /// ```
+    pub fn from_conjugate_diameters(centre: Vec2, p: Vec2, r: Vec2) -> (Ellipse2, f64) {
+        assert!(
+            compare_exact(
+                p.cross(r),
+                0.0,
+                "the precondition that the semi-diameters are not parallel, as given"
+            ) != Ordering::Equal,
+            "the conjugate semi-diameters of an ellipse are not parallel, got {p:?} and {r:?}"
+        );
+        let axes = PrincipalAxes::of(p, r);
+        let x = axes
+            .major
+            .normalized()
+            .expect("the major semi-axis of an ellipse is not zero");
+        let y = axes
+            .minor
+            .normalized()
+            .expect("the minor semi-axis of semi-diameters that are not parallel is not zero");
+        (Ellipse2::new(Frame2::new(centre, x, y), axes.a, axes.b), axes.shift)
     }
 
     /// The frame: origin in the centre, x along the major axis.
@@ -138,6 +185,26 @@ mod tests {
 
     use super::*;
     use crate::test_support::{check_pcurve, check_pcurve_derivative_bound, exact_bound};
+
+    #[test]
+    fn conjugate_semi_diameters_give_the_ellipse_through_them() {
+        let centre = Vec2::new(0.5, -1.0);
+        for (p, r) in [
+            (Vec2::new(2.0, 0.0), Vec2::new(0.0, 1.0)),
+            (Vec2::new(1.0, 1.0), Vec2::new(-0.3, 0.7)),
+            (Vec2::new(1.0, 0.0), Vec2::new(0.5, -2.0)),
+            (Vec2::new(0.0, 1.0), Vec2::new(-1.0, 0.0)),
+        ] {
+            let (ellipse, shift) = Ellipse2::from_conjugate_diameters(centre, p, r);
+            assert!(ellipse.major() >= ellipse.minor());
+            assert_eq!(ellipse.frame().is_mirrored(), p.cross(r) < 0.0);
+            for i in 0..12 {
+                let t = i as f64 * 0.5;
+                let (s, c) = sin_cos(t);
+                assert!((ellipse.eval(t + shift) - (centre + p * c + r * s)).length() < 1e-12);
+            }
+        }
+    }
 
     #[test]
     fn derivatives_and_box() {
