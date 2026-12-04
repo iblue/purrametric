@@ -2,11 +2,20 @@
 // hit-tested against the sketch as drawn and the model before it), carries out the tool's effects through the store,
 // and draws the sketch with the tool's preview on the overlay. A Surface Sketch drawn wrapped takes the pointer on its
 // Faces, at the place in the flat of the point of the laid mesh under it, on the turn nearest where it was before.
-import type { ComposedView, LaidFacesView, NameId, Revived, SketchView, SnapPointView } from '@purrametric/protocol';
+import type {
+  ComposedView,
+  LaidFacesView,
+  NameId,
+  Revived,
+  SketchView,
+  SnapPointView,
+  UnwrapStageView,
+} from '@purrametric/protocol';
 import { type Op, type SketchPosition, viewObjects, viewPolylines } from '@purrametric/store';
 import { type OverlayContext, type PickKind, type ScreenPoint, vec3 } from '@purrametric/viewer/api';
 
 import { translate } from '../../i18n/i18n';
+import { shadowsShown } from '../../ui-store';
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
 import { PRIMARY_BUTTON } from '../controller';
 import type { PlaneBounds } from './grid';
@@ -49,6 +58,7 @@ import { EMPTY_MEMORY, remember, type SnapMemory, type Touched } from './snap-me
 import { onPlane, sub, unit, X_DIRECTION } from './planar';
 import { createTool } from './tool-registry';
 import type { ToolContext, ToolEffect, ToolEvent, ToolInput, ToolInstance } from './tools';
+import { unwrapMotion } from './unwrap-motion';
 import { Wrapping } from './wrap';
 
 /**
@@ -80,7 +90,7 @@ export const SKETCH_PICKABLE: readonly PickKind[] = [...SKETCH_TARGETS.keys(), '
  * The mode is `sketch` and the store holds the open sketch.
  */
 export function sketchController(dependencies: ControllerDependencies): ModeController {
-  const { app, ui, viewer } = dependencies;
+  const { app, ui, viewer, environment } = dependencies;
   let tool: ToolInstance = createTool(ui.getState().sketchTool);
   let index: ScreenIndex = EMPTY_INDEX;
   let cursor: Snap | null = null;
@@ -106,6 +116,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   let lastPointer: PointerInput | null = null;
   /** The Faces of the open Surface Sketch read for drawing it wrapped, with the laid Faces they were read from. */
   let wrapping: { readonly laid: Revived<LaidFacesView>; readonly faces: Wrapping } | null = null;
+  /** The Faces at the stage of Unwrap or Wrap drawn last, with the stage they were read at. */
+  let staged: { readonly stage: Revived<UnwrapStageView>; readonly faces: Wrapping } | null = null;
+  /** Unwrap and Wrap over time. */
+  const motion = unwrapMotion({ ui, environment, stageAt: (stage) => app.actions.unwrapStage(stage) });
 
   const unsubscribe = ui.subscribe((state, previous) => {
     if (state.sketchTool !== previous.sketchTool) {
@@ -175,28 +189,60 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     return placing === null ? workPlaneAt(workPlaneOf(open), throughOf(open)) : dimensionPlane(placing, facingOf(open));
   };
 
-  /** The Faces of the open sketch read for drawing it wrapped; none for a sketch drawn in its plane. */
-  const wrappedOf = (open: Revived<SketchView>): Wrapping | null => {
+  /**
+   * How the open sketch lies on its Faces where it is drawn on them: wrapped, with the place of the pointer whose
+   * nearest copies are listed; while the Faces move, at their stage, every object as itself. None for a sketch drawn in
+   * its plane: a sketch that is not a Surface Sketch, one unwrapped, and one moving whose Faces still lie in the flat.
+   */
+  const drawnOn = (
+    open: Revived<SketchView>,
+  ): { readonly faces: Wrapping; readonly place: SketchPosition | null } | null => {
     const laid = app.store.getState().flat?.laid;
-    if (!open.surface || !laid || ui.getState().unwrapped !== null) {
+    const unwrapped = ui.getState().unwrapped;
+    if (!open.surface || !laid) {
       return null;
     }
     if (wrapping?.laid !== laid) {
+      // A stage read on the Faces before belongs to them.
       wrapping = { laid, faces: Wrapping.of(laid) };
+      staged = null;
     }
-    return wrapping.faces;
+    if (unwrapped === null) {
+      return { faces: wrapping.faces, place };
+    }
+    const { shown } = unwrapped;
+    if (shown.kind !== 'moving') {
+      return null;
+    }
+    if (shown.stage === null) {
+      // Before the first stage the Faces lie where they set out from.
+      return shown.toward === 'flat' ? { faces: wrapping.faces, place: null } : null;
+    }
+    if (staged?.stage !== shown.stage) {
+      staged = { stage: shown.stage, faces: wrapping.faces.staged(shown.stage) };
+    }
+    return { faces: staged.faces, place: null };
   };
+
+  /** The Faces of the open sketch read for finding the pointer on them: wrapped at rest; none otherwise. */
+  const wrappedOf = (open: Revived<SketchView>): Wrapping | null => {
+    const drawn = drawnOn(open);
+    return drawn === null || drawn.place === null ? null : drawn.faces;
+  };
+
+  /** Whether the Faces of the open sketch move between the model and the flat: the pointer finds nothing then. */
+  const moving = () => ui.getState().unwrapped?.shown.kind === 'moving';
 
   /**
    * Where a position of the open sketch lies on the screen, for snapping: through its frame, or wrapped on its Faces
    * (see `wrappedProjection`).
    */
   const toScreenOf = (open: Revived<SketchView>): SketchDrawing['point'] => {
-    const faces = wrappedOf(open);
-    if (faces === null) {
+    const drawn = drawnOn(open);
+    if (drawn === null) {
       return (position) => viewer.project(sketchToWorld(open.frame, position));
     }
-    const projection = wrappedProjection(faces, turnsShown(open), place, {
+    const projection = wrappedProjection(drawn.faces, turnsShown(open), drawn.place, {
       project: (point) => viewer.project(point),
       occluded: (point) => viewer.occluded(point),
     });
@@ -206,9 +252,13 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   /**
    * Turns a screen position into the open sketch's coordinates: onto its plane, or in a 3D sketch onto the plane of
    * the tool (see `planeOf`); wrapped, onto the Faces under it, at the place in the flat of the point of the laid mesh
-   * there, on the turn shown nearest the pointer's place (see `nearestTurn`), or none off the Faces.
+   * there, on the turn shown nearest the pointer's place (see `nearestTurn`), or none off the Faces; none while the
+   * Faces move.
    */
   const toSketchOf = (open: Revived<SketchView>): ToSketch => {
+    if (moving()) {
+      return () => null;
+    }
     const faces = wrappedOf(open);
     if (faces !== null) {
       const turns = turnsShown(open);
@@ -379,8 +429,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       scope: tool.snapScope(),
       toScreen: toScreenOf(open),
       angleRaster,
-      // The grid lies in the plane of the sketch, where it is drawn: not on the Faces of a sketch drawn wrapped.
-      grid: gridSnap && wrappedOf(open) === null,
+      // The grid lies in the plane of the sketch, where it is drawn: not on the Faces of a sketch drawn on them.
+      grid: gridSnap && drawnOn(open) === null,
     };
   };
 
@@ -660,11 +710,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         return;
       }
       const state = app.store.getState();
-      const faces = wrappedOf(open);
+      const drawn = drawnOn(open);
       // Wrapped, the Faces move under a pointer that rests while the camera moves: it is taken again where it is, on
       // the turn nearest where it was, as if it had moved there, once this frame is drawn.
       const resting = lastPointer;
-      const now = faces && resting && toSketchOf(open)(resting.screen);
+      const now = wrappedOf(open) && resting && toSketchOf(open)(resting.screen);
       if (resting && now && (now[0] !== place[0] || now[1] !== place[1])) {
         queueMicrotask(() => {
           if (lastPointer === resting) {
@@ -682,10 +732,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         originShown: ui.getState().originShown,
         snapPoints,
         snap: tool.marksSnap() ? cursor : null,
-        grid: ui.getState().gridShown && open.space === 'planar' && !faces ? shownBounds(overlay, open) : null,
+        grid: ui.getState().gridShown && open.space === 'planar' && !drawn ? shownBounds(overlay, open) : null,
         facing: facingOf(open),
         laid: open.surface ? (state.flat?.laid ?? null) : null,
-        wrapped: faces && { wrapping: faces, place, occluded: (point) => viewer.occluded(point) },
+        wrapped: drawn && { wrapping: drawn.faces, place: drawn.place, occluded: (point) => viewer.occluded(point) },
+        shadows: shadowsShown(ui.getState().unwrapped),
         // A free position lies on the work plane, which the mark shows; on a point, an axis or a curve it does not.
         workPlane:
           open.space === 'spatial' && tool.marksSnap() && cursor?.target.kind === 'free' && cursor.inference === null
@@ -694,6 +745,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       });
     },
     dispose() {
+      motion.dispose();
       unsubscribe();
       unsubscribeSketch();
       // A value being typed belongs to the sketch, and so does the flat it is drawn in.

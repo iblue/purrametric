@@ -20,7 +20,9 @@ use crate::measure::{
 };
 use crate::model::{MeshQualityView, ModelView, ViewKind};
 use crate::name::{NameId, NameNode};
-use crate::sketch::{DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView};
+use crate::sketch::{
+    DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView, UnwrapStageView,
+};
 
 /// A request of the UI. The UI numbers its requests; the reply carries the same number.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -169,6 +171,12 @@ pub enum RequestBody {
     DimensionCandidates {
         /// The objects, in the order the user picked them, each on the turn it was picked on.
         picks: Vec<DimensionPick>,
+    },
+    /// The Faces of the open Surface Sketch at a stage of the movement between the Faces and its flat, shown by Unwrap
+    /// and Wrap. Changes nothing. The reply is [`ReplyBody::UnwrapStage`].
+    UnwrapStage {
+        /// The stage, from 0 (on the Faces) to 1 (in the flat, in the plane of the sketch).
+        stage: f64,
     },
     /// The points of the open sketch's curves and of the edges of the model before it that the pointer snaps to, as
     /// the current state of the sketch's history has them: not a preview or a drag, whose own objects are no targets.
@@ -534,6 +542,11 @@ pub enum ReplyBody {
     DimensionCandidates {
         /// The dimensions, in the order the kernel offers them: the first is the one to show first.
         candidates: Vec<DimensionCandidate>,
+    },
+    /// The answer to [`RequestBody::UnwrapStage`].
+    UnwrapStage {
+        /// The Faces at the stage asked.
+        stage: UnwrapStageView,
     },
     /// The answer to [`RequestBody::SnapPoints`].
     SnapPoints {

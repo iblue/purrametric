@@ -37,7 +37,7 @@ import { fieldBasePlanes, focusOf, placementCommands, SPEC_NAMES } from '../feat
 import { pickableIn } from '../features/pages';
 import { MODES } from '../modes/registry';
 import { SketchComb } from '../modes/sketch/sketch-comb';
-import { flatView, wrappedView } from '../modes/sketch/flat';
+import { facesOfSurfaceSketch, flatView, stagedView, wrappedView } from '../modes/sketch/flat';
 import { framePlanesAsBase, isCurveEntity, lookupSketch } from '../modes/sketch/sketch-model';
 import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
@@ -131,16 +131,21 @@ function useViewerState(viewer: Viewer | null) {
   const hoverReference = useAppState((state) => state.hoverReference);
   const views = useAppState((state) => state.views);
   const flat = useAppState((state) => state.flat);
-  const unwrapped = useUi((state) => state.unwrapped);
+  const facesShown = useUi((state) => facesOfSurfaceSketch(state.unwrapped));
   // An open Surface Sketch is drawn wrapped, on its Faces as their laid meshes have them, or unwrapped: its Faces lie
-  // in the flat, in the plane of the sketch, in place of what the sketch builds on.
+  // in the flat, in the plane of the sketch, in place of what the sketch builds on; or at a stage between.
   const shownViews = useMemo(() => {
     if (mode.kind !== 'sketch' || !flat) {
       return views;
     }
-    const base = unwrapped === null ? wrappedView(views.Base, flat.laid) : flatView(views.Base, flat.laid, flat.frame);
+    const base =
+      facesShown === 'wrapped'
+        ? wrappedView(views.Base, flat.laid)
+        : facesShown === 'flat'
+          ? flatView(views.Base, flat.laid, flat.frame)
+          : stagedView(views.Base, flat.laid, facesShown);
     return { ...views, Base: base };
-  }, [mode.kind, flat, views, unwrapped]);
+  }, [mode.kind, flat, views, facesShown]);
   const part = useAppState((state) => state.part);
   const names = useAppState((state) => state.names);
   const sketch = useAppState((state) => state.sketch);
@@ -162,16 +167,22 @@ function useViewerState(viewer: Viewer | null) {
   useEffect(() => {
     viewer?.setModelViews(shownViews);
   }, [viewer, shownViews]);
-  // Unwrap turns the camera to look at the flat from the front, once the view shows it (after the effect above); Wrap
-  // turns it back to where it looked from while the sketch was wrapped.
+  // Unwrap turns the camera to look at the flat from the front once the Faces arrived in it and the view shows them
+  // there (after the effect above); Wrap turns it back to where it looked from while the sketch was wrapped as the
+  // Faces set out back, and so does closing the sketch while they are not at rest on the model.
+  const unwrapped = useUi((state) => state.unwrapped);
   const unwrappedBefore = useRef(unwrapped);
   useEffect(() => {
     const before = unwrappedBefore.current;
     unwrappedBefore.current = unwrapped;
     const frame = app.store.getState().sketch?.frame;
-    if (before === null && unwrapped !== null && frame) {
+    const arrived = before?.shown.kind === 'moving' && unwrapped?.shown.kind === 'flat';
+    const leaving = before?.shown.kind === 'flat' && unwrapped?.shown.kind === 'moving';
+    const left =
+      before !== null && unwrapped === null && !(before.shown.kind === 'moving' && before.shown.toward === 'faces');
+    if (arrived && frame) {
       viewer?.lookAt(frame);
-    } else if (before !== null && unwrapped === null) {
+    } else if (before !== null && (leaving || left)) {
       viewer?.turnTo(before.camera);
     }
   }, [viewer, unwrapped, app]);
@@ -305,7 +316,7 @@ function samePickable(a: readonly PickKind[], b: readonly PickKind[]): boolean {
  * The controller lives in a ref: it is used by event handlers, never for rendering.
  */
 function useController(viewer: Viewer | null): RefObject<ModeController | null> {
-  const { app, ui, bugReporter } = useUiContext();
+  const { app, ui, environment, bugReporter } = useUiContext();
   const modeKind = useAppState((state) => state.mode.kind);
   // While the form of a bug report is open, a click marks objects in the report instead of acting in the mode.
   const reporting = useBugReporterState()?.open ?? false;
@@ -314,7 +325,7 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
     if (!viewer) {
       return;
     }
-    const dependencies = { app, ui, viewer };
+    const dependencies = { app, ui, viewer, environment };
     const created =
       reporting && bugReporter !== null
         ? bugReportController(dependencies, bugReporter)
@@ -343,7 +354,7 @@ function useController(viewer: Viewer | null): RefObject<ModeController | null> 
       created.dispose();
       controller.current = null;
     };
-  }, [viewer, modeKind, app, ui, reporting, bugReporter]);
+  }, [viewer, modeKind, app, ui, environment, reporting, bugReporter]);
   return controller;
 }
 

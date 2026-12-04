@@ -165,14 +165,22 @@ export interface SketchPaint {
   readonly laid: Revived<LaidFacesView> | null;
   /** For a Surface Sketch drawn wrapped, how it lies on its Faces; none for a sketch drawn in its plane. */
   readonly wrapped: WrappedPaint | null;
+  /**
+   * The share from 0 to 1 by which the turns beside the main one (their Faces and labels) and the copies drawn on other
+   * turns are shown: 1 but while they fade in after Unwrap or out before Wrap.
+   */
+  readonly shadows: number;
 }
 
 /** A Surface Sketch drawn wrapped on its Faces (see `wrappedProjection`). */
 export interface WrappedPaint {
   /** Its Faces laid into the flat. */
   readonly wrapping: Wrapping;
-  /** The place of the pointer in the flat, whose turn each object is found on: the copy nearest it. */
-  readonly place: SketchPosition;
+  /**
+   * The place of the pointer in the flat, whose turn each object is found on: the copy nearest it; none while the Faces
+   * move, when each object is drawn as itself.
+   */
+  readonly place: SketchPosition | null;
   /** Whether faces of the view lie in front of a point in world coordinates. */
   readonly occluded: (point: Vec3) => boolean;
 }
@@ -208,11 +216,13 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
     if (paint.laid) {
       // The Faces on the turns beside the main one, each within its clip; the viewer draws the main turn as faces.
       const { laid } = paint;
-      for (const turn of turns.filter((other) => other.turn !== 0)) {
-        withinClip(context, clipOnScreen(turn, project), () =>
-          fillOutlines(context, laid, (p) => project(onTurn(turn, p))),
-        );
-      }
+      faded(context, paint.shadows, () => {
+        for (const turn of turns.filter((other) => other.turn !== 0)) {
+          withinClip(context, clipOnScreen(turn, project), () =>
+            fillOutlines(context, laid, (p) => project(onTurn(turn, p))),
+          );
+        }
+      });
       drawFlatEdges(context, laid, project);
     }
     drawCut(context, surface, project);
@@ -251,14 +261,17 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   // Every copy of every curve, all alike, and the points over them.
   for (const entity of entities) {
     for (const copy of projection.copies(polylinesOf(entity))) {
-      withinClip(context, copy.clip, () => {
-        if (previewed.has(entity.name)) {
-          stroke(context, copy.screen, SKETCH_COLORS.preview, CURVE_WIDTH, true);
-          return;
-        }
-        const lit = emphasis(entity.name);
-        stroke(context, copy.screen, entityColor(entity, lit), lit ? EMPHASIS_WIDTH : CURVE_WIDTH, entity.construction);
-      });
+      faded(context, copy.turn === 0 ? 1 : paint.shadows, () =>
+        withinClip(context, copy.clip, () => {
+          if (previewed.has(entity.name)) {
+            stroke(context, copy.screen, SKETCH_COLORS.preview, CURVE_WIDTH, true);
+            return;
+          }
+          const lit = emphasis(entity.name);
+          const width = lit ? EMPHASIS_WIDTH : CURVE_WIDTH;
+          stroke(context, copy.screen, entityColor(entity, lit), width, entity.construction);
+        }),
+      );
       if (!previewed.has(entity.name)) {
         curves.push({
           name: entity.name,
@@ -289,21 +302,23 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       if (!at) {
         continue;
       }
-      withinClip(context, copy.clip, () => {
-        if (previewed.has(point.name)) {
-          drawPoint(context, at, SKETCH_COLORS.preview);
-        } else if (point.name !== origin || copy.turn !== 0) {
-          // The origin draws itself as its axes on the main turn.
-          drawPoint(context, at, pointColor(point, emphasis(point.name)));
-        }
-      });
+      faded(context, copy.turn === 0 ? 1 : paint.shadows, () =>
+        withinClip(context, copy.clip, () => {
+          if (previewed.has(point.name)) {
+            drawPoint(context, at, SKETCH_COLORS.preview);
+          } else if (point.name !== origin || copy.turn !== 0) {
+            // The origin draws itself as its axes on the main turn.
+            drawPoint(context, at, pointColor(point, emphasis(point.name)));
+          }
+        }),
+      );
       if (!previewed.has(point.name) && found(at, copy.clip)) {
         points.push({ name: point.name, turn: copy.turn, screen: at, position: copy.position });
       }
     }
   }
   if (surface && projection.inPlane) {
-    drawTurnLabels(context, surface, paint.labels, project);
+    faded(context, paint.shadows, () => drawTurnLabels(context, surface, paint.labels, project));
   }
   const screenOf = anchorOnScreen(points, curves);
   const labels: ScreenLabel[] = [];
@@ -477,6 +492,14 @@ function pointColor(point: Revived<SketchPointView>, lit: 'hover' | 'selected' |
         : point.defined
           ? SKETCH_COLORS.full
           : SKETCH_COLORS.under;
+}
+
+/** Draws with `draw` at the share `shown` (from 0 to 1) of the opacity it draws with. */
+function faded(context: CanvasRenderingContext2D, shown: number, draw: () => void): void {
+  context.save();
+  context.globalAlpha *= shown;
+  draw();
+  context.restore();
 }
 
 /** Draws with `draw` inside the polygon `clip` on the screen, or everywhere without one. */

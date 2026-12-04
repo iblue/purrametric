@@ -197,3 +197,74 @@ describe('Wrapping.runs', () => {
     expectNear(runs[0]?.at(-1)?.point, onChord(x, 4.5));
   });
 });
+
+/**
+ * The half cylinder `HALF` at a stage of Unwrap whose kernel lays the main turn into the plane z = 0 at its points of
+ * the flat, and the turn 1 there shifted by `SHIFT` along x; it gives no turn −1.
+ */
+function stagedHalf(): Wrapping {
+  const face = cylinderFace(7, 0, Math.PI, 8);
+  const laidAt = (shift: number) =>
+    new Float32Array(
+      Array.from({ length: face.flat.length / 2 }, (_, i) => [
+        (face.flat[2 * i] ?? 0) + shift,
+        face.flat[2 * i + 1] ?? 0,
+        0,
+      ]).flat(),
+    );
+  const stage = {
+    stage: 0.5,
+    turns: [1],
+    faces: [{ positions: laidAt(0), normals: face.normals, sideNormals: face.sideNormals, onTurns: [laidAt(SHIFT)] }],
+  };
+  return HALF.staged(stage);
+}
+
+/** How far the turn 1 of `stagedHalf` lies from its main turn. */
+const SHIFT = 100;
+
+describe('Wrapping on its turns', () => {
+  it('lays every turn on the Faces as the main one where the sketch is wrapped', () => {
+    for (const turn of [-2, 1, 5]) {
+      expectNear(HALF.onFaces([3, 1], turn), onChord(3, 1));
+      const [own, main] = [HALF.runs([1, 1], [30, 2], turn), HALF.runs([1, 1], [30, 2])];
+      expect(own).toEqual(main);
+    }
+  });
+
+  it('puts a point at a stage where the stage has its triangle on the turn, by the same triangle as in the flat', () => {
+    const staged = stagedHalf();
+    for (const [x, y] of [
+      [3, 1],
+      [12.5, 4.9],
+    ] as const) {
+      expectNear(staged.onFaces([x, y]), [x, y, 0]);
+      expectNear(staged.onFaces([x, y], 1), [x + SHIFT, y, 0]);
+    }
+    // Where the flat has no triangle no turn has the point.
+    expect(staged.onFaces([-0.5, 1], 1)).toBeNull();
+  });
+
+  it('puts nothing on a turn the stage does not give', () => {
+    const staged = stagedHalf();
+    expect(staged.onFaces([3, 1], -1)).toBeNull();
+    expect(staged.runs([1, 1], [30, 2], -1)).toEqual([]);
+  });
+
+  it('follows a straight piece on a turn of the stage through the same triangles as on the main turn', () => {
+    const staged = stagedHalf();
+    const [main, turned] = [staged.runs([1, 1], [30, 2]), staged.runs([1, 1], [30, 2], 1)];
+    expect(turned.map((run) => run.map(({ t }) => t))).toEqual(main.map((run) => run.map(({ t }) => t)));
+    for (const run of turned) {
+      for (const { t, point } of run) {
+        expectNear(point, [1 + 29 * t + SHIFT, 1 + t, 0]);
+      }
+    }
+  });
+
+  it('finds the place in the flat on the main turn of the stage, and none on a Face the sketch does not lie on', () => {
+    const staged = stagedHalf();
+    expectNear(staged.flatAt(7, 0, [1, 0.5, 0]), [1, 0.5]);
+    expect(staged.flatAt(8, 0, [1, 0.5, 0])).toBeNull();
+  });
+});

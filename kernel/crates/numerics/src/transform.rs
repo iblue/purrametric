@@ -301,6 +301,36 @@ impl Transform {
             translation: next.linear * self.translation + next.translation,
         }
     }
+
+    /// The power Tᵏ: T applied k times, its inverse −k times for a negative k, the identity for 0.
+    ///
+    /// # Cost
+    /// O(log |k|) compositions.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// // A translation three times is the translation by three times its shift.
+    /// let t = Transform::from_translation(Vec3::new(2.0, 1.0, 0.0));
+    /// assert!(t.power(3).apply_point(Vec3::ZERO).dist(Vec3::new(6.0, 3.0, 0.0)) < 1e-14);
+    /// assert!(t.power(-2).apply_point(Vec3::ZERO).dist(Vec3::new(-4.0, -2.0, 0.0)) < 1e-14);
+    /// ```
+    pub fn power(&self, k: i32) -> Transform {
+        let mut base = if k < 0 { self.inverse() } else { *self };
+        let mut remaining = k.unsigned_abs();
+        let mut result = Transform::IDENTITY;
+        while remaining > 0 {
+            if remaining & 1 == 1 {
+                result = result.then(&base);
+            }
+            remaining >>= 1;
+            if remaining > 0 {
+                base = base.then(&base);
+            }
+        }
+        result
+    }
 }
 
 #[cfg(test)]
@@ -308,6 +338,23 @@ mod tests {
     use std::f64::consts::FRAC_PI_2;
 
     use super::*;
+
+    #[test]
+    fn a_power_is_the_transform_composed_with_itself() {
+        let t = Transform::from_rotation(Vec3::new(1.0, 2.0, 2.0) * (1.0 / 3.0), 0.7)
+            .then(&Transform::from_translation(Vec3::new(0.5, -1.0, 2.0)));
+        let p = Vec3::new(0.3, -0.2, 1.1);
+        // The special cases 0, 1 and −1 against the general rule.
+        assert_eq!(t.power(0), Transform::IDENTITY);
+        assert!(t.power(1).apply_point(p).dist(t.apply_point(p)) < 1e-14);
+        assert!(t.power(-1).apply_point(t.apply_point(p)).dist(p) < 1e-14);
+        let mut by_steps = p;
+        for k in 1..=5 {
+            by_steps = t.apply_point(by_steps);
+            assert!(t.power(k).apply_point(p).dist(by_steps) < 1e-13, "{k}");
+            assert!(t.power(-k).apply_point(by_steps).dist(p) < 1e-13, "{k}");
+        }
+    }
 
     fn close(a: Vec3, b: Vec3) -> bool {
         a.dist(b) <= 1e-12 * (1.0 + b.length())

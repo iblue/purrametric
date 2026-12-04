@@ -21,6 +21,7 @@ import type { RequestError } from "./RequestError";
 import type { SeedParameterView } from "./SeedParameterView";
 import type { SketchView } from "./SketchView";
 import type { SnapPointView } from "./SnapPointView";
+import type { UnwrapStageView } from "./UnwrapStageView";
 
 /**
  * What changed.
@@ -135,7 +136,11 @@ views: Array<ModelView>, } | { "type": "dimensionCandidates",
 /**
  * The dimensions, in the order the kernel offers them: the first is the one to show first.
  */
-candidates: Array<DimensionCandidate>, } | { "type": "snapPoints", 
+candidates: Array<DimensionCandidate>, } | { "type": "unwrapStage", 
+/**
+ * The Faces at the stage asked.
+ */
+stage: UnwrapStageView, } | { "type": "snapPoints", 
 /**
  * The points, in the order the kernel offers them.
  */

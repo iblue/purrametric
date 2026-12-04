@@ -366,6 +366,9 @@ class FakeKernel {
         return this.failSnapPoints
           ? { kind: 'failed', error: { type: 'badRequest', detail: 'no snap points' } }
           : { kind: 'ok', body: { type: 'snapPoints', points: this.snapPoints } };
+      case 'unwrapStage':
+        // A sketch in a plane, or none: the Faces of a Surface Sketch are what moves.
+        return { kind: 'failed', error: { type: 'wrongState', code: 'SurfaceSketchOpen' } };
     }
   };
 }
@@ -932,6 +935,18 @@ describe('createApp', () => {
     ]);
     transport.setScript(() => ({ kind: 'failed', error: { type: 'badRequest', detail: 'no Face' } }));
     expect(await app.actions.smoothNeighbours(null, [3])).toBeNull();
+  });
+
+  it('asks where the Faces of the open Surface Sketch lie at a stage, quietly, and has none where it is refused', async () => {
+    const { app, transport } = await started();
+    const before = app.store.getState().notices.length;
+    expect(await app.actions.unwrapStage(0.25)).toBeNull();
+    expect(transport.requestsOf('unwrapStage')).toEqual([{ type: 'unwrapStage', stage: 0.25 }]);
+    // Asked at every frame of Unwrap and Wrap, a refusal is no message for the user.
+    expect(app.store.getState().notices).toHaveLength(before);
+    const stage = { stage: 0.5, turns: [], faces: [] };
+    transport.setScript(() => ({ kind: 'ok', body: { type: 'unwrapStage', stage } }));
+    expect(await app.actions.unwrapStage(0.5)).toEqual(stage);
   });
 
   it('neither previews nor applies a draft while it awaits a field, and keeps them when not given', async () => {

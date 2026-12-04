@@ -1065,6 +1065,7 @@ export const en = {
   'log.request.smoothNeighbours': 'Find tangent faces',
   'log.request.dimensionCandidates': 'Measure dimensions',
   'log.request.snapPoints': 'Snap points',
+  'log.request.unwrapStage': 'Unwrap stage',
   'log.request.dragSketchEntity': 'Drag entity',
   'log.request.openPart': 'Open part',
   'log.request.edit': 'Edit',

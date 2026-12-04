@@ -28,7 +28,7 @@ export function useViewSelector(
   mode: RefObject<ModeController | null>,
   pointer: RefObject<PointerInput | null>,
 ): RefObject<ViewSelectorController | null> {
-  const { app, ui } = useUiContext();
+  const { app, ui, environment } = useUiContext();
   const shown = useUi((state) => state.viewSelector !== null);
   const controller = useRef<ViewSelectorController | null>(null);
   useEffect(() => {
@@ -36,7 +36,7 @@ export function useViewSelector(
       return;
     }
     mode.current?.pointerLeave();
-    const created = viewSelectorController({ app, ui, viewer });
+    const created = viewSelectorController({ app, ui, viewer, environment });
     controller.current = created;
     if (pointer.current !== null) {
       created.pointerMove(pointer.current);
@@ -71,7 +71,7 @@ export function useViewSelector(
       controller.current = null;
       created.dispose();
     };
-  }, [shown, viewer, overlay, mode, pointer, app, ui]);
+  }, [shown, viewer, overlay, mode, pointer, app, ui, environment]);
   return controller;
 }
 

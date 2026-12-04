@@ -5,6 +5,7 @@
 //! areas as the constrained Delaunay triangulation of those polylines ([`Triangulation`]); both at a [`MeshQuality`]:
 //! in a model view at the quality its request asks for, in the open sketch at the default ([`default_quality`]).
 
+use std::cmp::Ordering;
 use std::convert::Infallible;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -29,7 +30,7 @@ use pm_protocol::sketch::{
     DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView, LaidFaceView, LaidFacesView,
     RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp, SketchPointView,
     SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec,
-    SplitPlaceSpec, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef,
+    SplitPlaceSpec, StagedFaceView, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef, UnwrapStageView,
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, Derivation,
@@ -1737,6 +1738,48 @@ pub fn sketch_view(
             .surface
             .map(|(placement, laid)| surface_view(placement, laid, &content, names, writer)),
     }
+}
+
+/// The Faces `laid` of the Surface Sketch placed by `placement` at the stage `stage` between the Faces and the flat
+/// ([`UnwrapStageView`]), with their corners on the turns `turns`.
+///
+/// # Preconditions
+/// `laid` are the Faces of `placement` laid; `turns` holds no turn where the flat does not go around.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a stage outside [0, 1].
+///
+/// # Cost
+/// That of [`SurfacePlacement::bent_stage`], and the copying of its points into the envelope.
+pub(crate) fn unwrap_stage_view(
+    placement: &SurfacePlacement,
+    laid: &LaidFaces,
+    turns: Vec<i32>,
+    stage: f64,
+    writer: &mut EnvelopeWriter,
+) -> Result<UnwrapStageView, Refusal> {
+    let within = !stage.is_nan()
+        && compare_exact(stage, 0.0, "a stage as asked") != Ordering::Less
+        && compare_exact(stage, 1.0, "a stage as asked") != Ordering::Greater;
+    if !within {
+        return Err(Refusal::BadRequest(format!("a stage lies in [0, 1], not {stage}")));
+    }
+    let staged = placement.bent_stage(laid, &turns, stage);
+    let faces = staged
+        .faces
+        .iter()
+        .map(|face| StagedFaceView {
+            positions: writer.push_f32(&flat(&face.points, None)),
+            normals: writer.push_f32(&flat(&face.normals, None)),
+            side_normals: writer.push_f32(&flat(&face.side_normals, None)),
+            on_turns: face
+                .on_turns
+                .iter()
+                .map(|points| writer.push_f32(&flat(points, None)))
+                .collect(),
+        })
+        .collect();
+    Ok(UnwrapStageView { stage, turns, faces })
 }
 
 /// What the view of a Surface Sketch adds (`SurfaceSketchView`): its Faces laid into the flat where given, and the turns

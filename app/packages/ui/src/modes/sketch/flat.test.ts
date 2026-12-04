@@ -5,10 +5,23 @@ import {
   type LaidFacesView,
   type Revived,
   type TurnView,
+  type UnwrapStageView,
 } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { flatView, MAIN_TURN, nearestTurn, offTurn, onTurn, turnedDirection, turnsShown, wrappedView } from './flat';
+import type { Unwrapped } from '../../ui-store';
+import {
+  facesOfSurfaceSketch,
+  flatView,
+  MAIN_TURN,
+  nearestTurn,
+  offTurn,
+  onTurn,
+  stagedView,
+  turnedDirection,
+  turnsShown,
+  wrappedView,
+} from './flat';
 import { SURFACE_LOOKUP, SURFACE_SKETCH, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
 
 /** A frame whose plane z = 0 is the plane x = 5 of the world, its x axis along +y and its y axis along +z. */
@@ -114,6 +127,75 @@ describe('flatView', () => {
     expect(view.faces.size).toBe(0);
     expect(view.bodies).toEqual([]);
     expect(view.bounds).toBeNull();
+  });
+});
+
+/** The Faces of `LAID` at a stage: the Face 1 halfway up the plane y = 0 toward z = 0, the Face 9 not given. */
+const STAGE: Revived<UnwrapStageView> = {
+  stage: 0.5,
+  turns: [],
+  faces: [
+    {
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 2, 0.5, 0.5, 0, 0.5, 0.5]),
+      normals: new Float32Array([0, -0.7, 0.7, 0, -0.7, 0.7, 0, -0.7, 0.7, 0, -0.7, 0.7]),
+      sideNormals: new Float32Array(18).fill(0.5),
+      onTurns: [],
+    },
+  ],
+};
+
+describe('stagedView', () => {
+  it('shows the laid Faces where the stage puts them, with its normals, and nothing else of the model', () => {
+    const view = stagedView(BASE, LAID, STAGE);
+    const face = view.faces.get(1);
+    expect(face?.positions).toBe(STAGE.faces[0]?.positions);
+    expect(face?.normals).toBe(STAGE.faces[0]?.normals);
+    expect(face?.sideNormals).toBe(STAGE.faces[0]?.sideNormals);
+    expect(face?.triangles).toEqual(LAID.faces[0]?.triangles);
+    expect([...view.faces.keys()]).toEqual([1]);
+    expect(view.bodies).toEqual([{ name: 30, solid: true, faces: [1] }]);
+    expect(view.bounds).toEqual({ min: [0, 0, 0], max: [2, 0.5, 0.5] });
+  });
+
+  it('shows as the flat view at the stage that lays the Faces into the plane of the sketch', () => {
+    const flat = flatView(BASE, LAID, FRAME);
+    const face = flat.faces.get(1);
+    const laidFlat = {
+      stage: 1,
+      turns: [],
+      faces: [
+        {
+          positions: face?.positions ?? new Float32Array(),
+          normals: face?.normals ?? new Float32Array(),
+          sideNormals: face?.sideNormals ?? new Float32Array(),
+          onTurns: [],
+        },
+      ],
+    };
+    expect(stagedView(BASE, LAID, laidFlat)).toEqual(flat);
+  });
+
+  it('leaves out a Face the stage does not give', () => {
+    expect(stagedView(BASE, LAID, { stage: 0, turns: [], faces: [] }).faces.size).toBe(0);
+  });
+});
+
+describe('facesOfSurfaceSketch', () => {
+  const camera = { orientation: [0, 0, 0, 1], target: [0, 0, 0], height: 10 } as const;
+  const shown = (s: Unwrapped['shown']): Unwrapped => ({ camera, shown: s });
+
+  it('shows the Faces wrapped at rest on the model and flat at rest in the flat, fading or not', () => {
+    expect(facesOfSurfaceSketch(null)).toBe('wrapped');
+    for (const fading of [null, 'in', 'out'] as const) {
+      expect(facesOfSurfaceSketch(shown({ kind: 'flat', shadows: 0.5, fading }))).toBe('flat');
+    }
+  });
+
+  it('shows them at the stage given last while they move, and where they set out from before the first', () => {
+    expect(facesOfSurfaceSketch(shown({ kind: 'moving', toward: 'flat', stage: STAGE }))).toBe(STAGE);
+    expect(facesOfSurfaceSketch(shown({ kind: 'moving', toward: 'faces', stage: STAGE }))).toBe(STAGE);
+    expect(facesOfSurfaceSketch(shown({ kind: 'moving', toward: 'flat', stage: null }))).toBe('wrapped');
+    expect(facesOfSurfaceSketch(shown({ kind: 'moving', toward: 'faces', stage: null }))).toBe('flat');
   });
 });
 

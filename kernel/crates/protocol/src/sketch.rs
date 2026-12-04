@@ -1027,6 +1027,39 @@ pub struct LaidFaceView {
     pub outline: Vec<U32Buffer>,
 }
 
+/// The Faces of a Surface Sketch at a stage of the movement between the Faces and its flat: where Unwrap and Wrap show
+/// them at that stage. Where every Face unrolls in closed form they bend through shapes that keep their lengths;
+/// otherwise every corner moves straight from its point on the Faces to its point in the flat.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UnwrapStageView {
+    /// The stage, from 0 (on the Faces) to 1 (in the flat, in the plane of the sketch).
+    pub stage: f64,
+    /// The turns other than the main one on which the corners of the Faces are given, in increasing order: those the
+    /// view of the sketch shows.
+    pub turns: Vec<i32>,
+    /// The Faces, in the order of [`LaidFacesView::faces`].
+    pub faces: Vec<StagedFaceView>,
+}
+
+/// A Face of a Surface Sketch laid into the flat at a stage of the movement between the Faces and the flat, with the
+/// corners and triangles of [`LaidFaceView`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StagedFaceView {
+    /// `x, y, z` per corner: its point at this stage, in world coordinates.
+    pub positions: F32Buffer,
+    /// `x, y, z` per corner: the normal there, out of the material.
+    pub normals: F32Buffer,
+    /// The normal at the middle of each side of each triangle, as [`LaidFaceView::side_normals`].
+    pub side_normals: F32Buffer,
+    /// Per turn of [`UnwrapStageView::turns`], `x, y, z` per corner: its point on that turn at this stage, on which
+    /// the curves of the sketch on that turn are drawn.
+    pub on_turns: Vec<F32Buffer>,
+}
+
 /// A turn of the flat of a Surface Sketch that the view shows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

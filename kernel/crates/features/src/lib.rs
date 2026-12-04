@@ -118,7 +118,7 @@ pub use revolve::{RevolveExtent, RevolveFeature};
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
 pub use state::{CurveEntry, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
-pub use surface_laid::{LaidFace, LaidFaces};
+pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces};
 pub use surface_placement::{ImagePiece, PlacedFace, SmoothNeighbours, SurfacePlacement};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};

@@ -1,7 +1,7 @@
 // The state of the UI itself, apart from the application's: the language, the open tabs, the sizes of the panels, the
 // sketcher's tool, the active selection field of a page, menus, editors and dialogs. Nothing here is sent to the
 // kernel.
-import type { BasePlane, NameId } from '@purrametric/protocol';
+import type { BasePlane, NameId, Revived, UnwrapStageView } from '@purrametric/protocol';
 import type { Held, SafeStorage } from '@purrametric/store';
 import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, StandardView, Viewer } from '@purrametric/viewer/api';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -112,6 +112,39 @@ export type PartDialog =
 export type DebugColumn = 'debugger' | 'tests';
 
 /** The state of the UI. */
+/**
+ * An open Surface Sketch that is not at rest on its Faces: Unwrap moves its Faces into the flat, then fades in the turns
+ * beside the main one; Wrap fades them out, then moves the Faces back onto the model.
+ */
+export interface Unwrapped {
+  /** Where the camera looked from while the sketch was wrapped: Wrap turns it back there. */
+  readonly camera: CameraState;
+  /** What the view shows of the Faces now. */
+  readonly shown: UnwrapShown;
+}
+
+/** What the view shows of the Faces of a Surface Sketch that is not at rest on them (see `Unwrapped`). */
+export type UnwrapShown =
+  /**
+   * Moving between the Faces and the flat toward `toward`: at the stage the kernel gave last, or before the first at
+   * the end it set out from.
+   */
+  | {
+      readonly kind: 'moving';
+      readonly toward: 'flat' | 'faces';
+      readonly stage: Revived<UnwrapStageView> | null;
+    }
+  /**
+   * In the flat, the turns beside the main one and the copies drawn on them shown by the share `shadows` (from 0 to 1),
+   * fading in after Unwrap or out before Wrap, or at rest (none), with the shadows shown whole.
+   */
+  | { readonly kind: 'flat'; readonly shadows: number; readonly fading: 'in' | 'out' | null };
+
+/** The share by which the turns beside the main one are shown: 1 but while they fade in or out (see `UnwrapShown`). */
+export function shadowsShown(unwrapped: Unwrapped | null): number {
+  return unwrapped?.shown.kind === 'flat' ? unwrapped.shown.shadows : 1;
+}
+
 export interface UiState {
   readonly locale: Locale;
   readonly commandTab: CommandTab;
@@ -139,11 +172,10 @@ export interface UiState {
   /** The work plane new positions of a 3D sketch go on, unless it is seen edge-on; Tab steps through them. */
   readonly workPlane: WorkPlane;
   /**
-   * How the open Surface Sketch is drawn: wrapped on its Faces in the model (none), or unwrapped, in the flat in its
-   * plane, with where the camera looked from while it was wrapped, to which Wrap turns it back. A Surface Sketch opens
-   * wrapped.
+   * How the open Surface Sketch is drawn: wrapped on its Faces in the model (none), or unwrapped or on its way there
+   * or back (see `Unwrapped`). A Surface Sketch opens wrapped.
    */
-  readonly unwrapped: { readonly camera: CameraState } | null;
+  readonly unwrapped: Unwrapped | null;
   /** Whether the open sketch shows its grid. */
   readonly gridShown: boolean;
   /** Whether a free position in a sketch snaps to the grid. */

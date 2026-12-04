@@ -37,6 +37,7 @@ import {
   type Revived,
   type SketchView,
   sendsMeshOf,
+  type UnwrapStageView,
   viewChanges,
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
@@ -65,6 +66,9 @@ export const SKETCH_PREVIEW_TAG = 'sketchPreview';
 
 /** The replace tag of questions about the points to snap to: only the newest question waiting is sent. */
 const SNAP_POINTS_TAG = 'snapPoints';
+
+/** The tag of the questions for a stage of Unwrap and Wrap: one asked while another waits replaces it. */
+const UNWRAP_STAGE_TAG = 'unwrapStage';
 
 /**
  * The prefix of the replace tags of evaluations, one tag per kind: only the newest waiting question of a kind needs
@@ -398,6 +402,12 @@ export interface AppActions {
    * every Face joined to them through smooth Edges, nearest first. None if the kernel refused or did not answer.
    */
   smoothNeighbours(feature: NameId | null, faces: readonly NameId[]): Promise<SmoothNeighbours | null>;
+  /**
+   * The Faces of the open Surface Sketch at the stage `stage` (from 0 on the Faces to 1 in the flat) of the movement
+   * Unwrap and Wrap show, as the kernel bends them. None if the kernel refused, did not answer, or a later stage asked
+   * replaced the question before it was sent.
+   */
+  unwrapStage(stage: number): Promise<Revived<UnwrapStageView> | null>;
   /**
    * The points of the open sketch and of the model before it that the pointer snaps to, as the sketch's history has them
    * now, with the tangent points and feet from where a line starts. None if the kernel did not answer; a refusal is not
@@ -1371,6 +1381,11 @@ export function createApp(dependencies: AppDependencies): App {
       return outcome.kind === 'ok' && outcome.body.type === 'smoothNeighbours'
         ? { adjacent: outcome.body.adjacent, reachable: outcome.body.reachable }
         : null;
+    },
+
+    async unwrapStage(stage) {
+      const outcome = await send({ type: 'unwrapStage', stage }, { replace: UNWRAP_STAGE_TAG }, false);
+      return outcome.kind === 'ok' && outcome.body.type === 'unwrapStage' ? outcome.body.stage : null;
     },
 
     async snapPoints(anchor) {

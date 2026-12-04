@@ -332,6 +332,17 @@ pub fn cos(x: f64) -> f64 {
     if (quadrant + 1) % 4 >= 2 { -value } else { value }
 }
 
+/// sin x / x, and 1 at x = 0, where it is continuous: e.g. the chord of an arc of radius r that turns by x is
+/// r · x · sinc(x / 2), which stays finite as the radius grows without bound and the angle shrinks. NaN for ±∞ and NaN.
+///
+/// # Cost
+/// As [`sin`], and a division.
+#[inline]
+pub fn sinc(x: f64) -> f64 {
+    // Only the exact zero divides by zero; near it the sine is x to the last bits and the quotient 1.
+    if x == 0.0 { 1.0 } else { sin(x) / x }
+}
+
 /// Sine and cosine of an angle in radians, in one reduction; the same values as [`sin`] and [`cos`].
 ///
 /// # Cost

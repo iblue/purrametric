@@ -4,6 +4,7 @@ import type { App } from '@purrametric/store';
 import type { OverlayContext, PickHit, PickKind, ScreenPoint, Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
+import type { UiEnvironment } from '../commands/command';
 import type { WheelTurn } from '../features/stepping';
 import type { UiState } from '../ui-store';
 
@@ -56,6 +57,8 @@ export interface ControllerDependencies {
   readonly app: App;
   readonly ui: StoreApi<UiState>;
   readonly viewer: Viewer;
+  /** The page around the view: its frames time what moves over several of them. */
+  readonly environment: UiEnvironment;
 }
 
 /** The name of a hit for hover and selection, or none for a base plane, the origin or a debug shape, which have no names. */

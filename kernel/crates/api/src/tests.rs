@@ -10082,6 +10082,98 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
 }
 
 #[test]
+fn unwrap_stages_move_the_faces_of_a_surface_sketch_from_the_mantle_into_its_plane_and_its_turns() {
+    let mut ui = Ui::new();
+    let (planar, surface_sketch, _) = surface_sketch_on_a_mantle(&mut ui);
+    let stage_of = |ui: &mut Ui, stage: f64| {
+        let (reply, header, envelope) = ui.send_raw(RequestBody::UnwrapStage { stage });
+        let ReplyResult::Ok {
+            body: ReplyBody::UnwrapStage { stage: view },
+        } = reply.result
+        else {
+            panic!("not a stage: {:?}", reply.result)
+        };
+        (view, header["result"]["body"]["stage"]["faces"][0].clone(), envelope)
+    };
+    // Nothing to unwrap without a sketch, and in a sketch in a plane.
+    assert!(matches!(
+        ui.refused(RequestBody::UnwrapStage { stage: 0.5 }),
+        RequestError::WrongState { code } if code == "SketchOpen"
+    ));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: planar,
+        quality: None,
+    }));
+    assert!(matches!(
+        ui.refused(RequestBody::UnwrapStage { stage: 0.5 }),
+        RequestError::WrongState { code } if code == "SurfaceSketchOpen"
+    ));
+    ui.send(RequestBody::CancelSketch);
+    let (reply, header, envelope) = ui.send_raw(RequestBody::OpenSketch {
+        feature: surface_sketch,
+        quality: None,
+    });
+    let ReplyResult::Ok { body } = reply.result else {
+        panic!("opened")
+    };
+    let (opened, _) = sketch(body);
+    let laid = &header["result"]["body"]["sketch"]["surface"]["laid"]["faces"][0];
+    let (flat, positions) = (f32s(&envelope, &laid["flat"]), f32s(&envelope, &laid["positions"]));
+    let frame = opened.frame;
+    // On the mantle at the start, on every turn the view shows as on the main one; in the plane of the sketch at the
+    // end, on every turn where the flat has it.
+    let (start, face, at_start) = stage_of(&mut ui, 0.0);
+    assert_eq!((start.stage, start.turns.as_slice()), (0.0, [-2, -1, 1, 2].as_slice()));
+    assert_eq!(start.faces.len(), 1);
+    let on_mantle = f32s(&at_start, &face["positions"]);
+    assert_eq!(on_mantle.len(), positions.len());
+    for (p, q) in on_mantle.iter().zip(&positions) {
+        assert!((p - q).abs() < 0.05, "{p} against {q}");
+    }
+    for k in 0..start.turns.len() {
+        let on_turn = f32s(&at_start, &face["onTurns"][k]);
+        assert_eq!(on_turn.len(), on_mantle.len());
+        assert!(on_turn.iter().zip(&on_mantle).all(|(p, q)| (p - q).abs() < 1e-5));
+    }
+    let (_, face, at_end) = stage_of(&mut ui, 1.0);
+    let in_plane = f32s(&at_end, &face["positions"]);
+    let circumference = std::f64::consts::TAU * 5.0;
+    for (turn, points) in [(0, in_plane.clone()), (-2, f32s(&at_end, &face["onTurns"][0]))] {
+        for (p, q) in points.as_chunks::<3>().0.iter().zip(flat.as_chunks::<2>().0) {
+            let x = f64::from(q[0]) + f64::from(turn) * circumference;
+            let y = f64::from(q[1]);
+            for axis in 0..3 {
+                let expected = frame.origin[axis] + frame.x[axis] * x + frame.y[axis] * y;
+                assert!((f64::from(p[axis]) - expected).abs() < 1e-3, "turn {turn}: {p:?}");
+            }
+        }
+    }
+    let normals = f32s(&at_end, &face["normals"]);
+    for n in normals.as_chunks::<3>().0 {
+        assert!(
+            (0..3).all(|axis| (f64::from(n[axis]) - frame.z[axis]).abs() < 1e-6),
+            "{n:?}"
+        );
+    }
+    // Halfway it lies between: off the mantle and off the plane.
+    let (_, face, halfway) = stage_of(&mut ui, 0.5);
+    let between = f32s(&halfway, &face["positions"]);
+    assert!(between.iter().zip(&on_mantle).any(|(p, q)| (p - q).abs() > 0.1));
+    assert!(between.iter().zip(&in_plane).any(|(p, q)| (p - q).abs() > 0.1));
+    assert_eq!(
+        f32s(&halfway, &face["sideNormals"]).len(),
+        f32s(&envelope, &laid["sideNormals"]).len()
+    );
+    // A stage outside [0, 1] is no stage.
+    for stage in [-0.1, 1.5, f64::NAN] {
+        assert!(matches!(
+            ui.refused(RequestBody::UnwrapStage { stage }),
+            RequestError::BadRequest { .. }
+        ));
+    }
+}
+
+#[test]
 fn a_surface_sketch_offers_the_points_to_snap_to_on_every_turn_its_view_shows() {
     let mut ui = Ui::new();
     let (_, surface_sketch, _) = surface_sketch_on_a_mantle(&mut ui);

@@ -264,3 +264,68 @@ describe('wrappedProjection', () => {
     expect(projection.point([AROUND + 8, 1, 0])).toBeNull();
   });
 });
+
+/**
+ * `WRAPPING` at a stage of Unwrap whose kernel puts every corner of the main turn at its place in the flat, in the plane
+ * z = 0, and those of the turn 1 at theirs a turn on; it gives no turn −1.
+ */
+function stagedFlat(): Wrapping {
+  const face = cylinder();
+  const laidAt = (shift: number) =>
+    new Float32Array(
+      Array.from({ length: face.flat.length / 2 }, (_, i) => [
+        (face.flat[2 * i] ?? 0) + shift,
+        face.flat[2 * i + 1] ?? 0,
+        0,
+      ]).flat(),
+    );
+  return WRAPPING.staged({
+    stage: 0.75,
+    turns: [1],
+    faces: [{ positions: laidAt(0), normals: face.normals, sideNormals: face.sideNormals, onTurns: [laidAt(AROUND)] }],
+  });
+}
+
+describe('wrappedProjection while the Faces move', () => {
+  it('draws a point on the turn it lies on where the stage puts that turn, and nothing on a turn it does not give', () => {
+    const projection = wrappedProjection(stagedFlat(), TURNS, null, SEEING_ALL);
+    expectAt(projection.point([3, 1, 0]), { x: 3, y: 1 });
+    expectAt(projection.point([3 + AROUND, 1, 0]), { x: 3 + AROUND, y: 1 });
+    expect(projection.point([3 - AROUND, 1, 0])).toBeNull();
+  });
+
+  it('lists every object as itself, on whichever turn it lies, wherever it lies', () => {
+    const projection = wrappedProjection(stagedFlat(), TURNS, null, SEEING_ALL);
+    // From 25 to 40, across the cut of the main turn at AROUND / 2 = 31.4 onto the turn 1.
+    const copies = projection.copies([
+      [
+        [25, 1, 0],
+        [40, 1, 0],
+      ],
+    ]);
+    expect(copies).toHaveLength(1);
+    const [copy] = copies;
+    expect(copy?.turn).toBe(0);
+    expect(copy?.positions[0]?.[0]).toBeCloseTo(25, 4);
+    expect(copy?.positions.at(-1)?.[0]).toBeCloseTo(40, 4);
+    // Drawn straight on through the cut, where the stage lays the turns side by side.
+    for (const at of copy?.screen ?? []) {
+      expect(at?.y).toBeCloseTo(1, 4);
+    }
+    expectAt(copy?.screen.at(-1), { x: 40, y: 1 });
+    const [point] = projection.pointCopies([2 + AROUND, 1, 0]);
+    expect(point?.turn).toBe(0);
+    expect(point?.position[0]).toBeCloseTo(2 + AROUND, 4);
+    // Every copy the kernel offers is drawn: each is itself.
+    expectAt(projection.offered([2 + AROUND, 1, 0], 1), { x: 2 + AROUND, y: 1 });
+    expectAt(projection.offered([2, 1, 0], 0), { x: 2, y: 1 });
+  });
+
+  it('before the first stage, lists an object as itself on the Faces it sets out from', () => {
+    // Unwrap draws on the Faces as wrapped until the kernel gives a stage: the point on the turn 1 is itself there.
+    const projection = wrappedProjection(WRAPPING, TURNS, null, SEEING_ALL);
+    const [copy] = projection.pointCopies([2 + AROUND, 1, 0]);
+    expect(copy?.turn).toBe(0);
+    expectAt(copy?.screen, onChord(2));
+  });
+});

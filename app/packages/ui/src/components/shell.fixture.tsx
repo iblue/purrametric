@@ -277,6 +277,9 @@ export const SURFACE_HEIGHT = 2;
  * plane y = 0 with x along the flat and z along its height, and the turns −1 and +1 beside it.
  */
 export function surfaceSketchAnswer(request: Request): ScriptedAnswer {
+  if (request.body.type === 'unwrapStage') {
+    return surfaceStage(request.body.stage);
+  }
   const answered = answer(request);
   if (request.body.type !== 'openSketch' || answered.kind !== 'ok' || answered.body.type !== 'sketch') {
     return answered;
@@ -308,6 +311,30 @@ export function surfaceSketchAnswer(request: Request): ScriptedAnswer {
   return {
     ...answered,
     body: { ...answered.body, sketch: { ...answered.body.sketch, surface: { ...surface, goesAround: true } } },
+    buffers: pack.bytes(),
+  };
+}
+
+/**
+ * The Faces of the Surface Sketch of `surfaceSketchAnswer` at the stage `stage`: this kernel moves every corner straight
+ * from its point on the Faces, in the plane y = 0 with the y of the flat along z, to its point in the plane z = 0 of the
+ * sketch, on the turns −1 and 1 to its place on them there.
+ */
+function surfaceStage(stage: number): ScriptedAnswer {
+  const pack = new BufferPack();
+  const [w, h] = [SURFACE_AROUND, SURFACE_HEIGHT];
+  const corners = [
+    [0, 0],
+    [w, 0],
+    [w, h],
+    [0, h],
+  ] as const;
+  const on = (shift: number) => pack.f32(corners.flatMap(([x, y]) => [x + stage * shift, stage * y, (1 - stage) * y]));
+  const staged = { positions: on(0), normals: pack.f32(outward(4)), sideNormals: pack.f32(outward(6)) };
+  const onTurns = [on(-w), on(w)];
+  return {
+    kind: 'ok',
+    body: { type: 'unwrapStage', stage: { stage, turns: [-1, 1], faces: [{ ...staged, onTurns }] } },
     buffers: pack.bytes(),
   };
 }
@@ -417,6 +444,8 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
     case 'smoothNeighbours':
       return { kind: 'ok', body: { type: 'smoothNeighbours', ...smoothNeighbours(body.faces) } };
+    case 'unwrapStage':
+      return { kind: 'failed', error: { type: 'wrongState', code: 'SurfaceSketchOpen' } };
     case 'massProperties':
       return {
         kind: 'ok',
@@ -912,6 +941,25 @@ export class EnvironmentDouble implements UiEnvironment {
   copyText(text: string): Promise<boolean> {
     this.copied.push(text);
     return Promise.resolve(true);
+  }
+  /** The calls waiting for the next frame, in the order they were asked for. */
+  #frames: ((time: number) => void)[] = [];
+  /** The time of the frame drawn last, in milliseconds. */
+  time = 0;
+  nextFrame(callback: (time: number) => void): () => void {
+    this.#frames.push(callback);
+    return () => {
+      this.#frames = this.#frames.filter((waiting) => waiting !== callback);
+    };
+  }
+  /** Draws the next frame `elapsed` milliseconds after the one before: calls what waits for it. */
+  frame(elapsed: number): void {
+    this.time += elapsed;
+    const waiting = this.#frames;
+    this.#frames = [];
+    for (const callback of waiting) {
+      callback(this.time);
+    }
   }
 }
 

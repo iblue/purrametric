@@ -10,6 +10,8 @@ import {
   PANEL_KEYS,
   type Preferences,
   resizePanel,
+  shadowsShown,
+  type Unwrapped,
   withCommandTab,
 } from './ui-store';
 
@@ -86,5 +88,21 @@ describe('initialLocale', () => {
     expect(initialLocale(preferences, ['de'])).toBe('en');
     preferences.write(LOCALE_KEY, 'fr');
     expect(initialLocale(preferences, ['de'])).toBe('de');
+  });
+});
+
+describe('shadowsShown', () => {
+  const camera = { orientation: [0, 0, 0, 1], target: [0, 0, 0], height: 10 } as const;
+
+  it('is the share of the flat while the shadows fade or rest there', () => {
+    for (const shadows of [0, 0.4, 1]) {
+      const unwrapped: Unwrapped = { camera, shown: { kind: 'flat', shadows, fading: 'in' } };
+      expect(shadowsShown(unwrapped)).toBe(shadows);
+    }
+  });
+
+  it('is whole wrapped and while the Faces move', () => {
+    expect(shadowsShown(null)).toBe(1);
+    expect(shadowsShown({ camera, shown: { kind: 'moving', toward: 'flat', stage: null } })).toBe(1);
   });
 });

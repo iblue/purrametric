@@ -814,9 +814,9 @@ fn a_computed_development_joins_a_plane_within_the_resolution() {
     assert!((on - (Vec2::new(0.5, 0.2) - Vec2::new(-1.0 - PI + 0.1, -0.3)).length()).abs() < 1e-5);
 }
 
-#[test]
-fn a_ring_of_planes_and_half_cylinders_unrolls_into_a_strip_of_turns() {
-    // The sides of a stadium about z: half cylinders of radius 1 about x = ±1, planes y = ±1 between them.
+/// The sides of a stadium about z, 1 high: half cylinders of radius 1 about x = ±1 and the planes y = ±1 between them,
+/// a ring of four patches; flattened from the middle of the plane y = 1.
+pub(super) fn stadium() -> Flattening {
     let axis = |x: f64| {
         Surface::Cylinder(Cylinder::new(
             Frame::new(Vec3::new(x, 0.0, 0.0), Vec3::Z, Vec3::X).expect("a frame"),
@@ -851,7 +851,7 @@ fn a_ring_of_planes_and_half_cylinders_unrolls_into_a_strip_of_turns() {
         ),
     ];
     let joins = vec![beside(0, 1), beside(1, 2), beside(2, 3), beside(3, 0)];
-    let flat = Flattening::new(
+    Flattening::new(
         patches,
         joins,
         FlatOrigin {
@@ -859,7 +859,12 @@ fn a_ring_of_planes_and_half_cylinders_unrolls_into_a_strip_of_turns() {
             uv: Vec2::new(1.0, 0.5),
         },
     )
-    .expect("a flattening");
+    .expect("a flattening")
+}
+
+#[test]
+fn a_ring_of_planes_and_half_cylinders_unrolls_into_a_strip_of_turns() {
+    let flat = stadium();
     let Turns::Beside(r) = flat.turns() else {
         panic!("turns side by side, got {:?}", flat.turns())
     };

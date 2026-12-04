@@ -106,6 +106,22 @@ fn sine_and_cosine_of_one_reduction_are_those_apart() {
 }
 
 #[test]
+fn sinc_is_the_sine_over_its_angle_and_one_at_zero() {
+    // The special case at zero against the general one beside it, and the general one against the quotient.
+    assert_eq!(sinc(0.0), 1.0);
+    assert_eq!(sinc(-0.0), 1.0);
+    for x in [1e-300, 1e-12, -1e-8] {
+        assert_eq!(sinc(x), 1.0, "{x}");
+    }
+    for x in [0.5, -0.5, 2.0, 10.0, -1e5] {
+        assert_eq!(sinc(x), sin(x) / x, "{x}");
+        assert_eq!(sinc(x), sinc(-x), "{x}");
+    }
+    assert!(sinc(PI).abs() < 1e-16);
+    assert!(sinc(f64::INFINITY).is_nan() && sinc(f64::NAN).is_nan());
+}
+
+#[test]
 fn the_tangent_is_within_two_ulps() {
     for xs in [samples(-10.0, 10.0, N), magnitudes(-30, 40, N)] {
         check("tan", &xs, 2, tan, f64::tan);

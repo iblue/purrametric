@@ -1,5 +1,6 @@
 // The flat of an open Surface Sketch as the view shows it unwrapped: the Faces of its main turn as faces of the model
-// view, lying in the plane of the sketch, and the turns of the flat as motions of that plane.
+// view, lying in the plane of the sketch, and the turns of the flat as motions of that plane; and the Faces as the view
+// shows them wrapped and on their way between.
 import {
   type BodyView,
   type ComposedView,
@@ -12,10 +13,12 @@ import {
   type Revived,
   type SketchView,
   type TurnView,
+  type UnwrapStageView,
 } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import { frameToWorld } from '@purrametric/viewer/api';
 
+import type { Unwrapped } from '../../ui-store';
 import type { Planar } from './planar';
 
 /**
@@ -29,22 +32,68 @@ import type { Planar } from './planar';
  * O(corners + triangles) of the laid Faces: their points are carried into the world anew.
  */
 export function flatView(base: ComposedView, laid: Revived<LaidFacesView>, frame: Revived<FrameView>): ComposedView {
-  const faces = new Map<NameId, Revived<FaceMesh>>();
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  for (const face of laid.faces) {
-    const shown = base.faces.get(face.face);
-    if (!shown) {
-      continue;
-    }
+  return laidFacesView(base, laid, (face) => {
     const corners = face.flat.length / 2;
     const positions = new Float32Array(3 * corners);
     for (let i = 0; i < corners; i += 1) {
-      const point = frameToWorld(frame, [face.flat[2 * i] ?? 0, face.flat[2 * i + 1] ?? 0, 0]);
-      positions.set(point, 3 * i);
+      positions.set(frameToWorld(frame, [face.flat[2 * i] ?? 0, face.flat[2 * i + 1] ?? 0, 0]), 3 * i);
+    }
+    // The flat is a plane: one normal at every corner and on every side, three sides per triangle.
+    return { positions, normals: repeated(frame.z, corners), sideNormals: repeated(frame.z, face.triangles.length) };
+  });
+}
+
+/**
+ * The view of the model while the Faces of a Surface Sketch move between the model and the flat (Unwrap and Wrap): as
+ * `flatView`, the Faces of `base` that `laid` lays into the flat and nothing else, but where the kernel puts them at
+ * the stage `stage`, with its normals. A Face the stage does not give is not shown.
+ *
+ * # Cost
+ * O(Faces): the buffers of the stage are shared.
+ */
+export function stagedView(
+  base: ComposedView,
+  laid: Revived<LaidFacesView>,
+  stage: Revived<UnwrapStageView>,
+): ComposedView {
+  return laidFacesView(base, laid, (_, place) => stage.faces[place] ?? null);
+}
+
+/** The points and the normals of the triangles of a laid Face as a view shows them (see `FaceMesh`). */
+interface LaidMesh {
+  readonly positions: Float32Array<ArrayBuffer>;
+  readonly normals: Float32Array<ArrayBuffer>;
+  readonly sideNormals: Float32Array<ArrayBuffer>;
+}
+
+/**
+ * The view of the Faces of `base` that `laid` lays into the flat, with their triangles at the points and normals that
+ * `meshOf` gives the Face at its place among them (none: not shown), and nothing else of the model; a Face that `base`
+ * does not show is not shown either. The Faces keep their names, bodies, features and looks; their edges are left to the
+ * overlay of the sketch.
+ *
+ * # Cost
+ * O(corners) for the bounds, and what `meshOf` costs.
+ */
+function laidFacesView(
+  base: ComposedView,
+  laid: Revived<LaidFacesView>,
+  meshOf: (face: Revived<LaidFacesView>['faces'][number], place: number) => LaidMesh | null,
+): ComposedView {
+  const faces = new Map<NameId, Revived<FaceMesh>>();
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  laid.faces.forEach((face, place) => {
+    const shown = base.faces.get(face.face);
+    const mesh = shown && meshOf(face, place);
+    if (!shown || !mesh) {
+      return;
+    }
+    for (let i = 0; i + 2 < mesh.positions.length; i += 3) {
       for (let axis = 0; axis < 3; axis += 1) {
-        min[axis] = Math.min(min[axis] ?? Infinity, point[axis] ?? 0);
-        max[axis] = Math.max(max[axis] ?? -Infinity, point[axis] ?? 0);
+        const value = mesh.positions[i + axis] ?? 0;
+        min[axis] = Math.min(min[axis] ?? Infinity, value);
+        max[axis] = Math.max(max[axis] ?? -Infinity, value);
       }
     }
     faces.set(face.face, {
@@ -52,15 +101,14 @@ export function flatView(base: ComposedView, laid: Revived<LaidFacesView>, frame
       body: shown.body,
       feature: shown.feature,
       planar: shown.planar,
-      positions,
-      // The flat is a plane: one normal at every corner and on every side, three sides per triangle.
-      normals: repeated(frame.z, corners),
-      sideNormals: repeated(frame.z, face.triangles.length),
+      positions: mesh.positions,
+      normals: mesh.normals,
+      sideNormals: mesh.sideNormals,
       triangles: face.triangles,
       edges: [],
       vertices: [],
     });
-  }
+  });
   const bodies = base.bodies.flatMap((body): Revived<BodyView>[] => {
     const held = body.faces.filter((face) => faces.has(face));
     return held.length === 0 ? [] : [{ ...body, faces: held }];
@@ -106,6 +154,22 @@ export function wrappedView(base: ComposedView, laid: Revived<LaidFacesView>): C
     });
   }
   return { ...base, faces };
+}
+
+/**
+ * Where the view shows the Faces of an open Surface Sketch that is `unwrapped` (see `Unwrapped`): wrapped on the model,
+ * in the flat, or at the stage the kernel gave last while they move; before the first stage, where they set out from.
+ * The same stage is the same object, so that the view is made anew only when what it shows changes.
+ */
+export function facesOfSurfaceSketch(unwrapped: Unwrapped | null): 'wrapped' | 'flat' | Revived<UnwrapStageView> {
+  if (unwrapped === null) {
+    return 'wrapped';
+  }
+  const { shown } = unwrapped;
+  if (shown.kind === 'flat') {
+    return 'flat';
+  }
+  return shown.stage ?? (shown.toward === 'flat' ? 'wrapped' : 'flat');
 }
 
 /** The values of `a` followed by those of `b`. */

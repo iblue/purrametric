@@ -1,5 +1,5 @@
 // Files, pages and questions in a browser: a file input to open, a download to save, a new tab for a page, the
-// browser's confirmation dialog, the clipboard.
+// browser's confirmation dialog, the clipboard, and its frames.
 import type { UiEnvironment } from './commands/command';
 
 /** The extension of the font files the kernel reads: TrueType. */
@@ -69,5 +69,9 @@ export function browserEnvironment(accept: string): UiEnvironment {
         // Refused, e.g. without the user's permission or outside a secure page.
         () => false,
       ),
+    nextFrame(callback) {
+      const request = requestAnimationFrame(callback);
+      return () => cancelAnimationFrame(request);
+    },
   };
 }

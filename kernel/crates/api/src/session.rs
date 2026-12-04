@@ -38,6 +38,7 @@ use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
     SketchScope, SketchViewParts, dimension_candidates, known, sketch_edits, sketch_view, snap_point_views,
+    unwrap_stage_view,
 };
 use crate::views::{ViewCache, mesh_quality};
 use pm_font::FontSet;
@@ -651,6 +652,14 @@ impl SessionState {
                 };
                 Ok(ReplyBody::DimensionCandidates {
                     candidates: dimension_candidates(scope, picks, &mut self.names)?,
+                })
+            }
+            RequestBody::UnwrapStage { stage } => {
+                let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
+                let faces = open.faces.as_ref().ok_or(Refusal::WrongState("SurfaceSketchOpen"))?;
+                let turns = open.turns_shown.clone().filter(|&k| k != 0).collect();
+                Ok(ReplyBody::UnwrapStage {
+                    stage: unwrap_stage_view(&faces.placement, &faces.laid, turns, *stage, writer)?,
                 })
             }
             RequestBody::SnapPoints { anchor } => {

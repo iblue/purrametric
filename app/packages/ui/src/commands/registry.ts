@@ -391,7 +391,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     enabled: (context) => inSurfaceSketch(context) && context.uiState.unwrapped === null && context.viewer !== null,
     run({ ui, viewer }) {
       if (viewer) {
-        ui.setState({ unwrapped: { camera: viewer.camera() } });
+        ui.setState({ unwrapped: { camera: viewer.camera(), shown: { kind: 'moving', toward: 'flat', stage: null } } });
       }
     },
   }),
@@ -400,8 +400,19 @@ const SKETCH_COMMANDS: readonly Command[] = [
     icon: 'wrap',
     label: 'command.wrap',
     tip: 'tip.wrap',
-    enabled: (context) => inSurfaceSketch(context) && context.uiState.unwrapped !== null,
-    run: ({ ui }) => ui.setState({ unwrapped: null }),
+    // At rest in the flat: Wrap starts once Unwrap arrived, and runs once.
+    enabled: (context) =>
+      inSurfaceSketch(context) &&
+      context.uiState.unwrapped?.shown.kind === 'flat' &&
+      context.uiState.unwrapped.shown.fading === null,
+    run({ ui }) {
+      const { unwrapped } = ui.getState();
+      if (unwrapped?.shown.kind === 'flat') {
+        ui.setState({
+          unwrapped: { ...unwrapped, shown: { kind: 'flat', shadows: unwrapped.shown.shadows, fading: 'out' } },
+        });
+      }
+    },
   }),
   command({
     id: 'angleRaster',

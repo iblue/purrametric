@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-// An open Surface Sketch in the shell: it opens wrapped on its Faces, Unwrap lays them into the flat and Wrap puts them
-// back, and wrapped the pointer is found on the Faces, on the turn it went to.
+// An open Surface Sketch in the shell: it opens wrapped on its Faces, Unwrap moves them into the flat and Wrap moves them
+// back, frame by frame, and wrapped the pointer is found on the Faces, on the turn it went to.
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import type { ScriptedAnswer } from '@purrametric/kernel-client/testing';
+import type { Request } from '@purrametric/protocol';
+
 import {
+  type EnvironmentDouble,
   renderShell,
   SURFACE_AROUND,
   SURFACE_HEIGHT,
@@ -12,6 +16,7 @@ import {
   ViewerDouble,
 } from '../../components/shell.fixture';
 import { type MessageKey, translate } from '../../i18n/i18n';
+import { SHADOW_FADE_MS, UNWRAP_MOVE_MS } from './unwrap-motion';
 
 afterEach(cleanup);
 
@@ -157,46 +162,154 @@ describe('a Surface Sketch wrapped', () => {
   });
 });
 
+/** The points of the curved face the view shows, `x, y, z` per corner. */
+function curvedPositions(viewer: ViewerDouble): readonly number[] {
+  return Array.from(shownBase(viewer).faces.get(CURVED)?.positions ?? []);
+}
+
+/**
+ * Where the kernel of the test puts the corners of the curved face at the stage `stage`, as the view gets them: from
+ * the face, in the plane y = 0, straight into the plane z = 0 of the sketch.
+ */
+function atStage(stage: number): readonly number[] {
+  const [w, h] = [SURFACE_AROUND, SURFACE_HEIGHT];
+  const corners = [
+    [0, 0],
+    [w, 0],
+    [w, h],
+    [0, h],
+  ] as const;
+  return Array.from(new Float32Array(corners.flatMap(([x, y]) => [x, stage * y, (1 - stage) * y])));
+}
+
+/** Draws the next frame `elapsed` milliseconds after the one before, and waits until the view shows `expected`. */
+async function frameShowing(environment: EnvironmentDouble, elapsed: number, expected: () => void): Promise<void> {
+  environment.frame(elapsed);
+  await waitFor(expected);
+}
+
+/**
+ * Unwraps the open sketch frame by frame: the Faces leave the model at the stage 0 (the rest of it hidden), are
+ * halfway at half the time, arrive in the flat, and then the shadows fade in, after which Wrap can start.
+ */
+async function unwrap(viewer: ViewerDouble, environment: EnvironmentDouble): Promise<void> {
+  fireEvent.click(commandButton('command.unwrap'));
+  expect(commandButton('command.unwrap').hasAttribute('disabled')).toBe(true);
+  await frameShowing(environment, 0, () => {
+    expect(shownBase(viewer).faces.size).toBe(1);
+    expect(curvedPositions(viewer)).toEqual(atStage(0));
+  });
+  // Eased: halfway in time is halfway along.
+  await frameShowing(environment, UNWRAP_MOVE_MS / 2, () => expect(curvedPositions(viewer)).toEqual(atStage(0.5)));
+  const looks = viewer.calls.filter((call) => call === 'lookAt').length;
+  await frameShowing(environment, UNWRAP_MOVE_MS / 2, () =>
+    expect(curvedPositions(viewer)).toEqual([
+      0,
+      0,
+      0,
+      SURFACE_AROUND,
+      0,
+      0,
+      SURFACE_AROUND,
+      SURFACE_HEIGHT,
+      0,
+      0,
+      SURFACE_HEIGHT,
+      0,
+    ]),
+  );
+  // Arrived, the camera turns to look at the flat; from the next frame on the shadows fade in, and only then can Wrap
+  // start.
+  expect(viewer.calls.filter((call) => call === 'lookAt')).toHaveLength(looks + 1);
+  environment.frame(0);
+  environment.frame(SHADOW_FADE_MS / 2);
+  expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true);
+  await frameShowing(environment, SHADOW_FADE_MS / 2, () =>
+    expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(false),
+  );
+}
+
+/** The kernel of the test, but refusing every stage, as for Faces it cannot bend. */
+function refusingStages(request: Request): ScriptedAnswer {
+  return request.body.type === 'unwrapStage'
+    ? { kind: 'failed', error: { type: 'wrongState', code: 'SurfaceSketchOpen' } }
+    : surfaceSketchAnswer(request);
+}
+
 describe('Unwrap and Wrap', () => {
-  it('lay the Faces into the plane of the sketch and look at them, and turn back to where the camera was', async () => {
-    const { viewer } = await openSurfaceSketch();
+  it('move the Faces into the plane of the sketch and look at them, and back to where the camera was', async () => {
+    const { viewer, environment, transport } = await openSurfaceSketch();
     viewer.cameraState = LOOKED_FROM;
-    const looks = viewer.calls.filter((call) => call === 'lookAt').length;
-    fireEvent.click(commandButton('command.unwrap'));
-    await waitFor(() => expect(shownBase(viewer).faces.size).toBe(1));
-    // In the flat, which lies in the plane z = 0 of the sketch, the rest of the model hidden.
-    expect(shownBase(viewer).faces.get(CURVED)?.positions).toEqual(
-      new Float32Array([0, 0, 0, SURFACE_AROUND, 0, 0, SURFACE_AROUND, SURFACE_HEIGHT, 0, 0, SURFACE_HEIGHT, 0]),
-    );
-    expect(viewer.calls.filter((call) => call === 'lookAt')).toHaveLength(looks + 1);
-    expect(commandButton('command.unwrap').hasAttribute('disabled')).toBe(true);
-    // The camera looked at the flat meanwhile.
+    await unwrap(viewer, environment);
+    expect(transport.requestsOf('unwrapStage').map((request) => request.stage)).toEqual([0, 0.5, 1]);
+    // The camera looked at the flat meanwhile. Wrap fades the shadows out first, then turns the camera back as the
+    // Faces set out from the flat.
     viewer.cameraState = { orientation: [0, 0, 0, 1], target: [0, 0, 0], height: 10 };
     fireEvent.click(commandButton('command.wrap'));
-    await waitFor(() => expect(shownBase(viewer).faces.get(PLANAR)).toBeDefined());
-    expect(viewer.calls).toContain('turnTo');
+    expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true);
+    environment.frame(0);
+    expect(viewer.calls).not.toContain('turnTo');
+    await frameShowing(environment, SHADOW_FADE_MS, () => expect(viewer.calls).toContain('turnTo'));
     expect(viewer.cameraState).toEqual(LOOKED_FROM);
-    expect(shownBase(viewer).faces.get(CURVED)?.positions).toEqual(
-      new Float32Array([0, 0, 0, 4, 0, 0, 4, 0, 2, 0, 0, 2]),
+    await frameShowing(environment, 0, () => expect(curvedPositions(viewer)).toEqual(atStage(1)));
+    await frameShowing(environment, UNWRAP_MOVE_MS / 2, () => expect(curvedPositions(viewer)).toEqual(atStage(0.5)));
+    // Back on the model: the laid mesh among the other faces, faded, and Unwrap can start again.
+    await frameShowing(environment, UNWRAP_MOVE_MS / 2, () =>
+      expect(shownBase(viewer).faces.get(PLANAR)).toBeDefined(),
     );
+    expect(curvedPositions(viewer)).toEqual([0, 0, 0, 4, 0, 0, 4, 0, 2, 0, 0, 2]);
+    expect(transport.requestsOf('unwrapStage').map((request) => request.stage)).toEqual([0, 0.5, 1, 1, 0.5, 0]);
+    expect(commandButton('command.unwrap').hasAttribute('disabled')).toBe(false);
     expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true);
   });
 
-  it('do not take the pointer on the Faces unwrapped: it lies in the plane of the sketch', async () => {
-    const { viewer, overlay, container } = await openSurfaceSketch();
+  it('find no pointer while the Faces move, and in the flat the pointer lies in the plane of the sketch', async () => {
+    const { viewer, overlay, container, environment } = await openSurfaceSketch();
     fireEvent.click(commandButton('command.unwrap'));
-    await waitFor(() => expect(shownBase(viewer).faces.size).toBe(1));
+    await frameShowing(environment, 0, () => expect(shownBase(viewer).faces.size).toBe(1));
+    moveOver(viewer, overlay, [1.5, 0, 0.25]);
+    expect(shownCoordinates(container)).toBe('');
+    await frameShowing(environment, UNWRAP_MOVE_MS, () =>
+      expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true),
+    );
+    environment.frame(0);
+    await frameShowing(environment, SHADOW_FADE_MS, () =>
+      expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(false),
+    );
     // The viewer double finds the plane of the sketch at the screen position itself, whatever face it hits.
     viewer.face = { name: CURVED, point: [1.5, 0, 0.25], triangle: 0 };
     fireEvent.pointerMove(overlay, { clientX: 2, clientY: 1 });
     expect(shownCoordinates(container)).not.toBe(coordinates(1.5, 0.25));
+    expect(shownCoordinates(container)).not.toBe('');
+  });
+
+  it('move straight to the end where the kernel gives no stage', async () => {
+    const viewer = new ViewerDouble();
+    const { environment, app } = renderShell({ languages: ['en'], viewer, answer: refusingStages });
+    fireEvent.doubleClick(await screen.findByText(`${t('token.Sketch')} 1`));
+    await waitFor(() => expect(app.store.getState().flat).not.toBeNull());
+    fireEvent.click(commandButton('command.unwrap'));
+    await frameShowing(environment, 0, () => expect(shownBase(viewer).faces.get(PLANAR)).toBeUndefined());
+    expect(curvedPositions(viewer)).toEqual([
+      0,
+      0,
+      0,
+      SURFACE_AROUND,
+      0,
+      0,
+      SURFACE_AROUND,
+      SURFACE_HEIGHT,
+      0,
+      0,
+      SURFACE_HEIGHT,
+      0,
+    ]);
   });
 
   it('end with the sketch: it closes wrapped, the camera back where it was, and opens wrapped again', async () => {
-    const { viewer, app } = await openSurfaceSketch();
+    const { viewer, app, environment } = await openSurfaceSketch();
     viewer.cameraState = LOOKED_FROM;
-    fireEvent.click(commandButton('command.unwrap'));
-    await waitFor(() => expect(shownBase(viewer).faces.size).toBe(1));
+    await unwrap(viewer, environment);
     viewer.cameraState = { orientation: [0, 0, 0, 1], target: [0, 0, 0], height: 10 };
     fireEvent.click(commandButton('command.finishSketch'));
     await waitFor(() => expect(app.store.getState().mode.kind).toBe('model'));
@@ -205,5 +318,19 @@ describe('Unwrap and Wrap', () => {
     await waitFor(() => expect(app.store.getState().mode.kind).toBe('sketch'));
     await waitFor(() => expect(shownBase(viewer).faces.get(PLANAR)).toBeDefined());
     expect(commandButton('command.unwrap').hasAttribute('disabled')).toBe(false);
+  });
+
+  it('end with the sketch while the Faces move: no stage is asked for after it closed', async () => {
+    const { viewer, app, environment, transport } = await openSurfaceSketch();
+    viewer.cameraState = LOOKED_FROM;
+    fireEvent.click(commandButton('command.unwrap'));
+    await frameShowing(environment, 0, () => expect(curvedPositions(viewer)).toEqual(atStage(0)));
+    fireEvent.click(commandButton('command.cancelSketch'));
+    await waitFor(() => expect(app.store.getState().mode.kind).toBe('model'));
+    const asked = transport.requestsOf('unwrapStage').length;
+    environment.frame(UNWRAP_MOVE_MS);
+    environment.frame(UNWRAP_MOVE_MS);
+    expect(transport.requestsOf('unwrapStage')).toHaveLength(asked);
+    expect(viewer.cameraState).toEqual(LOOKED_FROM);
   });
 });

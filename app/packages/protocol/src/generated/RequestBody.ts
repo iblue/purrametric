@@ -129,7 +129,11 @@ quality: MeshQualityView | null, } | { "type": "cancelSketch" } | { "type": "dim
 /**
  * The objects, in the order the user picked them, each on the turn it was picked on.
  */
-picks: Array<DimensionPick>, } | { "type": "snapPoints", 
+picks: Array<DimensionPick>, } | { "type": "unwrapStage", 
+/**
+ * The stage, from 0 (on the Faces) to 1 (in the flat, in the plane of the sketch).
+ */
+stage: number, } | { "type": "snapPoints", 
 /**
  * Where a line being drawn starts, in the sketch's coordinates, if one is: it adds the tangent points and the
  * feet from there.

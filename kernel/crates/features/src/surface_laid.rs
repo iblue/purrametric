@@ -16,12 +16,24 @@
 //! cuts. The lines where a Face that winds is cut are cuts too. A lane that joins nothing is the boundary of the Faces,
 //! which the sketch draws as the curves of its boundary.
 //!
+//! **Stages.** Between the Faces and the flat the laid Faces are shown at a stage s from 0 (on the Faces) to 1 (in the
+//! flat, laid into the plane of the sketch), every corner at its place at that stage, and with it its place on every
+//! turn around the main one, on which the curves of the sketch on that turn are drawn. Where every Face has a
+//! development in closed form, they bend through shapes that keep their lengths ([`Flattening::bending`]): a corner
+//! lies where its parameters lie on its bent Face, on the turn k moved by R_sᵏ; at the stage 0 it lies on its Face,
+//! where a corner on a side of a triangle of the Face's mesh lies off that side by at most the chord tolerance of the
+//! mesh. Where a development is computed, no such bending is known, and every corner moves straight from its point on
+//! the Faces to its point in the flat, on every turn its point on that turn.
+//!
 //! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`], three normals per laid triangle, and per lane of a join one polyline laid
-//! ([`Flattening::laid_polyline`]); everything is allocated anew.
+//! ([`Flattening::laid_polyline`]); everything is allocated anew. A stage costs one point and one normal per corner,
+//! three normals per triangle and one point per corner and turn.
+
+use std::cmp::Ordering;
 
 use pm_analysis::{AnalysisFaceRef, MeshQuality};
 use pm_geometric_algorithms::LaidMesh;
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Transform, Vec2, Vec3, compare_exact};
 
 use crate::reference::Located;
 use crate::state::State;
@@ -29,12 +41,15 @@ use crate::surface_placement::SurfacePlacement;
 
 /// One Face of a Surface Sketch laid into the flat on the main turn.
 ///
-/// Invariant: `flat`, `points` and `normals` have one entry per corner, `side_normals` three per triangle; every index
-/// of `triangles` and `outline` is below the number of corners. Established by [`SurfacePlacement::laid_faces`].
+/// Invariant: `uvs`, `flat`, `points` and `normals` have one entry per corner, `side_normals` three per triangle; every
+/// index of `triangles` and `outline` is below the number of corners. Established by [`SurfacePlacement::laid_faces`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaidFace {
     /// The index of the Face among [`SurfacePlacement::faces`].
     pub face: usize,
+    /// Per corner its parameters on the surface of the Face, within the window of a Face that winds
+    /// ([`LaidMesh::uvs`]): where the flattening maps them to `flat`.
+    pub uvs: Vec<Vec2>,
     /// Per corner its point in the flat, on the main turn.
     pub flat: Vec<Vec2>,
     /// Per corner its point on the Face.
@@ -80,12 +95,12 @@ impl SurfacePlacement {
             };
             let mesh = world.face(id).mesh(quality);
             let LaidMesh {
+                uvs: window_uvs,
                 flat,
                 sources,
                 triangles,
                 outline,
                 cuts,
-                ..
             } = flattening.laid_mesh(f, &mesh.uvs, &mesh.triangles);
             let between =
                 |values: &[Vec3], (a, b, w): (u32, u32, f64)| values[a as usize] * (1.0 - w) + values[b as usize] * w;
@@ -138,6 +153,7 @@ impl SurfacePlacement {
             }
             laid.faces.push(LaidFace {
                 face: f,
+                uvs: window_uvs,
                 flat,
                 points,
                 normals,
@@ -148,4 +164,125 @@ impl SurfacePlacement {
         }
         laid
     }
+
+    /// The Faces `laid` at the stage `stage` between the Faces and the flat (module doc), with their corners on the
+    /// turns `turns`.
+    ///
+    /// # Preconditions
+    /// `laid` are the Faces of this placement laid ([`SurfacePlacement::laid_faces`]); 0 ≤ `stage` ≤ 1; `turns` holds
+    /// no turn where the flat does not go around.
+    ///
+    /// # Cost
+    /// See the module.
+    pub fn bent_stage(&self, laid: &LaidFaces, turns: &[i32], stage: f64) -> BentStage {
+        assert!(
+            compare_exact(stage, 0.0, "a stage as given") != Ordering::Less
+                && compare_exact(stage, 1.0, "a stage as given") != Ordering::Greater,
+            "a stage lies in [0, 1], not {stage}"
+        );
+        let flattening = self.flattening();
+        assert!(
+            turns.is_empty() || flattening.turns().motion().is_some(),
+            "a flat that does not go around has no turns {turns:?}"
+        );
+        let faces = match flattening.bending() {
+            Some(bending) => {
+                let bent = &bending.at(stage);
+                let next = bent.next_turn();
+                let motions: Vec<Transform> = turns
+                    .iter()
+                    .map(|&k| next.expect("a flat that goes around has a next turn").power(k))
+                    .collect();
+                laid.faces
+                    .iter()
+                    .map(|face| {
+                        let f = face.face;
+                        let points: Vec<Vec3> = face.uvs.iter().map(|&uv| bent.point(f, uv)).collect();
+                        let side_normals = face
+                            .triangles
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .flat_map(|t| {
+                                (0..3).map(move |i| {
+                                    let (a, b) = (t[i] as usize, t[(i + 1) % 3] as usize);
+                                    bent.normal(f, (face.uvs[a] + face.uvs[b]) * 0.5)
+                                })
+                            })
+                            .collect();
+                        BentFace {
+                            on_turns: motions
+                                .iter()
+                                .map(|m| points.iter().map(|&p| m.apply_point(p)).collect())
+                                .collect(),
+                            normals: face.uvs.iter().map(|&uv| bent.normal(f, uv)).collect(),
+                            points,
+                            side_normals,
+                        }
+                    })
+                    .collect()
+            }
+            None => {
+                let frame = self.frame();
+                let in_plane = |p: Vec2| frame.origin() + frame.x() * p.x + frame.y() * p.y;
+                let straight = |from: Vec3, to: Vec3| from * (1.0 - stage) + to * stage;
+                // A normal turns from the Face's to the plane's as the corner moves; halfway between opposite normals
+                // the sum vanishes, and the plane's stands for it.
+                let turning = |from: Vec3| straight(from, frame.z()).normalized().unwrap_or(frame.z());
+                laid.faces
+                    .iter()
+                    .map(|face| BentFace {
+                        points: face
+                            .points
+                            .iter()
+                            .zip(&face.flat)
+                            .map(|(&p, &q)| straight(p, in_plane(q)))
+                            .collect(),
+                        normals: face.normals.iter().map(|&n| turning(n)).collect(),
+                        side_normals: face.side_normals.iter().map(|&n| turning(n)).collect(),
+                        on_turns: turns
+                            .iter()
+                            .map(|&k| {
+                                let r = flattening.turns().power(k);
+                                face.points
+                                    .iter()
+                                    .zip(&face.flat)
+                                    .map(|(&p, &q)| straight(p, in_plane(r.apply(q))))
+                                    .collect()
+                            })
+                            .collect(),
+                    })
+                    .collect()
+            }
+        };
+        BentStage { stage, faces }
+    }
+}
+
+/// A laid Face of a Surface Sketch at one stage between the Faces and the flat (module doc).
+///
+/// Invariant: as [`LaidFace`]: `points` and `normals` one per corner, `side_normals` three per triangle; one entry of
+/// `on_turns` per turn asked for, with one point per corner. Established by [`SurfacePlacement::bent_stage`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct BentFace {
+    /// Per corner its point.
+    pub points: Vec<Vec3>,
+    /// Per corner the normal, out of the material.
+    pub normals: Vec<Vec3>,
+    /// The normal at the middle of every side of every triangle, three per triangle in the order of its sides, as
+    /// [`LaidFace::side_normals`].
+    pub side_normals: Vec<Vec3>,
+    /// Per turn asked for, in its order, the point of every corner on that turn.
+    pub on_turns: Vec<Vec<Vec3>>,
+}
+
+/// The laid Faces of a Surface Sketch at one stage between the Faces and the flat (module doc).
+///
+/// Invariant: one Face per laid Face, in their order. Established by [`SurfacePlacement::bent_stage`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct BentStage {
+    /// The stage: 0 on the Faces, 1 in the flat laid into the plane of the sketch.
+    pub stage: f64,
+    /// The Faces, in the order of [`LaidFaces::faces`].
+    pub faces: Vec<BentFace>,
 }

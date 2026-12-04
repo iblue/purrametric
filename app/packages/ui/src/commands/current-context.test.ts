@@ -15,6 +15,7 @@ const ENVIRONMENT: UiEnvironment = {
   openPage: () => undefined,
   confirm: () => false,
   copyText: () => Promise.resolve(false),
+  nextFrame: () => () => undefined,
 };
 
 /** The context of the commands of an application that has not started, with bug reports. */

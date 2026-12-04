@@ -78,6 +78,9 @@ class Environment implements UiEnvironment {
   copyText(): Promise<boolean> {
     return Promise.resolve(false);
   }
+  nextFrame(): () => void {
+    return () => undefined;
+  }
 }
 
 /** A started application with its parts in `library` on a kernel that answers as `kernel`, and the context of its commands. */

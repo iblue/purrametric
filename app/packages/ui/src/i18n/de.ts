@@ -1102,6 +1102,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.smoothNeighbours': 'Tangentiale Flächen suchen',
   'log.request.dimensionCandidates': 'Bemaßungen messen',
   'log.request.snapPoints': 'Fangpunkte',
+  'log.request.unwrapStage': 'Abwicklungsstufe',
   'log.request.dragSketchEntity': 'Entity ziehen',
   'log.request.openPart': 'Bauteil öffnen',
   'log.request.edit': 'Ändern',

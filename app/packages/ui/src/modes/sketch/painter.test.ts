@@ -2,7 +2,7 @@ import type { OverlayContext } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
-import { hoveredNames, paintSketch, type SketchLabels } from './painter';
+import { hoveredNames, paintSketch, POINT_SIZE, type SketchLabels } from './painter';
 import { insidePolygon } from './projection';
 import { boxesOverlap } from './screen-index';
 import { translate } from '../../i18n/i18n';
@@ -41,6 +41,7 @@ function indexOf(previewed: boolean) {
     facing: [0, 0, 1],
     laid: null,
     wrapped: null,
+    shadows: 1,
   });
 }
 
@@ -62,6 +63,7 @@ describe('paintSketch', () => {
       facing: [0, 0, 1],
       laid: null,
       wrapped: null,
+      shadows: 1,
     });
     expect(index.snapPoints).toEqual([{ offered, turn: 0, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
   });
@@ -85,6 +87,7 @@ describe('paintSketch', () => {
       facing: [0, 0, 1],
       laid: null,
       wrapped: null,
+      shadows: 1,
     });
     expect(index.snapPoints).toEqual([{ offered, turn: 0, screen: { x: 10, y: 4 }, position: [3, 4, 0] }]);
   });
@@ -128,6 +131,7 @@ describe('paintSketch', () => {
           facing: [0, 0, 1],
           laid: null,
           wrapped: null,
+          shadows: 1,
         }),
       ).not.toThrow();
     }
@@ -174,6 +178,7 @@ describe('the labels of constraints', () => {
       facing: [0, 0, 1],
       laid: null,
       wrapped: null,
+      shadows: 1,
     });
     expect(labels.map((label) => label.constraint)).toEqual([13, 14, 15, 16]);
     for (const [i, a] of labels.entries()) {
@@ -216,6 +221,7 @@ describe('a distance ratio', () => {
         facing: [0, 0, 1],
         laid: null,
         wrapped: null,
+        shadows: 1,
       },
     );
     expect(texts).toContain(translate('en', 'dimension.ratio', { value: 0.5 }));
@@ -273,15 +279,37 @@ function wrappedIndex(place: readonly [number, number, number]) {
       facing: [0, 0, 1],
       laid: LAID_SQUARE,
       wrapped: { wrapping: SQUARE_ABOVE, place, occluded: () => false },
+      shadows: 1,
     },
   );
   return { index, texts };
 }
 
-/** The screen index of the Surface Sketch of the tests, and the texts written. */
-function surfaceIndex() {
+/**
+ * The screen index of the Surface Sketch of the tests with the shadows shown by `shadows`, the texts written and the
+ * opacity each was written and each square of a point drawn at, by the transparency the painter sets and restores.
+ */
+function surfaceIndex(shadows = 1) {
   const texts: string[] = [];
-  const context = silentContext({ measureText: () => ({ width: 0 }), fillText: (text: string) => texts.push(text) });
+  const written: { readonly text: string; readonly alpha: number }[] = [];
+  const squares: { readonly x: number; readonly y: number; readonly alpha: number }[] = [];
+  const saved: number[] = [];
+  const recorder = {
+    globalAlpha: 1,
+    measureText: () => ({ width: 0 }),
+    fillText(text: string) {
+      texts.push(text);
+      written.push({ text, alpha: recorder.globalAlpha });
+    },
+    fillRect(x: number, y: number) {
+      squares.push({ x, y, alpha: recorder.globalAlpha });
+    },
+    save: () => saved.push(recorder.globalAlpha),
+    restore() {
+      recorder.globalAlpha = saved.pop() ?? 1;
+    },
+  };
+  const context = silentContext(recorder);
   const index = paintSketch(
     { ...OVERLAY, context },
     {
@@ -299,12 +327,31 @@ function surfaceIndex() {
       facing: [0, 0, 1],
       laid: LAID_SQUARE,
       wrapped: null,
+      shadows,
     },
   );
-  return { index, texts };
+  return { index, texts, written, squares };
 }
 
 describe('a Surface Sketch', () => {
+  it('draws the turns beside the main one and what lies on them by the share the shadows are shown', () => {
+    const { index, written, squares } = surfaceIndex(0.25);
+    const label = sketchLabels('en').turn(1);
+    expect(written.find(({ text }) => text === label)?.alpha).toBe(0.25);
+    // The point 2 at x = 10 on the main turn is drawn whole, its copy at x = 50 on the turn +1 faded.
+    const drawn = (turn: number) => {
+      const at = index.points.find((point) => point.name === 2 && point.turn === turn)?.screen;
+      const corner = at && { x: at.x - POINT_SIZE / 2, y: at.y - POINT_SIZE / 2 };
+      return squares.filter(({ x, y }) => x === corner?.x && y === corner.y).map(({ alpha }) => alpha);
+    };
+    expect(drawn(0)).toEqual([1]);
+    expect(drawn(1)).toEqual([0.25]);
+    // Found all the same: the shadows only fade.
+    expect(index.points.filter(({ turn }) => turn === 1)).toEqual(
+      surfaceIndex().index.points.filter(({ turn }) => turn === 1),
+    );
+  });
+
   it('draws every point on every turn shown, moved there, but none beyond the clip of its turn', () => {
     const { points } = surfaceIndex().index;
     const names = TEST_SKETCH.points.map(({ name }) => name);

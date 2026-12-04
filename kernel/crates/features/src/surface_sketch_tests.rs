@@ -1163,3 +1163,189 @@ fn faces_joined_inside_the_main_turn_are_laid_beside_each_other_with_their_edges
         }
     }
 }
+
+/// The point of the flat `p` laid into the plane of the sketch of `placement`.
+fn in_plane(placement: &SurfacePlacement, p: Vec2) -> Vec3 {
+    let frame = placement.frame();
+    frame.origin() + frame.x() * p.x + frame.y() * p.y
+}
+
+/// The stages the tests look at, the ends included.
+const STAGES: [f64; 5] = [0.0, 0.2, 0.5, 0.85, 1.0];
+
+/// Checks the Faces `laid` of `placement` at stages between the Faces and the flat with the turns `turns` (see
+/// [`SurfacePlacement::bent_stage`]): on the Faces at the start, in the plane of the sketch at the end, on every turn
+/// at its place in the flat, and every corner on a turn where the corner of the main turn goes by R_sᵏ.
+fn check_stages(placement: &SurfacePlacement, laid: &crate::LaidFaces, turns: &[i32]) {
+    let start = placement.bent_stage(laid, turns, 0.0);
+    let end = placement.bent_stage(laid, turns, 1.0);
+    let flattening = placement.flattening();
+    let up = placement.frame().z();
+    for (i, face) in laid.faces.iter().enumerate() {
+        for (c, &point) in face.points.iter().enumerate() {
+            // On the Faces within the chord of the mesh, and in the plane of the sketch as the flat.
+            assert!(
+                start.faces[i].points[c].coincides(point, LAID_QUALITY.0),
+                "corner {c} at the start"
+            );
+            assert!(
+                start.faces[i].normals[c].dot(face.normals[c]) > 0.99,
+                "normal {c} at the start"
+            );
+            assert!(
+                end.faces[i].points[c].coincides(in_plane(placement, face.flat[c]), 1e-9),
+                "corner {c} at the end"
+            );
+            assert!(end.faces[i].normals[c].coincides(up, 1e-9), "normal {c} at the end");
+            for (t, &k) in turns.iter().enumerate() {
+                assert!(
+                    start.faces[i].on_turns[t][c].coincides(point, LAID_QUALITY.0),
+                    "turn {k} at the start"
+                );
+                let moved = in_plane(placement, flattening.turns().power(k).apply(face.flat[c]));
+                assert!(
+                    end.faces[i].on_turns[t][c].coincides(moved, 1e-7),
+                    "turn {k} at the end"
+                );
+            }
+        }
+        assert!(end.faces[i].side_normals.iter().all(|n| n.coincides(up, 1e-9)));
+    }
+    let bending = flattening.bending().expect("closed forms");
+    for stage in STAGES {
+        let shown = placement.bent_stage(laid, turns, stage);
+        let bent = bending.at(stage);
+        for (i, face) in laid.faces.iter().enumerate() {
+            let shown = &shown.faces[i];
+            assert_eq!(shown.points.len(), face.points.len());
+            assert_eq!(shown.normals.len(), face.normals.len());
+            assert_eq!(shown.side_normals.len(), face.side_normals.len());
+            assert_eq!(shown.on_turns.len(), turns.len());
+            for (c, &uv) in face.uvs.iter().enumerate() {
+                assert_eq!(shown.points[c], bent.point(face.face, uv));
+                for (t, &k) in turns.iter().enumerate() {
+                    let r = bent.next_turn().expect("the flat goes around").power(k);
+                    assert!(shown.on_turns[t][c].coincides(r.apply_point(shown.points[c]), 1e-12));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_mantle_bends_from_the_cylinder_into_the_plane_of_the_sketch_and_its_turns_beside_it() {
+    let (part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let state = part.state_after(at).expect("computed");
+    let placement = SurfacePlacement::new(state, &resolve_faces(&[mantle], state).expect("resolved"), &origin)
+        .expect("the mantle lies flat");
+    let laid = laid_on(&placement, state);
+    check_stages(&placement, &laid, &[-1, 1]);
+    check_stages(&placement, &laid, &[]);
+}
+
+#[test]
+fn a_lid_a_round_and_a_side_bend_into_the_plane_of_the_sketch_joined() {
+    let (part, at, faces) = rounded_block(1.0);
+    let origin = middle_of(&part, at, &faces[0], 0);
+    let state = part.state_after(at).expect("computed");
+    let placement = SurfacePlacement::new(state, &resolve_faces(&faces, state).expect("resolved"), &origin)
+        .expect("the three Faces lie flat");
+    let laid = laid_on(&placement, state);
+    check_stages(&placement, &laid, &[]);
+    // Corners of two Faces at one point of the flat stay at one point at every stage.
+    for stage in STAGES {
+        let shown = placement.bent_stage(&laid, &[], stage);
+        for (i, a) in laid.faces.iter().enumerate() {
+            for (j, b) in laid.faces.iter().enumerate().skip(i + 1) {
+                for (c, p) in a.flat.iter().enumerate() {
+                    let Some(d) = b.flat.iter().position(|q| q.coincides(*p, LINEAR_RESOLUTION)) else {
+                        continue;
+                    };
+                    let (x, y) = (shown.faces[i].points[c], shown.faces[j].points[d]);
+                    assert!(x.coincides(y, 1e-7), "stage {stage}: {x:?} against {y:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn faces_whose_development_is_computed_move_straight_into_the_flat() {
+    // The mantle of an extruded ellipse: its development is computed.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let ellipse = vec![
+        SketchEdit::AddPoint { position: Vec3::ZERO },
+        SketchEdit::AddPoint {
+            position: Vec3::new(3.0, 0.0, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(0.0, 2.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Ellipse(pm_sketch::EllipseEntity {
+                center: created(0),
+                major: created(1),
+                minor: created(2),
+            }),
+            construction: false,
+        },
+    ];
+    let at = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &ellipse);
+    let at = extrude_with(
+        &mut part,
+        at,
+        ExtrudeExtent::OneSide(EndCondition::Blind(HEIGHT)),
+        false,
+    )
+    .expect("extrudes");
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let state = part.state_after(at).expect("computed");
+    let placement = SurfacePlacement::new(state, &resolve_faces(&[mantle], state).expect("resolved"), &origin)
+        .expect("the mantle lies flat");
+    assert!(!placement.flattening().development(0).is_closed_form());
+    assert!(placement.flattening().bending().is_none());
+    let laid = laid_on(&placement, state);
+    let turns = [-1, 1];
+    let frame = placement.frame();
+    for stage in STAGES {
+        let shown = placement.bent_stage(&laid, &turns, stage);
+        let face = &laid.faces[0];
+        for (c, &point) in face.points.iter().enumerate() {
+            // From the point on the Faces straight to the point in the flat, on every turn to its place there.
+            let straight = |to: Vec3| point * (1.0 - stage) + to * stage;
+            assert!(shown.faces[0].points[c].coincides(straight(in_plane(&placement, face.flat[c])), 1e-12));
+            for (t, &k) in turns.iter().enumerate() {
+                let on_turn = in_plane(&placement, placement.flattening().turns().power(k).apply(face.flat[c]));
+                assert!(shown.faces[0].on_turns[t][c].coincides(straight(on_turn), 1e-12));
+            }
+            // The normal turns from the Face's to the plane's.
+            let normal = shown.faces[0].normals[c];
+            assert!((normal.length() - 1.0).abs() < 1e-12);
+            let expected = (face.normals[c] * (1.0 - stage) + frame.z() * stage)
+                .normalized()
+                .expect("not opposite");
+            assert!(normal.coincides(expected, 1e-12));
+        }
+        assert_eq!(shown.faces[0].side_normals.len(), face.side_normals.len());
+    }
+    // At the start it lies where the laid Faces have it, exactly on their mesh.
+    let start = placement.bent_stage(&laid, &turns, 0.0);
+    assert_eq!(start.faces[0].points, laid.faces[0].points);
+    for (n, m) in start.faces[0].normals.iter().zip(&laid.faces[0].normals) {
+        assert!(n.coincides(*m, 1e-15), "{n:?} against {m:?}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "has no turns")]
+fn faces_that_do_not_go_around_have_no_turns_to_bend_onto() {
+    let (part, at, faces) = rounded_block(1.0);
+    let origin = middle_of(&part, at, &faces[0], 0);
+    let state = part.state_after(at).expect("computed");
+    let placement = SurfacePlacement::new(state, &resolve_faces(&faces, state).expect("resolved"), &origin)
+        .expect("the three Faces lie flat");
+    placement.bent_stage(&laid_on(&placement, state), &[1], 0.5);
+}

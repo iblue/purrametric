@@ -3,7 +3,9 @@
 // A Surface Sketch wrapped lies on its Faces: a point goes where the laid mesh has it on the Faces (see `Wrapping`), a
 // straight piece runs through every triangle it crosses, and what the Faces hide is not drawn. All copies of an object
 // lie alike on the Faces there; each point of it is listed as the copy whose place in the flat lies nearest the
-// pointer's, so that what the pointer finds is the copy on the turn it went to.
+// pointer's, so that what the pointer finds is the copy on the turn it went to. While the Faces move between the model
+// and the flat (Unwrap and Wrap), each turn lies where the stage puts it, and every object is drawn as itself, on the
+// turn it lies on.
 import type { Revived, TurnView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import type { ScreenPoint, Vec3 } from '@purrametric/viewer/api';
@@ -120,7 +122,8 @@ export interface FacesOnScreen {
 
 /**
  * A Surface Sketch wrapped on its Faces `wrapping`, with the turns `turns` shown (the main turn first) and the pointer
- * at `place` in the flat; `screen` shows the Faces.
+ * at `place` in the flat, whose nearest copy every point is listed as; `screen` shows the Faces. Without a place (while
+ * the Faces move, see `Wrapping.staged`) every object is drawn and listed as itself, on the turn it lies on.
  *
  * # Cost
  * Per point asked for: O(turns) lookups in the grid of the laid mesh, an occlusion test and a projection; per straight
@@ -129,7 +132,7 @@ export interface FacesOnScreen {
 export function wrappedProjection(
   wrapping: Wrapping,
   turns: readonly Revived<TurnView>[],
-  place: SketchPosition,
+  place: SketchPosition | null,
   screen: FacesOnScreen,
 ): SketchProjection {
   const clips = new Map(turns.map((turn) => [turn.turn, turn.clip?.map(([x, y]) => ({ x, y })) ?? null]));
@@ -145,15 +148,19 @@ export function wrappedProjection(
         continue;
       }
       const q = offTurn(turn, x);
-      const point = wrapping.onFaces([q[0], q[1]]);
+      const point = wrapping.onFaces([q[0], q[1]], turn.turn);
       if (point !== null) {
         return { turn, q, point };
       }
     }
     return null;
   };
-  /** The turn on which the copy of the point `q` of the main turn lies nearest the pointer. */
-  const nearest = (q: SketchPosition) => nearestTurn(turns, q, place);
+  /**
+   * The turn on which the copy of the point `q` of the main turn is listed, `turn` being the turn it lies on: that
+   * nearest the pointer, or its own without a place of the pointer.
+   */
+  const nearest = (q: SketchPosition, turn: Revived<TurnView>) =>
+    place === null ? turn : nearestTurn(turns, q, place);
   const shown = (point: Vec3) => (screen.occluded(point) ? null : screen.project(point));
   /**
    * The straight piece from `a` to `b` of the flat on the Faces: its runs on every turn it crosses, each point with
@@ -162,7 +169,7 @@ export function wrappedProjection(
   const piece = (a: SketchPosition, b: SketchPosition) => {
     const runs: { readonly turn: Revived<TurnView>; readonly points: WrappedPoint[] }[] = [];
     for (const turn of turns) {
-      for (const run of wrapping.runs(xy(offTurn(turn, a)), xy(offTurn(turn, b)))) {
+      for (const run of wrapping.runs(xy(offTurn(turn, a)), xy(offTurn(turn, b)), turn.turn)) {
         let kept: WrappedPoint[] = [];
         for (const point of run) {
           if (within(turn, lerp(a, b, point.t))) {
@@ -261,7 +268,7 @@ export function wrappedProjection(
           polyline,
           (x, turn, point) => {
             const q = offTurn(turn, x);
-            const to = nearest(q);
+            const to = nearest(q, turn);
             const copy = to.turn - turn.turn;
             const at = shown(point);
             if (current !== null && current.turn !== copy) {
@@ -289,13 +296,13 @@ export function wrappedProjection(
       if (held === null) {
         return [];
       }
-      const to = nearest(held.q);
+      const to = nearest(held.q, held.turn);
       return [{ turn: to.turn - held.turn.turn, screen: shown(held.point), position: onTurn(to, held.q), clip: null }];
     },
     offered: (seen) => {
       const held = holding(seen);
       // Of the copies the kernel offers, the one nearest the pointer, which lies on the turn nearest it.
-      return held !== null && nearest(held.q).turn === held.turn.turn ? shown(held.point) : null;
+      return held !== null && nearest(held.q, held.turn).turn === held.turn.turn ? shown(held.point) : null;
     },
   };
 }

@@ -37,6 +37,11 @@ export interface UiEnvironment {
   confirm(question: string): boolean;
   /** Puts text on the clipboard; resolves whether the browser let it. */
   copyText(text: string): Promise<boolean>;
+  /**
+   * Calls `callback` once, before the page draws its next frame, with the time of that frame in milliseconds (of one
+   * clock for every frame); returns what cancels the call. What moves over several frames is timed by it.
+   */
+  nextFrame(callback: (time: number) => void): () => void;
 }
 
 /** What came of letting the user choose a file. */

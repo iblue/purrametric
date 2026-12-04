@@ -26,6 +26,9 @@
 //! **One-to-one.** The flat must not lie over itself within its reach ([`FlatteningError::Overlaps`]); [`proof`]
 //! proves it.
 
+mod bending;
+#[cfg(test)]
+mod bending_tests;
 mod boundary;
 mod laid;
 mod layout;
@@ -49,6 +52,7 @@ use pm_numerics::{
 
 use crate::{GeometricAlgorithmsPCurve, IntersectionError};
 
+pub use bending::{Bending, BentFlat};
 pub use boundary::FlatCurve;
 pub use laid::LaidMesh;
 pub use layout::{JOIN_PARTS, SWEEP_PARTS};
@@ -657,6 +661,8 @@ pub struct Flattening {
     lanes: Vec<FlatCurve>,
     /// Per join the turn across it ([`Flattening::join_turn`]).
     join_turns: Vec<i32>,
+    /// The origin as given.
+    origin: FlatOrigin,
     /// The curves of the boundary of the main turn in the plane: the images of the lanes that belong to no join.
     boundary: Vec<FlatCurve>,
 }
@@ -716,6 +722,7 @@ impl Flattening {
             extent: layout.extent,
             boxes: layout.boxes,
             join_turns: layout.join_turns,
+            origin,
             lanes,
             boundary,
         };
@@ -731,6 +738,11 @@ impl Flattening {
     /// The joins as given.
     pub fn joins(&self) -> &[FlatJoin] {
         &self.joins
+    }
+
+    /// The origin as given.
+    pub fn origin(&self) -> FlatOrigin {
+        self.origin
     }
 
     /// How the flat goes around.
