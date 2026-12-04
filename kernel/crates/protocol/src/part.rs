@@ -127,8 +127,9 @@ pub enum RequestBody {
         ops: Vec<SketchOp>,
     },
     /// Show what a batch of operations would make of the open sketch, without a step in its history, e.g. the offset
-    /// of Offset Entities while the user chooses its distance. The reply is the sketch with the batch applied; it stays
-    /// shown until `EndSketchPreview`, another preview, an edit, a drag, an undo or a redo of the sketch.
+    /// of Offset Entities while the user chooses its distance. The reply is the sketch with the batch applied, without
+    /// its regions, which follow the pointer as little as those of a drag; it stays shown until `EndSketchPreview`,
+    /// another preview, an edit, a drag, an undo or a redo of the sketch.
     PreviewSketch {
         /// The operations, in order.
         ops: Vec<SketchOp>,

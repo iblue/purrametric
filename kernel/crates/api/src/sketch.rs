@@ -1629,7 +1629,8 @@ pub struct SketchViewParts<'a> {
     pub created: &'a [Vec<Name>],
     /// Whether the sketch is a preview.
     pub previewed: bool,
-    /// Whether to send the regions: not while dragging, where the shape changes with every step.
+    /// Whether to send the regions: not while dragging or previewing, where the shape changes with every step of the
+    /// pointer (in a Surface Sketch they are an imprint into its Faces, which costs about a tenth of a second).
     pub regions: bool,
     /// Whether the sketch's history has a step back.
     pub can_undo: bool,

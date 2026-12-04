@@ -2996,6 +2996,8 @@ fn a_preview_of_the_sketch_is_shown_until_it_ends_and_takes_no_step() {
     let (previewed, _) = sketch(ui.send(RequestBody::PreviewSketch { ops: ops(1.5) }));
     assert_eq!(previewed.derivations.len(), 1);
     assert_eq!(previewed.can_undo, before.can_undo);
+    // A preview follows the pointer as a drag does: without regions, which the edit that commits it brings.
+    assert!(previewed.regions.is_empty());
     // A newer preview replaces the one shown.
     let (replaced, _) = sketch(ui.send(RequestBody::PreviewSketch { ops: ops(3.0) }));
     assert_eq!(replaced.derivations.len(), 1);
@@ -3009,6 +3011,11 @@ fn a_preview_of_the_sketch_is_shown_until_it_ends_and_takes_no_step() {
     let _ = ui.send(RequestBody::PreviewSketch { ops: ops(1.5) });
     let (edited, _) = sketch(ui.send(RequestBody::EditSketch { ops: ops(2.0) }));
     assert_eq!(edited.derivations.len(), 1);
+    assert_eq!(
+        edited.regions.len(),
+        1,
+        "the offset of the end of the block closes a region"
+    );
     assert_eq!(edited.derivations[0].kind, DerivationKindSpec::Offset { distance: 2.0 });
     assert!(edited.can_undo);
     let (undone, _) = sketch(ui.send(RequestBody::UndoSketch));

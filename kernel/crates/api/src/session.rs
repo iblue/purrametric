@@ -496,7 +496,8 @@ impl SessionState {
                 let open = self.open()?;
                 open.dragged = None;
                 open.previewed = Some(sketch);
-                Ok(self.sketch_body(&created, true, false, Vec::new(), writer))
+                // A preview follows the pointer as a drag does: its regions come with the step that commits it.
+                Ok(self.sketch_body(&created, false, false, Vec::new(), writer))
             }
             RequestBody::EndSketchPreview => {
                 self.open()?.previewed = None;
