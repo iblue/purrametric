@@ -13,7 +13,12 @@ curveA: NameId,
 /**
  * The second curve.
  */
-curveB: NameId, } | { "type": "quadrant", 
+curveB: NameId, 
+/**
+ * The turn of the flat of a Surface Sketch on which the second curve passes the point, counted from the turn
+ * of the first; 0 where both meet on one turn, as in every other sketch.
+ */
+turn: number, } | { "type": "quadrant", 
 /**
  * The circle or arc.
  */

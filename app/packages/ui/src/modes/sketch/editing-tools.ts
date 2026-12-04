@@ -1,9 +1,10 @@
 // The tools that work on what exists: selecting and dragging, trimming, splitting, extending, bridging the ends of two
 // curves, inserting a point into a spline, and dimensioning.
 import type { NameId } from '@purrametric/protocol';
-import { named, type Op, type Ref, SketchBatch, type SketchPosition } from '@purrametric/store';
+import { named, type Op, type Ref, SketchBatch, type SketchPosition, turned } from '@purrametric/store';
 import { type ScreenPoint, staysClick, vec3 } from '@purrametric/viewer/api';
 
+import { offTurn } from './flat';
 import {
   type Candidate,
   chooseCandidate,
@@ -21,10 +22,11 @@ import {
   isExtendable,
   isSpline,
   piecesThrough,
+  type Seen,
   type SketchLookup,
   type ViewGeometry,
 } from './sketch-model';
-import type { SketchHit, Snap } from './snap';
+import { type Excluded, NOTHING_EXCLUDED, relativeTo, type SketchHit, type Snap } from './snap';
 import {
   type BridgeEndOptions,
   NO_PREVIEW,
@@ -40,12 +42,12 @@ import {
 } from './tools';
 
 /**
- * What the selection tool pressed: a point or an entity, which a drag moves (from the position it was grabbed at), or
- * a dimension's label, which a drag places.
+ * What the selection tool pressed: a point or an entity as found on its turn, which a drag moves (from the position it
+ * was grabbed at, where it is seen), or a dimension's label, which a drag places.
  */
 type Pressed =
-  | { readonly kind: 'point'; readonly point: NameId; readonly at: ScreenPoint }
-  | { readonly kind: 'curve'; readonly entity: NameId; readonly grab: SketchPosition; readonly at: ScreenPoint }
+  | { readonly kind: 'point'; readonly point: Seen; readonly at: ScreenPoint }
+  | { readonly kind: 'curve'; readonly entity: Seen; readonly grab: SketchPosition; readonly at: ScreenPoint }
   | { readonly kind: 'label'; readonly constraint: NameId; readonly at: ScreenPoint };
 
 /** The state of the selection tool: what is pressed, whether it is being dragged, and where a dragged label is. */
@@ -75,38 +77,46 @@ function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Press
     case 'plane':
       return null;
     case 'point':
-      return lookup.point(hit.name) ? { kind: 'point', point: hit.name, at } : null;
+      return lookup.point(hit.name) ? { kind: 'point', point: { name: hit.name, turn: hit.turn }, at } : null;
     case 'curve':
-      return lookup.entity(hit.name) ? { kind: 'curve', entity: hit.name, grab: hit.position, at } : null;
+      return lookup.entity(hit.name)
+        ? { kind: 'curve', entity: { name: hit.name, turn: hit.turn }, grab: hit.position, at }
+        : null;
   }
 }
 
-/** The batch of what a point let go at a snap means, or none if it means nothing. */
-function letGo(point: NameId, snapped: Snap | null): ToolEffect | null {
-  if (!snapped) {
+/**
+ * The batch of what a point, as found on its turn, let go at a snap means, seen from that turn; none if it means
+ * nothing or the turn is no longer shown.
+ */
+function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): ToolEffect | null {
+  const turn = lookup.turn(point.turn);
+  if (!snapped || !turn) {
     return null;
   }
   const batch = new SketchBatch();
-  snapPoint(point, snapped, batch);
+  snapPoint(point.name, relativeTo(snapped, turn), batch);
   return batch.ops.length > 0 ? send(batch) : null;
 }
 
 /**
- * What a dragged point must not snap to: itself, the entities on it, and the other points of those, which it would
- * collapse them onto.
+ * What a dragged point, as found on its turn, must not snap to: itself and the entities on it, which move with it on
+ * every turn, and on its own turn the other points of those, which it would collapse them onto. Their copies on other
+ * turns lie elsewhere and stay targets: a point let go on the copy of the other end of its line closes a ring.
  */
-function hangingOn(point: NameId, lookup: SketchLookup): ReadonlySet<NameId> {
-  const names = new Set<NameId>([point]);
+function hangingOn({ name: point, turn: on }: Seen, lookup: SketchLookup): Excluded {
+  const moving = new Set<NameId>([point]);
+  const collapsing = new Set<NameId>();
   for (const { name, geometry } of lookup.sketch.entities) {
     const points = entityPoints(geometry);
     if (points.includes(point)) {
-      names.add(name);
+      moving.add(name);
       for (const other of points) {
-        names.add(other);
+        collapsing.add(other);
       }
     }
   }
-  return names;
+  return (name, turn) => moving.has(name) || (turn === on && collapsing.has(name));
 }
 
 /** The effect that lets the user change the value of an existing dimension. */
@@ -185,17 +195,24 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
         switch (pressed.kind) {
           case 'label':
             return { state: { ...next, label: dragging ? position : null }, effects: [] };
+          // A point or an entity found on another turn is moved there: the kernel moves the object itself by as
+          // much, on the main turn.
           case 'point': {
-            const target = event.input.snap?.position ?? position;
-            return { state: next, effects: dragging ? [{ type: 'drag', point: pressed.point, target }] : [] };
-          }
-          case 'curve':
+            const target = context.lookup.fromTurn(pressed.point.turn, event.input.snap?.position ?? position);
             return {
               state: next,
-              effects: dragging
-                ? [{ type: 'dragEntity', entity: pressed.entity, grab: pressed.grab, target: position }]
-                : [],
+              effects: dragging && target ? [{ type: 'drag', point: pressed.point.name, target }] : [],
             };
+          }
+          case 'curve': {
+            const grab = context.lookup.fromTurn(pressed.entity.turn, pressed.grab);
+            const target = context.lookup.fromTurn(pressed.entity.turn, position);
+            return {
+              state: next,
+              effects:
+                dragging && grab && target ? [{ type: 'dragEntity', entity: pressed.entity.name, grab, target }] : [],
+            };
+          }
         }
       }
       case 'up': {
@@ -204,7 +221,7 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
           return { state: RELEASED, effects: [] };
         }
         if (pressed.kind !== 'label') {
-          const relations = pressed.kind === 'point' ? letGo(pressed.point, event.input.snap) : null;
+          const relations = pressed.kind === 'point' ? letGo(pressed.point, event.input.snap, context.lookup) : null;
           return { state: RELEASED, effects: [{ type: 'endDrag' }, ...(relations ? [relations] : [])] };
         }
         const effect = label && moveLabel(pressed.constraint, label, context.lookup);
@@ -228,17 +245,18 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
       : NO_PREVIEW,
   anchor: () => null,
   held: ({ pressed }, lookup) =>
-    pressed?.kind === 'point' ? lookup.position(pressed.point) : pressed?.kind === 'curve' ? pressed.grab : null,
+    pressed?.kind === 'point' ? lookup.seenPosition(pressed.point) : pressed?.kind === 'curve' ? pressed.grab : null,
   labelOf: ({ pressed }, lookup) =>
     pressed?.kind === 'label' ? (lookup.constraint(pressed.constraint)?.dimension?.geometry ?? null) : null,
-  excluded: ({ pressed }, lookup) => (pressed?.kind === 'point' ? hangingOn(pressed.point, lookup) : new Set()),
+  excluded: ({ pressed }, lookup) => (pressed?.kind === 'point' ? hangingOn(pressed.point, lookup) : NOTHING_EXCLUDED),
   // Only a dragged point is placed by what the pointer snaps to.
   marksSnap: ({ pressed, dragging }) => pressed?.kind === 'point' && dragging,
 };
 
 /**
  * A tool that does an operation on the entity of the sketch under the pointer that it takes, at the place of the entity
- * that is clicked (in the sketch's coordinates). An edge of the model is no entity of the sketch.
+ * that is clicked (in the sketch's coordinates; found on another turn, moved back to where it lies on the entity
+ * itself). An edge of the model is no entity of the sketch.
  */
 function pickTool(
   id: SketchToolId,
@@ -254,11 +272,12 @@ function pickTool(
       }
       const hit = event.type === 'down' ? event.input.hit : null;
       const entity = hit?.kind === 'curve' ? context.lookup.entity(hit.name) : null;
-      if (hit?.kind !== 'curve' || !entity || !takes(entity.geometry)) {
+      const position = hit?.kind === 'curve' ? context.lookup.fromTurn(hit.turn, hit.position) : null;
+      if (hit?.kind !== 'curve' || !entity || !takes(entity.geometry) || !position) {
         return { state, effects: [] };
       }
       const batch = new SketchBatch();
-      batch.add(op(named(hit.name), hit.position));
+      batch.add(op(named(hit.name), position));
       return { state, effects: [send(batch)] };
     },
     preview: () => NO_PREVIEW,
@@ -296,7 +315,8 @@ export interface SplitState {
 /**
  * The batch that splits what is under the pointer, or none if there is nothing to split: a curve with two ends at its point
  * nearest to the snapped position, with the relations of the snap but for those with the curve itself, which the split
- * replaces by its pieces; or, at a point of the sketch, every such curve the point lies on.
+ * replaces by its pieces; or, at a point of the sketch, every such curve the point lies on. A curve found on another
+ * turn is split where the curve itself lies, with the snap seen from that turn (see `relativeTo`).
  */
 function splitBatch(hit: SketchHit | null, snapped: Snap | null, lookup: SketchLookup): SketchBatch | null {
   const batch = new SketchBatch();
@@ -306,14 +326,16 @@ function splitBatch(hit: SketchHit | null, snapped: Snap | null, lookup: SketchL
     }
   } else if (hit?.kind === 'curve') {
     const entity = lookup.entity(hit.name);
-    if (entity && hasTwoEnds(entity.geometry)) {
-      const position = snapped?.position ?? hit.position;
+    const turn = lookup.turn(hit.turn);
+    if (entity && hasTwoEnds(entity.geometry) && turn) {
+      const seen = snapped && relativeTo(snapped, turn);
+      const position = seen?.position ?? offTurn(turn, hit.position);
       const between = batch.add(
         { type: 'split', entity: named(hit.name), at: { type: 'nearest', position } },
         SPLIT_PIECES,
       );
-      if (snapped) {
-        relate(between, snapped, batch, hit.name);
+      if (seen) {
+        relate(between, seen, batch, hit.name);
       }
     }
   }
@@ -385,25 +407,27 @@ export const FILLET_TOOL: SketchTool<FilletState> = {
   marksSnap: ({ corner }) => corner,
 };
 
-/** An end of a curve of the sketch. */
+/** An end of a curve of the sketch, as found on a turn (see `Seen`). */
 interface PickedEnd {
   readonly entity: NameId;
   /** The point at that end. */
   readonly end: NameId;
+  /** The turn the curve is found on. */
+  readonly turn: number;
 }
 
-/** The state of the extend tool: the end to extend, and what the pointer says to extend it to. */
+/** The state of the extend tool: the end to extend, and what the pointer says to extend it to, as found on its turn. */
 export interface ExtendState {
   readonly picked: PickedEnd | null;
-  readonly target: NameId | null;
+  readonly target: Seen | null;
 }
 
 const NO_END: ExtendState = { picked: null, target: null };
 
 /**
- * The end of a curve of the sketch of a kind `takes` that is meant under the pointer (see `curveEnds`): of a curve hit
- * its end nearer to where it is hit; at a point of the sketch that of the only such curve that ends there. None if no
- * end is meant.
+ * The end of a curve of the sketch of a kind `takes` that is meant under the pointer (see `curveEnds`), on the turn it
+ * is found on: of a curve hit its end nearer to where it is hit; at a point of the sketch that of the only such curve
+ * that ends there. None if no end is meant.
  *
  * # Cost
  * O(entities) for a point, O(1) for a curve.
@@ -417,7 +441,7 @@ function pickedEnd(
   if (hit?.kind === 'point') {
     const ending = lookup.sketch.entities.filter(({ geometry }) => endsOf(geometry)?.includes(hit.name) === true);
     const [entity] = ending;
-    return entity && ending.length === 1 ? { entity: entity.name, end: hit.name } : null;
+    return entity && ending.length === 1 ? { entity: entity.name, end: hit.name, turn: hit.turn } : null;
   }
   if (hit?.kind !== 'curve') {
     return null;
@@ -428,34 +452,43 @@ function pickedEnd(
     return null;
   }
   const distance = (point: NameId) => {
-    const at = lookup.position(point);
+    const at = lookup.seenPosition({ name: point, turn: hit.turn });
     return at ? vec3.length(vec3.sub(at, hit.position)) : Infinity;
   };
   const [start, end] = ends;
-  return { entity: hit.name, end: distance(start) < distance(end) ? start : end };
+  return { entity: hit.name, end: distance(start) < distance(end) ? start : end, turn: hit.turn };
 }
 
 /**
- * What the pointer says to extend to: another curve, of the sketch or of the model before it. The end itself, which the
- * preview puts on the target under the pointer, leaves what it was extended to.
+ * What the pointer says to extend to, as found on its turn: another curve, of the sketch or of the model before it; the
+ * picked curve on another turn is another curve, its copy there. The end itself, which the preview puts on the target
+ * under the pointer, leaves what it was extended to.
  */
-function extendTarget({ picked, target }: ExtendState, hit: SketchHit | null): NameId | null {
+function extendTarget({ picked, target }: ExtendState, hit: SketchHit | null): Seen | null {
   if (picked === null || hit === null) {
     return null;
   }
   if (hit.kind === 'curve') {
-    return hit.name === picked.entity ? null : hit.name;
+    return hit.name === picked.entity && hit.turn === picked.turn ? null : { name: hit.name, turn: hit.turn };
   }
-  return hit.kind === 'point' && hit.name === picked.end ? target : null;
+  return hit.kind === 'point' && hit.name === picked.end && hit.turn === picked.turn ? target : null;
 }
 
-/** The batch that extends the picked end to the target, or none before both are known. */
+/**
+ * The batch that extends the picked end to the target, or none before both are known. The curve itself is extended,
+ * to the copy of the target that lies to it as the target lies to the picked curve where both are seen.
+ */
 function extendBatch({ picked, target }: ExtendState): SketchBatch | null {
   if (picked === null || target === null) {
     return null;
   }
   const batch = new SketchBatch();
-  batch.add({ type: 'extend', entity: named(picked.entity), end: named(picked.end), target: named(target) });
+  batch.add({
+    type: 'extend',
+    entity: named(picked.entity),
+    end: named(picked.end),
+    target: turned(named(target.name), target.turn - picked.turn),
+  });
   return batch;
 }
 
@@ -498,11 +531,12 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
 };
 
 /**
- * Where a bridge touches a curve of the sketch with two ends: at an end point, or inside it at a place the kernel holds
- * at its fraction of the curve.
+ * Where a bridge touches a curve of the sketch with two ends, as found on its turn (see `Seen`): at an end point, or
+ * inside it at a place the kernel holds at its fraction of the curve, where it is seen.
  */
 export interface BridgeTouch {
   readonly entity: NameId;
+  readonly turn: number;
   readonly contact:
     { readonly type: 'end'; readonly point: NameId } | { readonly type: 'near'; readonly at: SketchPosition };
 }
@@ -525,19 +559,28 @@ const NO_BRIDGE: BridgeState = { first: null, second: null };
 function touched(hit: SketchHit | null, lookup: SketchLookup): BridgeTouch | null {
   if (hit?.kind === 'point') {
     const end = pickedEnd(hit, lookup, hasTwoEnds);
-    return end ? { entity: end.entity, contact: { type: 'end', point: end.end } } : null;
+    return end ? { entity: end.entity, turn: end.turn, contact: { type: 'end', point: end.end } } : null;
   }
   if (hit?.kind !== 'curve') {
     return null;
   }
   const geometry = lookup.entity(hit.name)?.geometry;
-  return geometry && hasTwoEnds(geometry) ? { entity: hit.name, contact: { type: 'near', at: hit.position } } : null;
+  return geometry && hasTwoEnds(geometry)
+    ? { entity: hit.name, turn: hit.turn, contact: { type: 'near', at: hit.position } }
+    : null;
 }
 
-/** Whether two contacts are the same end of the same curve; two places inside a curve are never the same. */
+/**
+ * Whether two contacts are the same end of the same curve on the same turn; two places inside a curve are never the
+ * same, and an end and its copy on another turn lie apart.
+ */
 function sameEnd(a: BridgeTouch, b: BridgeTouch): boolean {
   return (
-    a.entity === b.entity && a.contact.type === 'end' && b.contact.type === 'end' && a.contact.point === b.contact.point
+    a.entity === b.entity &&
+    a.turn === b.turn &&
+    a.contact.type === 'end' &&
+    b.contact.type === 'end' &&
+    a.contact.point === b.contact.point
   );
 }
 
@@ -550,13 +593,16 @@ function secondTouch(first: BridgeTouch | null, hit: SketchHit | null, lookup: S
   return touch && !sameEnd(touch, first) ? touch : null;
 }
 
-/** A contact of a bridge with the options of the page for it, as the operation takes it. */
-function bridgeEndSpec({ entity, contact }: BridgeTouch, { continuity, tension, flip }: BridgeEndOptions) {
+/**
+ * A contact of a bridge with the options of the page for it, as the operation takes it: with the copy of the curve on
+ * its turn, so that the bridge lies where it is drawn.
+ */
+function bridgeEndSpec({ entity, turn, contact }: BridgeTouch, { continuity, tension, flip }: BridgeEndOptions) {
   return {
-    curve: named(entity),
+    curve: turned(named(entity), turn),
     contact:
       contact.type === 'end'
-        ? { type: 'end' as const, point: named(contact.point) }
+        ? { type: 'end' as const, point: turned(named(contact.point), turn) }
         : { type: 'near' as const, position: [...contact.at] as [number, number, number], flip },
     continuity,
     tension,

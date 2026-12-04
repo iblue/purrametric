@@ -238,22 +238,25 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     return screen;
   };
 
-  /** What the pointer is over, as something to remember: a point, or a line of the sketch or of the model. */
+  /**
+   * What the pointer is over, as something to remember on the turn it is found on: a point, or a line of the sketch or
+   * of the model.
+   */
   const touched = (hit: SketchHit | null, open: Revived<SketchView>, toSketch: ToSketch): Touched | null => {
     const known = lookupOf(open);
     if (hit?.kind === 'point') {
-      const position = known.position(hit.name) ?? modelPickPosition(hit.name, toSketch, open);
-      return position && { kind: 'point', name: hit.name, position };
+      const position = known.seenPosition(hit) ?? modelPickPosition(hit.name, toSketch, open);
+      return position && { kind: 'point', name: hit.name, turn: hit.turn, position };
     }
     if (hit?.kind !== 'curve') {
       return null;
     }
     if (known.entity(hit.name)?.geometry.type === 'line') {
       // The direction of a line of the sketch is read again when it is used.
-      return { kind: 'line', name: hit.name, direction: X_DIRECTION };
+      return { kind: 'line', name: hit.name, turn: hit.turn, direction: X_DIRECTION };
     }
     const direction = outsideDirection(hit.name, known, toSketch);
-    return direction && { kind: 'line', name: hit.name, direction };
+    return direction && { kind: 'line', name: hit.name, turn: hit.turn, direction };
   };
 
   /** The unit direction of a line outside the sketch in its plane, or none for another object. */
@@ -296,14 +299,14 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     const lineFrom = tool.lineFrom();
     const anchor = tool.anchor();
     const outside = outsideCurves(known, toSketchOf(open));
-    const remembered = memory.points.flatMap(({ name, position }) => {
-      const now = known.position(name) ?? (known.outside(name) ? position : null);
-      return now ? [{ name, position: now }] : [];
+    const remembered = memory.points.flatMap((point) => {
+      const now = known.seenPosition(point) ?? (known.outside(point.name) ? point.position : null);
+      return now ? [{ name: point.name, turn: point.turn, position: now }] : [];
     });
     return {
       suppressed: pointer.suppressSnap,
       excluded: tool.excluded(known),
-      alignWith: originShown ? [{ name: known.origin, position: [0, 0, 0] }, ...remembered] : remembered,
+      alignWith: originShown ? [{ name: known.origin, turn: 0, position: [0, 0, 0] }, ...remembered] : remembered,
       directions:
         lineFrom && anchor
           ? [

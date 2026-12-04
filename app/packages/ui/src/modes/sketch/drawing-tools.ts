@@ -5,8 +5,7 @@
 // entity or the shape the kernel constructs from them, and the relations the snaps implied. The kernel previews that
 // batch at every position of the pointer and applies it on the last click, so that what the tool shows is what it
 // creates; only the rubber bands between clicks are the tool's own.
-import type { NameId } from '@purrametric/protocol';
-import { named, type Ref, resolveRef, SketchBatch, type SketchPosition } from '@purrametric/store';
+import { named, type Ref, resolveRef, SketchBatch, type SketchPosition, turned } from '@purrametric/store';
 
 import { leavingCurves, leavingPoint, type Leaving } from './guides';
 import { dot, norm, onPlane, type Planar, signedAngle, sub, X_DIRECTION } from './planar';
@@ -16,10 +15,11 @@ import {
   controlPointDegree,
   mostControlPoints,
   OPEN_SPLINE_POINTS,
+  seenOf,
   selectedText,
 } from './sketch-model';
-import type { OpConstraint, OpGeometry, OpShape } from './sketch-model';
-import { type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
+import type { OpConstraint, OpGeometry, OpShape, Seen } from './sketch-model';
+import { excludingPointOf, offeredCurves, type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
 import {
   NO_PREVIEW,
   pointRef,
@@ -73,29 +73,31 @@ export interface LineState {
   readonly start: LineStart | null;
 }
 
-/** The existing point a line starts at, if it starts at one whose name is known already. */
-function startPoint(start: LineStart): NameId | null {
+/** The existing point a line starts at, as found on its turn, if it starts at one whose name is known already. */
+function startPoint(start: LineStart): Seen | null {
   if (start.kind === 'point') {
-    return start.ref.type === 'name' ? start.ref.name : null;
+    return seenOf(start.ref);
   }
-  return start.snap.target.kind === 'point' ? start.snap.target.point : null;
+  const { target } = start.snap;
+  return target.kind === 'point' ? { name: target.point, turn: target.turn } : null;
 }
 
-/** The curves a line's start lies on by what it snapped to; a point that exists tells it by its constraints. */
-function startCurves(start: LineStart): readonly NameId[] {
+/**
+ * The curves a line's start lies on by what it snapped to, as found on their turns; a point that exists tells it by its
+ * constraints.
+ */
+function startCurves(start: LineStart): readonly Seen[] {
   if (start.kind !== 'snap') {
     return [];
   }
   const { target } = start.snap;
   switch (target.kind) {
     case 'curve':
-      return [target.curve];
+      return [{ name: target.curve, turn: target.turn }];
     case 'midpoint':
-      return [target.line];
+      return [{ name: target.line, turn: target.turn }];
     case 'offered':
-      return target.offered.type === 'intersection'
-        ? [target.offered.curveA, target.offered.curveB]
-        : [target.offered.curve];
+      return offeredCurves(target.offered, target.turn);
     case 'point':
     case 'free':
       return [];
@@ -498,7 +500,7 @@ export const ARC_TOOL: SketchTool<ArcState> = {
     return { ...NO_PREVIEW, segments: [[state.center.position, (state.start ?? cursor).position]] };
   },
   anchor: () => null,
-  excluded: ({ start }) => new Set(start?.target.kind === 'point' ? [start.target.point] : []),
+  excluded: ({ start }) => excludingPointOf(start),
   // With its centre and start placed its radius is fixed: its end can only lie on that circle.
   snapScope: ({ center, start }) =>
     center && start
@@ -522,7 +524,7 @@ const NO_TANGENT_ARC: TangentArcState = { start: null, leaving: null };
 function leavingFrom(start: Snap, context: ToolContext): Leaving | null {
   const { target, position } = start;
   if (target.kind === 'point') {
-    return leavingPoint(target.point, context.lookup, context.outside);
+    return leavingPoint({ name: target.point, turn: target.turn }, context.lookup, context.outside);
   }
   // The centre of an edge lies on no curve; everything else names the curves it lies on.
   if (target.kind === 'offered' && target.offered.type === 'center') {
@@ -547,7 +549,8 @@ function tangentArcDraft({ start, leaving }: TangentArcState, cursor: Snap, cont
     { type: 'tangentArc', start: from, end: to, tangent: forward ? [x, y, 0] : [-x, -y, 0] },
     context,
   );
-  batch.add({ type: 'addConstraint', constraint: { type: 'tangent', curveA: arc, curveB: named(leaving.curve) } });
+  const curveB = turned(named(leaving.curve), leaving.turn);
+  batch.add({ type: 'addConstraint', constraint: { type: 'tangent', curveA: arc, curveB } });
   return batch;
 }
 
@@ -581,7 +584,7 @@ export const TANGENT_ARC_TOOL: SketchTool<TangentArcState> = {
   draft: tangentArcDraft,
   preview: () => NO_PREVIEW,
   anchor: () => null,
-  excluded: ({ start }) => new Set(start?.target.kind === 'point' ? [start.target.point] : []),
+  excluded: ({ start }) => excludingPointOf(start),
 };
 
 /**

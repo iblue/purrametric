@@ -2,12 +2,16 @@
 // those of the lines the pointer touched. Each says which relation following it makes; the kernel then solves that.
 // And the paths that go on from the ends of lines and arcs, which pull at the pointer in every tool.
 // Reading a direction off two positions is how the pointer is pulled, not a decision about the model.
-import type { NameId } from '@purrametric/protocol';
+//
+// In a Surface Sketch the curves lie on every turn of the flat: on turn k a direction or a path is that of the main
+// turn moved by the motion of the turn, and the relation it makes names the copy on turn k.
+import type { NameId, Revived, TurnView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import { nearestOnSegment, type ScreenPoint } from '@purrametric/viewer/api';
 
+import { offTurn, onTurn, turnedDirection } from './flat';
 import { dot, onPlane, type Planar, sub, unit, X_DIRECTION } from './planar';
-import type { SketchLookup, ViewGeometry } from './sketch-model';
+import type { Seen, SketchLookup, ViewGeometry } from './sketch-model';
 import type { ScreenCurve } from './screen-index';
 import type { Direction, PathRay } from './snap';
 import type { RememberedLine } from './snap-memory';
@@ -29,12 +33,20 @@ function lineDirection(geometry: ViewGeometry | undefined, lookup: SketchLookup)
   return start && end ? unit(sub(onPlane(end), onPlane(start)), X_DIRECTION) : null;
 }
 
-/** The directions along and across a line, with the relations that follow them. */
+/** The directions along and across a line of the main turn, with the relations that follow them. */
 function alongAndAcross(curve: NameId, direction: Planar): readonly Direction[] {
   return [
-    { inference: { kind: 'parallel', curve }, direction },
-    { inference: { kind: 'perpendicular', curve }, direction: [-direction[1], direction[0]] },
+    { inference: { kind: 'parallel', curve, turn: 0 }, direction },
+    { inference: { kind: 'perpendicular', curve, turn: 0 }, direction: [-direction[1], direction[0]] },
   ];
+}
+
+/** The directions of the main turn as they run on the turn `turn`, following the copies of their curves there. */
+function directionsOnTurn(directions: readonly Direction[], turn: Revived<TurnView>): readonly Direction[] {
+  return directions.map(({ inference, direction }) => ({
+    inference: 'curve' in inference ? { ...inference, turn: inference.turn + turn.turn } : inference,
+    direction: turnedDirection(turn, direction),
+  }));
 }
 
 /** What the lookup of a sketch does not hold of the curves outside it, as far as they tell. */
@@ -48,27 +60,39 @@ export interface OutsideCurves {
 /** Nothing known outside the sketch. */
 export const NO_OUTSIDE_CURVES: OutsideCurves = { center: () => null, direction: () => null };
 
-/** The direction of the tangent at a point of a circle around a centre, as a guide runs both ways. */
+/** The direction of the tangent at a point of a circle of the main turn around a centre, as a guide runs both ways. */
 function tangentDirection(curve: NameId, at: SketchPosition, center: SketchPosition): Direction {
   const radial = unit(sub(onPlane(at), onPlane(center)), X_DIRECTION);
-  return { inference: { kind: 'tangent', curve }, direction: [-radial[1], radial[0]] };
+  return { inference: { kind: 'tangent', curve, turn: 0 }, direction: [-radial[1], radial[0]] };
 }
 
 /**
- * The directions a line can leave a position on a curve in: the tangent of a circle or an arc there, along and across a
- * line; of the sketch or outside it. An ellipse offers none, as it takes no such relation.
+ * The directions a line can leave a position on a curve in, as found on its turn: the tangent of a circle or an arc
+ * there, along and across a line; of the sketch or outside it. An ellipse offers none, as it takes no such relation,
+ * and neither does a turn that is not shown.
  *
  * # Preconditions
- * `at` lies on the curve.
+ * `at` lies on the curve as it lies on its turn.
  *
  * # Cost
  * O(1).
  */
 export function directionsOn(
-  curve: NameId,
+  curve: Seen,
   at: SketchPosition,
   lookup: SketchLookup,
   outside: OutsideCurves = NO_OUTSIDE_CURVES,
+): readonly Direction[] {
+  const turn = lookup.turn(curve.turn);
+  return turn ? directionsOnTurn(directionsOnMain(curve.name, offTurn(turn, at), lookup, outside), turn) : [];
+}
+
+/** `directionsOn` for a curve of the main turn. */
+function directionsOnMain(
+  curve: NameId,
+  at: SketchPosition,
+  lookup: SketchLookup,
+  outside: OutsideCurves,
 ): readonly Direction[] {
   const geometry = lookup.entity(curve)?.geometry;
   if (geometry?.type === 'line') {
@@ -89,55 +113,72 @@ export function directionsOn(
 }
 
 /**
- * The directions a line can leave an existing point in: along and across the lines at the point (the previous segment
- * of a chain among them), along the tangent of the arcs that end there, and those of the curves a `PointOnCurve` keeps
- * the point on.
+ * The directions a line can leave an existing point in, as found on its turn: along and across the lines at the point
+ * (the previous segment of a chain among them), along the tangent of the arcs that end there, and those of the curves a
+ * `PointOnCurve` keeps the point on. None on a turn that is not shown.
  *
  * # Preconditions
- * `point` is a point of the sketch `lookup` holds.
+ * `point` names a point of the sketch `lookup` holds.
  *
  * # Cost
  * O(entities + constraints).
  */
 export function directionsAt(
-  point: NameId,
+  point: Seen,
   lookup: SketchLookup,
   outside: OutsideCurves = NO_OUTSIDE_CURVES,
 ): readonly Direction[] {
-  const at = lookup.position(point);
-  if (!at) {
+  const at = lookup.position(point.name);
+  const turn = lookup.turn(point.turn);
+  if (!at || !turn) {
     return [];
   }
   const directions: Direction[] = [];
   for (const { name, geometry } of lookup.sketch.entities) {
     const ends =
-      (geometry.type === 'line' || geometry.type === 'arc') && (geometry.start === point || geometry.end === point);
+      (geometry.type === 'line' || geometry.type === 'arc') &&
+      (geometry.start === point.name || geometry.end === point.name);
     if (ends) {
-      directions.push(...directionsOn(name, at, lookup, outside));
+      directions.push(...directionsOnMain(name, at, lookup, outside));
     }
   }
   for (const { constraint } of lookup.sketch.constraints) {
-    if (constraint.type === 'pointOnCurve' && constraint.point === point) {
-      directions.push(...directionsOn(constraint.curve, at, lookup, outside));
+    if (constraint.type === 'pointOnCurve' && constraint.point === point.name) {
+      directions.push(...directionsOnMain(constraint.curve, at, lookup, outside));
     }
   }
-  return directions;
+  return directionsOnTurn(directions, turn);
 }
 
 /**
- * The paths that go on from the ends of the lines and arcs of a sketch: the straight extension of a line beyond each
- * end, the tangent at each end of an arc away from the arc. What a preview shows offers none: the pointer would snap to
- * what it is about to create.
+ * The paths that go on from the ends of the lines and arcs of a sketch, on every turn shown: the straight extension of
+ * a line beyond each end, the tangent at each end of an arc away from the arc. What a preview shows offers none: the
+ * pointer would snap to what it is about to create. The copies the kernel made offer none of their own: they lie where
+ * the paths of their originals on other turns lie.
  *
  * # Cost
- * O(entities).
+ * O(entities · turns shown).
  */
 export function pathsOf(lookup: SketchLookup): readonly PathRay[] {
+  const main = pathsOfMain(lookup);
+  return lookup.turns.flatMap((turn) =>
+    main.map(({ curve, straight, origin, direction }) => ({
+      curve,
+      turn: turn.turn,
+      straight,
+      origin: onTurn(turn, origin),
+      direction: turnedDirection(turn, direction),
+    })),
+  );
+}
+
+/** `pathsOf` on the main turn. */
+function pathsOfMain(lookup: SketchLookup): readonly PathRay[] {
   const { sketch } = lookup;
   const previewed = new Set(sketch.previewed ? sketch.created.flat() : []);
   const paths: PathRay[] = [];
-  for (const { name, geometry } of sketch.entities) {
-    if (previewed.has(name)) {
+  for (const { name, geometry, copy } of sketch.entities) {
+    if (previewed.has(name) || copy !== null) {
       continue;
     }
     if (geometry.type === 'line') {
@@ -146,8 +187,8 @@ export function pathsOf(lookup: SketchLookup): readonly PathRay[] {
       const end = lookup.position(geometry.end);
       if (along && start && end) {
         paths.push(
-          { curve: name, straight: true, origin: end, direction: along },
-          { curve: name, straight: true, origin: start, direction: [-along[0], -along[1]] },
+          { curve: name, turn: 0, straight: true, origin: end, direction: along },
+          { curve: name, turn: 0, straight: true, origin: start, direction: [-along[0], -along[1]] },
         );
       }
     } else if (geometry.type === 'arc') {
@@ -161,6 +202,7 @@ export function pathsOf(lookup: SketchLookup): readonly PathRay[] {
           const away = dot(direction, sub(onPlane(mid), onPlane(origin))) > 0;
           paths.push({
             curve: name,
+            turn: 0,
             straight: false,
             origin,
             direction: away ? [-direction[0], -direction[1]] : direction,
@@ -176,6 +218,8 @@ export function pathsOf(lookup: SketchLookup): readonly PathRay[] {
 export interface Leaving {
   /** The curve it is tangent to. */
   readonly curve: NameId;
+  /** The turn the curve is found on (see `Seen`). */
+  readonly turn: number;
   /** The unit direction of the tangent. */
   readonly direction: Planar;
   /** Whether it leaves in this direction whatever its end, away from the curve that ends here; else either way. */
@@ -186,15 +230,16 @@ export interface Leaving {
 function leavingOn(directions: readonly Direction[]): Leaving | null {
   for (const { inference, direction } of directions) {
     if (inference.kind === 'tangent' || inference.kind === 'parallel') {
-      return { curve: inference.curve, direction, fixed: false };
+      return { curve: inference.curve, turn: inference.turn, direction, fixed: false };
     }
   }
   return null;
 }
 
 /**
- * How an arc leaves an existing point: on the path from the end of a line or an arc that ends there; else along a curve
- * a `PointOnCurve` keeps the point on; none if the point lies on no curve the arc could be tangent to.
+ * How an arc leaves an existing point, as found on its turn: on the path from the end of a line or an arc that ends
+ * there; else along a curve a `PointOnCurve` keeps the point on; none if the point lies on no curve the arc could be
+ * tangent to, or on a turn that is not shown.
  *
  * # Preconditions
  * None; a point of no sketch has no curve.
@@ -202,14 +247,21 @@ function leavingOn(directions: readonly Direction[]): Leaving | null {
  * # Cost
  * O(entities + constraints).
  */
-export function leavingPoint(point: NameId, lookup: SketchLookup, outside: OutsideCurves): Leaving | null {
-  const at = lookup.position(point);
-  if (!at) {
+export function leavingPoint(point: Seen, lookup: SketchLookup, outside: OutsideCurves): Leaving | null {
+  const at = lookup.position(point.name);
+  const turn = lookup.turn(point.turn);
+  if (!at || !turn) {
     return null;
   }
-  const path = pathsOf(lookup).find(({ origin }) => origin[0] === at[0] && origin[1] === at[1]);
+  // The path that starts at the point itself, found where the paths of the main turn start.
+  const path = pathsOfMain(lookup).find(({ origin }) => origin[0] === at[0] && origin[1] === at[1]);
   return path
-    ? { curve: path.curve, direction: path.direction, fixed: true }
+    ? {
+        curve: path.curve,
+        turn: point.turn,
+        direction: turnedDirection(turn, path.direction),
+        fixed: true,
+      }
     : leavingOn(directionsAt(point, lookup, outside));
 }
 
@@ -223,7 +275,7 @@ export function leavingPoint(point: NameId, lookup: SketchLookup, outside: Outsi
  * O(curves).
  */
 export function leavingCurves(
-  curves: readonly NameId[],
+  curves: readonly Seen[],
   at: SketchPosition,
   lookup: SketchLookup,
   outside: OutsideCurves,
@@ -238,8 +290,8 @@ export function leavingCurves(
 }
 
 /**
- * The lines of the sketch nearest to the pointer on the screen, at most `NEAREST_LINES`, nearest first, each with a
- * direction that `directionsOf` reads again. What is not drawn is no candidate.
+ * The lines of the sketch nearest to the pointer on the screen, at most `NEAREST_LINES`, nearest first, each as found
+ * on its turn and with a direction that `directionsOf` reads again. What is not drawn is no candidate.
  *
  * # Cost
  * O(segments of the lines drawn).
@@ -249,8 +301,8 @@ export function nearestLines(
   at: ScreenPoint,
   lookup: SketchLookup,
 ): readonly RememberedLine[] {
-  const found: { readonly name: NameId; readonly distance: number }[] = [];
-  for (const { name, screen } of curves) {
+  const found: { readonly name: NameId; readonly turn: number; readonly distance: number }[] = [];
+  for (const { name, turn, screen } of curves) {
     if (lookup.entity(name)?.geometry.type !== 'line') {
       continue;
     }
@@ -263,26 +315,28 @@ export function nearestLines(
       }
     }
     if (distance !== Infinity) {
-      found.push({ name, distance });
+      found.push({ name, turn, distance });
     }
   }
   return found
     .toSorted((a, b) => a.distance - b.distance)
     .slice(0, NEAREST_LINES)
-    .map(({ name }) => ({ name, direction: X_DIRECTION }));
+    .map(({ name, turn }) => ({ name, turn, direction: X_DIRECTION }));
 }
 
 /**
- * The directions of the lines the pointer touched: of a line of the sketch as it lies now, of a line outside the
- * sketch as remembered; a line that is gone offers none.
+ * The directions of the lines the pointer touched, each on the turn it was found on: of a line of the sketch as it
+ * lies now, of a line outside the sketch as remembered; a line that is gone offers none, nor does a turn that is no
+ * longer shown.
  *
  * # Cost
  * O(lines).
  */
 export function directionsOf(lines: readonly RememberedLine[], lookup: SketchLookup): readonly Direction[] {
-  return lines.flatMap(({ name, direction }) => {
+  return lines.flatMap(({ name, turn, direction }) => {
     const entity = lookup.entity(name);
     const now = entity ? lineDirection(entity.geometry, lookup) : lookup.outside(name) ? direction : null;
-    return now ? alongAndAcross(name, now) : [];
+    const shown = lookup.turn(turn);
+    return now && shown ? directionsOnTurn(alongAndAcross(name, now), shown) : [];
   });
 }

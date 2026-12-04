@@ -52,14 +52,14 @@ describe('paintSketch', () => {
       preview: NO_PREVIEW,
       labels: LABELS,
       originShown: true,
-      snapPoints: [{ position: [3, 4, 0], seen: [3, 4, 0], kind: offered }],
+      snapPoints: [{ position: [3, 4, 0], seen: [3, 4, 0], kind: offered, turn: 0 }],
       snap: null,
       grid: null,
       workPlane: null,
       facing: [0, 0, 1],
       laid: null,
     });
-    expect(index.snapPoints).toEqual([{ offered, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
+    expect(index.snapPoints).toEqual([{ offered, turn: 0, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
   });
 
   it('indexes the middle of a curve off the plane where the curve has it, snapping to its image', () => {
@@ -74,37 +74,37 @@ describe('paintSketch', () => {
       preview: NO_PREVIEW,
       labels: LABELS,
       originShown: true,
-      snapPoints: [{ position: [3, 4, 0], seen: [3, 4, 7], kind: offered }],
+      snapPoints: [{ position: [3, 4, 0], seen: [3, 4, 7], kind: offered, turn: 0 }],
       snap: null,
       grid: null,
       workPlane: null,
       facing: [0, 0, 1],
       laid: null,
     });
-    expect(index.snapPoints).toEqual([{ offered, screen: { x: 10, y: 4 }, position: [3, 4, 0] }]);
+    expect(index.snapPoints).toEqual([{ offered, turn: 0, screen: { x: 10, y: 4 }, position: [3, 4, 0] }]);
   });
 
   it('draws every mark of a snap, and a grid, without failing', () => {
     const targets: readonly SnapTarget[] = [
-      { kind: 'point', point: 1 },
-      { kind: 'midpoint', line: 1000 },
-      { kind: 'curve', curve: 1000 },
+      { kind: 'point', point: 1, turn: 0 },
+      { kind: 'midpoint', line: 1000, turn: 0 },
+      { kind: 'curve', curve: 1000, turn: 0 },
       { kind: 'free' },
-      { kind: 'offered', offered: { type: 'intersection', curveA: 1, curveB: 2 } },
-      { kind: 'offered', offered: { type: 'quadrant', curve: 1, axis: 'vertical' } },
-      { kind: 'offered', offered: { type: 'tangent', curve: 1 } },
-      { kind: 'offered', offered: { type: 'foot', curve: 1, round: false } },
-      { kind: 'offered', offered: { type: 'midpoint', curve: 1 } },
-      { kind: 'offered', offered: { type: 'arcMiddle', curve: 1 } },
-      { kind: 'offered', offered: { type: 'center', curve: 1 } },
+      { kind: 'offered', offered: { type: 'intersection', curveA: 1, curveB: 2, turn: 0 }, turn: 0 },
+      { kind: 'offered', offered: { type: 'quadrant', curve: 1, axis: 'vertical' }, turn: 0 },
+      { kind: 'offered', offered: { type: 'tangent', curve: 1 }, turn: 0 },
+      { kind: 'offered', offered: { type: 'foot', curve: 1, round: false }, turn: 0 },
+      { kind: 'offered', offered: { type: 'midpoint', curve: 1 }, turn: 0 },
+      { kind: 'offered', offered: { type: 'arcMiddle', curve: 1 }, turn: 0 },
+      { kind: 'offered', offered: { type: 'center', curve: 1 }, turn: 0 },
     ];
     for (const target of targets) {
       const snap: Snap = {
         position: [1, 1, 0],
         target,
         inference: { kind: 'horizontal' },
-        alignments: [{ axis: 'vertical', point: 1 }],
-        paths: [{ curve: 1000, straight: false }],
+        alignments: [{ axis: 'vertical', point: 1, turn: 0 }],
+        paths: [{ curve: 1000, turn: 0, straight: false }],
         guideOrigins: [[1, 5, 0]],
       };
       expect(() =>

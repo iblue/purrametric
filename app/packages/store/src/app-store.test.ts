@@ -91,7 +91,7 @@ class FakeKernel {
   failSnapPoints = false;
   /** The points to snap to. */
   readonly snapPoints: SnapPointView[] = [
-    { position: [1, 2, 0], seen: [1, 2, 0], kind: { type: 'tangent', curve: 3 } },
+    { position: [1, 2, 0], seen: [1, 2, 0], kind: { type: 'tangent', curve: 3 }, turn: 0 },
   ];
   /** Whether `openPart` opens the content; if not, the kernel refuses it as no part file. */
   opensParts = true;

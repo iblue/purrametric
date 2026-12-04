@@ -1,4 +1,5 @@
 import type { NameId, SplineEndsSpec } from '@purrametric/protocol';
+import { named, turned } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -24,8 +25,19 @@ import {
   splineHandles,
   type ViewConstraint,
   type ViewGeometry,
+  seenOf,
 } from './sketch-model';
-import { FRAME_PLANES, LINE_1, MODEL, SPATIAL_LOOKUP, SPATIAL_SKETCH, TEST_SKETCH } from './sketch.fixture';
+import {
+  FRAME_PLANES,
+  LINE_1,
+  MODEL,
+  ROUND_LOOKUP,
+  SPATIAL_LOOKUP,
+  SPATIAL_SKETCH,
+  SURFACE_LOOKUP,
+  TEST_LOOKUP,
+  TEST_SKETCH,
+} from './sketch.fixture';
 
 describe('constrainedNames', () => {
   it('lists the objects of a relation in the order of its fields', () => {
@@ -401,5 +413,42 @@ describe('a curve entity', () => {
     expect(isCurveEntity(lookup, 8)).toBe(true);
     expect(isCurveEntity(lookup, 11)).toBe(false);
     expect(isCurveEntity(SPATIAL_LOOKUP, FRAME_PLANES.Top)).toBe(false);
+  });
+});
+
+describe('seenOf', () => {
+  it('names an object of the sketch on its turn by its name, its copy by the name of its original', () => {
+    expect(seenOf(named(7))).toEqual({ name: 7, turn: 0 });
+    expect(seenOf(turned(named(7), -2))).toEqual({ name: 7, turn: -2 });
+  });
+
+  it('names nothing a batch creates or a point of a curve, whose name is not known by itself', () => {
+    expect(seenOf({ type: 'created', op: 0, index: 1 })).toBeNull();
+    expect(seenOf(turned({ type: 'created', op: 0, index: 1 }, 1))).toBeNull();
+    expect(seenOf({ type: 'pointOf', curve: 6, role: 'center' })).toBeNull();
+    expect(seenOf({ type: 'pierce', curve: 6, near: 7 })).toBeNull();
+  });
+});
+
+describe('the lookup on the turns of a Surface Sketch', () => {
+  it('places a point where it is seen on a turn, and moves a position seen there back to the main turn', () => {
+    // A quarter turn counterclockwise about the origin one turn on: (10, 0) is seen at (0, 10).
+    const seen = ROUND_LOOKUP.seenPosition({ name: 2, turn: 1 });
+    expect(seen?.map((v) => Math.round(v) + 0)).toEqual([0, 10, 0]);
+    expect(ROUND_LOOKUP.fromTurn(1, [0, 10, 0])?.map((v) => Math.round(v) + 0)).toEqual([10, 0, 0]);
+    expect(SURFACE_LOOKUP.seenPosition({ name: 2, turn: -1 })).toEqual([-30, 0, 0]);
+    expect(SURFACE_LOOKUP.fromTurn(-1, [-30, 0, 0])).toEqual([10, 0, 0]);
+  });
+
+  it('places nothing on a turn that is not shown, nor a point the sketch does not have', () => {
+    expect(ROUND_LOOKUP.seenPosition({ name: 2, turn: 2 })).toBeNull();
+    expect(ROUND_LOOKUP.fromTurn(2, [0, 10, 0])).toBeNull();
+    expect(ROUND_LOOKUP.seenPosition({ name: 9999, turn: 0 })).toBeNull();
+  });
+
+  it('is the identity on the main turn of every sketch', () => {
+    expect(TEST_LOOKUP.seenPosition({ name: 2, turn: 0 })).toEqual(TEST_LOOKUP.position(2));
+    expect(TEST_LOOKUP.fromTurn(0, [3, 4, 5])).toEqual([3, 4, 5]);
+    expect(TEST_LOOKUP.seenPosition({ name: 2, turn: 1 })).toBeNull();
   });
 });

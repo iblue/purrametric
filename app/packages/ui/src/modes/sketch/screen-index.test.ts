@@ -28,13 +28,23 @@ describe('nearest', () => {
 describe('nearestCurve', () => {
   it('takes the nearest curve with its nearest point', () => {
     const index = { ...NO_CURVES, curves: [lineAt(1, 5), lineAt(2, 2)] };
-    expect(nearestCurve(index, { x: 4, y: 0 }, 6)).toEqual({ name: 2, point: { x: 4, y: 2 }, position: null });
+    expect(nearestCurve(index, { x: 4, y: 0 }, 6)).toEqual({
+      curve: lineAt(2, 2),
+      point: { x: 4, y: 2 },
+      position: null,
+    });
     expect(nearestCurve(index, { x: 4, y: 0 }, 1)).toBeNull();
   });
 
   it('takes the first curve at equal distance', () => {
     const index = { ...NO_CURVES, curves: [lineAt(1, 2), lineAt(2, 2)] };
-    expect(nearestCurve(index, { x: 4, y: 0 }, 6)?.name).toBe(1);
+    expect(nearestCurve(index, { x: 4, y: 0 }, 6)?.curve.name).toBe(1);
+  });
+
+  it('finds a curve on the turn it is drawn nearest on, and as itself where its copy lies on it', () => {
+    const copy = { ...lineAt(1, 2), turn: 1 };
+    expect(nearestCurve({ ...NO_CURVES, curves: [lineAt(1, 5), copy] }, { x: 4, y: 0 }, 6)?.curve.turn).toBe(1);
+    expect(nearestCurve({ ...NO_CURVES, curves: [lineAt(1, 2), copy] }, { x: 4, y: 0 }, 6)?.curve.turn).toBe(0);
   });
 });
 

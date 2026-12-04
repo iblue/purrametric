@@ -45,6 +45,11 @@ export interface ScreenMidpoint {
  */
 export interface ScreenSnapPoint {
   readonly offered: Revived<SnapKindView>;
+  /**
+   * The turn of the flat of a Surface Sketch it is offered on: the curves it names are seen on this turn (the second
+   * curve of a crossing on this turn plus the turn of the crossing); 0 in every other sketch.
+   */
+  readonly turn: number;
   readonly screen: ScreenPoint;
   readonly position: SketchPosition;
 }
@@ -98,8 +103,8 @@ export const EMPTY_INDEX: ScreenIndex = {
 };
 
 /**
- * The curve nearest to a screen point within a distance, with the nearest point on it, on the screen and in the
- * sketch's coordinates where the curve's positions are known.
+ * The curve nearest to a screen point within a distance, as drawn on its turn, with the nearest point on it, on the
+ * screen and in the sketch's coordinates where the curve's positions are known; the first at equal distance.
  *
  * # Cost
  * O(segments of all curves).
@@ -108,8 +113,8 @@ export function nearestCurve(
   index: ScreenIndex,
   at: ScreenPoint,
   within: number,
-): { readonly name: NameId; readonly point: ScreenPoint; readonly position: SketchPosition | null } | null {
-  let best: { name: NameId; point: ScreenPoint; position: SketchPosition | null; distance: number } | null = null;
+): { readonly curve: ScreenCurve; readonly point: ScreenPoint; readonly position: SketchPosition | null } | null {
+  let best: { curve: ScreenCurve; point: ScreenPoint; position: SketchPosition | null; distance: number } | null = null;
   for (const curve of index.curves) {
     for (let i = 1; i < curve.screen.length; i++) {
       const a = curve.screen[i - 1];
@@ -126,11 +131,11 @@ export function nearestCurve(
         // it in space.
         const position: SketchPosition | null =
           p && q ? [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), p[2] + t * (q[2] - p[2])] : null;
-        best = { name: curve.name, point, position, distance };
+        best = { curve, point, position, distance };
       }
     }
   }
-  return best && { name: best.name, point: best.point, position: best.position };
+  return best && { curve: best.curve, point: best.point, position: best.position };
 }
 
 /**

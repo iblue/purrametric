@@ -12,9 +12,9 @@ import type {
   SketchView,
   TurnView,
 } from '@purrametric/protocol';
-import type { Op, SketchPosition, ViewObject } from '@purrametric/store';
+import type { Op, Ref, SketchPosition, ViewObject } from '@purrametric/store';
 
-import { turnsShown } from './flat';
+import { offTurn, onTurn, turnsShown } from './flat';
 
 /** The geometry of an entity of the sketch as the kernel sends it, on the names of its points. */
 export type ViewGeometry = Revived<SketchEntityView>['geometry'];
@@ -32,6 +32,32 @@ export type OpShape = Extract<Op, { readonly type: 'addShape' }>['shape'];
 export type OpConstraint = Extract<Op, { readonly type: 'addConstraint' }>['constraint'];
 
 /** The objects of a sketch by name. */
+/**
+ * A point or an entity of the sketch as found on a turn of the flat of a Surface Sketch: the object itself on turn 0,
+ * its copy k turns on on turn k; on turn 0 in every other sketch.
+ */
+export interface Seen {
+  readonly name: NameId;
+  readonly turn: number;
+}
+
+/**
+ * The point or entity of the sketch a reference names, as found on its turn: by its name, on turn 0, or its copy on
+ * another turn by the name of its original; none for a reference to what a batch creates or to a point of the model.
+ */
+export function seenOf(ref: Ref): Seen | null {
+  switch (ref.type) {
+    case 'name':
+      return { name: ref.name, turn: 0 };
+    case 'onTurn':
+      return ref.of.type === 'name' ? { name: ref.of.name, turn: ref.turn } : null;
+    case 'created':
+    case 'pointOf':
+    case 'pierce':
+      return null;
+  }
+}
+
 export interface SketchLookup {
   readonly sketch: Revived<SketchView>;
   point(name: NameId): Revived<SketchPointView> | null;
@@ -54,6 +80,16 @@ export interface SketchLookup {
   readonly turns: readonly Revived<TurnView>[];
   /** The turn `k` if it is shown, or none. */
   turn(k: number): Revived<TurnView> | null;
+  /**
+   * The position of a point as found on its turn, where it is drawn there: its position moved by the motion of the
+   * turn; none if the sketch has no such point or does not show the turn.
+   */
+  seenPosition(point: Seen): SketchPosition | null;
+  /**
+   * A position seen on the turn `turn` moved back to where it lies for the object itself, on the main turn: by the
+   * inverse of the motion of the turn; none if the sketch does not show the turn.
+   */
+  fromTurn(turn: number, position: SketchPosition): SketchPosition | null;
 }
 
 /** No objects outside the sketch. */
@@ -172,6 +208,15 @@ export function lookupSketch(
     outside: (name) => (points.has(name) || entities.has(name) ? null : (outside.get(name) ?? null)),
     turns,
     turn: (k) => byTurn.get(k) ?? null,
+    seenPosition: ({ name, turn }) => {
+      const position = points.get(name)?.position;
+      const shown = byTurn.get(turn);
+      return position && shown ? onTurn(shown, position) : null;
+    },
+    fromTurn: (turn, position) => {
+      const shown = byTurn.get(turn);
+      return shown ? offTurn(shown, position) : null;
+    },
   };
 }
 

@@ -1,6 +1,7 @@
 //! The session: one part, its history for undo and redo, the open sketch with its own history, the names and views
 //! sent so far, and the handling of one request from its JSON to the envelope of its reply.
 
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
@@ -174,6 +175,9 @@ struct OpenSketch {
     /// while a sketch is open, and projecting every curve is the costly part of the question that is asked again at
     /// every click; hiding or showing a sketch meanwhile makes them anew.
     snap_curves: Option<(Vec<Name>, Arc<Vec<SnapCurve>>)>,
+    /// The turns of the flat of a Surface Sketch that the last view of the sketch showed, on which the points to snap to
+    /// are offered, so that they lie on the turns the pointer sees; turn 0 alone for a sketch in a plane or in space.
+    turns_shown: RangeInclusive<i32>,
 }
 
 /// The Faces of an open Surface Sketch: their placement, which places the sketch, and the Faces laid into the flat for
@@ -651,7 +655,7 @@ impl SessionState {
                         curves
                     }
                 };
-                let points = snap_point_views(sketch, &outside, *anchor, &mut self.names)?;
+                let points = snap_point_views(sketch, &outside, *anchor, open.turns_shown.clone(), &mut self.names)?;
                 Ok(ReplyBody::SnapPoints { points })
             }
             RequestBody::AddFont { name, data } => {
@@ -939,6 +943,7 @@ impl SessionState {
             input: base.clone(),
             faces,
             snap_curves: None,
+            turns_shown: 0..=0,
         });
         let base = self.base.update(
             &base,
@@ -979,8 +984,16 @@ impl SessionState {
                 .as_ref()
                 .map(|faces| (&*faces.placement, laid.then_some(&*faces.laid))),
         };
+        let sketch = sketch_view(open.shown(), parts, &mut self.names, writer);
+        // The view lists the turns it shows in order, a range of them.
+        let shown = sketch.surface.as_ref().map(|surface| &surface.turns);
+        self.sketch.as_mut().expect("a sketch is open").turns_shown =
+            match shown.map(|turns| (turns.first(), turns.last())) {
+                Some((Some(first), Some(last))) => first.turn..=last.turn,
+                _ => 0..=0,
+            };
         ReplyBody::Sketch {
-            sketch: Box::new(sketch_view(open.shown(), parts, &mut self.names, writer)),
+            sketch: Box::new(sketch),
             views,
         }
     }

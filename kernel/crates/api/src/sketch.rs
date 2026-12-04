@@ -6,6 +6,7 @@
 //! in a model view at the quality its request asks for, in the open sketch at the default ([`default_quality`]).
 
 use std::convert::Infallible;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
@@ -28,7 +29,7 @@ use pm_protocol::sketch::{
     DimensionGeometryView, DimensionView, EntitySpec, FrameView, LaidFaceView, LaidFacesView, RegionView, ShapeSpec,
     SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef,
     SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec,
-    SurfaceSketchView, TurnCopyView, TurnView,
+    SurfaceSketchView, TurnCopyView, TurnView, TurnedRef,
 };
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, Derivation,
@@ -195,7 +196,12 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
     let mut found: Vec<Outside> = Vec::new();
     for (reference, kind) in references {
         let used = match reference {
-            WireRef::Name { name } | WireRef::PointOf { curve: name, .. } | WireRef::OnTurn { name, .. } => {
+            WireRef::Name { name }
+            | WireRef::PointOf { curve: name, .. }
+            | WireRef::OnTurn {
+                of: TurnedRef::Name { name } | TurnedRef::PointOf { curve: name, .. },
+                ..
+            } => {
                 let name = known(name, names)?;
                 sketch.object(&name).is_err().then_some(Outside::Object(name, kind))
             }
@@ -203,7 +209,11 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
                 curve: known(curve, names)?,
                 near: known(near, names)?,
             }),
-            WireRef::Created { .. } => None,
+            WireRef::Created { .. }
+            | WireRef::OnTurn {
+                of: TurnedRef::Created { .. },
+                ..
+            } => None,
         };
         found.extend(used.filter(|used| !found.contains(used)));
     }
@@ -539,8 +549,12 @@ impl<'a> Translation<'a> {
                     .expect("every pierce of the batch was resolved at its front");
                 Ok(point.clone())
             }
-            WireRef::OnTurn { name, turn } => Ok(SketchRef::OnTurn {
-                of: Box::new(self.named(known(name, self.names)?, DerivationKind::Convert)?),
+            WireRef::OnTurn { of, turn } => Ok(SketchRef::OnTurn {
+                of: Box::new(match of {
+                    TurnedRef::Name { name } => self.named(known(name, self.names)?, DerivationKind::Convert)?,
+                    TurnedRef::Created { op, index } => self.reference(&WireRef::Created { op, index }, at, ops)?,
+                    TurnedRef::PointOf { curve, role } => self.point_of(known(curve, self.names)?, role)?,
+                }),
                 turn,
             }),
         }
@@ -888,6 +902,8 @@ pub fn dimension_candidates(
 /// - `sketch`: the current state of the sketch's history.
 /// - `outside`: the curves of the model before the sketch, projected into its plane.
 /// - `anchor`: where a line being drawn starts, if one is.
+/// - `shown`: the turns of the flat of a Surface Sketch that the last view of it showed, on which the points are
+///   offered; turn 0 alone for a sketch in a plane.
 /// - `names`: the session's names, which get the names of the curves.
 ///
 /// # Returns
@@ -902,6 +918,7 @@ pub fn snap_point_views(
     sketch: &Sketch,
     outside: &[SnapCurve],
     anchor: Option<[f64; 3]>,
+    shown: RangeInclusive<i32>,
     names: &mut NameTable,
 ) -> Result<Vec<SnapPointView>, Refusal> {
     if sketch.space() == SketchSpace::Spatial {
@@ -917,16 +934,17 @@ pub fn snap_point_views(
             }
         })
         .transpose()?;
-    let points = snap_points(&sketch.snap_curves(), outside, anchor, sketch.turns()).map_err(Refusal::Sketch)?;
+    let points = snap_points(&sketch.snap_curves(), outside, anchor, sketch.turns(), shown).map_err(Refusal::Sketch)?;
     Ok(points
         .into_iter()
         .map(|point| SnapPointView {
             position: point.position.into(),
             seen: point.seen.into(),
             kind: match point.kind {
-                SnapKind::Intersection { curve_a, curve_b } => SnapKindView::Intersection {
+                SnapKind::Intersection { curve_a, curve_b, turn } => SnapKindView::Intersection {
                     curve_a: names.id(&curve_a),
                     curve_b: names.id(&curve_b),
+                    turn,
                 },
                 SnapKind::Quadrant { curve, axis } => SnapKindView::Quadrant {
                     curve: names.id(&curve),
@@ -952,6 +970,7 @@ pub fn snap_point_views(
                     curve: names.id(&curve),
                 },
             },
+            turn: point.turn,
         })
         .collect())
 }

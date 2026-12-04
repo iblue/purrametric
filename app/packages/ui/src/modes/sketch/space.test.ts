@@ -133,7 +133,7 @@ describe('the snap in space', () => {
 
   it('takes a curve at its point in space under the pointer', () => {
     const snapped = snapInSpace({ x: 100, y: 0 }, index, onPlane, null, NO_MODEL, NO_OPTIONS, noAxis);
-    expect(snapped?.target).toEqual({ kind: 'curve', curve: 5 });
+    expect(snapped?.target).toEqual({ kind: 'curve', curve: 5, turn: 0 });
     expect(snapped?.position).toEqual([100, 0, 5]);
   });
 

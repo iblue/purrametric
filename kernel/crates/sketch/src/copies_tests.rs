@@ -912,23 +912,26 @@ fn a_crossing_with_a_copy_is_a_snap_point_on_both_curves() {
         (Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0)),
         (Vec2::new(TAU + 0.5, 0.0), Vec2::new(TAU + 1.5, 0.0)),
     ]);
-    let points = snap_points(&sketch.snap_curves(), &[], None, sketch.turns()).expect("intersects");
-    let crossings: Vec<(Vec2, Name, Name)> = points
+    let points = snap_points(&sketch.snap_curves(), &[], None, sketch.turns(), 0..=0).expect("intersects");
+    let crossings: Vec<(Vec2, Name, Name, i32)> = points
         .iter()
         .filter_map(|p| match &p.kind {
-            SnapKind::Intersection { curve_a, curve_b } => Some((p.position.xy(), curve_a.clone(), curve_b.clone())),
+            SnapKind::Intersection { curve_a, curve_b, turn } => {
+                Some((p.position.xy(), curve_a.clone(), curve_b.clone(), *turn))
+            }
             _ => None,
         })
         .collect();
     assert_eq!(crossings.len(), 2);
-    let on = |at: Vec2, a: &Name, b: &Name| {
+    let on = |at: Vec2, a: &Name, b: &Name, turn: i32| {
         crossings
             .iter()
-            .any(|(p, x, y)| (*p - at).length() < NEAR && x == a && y == b)
+            .any(|(p, x, y, k)| (*p - at).length() < NEAR && x == a && y == b && *k == turn)
     };
-    assert!(on(Vec2::new(1.0, 0.0), &names[0], &names[1]));
-    assert!(on(Vec2::new(TAU + 1.0, 0.0), &names[1], &names[0]));
+    // The copy of b one turn back crosses a, and the copy of a one turn on crosses b.
+    assert!(on(Vec2::new(1.0, 0.0), &names[0], &names[1], -1));
+    assert!(on(Vec2::new(TAU + 1.0, 0.0), &names[1], &names[0], 1));
     // Without the turns only the flat counts, where they do not cross.
-    let flat = snap_points(&sketch.snap_curves(), &[], None, Turns::None).expect("intersects");
+    let flat = snap_points(&sketch.snap_curves(), &[], None, Turns::None, 0..=0).expect("intersects");
     assert!(!flat.iter().any(|p| matches!(p.kind, SnapKind::Intersection { .. })));
 }

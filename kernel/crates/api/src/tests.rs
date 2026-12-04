@@ -25,7 +25,7 @@ use pm_protocol::part::{
 };
 use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, DerivationKindSpec, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef,
-    SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView,
+    SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
 };
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
 use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
@@ -3587,7 +3587,10 @@ fn a_ring_around_the_mantle_ends_on_its_point_one_turn_on_and_survives_the_file(
         ops: vec![SketchOp::AddEntity {
             geometry: EntitySpec::Line {
                 start: SketchRef::Name { name: point },
-                end: SketchRef::OnTurn { name: point, turn: 1 },
+                end: SketchRef::OnTurn {
+                    of: TurnedRef::Name { name: point },
+                    turn: 1,
+                },
             },
             construction: false,
         }],
@@ -3609,13 +3612,86 @@ fn a_ring_around_the_mantle_ends_on_its_point_one_turn_on_and_survives_the_file(
         ops: vec![SketchOp::AddConstraint {
             constraint: ConstraintSpec::Fix {
                 point: SketchRef::OnTurn {
-                    name: copy.name,
+                    of: TurnedRef::Name { name: copy.name },
                     turn: -1,
                 },
             },
         }],
     }));
     assert_eq!(fixed.points.len(), ring.points.len());
+    // The copy of a point the same batch creates.
+    let (created, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [3.0, 4.0, 0.0],
+            },
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::Fix {
+                    point: SketchRef::OnTurn {
+                        of: TurnedRef::Created { op: 0, index: 0 },
+                        turn: 1,
+                    },
+                },
+            },
+        ],
+    }));
+    let new = created.created[0][0];
+    let copy_of_new = created
+        .points
+        .iter()
+        .find(|p| p.copy == Some(TurnCopyView { of: new, turn: 1 }))
+        .expect("the copy of the new point one turn on");
+    assert!((copy_of_new.position[0] - (3.0 + width)).abs() < 1e-6 && (copy_of_new.position[1] - 4.0).abs() < 1e-6);
+    // The copy of the centre of a circle, named by the circle.
+    let (circled, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [6.0, 3.0, 0.0],
+            },
+            SketchOp::AddShape {
+                shape: ShapeSpec::Circle {
+                    center: SketchRef::Created { op: 0, index: 0 },
+                    on: [7.0, 3.0, 0.0],
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let (center, circle) = (circled.created[0][0], circled.created[1][0]);
+    let (centred, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Fix {
+                point: SketchRef::OnTurn {
+                    of: TurnedRef::PointOf {
+                        curve: circle,
+                        role: CurvePoint::Center,
+                    },
+                    turn: -1,
+                },
+            },
+        }],
+    }));
+    let copy_of_center = centred
+        .points
+        .iter()
+        .find(|p| p.copy == Some(TurnCopyView { of: center, turn: -1 }))
+        .expect("the copy of the centre one turn back");
+    assert!(
+        (copy_of_center.position[0] - (6.0 - width)).abs() < 1e-6,
+        "{copy_of_center:?}"
+    );
+    // An operation refers to what an earlier one creates, also on another turn, never to itself.
+    let error = ui.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Fix {
+                point: SketchRef::OnTurn {
+                    of: TurnedRef::Created { op: 0, index: 0 },
+                    turn: 1,
+                },
+            },
+        }],
+    });
+    assert!(matches!(error, RequestError::BadRequest { .. }), "{error:?}");
     let (finished, _) = part(ui.send(RequestBody::FinishSketch { quality: None }));
     assert_eq!(finished.features[2].status, FeatureStatus::Ok);
     // The file keeps the copy with its original and its turn and writes it again as it read it.
@@ -3648,7 +3724,10 @@ fn a_ring_around_the_mantle_ends_on_its_point_one_turn_on_and_survives_the_file(
     let RequestError::Sketch { error } = planar.refused(RequestBody::EditSketch {
         ops: vec![SketchOp::AddConstraint {
             constraint: ConstraintSpec::Fix {
-                point: SketchRef::OnTurn { name: corner, turn: 1 },
+                point: SketchRef::OnTurn {
+                    of: TurnedRef::Name { name: corner },
+                    turn: 1,
+                },
             },
         }],
     }) else {
@@ -9811,14 +9890,14 @@ fn f32s(envelope: &[u8], buffer: &serde_json::Value) -> Vec<f32> {
         .collect()
 }
 
-#[test]
-fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reaches() {
-    let mut ui = Ui::new();
+/// A part with a cylinder of radius 5 and height 10 extruded from a sketch, and a Surface Sketch on its mantle with
+/// its origin at the seam halfway up: the sketch the cylinder is extruded from, the Surface Sketch and the mantle.
+fn surface_sketch_on_a_mantle(ui: &mut Ui) -> (NameId, NameId, NameId) {
     ui.send(RequestBody::Hello {
         version: PROTOCOL_VERSION,
     });
     ui.send(RequestBody::NewPart { quality: None });
-    let views = extruded_cylinder(&mut ui);
+    let views = extruded_cylinder(ui);
     let mantle = views[0].faces.iter().find(|f| !f.planar).expect("the mantle").face;
     let (inserted, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -9832,14 +9911,21 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
         },
         quality: None,
     }));
+    (inserted.features[0].name, inserted.features[2].name, mantle)
+}
+
+#[test]
+fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reaches() {
+    let mut ui = Ui::new();
+    let (planar, surface_sketch, mantle) = surface_sketch_on_a_mantle(&mut ui);
     // A sketch in a plane adds nothing.
     let (planar, _) = sketch(ui.send(RequestBody::OpenSketch {
-        feature: inserted.features[0].name,
+        feature: planar,
         quality: None,
     }));
     assert_eq!(planar.surface, None);
     let (reply, header, envelope) = ui.send_raw(RequestBody::OpenSketch {
-        feature: inserted.features[2].name,
+        feature: surface_sketch,
         quality: None,
     });
     let ReplyResult::Ok { body } = reply.result else {
@@ -9911,4 +9997,55 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
     assert_eq!(farther, [-2, -1, 0, 1, 2, 3, 4]);
     // The laid Faces came with the opening; the edit does not send them again.
     assert_eq!(surface.laid, None);
+}
+
+#[test]
+fn a_surface_sketch_offers_the_points_to_snap_to_on_every_turn_its_view_shows() {
+    let mut ui = Ui::new();
+    let (_, surface_sketch, _) = surface_sketch_on_a_mantle(&mut ui);
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: surface_sketch,
+        quality: None,
+    }));
+    let circumference = std::f64::consts::TAU * 5.0;
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [3.0, 1.0, 0.0],
+            },
+            SketchOp::AddShape {
+                shape: ShapeSpec::Circle {
+                    center: SketchRef::Created { op: 0, index: 0 },
+                    on: [4.0, 1.0, 0.0],
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let shown: Vec<i32> = drawn
+        .surface
+        .as_ref()
+        .expect("a Surface Sketch")
+        .turns
+        .iter()
+        .map(|t| t.turn)
+        .collect();
+    assert_eq!(shown, [-2, -1, 0, 1, 2]);
+    let points = snap_points_of(&mut ui, None);
+    let quadrants: Vec<&SnapPointView> = points
+        .iter()
+        .filter(|p| matches!(p.kind, SnapKindView::Quadrant { .. }))
+        .collect();
+    // The four quadrants of the circle on every turn shown, a turn apart, and on no other.
+    for turn in &shown {
+        let on: Vec<&&SnapPointView> = quadrants.iter().filter(|p| p.turn == *turn).collect();
+        assert_eq!(on.len(), 4, "turn {turn}");
+        let right = [4.0 + f64::from(*turn) * circumference, 1.0];
+        assert!(
+            on.iter()
+                .any(|p| (p.position[0] - right[0]).abs() < 1e-9 && (p.position[1] - right[1]).abs() < 1e-9),
+            "turn {turn}: {on:?}"
+        );
+    }
+    assert_eq!(quadrants.len(), 4 * shown.len());
 }

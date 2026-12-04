@@ -7,12 +7,21 @@
 //!
 //! The curves are placed by value ([`SnapCurve`]), not as entities of a sketch, so that the edges of the model,
 //! projected into the plane, are offered like the curves of the sketch before the sketch takes them in.
+//!
+//! Where the flat of a Surface Sketch goes around, every turn shown is the main turn once more, and the points are
+//! offered on each: turn k offers the points of the copies of the curves on turn k, moved there by Rᵏ. A point that
+//! moves with its curves (a crossing, the middle and the centre of a curve outside) is found once and moved there. The
+//! quadrants lie along the axes of the flat and the tangent points and feet depend on the anchor where it is, which
+//! stay where they are when the curves move: these are found on the copies.
 
 use pm_geometric_algorithms::Turns;
-use pm_geometry::{Circle, Curve, Line, representative_up_to};
+use pm_geometry::{Circle, Curve, CurveEval, Line, representative_up_to};
 use pm_naming::Name;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Placement, Range, Vec3, classify, compare_with_tolerance, sqrt};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, Motion2, Placement, Range, Vec3, classify, compare_with_tolerance, sqrt,
+};
 use std::f64::consts::TAU;
+use std::ops::RangeInclusive;
 
 use crate::curve::{EntityCurve, NamedCurve, PlacedCurve, placed_curve};
 use crate::entity::EntityGeometry;
@@ -65,6 +74,10 @@ pub enum SnapKind {
         curve_a: Name,
         /// The second curve.
         curve_b: Name,
+        /// The turn of the flat of a Surface Sketch on which the second curve passes the point, counted from the turn
+        /// of the first: where the first curve meets a copy of the second, or of itself; 0 where both meet on one turn,
+        /// as in every other sketch.
+        turn: i32,
     },
     /// An outermost point of a circle or an arc along an axis of the sketch.
     Quadrant {
@@ -115,6 +128,22 @@ pub struct SnapPoint {
     pub seen: Vec3,
     /// What it is.
     pub kind: SnapKind,
+    /// The turn of the flat of a Surface Sketch it is offered on: the curves it names are seen on this turn (the second
+    /// curve of a crossing on this turn plus the turn of the crossing). 0 in every other sketch.
+    pub turn: i32,
+}
+
+impl SnapPoint {
+    /// The point of the main turn offered on the turn `turn`, whose motion `motion` moves it there.
+    fn on_turn(self, motion: &Motion2, turn: i32) -> SnapPoint {
+        let moved = |p: Vec3| motion.apply(p.xy()).with_z(p.z);
+        SnapPoint {
+            position: moved(self.position),
+            seen: moved(self.seen),
+            turn,
+            ..self
+        }
+    }
 }
 
 impl Sketch {
@@ -158,16 +187,19 @@ impl Sketch {
 /// it, and the middle of its line is half the sum of two points it holds. An entity without a valid curve at its
 /// positions offers nothing. Where the flat of a Surface Sketch goes around, two curves also meet where one meets a
 /// copy of the other on another turn, or of itself, as the regions find them: such a point is offered on both curves,
-/// where each passes it on its own turn.
+/// where each passes it on its own turn. Every turn of `shown` offers the points of the main turn for the anchor seen
+/// from it (module doc).
 ///
 /// # Parameters
 /// - `inside`: the curves of the sketch (see [`Sketch::snap_curves`]).
 /// - `outside`: the curves outside the sketch, projected into its plane.
 /// - `anchor`: where a line being drawn starts, if one is.
 /// - `turns`: how the flat of the sketch goes around ([`Sketch::turns`]).
+/// - `shown`: the turns the points are offered on.
 ///
 /// # Returns
-/// The points: first the intersections, ascending by the curves, then per curve in the order of `inside` and `outside`.
+/// The points per turn of `shown`, ascending: first the intersections, ascending by the curves, then per curve in the
+/// order of `inside` and `outside`.
 ///
 /// # Preconditions
 /// The positions of the curves and the anchor lie in the plane z = 0 and are finite.
@@ -176,8 +208,8 @@ impl Sketch {
 /// [`SketchError::IntersectionFailed`] with the names of the first pair whose intersection fails.
 ///
 /// # Cost
-/// O(n log n) for the candidates of n curves, one intersection per candidate pair, O(1) per curve for the others; the
-/// lists are allocated.
+/// O(n log n) for the candidates of n curves and one intersection per candidate pair, once; per turn shown O(1) per
+/// curve and the intersections moved there. The lists are allocated.
 ///
 /// # Examples
 /// ```
@@ -191,7 +223,7 @@ impl Sketch {
 ///     geometry: EntityGeometry::Circle(CircleEntity { center: Vec3::ZERO, radius: 2.0 }),
 ///     source: None,
 /// };
-/// let points = snap_points(&[circle], &[], None, Turns::None).expect("a single curve intersects nothing");
+/// let points = snap_points(&[circle], &[], None, Turns::None, 0..=0).expect("a single curve intersects nothing");
 /// // The four quadrants.
 /// assert_eq!(points.len(), 4);
 /// assert!(matches!(points[0].kind, SnapKind::Quadrant { .. }));
@@ -201,6 +233,7 @@ pub fn snap_points(
     outside: &[SnapCurve],
     anchor: Option<Vec3>,
     turns: Turns,
+    shown: RangeInclusive<i32>,
 ) -> Result<Vec<SnapPoint>, SketchError> {
     /// The curves with a valid curve at their positions, placed.
     fn placed(curves: &[SnapCurve]) -> Vec<(Name, PlacedCurve, &SnapCurve)> {
@@ -213,24 +246,51 @@ pub fn snap_points(
             .collect()
     }
     let (inner, outer) = (placed(inside), placed(outside));
-    let mut points = crossings(&inner, &outer, turns)?;
-    for (name, curve, _) in inner.iter().chain(&outer) {
-        if let Curve::Circle(circle) = &curve.curve {
-            quadrants(name, curve, circle, &mut points);
-        }
-        if let Some(anchor) = anchor {
+    let crossed = crossings(&inner, &outer, turns)?;
+    let mut middles = Vec::new();
+    for (name, _, curve) in &outer {
+        middle_and_centre(name, curve, &mut middles);
+    }
+    let mut points = Vec::new();
+    for turn in shown {
+        let motion = turns.power(turn);
+        let forward = motion.in_space();
+        points.extend(crossed.iter().map(|point| point.clone().on_turn(&motion, turn)));
+        for (name, curve, _) in inner.iter().chain(&outer) {
+            // The copy on this turn, with the parameters of the curve: a rigid motion keeps them.
+            let copy = |moved: Curve| PlacedCurve {
+                curve: moved,
+                t0: curve.t0,
+                t1: curve.t1,
+                closed: curve.closed,
+            };
             match &curve.curve {
-                Curve::Circle(circle) => from_anchor_to_round(name, curve, circle, anchor, &mut points),
-                Curve::Line(line) => foot_on_line(name, curve, line, anchor, &mut points),
+                Curve::Circle(_) => {
+                    let copy = copy(curve.curve.transformed(&forward));
+                    let Curve::Circle(circle) = &copy.curve else {
+                        unreachable!("a rigid motion moves a circle to a circle")
+                    };
+                    quadrants(name, &copy, circle, turn, &mut points);
+                    if let Some(anchor) = anchor {
+                        from_anchor_to_round(name, &copy, circle, anchor, turn, &mut points);
+                    }
+                }
+                Curve::Line(_) => {
+                    if let Some(anchor) = anchor {
+                        let copy = copy(curve.curve.transformed(&forward));
+                        let Curve::Line(line) = &copy.curve else {
+                            unreachable!("a rigid motion moves a line to a line")
+                        };
+                        foot_on_line(name, &copy, line, anchor, turn, &mut points);
+                    }
+                }
                 Curve::Ellipse(_) | Curve::Nurbs(_) => {}
                 other => {
                     panic!("a sketch entity has a line, a circle, an ellipse or a spline as its curve, got {other:?}")
                 }
             }
         }
-    }
-    for (name, _, curve) in &outer {
-        middle_and_centre(name, curve, &mut points);
+        points.extend(middles.iter().map(|point| point.clone().on_turn(&motion, turn)));
     }
     Ok(points)
 }
@@ -258,21 +318,23 @@ fn crossings(
         })
         .collect();
     let (hits, _) = intersections(&arranged, inner.len(), SketchSpace::Planar, turns)?;
-    let crossing = |position: Vec3, a: usize, b: usize| SnapPoint {
+    let crossing = |position: Vec3, a: usize, b: usize, turn: i32| SnapPoint {
         position,
         seen: position,
         kind: SnapKind::Intersection {
             curve_a: arranged[a].name.clone(),
             curve_b: arranged[b].name.clone(),
+            turn,
         },
+        turn: 0,
     };
     let mut points = Vec::with_capacity(hits.len());
     for hit in hits {
-        points.push(crossing(hit.position, hit.a, hit.b));
+        points.push(crossing(hit.position, hit.a, hit.b, hit.turn));
         if hit.turn != 0 {
             // The other curve passes the point moved back to its own turn.
             let back = turns.power(-hit.turn).apply(hit.position.xy()).with_z(0.0);
-            points.push(crossing(back, hit.b, hit.a));
+            points.push(crossing(back, hit.b, hit.a, -hit.turn));
         }
     }
     Ok(points)
@@ -290,8 +352,9 @@ fn lies_on_round(curve: &PlacedCurve, circle: &Circle, at: Vec3) -> bool {
     holds(parameter) || holds(parameter - TAU)
 }
 
-/// The outermost points of a circle or an arc along the axes of the sketch, as far as the arc reaches them.
-fn quadrants(name: &Name, curve: &PlacedCurve, circle: &Circle, points: &mut Vec<SnapPoint>) {
+/// The outermost points of a circle or an arc along the axes of the sketch, as far as the arc reaches them, offered on
+/// the turn `turn`.
+fn quadrants(name: &Name, curve: &PlacedCurve, circle: &Circle, turn: i32, points: &mut Vec<SnapPoint>) {
     let (center, radius) = (circle.frame().origin(), circle.radius());
     for (direction, axis) in [
         (Vec3::X, SnapAxis::Horizontal),
@@ -308,15 +371,23 @@ fn quadrants(name: &Name, curve: &PlacedCurve, circle: &Circle, points: &mut Vec
                     curve: name.clone(),
                     axis,
                 },
+                turn,
             });
         }
     }
 }
 
 /// The tangent points from `anchor` to a circle or an arc, and the feet: the points of its circle on the line through
-/// the anchor and its centre. An anchor on the circle or at its centre offers no tangent points, and at its centre no
-/// feet either: there is no such line, or every line is one.
-fn from_anchor_to_round(name: &Name, curve: &PlacedCurve, circle: &Circle, anchor: Vec3, points: &mut Vec<SnapPoint>) {
+/// the anchor and its centre, offered on the turn `turn`. An anchor on the circle or at its centre offers no tangent
+/// points, and at its centre no feet either: there is no such line, or every line is one.
+fn from_anchor_to_round(
+    name: &Name,
+    curve: &PlacedCurve,
+    circle: &Circle,
+    anchor: Vec3,
+    turn: i32,
+    points: &mut Vec<SnapPoint>,
+) {
     let (center, radius) = (circle.frame().origin(), circle.radius());
     let distance = anchor.dist(center);
     match classify(distance, LINEAR_RESOLUTION) {
@@ -331,6 +402,7 @@ fn from_anchor_to_round(name: &Name, curve: &PlacedCurve, circle: &Circle, ancho
                 position: at,
                 seen: at,
                 kind,
+                turn,
             });
         }
     };
@@ -360,8 +432,8 @@ fn from_anchor_to_round(name: &Name, curve: &PlacedCurve, circle: &Circle, ancho
     }
 }
 
-/// The foot of `anchor` on a line, if it lies within the line and off the anchor.
-fn foot_on_line(name: &Name, curve: &PlacedCurve, line: &Line, anchor: Vec3, points: &mut Vec<SnapPoint>) {
+/// The foot of `anchor` on a line, if it lies within the line and off the anchor, offered on the turn `turn`.
+fn foot_on_line(name: &Name, curve: &PlacedCurve, line: &Line, anchor: Vec3, turn: i32, points: &mut Vec<SnapPoint>) {
     let t = (anchor - line.origin()).dot(line.direction());
     let at = line.origin() + line.direction() * t;
     if matches!(Range::new(curve.t0, curve.t1).holds(t), Placement::Within) && !at.coincides(anchor, LINEAR_RESOLUTION)
@@ -373,6 +445,7 @@ fn foot_on_line(name: &Name, curve: &PlacedCurve, line: &Line, anchor: Vec3, poi
                 curve: name.clone(),
                 round: false,
             },
+            turn,
         });
     }
 }
@@ -384,6 +457,7 @@ fn middle_and_centre(name: &Name, curve: &SnapCurve, points: &mut Vec<SnapPoint>
             position,
             seen: seen.unwrap_or(position),
             kind,
+            turn: 0,
         });
     };
     let middle = curve.source.map(|s| s.middle);
@@ -413,6 +487,7 @@ fn middle_and_centre(name: &Name, curve: &SnapCurve, points: &mut Vec<SnapPoint>
 #[cfg(test)]
 mod tests {
     use pm_naming::Token;
+    use pm_numerics::Vec2;
 
     use super::*;
     use crate::entity::{ArcEntity, CircleEntity, LineEntity, PointEntity};
@@ -468,7 +543,7 @@ mod tests {
     fn crossing_lines_of_the_sketch_offer_their_intersection() {
         let a = line(1, at(-1.0, 0.0), at(1.0, 0.0));
         let b = line(2, at(0.0, -1.0), at(0.0, 1.0));
-        let points = snap_points(&[a, b], &[], None, Turns::None).expect("lines intersect");
+        let points = snap_points(&[a, b], &[], None, Turns::None, 0..=0).expect("lines intersect");
         assert_eq!(points.len(), 1);
         assert_near(points[0].position, Vec3::ZERO);
         assert_eq!(
@@ -476,6 +551,7 @@ mod tests {
             SnapKind::Intersection {
                 curve_a: name(Token::Line, 1),
                 curve_b: name(Token::Line, 2),
+                turn: 0,
             }
         );
     }
@@ -484,7 +560,7 @@ mod tests {
     fn a_curve_of_the_sketch_crosses_a_curve_outside_it() {
         let inside = line(1, at(-1.0, 0.0), at(1.0, 0.0));
         let outside = line(2, at(0.0, -1.0), at(0.0, 1.0));
-        let points = snap_points(&[inside], &[outside], None, Turns::None).expect("lines intersect");
+        let points = snap_points(&[inside], &[outside], None, Turns::None, 0..=0).expect("lines intersect");
         assert_eq!(
             of_kind(&points, |k| matches!(k, SnapKind::Intersection { .. })).len(),
             1
@@ -495,14 +571,14 @@ mod tests {
     fn curves_outside_the_sketch_do_not_cross_each_other_here() {
         let a = line(1, at(-1.0, 0.0), at(1.0, 0.0));
         let b = line(2, at(0.0, -1.0), at(0.0, 1.0));
-        let points = snap_points(&[], &[a, b], None, Turns::None).expect("nothing to intersect");
+        let points = snap_points(&[], &[a, b], None, Turns::None, 0..=0).expect("nothing to intersect");
         assert!(of_kind(&points, |k| matches!(k, SnapKind::Intersection { .. })).is_empty());
     }
 
     #[test]
     fn a_circle_offers_four_quadrants_with_their_axes() {
-        let points =
-            snap_points(&[circle(1, at(1.0, 1.0), 2.0)], &[], None, Turns::None).expect("no intersection to fail");
+        let points = snap_points(&[circle(1, at(1.0, 1.0), 2.0)], &[], None, Turns::None, 0..=0)
+            .expect("no intersection to fail");
         let horizontal = of_kind(&points, |k| {
             matches!(
                 k,
@@ -527,7 +603,7 @@ mod tests {
 
     #[test]
     fn an_arc_offers_the_quadrants_it_reaches() {
-        let points = snap_points(&[quarter_arc(1)], &[], None, Turns::None).expect("no intersection to fail");
+        let points = snap_points(&[quarter_arc(1)], &[], None, Turns::None, 0..=0).expect("no intersection to fail");
         let quadrants = of_kind(&points, |k| matches!(k, SnapKind::Quadrant { .. }));
         // Its two ends, at (2, 0) and (0, 2); not the far sides of its circle.
         assert_eq!(quadrants.len(), 2);
@@ -539,7 +615,7 @@ mod tests {
     fn the_tangent_points_from_an_anchor_outside_a_circle() {
         // From (5, 0) to a circle of radius 3: the right triangle with sides 3, 4, 5 gives a foot at 9/5 and 12/5 beside.
         let anchor = at(5.0, 0.0);
-        let points = snap_points(&[circle(1, Vec3::ZERO, 3.0)], &[], Some(anchor), Turns::None)
+        let points = snap_points(&[circle(1, Vec3::ZERO, 3.0)], &[], Some(anchor), Turns::None, 0..=0)
             .expect("no intersection to fail");
         let tangents = of_kind(&points, |k| matches!(k, SnapKind::Tangent { .. }));
         assert_eq!(tangents.len(), 2);
@@ -554,8 +630,8 @@ mod tests {
     #[test]
     fn an_anchor_on_or_inside_a_circle_has_no_tangent_points() {
         for anchor in [at(3.0, 0.0), at(1.0, 0.0)] {
-            let points =
-                snap_points(&[circle(1, Vec3::ZERO, 3.0)], &[], Some(anchor), Turns::None).expect("nothing to fail");
+            let points = snap_points(&[circle(1, Vec3::ZERO, 3.0)], &[], Some(anchor), Turns::None, 0..=0)
+                .expect("nothing to fail");
             assert!(of_kind(&points, |k| matches!(k, SnapKind::Tangent { .. })).is_empty());
         }
     }
@@ -568,13 +644,14 @@ mod tests {
         let anchor = touch + at(1.0, -1.0) * (3.0 / sqrt(2.0));
         let tangents = |points: &[SnapPoint]| of_kind(points, |k| matches!(k, SnapKind::Tangent { .. }));
         let on_circle =
-            snap_points(&[circle(2, Vec3::ZERO, 2.0)], &[], Some(anchor), Turns::None).expect("nothing to fail");
+            snap_points(&[circle(2, Vec3::ZERO, 2.0)], &[], Some(anchor), Turns::None, 0..=0).expect("nothing to fail");
         assert_eq!(tangents(&on_circle).len(), 2);
-        let on_arc = snap_points(&[quarter_arc(1)], &[], Some(anchor), Turns::None).expect("nothing to fail");
+        let on_arc = snap_points(&[quarter_arc(1)], &[], Some(anchor), Turns::None, 0..=0).expect("nothing to fail");
         assert_eq!(tangents(&on_arc).len(), 1);
         assert_near(tangents(&on_arc)[0], touch);
         // From (-5, -5), they lie on the far side of the circle, which the arc does not reach.
-        let far = snap_points(&[quarter_arc(1)], &[], Some(at(-5.0, -5.0)), Turns::None).expect("nothing to fail");
+        let far =
+            snap_points(&[quarter_arc(1)], &[], Some(at(-5.0, -5.0)), Turns::None, 0..=0).expect("nothing to fail");
         assert!(tangents(&far).is_empty());
     }
 
@@ -582,8 +659,8 @@ mod tests {
     fn the_foot_on_a_line_lies_within_it_and_off_the_anchor() {
         let base = line(1, at(0.0, 0.0), at(10.0, 0.0));
         let foot = |anchor: Vec3| {
-            let points =
-                snap_points(std::slice::from_ref(&base), &[], Some(anchor), Turns::None).expect("nothing to fail");
+            let points = snap_points(std::slice::from_ref(&base), &[], Some(anchor), Turns::None, 0..=0)
+                .expect("nothing to fail");
             of_kind(&points, |k| matches!(k, SnapKind::Foot { round: false, .. }))
         };
         assert_eq!(foot(at(4.0, 3.0)), vec![at(4.0, 0.0)]);
@@ -593,8 +670,14 @@ mod tests {
 
     #[test]
     fn the_feet_on_a_circle_lie_on_the_line_through_its_centre() {
-        let points =
-            snap_points(&[circle(1, Vec3::ZERO, 3.0)], &[], Some(at(5.0, 0.0)), Turns::None).expect("nothing to fail");
+        let points = snap_points(
+            &[circle(1, Vec3::ZERO, 3.0)],
+            &[],
+            Some(at(5.0, 0.0)),
+            Turns::None,
+            0..=0,
+        )
+        .expect("nothing to fail");
         assert_eq!(
             of_kind(&points, |k| matches!(k, SnapKind::Foot { round: true, .. })),
             vec![at(3.0, 0.0), at(-3.0, 0.0)]
@@ -603,14 +686,15 @@ mod tests {
 
     #[test]
     fn an_anchor_at_the_centre_of_a_circle_has_no_feet() {
-        let points =
-            snap_points(&[circle(1, Vec3::ZERO, 3.0)], &[], Some(Vec3::ZERO), Turns::None).expect("nothing to fail");
+        let points = snap_points(&[circle(1, Vec3::ZERO, 3.0)], &[], Some(Vec3::ZERO), Turns::None, 0..=0)
+            .expect("nothing to fail");
         assert!(of_kind(&points, |k| matches!(k, SnapKind::Foot { .. })).is_empty());
     }
 
     #[test]
     fn without_an_anchor_there_are_no_tangent_points_and_no_feet() {
-        let points = snap_points(&[circle(1, Vec3::ZERO, 3.0)], &[], None, Turns::None).expect("nothing to fail");
+        let points =
+            snap_points(&[circle(1, Vec3::ZERO, 3.0)], &[], None, Turns::None, 0..=0).expect("nothing to fail");
         assert!(
             of_kind(&points, |k| matches!(
                 k,
@@ -627,7 +711,7 @@ mod tests {
             circle(2, at(7.0, 7.0), 1.0),
             quarter_arc(3),
         ];
-        let points = snap_points(&[], &outside, None, Turns::None).expect("nothing to intersect");
+        let points = snap_points(&[], &outside, None, Turns::None, 0..=0).expect("nothing to intersect");
         assert_eq!(
             of_kind(&points, |k| matches!(k, SnapKind::Midpoint { .. })),
             vec![at(2.0, 1.0)]
@@ -647,6 +731,7 @@ mod tests {
             &outside,
             Some(at(5.0, 5.0)),
             Turns::None,
+            0..=0,
         )
         .expect("lines and an arc intersect");
         assert!(!points.is_empty());
@@ -670,7 +755,8 @@ mod tests {
             middle: lifted(mid.x, mid.y),
             center: Some(lifted(0.0, 0.0)),
         });
-        let points = snap_points(&[], &[raised_line, raised_arc], None, Turns::None).expect("nothing to intersect");
+        let points =
+            snap_points(&[], &[raised_line, raised_arc], None, Turns::None, 0..=0).expect("nothing to intersect");
         let middle = points
             .iter()
             .find(|p| matches!(p.kind, SnapKind::Midpoint { .. }))
@@ -700,7 +786,7 @@ mod tests {
     #[test]
     fn curves_of_the_sketch_do_not_offer_middles_and_centres() {
         let inside = [line(1, at(0.0, 0.0), at(4.0, 2.0)), circle(2, at(7.0, 7.0), 1.0)];
-        let points = snap_points(&inside, &[], None, Turns::None).expect("nothing to intersect");
+        let points = snap_points(&inside, &[], None, Turns::None, 0..=0).expect("nothing to intersect");
         assert!(
             of_kind(&points, |k| matches!(
                 k,
@@ -712,8 +798,14 @@ mod tests {
 
     #[test]
     fn a_degenerate_curve_offers_nothing() {
-        let points =
-            snap_points(&[circle(1, Vec3::ZERO, 0.0)], &[], Some(at(1.0, 0.0)), Turns::None).expect("nothing to fail");
+        let points = snap_points(
+            &[circle(1, Vec3::ZERO, 0.0)],
+            &[],
+            Some(at(1.0, 0.0)),
+            Turns::None,
+            0..=0,
+        )
+        .expect("nothing to fail");
         assert!(points.is_empty());
     }
 
@@ -733,5 +825,109 @@ mod tests {
                 end: at(3.0, 4.0),
             })
         );
+    }
+
+    /// The points of `points` on the turn `turn`, by kind and position, the positions rounded to the linear resolution
+    /// so that two lists found in different ways compare.
+    fn on(points: &[SnapPoint], turn: i32) -> Vec<(SnapKind, [i64; 3])> {
+        let mut found: Vec<_> = points
+            .iter()
+            .filter(|p| p.turn == turn)
+            .map(|p| {
+                let rounded = |v: f64| (v / LINEAR_RESOLUTION).round() as i64;
+                (p.kind.clone(), [p.position.x, p.position.y, p.position.z].map(rounded))
+            })
+            .collect();
+        found.sort_by_key(|a| a.1);
+        found
+    }
+
+    #[test]
+    fn every_turn_shown_offers_the_points_of_the_copies_of_the_curves_there() {
+        let turns = Turns::Beside(Motion2::translation(Vec2::new(20.0, 0.0)));
+        let anchor = at(25.0, 1.0);
+        let curves = [circle(1, Vec3::ZERO, 3.0), line(2, at(-4.0, -4.0), at(4.0, -4.0))];
+        let points = snap_points(&curves, &[], Some(anchor), turns, -1..=1).expect("nothing to fail");
+        for k in -1..=1 {
+            // The same curves moved by k turns, in a sketch that does not go around.
+            let shift = Vec3::new(20.0 * f64::from(k), 0.0, 0.0);
+            let copies = [
+                circle(1, shift, 3.0),
+                line(2, at(-4.0, -4.0) + shift, at(4.0, -4.0) + shift),
+            ];
+            let expected = snap_points(&copies, &[], Some(anchor), Turns::None, 0..=0).expect("nothing to fail");
+            assert!(!expected.is_empty());
+            assert_eq!(on(&points, k), on(&expected, 0), "turn {k}");
+        }
+        assert!(on(&points, 2).is_empty());
+    }
+
+    #[test]
+    fn on_turns_about_a_point_the_quadrants_lie_along_the_axes_of_the_flat() {
+        // A quarter turn about (−20, 0), off the origin of the sketch, whose angle the reach is counted from.
+        let center = Vec2::new(-20.0, 0.0);
+        let turns = Turns::About {
+            motion: Motion2::rotation_about(center, std::f64::consts::FRAC_PI_2),
+            center,
+            angle: std::f64::consts::FRAC_PI_2,
+        };
+        let points = snap_points(&[circle(1, at(10.0, 0.0), 2.0)], &[], None, turns, 0..=1).expect("nothing to fail");
+        // The copy one turn on lies about (−20, 30); its quadrants are its outermost points along x and y, not the
+        // quadrants of the main turn turned with it. A circle turned by a quarter has its quadrants at the same four
+        // places, but each on the other axis, so the test names the axes.
+        let copy =
+            snap_points(&[circle(1, at(-20.0, 30.0), 2.0)], &[], None, Turns::None, 0..=0).expect("nothing to fail");
+        assert_eq!(on(&points, 1), on(&copy, 0));
+        let rounded = |x: f64, y: f64| [x, y, 0.0].map(|v| (v / LINEAR_RESOLUTION).round() as i64);
+        let on_turn: Vec<(SnapKind, [i64; 3])> = on(&points, 1);
+        let axis_at = |x: f64, y: f64| {
+            on_turn
+                .iter()
+                .find(|(_, p)| *p == rounded(x, y))
+                .map(|(kind, _)| kind.clone())
+        };
+        // The quadrant to the right of the copy has the y of its centre: it lies on the horizontal through it.
+        assert_eq!(
+            axis_at(-18.0, 30.0),
+            Some(SnapKind::Quadrant {
+                curve: name(Token::Circle, 1),
+                axis: SnapAxis::Horizontal,
+            })
+        );
+        assert_eq!(
+            axis_at(-20.0, 32.0),
+            Some(SnapKind::Quadrant {
+                curve: name(Token::Circle, 1),
+                axis: SnapAxis::Vertical,
+            })
+        );
+    }
+
+    #[test]
+    fn a_crossing_moves_with_its_curves_to_every_turn() {
+        let turns = Turns::Beside(Motion2::translation(Vec2::new(20.0, 0.0)));
+        let curves = [
+            line(1, at(-1.0, 0.0), at(1.0, 0.0)),
+            line(2, at(0.0, -1.0), at(0.0, 1.0)),
+        ];
+        let points = snap_points(&curves, &[], None, turns, -1..=1).expect("lines intersect");
+        for k in -1..=1 {
+            let crossing: Vec<_> = points.iter().filter(|p| p.turn == k).collect();
+            assert_eq!(crossing.len(), 1);
+            assert!(
+                crossing[0]
+                    .position
+                    .coincides(at(20.0 * f64::from(k), 0.0), LINEAR_RESOLUTION)
+            );
+            assert!(matches!(crossing[0].kind, SnapKind::Intersection { turn: 0, .. }));
+        }
+    }
+
+    #[test]
+    fn without_turns_only_the_main_turn_offers_points() {
+        let points =
+            snap_points(&[circle(1, Vec3::ZERO, 3.0)], &[], None, Turns::None, 0..=0).expect("nothing to fail");
+        assert!(points.iter().all(|p| p.turn == 0));
+        assert_eq!(points.len(), 4);
     }
 }

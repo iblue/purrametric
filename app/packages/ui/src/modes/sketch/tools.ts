@@ -4,14 +4,22 @@
 // rectangle with its constraints, a line with the relations its snaps implied) is one batch, one step of the
 // sketch's history.
 import type { ContinuityLevel, NameId, Revived, SketchView } from '@purrametric/protocol';
-import { named, type Op, type Ref, type SketchBatch, type SketchPosition } from '@purrametric/store';
+import { named, type Op, type Ref, type SketchBatch, type SketchPosition, turned } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
 import type { DimensionGeometry } from './dimension-geometry';
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
 import type { OutsideCurves } from './guides';
-import { type OpConstraint, type SketchLookup, SPANNING_DEGREE } from './sketch-model';
-import { type SketchHit, type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
+import { type OpConstraint, type Seen, type SketchLookup, SPANNING_DEGREE } from './sketch-model';
+import {
+  type Excluded,
+  NOTHING_EXCLUDED,
+  offeredCurves,
+  type SketchHit,
+  type Snap,
+  type SnapScope,
+  WHOLE_SCOPE,
+} from './snap';
 
 /** The tools of the sketcher. */
 export type SketchToolId =
@@ -38,10 +46,13 @@ export type SketchToolId =
   | 'fillet'
   | 'bridge';
 
-/** What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on. */
+/**
+ * What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on, each as
+ * found on its turn (see `Seen`).
+ */
 export interface LineOrigin {
-  readonly point: NameId | null;
-  readonly curves: readonly NameId[];
+  readonly point: Seen | null;
+  readonly curves: readonly Seen[];
 }
 
 /** The pointer as a tool sees it. */
@@ -233,7 +244,7 @@ export interface SketchTool<S> {
    */
   lineFrom?(state: S): LineOrigin | null;
   /** The objects that are no targets for the pointer, e.g. what is being dragged; none if not given. */
-  excluded?(state: S, lookup: SketchLookup): ReadonlySet<NameId>;
+  excluded?(state: S, lookup: SketchLookup): Excluded;
   /** Whether the tool uses what the pointer snaps to now, so that it is marked; yes if not given. */
   marksSnap?(state: S): boolean;
   /** What the pointer can snap to now; everything if not given. */
@@ -253,15 +264,12 @@ export interface ToolInstance {
   /** See `SketchTool.lineFrom`. */
   lineFrom(): LineOrigin | null;
   /** See `SketchTool.excluded`. */
-  excluded(lookup: SketchLookup): ReadonlySet<NameId>;
+  excluded(lookup: SketchLookup): Excluded;
   /** See `SketchTool.marksSnap`. */
   marksSnap(): boolean;
   /** See `SketchTool.snapScope`. */
   snapScope(): SnapScope;
 }
-
-/** No objects excluded. */
-const NOTHING_EXCLUDED: ReadonlySet<NameId> = new Set();
 
 /**
  * Starts a tool in its initial state.
@@ -291,21 +299,21 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
 }
 
 /**
- * The existing point a snap stands for, if it stands for one: a point it snapped to, or the centre or middle of an edge
- * outside the sketch, which is a point of its reference geometry.
+ * The existing point a snap stands for, if it stands for one, as found on its turn: a point it snapped to, or the
+ * centre or middle of an edge outside the sketch, which is a point of its reference geometry.
  */
 function existingPoint({ target }: Snap): Ref | null {
   if (target.kind === 'point') {
-    return named(target.point);
+    return turned(named(target.point), target.turn);
   }
   if (target.kind !== 'offered') {
     return null;
   }
   switch (target.offered.type) {
     case 'center':
-      return { type: 'pointOf', curve: target.offered.curve, role: 'center' };
+      return turned({ type: 'pointOf', curve: target.offered.curve, role: 'center' }, target.turn);
     case 'arcMiddle':
-      return { type: 'pointOf', curve: target.offered.curve, role: 'mid' };
+      return turned({ type: 'pointOf', curve: target.offered.curve, role: 'mid' }, target.turn);
     case 'intersection':
     case 'quadrant':
     case 'tangent':
@@ -318,62 +326,66 @@ function existingPoint({ target }: Snap): Ref | null {
 /**
  * Adds to a batch the relations a snap implies for a point of the sketch that lies where it is not yet related:
  * `Midpoint` on a line's middle, `PointOnCurve` on a curve, on what the kernel's points lie on and on the extension of a
- * line, horizontal or vertical with the centre of a quadrant and with every point it is aligned with. No relation is
- * made with the curve `without`, if one is given.
+ * line, horizontal or vertical with the centre of a quadrant and with every point it is aligned with; each with the
+ * object as found on its turn. No relation is made with the curve `without`, on any turn, if one is given.
+ *
+ * `point` lies where the snap is: a new point at its position, or an existing point found on another turn of a Surface
+ * Sketch, which sees the snap from there (see `relativeTo`).
  *
  * # Preconditions
  * `snapped` stands for no existing point.
  */
 export function relate(point: Ref, snapped: Snap, batch: SketchBatch, without: NameId | null = null): void {
   const constrain = (constraint: OpConstraint) => batch.add({ type: 'addConstraint', constraint });
-  const onCurve = (curve: NameId) => {
+  const onCurve = (curve: NameId, turn: number) => {
     if (curve !== without) {
-      constrain({ type: 'pointOnCurve', point, curve: named(curve) });
+      constrain({ type: 'pointOnCurve', point, curve: turned(named(curve), turn) });
     }
   };
-  const middleOf = (line: NameId) => {
+  const middleOf = (line: NameId, turn: number) => {
     if (line !== without) {
-      constrain({ type: 'midpoint', point, line: named(line) });
+      constrain({ type: 'midpoint', point, line: turned(named(line), turn) });
     }
   };
   const { target, alignments, paths } = snapped;
   if (target.kind === 'midpoint') {
-    middleOf(target.line);
+    middleOf(target.line, target.turn);
   } else if (target.kind === 'curve') {
-    onCurve(target.curve);
+    onCurve(target.curve, target.turn);
   } else if (target.kind === 'offered') {
-    const { offered } = target;
+    const { offered, turn } = target;
     switch (offered.type) {
       case 'intersection':
-        onCurve(offered.curveA);
-        onCurve(offered.curveB);
+        for (const on of offeredCurves(offered, turn)) {
+          onCurve(on.name, on.turn);
+        }
         break;
       case 'quadrant': {
-        onCurve(offered.curve);
+        onCurve(offered.curve, turn);
         const type = offered.axis === 'horizontal' ? 'horizontalPoints' : 'verticalPoints';
-        constrain({ type, a: point, b: { type: 'pointOf', curve: offered.curve, role: 'center' } });
+        constrain({ type, a: point, b: turned({ type: 'pointOf', curve: offered.curve, role: 'center' }, turn) });
         break;
       }
       case 'tangent':
       case 'foot':
-        onCurve(offered.curve);
+        onCurve(offered.curve, turn);
         break;
       case 'midpoint':
-        middleOf(offered.curve);
+        middleOf(offered.curve, turn);
         break;
       case 'center':
       case 'arcMiddle':
         break;
     }
   }
-  for (const { axis, point: other } of alignments) {
+  for (const { axis, point: other, turn } of alignments) {
     const type = axis === 'horizontal' ? 'horizontalPoints' : 'verticalPoints';
-    constrain({ type, a: point, b: named(other) });
+    constrain({ type, a: point, b: turned(named(other), turn) });
   }
   // The straight line through a line holds a point; the tangent at the end of an arc is no object a relation could name.
-  for (const { curve, straight } of paths) {
+  for (const { curve, turn, straight } of paths) {
     if (straight) {
-      onCurve(curve);
+      onCurve(curve, turn);
     }
   }
 }
@@ -400,7 +412,8 @@ export function pointRef(snapped: Snap, batch: SketchBatch): Ref {
  * snap stands for, or gets the relations of the snap.
  *
  * # Preconditions
- * `point` is a point of the sketch and no target of the snap.
+ * `point` is a point of the sketch and no target of the snap; a point found on another turn sees the snap from there
+ * (see `relativeTo`).
  */
 export function snapPoint(point: NameId, snapped: Snap, batch: SketchBatch): void {
   const existing = existingPoint(snapped);

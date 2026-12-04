@@ -350,11 +350,13 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   }
   context.restore();
   const snapPoints: ScreenSnapPoint[] = [];
-  // A point is found where it is seen, which for the middle of a curve off the plane is not where it snaps to.
-  for (const { position, seen, kind } of paint.snapPoints) {
+  // A point is found where it is seen, which for the middle of a curve off the plane is not where it snaps to; and only
+  // on a turn that is drawn, within its clip.
+  for (const { position, seen, kind, turn } of paint.snapPoints) {
     const screen = project(seen);
-    if (screen) {
-      snapPoints.push({ offered: kind, screen, position });
+    const clip = clips.get(turn);
+    if (screen && clip !== undefined && (clip === null || insidePolygon(clip, screen))) {
+      snapPoints.push({ offered: kind, turn, screen, position });
     }
   }
   return { points, curves, midpoints, snapPoints, labels, origin: originMark };

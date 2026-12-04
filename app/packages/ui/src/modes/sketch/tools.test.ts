@@ -1,5 +1,5 @@
 import type { Revived, SketchEntityView, SnapKindView } from '@purrametric/protocol';
-import { named, type Op, type SketchPosition } from '@purrametric/store';
+import { named, type Op, type SketchPosition, turned } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -33,7 +33,17 @@ import { dimensionBatch } from '../../components/DimensionEditor';
 import { NO_OUTSIDE_CURVES } from './guides';
 import { type Candidate, OFFSET_PAGE } from './dimensions';
 import { lookupSketch, type ViewGeometry } from './sketch-model';
-import { LINE_1, MODEL, MODEL_LOOKUP, RATIO, RATIO_SKETCH, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
+import {
+  LINE_1,
+  MODEL,
+  MODEL_LOOKUP,
+  RATIO,
+  RATIO_SKETCH,
+  ROUND_LOOKUP,
+  SURFACE_LOOKUP,
+  TEST_LOOKUP,
+  TEST_SKETCH,
+} from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import {
   DEFAULT_BRIDGE_END,
@@ -118,12 +128,12 @@ const name = (value: number) => ({ type: 'name', name: value }) as const;
 
 /** A hit on a point. */
 function point(value: number): SketchHit {
-  return { kind: 'point', name: value };
+  return { kind: 'point', name: value, turn: 0 };
 }
 
 /** A hit on a curve. */
 function curve(value: number): SketchHit {
-  return { kind: 'curve', name: value, position: [0, 0, 0] };
+  return { kind: 'curve', name: value, turn: 0, position: [0, 0, 0] };
 }
 
 describe('LINE_TOOL', () => {
@@ -164,7 +174,7 @@ describe('LINE_TOOL', () => {
   it('reuses an existing point and ends the chain on it', () => {
     const { effects, instance } = run(LINE_TOOL, [
       event('down', free(0, 0)),
-      event('down', snapped(10, 0, { kind: 'point', point: 2 })),
+      event('down', snapped(10, 0, { kind: 'point', point: 2, turn: 0 })),
     ]);
     expect(batch(effects).at(-1)).toMatchObject({ geometry: { type: 'line', end: name(2) } });
     expect(instance.anchor()).toBeNull();
@@ -172,7 +182,7 @@ describe('LINE_TOOL', () => {
 
   it('puts a point snapped onto a curve on the curve, in the same batch', () => {
     const { effects } = run(LINE_TOOL, [
-      event('down', snapped(5, 0, { kind: 'curve', curve: LINE_1 })),
+      event('down', snapped(5, 0, { kind: 'curve', curve: LINE_1, turn: 0 })),
       event('down', free(5, 5)),
     ]);
     expect(batch(effects)[1]).toEqual({
@@ -229,7 +239,7 @@ describe('RECTANGLE_TOOL', () => {
   it('joins a point it was snapped to', () => {
     const { effects } = run(RECTANGLE_TOOL, [
       event('down', free(0, 0)),
-      event('down', snapped(4, 3, { kind: 'point', point: 2 })),
+      event('down', snapped(4, 3, { kind: 'point', point: 2, turn: 0 })),
     ]);
     expect(batch(effects).at(-1)).toEqual(shapeOn({ type: 'rectangle', first: created(0), opposite: name(2) }));
   });
@@ -289,7 +299,7 @@ describe('CENTER_RECTANGLE_TOOL', () => {
 
   it('centres the rectangle on a point it was snapped to', () => {
     const { effects } = run(CENTER_RECTANGLE_TOOL, [
-      event('down', snapped(0, 0, { kind: 'point', point: 2 })),
+      event('down', snapped(0, 0, { kind: 'point', point: 2, turn: 0 })),
       event('down', free(4, 3)),
     ]);
     expect(batch(effects).at(-1)).toEqual(shapeOn({ type: 'centerRectangle', center: name(2), corner: created(0) }));
@@ -321,8 +331,8 @@ describe('SLOT_TOOL', () => {
 
   it('uses the existing points it was snapped to as centres', () => {
     const { effects } = run(SLOT_TOOL, [
-      event('down', snapped(0, 0, { kind: 'point', point: 2 })),
-      event('down', snapped(10, 0, { kind: 'point', point: 3 })),
+      event('down', snapped(0, 0, { kind: 'point', point: 2, turn: 0 })),
+      event('down', snapped(10, 0, { kind: 'point', point: 3, turn: 0 })),
       event('down', free(3, 2)),
     ]);
     expect(batch(effects)).toEqual([shapeOn({ type: 'slot', first: name(2), second: name(3), width: [3, 2, 0] })]);
@@ -357,7 +367,7 @@ describe('CIRCLE_TOOL', () => {
   it('puts a point it was snapped to on the circle', () => {
     const { effects } = run(CIRCLE_TOOL, [
       event('down', free(0, 0)),
-      event('down', snapped(10, 0, { kind: 'point', point: 2 })),
+      event('down', snapped(10, 0, { kind: 'point', point: 2, turn: 0 })),
     ]);
     expect(batch(effects).at(-1)).toEqual({
       type: 'addConstraint',
@@ -369,7 +379,7 @@ describe('CIRCLE_TOOL', () => {
 describe('POLYGON_TOOL', () => {
   it('has the kernel construct a polygon of the chosen number of sides, kept where its corner was placed', () => {
     const { effects } = run(POLYGON_TOOL, [
-      event('down', snapped(0, 0, { kind: 'point', point: 50 })),
+      event('down', snapped(0, 0, { kind: 'point', point: 50, turn: 0 })),
       event('down', free(8, 0, { kind: 'horizontal' })),
     ]);
     expect(batch(effects)).toEqual([
@@ -396,7 +406,7 @@ describe('ELLIPSE_TOOL', () => {
 
   it('keeps a semi-axis on the horizontal it was placed on, and is built on existing points', () => {
     const { effects } = run(ELLIPSE_TOOL, [
-      event('down', snapped(0, 0, { kind: 'point', point: 50 })),
+      event('down', snapped(0, 0, { kind: 'point', point: 50, turn: 0 })),
       event('down', free(8, 0, { kind: 'horizontal' })),
       event('down', free(4, 5)),
     ]);
@@ -458,7 +468,7 @@ describe('ARC_TOOL', () => {
     const { effects } = run(ARC_TOOL, [
       event('down', free(0, 0)),
       event('down', free(10, 0)),
-      event('down', snapped(0, 10, { kind: 'point', point: 2 })),
+      event('down', snapped(0, 10, { kind: 'point', point: 2, turn: 0 })),
     ]);
     expect(batch(effects).at(-1)).toEqual(centerArc({ towards: [0, 10, 0], end: name(2), counterclockwise: true }));
   });
@@ -509,9 +519,9 @@ describe('THREE_POINT_ARC_TOOL', () => {
 
   it('joins snapped points and puts a third point it was snapped to on the arc', () => {
     const { effects } = run(THREE_POINT_ARC_TOOL, [
-      event('down', snapped(10, 0, { kind: 'point', point: 2 })),
+      event('down', snapped(10, 0, { kind: 'point', point: 2, turn: 0 })),
       event('down', free(-10, 0)),
-      event('down', snapped(0, 10, { kind: 'point', point: 5 })),
+      event('down', snapped(0, 10, { kind: 'point', point: 5, turn: 0 })),
     ]);
     const ops = batch(effects);
     expect(ops.at(-2)).toMatchObject({ shape: { type: 'arcThrough', start: name(2) } });
@@ -580,7 +590,7 @@ describe('SPLINE_TOOL', () => {
 
   it('closes on a click on its first point and shares a point it snapped to', () => {
     const { effects } = run(SPLINE_TOOL, [
-      event('down', snapped(0, 0, { kind: 'point', point: 2 })),
+      event('down', snapped(0, 0, { kind: 'point', point: 2, turn: 0 })),
       event('down', free(4, 0)),
       event('down', free(2, 3)),
       event('down', free(0, 0)),
@@ -707,7 +717,7 @@ describe('TEXT_TOOL', () => {
       },
     ],
   });
-  const onText: SketchHit = { kind: 'curve', name: 530, position: [1, 5, 0] };
+  const onText: SketchHit = { kind: 'curve', name: 530, turn: 0, position: [1, 5, 0] };
   const withText = (selection: readonly number[]) => ({ ...context(), lookup, selection });
 
   it('places a text with one click, as it drafts it, and lets the user type it', () => {
@@ -727,7 +737,7 @@ describe('TEXT_TOOL', () => {
   });
 
   it('begins on an existing point', () => {
-    const { effects } = run(TEXT_TOOL, [event('down', snapped(10, 0, { kind: 'point', point: 2 }))]);
+    const { effects } = run(TEXT_TOOL, [event('down', snapped(10, 0, { kind: 'point', point: 2, turn: 0 }))]);
     expect(batch(effects)).toEqual([shapeOn({ type: 'text', origin: name(2), ...NEW_TEXT })]);
   });
 
@@ -765,7 +775,7 @@ describe('POINT_TOOL', () => {
 
 describe('TRIM_TOOL', () => {
   it('trims the entity under the pointer at the click', () => {
-    const hit: SketchHit = { kind: 'curve', name: LINE_1, position: [3, 0, 0] };
+    const hit: SketchHit = { kind: 'curve', name: LINE_1, turn: 0, position: [3, 0, 0] };
     expect(batch(run(TRIM_TOOL, [event('down', free(3, 0), hit)]).effects)).toEqual([
       { type: 'trim', entity: name(LINE_1), pick: [3, 0, 0] },
     ]);
@@ -776,7 +786,7 @@ describe('TRIM_TOOL', () => {
   });
 
   it('trims no edge of the model, which is no entity of the sketch', () => {
-    const hit: SketchHit = { kind: 'curve', name: MODEL.line, position: [3, 9, 0] };
+    const hit: SketchHit = { kind: 'curve', name: MODEL.line, turn: 0, position: [3, 9, 0] };
     expect(run(TRIM_TOOL, [event('down', free(3, 9), hit)], modelContext()).effects).toEqual([]);
   });
 });
@@ -806,7 +816,7 @@ describe('INSERT_SPLINE_POINT_TOOL', () => {
   const clickOn = (entity: number) =>
     run(
       INSERT_SPLINE_POINT_TOOL,
-      [event('down', free(4, 1), { kind: 'curve', name: entity, position: [4, 1, 0] })],
+      [event('down', free(4, 1), { kind: 'curve', name: entity, turn: 0, position: [4, 1, 0] })],
       withSplines(),
     );
 
@@ -875,7 +885,7 @@ describe('FILLET_TOOL', () => {
   it('rounds a clicked corner of two lines with the radius of its page', () => {
     const { effects } = run(
       FILLET_TOOL,
-      [event('down', snapped(10, 0, { kind: 'point', point: 2 }), point(2))],
+      [event('down', snapped(10, 0, { kind: 'point', point: 2, turn: 0 }), point(2))],
       withCorner(),
     );
     expect(batch(effects)).toEqual([fillet]);
@@ -884,16 +894,16 @@ describe('FILLET_TOOL', () => {
   it('takes no end of a single line and no point of a circle for a corner', () => {
     const { effects, instance } = run(
       FILLET_TOOL,
-      [event('down', snapped(0, 5, { kind: 'point', point: 3 }), point(3)), event('down', null, point(7))],
+      [event('down', snapped(0, 5, { kind: 'point', point: 3, turn: 0 }), point(3)), event('down', null, point(7))],
       withCorner(),
     );
     expect(effects).toEqual([]);
-    expect(instance.draft(snapped(0, 5, { kind: 'point', point: 3 }), withCorner())).toBeNull();
+    expect(instance.draft(snapped(0, 5, { kind: 'point', point: 3, turn: 0 }), withCorner())).toBeNull();
   });
 
   it('drafts the fillet of the corner under the pointer for the kernel to preview, and leaves on escape', () => {
     const instance = instantiate(FILLET_TOOL);
-    expect(instance.draft(snapped(10, 0, { kind: 'point', point: 2 }), withCorner())).toEqual([fillet]);
+    expect(instance.draft(snapped(10, 0, { kind: 'point', point: 2, turn: 0 }), withCorner())).toEqual([fillet]);
     expect(instance.draft(free(4, 4), withCorner())).toBeNull();
     expect(instance.handle({ type: 'escape' }, withCorner())).toEqual([{ type: 'exitTool' }]);
   });
@@ -909,13 +919,13 @@ describe('SPLIT_TOOL', () => {
 
   it('keeps what the point between the pieces snapped to, but nothing with the curve that is split', () => {
     const line = splitLine([5, 0, 0]);
-    expect(splitSnappedTo({ kind: 'curve', curve: LINE_1 })).toEqual([line]);
-    expect(splitSnappedTo({ kind: 'midpoint', line: LINE_1 })).toEqual([line]);
+    expect(splitSnappedTo({ kind: 'curve', curve: LINE_1, turn: 0 })).toEqual([line]);
+    expect(splitSnappedTo({ kind: 'midpoint', line: LINE_1, turn: 0 })).toEqual([line]);
     for (const [curveA, curveB] of [
       [LINE_1, 4],
       [4, LINE_1],
     ] as const) {
-      expect(splitSnappedTo(offered({ type: 'intersection', curveA, curveB }))).toEqual([
+      expect(splitSnappedTo(offered({ type: 'intersection', curveA, curveB, turn: 0 }))).toEqual([
         line,
         { type: 'addConstraint', constraint: { type: 'pointOnCurve', point: between, curve: name(4) } },
       ]);
@@ -951,7 +961,7 @@ describe('SPLIT_TOOL', () => {
 
 /** A click on a line along the x axis at x, line 1000 if none is named. */
 const near = (x: number, value = LINE_1): ToolEvent =>
-  event('down', free(x, 0), { kind: 'curve', name: value, position: [x, 0, 0] });
+  event('down', free(x, 0), { kind: 'curve', name: value, turn: 0, position: [x, 0, 0] });
 /** The extension of line 1000 at an end to a target. */
 const extend = (end: number, target: number) => ({
   type: 'extend',
@@ -1026,7 +1036,8 @@ describe('EXTEND_TOOL', () => {
 });
 
 /** A click on line 4, which runs along y = 5 from point 3 at x = 0 to point 5 at x = 10, at x. */
-const nearLine4 = (x: number): ToolEvent => event('down', free(x, 5), { kind: 'curve', name: 4, position: [x, 5, 0] });
+const nearLine4 = (x: number): ToolEvent =>
+  event('down', free(x, 5), { kind: 'curve', name: 4, turn: 0, position: [x, 5, 0] });
 
 /** An end of a bridge at an end point of its curve, as the operation names it. */
 const endAt = (entity: number, end: number, continuity: 'G0' | 'G1' | 'G2' | 'G3', tension: number) => ({
@@ -1120,7 +1131,10 @@ describe('BRIDGE_TOOL', () => {
     const { instance } = run(BRIDGE_TOOL, [at(2, 10, 0)], bridgeContext());
     const draft = () => instance.draft(free(5, 5), bridgeContext());
     expect(draft()).toBeNull();
-    instance.handle(event('move', free(1, 5), { kind: 'curve', name: 4, position: [1, 5, 0] }), bridgeContext());
+    instance.handle(
+      event('move', free(1, 5), { kind: 'curve', name: 4, turn: 0, position: [1, 5, 0] }),
+      bridgeContext(),
+    );
     expect(draft()).toEqual([
       { type: 'bridge', ends: [endAt(LINE_1, 2, 'G2', 1.5), inside(4, [1, 5, 0], false, 'G0', 1)] },
     ]);
@@ -1256,7 +1270,7 @@ describe('DIMENSION_TOOL', () => {
 describe('SELECT_TOOL', () => {
   it('selects what was clicked and clears the selection on empty space', () => {
     const { effects } = run(SELECT_TOOL, [
-      event('down', free(5, 0), { kind: 'curve', name: LINE_1, position: [5, 0, 0] }),
+      event('down', free(5, 0), { kind: 'curve', name: LINE_1, turn: 0, position: [5, 0, 0] }),
       event('up', free(5, 0)),
       event('down', free(50, 50)),
     ]);
@@ -1268,7 +1282,7 @@ describe('SELECT_TOOL', () => {
 
   it('drags a pressed point once the pointer moved far enough and ends the drag on release', () => {
     const { effects } = run(SELECT_TOOL, [
-      event('down', free(10, 0), { kind: 'point', name: 2 }),
+      event('down', free(10, 0), { kind: 'point', name: 2, turn: 0 }),
       event('move', free(11, 0)),
       event('move', free(20, 0)),
       event('up', free(20, 0)),
@@ -1282,7 +1296,7 @@ describe('SELECT_TOOL', () => {
 
   it('drags an entity from where it was grabbed and ends the drag on release', () => {
     const { effects } = run(SELECT_TOOL, [
-      event('down', free(5, 0), { kind: 'curve', name: LINE_1, position: [5, 0, 0] }),
+      event('down', free(5, 0), { kind: 'curve', name: LINE_1, turn: 0, position: [5, 0, 0] }),
       event('move', free(5, 4)),
       event('up', free(5, 4)),
     ]);
@@ -1370,7 +1384,7 @@ describe('SELECT_TOOL', () => {
         { name: derivation, kind: { type: 'offset', distance: -2 }, sources: [MODEL.face], construction: false },
       ],
     });
-    const click = event('doubleClick', free(5, 0), { kind: 'curve', name: LINE_1, position: [5, 0, 0] });
+    const click = event('doubleClick', free(5, 0), { kind: 'curve', name: LINE_1, turn: 0, position: [5, 0, 0] });
     expect(run(SELECT_TOOL, [click], { ...context(), lookup: offset }).effects).toEqual([
       {
         type: 'dimension',
@@ -1389,14 +1403,14 @@ const lineTo = (end: Snap) => batch(run(LINE_TOOL, [event('down', free(0, 0)), e
 /** The constraints of a batch. */
 const constraintsOf = (ops: readonly Op[]) => ops.flatMap((op) => (op.type === 'addConstraint' ? [op.constraint] : []));
 
-const offered = (kind: Revived<SnapKindView>): SnapTarget => ({ kind: 'offered', offered: kind });
+const offered = (kind: Revived<SnapKindView>, turn = 0): SnapTarget => ({ kind: 'offered', offered: kind, turn });
 
 /** A free position on the path from an end of the curve 7. */
-const onPath = (straight: boolean): Snap => ({ ...free(5, 3), paths: [{ curve: 7, straight }] });
+const onPath = (straight: boolean): Snap => ({ ...free(5, 3), paths: [{ curve: 7, turn: 0, straight }] });
 
 describe('what a snap means', () => {
   it('puts a point on both curves of an intersection', () => {
-    const ops = lineTo(snapped(5, 0, offered({ type: 'intersection', curveA: 7, curveB: 8 })));
+    const ops = lineTo(snapped(5, 0, offered({ type: 'intersection', curveA: 7, curveB: 8, turn: 0 })));
     expect(constraintsOf(ops)).toEqual([
       { type: 'pointOnCurve', point: created(1), curve: named(7) },
       { type: 'pointOnCurve', point: created(1), curve: named(8) },
@@ -1452,15 +1466,15 @@ describe('what a snap means', () => {
   it('makes the relations of how a line lies from its start', () => {
     for (const [inference, expected] of [
       [
-        { kind: 'parallel', curve: 7 },
+        { kind: 'parallel', curve: 7, turn: 0 },
         { type: 'parallel', lineB: named(7) },
       ],
       [
-        { kind: 'perpendicular', curve: 7 },
+        { kind: 'perpendicular', curve: 7, turn: 0 },
         { type: 'perpendicular', lineB: named(7) },
       ],
       [
-        { kind: 'tangent', curve: 7 },
+        { kind: 'tangent', curve: 7, turn: 0 },
         { type: 'tangent', curveB: named(7) },
       ],
     ] as const) {
@@ -1494,8 +1508,8 @@ describe('what a snap means', () => {
     const end: Snap = {
       ...free(5, 3),
       alignments: [
-        { axis: 'horizontal', point: 8 },
-        { axis: 'vertical', point: 9 },
+        { axis: 'horizontal', point: 8, turn: 0 },
+        { axis: 'vertical', point: 9, turn: 0 },
       ],
     };
     expect(constraintsOf(lineTo(end))).toEqual([
@@ -1505,7 +1519,7 @@ describe('what a snap means', () => {
   });
 
   it('keeps both relations of an end on a curve along a guide', () => {
-    const end: Snap = { ...snapped(0, 5, { kind: 'curve', curve: 7 }), inference: { kind: 'vertical' } };
+    const end: Snap = { ...snapped(0, 5, { kind: 'curve', curve: 7, turn: 0 }), inference: { kind: 'vertical' } };
     const constraints = constraintsOf(lineTo(end));
     expect(constraints[0]).toEqual({ type: 'pointOnCurve', point: created(1), curve: named(7) });
     expect(constraints[1]).toMatchObject({ type: 'verticalLine' });
@@ -1513,23 +1527,29 @@ describe('what a snap means', () => {
 
   it('ends the chain on a curve, an edge and what the kernel offers, and goes on from a free position', () => {
     const endsOn = (end: Snap) => run(LINE_TOOL, [event('down', free(0, 0)), event('down', end)]).instance.anchor();
-    expect(endsOn(snapped(5, 0, { kind: 'curve', curve: 7 }))).toBeNull();
-    expect(endsOn(snapped(5, 0, { kind: 'midpoint', line: 7 }))).toBeNull();
+    expect(endsOn(snapped(5, 0, { kind: 'curve', curve: 7, turn: 0 }))).toBeNull();
+    expect(endsOn(snapped(5, 0, { kind: 'midpoint', line: 7, turn: 0 }))).toBeNull();
     expect(endsOn(snapped(5, 0, offered({ type: 'tangent', curve: 7 })))).toBeNull();
     expect(endsOn(free(5, 0))).toEqual([5, 0, 0]);
   });
 
   it('tells where a line starts, for the directions from there', () => {
-    const fromPoint = run(LINE_TOOL, [event('down', snapped(0, 0, { kind: 'point', point: 3 }))]).instance;
-    expect(fromPoint.lineFrom()).toEqual({ point: 3, curves: [] });
+    const fromPoint = run(LINE_TOOL, [event('down', snapped(0, 0, { kind: 'point', point: 3, turn: 0 }))]).instance;
+    expect(fromPoint.lineFrom()).toEqual({ point: { name: 3, turn: 0 }, curves: [] });
     const fromNothing = run(LINE_TOOL, [event('down', free(0, 0))]).instance;
     expect(fromNothing.lineFrom()).toEqual({ point: null, curves: [] });
-    const fromCurve = run(LINE_TOOL, [event('down', snapped(0, 0, { kind: 'curve', curve: 7 }))]).instance;
-    expect(fromCurve.lineFrom()).toEqual({ point: null, curves: [7] });
+    const fromCurve = run(LINE_TOOL, [event('down', snapped(0, 0, { kind: 'curve', curve: 7, turn: 0 }))]).instance;
+    expect(fromCurve.lineFrom()).toEqual({ point: null, curves: [{ name: 7, turn: 0 }] });
     const fromCrossing = run(LINE_TOOL, [
-      event('down', snapped(0, 0, offered({ type: 'intersection', curveA: 7, curveB: 8 }))),
+      event('down', snapped(0, 0, offered({ type: 'intersection', curveA: 7, curveB: 8, turn: 0 }))),
     ]).instance;
-    expect(fromCrossing.lineFrom()).toEqual({ point: null, curves: [7, 8] });
+    expect(fromCrossing.lineFrom()).toEqual({
+      point: null,
+      curves: [
+        { name: 7, turn: 0 },
+        { name: 8, turn: 0 },
+      ],
+    });
     expect(instantiate(LINE_TOOL).lineFrom()).toBeNull();
     expect(instantiate(CIRCLE_TOOL).lineFrom()).toBeNull();
   });
@@ -1541,12 +1561,12 @@ const dragTo = (target: Snap) =>
 
 describe('dragging onto a snap', () => {
   it('pulls the point to the snapped position', () => {
-    const effects = dragTo(snapped(40, 0, { kind: 'point', point: 1 }));
+    const effects = dragTo(snapped(40, 0, { kind: 'point', point: 1, turn: 0 }));
     expect(effects).toContainEqual({ type: 'drag', point: 2, target: [40, 0, 0] });
   });
 
   it('merges the point into an existing point after the drag', () => {
-    const effects = dragTo(snapped(40, 0, { kind: 'point', point: 1 }));
+    const effects = dragTo(snapped(40, 0, { kind: 'point', point: 1, turn: 0 }));
     const end = effects.findIndex((effect) => effect.type === 'endDrag');
     expect(end).toBeGreaterThanOrEqual(0);
     expect(effects[end + 1]).toEqual({
@@ -1556,7 +1576,7 @@ describe('dragging onto a snap', () => {
   });
 
   it('puts the point on a curve it is let go on', () => {
-    expect(dragTo(snapped(40, 0, { kind: 'curve', curve: 7 }))).toContainEqual({
+    expect(dragTo(snapped(40, 0, { kind: 'curve', curve: 7, turn: 0 }))).toContainEqual({
       type: 'batch',
       ops: [{ type: 'addConstraint', constraint: { type: 'pointOnCurve', point: named(2), curve: named(7) } }],
     });
@@ -1569,10 +1589,11 @@ describe('dragging onto a snap', () => {
   it('excludes the point, its entities and their other points while it is pressed', () => {
     const { instance } = run(SELECT_TOOL, [event('down', free(10, 0), point(2))]);
     const excluded = instance.excluded(TEST_LOOKUP);
-    expect(excluded.has(2)).toBe(true);
-    expect(excluded.has(LINE_1)).toBe(true);
-    expect(excluded.has(1)).toBe(true);
-    expect(instantiate(SELECT_TOOL).excluded(TEST_LOOKUP).size).toBe(0);
+    expect(excluded(2, 0)).toBe(true);
+    expect(excluded(LINE_1, 0)).toBe(true);
+    expect(excluded(1, 0)).toBe(true);
+    expect(excluded(4, 0)).toBe(false);
+    expect(instantiate(SELECT_TOOL).excluded(TEST_LOOKUP)(2, 0)).toBe(false);
   });
 
   it('marks the snap only while dragging a point', () => {
@@ -1582,7 +1603,7 @@ describe('dragging onto a snap', () => {
     instance.handle(event('move', free(40, 0)), context());
     expect(instance.marksSnap()).toBe(true);
     const onCurve = run(SELECT_TOOL, [
-      event('down', free(5, 0), { kind: 'curve', name: LINE_1, position: [5, 0, 0] }),
+      event('down', free(5, 0), { kind: 'curve', name: LINE_1, turn: 0, position: [5, 0, 0] }),
       event('move', free(5, 40)),
     ]).instance;
     expect(onCurve.marksSnap()).toBe(false);
@@ -1596,16 +1617,16 @@ describe('what a tool lets the pointer snap to', () => {
   it('draws the chord of a 3-point arc like a line, between its first two clicks only', () => {
     const tool = instantiate<Clicks>(THREE_POINT_ARC_TOOL);
     expect(tool.lineFrom()).toBeNull();
-    tool.handle(event('down', snapped(0, 0, { kind: 'curve', curve: 7 })), context());
-    expect(tool.lineFrom()).toEqual({ point: null, curves: [7] });
+    tool.handle(event('down', snapped(0, 0, { kind: 'curve', curve: 7, turn: 0 })), context());
+    expect(tool.lineFrom()).toEqual({ point: null, curves: [{ name: 7, turn: 0 }] });
     tool.handle(event('down', free(5, 0)), context());
     expect(tool.lineFrom()).toBeNull();
   });
 
   it('starts the chord of a 3-point arc at the point it snapped to', () => {
     const tool = instantiate<Clicks>(THREE_POINT_ARC_TOOL);
-    tool.handle(event('down', snapped(0, 0, { kind: 'point', point: 3 })), context());
-    expect(tool.lineFrom()).toEqual({ point: 3, curves: [] });
+    tool.handle(event('down', snapped(0, 0, { kind: 'point', point: 3, turn: 0 })), context());
+    expect(tool.lineFrom()).toEqual({ point: { name: 3, turn: 0 }, curves: [] });
   });
 
   it('fixes the end of an arc to its circle once its centre and start are placed', () => {
@@ -1620,8 +1641,10 @@ describe('what a tool lets the pointer snap to', () => {
   it('excludes the start of an arc from its end', () => {
     const tool = instantiate(ARC_TOOL);
     tool.handle(event('down', free(1, 1)), context());
-    tool.handle(event('down', snapped(4, 5, { kind: 'point', point: 3 })), context());
-    expect(tool.excluded(TEST_LOOKUP)).toEqual(new Set([3]));
+    tool.handle(event('down', snapped(4, 5, { kind: 'point', point: 3, turn: 1 })), context());
+    const excluded = tool.excluded(TEST_LOOKUP);
+    // The start on the turn it was found on; its copies on other turns lie elsewhere.
+    expect([excluded(3, 1), excluded(3, 0), excluded(2, 1)]).toEqual([true, false, false]);
   });
 
   it('takes only points for a click that sets a value, not for one that places a point', () => {
@@ -1657,15 +1680,15 @@ describe('TANGENT_ARC_TOOL', () => {
   });
 
   it('runs on from the end of a line, away from the line, wherever its end lies', () => {
-    const ahead = arcFrom(snapped(10, 0, { kind: 'point', point: 2 }));
+    const ahead = arcFrom(snapped(10, 0, { kind: 'point', point: 2, turn: 0 }));
     expect(ahead.shape).toMatchObject({ shape: { type: 'tangentArc', start: named(2), tangent: [1, 0, 0] } });
-    const behind = arcFrom(snapped(10, 0, { kind: 'point', point: 2 }), free(-5, 5));
+    const behind = arcFrom(snapped(10, 0, { kind: 'point', point: 2, turn: 0 }), free(-5, 5));
     expect(behind.shape).toMatchObject({ shape: { tangent: [1, 0, 0] } });
     expect(ahead.constraints.at(-1)).toMatchObject({ type: 'tangent', curveB: named(LINE_1) });
   });
 
   it('leaves the middle of a line either way, as the pointer chooses, staying on the line', () => {
-    const middle = snapped(5, 0, { kind: 'curve', curve: LINE_1 });
+    const middle = snapped(5, 0, { kind: 'curve', curve: LINE_1, turn: 0 });
     expect(arcFrom(middle).shape).toMatchObject({ shape: { tangent: [1, 0, 0] } });
     expect(arcFrom(middle, free(-5, 5)).shape).toMatchObject({ shape: { tangent: [-1, -0, 0] } });
     const { constraints } = arcFrom(middle);
@@ -1676,7 +1699,7 @@ describe('TANGENT_ARC_TOOL', () => {
   it('leaves a circle along its tangent at any place', () => {
     // The circle 6 of the test sketch around the point 7.
     const center = TEST_LOOKUP.position(7) ?? [0, 0, 0];
-    const start = snapped(center[0] + 3, center[1], { kind: 'curve', curve: 6 });
+    const start = snapped(center[0] + 3, center[1], { kind: 'curve', curve: 6, turn: 0 });
     const { shape, constraints } = arcFrom(start, free(center[0] + 3, center[1] + 8));
     expect(shape).toMatchObject({ shape: { tangent: [expect.closeTo(0), expect.closeTo(1), 0] } });
     expect(constraints.at(-1)).toMatchObject({ type: 'tangent', curveB: named(6) });
@@ -1690,14 +1713,14 @@ describe('TANGENT_ARC_TOOL', () => {
 
   it('makes the relations of what the end snapped to', () => {
     const { constraints } = arcFrom(
-      snapped(10, 0, { kind: 'point', point: 2 }),
-      snapped(20, 20, { kind: 'curve', curve: 6 }),
+      snapped(10, 0, { kind: 'point', point: 2, turn: 0 }),
+      snapped(20, 20, { kind: 'curve', curve: 6, turn: 0 }),
     );
     expect(constraints).toContainEqual({ type: 'pointOnCurve', point: created(0), curve: named(6) });
   });
 
   it('takes no second click on its start, and starts over after an arc', () => {
-    const start = snapped(10, 0, { kind: 'point', point: 2 });
+    const start = snapped(10, 0, { kind: 'point', point: 2, turn: 0 });
     const { instance, effects } = run(TANGENT_ARC_TOOL, [event('down', start), event('down', start)]);
     expect(effects).toEqual([]);
     instance.handle({ type: 'applied', created: [] }, context());
@@ -1705,14 +1728,204 @@ describe('TANGENT_ARC_TOOL', () => {
   });
 
   it('leaves its start out of what the end can snap to', () => {
-    const { instance } = run(TANGENT_ARC_TOOL, [event('down', snapped(10, 0, { kind: 'point', point: 2 }))]);
-    expect(instance.excluded(TEST_LOOKUP)).toEqual(new Set([2]));
+    const { instance } = run(TANGENT_ARC_TOOL, [event('down', snapped(10, 0, { kind: 'point', point: 2, turn: 0 }))]);
+    const excluded = instance.excluded(TEST_LOOKUP);
+    expect([excluded(2, 0), excluded(2, 1), excluded(3, 0)]).toEqual([true, false, false]);
   });
 
   it('drops its start on Escape, and leaves the tool on a second', () => {
-    const { instance } = run(TANGENT_ARC_TOOL, [event('down', snapped(10, 0, { kind: 'point', point: 2 }))]);
+    const { instance } = run(TANGENT_ARC_TOOL, [event('down', snapped(10, 0, { kind: 'point', point: 2, turn: 0 }))]);
     expect(instance.handle({ type: 'escape' }, context())).toEqual([]);
     expect(instance.draft(free(20, 20), context())).toBeNull();
     expect(instance.handle({ type: 'escape' }, context())).toEqual([{ type: 'exitTool' }]);
+  });
+});
+
+/** The tools' context in the Surface Sketch whose turns lie 40 apart along x. */
+function surfaceContext(): ToolContext {
+  return { ...context(), lookup: SURFACE_LOOKUP };
+}
+
+/** A hit on a point or a curve found on a turn, a curve where it is hit there. */
+const seenPoint = (object: number, turn: number): SketchHit => ({ kind: 'point', name: object, turn });
+const seenCurve = (object: number, turn: number, position: SketchPosition): SketchHit => ({
+  kind: 'curve',
+  name: object,
+  turn,
+  position,
+});
+
+/** The batches of the point 2 pressed one turn on, at (50, 0), dragged to (42, 3) on a target and let go there. */
+const letGoOn = (target: SnapTarget) =>
+  batches(
+    run(
+      SELECT_TOOL,
+      [
+        event('down', free(50, 0), seenPoint(2, 1)),
+        event('move', snapped(42, 3, target)),
+        event('up', snapped(42, 3, target)),
+      ],
+      surfaceContext(),
+    ).effects,
+  );
+
+describe('the tools on the turns of a Surface Sketch', () => {
+  it('starts a line at the copy of a point found on another turn, where the line is drawn', () => {
+    const start = snapped(50, 0, { kind: 'point', point: 2, turn: 1 });
+    const ops = batch(run(LINE_TOOL, [event('down', start), event('down', free(60, 5))], surfaceContext()).effects);
+    expect(ops).toContainEqual({
+      type: 'addEntity',
+      geometry: { type: 'line', start: turned(named(2), 1), end: created(0) },
+      construction: false,
+    });
+  });
+
+  it('relates a new point to the copies of what it snapped to, on the turns they were found on', () => {
+    expect(constraintsOf(lineTo(snapped(45, 0, { kind: 'curve', curve: 7, turn: 1 })))).toEqual([
+      { type: 'pointOnCurve', point: created(1), curve: turned(named(7), 1) },
+    ]);
+    expect(constraintsOf(lineTo(snapped(45, 5, { kind: 'midpoint', line: 4, turn: -1 })))).toEqual([
+      { type: 'midpoint', point: created(1), line: turned(named(4), -1) },
+    ]);
+    // Offered on turn 2, the curve 8 one turn back from the curve 7.
+    const crossing = offered({ type: 'intersection', curveA: 7, curveB: 8, turn: -1 }, 2);
+    expect(constraintsOf(lineTo(snapped(5, 0, crossing)))).toEqual([
+      { type: 'pointOnCurve', point: created(1), curve: turned(named(7), 2) },
+      { type: 'pointOnCurve', point: created(1), curve: turned(named(8), 1) },
+    ]);
+    const quadrant = offered({ type: 'quadrant', curve: 6, axis: 'horizontal' }, -1);
+    expect(constraintsOf(lineTo(snapped(-20, 3, quadrant)))).toEqual([
+      { type: 'pointOnCurve', point: created(1), curve: turned(named(6), -1) },
+      {
+        type: 'horizontalPoints',
+        a: created(1),
+        b: { type: 'onTurn', of: { type: 'pointOf', curve: 6, role: 'center' }, turn: -1 },
+      },
+    ]);
+  });
+
+  it('aligns a new point with a point and follows a path on the turns they were found on', () => {
+    const guided: Snap = {
+      ...free(45, 5),
+      alignments: [{ axis: 'horizontal', point: 3, turn: 1 }],
+      paths: [{ curve: 4, turn: -1, straight: true }],
+    };
+    expect(constraintsOf(lineTo(guided))).toEqual([
+      { type: 'horizontalPoints', a: created(1), b: turned(named(3), 1) },
+      { type: 'pointOnCurve', point: created(1), curve: turned(named(4), -1) },
+    ]);
+  });
+
+  it('drags a point found on another turn by moving the point itself by as much', () => {
+    const { effects } = run(
+      SELECT_TOOL,
+      [event('down', free(50, 0), seenPoint(2, 1)), event('move', free(55, 3))],
+      surfaceContext(),
+    );
+    expect(effects).toContainEqual({ type: 'drag', point: 2, target: [15, 3, 0] });
+  });
+
+  it('drags a curve found on another turn by moving the curve itself by as much', () => {
+    const { effects } = run(
+      SELECT_TOOL,
+      [event('down', free(-35, 0), seenCurve(LINE_1, -1, [-35, 0, 0])), event('move', free(-30, 4))],
+      surfaceContext(),
+    );
+    expect(effects).toContainEqual({ type: 'dragEntity', entity: LINE_1, grab: [5, 0, 0], target: [10, 4, 0] });
+  });
+
+  it('relates a point let go on another turn to what it meets there, counted from that turn', () => {
+    // The point 3 on the same turn is the point itself; on the main turn one turn back.
+    expect(letGoOn({ kind: 'point', point: 3, turn: 1 })).toEqual([
+      [{ type: 'mergePoints', keep: named(3), remove: named(2) }],
+    ]);
+    expect(letGoOn({ kind: 'point', point: 3, turn: 0 })).toEqual([
+      [{ type: 'mergePoints', keep: turned(named(3), -1), remove: named(2) }],
+    ]);
+    expect(letGoOn({ kind: 'curve', curve: 6, turn: 1 })).toEqual([
+      [{ type: 'addConstraint', constraint: { type: 'pointOnCurve', point: named(2), curve: named(6) } }],
+    ]);
+    expect(letGoOn({ kind: 'curve', curve: 6, turn: 2 })).toEqual([
+      [{ type: 'addConstraint', constraint: { type: 'pointOnCurve', point: named(2), curve: turned(named(6), 1) } }],
+    ]);
+  });
+
+  it('keeps a dragged point off what moves with it on every turn, and off what it collapses on its own', () => {
+    const { instance } = run(SELECT_TOOL, [event('down', free(50, 0), seenPoint(2, 1))], surfaceContext());
+    const excluded = instance.excluded(SURFACE_LOOKUP);
+    expect([excluded(2, 0), excluded(2, -1), excluded(LINE_1, 0), excluded(LINE_1, -1)]).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    // The other end of the line: on the point's own turn it would collapse the line, elsewhere it closes a ring.
+    expect([excluded(1, 1), excluded(1, 0), excluded(4, 1)]).toEqual([true, false, false]);
+  });
+
+  it('trims and splits a curve found on another turn where the curve itself lies', () => {
+    const hit = seenCurve(LINE_1, 1, [45, 0, 0]);
+    expect(batch(run(TRIM_TOOL, [event('down', free(45, 0), hit)], surfaceContext()).effects)).toEqual([
+      { type: 'trim', entity: named(LINE_1), pick: [5, 0, 0] },
+    ]);
+    const split = (target: SnapTarget) =>
+      batch(run(SPLIT_TOOL, [event('down', snapped(46, 0, target), hit)], surfaceContext()).effects);
+    expect(split({ kind: 'free' })).toEqual([
+      { type: 'split', entity: named(LINE_1), at: { type: 'nearest', position: [6, 0, 0] } },
+    ]);
+    // What the new point snapped to is counted from the turn of the curve.
+    expect(split({ kind: 'curve', curve: 6, turn: 0 })).toEqual([
+      { type: 'split', entity: named(LINE_1), at: { type: 'nearest', position: [6, 0, 0] } },
+      {
+        type: 'addConstraint',
+        constraint: { type: 'pointOnCurve', point: between, curve: turned(named(6), -1) },
+      },
+    ]);
+  });
+
+  it('extends an end found on another turn to the copy of a curve as it lies to the end where both are seen', () => {
+    const pick = event('down', free(48, 0), seenCurve(LINE_1, 1, [48, 0, 0]));
+    const to = (target: SketchHit) =>
+      batch(run(EXTEND_TOOL, [pick, event('down', free(45, 5), target)], surfaceContext()).effects);
+    expect(to(seenCurve(4, 1, [45, 5, 0]))).toEqual([extend(2, 4)]);
+    expect(to(seenCurve(4, 0, [5, 5, 0]))).toEqual([
+      { type: 'extend', entity: named(LINE_1), end: named(2), target: turned(named(4), -1) },
+    ]);
+    // The picked line on another turn is its copy there.
+    expect(to(seenCurve(LINE_1, 2, [85, 0, 0]))).toEqual([
+      { type: 'extend', entity: named(LINE_1), end: named(2), target: turned(named(LINE_1), 1) },
+    ]);
+  });
+
+  it('bridges the copies of the curves it touches on their turns, where it is drawn', () => {
+    const { effects } = run(BRIDGE_TOOL, [
+      event('down', free(50, 0), seenPoint(2, 1)),
+      event('down', free(-35, 5), seenCurve(4, -1, [-35, 5, 0])),
+    ]);
+    const [first, second] = batch(effects).flatMap((op) => (op.type === 'bridge' ? op.ends : []));
+    expect([first?.curve, first?.contact]).toEqual([
+      turned(named(LINE_1), 1),
+      { type: 'end', point: turned(named(2), 1) },
+    ]);
+    expect([second?.curve, second?.contact]).toEqual([
+      turned(named(4), -1),
+      { type: 'near', position: [-35, 5, 0], flip: DEFAULT_BRIDGE_END.flip },
+    ]);
+  });
+
+  it('leaves a point found on another turn of the round sketch along the turned line, tangent to its copy', () => {
+    const tools = { ...context(), lookup: ROUND_LOOKUP };
+    // The end 2 of the line 1000 at (10, 0) lies at (0, 10) one turn on, where the line runs along +y.
+    const start = snapped(0, 10, { kind: 'point', point: 2, turn: 1 });
+    const ops = batch(run(TANGENT_ARC_TOOL, [event('down', start), event('down', free(-5, 15))], tools).effects);
+    expect(constraintsOf(ops)).toContainEqual({
+      type: 'tangent',
+      curveA: created(1),
+      curveB: turned(named(LINE_1), 1),
+    });
+    const arc = ops.find((op) => op.type === 'addShape');
+    expect(arc?.type === 'addShape' && arc.shape.type === 'tangentArc' && arc.shape.tangent.map(Math.round)).toEqual([
+      0, 1, 0,
+    ]);
   });
 });

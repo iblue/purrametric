@@ -4,7 +4,8 @@
 // horizontal constraint 13 on line 1000 and a distance 14 of 10 between points 1 and 2; the origin is point 50. In the
 // model before it lie a vertex 200, a straight edge 201, a circular edge 202, a planar face 203, an elliptical edge 204
 // and a curved face 209, all of body 205, and a construction plane 208. The same sketch as a Surface Sketch has turns 40
-// apart along x and copies the kernel made on turn +1.
+// apart along x and copies the kernel made on turn +1; as one on a cone its turns lie a quarter turn apart about the
+// origin.
 import type { LaidFacesView, NameId, Revived, SketchView } from '@purrametric/protocol';
 import type { ViewObject } from '@purrametric/store';
 
@@ -183,6 +184,29 @@ export const SURFACE_SKETCH: Revived<SketchView> = {
 
 /** The lookup of the Surface Sketch of the tests. */
 export const SURFACE_LOOKUP: SketchLookup = lookupSketch(SURFACE_SKETCH);
+
+/**
+ * The test sketch as a Surface Sketch whose turns lie about the origin, as on a cone: turn 1 turned by a quarter turn
+ * counterclockwise, turn −1 clockwise; the cut lies beyond the sketch.
+ */
+export const ROUND_SKETCH: Revived<SketchView> = {
+  ...TEST_SKETCH,
+  surface: {
+    laid: null,
+    turns: [
+      { turn: -1, motion: [0, -1, 0, 0], label: null, clip: null },
+      { turn: 0, motion: [1, 0, 0, 0], label: null, clip: null },
+      { turn: 1, motion: [0, 1, 0, 0], label: null, clip: null },
+    ],
+    cut: null,
+    faceCount: 1,
+    largestStrain: 0,
+    goesAround: true,
+  },
+};
+
+/** The lookup of the Surface Sketch of the tests whose turns lie about the origin. */
+export const ROUND_LOOKUP: SketchLookup = lookupSketch(ROUND_SKETCH);
 
 /** The lookup of the test sketch. */
 export const TEST_LOOKUP: SketchLookup = lookupSketch(TEST_SKETCH);

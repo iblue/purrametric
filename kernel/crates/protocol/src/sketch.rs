@@ -263,10 +263,36 @@ pub enum SketchRef {
     /// A point or an entity on another turn of a Surface Sketch whose Faces go around: its copy `turn` turns on, as
     /// the sketch shows it in its shadows, made where it does not exist yet. The copy follows the original.
     OnTurn {
-        /// The point or the entity, as in [`SketchRef::Name`].
-        name: NameId,
+        /// The point or the entity.
+        of: TurnedRef,
         /// The turn, counted from the object: negative against the direction of the turns, 0 the object itself.
         turn: i32,
+    },
+}
+
+/// The point or the entity of the sketch whose copy on another turn [`SketchRef::OnTurn`] refers to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum TurnedRef {
+    /// One that exists before the batch, as in [`SketchRef::Name`].
+    Name {
+        /// Its name.
+        name: NameId,
+    },
+    /// One that an earlier operation of the batch creates, as in [`SketchRef::Created`].
+    Created {
+        /// The operation in the batch.
+        op: u32,
+        /// The object among those the operation creates.
+        index: u32,
+    },
+    /// A point a curve is built on, as in [`SketchRef::PointOf`].
+    PointOf {
+        /// The curve.
+        curve: NameId,
+        /// Which of its points.
+        role: CurvePoint,
     },
 }
 
@@ -303,6 +329,9 @@ pub enum SnapKindView {
         curve_a: NameId,
         /// The second curve.
         curve_b: NameId,
+        /// The turn of the flat of a Surface Sketch on which the second curve passes the point, counted from the turn
+        /// of the first; 0 where both meet on one turn, as in every other sketch.
+        turn: i32,
     },
     /// An outermost point of a circle or an arc along an axis of the sketch.
     Quadrant {
@@ -352,6 +381,10 @@ pub struct SnapPointView {
     pub seen: [f64; 3],
     /// What it is.
     pub kind: SnapKindView,
+    /// The turn of the flat of a Surface Sketch it is offered on, from those the last view of the sketch showed: the
+    /// curves it names are seen on this turn (the second curve of a crossing on this turn plus the turn of the
+    /// crossing). 0 in every other sketch.
+    pub turn: i32,
 }
 
 /// The geometry of an entity, on references `R` to its points: names in views, [`SketchRef`]s in operations. Every

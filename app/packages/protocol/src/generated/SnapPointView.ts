@@ -17,4 +17,10 @@ seen: [number, number, number],
 /**
  * What it is.
  */
-kind: SnapKindView, };
+kind: SnapKindView, 
+/**
+ * The turn of the flat of a Surface Sketch it is offered on, from those the last view of the sketch showed: the
+ * curves it names are seen on this turn (the second curve of a crossing on this turn plus the turn of the
+ * crossing). 0 in every other sketch.
+ */
+turn: number, };
