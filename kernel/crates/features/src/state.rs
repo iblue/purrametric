@@ -15,6 +15,7 @@ use crate::error::{FeatureError, FeatureWarning};
 use crate::index::NameIndex;
 use crate::reference::Located;
 use crate::surface_placement::{ImagePiece, SurfacePlacement};
+use crate::surface_regions::SurfaceRegions;
 use crate::thread::ThreadEntry;
 
 /// Where a sketch lies in space: by its frame (a sketch in a plane or in space), or on its Faces (a Surface Sketch).
@@ -214,11 +215,12 @@ pub(crate) type RangedCurve = (Curve, f64, f64);
 /// A solved sketch in a state, with its regions and the pieces of its curves, and for a Surface Sketch its Faces laid
 /// flat.
 ///
-/// Invariant: `sketch` is solved and its name is `name`; `regions` are the regions of `sketch`, sorted by name;
-/// `pieces`, once formed, are the pieces of the curves of `sketch` ([`Sketch::pieces`]), which lie in its coordinates
-/// and so stay with a sketch moved to another frame; `faces` is present exactly for a Surface Sketch
-/// ([`Sketch::boundary`]), its Faces laid flat, and the frame of `sketch` is their frame. Established by
-/// [`SketchEntry::new`] and [`SketchEntry::on_faces`]; whoever changes the geometry of `sketch` makes a new entry.
+/// Invariant: `sketch` is solved and its name is `name`; `regions` are the regions of `sketch` in its plane, sorted by
+/// name, none for a Surface Sketch; `pieces`, once formed, are the pieces of the curves of `sketch`
+/// ([`Sketch::pieces`]), which lie in its coordinates and so stay with a sketch moved to another frame; `faces` is
+/// present exactly for a Surface Sketch ([`Sketch::boundary`]), its Faces laid flat, and the frame of `sketch` is
+/// their frame, with `on_faces` its regions on them. Established by [`SketchEntry::new`] and
+/// [`SketchEntry::on_faces`]; whoever changes the geometry of `sketch` makes a new entry.
 ///
 /// # Cost
 /// The sketch and its regions; the pieces are formed on first use ([`SketchEntry::pieces`]), so that a regeneration
@@ -235,6 +237,8 @@ pub struct SketchEntry {
     pieces: Cache<Result<Vec<SketchPiece>, SketchError>>,
     /// The Faces of a Surface Sketch laid flat; none for every other sketch.
     faces: Option<Arc<SurfacePlacement>>,
+    /// The regions of a Surface Sketch on its Faces; none for every other sketch.
+    on_faces: Option<Arc<SurfaceRegions>>,
 }
 
 impl SketchEntry {
@@ -253,21 +257,52 @@ impl SketchEntry {
             regions,
             pieces: Cache::new(),
             faces: None,
+            on_faces: None,
         }
     }
 
-    /// The entry of a Surface Sketch: this one with the Faces it lies on, laid flat.
+    /// The entry of a Surface Sketch: this one with the Faces it lies on, laid flat, and its regions on them.
     ///
     /// # Preconditions
-    /// The sketch is a Surface Sketch ([`Sketch::boundary`]) in the frame of `faces`.
+    /// The sketch is a Surface Sketch ([`Sketch::boundary`]) in the frame of `faces`, without regions in its plane;
+    /// `regions` are its regions on `faces`.
     ///
     /// # Cost
     /// O(1).
-    pub fn on_faces(self, faces: Arc<SurfacePlacement>) -> SketchEntry {
+    pub fn on_faces(self, faces: Arc<SurfacePlacement>, regions: SurfaceRegions) -> SketchEntry {
         assert!(self.sketch.boundary().is_some(), "only a Surface Sketch lies on Faces");
+        assert!(
+            self.regions.is_empty(),
+            "the regions of a Surface Sketch lie on its Faces, not in its plane"
+        );
         SketchEntry {
             faces: Some(faces),
+            on_faces: Some(Arc::new(regions)),
             ..self
+        }
+    }
+
+    /// The regions of a Surface Sketch on its Faces; none for a sketch in a plane or in space.
+    pub fn regions_on_faces(&self) -> Option<&SurfaceRegions> {
+        self.on_faces.as_deref()
+    }
+
+    /// The number of regions of the sketch: in its plane, or on the Faces of a Surface Sketch. A region is found by its
+    /// index among them ([`Located::Region`]).
+    pub fn region_count(&self) -> usize {
+        self.on_faces
+            .as_ref()
+            .map_or(self.regions.len(), |regions| regions.regions().len())
+    }
+
+    /// The name of the region `r` of the sketch, in its plane or on its Faces.
+    ///
+    /// # Preconditions
+    /// `r` is below [`SketchEntry::region_count`].
+    pub fn region_name(&self, r: usize) -> &Name {
+        match &self.on_faces {
+            Some(regions) => &regions.regions()[r].name,
+            None => &self.regions[r].name,
         }
     }
 
@@ -825,8 +860,8 @@ impl State {
                     let s = sketch_index(s);
                     match kind {
                         EntityKind::Region => found.extend(
-                            (0..entry.regions.len())
-                                .filter(|&r| shares(&entry.regions[r].name))
+                            (0..entry.region_count())
+                                .filter(|&r| shares(entry.region_name(r)))
                                 .map(|r| Located::Region(s, sketch_index(r))),
                         ),
                         EntityKind::SketchPiece => {
@@ -909,7 +944,7 @@ impl State {
             Located::Sketch(s) => self.sketch_at(s).name.clone(),
             Located::SketchEntity(s, e) => self.sketch_at(s).sketch.entity(e).name.clone(),
             Located::SketchPoint(s, p) => self.sketch_at(s).sketch.point(p).name.clone(),
-            Located::Region(s, r) => self.sketch_at(s).regions[r as usize].name.clone(),
+            Located::Region(s, r) => self.sketch_at(s).region_name(r as usize).clone(),
             Located::SketchPiece(s, p) => self.sketch_at(s).piece(p).name.clone(),
             Located::EdgePiece(e, p) => self.edge_piece(e, p).name,
             Located::Plane(p) => self.plane_at(p).name.clone(),
@@ -966,7 +1001,7 @@ impl State {
                 Ok(SketchObject::Point(p)) => return Some(Located::SketchPoint(s, p)),
                 Ok(SketchObject::Constraint(_) | SketchObject::Derivation(_)) | Err(_) => {}
             }
-            if let Some(r) = entry.regions.iter().position(|r| r.name == *name) {
+            if let Some(r) = (0..entry.region_count()).position(|r| entry.region_name(r) == name) {
                 return Some(Located::Region(s, sketch_index(r)));
             }
             // Only a name of the form of a piece forms the pieces, so that looking for a lost region or entity does not.
@@ -1038,6 +1073,11 @@ impl State {
             }
             Located::Region(s, r) => {
                 let entry = self.sketch_at(s);
+                if let Some(regions) = entry.regions_on_faces() {
+                    let faces = regions.regions()[r as usize].faces.iter();
+                    let boxes = faces.map(|&(face, _)| regions.world().face(face).bounding_box(frame));
+                    return Some(boxes.fold(Box3::empty(), |b, face| b.union(&face)));
+                }
                 let outer = &entry.regions[r as usize].loops[0];
                 let segments = outer.segments.iter().map(|g| (&g.curve, g.t0, g.t1));
                 entry.place().box_of_curves(segments, frame)

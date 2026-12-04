@@ -251,9 +251,10 @@ fn fitted(exact: impl Fn(f64) -> Vec2, breaks: Vec<f64>) -> Option<PCurve> {
         .map(|(curve, _)| PCurve::Nurbs2(std::sync::Arc::new(curve)))
 }
 
-/// The images of every lane of `patches`, in the order of the patches, loops and lanes, each on the main turn where it
-/// starts: the image of a lane of a patch that winds is the copy under `turns` whose start, in the direction of travel,
-/// lies in the window of the patch, wherever the parameters of the lane put it.
+/// The images of every lane of `patches`, in the order of the patches, loops and lanes, each on the main turn at its
+/// middle, as a piece of a curve lies there: the image of a lane of a patch that winds is the copy under `turns` whose
+/// middle lies in the window of the patch, wherever the parameters of the lane put it. A lane once around the patch
+/// lies in the window from end to end, whichever way it runs.
 ///
 /// # Errors
 /// As for [`FlatCurve::of_lane`] and [`FlatCurve::moved`].
@@ -267,8 +268,8 @@ pub(super) fn flat_curves(
         for (l, lanes) in patch.loops.iter().enumerate() {
             for (i, lane) in lanes.iter().enumerate() {
                 let image = FlatCurve::of_lane(patches, maps, (f, l, i))?;
-                let start = if lane.backwards { lane.range.1 } else { lane.range.0 };
-                let (_, turn) = maps[f].reduced(lane.pcurve.eval(start));
+                let middle = (lane.range.0 + lane.range.1) / 2.0;
+                let (_, turn) = maps[f].reduced(lane.pcurve.eval(middle));
                 curves.push(match turn {
                     0 => image,
                     _ => image.moved(&turns.power(-turn))?,

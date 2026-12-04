@@ -10099,8 +10099,8 @@ fn a_surface_sketch_sends_its_faces_in_the_flat_and_the_turns_as_far_as_it_reach
         assert_eq!(turn.clip, None);
     }
     assert_eq!(surface.cut, None);
-    // The rings of the boundary start at the seam, on the main turn, and reach into turn 1; the main turn's label lies
-    // at its middle, and the others a turn apart.
+    // The rings of the boundary lie on the main turn from end to end and touch the turns beside it, and one more is
+    // shown on each side; the main turn's label lies at its middle, and the others a turn apart.
     assert_eq!(numbers, [-2, -1, 0, 1, 2]);
     let label = surface.turns[3].label.expect("turn 1 is labelled");
     assert!((label[0] - circumference).abs() < 1e-6, "{label:?}");

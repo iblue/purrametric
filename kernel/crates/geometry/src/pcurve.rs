@@ -527,8 +527,9 @@ impl PCurve {
     /// [`PCurve::curve_on`] gives them.
     ///
     /// # Returns
-    /// The Curve, and the curve in the parameter plane whose point at t lies on `surface` at the point of the Curve
-    /// at t.
+    /// The Curve; the curve in the parameter plane whose point at t lies on `surface` at the point of the Curve at t;
+    /// and (scale, shift) of [`PCurve::curve_on`]: the parameter of the Curve at the point of this curve at p is
+    /// scale · p + shift.
     ///
     /// # Preconditions
     /// As for [`PCurve::curve_on`].
@@ -546,11 +547,11 @@ impl PCurve {
     /// let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
     /// let cylinder = Surface::Cylinder(Cylinder::new(axis, 2.0));
     /// let line = PCurve::Line2(Line2::new(Vec2::new(1.0, 3.0), Vec2::new(-2.0, 0.0)));
-    /// let (circle, lane) = line.lane_on(&cylinder);
+    /// let (circle, lane, _, _) = line.lane_on(&cylinder);
     /// let t = 0.7;
     /// assert!(circle.eval(t).dist(lane.eval_on(&cylinder, t)) < 1e-12);
     /// ```
-    pub fn lane_on(&self, surface: &Surface) -> (Curve, PCurve) {
+    pub fn lane_on(&self, surface: &Surface) -> (Curve, PCurve, f64, f64) {
         let (curve, scale, shift) = self.curve_on(surface);
         // The point of the Curve at t is that of this curve at (t − shift) / scale.
         let lane = match self {
@@ -582,7 +583,7 @@ impl PCurve {
                 self.clone()
             }
         };
-        (curve, lane)
+        (curve, lane, scale, shift)
     }
 
     /// The point in space at `t`: the curve evaluated in the parameter plane of `surface`, the surface at that (u, v).
@@ -664,8 +665,7 @@ mod tests {
             (&plane, nurbs),
         ];
         for (surface, pcurve) in &cases {
-            let (curve, lane) = pcurve.lane_on(surface);
-            let (_, scale, shift) = pcurve.curve_on(surface);
+            let (curve, lane, scale, shift) = pcurve.lane_on(surface);
             for i in 0..=10 {
                 let p = 0.1 + 0.4 * f64::from(i);
                 let t = scale * p + shift;

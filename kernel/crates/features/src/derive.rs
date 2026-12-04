@@ -384,9 +384,6 @@ fn role(role: Token, curve: &Name) -> DerivedKey {
 /// into the flat ([`State::flat_edge`]), the points of its ends named after their Vertices; a Vertex, and an Edge
 /// that bounds the flat on both its sides, ranked where it lies at several places ([`ranked_by_place`]).
 ///
-/// # Returns
-/// The yield, and the key of the entity of every curve of the boundary of the flat, in its order.
-///
 /// # Errors
 /// [`FeatureError::Parameter`] with the error of the projection, which no curve of the flat has.
 ///
@@ -396,7 +393,7 @@ pub(crate) fn boundary_derived(
     state: &State,
     faces: &[FaceRef<'_>],
     flattening: &Flattening,
-) -> Result<(Derived, Vec<DerivedKey>), FeatureError> {
+) -> Result<Derived, FeatureError> {
     let mut sources: Vec<Source> = flattening
         .boundary()
         .iter()
@@ -410,17 +407,7 @@ pub(crate) fn boundary_derived(
         })
         .collect();
     ranked_by_place(&mut sources);
-    let keys = sources
-        .iter()
-        .map(|source| match source {
-            Source::Curve(curve) => curve.key.clone(),
-            Source::Point(..) => unreachable!("the boundary lays curves"),
-        })
-        .collect();
-    Ok((
-        projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)?,
-        keys,
-    ))
+    projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)
 }
 
 /// The curve `curve` of a flat, whose parameter is scale · u + shift for the parameter u of the curve of a patch it is
@@ -568,7 +555,9 @@ impl State {
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] with [`SketchError::LeavesFaces`] for an object of a Surface Sketch whose image leaves
-    /// its Faces, and the error of its image ([`crate::SketchPlace::whole_image`]); for a Surface Sketch,
+    /// its Faces, and the error of its image ([`crate::SketchPlace::whole_image`]), and with
+    /// [`SketchError::WrongEntityKind`] for a region of a Surface Sketch, whose loops lie on its Faces and in no
+    /// plane that would carry them; for a Surface Sketch,
     /// [`SketchError::NotOnFaces`] for the first object that does not lie on its Faces, [`SketchError::PlanarOnly`]
     /// for Intersection and Silhouette and [`SketchError::SpatialOnly`] for Plane, and
     /// [`ParameterError::FlatteningFails`] where a piece cannot be laid into the flat;
@@ -869,6 +858,9 @@ impl State {
                 projected(&self.name_of(hit)),
                 self.sketch_point(s, p, target)?,
             )],
+            (Located::Region(..), Target::Space) if self.on_faces(hit) => {
+                return Err(FeatureError::Sketch(SketchError::WrongEntityKind(self.name_of(hit))));
+            }
             (Located::Region(s, r), Target::Space) => self.region_sources(s, r),
             (Located::Curve(c), Target::Space) => vec![Source::Curve(Box::new(self.construction_curve_source(c)))],
             (Located::Region(..) | Located::Curve(_), Target::Flat(_)) => return Err(not_on_faces()),

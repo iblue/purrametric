@@ -1009,6 +1009,23 @@ fn along_a_translation_the_turns_reaching_are_those_whose_copies_meet() {
 }
 
 #[test]
+fn a_copy_that_touches_the_box_reaches_it_on_both_sides_whichever_way_the_rounding_goes() {
+    // The main turn of a band 2π · 5 around, and a box spanning it from end to end as the rings of its boundary do,
+    // computed a hair short on one side and a hair long on the other: the turns on both sides touch it.
+    let width = TAU * 5.0;
+    let turns = Turns::Beside(Motion2::translation(Vec2::new(width, 0.0)));
+    let main = Box2::new(Vec2::new(-width / 2.0, -2.0), Vec2::new(width / 2.0, 2.0));
+    let hair = 4.0 * f64::EPSILON * width;
+    let content = Box2::new(Vec2::new(-width / 2.0 + hair, -2.0), Vec2::new(width / 2.0 + hair, 2.0));
+    assert_eq!(turns.reaching(&content, &main), -1..=1);
+    assert_eq!(turns.reaching(&main, &content), -1..=1);
+    assert_eq!(turns.shown(&content, &main), -2..=2);
+    // A copy farther away than the linear resolution does not reach it.
+    let apart = Box2::new(Vec2::new(-width / 2.0 + 0.1, -2.0), Vec2::new(width / 2.0 - 0.1, 2.0));
+    assert_eq!(turns.reaching(&apart, &apart), 0..=0);
+}
+
+#[test]
 fn about_a_rotation_the_turns_reaching_hold_every_meeting_within_the_reach() {
     let center = Vec2::new(1.0, 2.0);
     // Turns of a narrow cone, of one wider than half a revolution, and backwards.
@@ -1389,7 +1406,8 @@ fn the_images_of_the_lanes_and_the_box_lie_on_the_main_turn_whichever_period_the
     for flat in [shifted(1.0), shifted(2.0)] {
         for (image, expected) in flat.boundary().iter().zip(plain.boundary()) {
             let (start, end) = image.ends();
-            assert!(start.x > -half - 1e-9 && start.x < half + 1e-9, "{start:?}");
+            let middle = image.point((image.range.0 + image.range.1) / 2.0);
+            assert!(middle.x > -half - 1e-9 && middle.x < half + 1e-9, "{middle:?}");
             assert!(start.coincides(expected.ends().0, 1e-9) && end.coincides(expected.ends().1, 1e-9));
         }
         let extent = flat.extent();

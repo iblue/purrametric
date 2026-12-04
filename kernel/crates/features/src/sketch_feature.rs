@@ -16,6 +16,7 @@ use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, resolve_parameter};
 use crate::state::{SketchEntry, State};
 use crate::surface_placement::SurfacePlacement;
+use crate::surface_regions::SurfaceRegions;
 
 /// Where a sketch lies.
 #[derive(Clone, Debug)]
@@ -270,15 +271,17 @@ impl SketchFeature {
             .sketch_placed(frame, faces.as_ref())
             .with_derived(&derived)
             .map_err(FeatureError::Sketch)?;
-        let regions = match faces {
-            None => solved.regions().map_err(FeatureError::Sketch)?,
-            Some(_) => Vec::new(),
+        let entry = match faces {
+            None => {
+                let regions = solved.regions().map_err(FeatureError::Sketch)?;
+                SketchEntry::new(self.header.name().clone(), solved, regions)
+            }
+            Some(faces) => {
+                let regions = SurfaceRegions::new(ctx.input(), &faces, &solved)?;
+                SketchEntry::new(self.header.name().clone(), solved, Vec::new()).on_faces(faces, regions)
+            }
         };
-        let entry = SketchEntry::new(self.header.name().clone(), solved, regions);
-        ctx.state_mut().push_sketch(match faces {
-            None => entry,
-            Some(faces) => entry.on_faces(faces),
-        });
+        ctx.state_mut().push_sketch(entry);
         Ok(())
     }
 

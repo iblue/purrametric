@@ -1,0 +1,534 @@
+//! Tests of the regions of a Surface Sketch: the pieces into which the images of its curves cut its Faces.
+
+use std::sync::Arc;
+
+use pm_analysis::prelude::*;
+use pm_geometric_algorithms::Turns;
+use pm_naming::{Name, Reference, RegionSide, Token};
+use pm_numerics::{Transform, Vec2};
+use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit, SketchError, SurfacePlace};
+use pm_topology::FaceId;
+
+use crate::surface_sketch_tests::{
+    CARRIED, HEIGHT, cylinder, line_edits, line_edits_after, middle_of, slot, surface_sketch, teardrop,
+};
+use crate::tests::{Collect, convert, created, face_reference, near, sketch_on};
+use crate::{
+    BasePlane, Feature, FeatureError, FeaturesReference, Located, Part, PlaneChoice, ProfileResult, RevolveExtent,
+    RevolveFeature, SketchFeature, SurfacePlacement, SurfaceRegion, SurfaceRegions, resolve_faces,
+};
+
+/// The Faces `faces` of the state after `at` laid flat from `origin`, as a Surface Sketch on them will have them.
+fn placement(part: &Part, at: usize, faces: &[Reference], origin: &SurfacePlace) -> SurfacePlacement {
+    let input = part.state_after(at).expect("computed").clone();
+    SurfacePlacement::new(&input, &resolve_faces(faces, &input).expect("resolved"), origin).expect("lies flat")
+}
+
+/// The regions on the Faces of the Surface Sketch at `at`.
+fn regions(part: &Part, at: usize) -> SurfaceRegions {
+    let state = part.state_after(at).expect("computed");
+    let entry = state.sketch(part.features()[at].name()).expect("the sketch");
+    assert!(entry.regions.is_empty(), "a Surface Sketch has no regions in a plane");
+    entry.regions_on_faces().expect("a Surface Sketch").clone()
+}
+
+/// The names of the entities of the boundary of the Surface Sketch at `at`.
+fn boundary_names(part: &Part, at: usize) -> Vec<Name> {
+    let sketch = crate::tests::solved_sketch(part, at);
+    let boundary = sketch.boundary().expect("a Surface Sketch");
+    sketch
+        .entities()
+        .filter(|(_, e)| e.derivation == Some(boundary))
+        .map(|(_, e)| e.name.clone())
+        .collect()
+}
+
+/// The sides on which `entity` bounds `region`.
+fn sides_of(region: &SurfaceRegion, entity: &Name) -> Vec<RegionSide> {
+    region
+        .bounds
+        .iter()
+        .filter(|b| b.entity == *entity)
+        .map(|b| b.side)
+        .collect()
+}
+
+/// The number of bounds of `region` that are entities of the boundary `boundary`.
+fn boundary_bounds(region: &SurfaceRegion, boundary: &[Name]) -> usize {
+    region.bounds.iter().filter(|b| boundary.contains(&b.entity)).count()
+}
+
+/// The lowest and the highest point of `region` along the axis of the cylinder of [`cylinder`].
+fn heights(regions: &SurfaceRegions, region: &SurfaceRegion) -> (f64, f64) {
+    let axis = BasePlane::Top.frame(false).z();
+    let mut along = region.faces.iter().flat_map(|&(face, _)| {
+        let b = regions.world().face(face).bounding_box(&Transform::IDENTITY);
+        [b.min.dot(axis), b.max.dot(axis)]
+    });
+    let first = along.next().expect("a Face");
+    along.fold((first, first), |(lo, hi), h| (lo.min(h), hi.max(h)))
+}
+
+/// The edits of the closed polygon through `corners` after `first` edits of the same batch: its points (edits `first`
+/// to `first` + n − 1) and the lines between them in their order.
+fn polygon(first: usize, corners: &[Vec2]) -> Vec<SketchEdit> {
+    let n = corners.len();
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|c| SketchEdit::AddPoint {
+            position: c.with_z(0.0),
+        })
+        .collect();
+    edits.extend((0..n).map(|i| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(first + i),
+            end: created(first + (i + 1) % n),
+        }),
+        construction: false,
+    }));
+    edits
+}
+
+/// The height of the ring of [`a_ring_around_a_band_cuts_it_into_the_bands_on_either_side`] above the middle of the
+/// mantle in the flat.
+const RING: f64 = 0.5;
+
+#[test]
+fn a_ring_around_a_band_cuts_it_into_the_bands_on_either_side() {
+    // A line from p to its copy one turn on is a bridge in the flat, and a ring around the mantle.
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let Turns::Beside(r) = placement(&part, at, std::slice::from_ref(&mantle), &origin)
+        .flattening()
+        .turns()
+    else {
+        panic!("a cylinder turns by a translation")
+    };
+    let p = Vec2::new(-1.0, RING);
+    let (sketch, names) = surface_sketch(&mut part, vec![mantle], origin, &line_edits(p, r.apply(p))).expect("flat");
+    let regions = regions(&part, sketch);
+    let boundary = boundary_names(&part, sketch);
+    let [a, b] = regions.regions() else {
+        panic!("two regions: {:#?}", regions.regions())
+    };
+    let line = &names[2][0];
+    let mut sides = [sides_of(a, line), sides_of(b, line)];
+    sides.sort();
+    assert_eq!(sides, [vec![RegionSide::Left], vec![RegionSide::Right]]);
+    for region in [a, b] {
+        assert_eq!(region.faces.len(), 1, "{region:#?}");
+        assert_eq!(region.bounds.len(), 2, "the line and one rim: {region:#?}");
+        assert_eq!(boundary_bounds(region, &boundary), 1);
+    }
+    // The ring cuts the mantle at its height: one band below it, one above.
+    let mut spans = [heights(&regions, a), heights(&regions, b)];
+    spans.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let [(low, cut), (split, high)] = spans;
+    assert!(near(low, 0.0) && near(high, HEIGHT), "{spans:?}");
+    assert!(
+        (cut - split).abs() < CARRIED && near((cut - HEIGHT / 2.0).abs(), RING),
+        "{spans:?}"
+    );
+}
+
+#[test]
+fn a_circle_in_a_face_is_a_region_and_the_rest_of_the_faces_another() {
+    let (part, sketch, names) = crate::surface_sketch_tests::sketch_on_cylinder();
+    let regions = regions(&part, sketch);
+    let boundary = boundary_names(&part, sketch);
+    let circle = &names[1][0];
+    let disc = regions
+        .regions()
+        .iter()
+        .find(|r| r.bounds.len() == 1)
+        .expect("the disc");
+    let rest = regions.regions().iter().find(|r| r.bounds.len() > 1).expect("the rest");
+    assert_eq!(regions.regions().len(), 2);
+    assert_eq!(sides_of(disc, circle), vec![RegionSide::Left], "inside the circle");
+    assert_eq!(sides_of(rest, circle), vec![RegionSide::Right]);
+    assert_eq!(boundary_bounds(rest, &boundary), 2, "both rims");
+    assert_eq!((disc.faces.len(), rest.faces.len()), (1, 1));
+    // Named as in the plane: Region(sketch), told apart by their bounds.
+    for region in regions.regions() {
+        assert!(
+            region.name.to_text().starts_with("Sketch 2 · Region()"),
+            "{}",
+            region.name.to_text()
+        );
+    }
+    assert_ne!(disc.name, rest.name);
+}
+
+#[test]
+fn a_curve_with_an_end_inside_the_faces_bounds_nothing() {
+    // A cross of two lines inside the mantle, one of them from the lower rim, and a line apart: slits, which leave the
+    // mantle one region bounded by its rims.
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let laid = placement(&part, at, std::slice::from_ref(&mantle), &origin);
+    let rim = laid
+        .boundary()
+        .points
+        .iter()
+        .map(|p| p.position.y)
+        .fold(f64::INFINITY, f64::min);
+    let mut edits = line_edits(Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0));
+    edits.extend(line_edits_after(3, Vec2::new(0.0, rim), Vec2::new(0.0, 1.0)));
+    edits.extend(line_edits_after(6, Vec2::new(2.0, 1.0), Vec2::new(3.0, 1.5)));
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("flat");
+    let regions = regions(&part, sketch);
+    let boundary = boundary_names(&part, sketch);
+    let [region] = regions.regions() else {
+        panic!("one region: {:#?}", regions.regions())
+    };
+    assert_eq!(region.bounds.len(), 2, "{region:#?}");
+    assert_eq!(boundary_bounds(region, &boundary), 2, "the rims alone");
+    assert_eq!(region.faces.len(), 1, "a slit splits no Face");
+    // The slits are in the imprint all the same: Edges with the mantle on both sides.
+    let face = regions.world().face(region.faces[0].0);
+    let slits = face
+        .lanes()
+        .filter(|lane| lane.partner().is_some_and(|p| p.face().id() == face.id()))
+        .count();
+    assert_eq!(slits % 2, 0);
+    assert!(
+        slits >= 2 * 5,
+        "five pieces of slits, each with two lanes in the mantle: {slits}"
+    );
+}
+
+#[test]
+fn curves_across_a_join_bound_one_region_on_both_faces() {
+    // A rectangle across an Edge of the wall of a slot: inside it a region on two Faces, outside the rest of the wall.
+    let (mut part, at, wall) = slot();
+    let origin = middle_of(&part, at, &wall[0], 0);
+    let corners = [
+        Vec2::new(-1.0, -1.0),
+        Vec2::new(5.0, -1.0),
+        Vec2::new(5.0, 1.0),
+        Vec2::new(-1.0, 1.0),
+    ];
+    let (sketch, names) = surface_sketch(&mut part, wall, origin, &polygon(0, &corners)).expect("flat");
+    let regions = regions(&part, sketch);
+    let boundary = boundary_names(&part, sketch);
+    let lines: Vec<&Name> = names[4..8].iter().map(|n| &n[0]).collect();
+    let inside = regions
+        .regions()
+        .iter()
+        .find(|r| r.bounds.len() == 4)
+        .expect("inside the rectangle");
+    let outside = regions.regions().iter().find(|r| r.bounds.len() != 4).expect("outside");
+    assert_eq!(regions.regions().len(), 2);
+    for line in &lines {
+        assert_eq!(
+            sides_of(inside, line),
+            vec![RegionSide::Left],
+            "counterclockwise around it"
+        );
+        assert_eq!(sides_of(outside, line), vec![RegionSide::Right]);
+    }
+    assert_eq!(inside.faces.len(), 2, "on both sides of the join: {inside:#?}");
+    let patches: Vec<usize> = inside.faces.iter().map(|&(_, p)| p).collect();
+    assert_ne!(patches[0], patches[1]);
+    assert_eq!(boundary_bounds(outside, &boundary), 8, "two rims per Face");
+    assert_eq!(outside.faces.len(), 4, "the rest of the two Faces and the two others");
+}
+
+/// The Edges between two Faces of `wall` in the state after `at`: the joins of the wall.
+fn joins(part: &Part, at: usize, wall: &[Reference]) -> Vec<(Reference, [FaceId; 2])> {
+    let state = part.state_after(at).expect("computed");
+    let faces: Vec<FaceId> = wall
+        .iter()
+        .map(|w| match state.locate(w.name()) {
+            Some(Located::Face(face)) => face,
+            found => panic!("a Face of the wall, found {found:?}"),
+        })
+        .collect();
+    state
+        .world()
+        .edges()
+        .iter()
+        .filter_map(|(id, _)| {
+            let edge = state.world().edge(id);
+            let sides: Vec<FaceId> = edge.faces().map(|f| f.id()).collect();
+            let [a, b] = sides[..] else { return None };
+            (faces.contains(&a) && faces.contains(&b)).then(|| {
+                let name = edge.name().expect("named").clone();
+                (Reference::new(state, name).expect("the Edge exists"), [a, b])
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn curves_lying_on_two_joins_cut_the_band_between_them() {
+    // The two Edges of the first Face of the wall of a slot, converted: they lie on joins, which they cut. The band
+    // falls into that Face and the three others.
+    let (mut part, at, wall) = slot();
+    let joins = joins(&part, at, &wall);
+    assert_eq!(joins.len(), 4, "a band of four Faces");
+    let first = {
+        let state = part.state_after(at).expect("computed");
+        match state.locate(wall[0].name()) {
+            Some(Located::Face(face)) => face,
+            found => panic!("a Face, found {found:?}"),
+        }
+    };
+    let sources: Vec<Reference> = joins
+        .iter()
+        .filter(|(_, faces)| faces.contains(&first))
+        .map(|(edge, _)| edge.clone())
+        .collect();
+    assert_eq!(sources.len(), 2);
+    let origin = middle_of(&part, at, &wall[0], 0);
+    let (sketch, _) = surface_sketch(&mut part, wall, origin, &[convert(sources, false)]).expect("flat");
+    let regions = regions(&part, sketch);
+    let boundary = boundary_names(&part, sketch);
+    let mut sizes: Vec<(usize, usize)> = regions
+        .regions()
+        .iter()
+        .map(|r| (r.faces.len(), boundary_bounds(r, &boundary)))
+        .collect();
+    sizes.sort();
+    assert_eq!(
+        sizes,
+        [(1, 2), (3, 6)],
+        "the Face with its two rims, the others with theirs"
+    );
+    // The two converted curves bound both, on opposite sides.
+    let converted: Vec<&Name> = regions.regions()[0]
+        .bounds
+        .iter()
+        .filter(|b| !boundary.contains(&b.entity))
+        .map(|b| &b.entity)
+        .collect();
+    assert_eq!(converted.len(), 2);
+    for curve in converted {
+        let mut sides: Vec<RegionSide> = regions.regions().iter().flat_map(|r| sides_of(r, curve)).collect();
+        sides.sort();
+        assert_eq!(sides, [RegionSide::Left, RegionSide::Right]);
+    }
+}
+
+#[test]
+fn a_curve_and_the_copy_of_another_lie_on_one_edge_of_the_faces() {
+    // Two rings around the mantle at the same height, the second drawn one turn on: their images lie on each other,
+    // one Edge that both bound.
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let Turns::Beside(r) = placement(&part, at, std::slice::from_ref(&mantle), &origin)
+        .flattening()
+        .turns()
+    else {
+        panic!("a cylinder turns by a translation")
+    };
+    let p = Vec2::new(-1.0, RING);
+    let mut edits = line_edits(p, r.apply(p));
+    edits.extend(line_edits_after(3, r.apply(p), r.power(2).apply(p)));
+    let (sketch, names) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("flat");
+    let regions = regions(&part, sketch);
+    let [a, b] = regions.regions() else {
+        panic!("two regions: {:#?}", regions.regions())
+    };
+    let (first, second) = (&names[2][0], &names[5][0]);
+    for region in [a, b] {
+        assert_eq!(region.bounds.len(), 3, "both rings and a rim: {region:#?}");
+        assert_eq!(sides_of(region, first), sides_of(region, second), "they run alike");
+    }
+    assert_ne!(sides_of(a, first), sides_of(b, first));
+}
+
+/// A frustum of a cone: the trapezoid (0, 0), (10, 0), (5, 8), (0, 8) on Top turned about its side on the y axis. The
+/// part, the index of the revolution and its mantle.
+fn frustum() -> (Part, usize, Reference) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let corners = [
+        Vec2::ZERO,
+        Vec2::new(10.0, 0.0),
+        Vec2::new(5.0, 8.0),
+        Vec2::new(0.0, 8.0),
+    ];
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &polygon(0, &corners));
+    let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 4);
+    let state = part.state_after(profile).expect("computed");
+    let axis = Reference::new(state, axis).expect("the side on the axis exists");
+    let name = part.new_feature_name(Token::Revolve);
+    let at = part.insert(Feature::Revolve(RevolveFeature::new(
+        name,
+        vec![crate::tests::region_reference(&part, profile, 0)],
+        axis,
+        RevolveExtent::OneSide(std::f64::consts::TAU),
+        false,
+        ProfileResult::Solid(crate::tool::ToolOperation::NewBody),
+    )));
+    part.regenerate(at).expect("the frustum regenerates");
+    let state = part.state_after(at).expect("computed");
+    let mantle = state
+        .world()
+        .faces()
+        .iter()
+        .find(|(_, f)| matches!(f.surface(), pm_geometry::Surface::Cone(_)))
+        .map(|(_, f)| f.name().clone())
+        .expect("a Face on a cone");
+    let mantle = Reference::new(state, mantle).expect("the mantle exists");
+    (part, at, mantle)
+}
+
+#[test]
+fn a_ring_around_a_frustum_turns_about_the_apex_and_cuts_it_in_two() {
+    // An arc about the centre of the turns through the origin, from half a turn back to half a turn on: its ends are
+    // one point of the mantle, and it goes once around it.
+    let (mut part, at, mantle) = frustum();
+    let origin = middle_of(&part, at, &mantle, 0);
+    let Turns::About { center, angle, .. } = placement(&part, at, std::slice::from_ref(&mantle), &origin)
+        .flattening()
+        .turns()
+    else {
+        panic!("a cone turns about its apex")
+    };
+    let about = |a: f64| pm_numerics::Motion2::rotation_about(center, a).apply(Vec2::ZERO);
+    let points = [center, about(-angle / 2.0), Vec2::ZERO, about(angle / 2.0)];
+    let mut edits: Vec<SketchEdit> = points
+        .iter()
+        .map(|p| SketchEdit::AddPoint {
+            position: p.with_z(0.0),
+        })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(0),
+            start: created(1),
+            mid: created(2),
+            end: created(3),
+        }),
+        construction: false,
+    });
+    let (sketch, names) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("flat");
+    let regions = regions(&part, sketch);
+    let boundary = boundary_names(&part, sketch);
+    let [a, b] = regions.regions() else {
+        panic!("two regions: {:#?}", regions.regions())
+    };
+    let arc = &names[4][0];
+    let mut sides = [sides_of(a, arc), sides_of(b, arc)];
+    sides.sort();
+    assert_eq!(sides, [vec![RegionSide::Left], vec![RegionSide::Right]]);
+    for region in [a, b] {
+        assert_eq!(boundary_bounds(region, &boundary), 1, "one rim each: {region:#?}");
+        assert_eq!(region.faces.len(), 1);
+    }
+}
+
+#[test]
+fn a_band_torn_at_a_sharp_edge_is_one_region_bounded_on_both_sides_of_it() {
+    let (mut part, at, wall) = teardrop();
+    let origin = middle_of(&part, at, &wall[0], 0);
+    let (sketch, _) = surface_sketch(&mut part, wall, origin, &[]).expect("flat");
+    let regions = regions(&part, sketch);
+    let boundary = boundary_names(&part, sketch);
+    let [region] = regions.regions() else {
+        panic!("one region: {:#?}", regions.regions())
+    };
+    assert_eq!(region.faces.len(), 3);
+    assert_eq!(
+        region.bounds.len(),
+        8,
+        "two rims per Face and the corner on both sides: {region:#?}"
+    );
+    assert_eq!(boundary_bounds(region, &boundary), 8);
+}
+
+#[test]
+fn where_the_flat_goes_nowhere_around_the_regions_on_the_faces_are_those_of_the_flat() {
+    // On a block with a rounded Edge, the lid, the round and a side lie flat as one piece of the plane: the regions
+    // of the flat as a plane sketch has them (its bridges left out) are those on the Faces, named alike.
+    let (mut part, at, faces) = crate::surface_sketch_tests::rounded_block(1.0);
+    let origin = middle_of(&part, at, &faces[0], 0);
+    let laid = placement(&part, at, &faces, &origin);
+    let side = middle_of(&part, at, &faces[2], 2);
+    let target = laid.flattening().point(2, side.parameters.uv);
+    let across = target.normalized().expect("a direction");
+    let normal = Vec2::new(-across.y, across.x);
+    let corners = [-normal, target - normal, target + normal, normal];
+    let mut edits = polygon(0, &corners);
+    // A circle on the lid inside the band, and a slit from the band's side into the lid.
+    let centre = -across * 3.0;
+    edits.push(SketchEdit::AddPoint {
+        position: centre.with_z(0.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Circle(pm_sketch::CircleEntity {
+            center: created(8),
+            radius: 1.0,
+        }),
+        construction: false,
+    });
+    edits.extend(line_edits_after(10, -normal * 3.0, -normal));
+    let (sketch, _) = surface_sketch(&mut part, faces.to_vec(), origin, &edits).expect("flat");
+    let regions = regions(&part, sketch);
+    let flat = crate::tests::solved_sketch(&part, sketch)
+        .regions()
+        .expect("the regions of the flat");
+    let on_faces: Vec<(&Name, &Vec<pm_naming::Bound>)> =
+        regions.regions().iter().map(|r| (&r.name, &r.bounds)).collect();
+    let in_flat: Vec<(&Name, &Vec<pm_naming::Bound>)> = flat.iter().map(|r| (&r.name, &r.bounds)).collect();
+    assert_eq!(on_faces, in_flat);
+    assert_eq!(regions.regions().len(), 3, "the band, the disc and the rest");
+}
+
+#[test]
+fn a_region_on_the_faces_is_found_by_its_name_and_has_the_box_of_its_faces() {
+    let (part, sketch, _) = crate::surface_sketch_tests::sketch_on_cylinder();
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let regions = entry.regions_on_faces().expect("a Surface Sketch");
+    assert_eq!(entry.region_count(), 2);
+    for (r, region) in regions.regions().iter().enumerate() {
+        assert_eq!(entry.region_name(r), &region.name);
+        let found = state.locate(&region.name).expect("found");
+        assert!(matches!(found, Located::Region(_, i) if i as usize == r), "{found:?}");
+        assert_eq!(state.name_of(found), region.name);
+        let base = part.features()[sketch].name();
+        let b = state.bounding_box(&region.name, base).expect("a box");
+        let faces = region.faces.iter().map(|&(face, _)| regions.world().face(face));
+        let expected = pm_oriented_geometry::faces_space_box(faces);
+        assert!(
+            b.diagonal() > 0.0 && b.diagonal() <= expected.diagonal() + CARRIED,
+            "{b:?} {expected:?}"
+        );
+    }
+    // A planar sketch has its regions in its plane, none on Faces.
+    let planar = &state.sketches().next().expect("the profile of the cylinder");
+    assert!(planar.regions_on_faces().is_none());
+    assert_eq!(planar.region_count(), planar.regions.len());
+}
+
+#[test]
+fn a_region_of_a_surface_sketch_is_no_source_of_a_curve_in_another_sketch() {
+    let (mut part, sketch, _) = crate::surface_sketch_tests::sketch_on_cylinder();
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let region = entry.region_name(0).clone();
+    let reference = Reference::new(state, region.clone()).expect("the region");
+    let name = part.new_feature_name(Token::Sketch);
+    let (planar, _) = pm_sketch::Sketch::new(name.clone(), BasePlane::Front.frame(false))
+        .edit(&[convert(vec![reference], false)])
+        .expect("the edit applies");
+    let at = part.insert(Feature::Sketch(SketchFeature::new(
+        name,
+        PlaneChoice::Base(BasePlane::Front),
+        false,
+        planar,
+    )));
+    let error = part
+        .regenerate(at)
+        .expect_err("a region on Faces has no loops in a plane")
+        .error;
+    assert!(
+        matches!(&error, FeatureError::Sketch(SketchError::WrongEntityKind(n)) if *n == region),
+        "{error:?}"
+    );
+}

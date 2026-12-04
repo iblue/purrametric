@@ -166,11 +166,12 @@ impl Turns {
     }
 
     /// The turns k for which the copy under Rᵏ of what lies in the box `b` of the flat can meet what lies in the box
-    /// `a`, both within the reach; empty without R. With a translation: those that the extents of the boxes along R
-    /// let meet, where their extents across R overlap at all. With a rotation: those whose angles about the centre,
-    /// unrolled within the reach, let the copy of `b` meet `a`, where the distances of the boxes from the centre
-    /// overlap at all; a box around the centre or over the cut of the reach spans the whole reach. The range may hold
-    /// turns whose copies miss `a`, never one whose copy meets it.
+    /// `a`, both within the reach; empty without R. Two things meet where they come within the linear resolution of
+    /// each other, so `a` is grown by it, and a copy that touches it counts, whichever way the rounding goes. With a
+    /// translation: those that the extents of the boxes along R let meet, where their extents across R overlap at all.
+    /// With a rotation: those whose angles about the centre, unrolled within the reach, let the copy of `b` meet `a`,
+    /// where the distances of the boxes from the centre overlap at all; a box around the centre or over the cut of the
+    /// reach spans the whole reach. The range may hold turns whose copies miss `a`, never one whose copy meets it.
     ///
     /// # Preconditions
     /// The boxes are not empty.
@@ -190,6 +191,7 @@ impl Turns {
     /// # Cost
     /// O(1).
     pub fn reaching(&self, a: &Box2, b: &Box2) -> RangeInclusive<i32> {
+        let a = &a.expanded(LINEAR_RESOLUTION);
         match *self {
             Turns::None => NO_TURNS,
             Turns::Beside(r) => {
@@ -682,7 +684,7 @@ pub struct Flattening {
     extent: Box2,
     /// The box of the image of each patch on the main turn.
     boxes: Vec<Box2>,
-    /// The images of every lane, each on the main turn where it starts ([`Flattening::lanes`]).
+    /// The images of every lane, each on the main turn at its middle ([`Flattening::lanes`]).
     lanes: Vec<FlatCurve>,
     /// Per join the turn across it ([`Flattening::join_turn`]).
     join_turns: Vec<i32>,
@@ -782,8 +784,8 @@ impl Flattening {
         self.extent
     }
 
-    /// The images of every lane, in the order of the patches, loops and lanes, each on the main turn where it starts:
-    /// a lane around a patch that winds runs on beyond the window of its patch into the next turn.
+    /// The images of every lane, in the order of the patches, loops and lanes, each on the main turn at its middle: a
+    /// lane of a patch that winds may run on beyond the window of its patch into the turn beside it.
     pub fn lanes(&self) -> &[FlatCurve] {
         &self.lanes
     }

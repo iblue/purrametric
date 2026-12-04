@@ -773,33 +773,8 @@ fn an_edge_that_bounds_the_flat_on_both_sides_is_a_curve_of_the_boundary_on_each
     let (sketch, _) = surface_sketch(&mut part, wall, origin, &[]).expect("lies flat");
     let state = part.state_after(sketch).expect("computed");
     let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
-    let placement = entry.faces().expect("on Faces");
-    let boundary = placement.boundary();
+    let boundary = entry.faces().expect("on Faces").boundary();
     let keys: Vec<String> = boundary.entities.iter().map(|e| format!("{:?}", e.key)).collect();
-    // Every lane that joins nothing has the key of its own entity, each another; a lane of a join has none.
-    let mut lane_keys = Vec::new();
-    for (f, patch) in placement.flattening().patches().iter().enumerate() {
-        for (l, lanes) in patch.loops.iter().enumerate() {
-            for (i, lane) in lanes.iter().enumerate() {
-                let key = placement.boundary_key((f, l, i));
-                assert_eq!(key.is_some(), lane.join.is_none(), "lane {f} {l} {i}");
-                lane_keys.extend(key.cloned());
-            }
-        }
-    }
-    assert_eq!(lane_keys.len(), 8);
-    assert!(
-        lane_keys
-            .iter()
-            .all(|key| boundary.entities.iter().any(|e| e.key == *key))
-    );
-    assert!(
-        lane_keys
-            .iter()
-            .enumerate()
-            .all(|(i, a)| lane_keys[..i].iter().all(|b| a != b)),
-        "{lane_keys:?}"
-    );
     assert_eq!(keys.len(), 8, "two rims per Face and the corner twice: {keys:#?}");
     let ranked: Vec<&pm_sketch::DerivedEntity> = boundary
         .entities

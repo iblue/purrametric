@@ -67,6 +67,7 @@ mod sketch_feature;
 mod state;
 mod surface_laid;
 mod surface_placement;
+mod surface_regions;
 mod sweep_feature;
 mod thicken;
 mod thread;
@@ -120,6 +121,7 @@ pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
 pub use state::{CurveEntry, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
 pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces};
 pub use surface_placement::{ImagePiece, PlacedFace, SmoothNeighbours, SurfacePlacement};
+pub use surface_regions::{SurfaceRegion, SurfaceRegions};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
@@ -192,6 +194,8 @@ mod point_tests;
 mod seed_tests;
 #[cfg(test)]
 mod spline_tests;
+#[cfg(test)]
+mod surface_regions_tests;
 #[cfg(test)]
 mod surface_sketch_tests;
 #[cfg(test)]
