@@ -59,6 +59,7 @@ mod linalg;
 mod lipschitz;
 mod math;
 mod matrix3;
+mod motion2;
 mod oriented_box;
 mod parts;
 mod predicates;
@@ -111,6 +112,7 @@ pub use math::{
     cos_sin_derivative, cos_sin_derivative_of, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sqrt, tan,
 };
 pub use matrix3::Mat3;
+pub use motion2::Motion2;
 pub use oriented_box::OrientedBox;
 pub use parts::{part_at, part_bound, part_bounds};
 pub use predicates::{in_circle, orient};

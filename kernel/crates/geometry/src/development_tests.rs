@@ -1,0 +1,273 @@
+//! Tests of the development of a surface: the closed forms against the computation, and the rule that decides which
+//! surfaces are developable.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
+
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, sqrt};
+
+use crate::development::{Development, DevelopmentError};
+use crate::{
+    Circle, Cone, Curve, Cylinder, ExtrusionSurface, Frame, KnotVector, NurbsSurface, Plane, Sphere, Surface,
+    SurfaceEval,
+};
+
+fn frame() -> Frame {
+    Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame")
+}
+
+fn cylinder() -> Surface {
+    Surface::Cylinder(Cylinder::new(frame(), 3.0))
+}
+
+fn cone() -> Surface {
+    Surface::Cone(Cone::new(frame(), 2.0, 0.4))
+}
+
+/// The grid of parameters over `region`, `n` × `n` points.
+fn samples(region: Box2, n: usize) -> Vec<Vec2> {
+    let mut points = Vec::new();
+    for i in 0..=n {
+        for j in 0..=n {
+            let s = i as f64 / n as f64;
+            let t = j as f64 / n as f64;
+            points.push(region.min + Vec2::new((region.max.x - region.min.x) * s, (region.max.y - region.min.y) * t));
+        }
+    }
+    points
+}
+
+/// The bicubic Bézier patch over [0, 4]² with the heights `height(i, j)` of its control points.
+fn patch(height: impl Fn(usize, usize) -> f64) -> Surface {
+    let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+    let mut points = Vec::new();
+    for i in 0..4 {
+        for j in 0..4 {
+            points.push(Vec3::new(4.0 * i as f64 / 3.0, 4.0 * j as f64 / 3.0, height(i, j)));
+        }
+    }
+    Surface::Nurbs(Arc::new(
+        NurbsSurface::new(knots.clone(), knots, points, Vec::new()).expect("a patch"),
+    ))
+}
+
+/// Checks that `closed` and `computed` agree over `region` up to one motion of the plane: their points and their
+/// derivatives.
+fn agree_up_to_a_motion(closed: &Development, computed: &Development, region: Box2) {
+    let places = samples(region, 6);
+    let from: Vec<Vec2> = places.iter().map(|&uv| closed.point(uv)).collect();
+    let to: Vec<Vec2> = places.iter().map(|&uv| computed.point(uv)).collect();
+    let m = Motion2::fitted(&from, &to).expect("the samples span the plane");
+    for (k, &uv) in places.iter().enumerate() {
+        assert!(
+            m.apply(from[k]).coincides(to[k], LINEAR_RESOLUTION),
+            "{uv:?}: {:?} {:?}",
+            m.apply(from[k]),
+            to[k]
+        );
+        let [a, b] = closed.jacobian(uv);
+        let [c, d] = computed.jacobian(uv);
+        assert!(m.apply_vector(a).coincides(c, 1e-6), "{uv:?}: {a:?} {c:?}");
+        assert!(m.apply_vector(b).coincides(d, 1e-6), "{uv:?}: {b:?} {d:?}");
+    }
+}
+
+#[test]
+fn the_closed_forms_are_what_the_computation_gives() {
+    let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
+    for surface in [cylinder(), cone(), Surface::Plane(Plane::new(frame()))] {
+        let closed = Development::of(&surface, region, |_| true).expect("developable");
+        assert!(closed.is_closed_form());
+        let computed = Development::computed(&surface, region).expect("computed");
+        assert!(!computed.is_closed_form());
+        agree_up_to_a_motion(&closed, &computed, region);
+    }
+}
+
+#[test]
+fn a_development_keeps_lengths_and_orientation() {
+    // Along the parameter lines and across them, |J·d| = |S'·d|, and the determinant is positive.
+    let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
+    for surface in [cylinder(), cone()] {
+        let d = Development::of(&surface, region, |_| true).expect("developable");
+        for uv in samples(region, 4) {
+            let [ju, jv] = d.jacobian(uv);
+            let s = surface.derivatives(uv.x, uv.y, 1);
+            for dir in [Vec2::X, Vec2::Y, Vec2::new(0.6, -0.8)] {
+                let flat = (ju * dir.x + jv * dir.y).length();
+                let space = (s.at(1, 0) * dir.x + s.at(0, 1) * dir.y).length();
+                assert!((flat - space).abs() < 1e-12, "{uv:?} {dir:?}: {flat} {space}");
+            }
+            assert!(ju.cross(jv) > 0.0);
+        }
+    }
+}
+
+#[test]
+fn the_jacobian_is_the_derivative_of_the_point() {
+    let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
+    let extruded = extrusion_of_an_oblique_circle();
+    for (surface, tol) in [(cone(), 1e-7), (cylinder(), 1e-7), (extruded, 1e-5)] {
+        let d = Development::of(&surface, region, |_| true).expect("developable");
+        let h = 1e-6;
+        for uv in samples(region, 3) {
+            let [ju, jv] = d.jacobian(uv);
+            let du = (d.point(uv + Vec2::new(h, 0.0)) - d.point(uv - Vec2::new(h, 0.0))) * (0.5 / h);
+            let dv = (d.point(uv + Vec2::new(0.0, h)) - d.point(uv - Vec2::new(0.0, h))) * (0.5 / h);
+            assert!(
+                du.coincides(ju, tol) && dv.coincides(jv, tol),
+                "{uv:?}: {du:?} {ju:?} {dv:?} {jv:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_parameters_of_a_point_are_found_back() {
+    let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
+    let extruded = extrusion_of_an_oblique_circle();
+    for surface in [cylinder(), cone(), Surface::Plane(Plane::new(frame())), extruded] {
+        let d = Development::of(&surface, region, |_| true).expect("developable");
+        for uv in samples(region, 5) {
+            let p = d.point(uv);
+            let back = d.parameters(p, uv + Vec2::new(0.05, -0.05)).expect("parameters");
+            assert!(back.coincides(uv, 1e-7), "{uv:?}: {back:?}");
+        }
+    }
+}
+
+#[test]
+fn the_parameters_on_a_cone_are_those_nearest_the_given_ones() {
+    // A point of the development of a cone lies at the angles that differ by a full turn of the plane: 2π / sin α in
+    // u. The one nearest the given parameters is taken.
+    let d = Development::of(&cone(), Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0)), |_| true).expect("a cone");
+    let Development::Cone { sin_half_angle, .. } = d else {
+        panic!("a cone develops in closed form");
+    };
+    let uv = Vec2::new(0.5, 1.0);
+    let p = d.point(uv);
+    let far = uv + Vec2::new(TAU / sin_half_angle, 0.0);
+    let back = d.parameters(p, far).expect("parameters");
+    assert!(back.coincides(far, 1e-9), "{back:?}");
+    assert_eq!(d.parameters(Vec2::ZERO, uv), None);
+}
+
+#[test]
+fn going_around_a_cylinder_or_a_cone_moves_its_development() {
+    let region = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(TAU, 1.0));
+    for surface in [cylinder(), cone()] {
+        let closed = Development::of(&surface, region, |_| true).expect("developable");
+        let computed = Development::computed(&surface, region).expect("computed");
+        let around = closed.period_motion(0, TAU).expect("closes in u");
+        let computed_around = computed.period_motion(0, TAU).expect("the grid covers the period");
+        for uv in samples(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 1.0)), 3) {
+            let next = uv + Vec2::new(TAU, 0.0);
+            assert!(around.apply(closed.point(uv)).coincides(closed.point(next), 1e-12));
+            assert!(
+                computed_around
+                    .apply(computed.point(uv))
+                    .coincides(computed.point(next), LINEAR_RESOLUTION)
+            );
+        }
+        assert_eq!(closed.period_motion(1, TAU), None);
+    }
+    // Once around a cylinder of radius 3: a translation by 6π.
+    let around = Development::of(&cylinder(), region, |_| true)
+        .expect("a cylinder")
+        .period_motion(0, TAU);
+    assert!(
+        around
+            .expect("closes")
+            .shift()
+            .coincides(Vec2::new(6.0 * PI, 0.0), 1e-12)
+    );
+}
+
+fn extrusion_of_an_oblique_circle() -> Surface {
+    let circle = Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0);
+    let direction = Vec3::new(0.3, 0.0, 1.0).normalized().expect("a direction");
+    Surface::Extrusion(Arc::new(ExtrusionSurface::new(Curve::Circle(circle), direction)))
+}
+
+#[test]
+fn an_extrusion_unrolls_with_its_true_lengths() {
+    // An extrusion is developable: the computed development keeps the length of the profile's cross section and of
+    // the direction. An extrusion of a circle along its axis is the cylinder.
+    let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(FRAC_PI_2, 2.0));
+    let surface = extrusion_of_an_oblique_circle();
+    let d = Development::of(&surface, region, |_| true).expect("an extrusion is developable");
+    assert!(!d.is_closed_form());
+    // The distance in the plane between two points of one ruling is their distance in space.
+    let (a, b) = (Vec2::new(0.4, 0.2), Vec2::new(0.4, 1.7));
+    let flat = (d.point(a) - d.point(b)).length();
+    let space = surface.eval(a.x, a.y).dist(surface.eval(b.x, b.y));
+    assert!((flat - space).abs() < LINEAR_RESOLUTION, "{flat} {space}");
+    let straight = Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+        Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            2.0,
+        )),
+        Vec3::Z,
+    )));
+    let along = Development::of(&straight, region, |_| true).expect("a cylinder");
+    let cylinder = Development::Cylinder { radius: 2.0 };
+    agree_up_to_a_motion(&cylinder, &along, region);
+}
+
+#[test]
+fn a_bent_nurbs_patch_is_developable() {
+    // Control points whose heights depend on one direction only: a general cylinder.
+    let surface = patch(|i, _| [0.0, 1.5, -0.5, 0.8][i]);
+    let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    let d = Development::of(&surface, region, |_| true).expect("a general cylinder is developable");
+    assert!(!d.is_closed_form());
+}
+
+#[test]
+fn a_sphere_is_not_developable() {
+    let sphere = Surface::Sphere(Sphere::new(frame(), 5.0));
+    let region = Box2::new(Vec2::new(0.0, -0.5), Vec2::new(1.0, 0.5));
+    match Development::of(&sphere, region, |_| true) {
+        Err(DevelopmentError::NotDevelopable { deviation }) => assert!(deviation > LINEAR_RESOLUTION),
+        other => panic!("a sphere is curved, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_curvature_outside_the_piece_does_not_count() {
+    // A patch flat over the first third of u and bumped beyond: developable over the flat part only.
+    let surface = patch(|i, j| if i == 3 { [0.0, 0.4, 0.4, 0.0][j] } else { 0.0 });
+    let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    assert!(matches!(
+        Development::of(&surface, region, |_| true),
+        Err(DevelopmentError::NotDevelopable { .. })
+    ));
+    // Bézier basis: the last row of control points acts as u³, below 10⁻⁵ of its height for u < 0.02. A Face over
+    // that strip has it as its box, and the nodes beyond the strip do not count.
+    let strip = Box2::new(Vec2::ZERO, Vec2::new(0.02, 1.0));
+    let flat = Development::of(&surface, strip, |uv| uv.x <= 0.02);
+    assert!(flat.is_ok(), "{flat:?}");
+}
+
+#[test]
+fn the_rule_flips_at_the_linear_resolution() {
+    // A bump of height ε has a Gaussian curvature of the order ε², and so a change of lengths of that order: the
+    // heights that put it at half and at twice the linear resolution are found from one measurement at a large bump.
+    let bump = |e: f64| patch(move |i, j| e * [0.0, 1.0, 1.0, 0.0][i] * [0.0, 1.0, 1.0, 0.0][j]);
+    let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    let measured = |e: f64| match Development::of(&bump(e), region, |_| true) {
+        Err(DevelopmentError::NotDevelopable { deviation }) => deviation,
+        Ok(_) => 0.0,
+        Err(e) => panic!("{e:?}"),
+    };
+    let e0 = 0.05;
+    let d0 = measured(e0);
+    assert!(d0 > LINEAR_RESOLUTION, "{d0}");
+    let below = e0 * sqrt(0.5 * LINEAR_RESOLUTION / d0);
+    let above = e0 * sqrt(2.0 * LINEAR_RESOLUTION / d0);
+    assert!(Development::of(&bump(below), region, |_| true).is_ok());
+    assert!(matches!(
+        Development::of(&bump(above), region, |_| true),
+        Err(DevelopmentError::NotDevelopable { .. })
+    ));
+}

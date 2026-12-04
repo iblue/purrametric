@@ -65,6 +65,9 @@ mod curve_chain;
 mod curve_support;
 mod cylinder;
 mod derivatives;
+mod development;
+#[cfg(test)]
+mod development_tests;
 mod domain;
 mod ellipse;
 mod ellipse2;
@@ -150,6 +153,10 @@ pub use cylinder::Cylinder;
 pub use derivatives::{
     CurveDerivatives, DERIVATIVE_SLOTS, FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, FundamentalForms, MAX_DERIVATIVE_ORDER,
     NEXT_DERIVATIVE_ORDER, OrientedNormal, PCurveDerivatives, Principal, SurfaceDerivatives,
+};
+pub use development::{
+    ComputedDevelopment, DEVELOPMENT_MARGIN, DEVELOPMENT_MAX_CELLS, DEVELOPMENT_START_CELLS, DEVELOPMENT_START_STEPS,
+    DEVELOPMENT_STEP_HALVINGS, Development, DevelopmentError,
 };
 pub use domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SEARCH_WINDOW_SPANS, SurfaceSide};
 pub use ellipse::Ellipse;
