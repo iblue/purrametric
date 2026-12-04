@@ -13,12 +13,13 @@ function laidInEnvelope(): Revived<LaidFacesView> {
         flat: new Float32Array(envelope, 0, 6).fill(1),
         positions: new Float32Array(envelope, 24, 9).fill(2),
         normals: new Float32Array(envelope, 60, 9).fill(3),
-        triangles: new Uint32Array(envelope, 96, 3),
-        outline: [new Uint32Array(envelope, 108, 4)],
+        sideNormals: new Float32Array(envelope, 96, 9).fill(4),
+        triangles: new Uint32Array(envelope, 132, 3),
+        outline: [new Uint32Array(envelope, 144, 4)],
       },
     ],
-    joins: [new Float32Array(envelope, 124, 4)],
-    cuts: [new Float32Array(envelope, 140, 4)],
+    joins: [new Float32Array(envelope, 160, 4)],
+    cuts: [new Float32Array(envelope, 176, 4)],
   };
 }
 
@@ -60,6 +61,7 @@ describe('keptFlat', () => {
     const [face] = kept?.faces ?? [];
     const [sent] = laid.faces;
     expect(face?.flat.buffer).not.toBe(sent?.flat.buffer);
+    expect(face?.sideNormals.buffer).not.toBe(sent?.sideNormals.buffer);
     expect(face?.outline[0]?.buffer).not.toBe(sent?.outline[0]?.buffer);
     expect(kept?.cuts[0]?.buffer).not.toBe(laid.cuts[0]?.buffer);
   });

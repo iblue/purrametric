@@ -127,6 +127,7 @@ export const LAID_SQUARE: Revived<LaidFacesView> = {
       flat: new Float32Array([-5, -5, 15, -5, 15, 5, -5, 5]),
       positions: new Float32Array(12),
       normals: new Float32Array(12),
+      sideNormals: new Float32Array(18),
       triangles: new Uint32Array([0, 1, 2, 0, 2, 3]),
       outline: [new Uint32Array([0, 1, 2, 3])],
     },

@@ -1765,6 +1765,7 @@ fn surface_view(
                 flat: writer.push_f32(&flat_xy(&face.flat)),
                 positions: writer.push_f32(&flat(&face.points, None)),
                 normals: writer.push_f32(&flat(&face.normals, None)),
+                side_normals: writer.push_f32(&flat(&face.side_normals, None)),
                 triangles: writer.push_u32(&face.triangles),
                 outline: face.outline.iter().map(|chain| writer.push_u32(chain)).collect(),
             })

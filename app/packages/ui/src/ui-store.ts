@@ -138,6 +138,12 @@ export interface UiState {
   readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
   /** The work plane new positions of a 3D sketch go on, unless it is seen edge-on; Tab steps through them. */
   readonly workPlane: WorkPlane;
+  /**
+   * How the open Surface Sketch is drawn: wrapped on its Faces in the model (none), or unwrapped, in the flat in its
+   * plane, with where the camera looked from while it was wrapped, to which Wrap turns it back. A Surface Sketch opens
+   * wrapped.
+   */
+  readonly unwrapped: { readonly camera: CameraState } | null;
   /** Whether the open sketch shows its grid. */
   readonly gridShown: boolean;
   /** Whether a free position in a sketch snaps to the grid. */
@@ -437,6 +443,7 @@ export function createUiStore(
     filletRadius: DEFAULT_FILLET_RADIUS,
     bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
     workPlane: 'xy',
+    unwrapped: null,
     gridShown: false,
     gridSnap: false,
     angleRaster: false,

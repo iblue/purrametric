@@ -74,6 +74,19 @@ pub trait AnalysisFaceRef {
     /// its body and O(faces of the world) to find them.
     fn mesh(self, quality: MeshQuality) -> FaceMesh;
 
+    /// The normal of the face, out of its material, at the middle in (u, v) of every side of every triangle of a mesh
+    /// given by the parameters `uvs` of its corners and its `triangles`: three per triangle in the order of its sides
+    /// (corner 0 to 1, 1 to 2, 2 to 0), as [`FaceMesh::side_normals`] has them for the meshes of the tessellation,
+    /// e.g. for a mesh of the face cut into pieces.
+    ///
+    /// # Preconditions
+    /// Every index of `triangles` is below the length of `uvs`; their parameters lie in the domain of the surface.
+    ///
+    /// # Cost
+    /// One normal per side, three per triangle (the tessellation evaluates an inner side once for both of its
+    /// triangles).
+    fn side_normals(self, uvs: &[Vec2], triangles: &[u32]) -> Vec<Vec3>;
+
     /// The area of the face, to the accuracy of a measurement relative to its box ([`pm_numerics::MEASURE_ACCURACY`]
     /// times L², L the diagonal of the box of its edges), integrated as [`AnalysisBodyRef::area`] integrates every
     /// face.
@@ -618,6 +631,17 @@ impl AnalysisFaceRef for FaceRef<'_> {
             .find(|(f, _)| *f == self.id())
             .expect("a face is a face of its body");
         region.mesh(quality)
+    }
+
+    fn side_normals(self, uvs: &[Vec2], triangles: &[u32]) -> Vec<Vec3> {
+        let mut normals = Vec::with_capacity(triangles.len());
+        for t in triangles.as_chunks::<3>().0 {
+            for i in 0..3 {
+                let (a, b) = (t[i] as usize, t[(i + 1) % 3] as usize);
+                normals.push(self.normal((uvs[a] + uvs[b]) * 0.5));
+            }
+        }
+        normals
     }
 
     fn area(self) -> Result<f64, SolveError> {

@@ -25,7 +25,15 @@ positions: F32Buffer,
  */
 normals: F32Buffer, 
 /**
- * Indices into the corners, three per triangle.
+ * The normal of the Face at the middle of each side of each triangle, as [`FaceMesh::side_normals`] has it, so
+ * that the laid mesh shades on the Faces as their own meshes do: `x, y, z` per side, three per triangle in the
+ * order of its sides (corner 0 to 1, 1 to 2, 2 to 0).
+ *
+ * [`FaceMesh::side_normals`]: crate::FaceMesh::side_normals
+ */
+sideNormals: F32Buffer, 
+/**
+ * Indices into the corners, three per triangle, counterclockwise seen from outside the Face.
  */
 triangles: U32Buffer, 
 /**

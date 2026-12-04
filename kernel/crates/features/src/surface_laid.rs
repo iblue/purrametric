@@ -6,7 +6,9 @@
 //! flattening
 //! ([`Flattening::laid_mesh`]): a Face that winds is cut where its window ends, every piece moved into it. A corner made
 //! on a side of a triangle takes its point and its normal from the two corners of that side, as the triangle of the
-//! mesh has them between its corners.
+//! mesh has them between its corners. The normals at the middles of the sides are those of the Face there
+//! ([`AnalysisFaceRef::side_normals`]), as the meshes of the view have them, at the parameters the mesh of the Face
+//! gives the corners.
 //!
 //! **Edges.** A lane of a Face that belongs to a join runs along an Edge between two Faces of the sketch. Where the
 //! turn across the join is 0 ([`Flattening::join_turn`]), both sides lie on each other inside the main turn: the Edge
@@ -14,7 +16,7 @@
 //! cuts. The lines where a Face that winds is cut are cuts too. A lane that joins nothing is the boundary of the Faces,
 //! which the sketch draws as the curves of its boundary.
 //!
-//! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`], and per lane of a join one polyline laid
+//! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`], three normals per laid triangle, and per lane of a join one polyline laid
 //! ([`Flattening::laid_polyline`]); everything is allocated anew.
 
 use pm_analysis::{AnalysisFaceRef, MeshQuality};
@@ -27,8 +29,8 @@ use crate::surface_placement::SurfacePlacement;
 
 /// One Face of a Surface Sketch laid into the flat on the main turn.
 ///
-/// Invariant: `flat`, `points` and `normals` have one entry per corner; every index of `triangles` and `outline` is
-/// below their length. Established by [`SurfacePlacement::laid_faces`].
+/// Invariant: `flat`, `points` and `normals` have one entry per corner, `side_normals` three per triangle; every index
+/// of `triangles` and `outline` is below the number of corners. Established by [`SurfacePlacement::laid_faces`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaidFace {
     /// The index of the Face among [`SurfacePlacement::faces`].
@@ -39,7 +41,10 @@ pub struct LaidFace {
     pub points: Vec<Vec3>,
     /// Per corner the normal of the Face, out of the material.
     pub normals: Vec<Vec3>,
-    /// Indices into the corners, three per triangle.
+    /// The normal of the Face, out of the material, at the middle of every side of every triangle, three per triangle
+    /// in the order of its sides (corner 0 to 1, 1 to 2, 2 to 0).
+    pub side_normals: Vec<Vec3>,
+    /// Indices into the corners, three per triangle, counterclockwise seen from outside the Face.
     pub triangles: Vec<u32>,
     /// The outline of the triangles in the flat ([`LaidMesh::outline`]): closed chains of corners.
     pub outline: Vec<Vec<u32>>,
@@ -85,6 +90,12 @@ impl SurfacePlacement {
             let between =
                 |values: &[Vec3], (a, b, w): (u32, u32, f64)| values[a as usize] * (1.0 - w) + values[b as usize] * w;
             let points = sources.iter().map(|&s| between(&mesh.points, s)).collect();
+            // The parameters of the corners as the mesh of the Face has them, in the domain of its surface: those of
+            // the laid mesh may lie a period beyond, in the window of a Face that winds.
+            let uvs: Vec<Vec2> = sources
+                .iter()
+                .map(|&(a, b, w)| mesh.uvs[a as usize] * (1.0 - w) + mesh.uvs[b as usize] * w)
+                .collect();
             let normals = sources
                 .iter()
                 .map(|&s| {
@@ -98,6 +109,7 @@ impl SurfacePlacement {
                     .map(|chain| chain.iter().map(|&c| flat[c as usize]).collect()),
             );
             let face = world.face(id);
+            let side_normals = face.side_normals(&uvs, &triangles);
             let lanes: Vec<_> = face
                 .loops()
                 .enumerate()
@@ -129,6 +141,7 @@ impl SurfacePlacement {
                 flat,
                 points,
                 normals,
+                side_normals,
                 triangles,
                 outline,
             });

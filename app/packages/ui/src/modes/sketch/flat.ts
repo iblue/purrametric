@@ -53,9 +53,9 @@ export function flatView(base: ComposedView, laid: Revived<LaidFacesView>, frame
       feature: shown.feature,
       planar: shown.planar,
       positions,
-      // The flat is a plane: one normal at every corner and on every side.
+      // The flat is a plane: one normal at every corner and on every side, three sides per triangle.
       normals: repeated(frame.z, corners),
-      sideNormals: repeated(frame.z, face.triangles.length / 3),
+      sideNormals: repeated(frame.z, face.triangles.length),
       triangles: face.triangles,
       edges: [],
       vertices: [],
@@ -74,6 +74,46 @@ export function flatView(base: ComposedView, laid: Revived<LaidFacesView>, frame
           max: [max[0] ?? 0, max[1] ?? 0, max[2] ?? 0] as [number, number, number],
         };
   return { ...EMPTY_VIEW, bodies, faces, looks, bounds };
+}
+
+/**
+ * The view of the model while a Surface Sketch is open wrapped: `base`, in which every Face that `laid` lays into the
+ * flat has the laid mesh in place of its own triangles. The laid mesh is the mesh of the Face cut where the main turn
+ * ends, at the points the Face has there, so the Face looks as it is; the triangle the pointer hits is then one of the
+ * laid mesh, at whose corners the kernel gives the places in the flat, and what the sketch draws on the laid mesh lies
+ * on the triangles shown. Each Face keeps its edges and its vertices: their points follow those of the laid mesh, at
+ * indices past them. The rest of the model is shown as it is.
+ *
+ * # Cost
+ * O(points + triangles) of the laid Faces, copied into new buffers; the other Faces are shared with `base`.
+ */
+export function wrappedView(base: ComposedView, laid: Revived<LaidFacesView>): ComposedView {
+  const faces = new Map(base.faces);
+  for (const face of laid.faces) {
+    const shown = base.faces.get(face.face);
+    if (!shown) {
+      continue;
+    }
+    const corners = face.positions.length / 3;
+    faces.set(face.face, {
+      ...shown,
+      positions: joined(face.positions, shown.positions),
+      normals: joined(face.normals, shown.normals),
+      sideNormals: face.sideNormals,
+      triangles: face.triangles,
+      edges: shown.edges.map((edge) => ({ ...edge, indices: edge.indices.map((index) => index + corners) })),
+      vertices: shown.vertices.map(({ vertex, index }) => ({ vertex, index: index + corners })),
+    });
+  }
+  return { ...base, faces };
+}
+
+/** The values of `a` followed by those of `b`. */
+function joined(a: Float32Array, b: Float32Array): Float32Array<ArrayBuffer> {
+  const values = new Float32Array(a.length + b.length);
+  values.set(a);
+  values.set(b, a.length);
+  return values;
 }
 
 /** `count` copies of the vector `v` one after the other. */
@@ -114,6 +154,32 @@ export function offTurn(turn: Revived<TurnView>, p: SketchPosition): SketchPosit
   const [c, s, x, y] = turn.motion;
   const [dx, dy] = [p[0] - x, p[1] - y];
   return [c * dx + s * dy, -s * dx + c * dy, p[2]];
+}
+
+/**
+ * Of the turns `turns`, the one on which the copy of the point `q` of the main turn lies nearest the place `place` of
+ * the flat; the first of equal ones, and the main turn without turns. The pointer on the Faces goes to the turn nearest
+ * where it was, and what it finds there is the copy nearest it.
+ *
+ * # Cost
+ * O(turns).
+ */
+export function nearestTurn(
+  turns: readonly Revived<TurnView>[],
+  q: SketchPosition,
+  place: SketchPosition,
+): Revived<TurnView> {
+  let best = MAIN_TURN;
+  let distance = Infinity;
+  for (const turn of turns) {
+    const [x, y] = onTurn(turn, q);
+    const d = (x - place[0]) ** 2 + (y - place[1]) ** 2;
+    if (d < distance) {
+      best = turn;
+      distance = d;
+    }
+  }
+  return best;
 }
 
 /** The direction `d` of the main turn as it runs on the turn `turn`: turned by the rotation of its motion. */

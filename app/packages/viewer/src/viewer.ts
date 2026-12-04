@@ -480,6 +480,13 @@ class ViewerImpl implements Viewer {
     }
   }
 
+  turnTo(camera: CameraState): void {
+    const pose = poseOf(camera);
+    if (pose !== null) {
+      this.animateTo(pose);
+    }
+  }
+
   enableNavigation(): void {
     if (this.navigation !== null) {
       return;

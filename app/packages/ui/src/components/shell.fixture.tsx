@@ -8,6 +8,7 @@ import {
   type EdgeContinuityView,
   type F32Buffer,
   type FaceMesh,
+  type LaidFacesView,
   type MeasureView,
   type FeatureView,
   type InstanceMarkerView,
@@ -22,6 +23,8 @@ import {
   PROTOCOL_VERSION,
   type Request,
   type SketchView,
+  type TurnView,
+  type U32Buffer,
 } from '@purrametric/protocol';
 import {
   type App,
@@ -256,6 +259,58 @@ export const PREVIEWED_SEED_NUMBERS: readonly SeedParameterView[] = [
   { feature: 12, number: { type: 'parameter', parameter: { type: 'extent' } }, value: 10, angle: false },
   { feature: 11, number: { type: 'dimension', dimension: 41 }, value: 20, angle: false },
 ];
+
+/** `count` normals of the plane y = 0 towards −y, the side the band of `surfaceSketchAnswer` faces. */
+function outward(count: number): number[] {
+  return Array.from({ length: count }, () => [0, -1, 0]).flat();
+}
+
+/** How long the band of the Surface Sketch of `surfaceSketchAnswer` is once around, in mm of the flat. */
+export const SURFACE_AROUND = 4;
+
+/** The height of that band, in mm. */
+export const SURFACE_HEIGHT = 2;
+
+/**
+ * Answers as `answer`, but opens the sketch as a Surface Sketch on the curved face 15: a band whose main turn is the
+ * rectangle from (0, 0) to (`SURFACE_AROUND`, `SURFACE_HEIGHT`) in the flat in two triangles, standing in space in the
+ * plane y = 0 with x along the flat and z along its height, and the turns −1 and +1 beside it.
+ */
+export function surfaceSketchAnswer(request: Request): ScriptedAnswer {
+  const answered = answer(request);
+  if (request.body.type !== 'openSketch' || answered.kind !== 'ok' || answered.body.type !== 'sketch') {
+    return answered;
+  }
+  const pack = new BufferPack();
+  const [w, h] = [SURFACE_AROUND, SURFACE_HEIGHT];
+  const laid: LaidFacesView = {
+    faces: [
+      {
+        face: 15,
+        flat: pack.f32([0, 0, w, 0, w, h, 0, h]),
+        positions: pack.f32([0, 0, 0, w, 0, 0, w, 0, h, 0, 0, h]),
+        normals: pack.f32(outward(4)),
+        sideNormals: pack.f32(outward(6)),
+        triangles: pack.u32([0, 1, 2, 0, 2, 3]),
+        outline: [pack.u32([0, 1, 2, 3, 0])],
+      },
+    ],
+    joins: [],
+    cuts: [pack.f32([0, 0, 0, h]), pack.f32([w, 0, w, h])],
+  };
+  const turn = (k: number): TurnView => ({
+    turn: k,
+    motion: [1, 0, k * w, 0],
+    label: k === 0 ? null : [k * w + w / 2, h / 2],
+    clip: null,
+  });
+  const surface = { laid, turns: [turn(0), turn(-1), turn(1)], cut: null, faceCount: 1, largestStrain: null };
+  return {
+    ...answered,
+    body: { ...answered.body, sketch: { ...answered.body.sketch, surface: { ...surface, goesAround: true } } },
+    buffers: pack.bytes(),
+  };
+}
 
 /** Answers the requests of the UI for the test part. */
 export function answer(request: Request): ScriptedAnswer {
@@ -495,36 +550,58 @@ export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
 ];
 
 /**
- * The buffers of a scripted reply: arrays of floats packed one after the other at the alignment of an envelope, each
- * referred to by its place.
+ * The buffers of a scripted reply: arrays of floats and of indices packed one after the other at the alignment of an
+ * envelope, each referred to by its place.
  */
-class F32Pack {
-  readonly #values: number[] = [];
+class BufferPack {
+  /** The values in words of four bytes, each with how it is stored. */
+  readonly #words: { readonly value: number; readonly index: boolean }[] = [];
 
-  /** Adds an array and returns the reference to it. */
-  add(values: readonly number[]): F32Buffer {
-    const offset = this.#values.length * Float32Array.BYTES_PER_ELEMENT;
-    this.#values.push(...values);
-    // Pad to the alignment, so that the next array starts on it.
-    while ((this.#values.length * Float32Array.BYTES_PER_ELEMENT) % BUFFER_ALIGNMENT !== 0) {
-      this.#values.push(0);
-    }
-    return { $buffer: 'f32', offset, len: values.length };
+  /** Adds an array of floats and returns the reference to it. */
+  f32(values: readonly number[]): F32Buffer {
+    return { $buffer: 'f32', offset: this.#add(values, false), len: values.length };
   }
 
-  /** The bytes of all arrays added. */
+  /** Adds an array of indices and returns the reference to it. */
+  u32(values: readonly number[]): U32Buffer {
+    return { $buffer: 'u32', offset: this.#add(values, true), len: values.length };
+  }
+
+  /** The bytes of all arrays added, in the order of the machine. */
   bytes(): Uint8Array {
-    return new Uint8Array(Float32Array.from(this.#values).buffer);
+    const floats = new Float32Array(this.#words.length);
+    const indices = new Uint32Array(floats.buffer);
+    this.#words.forEach(({ value, index }, i) => {
+      if (index) {
+        indices[i] = value;
+      } else {
+        floats[i] = value;
+      }
+    });
+    return new Uint8Array(floats.buffer);
+  }
+
+  /** Adds the values and pads to the alignment, so that the next array starts on it; returns where they start. */
+  #add(values: readonly number[], index: boolean): number {
+    const offset = this.#words.length * WORD_BYTES;
+    this.#words.push(...values.map((value) => ({ value, index })));
+    while ((this.#words.length * WORD_BYTES) % BUFFER_ALIGNMENT !== 0) {
+      this.#words.push({ value: 0, index });
+    }
+    return offset;
   }
 }
 
+/** The bytes of a float or an index in a buffer. */
+const WORD_BYTES = Float32Array.BYTES_PER_ELEMENT;
+
 /** The combs of objects: each one run of three teeth on a circle of radius 10 about the z axis, its peak in the middle. */
 function combAnswer(objects: readonly number[]): ScriptedAnswer {
-  const pack = new F32Pack();
+  const pack = new BufferPack();
   const combs: CombView[] = objects.map((object) => ({
     object,
     runs: [
-      { points: pack.add([10, 0, 0, 0, 10, 0, -10, 0, 0]), curvatures: pack.add([-0.1, 0, 0, 0, -0.1, 0, 0.1, 0, 0]) },
+      { points: pack.f32([10, 0, 0, 0, 10, 0, -10, 0, 0]), curvatures: pack.f32([-0.1, 0, 0, 0, -0.1, 0, 0.1, 0, 0]) },
     ],
     peak: { at: [0, 10, 0], curvature: 0.1 },
   }));
@@ -533,13 +610,13 @@ function combAnswer(objects: readonly number[]): ScriptedAnswer {
 
 /** The curvature map of the curved face 15: k1 = 0.1, k2 = 0 at its three points, and the automatic ranges. */
 function curvatureMapAnswer(): ScriptedAnswer {
-  const pack = new F32Pack();
+  const pack = new BufferPack();
   return {
     kind: 'ok',
     body: {
       type: 'curvatureMap',
       map: {
-        faces: [{ face: 15, curvatures: pack.add([0.1, 0, 0.1, 0, 0.1, 0]) }],
+        faces: [{ face: 15, curvatures: pack.f32([0.1, 0, 0.1, 0, 0.1, 0]) }],
         ranges: { gaussian: [-0.01, 0.01], mean: [-0.05, 0.05], max: [-0.1, 0.1], min: [-0.1, 0.1], radius: [5, 20] },
         flat: 1e-6,
       },
@@ -766,6 +843,10 @@ export class ViewerDouble implements Viewer {
   }
   setCamera(camera: CameraState): void {
     this.calls.push('setCamera');
+    this.cameraState = camera;
+  }
+  turnTo(camera: CameraState): void {
+    this.calls.push('turnTo');
     this.cameraState = camera;
   }
   readonly #pixelListeners = new Set<(pixel: number) => void>();

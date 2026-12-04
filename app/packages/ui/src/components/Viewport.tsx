@@ -37,7 +37,7 @@ import { fieldBasePlanes, focusOf, placementCommands, SPEC_NAMES } from '../feat
 import { pickableIn } from '../features/pages';
 import { MODES } from '../modes/registry';
 import { SketchComb } from '../modes/sketch/sketch-comb';
-import { flatView } from '../modes/sketch/flat';
+import { flatView, wrappedView } from '../modes/sketch/flat';
 import { framePlanesAsBase, isCurveEntity, lookupSketch } from '../modes/sketch/sketch-model';
 import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
@@ -131,12 +131,16 @@ function useViewerState(viewer: Viewer | null) {
   const hoverReference = useAppState((state) => state.hoverReference);
   const views = useAppState((state) => state.views);
   const flat = useAppState((state) => state.flat);
-  // An open Surface Sketch is drawn unwrapped: its Faces lie in the flat, in the plane of the sketch, in place of what
-  // the sketch builds on.
-  const shownViews = useMemo(
-    () => (mode.kind === 'sketch' && flat ? { ...views, Base: flatView(views.Base, flat.laid, flat.frame) } : views),
-    [mode.kind, flat, views],
-  );
+  const unwrapped = useUi((state) => state.unwrapped);
+  // An open Surface Sketch is drawn wrapped, on its Faces as their laid meshes have them, or unwrapped: its Faces lie
+  // in the flat, in the plane of the sketch, in place of what the sketch builds on.
+  const shownViews = useMemo(() => {
+    if (mode.kind !== 'sketch' || !flat) {
+      return views;
+    }
+    const base = unwrapped === null ? wrappedView(views.Base, flat.laid) : flatView(views.Base, flat.laid, flat.frame);
+    return { ...views, Base: base };
+  }, [mode.kind, flat, views, unwrapped]);
   const part = useAppState((state) => state.part);
   const names = useAppState((state) => state.names);
   const sketch = useAppState((state) => state.sketch);
@@ -158,6 +162,19 @@ function useViewerState(viewer: Viewer | null) {
   useEffect(() => {
     viewer?.setModelViews(shownViews);
   }, [viewer, shownViews]);
+  // Unwrap turns the camera to look at the flat from the front, once the view shows it (after the effect above); Wrap
+  // turns it back to where it looked from while the sketch was wrapped.
+  const unwrappedBefore = useRef(unwrapped);
+  useEffect(() => {
+    const before = unwrappedBefore.current;
+    unwrappedBefore.current = unwrapped;
+    const frame = app.store.getState().sketch?.frame;
+    if (before === null && unwrapped !== null && frame) {
+      viewer?.lookAt(frame);
+    } else if (before !== null && unwrapped === null) {
+      viewer?.turnTo(before.camera);
+    }
+  }, [viewer, unwrapped, app]);
   useEffect(() => {
     viewer?.setActiveView(activeView(mode));
     viewer?.setPickView(mode.kind === 'editFeature' ? mode.draft.reference : null);
@@ -181,19 +198,22 @@ function useViewerState(viewer: Viewer | null) {
     [hoverPlane, sketch, hover],
   );
   const inFields = useMemo(() => (mode.kind === 'editFeature' ? SPEC_NAMES.names(mode.draft.spec) : []), [mode]);
-  // The objects a page works on show as they are and the rest of the model fades; what its field offers is outlined.
+  // The objects a mode works on show as they are and the rest of the model fades: those of a page, and the Faces of an
+  // open Surface Sketch. What the field of a page offers is outlined.
   const offered = useUi((state) => state.offered);
   const { faded, outlined } = useMemo(() => {
-    if (mode.kind !== 'editFeature') {
-      return { faded: [], outlined: [] };
-    }
     const input = inputView({ mode, views });
-    const focus = focusOf(mode.draft.spec);
+    const focus =
+      mode.kind === 'editFeature'
+        ? focusOf(mode.draft.spec)
+        : mode.kind === 'sketch' && flat
+          ? flat.laid.faces.map((face) => face.face)
+          : null;
     return {
       faded: focus === null ? [] : facesAndEdgesBesides(input, focus),
-      outlined: facesWithEdges(input, offered),
+      outlined: mode.kind === 'editFeature' ? facesWithEdges(input, offered) : [],
     };
-  }, [mode, views, offered]);
+  }, [mode, views, offered, flat]);
   useEffect(() => {
     const sets: EmphasisSet[] = [
       { emphasis: 'faded', names: faded },

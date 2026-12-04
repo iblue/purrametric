@@ -118,6 +118,11 @@ function inPlanarSketch(context: CommandContext): boolean {
   return inSketch(context) && context.state.sketch?.space === 'planar';
 }
 
+/** Whether a Surface Sketch is open whose Faces the kernel laid flat: it can be drawn wrapped and unwrapped. */
+function inSurfaceSketch(context: CommandContext): boolean {
+  return inSketch(context) && context.state.sketch?.surface != null && context.state.flat !== null;
+}
+
 /** Whether a sketch is open in whose space a tool or a constraint kind exists, by the sets of the space. */
 function inSketchOf(context: CommandContext, planarOnly: boolean, spatialOnly: boolean): boolean {
   return planarOnly
@@ -377,6 +382,26 @@ const SKETCH_COMMANDS: readonly Command[] = [
     enabled: inPlanarSketch,
     active: ({ uiState }) => uiState.gridSnap,
     run: ({ ui, uiState }) => ui.setState({ gridShown: !uiState.gridSnap, gridSnap: !uiState.gridSnap }),
+  }),
+  command({
+    id: 'unwrap',
+    icon: 'unwrap',
+    label: 'command.unwrap',
+    tip: 'tip.unwrap',
+    enabled: (context) => inSurfaceSketch(context) && context.uiState.unwrapped === null && context.viewer !== null,
+    run({ ui, viewer }) {
+      if (viewer) {
+        ui.setState({ unwrapped: { camera: viewer.camera() } });
+      }
+    },
+  }),
+  command({
+    id: 'wrap',
+    icon: 'wrap',
+    label: 'command.wrap',
+    tip: 'tip.wrap',
+    enabled: (context) => inSurfaceSketch(context) && context.uiState.unwrapped !== null,
+    run: ({ ui }) => ui.setState({ unwrapped: null }),
   }),
   command({
     id: 'angleRaster',
@@ -1006,6 +1031,8 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'raiseSplineDegree',
     'convertSpline',
     'construction',
+    'unwrap',
+    'wrap',
     'grid',
     'angleRaster',
     'sketchComb',

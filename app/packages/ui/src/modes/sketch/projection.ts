@@ -8,7 +8,7 @@ import type { Revived, TurnView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
 import type { ScreenPoint, Vec3 } from '@purrametric/viewer/api';
 
-import { MAIN_TURN, offTurn, onTurn } from './flat';
+import { nearestTurn, offTurn, onTurn } from './flat';
 import { RUN_GAP, type WrappedPoint, type Wrapping } from './wrap';
 
 /** Where a painter draws: a point of the sketch, and a path that runs straight in the sketch between its points. */
@@ -153,19 +153,7 @@ export function wrappedProjection(
     return null;
   };
   /** The turn on which the copy of the point `q` of the main turn lies nearest the pointer. */
-  const nearest = (q: SketchPosition): Revived<TurnView> => {
-    let best: Revived<TurnView> | null = null;
-    let distance = Infinity;
-    for (const turn of turns) {
-      const [x, y] = onTurn(turn, q);
-      const d = (x - place[0]) ** 2 + (y - place[1]) ** 2;
-      if (d < distance) {
-        best = turn;
-        distance = d;
-      }
-    }
-    return best ?? MAIN_TURN;
-  };
+  const nearest = (q: SketchPosition) => nearestTurn(turns, q, place);
   const shown = (point: Vec3) => (screen.occluded(point) ? null : screen.project(point));
   /**
    * The straight piece from `a` to `b` of the flat on the Faces: its runs on every turn it crosses, each point with

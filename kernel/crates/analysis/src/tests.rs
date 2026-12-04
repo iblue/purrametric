@@ -2898,11 +2898,39 @@ fn the_samples_decided_ahead_are_those_of_the_edge_at_their_chord() {
 }
 
 #[test]
+fn a_side_normal_is_the_normal_of_the_face_at_the_middle_of_the_side_in_its_parameters() {
+    // On the mantle of a solid cylinder of radius 2 about z the normal out of the material points away from the axis:
+    // at the middle of a side it is the point there without its height, over the radius. Two triangles, the second
+    // the first turned round, so every side is read in both directions.
+    use pm_oriented_geometry::OrientedFaceRef;
+    let radius = 2.0;
+    let mut world = World::new();
+    let body = solid_cylinder(&mut world, radius, 3.0);
+    let face = world
+        .body(body)
+        .faces()
+        .find(|f| !matches!(f.surface(), Surface::Plane(_)))
+        .expect("a solid cylinder has a mantle");
+    let uvs = [Vec2::new(0.2, 0.5), Vec2::new(1.4, 0.5), Vec2::new(0.8, 2.5)];
+    let normals = face.side_normals(&uvs, &[0, 1, 2, 2, 1, 0]);
+    assert_eq!(normals.len(), 6);
+    for (k, (a, b)) in [(0, 1), (1, 2), (2, 0), (2, 1), (1, 0), (0, 2)].into_iter().enumerate() {
+        let middle = OrientedFaceRef::point(face, (uvs[a] + uvs[b]) * 0.5);
+        let away = Vec3::new(middle.x, middle.y, 0.0) * (1.0 / radius);
+        assert!(
+            same_vector(normals[k], away),
+            "side {k}: {:?} against {away:?}",
+            normals[k]
+        );
+    }
+    assert!(face.side_normals(&uvs, &[]).is_empty());
+}
+
+#[test]
 fn the_normal_at_the_middle_of_a_side_is_that_of_the_face_there_from_both_triangles() {
     // The special case (one normal per inner side, shared) against the general one (the normal at the middle of every
     // side of every triangle), exactly: the middle is the same from both triangles. On a torus band and on a notched
     // cylinder mantle, both with inner sides.
-    use pm_oriented_geometry::OrientedFaceRef;
     let mut world = World::new();
     let band = band_across_two_pi(&mut world, 3.0, 1.0, 5.5, 0.8);
     let mut other = World::new();
@@ -2911,12 +2939,10 @@ fn the_normal_at_the_middle_of_a_side_is_that_of_the_face_there_from_both_triang
     for (world, face) in [(&world, band), (&other, notched)] {
         let mesh = Tessellation::new(world, quality()).face(face).expect("a mesh").clone();
         assert!(mesh.triangles.len() > 3 * 4);
-        for (k, t) in mesh.triangles.chunks(3).enumerate() {
-            for i in 0..3 {
-                let (x, y) = (t[i] as usize, t[(i + 1) % 3] as usize);
-                let direct = OrientedFaceRef::normal(world.face(face), (mesh.uvs[x] + mesh.uvs[y]) * 0.5);
-                assert_eq!(mesh.side_normals[3 * k + i], direct, "triangle {k}, side {i}");
-            }
+        let general = world.face(face).side_normals(&mesh.uvs, &mesh.triangles);
+        assert_eq!(general.len(), mesh.side_normals.len());
+        for (k, (shared, direct)) in mesh.side_normals.iter().zip(&general).enumerate() {
+            assert_eq!(shared, direct, "triangle {}, side {}", k / 3, k % 3);
         }
     }
 }

@@ -57,7 +57,7 @@ function SketchPage({ spec, change }: FeaturePageProps<'sketch'>) {
  * `feature` is a sketch feature of the part; no page or sketch is open.
  */
 export function openSketcher(app: App, ui: StoreApi<UiState>, feature: NameId): void {
-  ui.setState({ sketchTool: 'select' });
+  ui.setState({ sketchTool: 'select', unwrapped: null });
   void app.actions.openSketch(feature);
 }
 

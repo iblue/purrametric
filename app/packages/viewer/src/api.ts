@@ -666,6 +666,12 @@ export interface Viewer {
   showViewSelector(pointed: (view: StandardView | null) => void): ViewSelector;
   /** Turns the camera to look straight at the plane of a frame, from the side of its normal. */
   lookAt(frame: Revived<FrameView>): void;
+  /**
+   * Turns the camera to where `camera` says, as smoothly as `lookAt`, its orientation normalized and its height kept
+   * within the range of the viewer; e.g. back to where it looked from before a `lookAt`. A state that is no camera (a
+   * number that is not finite, an orientation of length 0) is ignored.
+   */
+  turnTo(camera: CameraState): void;
   /** Fits the camera to the visible model. */
   fit(): void;
   /**

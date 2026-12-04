@@ -43,6 +43,7 @@ function cylinder(): Revived<LaidFaceView> {
     flat: new Float32Array(flat),
     positions: new Float32Array(positions),
     normals: new Float32Array(positions.length),
+    sideNormals: new Float32Array(3 * triangles.length),
     triangles: new Uint32Array(triangles),
     outline: [],
   };

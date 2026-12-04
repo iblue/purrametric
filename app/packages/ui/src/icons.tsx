@@ -130,6 +130,18 @@ const BODIES = {
     ` stroke-width="${ACTION}"/>` +
     `<circle cx="6.5" cy="15.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="17.5" cy="8.5" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  // A sheet rolled round on the left and laid flat on the right; the arrow runs from the roll to the flat.
+  unwrap:
+    `<path d="M3.5 19.5V10A3.25 3.25 0 0 1 10 10V19.5" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M13.5 19.5H21V11H13.5Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9 5H18.5M16 2.5L18.5 5L16 7.5" stroke="${A}" stroke-width="${ACTION}"/>`,
+  // The same sheet; the arrow runs from the flat back to the roll.
+  wrap:
+    `<path d="M3.5 19.5V10A3.25 3.25 0 0 1 10 10V19.5" fill="${GREY_LIGHT}" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M13.5 19.5H21V11H13.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.5 5H9M11.5 2.5L9 5L11.5 7.5" stroke="${A}" stroke-width="${ACTION}"/>`,
   exitSketch:
     `<path d="M10.5 3L23.49 10.5L10.5 18L-2.49 10.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
     ` stroke-width="${OUTLINE}"/>` +

@@ -33,6 +33,7 @@ function copied(laid: Revived<LaidFacesView>): Revived<LaidFacesView> {
       flat: face.flat.slice(),
       positions: face.positions.slice(),
       normals: face.normals.slice(),
+      sideNormals: face.sideNormals.slice(),
       triangles: face.triangles.slice(),
       outline: face.outline.map((chain) => chain.slice()),
     })),

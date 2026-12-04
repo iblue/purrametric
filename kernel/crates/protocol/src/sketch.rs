@@ -1015,7 +1015,13 @@ pub struct LaidFaceView {
     pub positions: F32Buffer,
     /// `x, y, z` per corner: the normal of the Face there, out of the material.
     pub normals: F32Buffer,
-    /// Indices into the corners, three per triangle.
+    /// The normal of the Face at the middle of each side of each triangle, as [`FaceMesh::side_normals`] has it, so
+    /// that the laid mesh shades on the Faces as their own meshes do: `x, y, z` per side, three per triangle in the
+    /// order of its sides (corner 0 to 1, 1 to 2, 2 to 0).
+    ///
+    /// [`FaceMesh::side_normals`]: crate::FaceMesh::side_normals
+    pub side_normals: F32Buffer,
+    /// Indices into the corners, three per triangle, counterclockwise seen from outside the Face.
     pub triangles: U32Buffer,
     /// The outline of the triangles in the flat: closed chains of indices into the corners, to be filled even-odd.
     pub outline: Vec<U32Buffer>,

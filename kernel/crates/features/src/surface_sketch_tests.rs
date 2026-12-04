@@ -1101,6 +1101,21 @@ fn the_mantle_laid_into_the_flat_covers_one_turn_and_is_cut_where_the_next_begin
         assert!(on_faces.coincides(*p, LAID_QUALITY.0), "{on_faces:?} against {p:?}");
         assert!(face.normals[k].dot((*p - Vec3::new(0.0, 0.0, p.z)).normalized().expect("off the axis")) > 0.99);
     }
+    // The normal at the middle of every side of every laid triangle, also of the pieces cut at the window, is that of
+    // the mantle there: away from the axis, between the normals of the side's ends, in the order of the sides.
+    assert_eq!(face.side_normals.len(), face.triangles.len());
+    for (t, corners) in face.triangles.as_chunks::<3>().0.iter().enumerate() {
+        for i in 0..3 {
+            let n = face.side_normals[3 * t + i];
+            let ends = face.normals[corners[i] as usize] + face.normals[corners[(i + 1) % 3] as usize];
+            let between = ends.normalized().expect("neighbouring normals");
+            assert!(n.z.abs() < 1e-12 && (n.length() - 1.0).abs() < 1e-12, "{n:?}");
+            assert!(
+                n.cross(between).length() < 1e-3,
+                "triangle {t}, side {i}: {n:?} against {between:?}"
+            );
+        }
+    }
     // The main turn ends at both ends of the window, along the height of the mantle; nothing joins inside.
     assert_eq!(laid.cuts.len(), 2);
     for cut in &laid.cuts {
