@@ -18,15 +18,43 @@ pub const SPLINE_MAP_DEGREE: usize = 3;
 /// The control points a point of a spline map depends on in each direction: the degree and one.
 pub const SPLINE_MAP_SUPPORT: usize = SPLINE_MAP_DEGREE + 1;
 
-/// How the point and the derivatives of a [`SplineMap`] at a parameter point depend on its control points:
-/// `values[a][b][w]` is the weight of the control point (first.0 + a, first.1 + b) in the point (w = 0), the
-/// derivative by u (1), by v (2), by u and v (3), the second by u (4) and the second by v (5).
+/// How the point and the derivatives of a [`SplineMap`] at a parameter point depend on its control points: the
+/// weight of the control point (first.0 + a, first.1 + b) is the product of the weights of its basis functions in u
+/// and in v ([`SplineWeights::at`]).
+///
+/// Invariant: `along_u[a]` holds the basis function of offset a in u at the point with its first and second derivative,
+/// `along_v[b]` likewise in v. Established by [`SplineMap::weights`].
+///
+/// # Cost
+/// 208 bytes: the two bases, not their 96 products.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SplineWeights {
     /// The first control point that acts, by its indices in u and v.
     pub first: (usize, usize),
-    /// The weights, by the offset of the control point in u and in v, and the derivative.
-    pub values: [[[f64; 6]; SPLINE_MAP_SUPPORT]; SPLINE_MAP_SUPPORT],
+    along_u: [[f64; 3]; SPLINE_MAP_SUPPORT],
+    along_v: [[f64; 3]; SPLINE_MAP_SUPPORT],
+}
+
+impl SplineWeights {
+    /// The weights of the control point at the offset (`a`, `b`) from the first in the point (0), the derivative by u
+    /// (1), by v (2), by u and v (3), the second by u (4) and the second by v (5).
+    ///
+    /// # Preconditions
+    /// `a` and `b` are below [`SPLINE_MAP_SUPPORT`].
+    ///
+    /// # Cost
+    /// Six multiplications.
+    pub fn at(&self, a: usize, b: usize) -> [f64; 6] {
+        let (fu, fv) = (self.along_u[a], self.along_v[b]);
+        [
+            fu[0] * fv[0],
+            fu[1] * fv[0],
+            fu[0] * fv[1],
+            fu[1] * fv[1],
+            fu[2] * fv[0],
+            fu[0] * fv[2],
+        ]
+    }
 }
 
 /// A bicubic B-spline map (module doc).
@@ -177,25 +205,11 @@ impl SplineMap {
             self.u.basis(self.u.reduce(uv.x), 2),
             self.v.basis(self.v.reduce(uv.y), 2),
         );
-        let mut values = [[[0.0; 6]; SPLINE_MAP_SUPPORT]; SPLINE_MAP_SUPPORT];
-        for (a, row) in values.iter_mut().enumerate() {
-            let fu = [bu.at(0, a), bu.at(1, a), bu.at(2, a)];
-            for (b, slot) in row.iter_mut().enumerate() {
-                let fv = [bv.at(0, b), bv.at(1, b), bv.at(2, b)];
-                *slot = [
-                    fu[0] * fv[0],
-                    fu[1] * fv[0],
-                    fu[0] * fv[1],
-                    fu[1] * fv[1],
-                    fu[2] * fv[0],
-                    fu[0] * fv[2],
-                ];
-            }
-        }
         let (nu, nv) = self.count();
         SplineWeights {
             first: (first_of(&bu, nu), first_of(&bv, nv)),
-            values,
+            along_u: std::array::from_fn(|a| [bu.at(0, a), bu.at(1, a), bu.at(2, a)]),
+            along_v: std::array::from_fn(|b| [bv.at(0, b), bv.at(1, b), bv.at(2, b)]),
         }
     }
 
@@ -206,11 +220,11 @@ impl SplineMap {
     pub fn derivatives(&self, uv: Vec2) -> [Vec2; 4] {
         let w = self.weights(uv);
         let mut found = [Vec2::ZERO; 4];
-        for (a, row) in w.values.iter().enumerate() {
-            for (b, weights) in row.iter().enumerate() {
+        for a in 0..SPLINE_MAP_SUPPORT {
+            for b in 0..SPLINE_MAP_SUPPORT {
                 let p = self.points[self.index(w.first.0 + a, w.first.1 + b)];
-                for (slot, weight) in found.iter_mut().zip(weights) {
-                    *slot = *slot + p * *weight;
+                for (slot, weight) in found.iter_mut().zip(w.at(a, b)) {
+                    *slot = *slot + p * weight;
                 }
             }
         }
@@ -346,7 +360,7 @@ mod tests {
                 points[at] = points[at] + d;
                 let after = map.with_points(points).derivatives(uv);
                 for k in 0..4 {
-                    assert!((after[k] - before[k] - d * w.values[a][b][k]).length() < 1e-12);
+                    assert!((after[k] - before[k] - d * w.at(a, b)[k]).length() < 1e-12);
                 }
             }
         }
@@ -358,8 +372,8 @@ mod tests {
         for a in 0..SPLINE_MAP_SUPPORT {
             for b in 0..SPLINE_MAP_SUPPORT {
                 let p = map.points()[map.index(w.first.0 + a, w.first.1 + b)];
-                uu = uu + p * w.values[a][b][4];
-                vv = vv + p * w.values[a][b][5];
+                uu = uu + p * w.at(a, b)[4];
+                vv = vv + p * w.at(a, b)[5];
             }
         }
         assert!((uu - (du(uv.x + h) - du(uv.x - h)) * (0.5 / h)).length() < 1e-6);
@@ -377,8 +391,8 @@ mod tests {
             for a in 0..SPLINE_MAP_SUPPORT {
                 for b in 0..SPLINE_MAP_SUPPORT {
                     let q = map.points()[map.index(w.first.0 + a, w.first.1 + b)];
-                    uu = uu + q * w.values[a][b][4];
-                    vv = vv + q * w.values[a][b][5];
+                    uu = uu + q * w.at(a, b)[4];
+                    vv = vv + q * w.at(a, b)[5];
                 }
             }
             (uu, vv)
@@ -476,7 +490,7 @@ mod tests {
                 let mut found = Vec2::ZERO;
                 for a in 0..SPLINE_MAP_SUPPORT {
                     for b in 0..SPLINE_MAP_SUPPORT {
-                        found = found + map.points()[map.index(w.first.0 + a, w.first.1 + b)] * w.values[a][b][slot];
+                        found = found + map.points()[map.index(w.first.0 + a, w.first.1 + b)] * w.at(a, b)[slot];
                     }
                 }
                 found
@@ -500,7 +514,7 @@ mod tests {
                 points[at] = points[at] + d;
                 let after = map.with_points(points).derivatives(uv);
                 for k in 0..4 {
-                    assert!((after[k] - before[k] - d * w.values[a][b][k]).length() < 1e-12);
+                    assert!((after[k] - before[k] - d * w.at(a, b)[k]).length() < 1e-12);
                 }
             }
         }

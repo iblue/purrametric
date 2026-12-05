@@ -976,10 +976,17 @@ fn rule(points: usize) -> Vec<(f64, f64)> {
 /// The points of the quadrature of the knot spans of `spline`, the map of bent patch `p`, over its region (module doc),
 /// a span crossed by the boundary halved in each direction down to the lattice [`BOUNDARY_HALVINGS`] halvings below the
 /// first grid, at least [`SPAN_HALVINGS`] times; `levels` the halvings of its columns and rows since the first grid.
+/// Appended to `found`, span by span.
 ///
 /// # Errors
 /// [`StrainError::NotComputed`] where the surface is not regular at one of them on the patch.
-fn samples(p: usize, bent: &Bent<'_>, spline: &SplineMap, levels: &Levels) -> Result<Vec<Sample>, StrainError> {
+fn samples(
+    p: usize,
+    bent: &Bent<'_>,
+    spline: &SplineMap,
+    levels: &Levels,
+    found: &mut Vec<Sample>,
+) -> Result<(), StrainError> {
     let region = bent.region;
     let (cell_rule, part_rule) = (rule(STRAIN_RULE_POINTS), rule(PART_RULE_POINTS));
     let (us, vs) = (spline.us(), spline.vs());
@@ -1070,10 +1077,12 @@ fn samples(p: usize, bent: &Bent<'_>, spline: &SplineMap, levels: &Levels) -> Re
             Ok(found)
         },
     );
-    let mut found = Vec::new();
+    let start = found.len();
+    found.reserve(by_span.iter().map(|span| span.as_ref().map_or(0, Vec::len)).sum());
     for span in by_span {
         found.extend(span?);
     }
+    let found = &mut found[start..];
     // The continuation beyond the patch weighs [`STRAIN_BEYOND_WEIGHT`] per share of the area of the patch.
     let patch_area: f64 = found.iter().filter(|s| s.linv.is_some()).map(|s| s.area).sum();
     assert!(
@@ -1083,7 +1092,7 @@ fn samples(p: usize, bent: &Bent<'_>, spline: &SplineMap, levels: &Levels) -> Re
     for beyond in found.iter_mut().filter(|s| s.linv.is_none()) {
         beyond.scale = sqrt(STRAIN_BEYOND_WEIGHT * beyond.area / patch_area);
     }
-    Ok(found)
+    Ok(())
 }
 
 /// The point of the quadrature of bent patch `p` at `uv` on the patch, with the weight `area` in the parameters: its
@@ -1139,7 +1148,7 @@ fn acting<'s>(spline: &'s SplineMap, w: &SplineWeights) -> impl Iterator<Item = 
 fn evaluated(spline: &SplineMap, w: &SplineWeights) -> [Vec2; 3] {
     let mut found = [Vec2::ZERO; 3];
     for (a, b, at) in acting(spline, w) {
-        let (p, weights) = (spline.points()[at], w.values[a][b]);
+        let (p, weights) = (spline.points()[at], w.at(a, b));
         for (slot, weight) in found.iter_mut().zip(weights) {
             *slot = *slot + p * weight;
         }
@@ -1236,10 +1245,7 @@ fn continuation(problem: &Problem<'_>, state: &State, sample: &Sample) -> Residu
     let mut bend = [Vec2::ZERO; 3];
     for (a, b, at) in acting(spline, &sample.weights) {
         let point = spline.points()[at];
-        for (slot, w) in bend
-            .iter_mut()
-            .zip(bending_weights(&sample.weights.values[a][b], extent))
-        {
+        for (slot, w) in bend.iter_mut().zip(bending_weights(&sample.weights.at(a, b), extent)) {
             *slot = *slot + point * w;
         }
     }
@@ -1399,7 +1405,7 @@ fn element_equations(
         // The weights of the control points, those of a pole row added: (n, n_u, n_v, n_uv, n_uu, n_vv).
         let mut n = [[0.0; 6]; SPAN_POINTS];
         for (k, &slot) in element.point_slot.iter().enumerate() {
-            let w = &sample.weights.values[k / SPLINE_MAP_SUPPORT][k % SPLINE_MAP_SUPPORT];
+            let w = sample.weights.at(k / SPLINE_MAP_SUPPORT, k % SPLINE_MAP_SUPPORT);
             for (sum, x) in n[slot / 2].iter_mut().zip(w) {
                 *sum += x;
             }
@@ -1785,7 +1791,7 @@ fn side_value(
                 second: Vec::new(),
             };
             for (a, b, k) in acting(spline, w) {
-                let v = &w.values[a][b];
+                let v = &w.at(a, b);
                 let along = v[1] * direction.x + v[2] * direction.y;
                 for (component, unit) in [Vec2::X, Vec2::Y].into_iter().enumerate() {
                     let (index, unit) = (unknowns.of_point(*p, k, component), flat(unit));
@@ -1951,7 +1957,7 @@ fn energy(
 fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<(State, Vec<Sample>), StrainError> {
     let mut samples = Vec::new();
     for (p, bent) in problem.bent.iter().enumerate() {
-        samples.extend(self::samples(p, bent, &state.splines[p], &levels[p])?);
+        self::samples(p, bent, &state.splines[p], &levels[p], &mut samples)?;
     }
     let mut ties = tie_points(problem, &state);
     let free = matches!(problem.holonomy, Holonomy::Free(_));
@@ -2246,7 +2252,7 @@ fn moved_by(
         {
             let mut shift = Vec2::ZERO;
             for (k, by) in steps.iter().enumerate() {
-                shift = shift + *by * sample.weights.values[k / SPLINE_MAP_SUPPORT][k % SPLINE_MAP_SUPPORT][0];
+                shift = shift + *by * sample.weights.at(k / SPLINE_MAP_SUPPORT, k % SPLINE_MAP_SUPPORT)[0];
             }
             moved = larger_exact(moved, shift.length(), "moves, the largest of which bounds the step");
         }

@@ -29,15 +29,13 @@ const AGREEMENT: f64 = 1e-6;
 /// there, so that the points beyond the patch, which weigh many orders less, are checked as well.
 fn check(problem: &Problem<'_>, stride: usize) {
     let (state, levels) = started(problem);
-    let samples: Vec<Sample> = problem
-        .bent
-        .iter()
-        .enumerate()
-        .flat_map(|(p, bent)| samples(p, bent, &state.splines[p], &levels[p]).expect("the points of the quadrature"))
-        .collect();
+    let mut points = Vec::new();
+    for (p, bent) in problem.bent.iter().enumerate() {
+        samples(p, bent, &state.splines[p], &levels[p], &mut points).expect("the points of the quadrature");
+    }
     let unknowns = Unknowns::of(problem, &state, matches!(problem.holonomy, Holonomy::Free(_)));
     let n = unknowns.count;
-    let quadrature = Quadrature::new(problem, &state, &unknowns, samples);
+    let quadrature = Quadrature::new(problem, &state, &unknowns, points);
     let ties = tie_points(problem, &state);
     let first = vec![0; n];
     let held = |_: usize| false;
