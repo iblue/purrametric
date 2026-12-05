@@ -1,7 +1,7 @@
-// The 3D view with what floats over it: the buttons of the view (HUD), OK and Cancel of the open page or sketch, the
-// messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
-// viewer on its canvases, feeds it the model views, tells the store the size of a pixel on the model, and passes
-// pointer, wheel and key events to the controller of the mode.
+// The 3D view with what floats over it: the buttons of the view (HUD), in the corner OK and Cancel of the open page or
+// sketch and the commands the mode offers there, the messages, the badge of a running request, the editor of a
+// dimension and the request log. The viewport creates the viewer on its canvases, feeds it the model views, tells the
+// store the size of a pixel on the model, and passes pointer, wheel and key events to the controller of the mode.
 import {
   activeView,
   type AppState,
@@ -48,7 +48,6 @@ import { ConnectionBanner } from './ConnectionBanner';
 import { DebugHoverCard } from './DebugHoverCard';
 import { useShownDebugValues } from './debug-values';
 import { DimensionEditor } from './DimensionEditor';
-import { commandAction } from './PageHeader';
 import { RequestLog } from './RequestLog';
 import { StrainLegend } from './StrainLegend';
 import { Toasts } from './Toasts';
@@ -446,27 +445,37 @@ function useKeyboard(controllers: Controllers) {
   }, [app, ui, environment, debug, partTests, bugReporter, controllers]);
 }
 
-/** OK and Cancel of the mode at the corner of the view: the commands that end it, as on its page. */
-function Confirm() {
-  const context = useCommandContext();
-  const { confirmation } = MODES[context.state.mode.kind];
-  if (confirmation === null) {
+/** A group of commands in the corner of the view, one below the other; nothing without commands. */
+function CornerGroup({
+  commands,
+  context,
+}: {
+  readonly commands: readonly string[];
+  readonly context: CommandContext;
+}) {
+  if (commands.length === 0) {
     return null;
   }
   return (
-    <div className="confirm">
-      {[commandAction(context, confirmation.ok), commandAction(context, confirmation.cancel)].map((action) => (
-        <button
-          key={action.label}
-          className="cc-btn"
-          title={action.label}
-          aria-label={action.label}
-          disabled={!action.enabled}
-          onClick={action.run}
-        >
-          <Icon name={action.icon} />
-        </button>
+    <div className="corner-group">
+      {commands.map((id) => (
+        <CommandButton key={id} id={id} context={context} look="corner" />
       ))}
+    </div>
+  );
+}
+
+/**
+ * The corner of the view: OK and Cancel of the mode, the commands that end it as on its page, and apart from them the
+ * commands the mode offers there.
+ */
+function Corner() {
+  const context = useCommandContext();
+  const { confirmation, cornerCommands } = MODES[context.state.mode.kind];
+  return (
+    <div className="corner">
+      <CornerGroup commands={confirmation === null ? [] : [confirmation.ok, confirmation.cancel]} context={context} />
+      <CornerGroup commands={cornerCommands(context)} context={context} />
     </div>
   );
 }
@@ -745,7 +754,7 @@ export function Viewport() {
       <ShownAnalyses />
       <StrainLegend />
       <SketchComb />
-      <Confirm />
+      <Corner />
       <ConnectionBanner />
       <Toasts />
       <BusyBadge />

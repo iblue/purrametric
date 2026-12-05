@@ -216,7 +216,7 @@ describe('Shell', () => {
 
   it('opens the sketch of a sketch feature on a double click, and hides the construction planes meanwhile', async () => {
     const viewer = new ViewerDouble();
-    const { transport } = renderShell({ viewer });
+    const { transport, container } = renderShell({ viewer });
     fireEvent.doubleClick(await row(feature('Sketch', 1)));
     await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
     expect(transport.requestsOf('openSketch')).toEqual([
@@ -224,6 +224,9 @@ describe('Shell', () => {
     ]);
     expect(screen.getByRole('tab', { name: t('tab.sketch'), selected: true })).toBeDefined();
     expect(viewer.constructionPlanesShown).toBe(false);
+    // The corner of the view of a sketch in a plane has only the commands that end it.
+    const corner = [...container.querySelectorAll('.corner button')];
+    expect(corner.map((button) => button.getAttribute('data-command'))).toEqual(['finishSketch', 'cancelSketch']);
     fireEvent.click(screen.getAllByRole('button', { name: t('command.finishSketch') })[0] ?? document.body);
     await waitFor(() => expect(transport.requestsOf('finishSketch')).toHaveLength(1));
     await waitFor(() => expect(viewer.constructionPlanesShown).toBe(true));

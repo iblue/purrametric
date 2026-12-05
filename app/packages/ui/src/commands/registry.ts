@@ -1093,8 +1093,6 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'raiseSplineDegree',
     'convertSpline',
     'construction',
-    'unwrap',
-    'wrap',
     'strainTint',
     'strainTintAngles',
     'grid',

@@ -68,6 +68,16 @@ function commandButton(label: MessageKey): HTMLElement {
   return button;
 }
 
+/** Whether the command of the button `label` has a button anywhere in the shell. */
+function offered(label: MessageKey): boolean {
+  return screen.queryAllByRole('button', { name: t(label) }).length > 0;
+}
+
+/** The commands of the buttons in the corner of the 3D view, from the top. */
+function inCorner(container: HTMLElement): readonly (string | null)[] {
+  return [...container.querySelectorAll('.corner button')].map((button) => button.getAttribute('data-command'));
+}
+
 /** The coordinates the status line shows for the pointer, as it shows them for the position `(x, y)`. */
 function coordinates(x: number, y: number): string {
   return translate('en', 'status.coordinates', { x, y });
@@ -119,7 +129,7 @@ describe('a Surface Sketch wrapped', () => {
     expect(faded).toContain(PLANAR);
     expect(faded).not.toContain(CURVED);
     expect(commandButton('command.unwrap').hasAttribute('disabled')).toBe(false);
-    expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true);
+    expect(offered('command.wrap')).toBe(false);
   });
 
   it('finds the pointer at the place in the flat of the point of the Faces under it, and nothing off them', async () => {
@@ -198,7 +208,8 @@ async function frameShowing(environment: EnvironmentDouble, elapsed: number, exp
  */
 async function unwrap(viewer: ViewerDouble, environment: EnvironmentDouble): Promise<void> {
   fireEvent.click(commandButton('command.unwrap'));
-  expect(commandButton('command.unwrap').hasAttribute('disabled')).toBe(true);
+  expect(offered('command.unwrap')).toBe(false);
+  expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true);
   await frameShowing(environment, 0, () => {
     expect(shownBase(viewer).faces.size).toBe(1);
     expect(curvedPositions(viewer)).toEqual(atStage(0));
@@ -264,7 +275,14 @@ describe('Unwrap and Wrap', () => {
     expect(curvedPositions(viewer)).toEqual([0, 0, 0, 4, 0, 0, 4, 0, 2, 0, 0, 2]);
     expect(transport.requestsOf('unwrapStage').map((request) => request.stage)).toEqual([0, 0.5, 1, 1, 0.5, 0]);
     expect(commandButton('command.unwrap').hasAttribute('disabled')).toBe(false);
-    expect(commandButton('command.wrap').hasAttribute('disabled')).toBe(true);
+    expect(offered('command.wrap')).toBe(false);
+  });
+
+  it('share one place in the corner of the view, below the commands that end the sketch', async () => {
+    const { container, viewer, environment } = await openSurfaceSketch();
+    expect(inCorner(container)).toEqual(['finishSketch', 'cancelSketch', 'unwrap']);
+    await unwrap(viewer, environment);
+    expect(inCorner(container)).toEqual(['finishSketch', 'cancelSketch', 'wrap']);
   });
 
   it('find no pointer while the Faces move, and in the flat the pointer lies in the plane of the sketch', async () => {

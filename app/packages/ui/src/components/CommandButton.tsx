@@ -1,11 +1,15 @@
 // A command as a button: its icon, label and tooltip with the shortcut, disabled when the command is, pressed when
-// it is active. The bars show the icon alone; the command toolbar and the menus show the label beside it.
+// it is active. The bars and the corner of the view show the icon alone; the command toolbar and the menus show the
+// label beside it.
 import { ariaKeyShortcuts, type CommandContext, shortcutText } from '../commands/command';
 import { commandById } from '../commands/registry';
 import { Icon } from '../icons';
 
-/** The looks of command buttons: in the command toolbar, the title bar, the HUD of the view, and in a menu of the HUD. */
-export type CommandButtonStyle = 'manager' | 'title' | 'hud' | 'menu';
+/**
+ * The looks of command buttons: in the command toolbar, the title bar, the HUD of the view, a menu of the HUD, and the
+ * corner of the view.
+ */
+export type CommandButtonStyle = 'manager' | 'title' | 'hud' | 'menu' | 'corner';
 
 /** Properties of a command button. */
 export interface CommandButtonProps {
@@ -20,6 +24,7 @@ const LOOKS: Readonly<Record<CommandButtonStyle, { readonly className: string; r
   title: { className: 'tb-btn', labelled: false },
   hud: { className: 'hud-btn', labelled: false },
   menu: { className: 'hud-item', labelled: true },
+  corner: { className: 'cc-btn', labelled: false },
 };
 
 /** The button of a command. */

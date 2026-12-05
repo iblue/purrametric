@@ -947,10 +947,15 @@ button {
   white-space: nowrap;
   pointer-events: none;
 }
-.confirm {
+.corner {
   position: absolute;
   top: 8px;
   right: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.corner-group {
   display: flex;
   flex-direction: column;
   gap: 4px;
