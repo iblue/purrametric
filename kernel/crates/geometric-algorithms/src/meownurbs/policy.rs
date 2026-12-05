@@ -78,8 +78,6 @@ pub struct Policy {
     /// The fill meets its edges within this fraction of its size (and at least
     /// the modelling resolution).
     pub fit_rel: f64,
-    /// A vertex turning more than this (rad) is one of a four-sided chain's corners.
-    pub side_corner: f64,
     /// A fill by meowNURBS tangent to walls standing round its gap that runs
     /// back between them, behind its chain by more than this share of its size,
     /// is refused.
@@ -351,7 +349,6 @@ impl Policy {
         corner_angle: 2e-3,
         corner_spans: 1.0,
         fit_rel: 2e-6,
-        side_corner: 0.3,
         dive: 0.05,
         ring_steep: 2.0,
         tilt_max: 1.1,

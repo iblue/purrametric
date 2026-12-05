@@ -79,7 +79,7 @@ A piece whose own vertex is compatible, but which meets a piece that gives way t
 
 ### 4. Four corners: a rectangle
 
-**Rule: a chain with exactly four corners is filled over a rectangle whose sides are the four sides of the chain; every other chain over a plane, trimmed by it.** A corner is a vertex where the chain is not tangent-continuous (the tangents of the two pieces are not parallel within the angular tolerance). Between corners the chain may have any number of smooth joints.
+**Rule: a chain with exactly four corners is filled over a rectangle whose sides are the four sides of the chain; every other chain over a plane, trimmed by it.** A corner is a vertex where the chain is not tangent-continuous, by the rule of the tangent chains of the kernel: the angle between the tangents of the two pieces times the length of the shorter piece is above the tolerance of the vertex. Between corners the chain may have any number of smooth joints.
 
 Over a rectangle every edge runs along a line of the grid: the boundary row of control points carries the position, the rows next to it the derivatives across, as exactly as the patch's own rows. The fill is not trimmed. Over a plane the edges run oblique to the grid and are met in least squares at samples, and the face is trimmed.
 

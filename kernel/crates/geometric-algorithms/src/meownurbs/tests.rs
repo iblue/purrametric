@@ -28,8 +28,25 @@ fn chain(n: usize, continuity: Continuity) -> Vec<FillEdge> {
             forward: true,
             continuity,
             joins: true,
+            joint_tolerance: LINEAR_RESOLUTION,
         })
         .collect()
+}
+
+/// One chain of segments, each from the first to the second point of its pair, held in position.
+fn segments(pairs: &[(Vec3, Vec3)]) -> (MeowSource, Vec<FillEdge>) {
+    let src = MeowSource {
+        edges: pairs.iter().map(|&(a, b)| segment(a, b)).collect(),
+    };
+    (src, chain(pairs.len(), Continuity::G0))
+}
+
+/// The closed polygon through `points` as one chain.
+fn polygon(points: &[Vec3]) -> (MeowSource, Vec<FillEdge>) {
+    let pairs: Vec<(Vec3, Vec3)> = (0..points.len())
+        .map(|i| (points[i], points[(i + 1) % points.len()]))
+        .collect();
+    segments(&pairs)
 }
 
 /// The points of a surface on an n × n net over its knot range.
@@ -261,4 +278,71 @@ fn a_curve_is_told_apart_by_the_axis_it_mainly_runs_along() {
         (axis_of(v2(2.0, 1.0)), axis_of(v2(-1.0, 2.0)), axis_of(v2(1.0, 1.0))),
         (0, 1, 1)
     );
+}
+
+/// Whether the square of side 10 whose bottom side runs through (5, y) is filled over a rectangle.
+fn rectangle_with_a_joint_at(y: f64) -> bool {
+    let (src, fills) = polygon(&[
+        Vec3::ZERO,
+        Vec3::new(5.0, y, 0.0),
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(0.0, 10.0, 0.0),
+    ]);
+    let (all, prev, _) = domain::chain_order(&[fills]);
+    domain::four_sides(&src, &all, &prev, 1).is_some()
+}
+
+#[test]
+fn the_sides_of_a_rectangle_run_on_smoothly_through_their_joints() {
+    // Straight on, and bent by less than the tolerance of the joint: four corners.
+    assert!(rectangle_with_a_joint_at(0.0));
+    assert!(rectangle_with_a_joint_at(-1e-10));
+    // A bend of 10 degrees is a fifth corner.
+    assert!(!rectangle_with_a_joint_at(-0.44));
+}
+
+/// The kinks of the chain seen on the plane z = 0.
+fn kinks_on_the_ground((src, fills): (MeowSource, Vec<FillEdge>)) -> Vec<Vec2> {
+    let (all, prev, _) = domain::chain_order(&[fills]);
+    let plane = Domain {
+        o: Vec3::ZERO,
+        e1: Vec3::X,
+        e2: Vec3::Y,
+    };
+    domain::kinks_of(&src, &all, &prev, &plane)
+}
+
+#[test]
+fn a_kink_is_a_turn_in_space_that_the_plane_does_not_show() {
+    // The chain rises by 45 degrees at (10, 0, 0) and runs straight on over the ground there; its other corners show.
+    let found = kinks_on_the_ground(polygon(&[
+        Vec3::ZERO,
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(20.0, 0.0, 10.0),
+        Vec3::new(20.0, 10.0, 10.0),
+        Vec3::new(0.0, 10.0, 0.0),
+    ]));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!((found[0] - Vec2::new(10.0, 0.0)).len() < 1e-9, "{found:?}");
+}
+
+#[test]
+fn a_gap_between_two_pieces_within_their_tolerance_is_no_kink() {
+    // The second piece starts 1e-5 above the end of the first and runs on in its direction.
+    let gap = Vec3::new(0.0, 0.0, 1e-5);
+    let (a, b, c) = (
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(20.0, 0.0, 0.0) + gap,
+        Vec3::new(20.0, 10.0, 0.0),
+    );
+    let d = Vec3::new(0.0, 10.0, 0.0);
+    let found = kinks_on_the_ground(segments(&[
+        (Vec3::ZERO, a),
+        (a + gap, b),
+        (b, c),
+        (c, d),
+        (d, Vec3::ZERO),
+    ]));
+    assert!(found.is_empty(), "{found:?}");
 }

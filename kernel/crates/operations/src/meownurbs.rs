@@ -35,7 +35,7 @@ use pm_geometric_algorithms::{
 use pm_geometry::Continuity;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, larger_tolerance};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::chains::{Chained, Corners, PieceEnd};
@@ -239,17 +239,26 @@ pub(crate) fn meow_fill(
     let loops: Vec<Vec<FillEdge>> = chains
         .iter()
         .map(|chain| {
-            chain
-                .iter()
-                .map(|&(part, forward)| FillEdge {
-                    edge: part,
-                    forward,
-                    continuity: if parts[part].lane.is_some() {
-                        parts[part].continuity
-                    } else {
-                        Continuity::G0
-                    },
-                    joins: true,
+            (0..chain.len())
+                .map(|k| {
+                    let (part, forward) = chain[k];
+                    // the joint at its start: its start and the end of the part before it in the chain
+                    let (before, before_forward) = chain[(k + chain.len() - 1) % chain.len()];
+                    let (start, end) = (
+                        parts[part].ends[usize::from(!forward)],
+                        parts[before].ends[usize::from(before_forward)],
+                    );
+                    FillEdge {
+                        edge: part,
+                        forward,
+                        continuity: if parts[part].lane.is_some() {
+                            parts[part].continuity
+                        } else {
+                            Continuity::G0
+                        },
+                        joins: true,
+                        joint_tolerance: larger_tolerance(start.tol, end.tol),
+                    }
                 })
                 .collect()
         })

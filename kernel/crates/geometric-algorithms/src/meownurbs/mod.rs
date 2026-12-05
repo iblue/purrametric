@@ -40,7 +40,10 @@ mod support;
 
 use std::sync::Arc;
 
-use pm_geometry::{Continuity, Curve, CurveEval, KnotVector, NurbsSurface, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{
+    ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsSurface, PCurve, PCurveEval, Surface,
+    SurfaceEval,
+};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, asin};
 
 use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width};
@@ -125,6 +128,19 @@ impl MeowSource {
         &self.edges[e].curve
     }
 
+    /// The range of edge e as a piece of a chain, run the way of `fe`.
+    fn chain_piece(&self, fe: &FillEdge) -> ChainPiece {
+        let edge = &self.edges[fe.edge];
+        ChainPiece::new(edge.curve.clone(), edge.t0, edge.t1, !fe.forward)
+    }
+
+    /// How the chain meets at the joint where `after` starts and `before` ends: the kernel's rule for pieces of a
+    /// chain, within the tolerance of that joint.
+    fn joint(&self, before: &FillEdge, after: &FillEdge) -> JointKind {
+        self.chain_piece(before)
+            .joint_with(&self.chain_piece(after), after.joint_tolerance)
+    }
+
     /// The face beside edge e.
     fn beside(&self, e: usize) -> Option<&MeowBeside> {
         self.edges[e].beside.as_ref()
@@ -175,9 +191,12 @@ impl MeowSource {
     }
 }
 
-/// A piece of a fill's chain: an edge of the source, its direction, its continuity, and whether the fill is joined
+/// A piece of a fill's chain: an edge of the source, its direction, its continuity, whether the fill is joined
 /// to the face beside there (its outward side then must agree with that face's across the edge: folding back over
-/// the face is refused; a fill left apart may lie over it, tangent either way).
+/// the face is refused; a fill left apart may lie over it, tangent either way), and the tolerance of the joint it
+/// starts at.
+///
+/// Invariant: `joint_tolerance` > 0. Established by the caller.
 #[derive(Clone, Copy, Debug)]
 pub struct FillEdge {
     /// The edge, an index into [`MeowSource::edges`].
@@ -188,6 +207,9 @@ pub struct FillEdge {
     pub continuity: Continuity,
     /// Whether the fill is joined to the face beside.
     pub joins: bool,
+    /// The tolerance of the joint where the piece starts, in the chain's direction: that of the vertex there. It
+    /// decides whether the chain runs on smoothly there or has a corner.
+    pub joint_tolerance: f64,
 }
 
 /// A guide of a fill: a range of a curve.

@@ -44,33 +44,22 @@ pub(super) fn polys_of(loops: &[Vec<FillEdge>], pts: &[Vec2]) -> Loops2 {
     Loops2::new(out)
 }
 
-/// Four corners (the one chain turning sharply at four of its vertices):
-/// the fill over a rectangle whose sides are the chain's four sides, by
-/// their lengths (nothing to fold over a plane: a band, a round's piece);
-/// else None.
+/// Four corners (the one chain not running on smoothly at four of its vertices, [`MeowSource::joint`]): the fill over
+/// a rectangle whose sides are the chain's four sides, by their lengths; else None. Every side is then a chain that
+/// runs on smoothly, which a line of the rectangle's grid can follow.
+///
+/// # Cost
+/// Per vertex two derivatives and the lengths of two pieces; for four corners a table of lengths per piece.
 pub(super) fn four_sides(src: &MeowSource, chain: &[FillEdge], prev: &[usize], loops: usize) -> Option<Sides> {
-    let turn_at = |i: usize| -> f64 {
-        let (a, b) = (&chain[prev[i]], &chain[i]);
-        let (ea, eb) = (src.curve(a.edge), src.curve(b.edge));
-        let ((a0, a1), (b0, b1)) = (range(src, a), range(src, b));
-        // (each piece's direction from its own points: across the joint the
-        // gap between the edges' ends, within their tolerance, would count
-        // as the direction of a piece shorter than it is wide, and a sliver
-        // between two smooth pieces as a corner)
-        let v = eb.eval(b0);
-        let t_in = (ea.eval(a1) - ea.eval(a1 - (a1 - a0) * 1e-6)).normalize();
-        let t_out = (eb.eval(b0 + (b1 - b0) * 1e-6) - v).normalize();
-        t_in.angle_to(t_out)
-    };
-    let sharp: Vec<usize> = (0..chain.len())
-        .filter(|&i| turn_at(i) > Policy::DEFAULT.side_corner)
+    let corners: Vec<usize> = (0..chain.len())
+        .filter(|&i| src.joint(&chain[prev[i]], &chain[i]) != JointKind::Tangent)
         .collect();
-    (sharp.len() == 4 && loops == 1).then(|| Sides::new(src, chain, &sharp))
+    (corners.len() == 4 && loops == 1).then(|| Sides::new(src, chain, &corners))
 }
 
 impl Sides {
-    /// The four sides between the corners `sharp` (their pieces' starts).
-    fn new(src: &MeowSource, chain: &[FillEdge], sharp: &[usize]) -> Sides {
+    /// The four sides between the corners `corners` (their pieces' starts).
+    fn new(src: &MeowSource, chain: &[FillEdge], corners: &[usize]) -> Sides {
         let n = chain.len();
         let mut side = vec![0; n];
         let mut lens = vec![0.0; n];
@@ -94,8 +83,8 @@ impl Sides {
             lens[pi] = acc;
             table.push(tb);
         }
-        for (k, &start) in sharp.iter().enumerate() {
-            let end = sharp[(k + 1) % 4];
+        for (k, &start) in corners.iter().enumerate() {
+            let end = corners[(k + 1) % 4];
             let mut i = start;
             loop {
                 side[i] = k;
@@ -110,12 +99,12 @@ impl Sides {
         for k in 0..4 {
             let total = side_len(k).max(1e-300);
             let mut acc = 0.0;
-            let mut i = sharp[k];
+            let mut i = corners[k];
             loop {
                 along[i] = (acc / total, (acc + lens[i]) / total);
                 acc += lens[i];
                 i = (i + 1) % n;
-                if i == sharp[(k + 1) % 4] {
+                if i == corners[(k + 1) % 4] {
                     break;
                 }
             }
@@ -338,13 +327,16 @@ pub(super) fn kinks_of(src: &MeowSource, chain: &[FillEdge], prev: &[usize], dm:
     };
     let mut kinks = Vec::new();
     for i in 0..chain.len() {
-        let (a, b) = (&chain[prev[i]], &chain[i]);
-        let (ea, eb) = (src.curve(a.edge), src.curve(b.edge));
-        let ((a0, a1), (b0, b1)) = (range(src, a), range(src, b));
-        let (da, db) = ((a1 - a0) * 1e-6, (b1 - b0) * 1e-6);
-        let v = eb.eval(b0);
-        let t_in = (v - ea.eval(a1 - da)).normalize();
-        let t_out = (eb.eval(b0 + db) - v).normalize();
+        // (each piece's direction from its own derivative: the gap between the ends of the two pieces, within their
+        // tolerance, has a direction of its own that says nothing about the chain)
+        let (before, after) = (src.chain_piece(&chain[prev[i]]), src.chain_piece(&chain[i]));
+        let (Some(t_in), Some(t_out)) = (
+            before.tangent_at(before.end_parameter()).normalized(),
+            after.tangent_at(after.start_parameter()).normalized(),
+        ) else {
+            continue;
+        };
+        let v = after.start();
         let turn3 = t_in.angle_to(t_out);
         let turn2 = acos(plane(t_in).dot(plane(t_out)).clamp(-1.0, 1.0));
         if turn3 > 2.0 * Policy::DEFAULT.kink_angle

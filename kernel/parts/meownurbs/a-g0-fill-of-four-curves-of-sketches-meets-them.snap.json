@@ -1,0 +1,162 @@
+{
+  "test": "meownurbs/a-g0-fill-of-four-curves-of-sketches-meets-them",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 9,
+      "edges": 28,
+      "vertices": 20,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 21261.568149295217,
+      "centroid": [
+        -19.87584382387727,
+        -3.7527493621692294,
+        5.324124687531608
+      ],
+      "min": [
+        -88.97281327320394,
+        -7.505498724338515,
+        -97.65209961800491
+      ],
+      "max": [
+        49.2211256254494,
+        5.5536257258743115e-14,
+        108.30034899306813
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1, Sketch 3 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1, Sketch 3 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Line 1, Sketch 3 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Line 1, Sketch 3 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 5, Sketch 2 / Line 1, Sketch 3 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 6, Sketch 2 / Line 1, Sketch 3 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 7, Sketch 2 / Line 1, Sketch 3 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 8, Sketch 2 / Line 1, Sketch 3 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 9, Sketch 2 / Line 1, Sketch 3 / Line 1)"
+      ]
+    },
+    {
+      "name": "MeowNurbs 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 19144.340239444908,
+      "centroid": [
+        -17.499995595434584,
+        -5.338961485722695,
+        -1.9847999669589953
+      ],
+      "min": [
+        -88.00002434082226,
+        -10.973102914998142,
+        -70.23504821196437
+      ],
+      "max": [
+        53.0000331499531,
+        0.2951799435527507,
+        66.26544827804638
+      ],
+      "faceNames": [
+        "MeowNurbs 1 · Face(Sketch 4 / InterpolatingSpline 1, Sketch 5 / InterpolatingSpline 1, SpatialSketch 1 / InterpolatingSpline 1, SpatialSketch 2 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 196,
+        "Projections": 56
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 2688,
+        "QuadratureIntervals": 42,
+        "SurfaceEvaluations": 540
+      }
+    },
+    {
+      "feature": "Plane 3",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 1237,
+        "NewtonSolves": 148,
+        "NewtonSteps": 11,
+        "Projections": 180
+      }
+    },
+    {
+      "feature": "Plane 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 1212,
+        "LeafCopies": 1,
+        "NewtonSolves": 148,
+        "NewtonSteps": 12,
+        "Projections": 178
+      }
+    },
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "SpatialSketch 2",
+      "counters": {
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 23550,
+        "Fits": 4,
+        "NewtonSolves": 4534,
+        "NewtonSteps": 6040,
+        "Projections": 37,
+        "QuadratureIntervals": 180,
+        "SurfaceEvaluations": 30066
+      }
+    }
+  ]
+}
