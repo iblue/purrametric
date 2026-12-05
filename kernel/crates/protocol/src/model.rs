@@ -263,7 +263,7 @@ pub struct SketchPieceView {
     /// coordinates.
     pub polyline: F32Buffer,
     /// The point of the piece in the middle of its range by parameter, in world coordinates, where the UI can show a
-    /// label of it.
+    /// label of it; on a Surface Sketch the middle of what of the piece lies on the Faces.
     pub middle: [f64; 3],
 }
 
@@ -347,7 +347,8 @@ pub struct SketchCurveView {
     /// contour of a text).
     pub polylines: Vec<F32Buffer>,
     /// The point of its curve in the middle of its range by parameter, in world coordinates: a point on the entity
-    /// away from its ends, where the UI can show a label of it; empty where `curve` is.
+    /// away from its ends, where the UI can show a label of it; on a Surface Sketch the middle of what of the curve
+    /// lies on the Faces. Empty where `curve` is, and where nothing of the curve lies on the Faces.
     pub middle: Option<[f64; 3]>,
 }
 

@@ -23,6 +23,7 @@ curve: CurveKind | null,
 polylines: Array<F32Buffer>, 
 /**
  * The point of its curve in the middle of its range by parameter, in world coordinates: a point on the entity
- * away from its ends, where the UI can show a label of it; empty where `curve` is.
+ * away from its ends, where the UI can show a label of it; on a Surface Sketch the middle of what of the curve
+ * lies on the Faces. Empty where `curve` is, and where nothing of the curve lies on the Faces.
  */
 middle: [number, number, number] | null, };

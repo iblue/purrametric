@@ -1922,15 +1922,12 @@ pub fn sketch_display(
         .entities()
         .filter(|(_, e)| !e.construction)
         .map(|(id, e)| {
-            let curve = sketch.entity_curve(id).ok().flatten();
+            let (polylines, middle) = placed_entity(sketch, place, id, quality);
             SketchCurveView {
                 entity: names.id(&e.name),
-                curve: curve.as_ref().map(|c| curve_kind(&c.curve)),
-                middle: curve
-                    .as_ref()
-                    .and_then(|c| place.point_in_space(c.middle()))
-                    .map(Into::into),
-                polylines: placed_entity_polylines(sketch, place, id, quality)
+                curve: sketch.entity_curve(id).ok().flatten().map(|c| curve_kind(&c.curve)),
+                middle: middle.map(Into::into),
+                polylines: polylines
                     .iter()
                     .map(|polyline| writer.push_f32(&flat(polyline, None)))
                     .collect(),
@@ -1974,70 +1971,77 @@ pub fn sketch_display(
             .filter_map(|piece| {
                 // A piece lies on the Faces of a Surface Sketch as a whole or not at all: the boundary cuts it.
                 let on_faces = sketch.entity(piece.entity).geometry.curve_on_faces();
-                let polyline = placed_polyline(place, (&piece.curve, on_faces), piece.t0, piece.t1, quality)?;
+                let (polyline, middle) = placed_polyline(place, (&piece.curve, on_faces), piece.t0, piece.t1, quality)?;
                 Some(SketchPieceView {
                     name: names.id(&piece.name),
                     entity: names.id(&sketch.entity(piece.entity).name),
                     polyline: writer.push_f32(&flat(&polyline, None)),
-                    middle: place.point_in_space(piece.middle())?.into(),
+                    middle: middle.into(),
                 })
             })
             .collect(),
     }
 }
 
-/// Polylines along an entity in world coordinates, one per connected piece, carried by the place `place` of its
-/// sketch: in a frame those of [`entity_polylines`]; on Faces the images of its curves ([`placed_polyline`]) and the
-/// points of its point entity or of a degenerate entity that lie on the Faces.
-fn placed_entity_polylines(
+/// An entity as a model view shows it, carried by the place `place` of its sketch: the polylines along it in world
+/// coordinates, one per connected piece, and the point in the middle of its curve for a label; no point for a point
+/// entity, a text (whose curves are its strokes), a degenerate entity and a curve of which nothing lies on the Faces.
+/// In a frame the polylines are those of [`entity_polylines`]; on Faces the images of its curves
+/// ([`placed_polyline`]) and the points of its point entity or of a degenerate entity that lie on the Faces.
+fn placed_entity(
     sketch: &Sketch,
     place: SketchPlace<'_>,
     id: EntityId,
     quality: MeshQuality,
-) -> Vec<Vec<Vec3>> {
+) -> (Vec<Vec<Vec3>>, Option<Vec3>) {
+    // The curve of an entity that is one curve; none for the others.
+    let curve = sketch.entity_curve(id).ok().flatten();
     if let SketchPlace::Frame(frame) = place {
-        let polylines = entity_polylines(sketch, id, quality);
-        return polylines
+        let polylines = entity_polylines(sketch, id, quality)
             .into_iter()
             .map(|polyline| polyline.into_iter().map(|p| frame.global(p)).collect())
             .collect();
+        return (polylines, curve.and_then(|c| place.point_in_space(c.middle())));
     }
     let on_faces = sketch.entity(id).geometry.curve_on_faces();
     match sketch.entity_curves(id) {
-        Ok(curves) if !curves.is_empty() => curves
-            .iter()
-            .filter_map(|n| placed_polyline(place, (&n.curve.curve, on_faces), n.curve.t0, n.curve.t1, quality))
-            .collect(),
+        Ok(curves) if !curves.is_empty() => {
+            let (polylines, middles): (Vec<_>, Vec<_>) = curves
+                .iter()
+                .filter_map(|n| placed_polyline(place, (&n.curve.curve, on_faces), n.curve.t0, n.curve.t1, quality))
+                .unzip();
+            (polylines, curve.and(middles.first().copied()))
+        }
         Ok(_) | Err(_) => {
             let points = sketch.entity(id).geometry.points();
             let placed = points
                 .into_iter()
                 .filter_map(|p| place.point_in_space(sketch.point(p).position));
-            vec![placed.collect()]
+            (vec![placed.collect()], None)
         }
     }
 }
 
 /// The curve `curve` of a sketch over [t0, t1], with the Curve on the Faces it was converted from, in world
-/// coordinates as one polyline at `quality`, carried by the place `place` of its sketch
-/// ([`SketchPlace::curve_in_space`]): on Faces the pieces of its image joined in their order; none where nothing of it
-/// lies on the Faces or its image cannot be formed.
+/// coordinates as one polyline at `quality` and the point in its middle for a label, carried by the place `place` of
+/// its sketch ([`SketchPlace::placed_curve`]): on Faces the pieces of its image joined in their order; none where
+/// nothing of it lies on the Faces or its image cannot be formed.
 fn placed_polyline(
     place: SketchPlace<'_>,
     (curve, on_faces): (&Curve, Option<&CurveOnFaces>),
     t0: f64,
     t1: f64,
     quality: MeshQuality,
-) -> Option<Vec<Vec3>> {
-    let pieces = place.curve_in_space(curve, on_faces, t0, t1).ok()?;
+) -> Option<(Vec<Vec3>, Vec3)> {
+    let placed = place.placed_curve(curve, on_faces, t0, t1).ok()?;
     let mut polyline: Vec<Vec3> = Vec::new();
-    for (piece, a, b) in pieces {
+    for (piece, a, b) in placed.pieces {
         let sampled = piece.polyline(a, b, quality.chord(), Some(quality.angle()));
         // Each piece begins where the one before it ends, on the Edge between them.
         let skip = usize::from(!polyline.is_empty());
         polyline.extend(sampled.into_iter().skip(skip));
     }
-    (!polyline.is_empty()).then_some(polyline)
+    Some((polyline, placed.middle?))
 }
 
 /// Polylines along an entity in the sketch's coordinates, one per connected piece: its curve sampled at `quality`, of

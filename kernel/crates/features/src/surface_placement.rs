@@ -60,7 +60,7 @@ use pm_geometric_algorithms::{
 use pm_geometry::{Curve, CurveEval, Frame, PCurve, PCurveEval, Plane, PlaneMetric, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    Box3, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, same_parameter,
+    Box3, Comparison, LINEAR_RESOLUTION, Range, Vec2, Vec3, compare_exact, compare_with_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{CurveOnFaces, Derived, FacesLaidFlat, PointPlace, SurfacePlace};
@@ -129,6 +129,20 @@ pub struct ImagePiece {
     pub t1: f64,
     /// True if the Curve is the exact image; false where it is fitted.
     pub exact: bool,
+}
+
+impl ImagePiece {
+    /// The point of the Curve that is the image of the point of the curve of the flat at `s`.
+    ///
+    /// # Preconditions
+    /// `s` lies in `range`, within the parameter resolution.
+    ///
+    /// # Cost
+    /// One evaluation of the Curve.
+    pub fn point_at(&self, s: f64) -> Vec3 {
+        let at = Range::new(self.range.0, self.range.1).fraction_of(s);
+        self.curve.eval(Range::new(self.t0, self.t1).at_fraction(at))
+    }
 }
 
 /// The Faces a set of Faces of a Surface Sketch can take next (module doc, Neighbours).

@@ -22,6 +22,6 @@ entity: NameId,
 polyline: F32Buffer, 
 /**
  * The point of the piece in the middle of its range by parameter, in world coordinates, where the UI can show a
- * label of it.
+ * label of it; on a Surface Sketch the middle of what of the piece lies on the Faces.
  */
 middle: [number, number, number], };

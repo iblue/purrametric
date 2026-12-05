@@ -3562,6 +3562,21 @@ fn a_surface_sketch_lies_on_the_mantle_refuses_a_sharp_face_and_survives_the_fil
             "{point:?} on the mantle"
         );
     }
+    // Each curve and each piece carries a point on the mantle for its label.
+    let middles = display
+        .curves
+        .iter()
+        .filter(|c| c.curve.is_some())
+        .map(|c| c.middle.expect("a point of the curve"))
+        .chain(display.pieces.iter().map(|p| p.middle))
+        .collect::<Vec<_>>();
+    assert!(!middles.is_empty());
+    for [x, y, z] in middles {
+        assert!(
+            (pm_numerics::Vec2::new(x, y).length() - 5.0).abs() < 1e-6,
+            "{x} {y} {z} on the mantle"
+        );
+    }
     // The file keeps the Faces, the place of the origin, the boundary, R and the place of every point of the user
     // with its turn, and writes them again as it read them.
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {

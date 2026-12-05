@@ -120,7 +120,7 @@ pub use revolve::{RevolveExtent, RevolveFeature};
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::{SketchFeature, SketchPlacement, resolve_faces};
 pub use split_line::SplitLineFeature;
-pub use state::{CurveEntry, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
+pub use state::{CurveEntry, PlacedCurve, PlaneEntry, PointEntry, SketchEntry, SketchPlace, State};
 pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces, LaidRegion};
 pub use surface_placement::{ImagePiece, PlacedFace, SmoothNeighbours, SurfacePlacement};
 pub use surface_regions::{SurfaceRegion, SurfaceRegions};

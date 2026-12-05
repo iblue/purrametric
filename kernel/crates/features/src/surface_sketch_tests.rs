@@ -21,7 +21,7 @@ use crate::tool::{ProfileResult, ToolOperation};
 use crate::{
     BasePlane, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, HelixFeature, HelixSize,
     Located, ParameterError, Part, PlaneChoice, ReferenceError, RevolveExtent, RevolveFeature, Seed, SketchFeature,
-    SketchPlacement, SmoothNeighbours, SurfacePlacement, resolve_faces,
+    SketchPlace, SketchPlacement, SmoothNeighbours, SurfacePlacement, resolve_faces,
 };
 
 /// The radius of the cylinder of [`cylinder`].
@@ -346,6 +346,38 @@ fn what_leaves_the_faces_is_refused_where_it_is_taken_whole() {
     assert_eq!(pieces.len(), 1);
     let (piece, t0, t1) = &pieces[0];
     assert!(near(length(piece, *t0, *t1), HEIGHT / 2.0 - 1.0), "up to the ring");
+    // The point for a label lies in the middle of that part: the middle of the line itself lies beyond the ring.
+    let placed = entry
+        .place()
+        .placed_curve(&line, None, 0.0, HEIGHT - 1.0)
+        .expect("the image");
+    assert!(entry.place().point_in_space(line.eval((HEIGHT - 1.0) / 2.0)).is_none());
+    let covered = entry
+        .place()
+        .point_in_space(line.eval((HEIGHT / 2.0 - 1.0) / 2.0))
+        .expect("on the mantle");
+    assert!(placed.middle.expect("a point of the image").coincides(covered, CARRIED));
+    // Nothing of a line beyond the ring: no piece and no point.
+    let beyond = entry
+        .place()
+        .placed_curve(&line, None, HEIGHT / 2.0, HEIGHT - 1.0)
+        .expect("an empty image");
+    assert!(beyond.pieces.is_empty() && beyond.middle.is_none());
+}
+
+#[test]
+fn a_curve_in_a_frame_is_placed_with_the_image_of_its_middle() {
+    let frame = pm_geometry::Frame::WORLD;
+    let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, 0.0), Vec3::Y));
+    let placed = SketchPlace::Frame(&frame)
+        .placed_curve(&line, None, 1.0, 5.0)
+        .expect("a frame carries every curve");
+    assert_eq!(placed.pieces.len(), 1);
+    let middle = placed.middle.expect("a point of the curve");
+    assert!(
+        middle.coincides(Vec3::new(1.0, 5.0, 0.0), LINEAR_RESOLUTION),
+        "{middle:?}"
+    );
 }
 
 /// A block 20 × 10 × 5 with the Edge between its lid and a side rounded with `radius`: the part, the index of the
@@ -418,6 +450,31 @@ fn a_line_across_a_round_is_a_chain_of_images_with_the_length_of_the_line() {
         .expect("the image");
     assert_eq!(pieces.len(), 3, "lid, round, side: {pieces:?}");
     assert!(matches!(pieces[1].0, Curve::Circle(_)), "across the round an arc");
+    // The point for a label is the image of the middle of the line, whichever of the pieces holds it, and each piece
+    // of the image names the point of the line it runs through, whichever way the line runs.
+    let back = -target.with_z(0.0).normalized().expect("a direction");
+    let back = Curve::Line(Line::new(target.with_z(0.0), back));
+    for curve in [&line, &back] {
+        let placed = entry
+            .place()
+            .placed_curve(curve, None, 0.0, target.length())
+            .expect("the image");
+        let half = entry
+            .place()
+            .point_in_space(curve.eval(target.length() / 2.0))
+            .expect("on the Faces");
+        assert!(placed.middle.expect("on the Faces").coincides(half, CARRIED));
+        for piece in entry
+            .faces()
+            .expect("on Faces")
+            .curve_image(curve, None, 0.0, target.length())
+            .expect("the image")
+        {
+            let s = (piece.range.0 + piece.range.1) / 2.0;
+            let at = entry.place().point_in_space(curve.eval(s)).expect("on the Faces");
+            assert!(piece.point_at(s).coincides(at, CARRIED), "{s}");
+        }
+    }
     let total: f64 = pieces.iter().map(|(c, t0, t1)| length(c, *t0, *t1)).sum();
     assert!(near(total, target.length()), "{total} against {}", target.length());
     // The ends meet on the Edges.

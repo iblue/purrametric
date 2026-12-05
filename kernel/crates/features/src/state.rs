@@ -1,13 +1,14 @@
 //! The state after a feature: the world with all bodies, their order, the index of names, the solved sketches, the
 //! construction planes, the construction points and the construction curves.
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_cache::Cache;
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name};
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Range, Transform, Vec3, equal_exact};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, Range, Transform, Vec3, compare_exact, equal_exact};
 use pm_sketch::{
     CurveOnFaces, Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace,
 };
@@ -98,13 +99,55 @@ impl<'a> SketchPlace<'a> {
         t0: f64,
         t1: f64,
     ) -> Result<Vec<RangedCurve>, FeatureError> {
+        Ok(self.placed_curve(curve, on_faces, t0, t1)?.pieces)
+    }
+
+    /// The curve `curve` of the sketch over [t0, t1] in space with a point on it for a label: the pieces of
+    /// [`SketchPlace::curve_in_space`], and the point of them at the middle of what lies in space, by the parameter of
+    /// the curve of the sketch. In a frame that is the image of the point at (t0 + t1)/2; on the Faces of a Surface
+    /// Sketch the point of the image at half of the parameter its pieces cover, which is a point of the image also
+    /// where the curve runs on the boundary of the Faces or leaves them.
+    ///
+    /// # Parameters
+    /// As for [`SketchPlace::curve_in_space`].
+    ///
+    /// # Returns
+    /// The pieces and the point; no point where there is no piece.
+    ///
+    /// # Errors
+    /// Those of [`SketchPlace::curve_in_space`].
+    ///
+    /// # Preconditions
+    /// As for [`SketchPlace::curve_in_space`].
+    ///
+    /// # Cost
+    /// That of [`SketchPlace::curve_in_space`] and one evaluation of a curve.
+    pub fn placed_curve(
+        self,
+        curve: &Curve,
+        on_faces: Option<&CurveOnFaces>,
+        t0: f64,
+        t1: f64,
+    ) -> Result<PlacedCurve, FeatureError> {
         match self {
-            SketchPlace::Frame(frame) => Ok(vec![(curve.transformed(&frame.to_world()), t0, t1)]),
-            SketchPlace::Faces(faces) => Ok(faces
-                .curve_image(curve, on_faces, t0, t1)?
-                .into_iter()
-                .map(|piece| (piece.curve, piece.t0, piece.t1))
-                .collect()),
+            SketchPlace::Frame(frame) => {
+                let to_world = frame.to_world();
+                Ok(PlacedCurve {
+                    pieces: vec![(curve.transformed(&to_world), t0, t1)],
+                    middle: Some(to_world.apply_point(curve.eval(Range::new(t0, t1).middle()))),
+                })
+            }
+            SketchPlace::Faces(faces) => {
+                let image = faces.curve_image(curve, on_faces, t0, t1)?;
+                let middle = middle_of_image(&image);
+                Ok(PlacedCurve {
+                    pieces: image
+                        .into_iter()
+                        .map(|piece| (piece.curve, piece.t0, piece.t1))
+                        .collect(),
+                    middle,
+                })
+            }
         }
     }
 
@@ -239,6 +282,43 @@ impl<'a> SketchPlace<'a> {
 
 /// A curve in space with the range of its parameter that is meant, from its start to its end.
 pub(crate) type RangedCurve = (Curve, f64, f64);
+
+/// A curve of a sketch put into space ([`SketchPlace::placed_curve`]).
+///
+/// Invariant: `middle` is a point of one of the `pieces`, none exactly where there is no piece. Established by
+/// [`SketchPlace::placed_curve`].
+///
+/// # Cost
+/// A curve with its range per piece and a point.
+#[derive(Clone, Debug)]
+pub struct PlacedCurve {
+    /// The pieces in space in the order along the curve of the sketch, each with its range.
+    pub pieces: Vec<(Curve, f64, f64)>,
+    /// The point at the middle of what lies in space.
+    pub middle: Option<Vec3>,
+}
+
+/// The point of the image `image` at half of the parameter of the curve of the flat its pieces cover, in their order;
+/// none for no pieces.
+fn middle_of_image(image: &[ImagePiece]) -> Option<Vec3> {
+    let covered = |piece: &ImagePiece| piece.range.1 - piece.range.0;
+    let half = image.iter().map(covered).sum::<f64>() / 2.0;
+    let mut before = 0.0;
+    for piece in image {
+        // The running sum ends at the sum itself, so a piece reaches its half.
+        let after = before + covered(piece);
+        if compare_exact(
+            after,
+            half,
+            "a running sum against half of the sum of the same terms in the same order",
+        ) != Ordering::Less
+        {
+            return Some(piece.point_at(piece.range.0 + (half - before)));
+        }
+        before = after;
+    }
+    None
+}
 
 /// A solved sketch in a state, with its regions and the pieces of its curves, and for a Surface Sketch its Faces laid
 /// flat.
