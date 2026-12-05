@@ -56,6 +56,22 @@ pub enum DistanceCheck {
     Exceeds(Vec3, f64),
 }
 
+/// How the points of a surface that a caller counts lie on another surface
+/// ([`crate::GeometricAlgorithmsSurface::lying_at`]), e.g. the points two faces have in common.
+///
+/// # Cost
+/// 40 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lying {
+    /// A counted point lies farther than the tolerance.
+    Apart,
+    /// No counted point lies farther than the tolerance. The first counted point, as its parameters on the surface and
+    /// those of its foot on the other.
+    On(Vec2, Vec2),
+    /// No point is counted: nothing in common.
+    NoCommonPoint,
+}
+
 /// A point where two curves cross or touch.
 ///
 /// # Cost

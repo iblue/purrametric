@@ -24,7 +24,7 @@ use pm_numerics::{
 use pm_trace::{Counter, Trace};
 
 use crate::curve_distance::{PreparedCurve, distance_samples};
-use crate::{DISTANCE_SAMPLES, DistanceCheck, PROJECTION_TARGET};
+use crate::{DISTANCE_SAMPLES, Lying, PROJECTION_TARGET};
 
 /// The projection of a point onto a surface over `uv`: ((u, v), distance).
 ///
@@ -75,53 +75,64 @@ pub(crate) fn within(surface: &Surface, point: Vec3, uv: Box2, distance: f64) ->
     }
 }
 
-/// See [`crate::GeometricAlgorithmsSurface::max_distance`]: at [`DISTANCE_SAMPLES`]² start values per span area of
-/// `uv` (the ends of the spans included), those for which `inside` holds, the distance of the point from `other` over
-/// `other_uv`; the largest, or the first beyond `tol`.
-///
-/// A local maximum between the start values is not refined: the result is the largest distance of a pair whose
-/// distance is constant or varies linearly between the start values (planes, coaxial cylinders, extrusions of the same
-/// profile), and a lower bound for surfaces whose distance curves within a span.
-pub(crate) fn max_distance(
+/// See [`crate::GeometricAlgorithmsSurface::sample_points`].
+pub(crate) fn sample_points(surface: &Surface, uv: Box2) -> Vec<Vec2> {
+    assert!(
+        uv.is_finite() && !uv.is_empty(),
+        "the samples of a surface need a finite range, got {uv:?}"
+    );
+    let (us, vs) = surface.spans(uv);
+    let (us, vs) = (distance_samples(&us), distance_samples(&vs));
+    us.iter()
+        .flat_map(|&u| vs.iter().map(move |&v| Vec2::new(u, v)))
+        .collect()
+}
+
+/// See [`crate::GeometricAlgorithmsSurface::lying_at`].
+pub(crate) fn lying_at(
     surface: &Surface,
-    other: &Surface,
-    uv: Box2,
-    other_uv: Box2,
-    inside: impl Fn(Vec2) -> bool,
+    (other, other_uv): (&Surface, Box2),
+    points: impl IntoIterator<Item = Vec2>,
+    (inside, inside_other): (impl Fn(Vec2) -> bool, impl Fn(Vec2) -> bool),
     tol: f64,
-) -> DistanceCheck {
+) -> Lying {
     assert!(
         compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
         "a tolerance is positive, got {tol}"
     );
-    assert!(
-        uv.is_finite() && !uv.is_empty(),
-        "the largest distance needs a finite range, got {uv:?}"
-    );
-    let (us, vs) = surface.spans(uv);
-    let (us, vs) = (distance_samples(&us), distance_samples(&vs));
-    let mut largest: f64 = 0.0;
-    for &u in &us {
-        for &v in &vs {
-            let at = Vec2::new(u, v);
+    let foot_of = |at: Vec2| project(other, surface.eval(at.x, at.y), other_uv);
+    // A distance against the tolerance: within it the point lies on the other surface.
+    let farther = |distance: f64| match classify(distance, tol) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    };
+    let mut first = None;
+    for at in points {
+        if first.is_none() {
+            // Any point may be the first counted one: only those inside are projected.
             if !inside(at) {
                 continue;
             }
-            let p = surface.eval(u, v);
-            let (_, d) = project(other, p, other_uv);
-            // A distance against the tolerance: within it the point lies on the other surface.
-            match classify(d, tol) {
-                Comparison::Greater => return DistanceCheck::Exceeds(p, d),
-                Comparison::Less | Comparison::Within => {}
+            let (foot, distance) = foot_of(at);
+            if !inside_other(foot) {
+                continue;
             }
-            largest = larger_exact(
-                largest,
-                d,
-                "distances of samples, the largest of which is the answer; a tie changes nothing",
-            );
+            if farther(distance) {
+                return Lying::Apart;
+            }
+            first = Some((at, foot));
+        } else {
+            // With the first found, a point changes the answer only where it lies farther than the tolerance.
+            let (foot, distance) = foot_of(at);
+            if farther(distance) && inside(at) && inside_other(foot) {
+                return Lying::Apart;
+            }
         }
     }
-    DistanceCheck::Within(largest)
+    match first {
+        Some((p, q)) => Lying::On(p, q),
+        None => Lying::NoCommonPoint,
+    }
 }
 
 /// The best parameter on one side of the rim, a line or a circle along which the distance has a single minimum per
@@ -1014,6 +1025,170 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The rule of [`lying_at`] without asking the predicates only where they matter: every point is counted or not,
+    /// then a counted point farther than `tol` makes it apart, otherwise the first counted one is the answer.
+    fn lying_by_all(
+        surface: &Surface,
+        (other, other_uv): (&Surface, Box2),
+        points: &[Vec2],
+        (inside, inside_other): (impl Fn(Vec2) -> bool, impl Fn(Vec2) -> bool),
+        tol: f64,
+    ) -> Lying {
+        let counted: Vec<(Vec2, Vec2, f64)> = points
+            .iter()
+            .filter(|&&at| inside(at))
+            .map(|&at| {
+                let (foot, d) = project(other, surface.eval(at.x, at.y), other_uv);
+                (at, foot, d)
+            })
+            .filter(|&(_, foot, _)| inside_other(foot))
+            .collect();
+        if counted.iter().any(|&(_, _, d)| d > tol) {
+            return Lying::Apart;
+        }
+        counted
+            .first()
+            .map_or(Lying::NoCommonPoint, |&(p, q, _)| Lying::On(p, q))
+    }
+
+    /// The plane through `origin` with the normal `normal`.
+    fn flat(origin: Vec3, normal: Vec3) -> Surface {
+        Surface::Plane(Plane::new(Frame::new(origin, normal, Vec3::X).expect("not parallel")))
+    }
+
+    #[test]
+    fn the_samples_of_a_surface_run_over_u_then_v_with_the_ends() {
+        let plane = flat(Vec3::ZERO, Vec3::Z);
+        let points = sample_points(&plane, b(-1.0, 1.0, 0.0, 4.0));
+        // A plane is one span in each direction.
+        let per_direction = DISTANCE_SAMPLES + 1;
+        assert_eq!(points.len(), per_direction * per_direction);
+        assert_eq!(points[0], Vec2::new(-1.0, 0.0));
+        assert_eq!(points[per_direction - 1], Vec2::new(-1.0, 4.0));
+        assert_eq!(*points.last().expect("not empty"), Vec2::new(1.0, 4.0));
+        assert!(
+            points
+                .windows(2)
+                .all(|w| w[0].x < w[1].x || (w[0].x == w[1].x && w[0].y < w[1].y))
+        );
+    }
+
+    #[test]
+    fn a_surface_lies_on_another_within_the_tolerance_over_the_points_counted() {
+        let plane = flat(Vec3::ZERO, Vec3::Z);
+        let uv = b(-1.0, 1.0, -1.0, 1.0);
+        let points = sample_points(&plane, uv);
+        let tol = 1e-6;
+        let all = |_: Vec2| true;
+        // Within the tolerance: the first point counted.
+        let near = flat(Vec3::new(0.0, 0.0, 0.5 * tol), Vec3::Z);
+        assert_eq!(
+            lying_at(&plane, (&near, uv), points.iter().copied(), (all, all), tol),
+            Lying::On(points[0], points[0])
+        );
+        // A tilted plane is apart at the first point already, and, counting only the middle, within.
+        let tilted = flat(Vec3::ZERO, Vec3::new(0.0, 0.1, 1.0));
+        assert_eq!(
+            lying_at(&plane, (&tilted, uv), points.iter().copied(), (all, all), tol),
+            Lying::Apart
+        );
+        let middle = |p: Vec2| p.length() <= 1e-3;
+        assert_eq!(
+            lying_at(&plane, (&tilted, uv), points.iter().copied(), (middle, all), tol),
+            Lying::On(Vec2::ZERO, Vec2::ZERO)
+        );
+        // Counting nothing, on either side.
+        let nothing = |_: Vec2| false;
+        for lying in [
+            lying_at(&plane, (&near, uv), points.iter().copied(), (nothing, all), tol),
+            lying_at(&plane, (&near, uv), points.iter().copied(), (all, nothing), tol),
+        ] {
+            assert_eq!(lying, Lying::NoCommonPoint);
+        }
+        // Apart only by a counted point after the first: the planes cross in the line of the first points (v = 0).
+        let crossing = flat(Vec3::ZERO, Vec3::new(0.0, 1e-3, 1.0));
+        let line_first = [Vec2::new(0.0, 0.0), Vec2::new(0.5, 0.0), Vec2::new(0.0, 0.5)];
+        assert_eq!(
+            lying_at(&plane, (&crossing, uv), line_first, (all, all), tol),
+            Lying::Apart
+        );
+        assert_eq!(
+            lying_at(
+                &plane,
+                (&crossing, uv),
+                line_first[..2].iter().copied(),
+                (all, all),
+                tol
+            ),
+            Lying::On(line_first[0], line_first[0])
+        );
+    }
+
+    #[test]
+    fn asking_the_predicates_only_where_they_matter_answers_as_counting_every_point() {
+        // Planes through each other, a cylinder against a wider one and a sphere against itself, counted in parts of
+        // their ranges: the answers with the predicates asked where needed are those of counting every point.
+        let uv = b(-2.0, 2.0, -2.0, 2.0);
+        let turn = b(0.0, TAU, -2.0, 2.0);
+        let cylinder = |r: f64| Surface::Cylinder(Cylinder::new(frame(), r));
+        let sphere = Surface::Sphere(Sphere::new(frame(), 2.0));
+        let latitude = b(0.0, TAU, -1.5, 1.5);
+        let pairs = [
+            (flat(Vec3::ZERO, Vec3::Z), flat(Vec3::ZERO, Vec3::Z), uv, uv),
+            (
+                flat(Vec3::ZERO, Vec3::Z),
+                flat(Vec3::ZERO, Vec3::new(0.0, 0.2, 1.0)),
+                uv,
+                uv,
+            ),
+            (
+                flat(Vec3::ZERO, Vec3::Z),
+                flat(Vec3::new(1.0, 0.0, 0.0), Vec3::Z),
+                uv,
+                b(-1.0, 0.5, -1.0, 1.0),
+            ),
+            (cylinder(1.5), cylinder(1.5), turn, turn),
+            (cylinder(1.5), cylinder(1.6), turn, turn),
+            (sphere.clone(), sphere, latitude, b(1.0, 4.0, -1.0, 1.0)),
+        ];
+        let predicates: [fn(Vec2) -> bool; 4] = [|_| true, |_| false, |p| p.x > 0.7, |p| p.y > 0.0 && p.x < 2.0];
+        for (s, other, range, other_range) in &pairs {
+            let points = sample_points(s, *range);
+            for inside in predicates {
+                for inside_other in predicates {
+                    let found = lying_at(
+                        s,
+                        (other, *other_range),
+                        points.iter().copied(),
+                        (inside, inside_other),
+                        1e-6,
+                    );
+                    let expected = lying_by_all(s, (other, *other_range), &points, (inside, inside_other), 1e-6);
+                    assert_eq!(found, expected, "{s:?} against {other:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn once_a_counted_point_is_found_the_predicates_are_asked_only_beyond_the_tolerance() {
+        let plane = flat(Vec3::ZERO, Vec3::Z);
+        let uv = b(-1.0, 1.0, -1.0, 1.0);
+        let points = sample_points(&plane, uv);
+        let asked = std::cell::Cell::new((0_usize, 0_usize));
+        let inside = |_: Vec2| {
+            asked.set((asked.get().0 + 1, asked.get().1));
+            true
+        };
+        let inside_other = |_: Vec2| {
+            asked.set((asked.get().0, asked.get().1 + 1));
+            true
+        };
+        let lying = lying_at(&plane, (&plane, uv), points, (inside, inside_other), 1e-6);
+        assert_eq!(lying, Lying::On(Vec2::new(-1.0, -1.0), Vec2::new(-1.0, -1.0)));
+        assert_eq!(asked.get(), (1, 1), "every further point lies on the other plane");
     }
 
     #[test]

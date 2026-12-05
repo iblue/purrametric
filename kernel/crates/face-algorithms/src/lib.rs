@@ -643,9 +643,11 @@ pub trait FaceAlgorithmsFaceRef {
     /// `ring` is not empty.
     ///
     /// # Cost
-    /// Per sample of the largest distance over the box of the ring on the smaller face a classification in both
-    /// faces; a box per branch of the ring. Without a common sample, per branch of the ring two lines against the
-    /// branches and a classification per point next to the ring.
+    /// Per sample over the box of the ring on the smaller face a projection onto the other; a classification in both
+    /// faces only until the first common sample is found, then only for a sample farther than the tolerance (see
+    /// [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lying_at`]). A box per branch of the ring. Without a
+    /// common sample, per branch of the ring two lines against the branches and a classification per point next to
+    /// the ring.
     fn coincidence(
         self,
         other: FaceRef<'_>,

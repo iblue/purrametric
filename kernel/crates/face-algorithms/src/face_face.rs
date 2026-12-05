@@ -5,12 +5,11 @@
 //! with the loops searched here: two faces that share an edge then cut a third face in curves that end at the same
 //! point.
 
-use std::cell::Cell;
 use std::cmp::Ordering;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, DistanceCheck, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Orientation, PointKind,
+    BranchEnds, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Lying, Orientation, PointKind,
     SearchRegion, SurfaceIntersection,
 };
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Plane, Surface, SurfaceEval};
@@ -280,11 +279,11 @@ fn piece_class(
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::coincidence`]. Measured from the smaller face (by the diagonal of the box of its
-/// surface over its range) over the points inside it whose projection lies inside the other; if its samples find no
-/// such point, from the other the same way. The distance of two surfaces lying on each other is the same both ways,
-/// and classifying the samples in a face with many loops (a plate with thousands of holes) costs as many lanes each.
-/// If the samples of neither face find a common point, the points next to the ring decide ([`beside_ring`]), first
-/// on the smaller face, then on the other.
+/// surface over its range) over the points inside it whose projection lies inside the other ([`lying_on`]); if its
+/// samples find no such point, from the other the same way. The distance of two surfaces lying on each other is the
+/// same both ways, and classifying the samples in a face with many loops (a plate with thousands of holes) costs as
+/// many lanes each. If the samples of neither face find a common point, the points next to the ring decide
+/// ([`beside_ring`]), first on the smaller face, then on the other.
 ///
 /// The samples cover the box of the ring on the face they are taken on, not the range of the face: the common region
 /// lies inside its boundary, the ring, so no sample outside that box can be a common point. A common region thinner
@@ -554,89 +553,43 @@ fn uv_box(face: FaceRef<'_>, index: Option<&LaneIndex>) -> Box2 {
     }
 }
 
-/// How a face lies on another, measured from its samples: farther apart than the tolerance, within it with the first
-/// common point found (on both faces), or no sample inside both.
-pub(crate) enum Lying {
-    Apart,
-    On(Vec2, Vec2),
-    NoCommonPoint,
-}
-
-/// See [`coincidence`]: the largest distance of the surface of `from` from that of `onto` over the samples of
-/// `samples` (a box in the parameter plane of `from`) inside `from` whose projection lies inside `onto`; each face
-/// with its index, if any.
+/// See [`coincidence`]: how the surface of `from` lies on that of `onto` at the samples of `samples` (a box in the
+/// parameter plane of `from`), see [`lying_on_at`]; each face with its index, if any.
 pub(crate) fn lying_on(
     (from, from_index, samples): (FaceRef<'_>, Option<&LaneIndex>, Box2),
-    (onto, onto_index): (FaceRef<'_>, Option<&LaneIndex>),
+    onto: (FaceRef<'_>, Option<&LaneIndex>),
     tol: f64,
 ) -> Lying {
-    let uv_onto = uv_box(onto, onto_index);
-    let first: Cell<Option<(Vec2, Vec2)>> = Cell::new(None);
-    let common = |uv: Vec2| {
-        let on = common_point((from, from_index), (onto, onto_index), uv);
-        if let Some(on) = on
-            && first.get().is_none()
-        {
-            first.set(Some((uv, on)));
-        }
-        on.is_some()
-    };
-    if let DistanceCheck::Exceeds(..) = from
-        .surface()
-        .max_distance(onto.surface(), samples, uv_onto, common, tol)
-    {
-        return Lying::Apart;
-    }
-    match first.get() {
-        Some((p, q)) => Lying::On(p, q),
-        None => Lying::NoCommonPoint,
-    }
+    let points = from.surface().sample_points(samples);
+    lying_on_at((from, from_index, &points), onto, tol)
 }
 
-/// As [`lying_on`] over the points `points` in the parameter plane of `from` instead of samples over a box: the
-/// largest distance of the surface of `from` at those inside `from` whose projection lies inside `onto`, by
-/// projection.
+/// How the surface of `from` lies on that of `onto` at the points `points` of the parameter plane of `from`, by
+/// projection, over the points the two faces have in common: those inside `from` whose projection onto `onto` lies
+/// inside it. [`Lying::Apart`] where such a point lies farther than `tol`; otherwise the first of them
+/// ([`Lying::On`], with the point on both faces), or [`Lying::NoCommonPoint`]. Each face with its index, if any.
+///
+/// A point is classified in the faces only where it can change the answer
+/// ([`pm_geometric_algorithms::GeometricAlgorithmsSurface::lying_at`]): until the first common one is found, then
+/// only where it lies farther than the tolerance from the surface of `onto`.
 ///
 /// # Cost
-/// Per point a classification in `from`, and for one inside a projection and a classification in `onto`.
+/// Per point a projection onto `onto` (before the first common one only for a point inside `from`). A classification
+/// in `from` and, inside it, in `onto` per point until the first common one, and after it for a point farther than the
+/// tolerance only.
 pub(crate) fn lying_on_at(
     (from, from_index, points): (FaceRef<'_>, Option<&LaneIndex>, &[Vec2]),
     (onto, onto_index): (FaceRef<'_>, Option<&LaneIndex>),
     tol: f64,
 ) -> Lying {
-    let uv_onto = uv_box(onto, onto_index);
-    let mut first = None;
-    for &uv in points {
-        let Some(on) = common_point((from, from_index), (onto, onto_index), uv) else {
-            continue;
-        };
-        let (_, distance) = onto.surface().project(from.surface().eval(uv.x, uv.y), uv_onto);
-        match classify_value(distance, tol) {
-            Comparison::Greater => return Lying::Apart,
-            // Within the tolerance of the other face; a distance is not negative.
-            Comparison::Less | Comparison::Within => {}
-        }
-        first.get_or_insert((uv, on));
-    }
-    match first {
-        Some((p, q)) => Lying::On(p, q),
-        None => Lying::NoCommonPoint,
-    }
-}
-
-/// The projection onto `onto` of the point `uv` of `from`, if `uv` lies inside `from` and its projection inside
-/// `onto`: a point of the region the two faces have in common in the parameter plane of each; each face with its
-/// index, if any.
-fn common_point(
-    (from, from_index): (FaceRef<'_>, Option<&LaneIndex>),
-    (onto, onto_index): (FaceRef<'_>, Option<&LaneIndex>),
-    uv: Vec2,
-) -> Option<Vec2> {
-    if classify_in(from, uv, from_index) != Containment::Inside {
-        return None;
-    }
-    let (on, _) = onto
-        .surface()
-        .project(from.surface().eval(uv.x, uv.y), uv_box(onto, onto_index));
-    (classify_in(onto, on, onto_index) == Containment::Inside).then_some(on)
+    let inside = |uv: Vec2| classify_in(from, uv, from_index) == Containment::Inside;
+    let inside_other = |on: Vec2| classify_in(onto, on, onto_index) == Containment::Inside;
+    from.surface().lying_at(
+        onto.surface(),
+        uv_box(onto, onto_index),
+        points.iter().copied(),
+        inside,
+        inside_other,
+        tol,
+    )
 }

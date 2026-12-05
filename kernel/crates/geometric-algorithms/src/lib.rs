@@ -97,7 +97,7 @@ pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVER
 pub use result::{
     BranchEnds, BranchGuess, BranchNear, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint,
     CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch,
-    IntersectionError, IntersectionPoint, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
+    IntersectionError, IntersectionPoint, Lying, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection,
     UncertainReason, UncertainRegion,
 };
 pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
@@ -1272,24 +1272,63 @@ pub trait GeometricAlgorithmsSurface {
         tol: f64,
     ) -> Result<Option<BranchNear>, IntersectionError>;
 
-    /// The largest distance of the surface over the points (u, v) of `uv` for which `inside` holds from `other` over
-    /// `other_uv`, measured by projection, at [`DISTANCE_SAMPLES`]² start values per span area. Stops at the first point
-    /// farther than `tol`. Not a proof, but deterministic. `inside` comes from the caller, e.g. whether the point lies
-    /// in a face; the geometric algorithms know no faces.
+    /// The start values of a search over `uv`: [`DISTANCE_SAMPLES`] per span area and direction, the ends of the spans
+    /// included, ascending in u, for each u ascending in v. E.g. the points [`GeometricAlgorithmsSurface::lying_at`]
+    /// measures a surface at.
     ///
     /// # Preconditions
-    /// `uv` is finite and not empty; `other_uv` as for [`GeometricAlgorithmsSurface::project`]; `tol` > 0.
+    /// `uv` is finite and not empty.
     ///
     /// # Cost
-    /// O(span areas · [`DISTANCE_SAMPLES`]²) projections onto `other`.
-    fn max_distance(
+    /// The spans of the surface over `uv` and [`DISTANCE_SAMPLES`]² points per span area; three allocations.
+    fn sample_points(&self, uv: Box2) -> Vec<Vec2>;
+
+    /// How the surface at `points` (u, v) lies on `other` over `other_uv`, over the points a caller counts: those for
+    /// which `inside` holds, and `inside_other` of their foot on `other` (its parameters there, the projection of the
+    /// point onto `other`); e.g. the points two faces have in common, inside both. The geometric algorithms know no
+    /// faces. Not a proof, but deterministic.
+    ///
+    /// [`Lying::Apart`] where a counted point lies farther than `tol` from `other`; otherwise [`Lying::On`] with the
+    /// first counted point in the order of `points`, or [`Lying::NoCommonPoint`] where none is counted. The predicates
+    /// are asked only where they can change the answer: until the first counted point is found, `inside` of each point
+    /// and, where it holds, `inside_other` of its foot; afterwards both only for a point farther than `tol`. The
+    /// first answer that settles [`Lying::Apart`] ends the search.
+    ///
+    /// # Parameters
+    /// - `points`: the points of the surface, in the order that decides which counted point is first.
+    /// - `inside`, `inside_other`: pure questions; a search may ask them for any of the points or none.
+    ///
+    /// # Preconditions
+    /// The points lie where the surface can be evaluated; `other_uv` as for [`GeometricAlgorithmsSurface::project`];
+    /// `tol` > 0.
+    ///
+    /// # Cost
+    /// A projection onto `other` per point once a counted one is found (before, only for those `inside`), and the
+    /// predicates as above; no allocation of its own.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{GeometricAlgorithmsSurface, Lying};
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
+    ///
+    /// // The plane z = 0 on itself: the first point whose foot is counted, within the tolerance.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let uv = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    /// let points = plane.sample_points(uv);
+    /// let on = plane.lying_at(&plane, uv, points, |_| true, |q| q.x > 0.5, LINEAR_RESOLUTION);
+    /// let Lying::On(p, q) = on else { panic!("{on:?}") };
+    /// assert!(p.x > 0.5 && (p - q).length() < 1e-9);
+    /// ```
+    fn lying_at(
         &self,
         other: &Surface,
-        uv: Box2,
         other_uv: Box2,
+        points: impl IntoIterator<Item = Vec2>,
         inside: impl Fn(Vec2) -> bool,
+        inside_other: impl Fn(Vec2) -> bool,
         tol: f64,
-    ) -> DistanceCheck;
+    ) -> Lying;
 
     /// The curves of the pieces of a loop (or of a path) in the parameter plane, moved so that they form a chain:
     /// each piece from the second on is moved as a whole by the multiple of the period that connects its start (in
@@ -2331,15 +2370,20 @@ impl GeometricAlgorithmsSurface for Surface {
         surface_surface::branch_near(self, other, region, guess, through, tol)
     }
 
-    fn max_distance(
+    fn sample_points(&self, uv: Box2) -> Vec<Vec2> {
+        surface_distance::sample_points(self, uv)
+    }
+
+    fn lying_at(
         &self,
         other: &Surface,
-        uv: Box2,
         other_uv: Box2,
+        points: impl IntoIterator<Item = Vec2>,
         inside: impl Fn(Vec2) -> bool,
+        inside_other: impl Fn(Vec2) -> bool,
         tol: f64,
-    ) -> DistanceCheck {
-        surface_distance::max_distance(self, other, uv, other_uv, inside, tol)
+    ) -> Lying {
+        surface_distance::lying_at(self, (other, other_uv), points, (inside, inside_other), tol)
     }
 
     fn align_loop(&self, pieces: &[LoopPiece], anchor: Option<Vec2>, left: bool, tol: f64) -> Vec<PCurve> {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, IntersectionPoint,
+    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, IntersectionPoint, Lying,
     Orientation, PointKind, SurfaceIntersection, UncertainReason, UncertainRegion,
 };
 use pm_geometry::{
@@ -23,7 +23,7 @@ use pm_topology::{
 };
 
 use crate::classify::{classify, first_crossing};
-use crate::face_face::{Lying, encloses_nothing, lying_on, tolerance};
+use crate::face_face::{encloses_nothing, lying_on, tolerance};
 use crate::lower::{touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};

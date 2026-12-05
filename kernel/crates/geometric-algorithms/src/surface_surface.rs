@@ -1070,7 +1070,7 @@ mod tests {
 
     use super::*;
     use crate::surface_test_support::{frame, growing_blend, plane};
-    use crate::{DistanceCheck, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
+    use crate::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
 
     const TOL: f64 = LINEAR_RESOLUTION;
 
@@ -2141,27 +2141,6 @@ mod tests {
             traced as f64 <= TRACED_SAMPLES_FACTOR * exact as f64,
             "the traced loops take {traced} samples, the ellipses {exact}"
         );
-    }
-
-    #[test]
-    fn the_largest_distance_of_parallel_planes_is_their_gap() {
-        let a = plane(Vec3::ZERO, Vec3::Z);
-        let uv = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0));
-        let near = plane(Vec3::new(0.0, 0.0, 0.5 * TOL), Vec3::Z);
-        let DistanceCheck::Within(gap) = a.max_distance(&near, uv, uv, |_| true, TOL) else {
-            panic!("within the tolerance");
-        };
-        assert!((gap - 0.5 * TOL).abs() < 1e-15);
-        let tilted = plane(Vec3::ZERO, Vec3::new(0.0, 0.1, 1.0));
-        assert!(matches!(
-            a.max_distance(&tilted, uv, uv, |_| true, TOL),
-            DistanceCheck::Exceeds(..)
-        ));
-        let only_middle = |p: Vec2| p.length() <= 1e-3;
-        assert!(matches!(
-            a.max_distance(&tilted, uv, uv, only_middle, TOL),
-            DistanceCheck::Within(_)
-        ));
     }
 
     #[test]
