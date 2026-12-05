@@ -300,10 +300,8 @@ impl<P: VectorSpace> Pieces<P> {
     /// # Cost
     /// A binary search and O(degree · order) operations on P, no allocation.
     pub fn derivatives_at(&self, t: f64, order: usize) -> [P; MAX_DERIVATIVE_ORDER + 1] {
-        let i = self.piece(t);
-        let (t0, t1) = (self.breaks[i], self.breaks[i + 1]);
-        let l = t1 - t0;
-        let mut d = polynomial(&self.pieces[i], (t - t0) / l, order);
+        let (i, s, l) = self.local(t);
+        let mut d = polynomial(&self.pieces[i], s, order);
         let mut scale = 1.0;
         for value in d.iter_mut().take(order + 1).skip(1) {
             scale /= l;
@@ -312,9 +310,23 @@ impl<P: VectorSpace> Pieces<P> {
         d
     }
 
-    /// The point at t.
+    /// The piece that holds t ([`Pieces::piece`]), the local parameter s of t in it and its length in t.
+    fn local(&self, t: f64) -> (usize, f64, f64) {
+        let i = self.piece(t);
+        let (t0, t1) = (self.breaks[i], self.breaks[i + 1]);
+        let l = t1 - t0;
+        (i, (t - t0) / l, l)
+    }
+
+    /// The point at t: the value of [`Pieces::derivatives_at`] with the same bits, without the places for the
+    /// derivatives.
+    ///
+    /// # Cost
+    /// A binary search and O(degree) operations on P, one value of P on the way out.
     pub fn eval(&self, t: f64) -> P {
-        self.derivatives_at(t, 0)[0]
+        let (i, s, _) = self.local(t);
+        let [value] = power_derivatives::<P, PIECE_POINTS, 1>(&self.pieces[i], s, 0);
+        value
     }
 
     /// The pieces that meet [lo, hi] with more than a node: from the one that holds lo, on a node the one after it,
@@ -668,6 +680,23 @@ mod tests {
     use super::*;
 
     /// x to the power k, multiplied out.
+    #[test]
+    fn the_point_of_a_curve_of_pieces_is_the_value_of_its_derivatives_to_the_bit() {
+        // The special case against the general one, on a spline of a helix, on and between its nodes and beyond it.
+        let ts: Vec<f64> = (0..=7).map(|i| f64::from(i) * 0.7).collect();
+        let (values, rates): (Vec<Vec3>, Vec<Vec3>) = ts.iter().map(|&t| (helix(t)[0], helix(t)[1])).unzip();
+        let (curve, _) = Pieces::interpolating(&ts, &values, &rates, SplineEnds::Open([None, None])).expect("a spline");
+        for k in -3..=60 {
+            let t = f64::from(k) * 0.0875;
+            let (point, derived) = (curve.eval(t), curve.derivatives_at(t, 0)[0]);
+            assert_eq!(
+                [point.x, point.y, point.z].map(f64::to_bits),
+                [derived.x, derived.y, derived.z].map(f64::to_bits),
+                "at {t}"
+            );
+        }
+    }
+
     #[test]
     fn the_squared_norm_of_a_piece_is_that_of_its_values() {
         // The special case against the general one: the Bernstein form of the square against the square of the value.

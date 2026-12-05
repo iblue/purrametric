@@ -1438,6 +1438,15 @@ impl BlendSurface {
         chunk.shape.derivatives_at(at, order)
     }
 
+    /// The value of [`Self::shaped`] alone: the centre and the axes of the fitted cross section at u.
+    ///
+    /// # Preconditions
+    /// As for [`Self::fitted`].
+    fn shape_at(&self, u: f64) -> SectionShape {
+        let (chunk, at) = self.located(u);
+        chunk.shape.eval(at)
+    }
+
     /// The chunk that holds u and the place of u in it: for a closed edge u reduced to the period of the core, else u
     /// held to the range of its chunk (within the parameter resolution of an end of the data that end).
     ///
@@ -1594,7 +1603,7 @@ impl BlendSurface {
     /// # Cost
     /// One evaluation of the fit.
     fn local_circle(&self, u: f64) -> SectionCircle {
-        self.definition.section_line(&self.shaped(u, 0)[0])
+        self.definition.section_line(&self.shape_at(u))
     }
 
     /// The parameter u of the cross section whose plane holds `p`: the plane of the fitted cross section at u, through
@@ -3010,7 +3019,7 @@ fn chunk_end_of((t0, t1): (f64, f64), ahead: bool, k: usize) -> f64 {
 impl SurfaceEval for BlendSurface {
     /// M(u) + cos v · X(u) + sin v · Y(u) from the fit, with the placement.
     fn eval(&self, u: f64, v: f64) -> Vec3 {
-        let p = self.shaped(u, 0)[0];
+        let p = self.shape_at(u);
         if self.is_chord() {
             return self.placement.apply_point(p.centre + p.x * v);
         }
