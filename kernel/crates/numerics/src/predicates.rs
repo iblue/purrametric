@@ -79,16 +79,32 @@ const DETERMINANT_PARTS: usize = 3 * TERM_PARTS;
 /// counterclockwise), `Less` if right, `Equal` if the three are collinear. Exact.
 ///
 /// # Cost
-/// Two products and a comparison; near collinearity an exact evaluation without allocation.
+/// Two products and a comparison; near collinearity an exact evaluation without allocation, except where both products
+/// have a factor 0 (c is one of a and b, or the three lie on a line parallel to an axis), which four comparisons decide.
 #[inline]
 pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
-    let left = (a.x - c.x) * (b.y - c.y);
-    let right = (a.y - c.y) * (b.x - c.x);
+    let (acx, bcy) = (a.x - c.x, b.y - c.y);
+    let (acy, bcx) = (a.y - c.y, b.x - c.x);
+    let left = acx * bcy;
+    let right = acy * bcx;
     let det = left - right;
     let bound = ORIENT_BOUND * (left.abs() + right.abs());
     if let Some(sign) = certain_sign(det, bound) {
         return sign;
     }
+    // The difference of two finite numbers is rounded to 0 only where they are equal (it is exact where it is that
+    // small), so a factor 0 here is a factor 0 of the exact determinant: where each product has one, that is 0.
+    let zero = |x: f64| {
+        compare_exact(x, 0.0, "a difference of coordinates, 0 exactly where they are equal") == Ordering::Equal
+    };
+    if (zero(acx) || zero(bcy)) && (zero(acy) || zero(bcx)) {
+        return Ordering::Equal;
+    }
+    orient_exact(a, b, c)
+}
+
+/// [`orient`] evaluated exactly, from the exact differences of the coordinates as expansions.
+fn orient_exact(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
     let mut form = Small::<FORM_PARTS>::new();
     form.set_cross(
         &two_diff(a.x, c.x),
@@ -490,6 +506,25 @@ mod tests {
             orient(Vec2::new(1.0, 1.0), Vec2::new(1e15, 1e15), big),
             Ordering::Greater
         );
+    }
+
+    #[test]
+    fn orientation_with_zero_factors_is_that_of_the_exact_evaluation() {
+        // Every triple of points of a grid with equal coordinates (coinciding points, lines parallel to an axis, one
+        // product 0 and the other not), numbers that are no sums of powers of two, ones a rounding apart, large ones
+        // and tiny ones, whose products underflow while no factor is 0.
+        let coordinates = [-1.0, 0.0, 0.1, 0.1_f64.next_up(), 3.5e15, 1e-200];
+        let points: Vec<Vec2> = coordinates
+            .iter()
+            .flat_map(|&x| coordinates.iter().map(move |&y| Vec2::new(x, y)))
+            .collect();
+        for &a in &points {
+            for &b in &points {
+                for &c in &points {
+                    assert_eq!(orient(a, b, c), orient_exact(a, b, c), "{a:?} {b:?} {c:?}");
+                }
+            }
+        }
     }
 
     #[test]
