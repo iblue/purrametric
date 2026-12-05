@@ -268,8 +268,10 @@ fn speed_bound(degree: usize, t0: f64, t1: f64, centred: f64, weight_change: f64
 /// splits off a sliver exactly, de Casteljau at a local parameter near 0 or 1. For the pieces of curves
 /// ([`Segment::subdivided`]) and the rows and columns of patches ([`Patch::subdivided`]) alike.
 ///
+/// `weights` is empty for a piece that is not rational: its weights are 1 and stay 1.
+///
 /// # Preconditions
-/// `points` and `weights` have the same length, at least one; t0 < t1.
+/// `points` has at least one entry; `weights` has as many or none; t0 < t1.
 ///
 /// # Cost
 /// Two steps of de Casteljau on each, O(degree²), no allocation.
@@ -282,7 +284,9 @@ fn cut_coefficients<P: VectorSpace>(points: &mut [P], weights: &mut [f64], (t0, 
     {
         let x = (a - t0) / (t1 - t0);
         bernstein_split_right(points, x);
-        bernstein_split_right(weights, x);
+        if !weights.is_empty() {
+            bernstein_split_right(weights, x);
+        }
     }
     if compare_exact(
         b,
@@ -292,7 +296,9 @@ fn cut_coefficients<P: VectorSpace>(points: &mut [P], weights: &mut [f64], (t0, 
     {
         let x = (b - a) / (t1 - a);
         bernstein_split_left(points, x);
-        bernstein_split_left(weights, x);
+        if !weights.is_empty() {
+            bernstein_split_left(weights, x);
+        }
     }
 }
 
@@ -687,7 +693,13 @@ impl<P: VectorSpace> Segment<P> {
     pub fn subdivided(&self, a: f64, b: f64) -> Segment<P> {
         let mut s = *self;
         let n = self.degree;
-        cut_coefficients(&mut s.points[..=n], &mut s.weights[..=n], (self.t0, self.t1), (a, b));
+        let weighted = if self.rational { n + 1 } else { 0 };
+        cut_coefficients(
+            &mut s.points[..=n],
+            &mut s.weights[..weighted],
+            (self.t0, self.t1),
+            (a, b),
+        );
         s.t0 = a;
         s.t1 = b;
         s
@@ -1088,8 +1100,8 @@ const ORDERS: usize = 5;
 /// A piece of a surface in Bernstein form over a rectangle of (u, v).
 ///
 /// Invariant: (degree_u + 1)(degree_v + 1) ≤ [`PATCH_CAPACITY`] places are used, row by row as the control points of
-/// a NURBS surface (index i · (degree_v + 1) + j, i in u); all weights are positive; rational points are homogeneous.
-/// Established by its creators.
+/// a NURBS surface (index i · (degree_v + 1) + j, i in u); all weights are positive (1 for a patch that is not
+/// rational); rational points are homogeneous. Established by its creators.
 ///
 /// # Cost
 /// 144 points and weights on the stack, about 4.6 KB.
@@ -1545,13 +1557,19 @@ impl Patch {
         let mut points = [Vec3::ZERO; SEGMENT_CAPACITY];
         let mut weights = [1.0; SEGMENT_CAPACITY];
         let (nu, nv) = (self.degree_u + 1, self.degree_v + 1);
+        let (weighted_u, weighted_v) = if self.rational { (nu, nv) } else { (0, 0) };
         let along_u = (self.region.min.x, self.region.max.x);
         for j in 0..nv {
             for i in 0..nu {
                 let k = self.index(i, j);
                 (points[i], weights[i]) = (self.points[k], self.weights[k]);
             }
-            cut_coefficients(&mut points[..nu], &mut weights[..nu], along_u, (part.min.x, part.max.x));
+            cut_coefficients(
+                &mut points[..nu],
+                &mut weights[..weighted_u],
+                along_u,
+                (part.min.x, part.max.x),
+            );
             for i in 0..nu {
                 let k = out.index(i, j);
                 (out.points[k], out.weights[k]) = (points[i], weights[i]);
@@ -1565,7 +1583,12 @@ impl Patch {
                 let k = out.index(i, j);
                 (points[j], weights[j]) = (out.points[k], out.weights[k]);
             }
-            cut_coefficients(&mut points[..nv], &mut weights[..nv], along_v, (part.min.y, part.max.y));
+            cut_coefficients(
+                &mut points[..nv],
+                &mut weights[..weighted_v],
+                along_v,
+                (part.min.y, part.max.y),
+            );
             for j in 0..nv {
                 let k = out.index(i, j);
                 (out.points[k], out.weights[k]) = (points[j], weights[j]);
@@ -2041,6 +2064,23 @@ mod tests {
                 "at ({u}, {v})"
             );
         }
+    }
+
+    #[test]
+    fn a_piece_that_is_not_rational_keeps_unit_weights_when_cut() {
+        // Weights of 1 stay 1 through de Casteljau, also those of a piece cut beyond its range and those written into
+        // a buffer that held a rational patch: cutting does not read them.
+        let part = Box2::new(Vec2::new(0.1, 0.3), Vec2::new(0.9, 1.7));
+        let mut out = sample_rational_patch();
+        sample_patch(false).cut_into(part, &mut out);
+        assert!(!out.rational);
+        assert!(out.weights[..6].iter().all(|&w| w == 1.0), "{:?}", &out.weights[..6]);
+        let segment = cubic().subdivided(0.3, 2.9);
+        assert!(segment.weights.iter().all(|&w| w == 1.0));
+        // The general case, de Casteljau on the unit weights, gives the same.
+        let mut weights = [1.0; 4];
+        cut_coefficients(&mut [0.0; 4], &mut weights, (0.0, 2.0), (0.3, 1.9));
+        assert_eq!(weights, [1.0; 4]);
     }
 
     #[test]
