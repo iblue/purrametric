@@ -2199,3 +2199,44 @@ fn a_nurbs_triangle_whose_side_is_one_point_lies_flat_as_the_same_triangle_witho
         assert_same_distances(&distances(&special, &|p| at(on_pointed(p))), &expected);
     }
 }
+
+#[test]
+fn a_band_of_a_sphere_and_a_dome_with_a_vent_go_around_as_their_least_strain_lays_them() {
+    // R comes from the energy where no pole closes the region: the band about the equator, whose rims are equally long,
+    // lies flat as a strip beside itself (an annulus would strain it by about a fifth); a band beside the equator and a
+    // dome with a vent as sectors about a point. A cap that reaches its pole closes there instead (tested with it).
+    let band = |lo: f64, hi: f64| FlatPatch {
+        surface: sphere(Vec3::Z, Vec3::X),
+        against: false,
+        loops: vec![
+            vec![lane(Vec2::new(0.0, lo), Vec2::X, TAU, false, None)],
+            vec![lane(Vec2::new(0.0, hi), Vec2::X, TAU, true, None)],
+        ],
+        winds: Some(0),
+    };
+    for (lo, hi, strip, at_most) in [
+        (-0.1745, 0.1745, true, 0.02),
+        (0.698, 1.047, false, 0.02),
+        (0.3, FRAC_PI_2 - 0.5, false, 0.1),
+    ] {
+        let origin = FlatOrigin {
+            patch: 0,
+            uv: Vec2::new(1.0, (lo + hi) / 2.0),
+        };
+        let flat = Flattening::new(vec![band(lo, hi)], Vec::new(), origin).expect("the band lies flat");
+        let r = flat.turns().motion().expect("the band goes around");
+        assert_eq!(
+            matches!(flat.turns(), Turns::Beside(_)),
+            strip,
+            "[{lo}, {hi}]: {:?}",
+            flat.turns()
+        );
+        let largest = flat.largest_change().expect("strained").length;
+        assert!(largest < at_most, "[{lo}, {hi}]: {largest}");
+        // Once around the band lies beside itself, not on itself: R is no whole turn.
+        assert!(
+            r.deviation_over(&Motion2::IDENTITY, &Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))) > 1.0,
+            "{r:?}"
+        );
+    }
+}

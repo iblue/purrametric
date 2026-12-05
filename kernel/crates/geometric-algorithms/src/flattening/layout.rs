@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pm_geometry::{Development, DevelopmentError, GridMap, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Motion2, Twist2, Vec2, atan2, classify, compare_exact, compare_with_tolerance,
-    larger_exact, part_bounds,
+    larger_exact, part_bounds, same_parameter,
 };
 
 use super::region::PatchRegion;
@@ -538,10 +538,10 @@ fn swept_angle(center: Vec2, points: &[Vec2]) -> f64 {
 /// placed across a join. Every join between two pieces, and the seam of a bent patch that winds, is a tie.
 ///
 /// **R** (section 4): where a component goes around a band, its developments fix it; where none does but a way around
-/// runs through bent patches (a bent patch that winds, or a tie that closes a ring of pieces), it is a hole if a bent
-/// patch that winds has a rim beyond which its surface closes smoothly (a smooth pole of the lines along its window
-/// beyond the patch: a band of a sphere), and R is the identity; otherwise it is a band, and R is solved, from its start
-/// once around. Without a way around, the identity.
+/// runs through bent patches (a bent patch that winds, or a tie that closes a ring of pieces), R is solved from the
+/// energy, from its start once around: a band of a sphere comes out a strip or a sector, as its least strain lays it.
+/// Only a bent patch that winds around a smooth pole it reaches (a cap) goes around by a whole turn about the image of
+/// the pole, the identity once around: the pole closes its region there. Without a way around, the identity.
 ///
 /// # Returns
 /// Per bent patch its development, and the largest change of lengths and angles.
@@ -794,8 +794,8 @@ fn bent(
         }))
         .reduce(|a, b| a.union(&b))
         .expect("a flattening with a bent patch has a piece");
-    // R: fixed by a component that goes around, a whole turn around a hole, else solved from a band through the bent
-    // patches.
+    // R: fixed by a component that goes around, a whole turn around a pole a winding patch reaches, else solved from
+    // the way around through the bent patches.
     let rings: Vec<usize> = (0..tie_sides.len()).filter(|&t| !tree_tie[t]).collect();
     let first_winding = bent_patches.iter().zip(&windings).find_map(|(&f, w)| w.map(|w| (f, w)));
     let holonomy = match (banded, first_winding) {
@@ -917,11 +917,11 @@ fn bent(
     Ok((developed, solution.largest))
 }
 
-/// The sides across the window of a patch that winds, its region `region` and its winding `winding`, beyond which
-/// `surface` closes smoothly, [below the patch, above it]: a pole of the surface whose contracting line runs along the
-/// window, beyond the patch on that side, at which the surface is smooth over the whole period
-/// ([`Surface::is_smooth_at_pole`]). Around a side that closes the way around is a hole (section 4): a dome with a vent;
-/// the band of a sphere between two parallels closes on both.
+/// The sides across the window of a patch that winds, its region `region` and its winding `winding`, at which its
+/// region closes, [below the patch, above it]: a pole of `surface` whose contracting line runs along the window, that
+/// the region reaches on that side, and at which the surface is smooth over the whole period
+/// ([`Surface::is_smooth_at_pole`]): a cap of a sphere closes at its pole. A pole beyond the region (a dome with a
+/// vent, a band of a sphere) closes nothing: the way around the band is solved like any other.
 fn closing_sides(surface: &Surface, winding: Winding, region: &PatchRegion) -> [bool; 2] {
     let across = 1 - winding.axis;
     let bounds = region.bounds();
@@ -934,18 +934,18 @@ fn closing_sides(surface: &Surface, winding: Winding, region: &PatchRegion) -> [
         if pole.axis.index() != winding.axis || !surface.is_smooth_at_pole(&pole, window, lever) {
             continue;
         }
-        if compare_exact(pole.at, lo, "a pole against the box of the patch across it") != Ordering::Greater {
+        if same_parameter(pole.at, lo) {
             sides[0] = true;
         }
-        if compare_exact(pole.at, hi, "a pole against the box of the patch across it") != Ordering::Less {
+        if same_parameter(pole.at, hi) {
             sides[1] = true;
         }
     }
     sides
 }
 
-/// The twist of the flat around a hole (section 4) of the patch `patch` that winds by `winding` and closes on the sides
-/// `closing` ([`closing_sides`]): a whole turn about a point, which is the identity once around. Its sense puts a side
+/// The twist of the flat around the pole that closes the patch `patch` that winds by `winding` on the sides `closing`
+/// ([`closing_sides`]): a whole turn about a point, which is the identity once around. Its sense puts a side
 /// that closes inside: the left of the way along the window lies above it across in the plane of the map along u, below
 /// it along v, and the flat of a patch against its surface mirrors that; where both sides close, the sense the start
 /// turns in. Its velocity keeps that of the start at the point `start_point` of the start at the start of the window and

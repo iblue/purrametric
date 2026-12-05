@@ -12,7 +12,7 @@
 //! points. A component of developable patches joined to each other is *rigid*: its patches keep their developments laid
 //! out among themselves, and its motion is unknown. R, the motion once around a band, is taken as its twist ξ = (ω, v)
 //! with R^s = exp(sξ) ([`Twist2`]), on the branch of the angle the flat turns by once around: none, fixed by the
-//! developable patches, a whole turn about a point around a hole, or unknown ([`Holonomy`]). Where a bent patch winds,
+//! developable patches, a whole turn about the image of a pole a patch reaches, or unknown ([`Holonomy`]). Where a bent patch winds,
 //! JᵀJ does not see the turn by sω: the strain sees A = Ψ_t + (ω ⊥Ψ + v) / P along the period and Ψ's derivative
 //! across, polynomial in the unknowns.
 //!
