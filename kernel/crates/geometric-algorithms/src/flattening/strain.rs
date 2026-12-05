@@ -52,9 +52,16 @@
 //! 3. **The solve.** Newton's method damped as Levenberg and Marquardt damp it: H = JᵀJ + Σ rₖ ∇²rₖ, exact, since the
 //!    residuals of the strain are polynomial in the unknowns and those of the ties nonlinear only in the angles, in the
 //!    envelope the residuals couple, in unknowns scaled to a unit diagonal of JᵀJ, with every diagonal entry raised by
-//!    μ. Where H + μ I is not positive, μ grows by [`POSITIVE_GROWTH`]; a step is kept where E falls, and μ follows its
+//!    μ. H is assembled span by span: the points of the quadrature in a knot span depend on the same unknowns, and their
+//!    parts add into one dense block over them, which is added to the equations once ([`element_equations`]). The
+//!    points of the quadrature, the blocks, the gradient and E are computed in items of whole spans in parallel, and
+//!    their results join in the order of the items ([`map_slots`]), so that the solve is the same on any number of
+//!    threads. Where H + μ I is not positive, μ grows by [`POSITIVE_GROWTH`]; a step is kept where E falls, and μ follows its
 //!    gain ratio ρ, the fall of E against the one its model predicts (Nielsen's update, falling by at most
-//!    [`DAMPING_FALL`]). The step holds the ties to first order. Where a tie is not linear in the unknowns, through an
+//!    [`DAMPING_FALL`]). After a step that lowers E, the next is first taken as a chord step, the gradient through the
+//!    factor of the step before, which near the least is the Newton step to first order: where it moves the maps by
+//!    less than the accuracy below, the solve ends there without assembling H anew. The step holds the ties to first
+//!    order. Where a tie is not linear in the unknowns, through an
 //!    angle (of R, which a tie across a turn compares by exp(σξ), or of a rigid component), it misses by its terms of
 //!    higher order, which a stiff tie weighs far above the strain: along a soft direction, such as the opening of a ring
 //!    whose R is solved, they would hold every step to a small turn. So each step takes its second-order correction:
@@ -87,14 +94,16 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{
-    DEVELOPMENT_START_CELLS, GridMap, GridNode, PCurve, PCurveEval, SplineMap, SplineWeights, Surface, SurfaceEval,
-    SymmetricForm2,
+    DEVELOPMENT_START_CELLS, GridMap, GridNode, PCurve, PCurveEval, SPLINE_MAP_SUPPORT, SplineMap, SplineWeights,
+    Surface, SurfaceEval, SymmetricForm2,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, Motion2, SymmetricEnvelope, TENTH, Twist2, Vec2, Vector,
-    bernstein_product_over, bernstein_split_left, bernstein_split_right, classify, compare_exact, gauss_legendre,
-    larger_exact, same_parameter, sqrt,
+    ANGULAR_RESOLUTION, Box2, Cholesky, Comparison, LINEAR_RESOLUTION, Motion2, SymmetricEnvelope, TENTH, Twist2, Vec2,
+    Vector, bernstein_product_over, bernstein_split_left, bernstein_split_right, classify, compare_exact,
+    gauss_legendre, larger_exact, same_parameter, sqrt,
 };
+
+use pm_trace::{Module, map_slots};
 
 use super::region::PatchRegion;
 use super::{LargestChange, PatchMap};
@@ -503,6 +512,56 @@ struct Sample {
     linv: Option<[f64; 3]>,
 }
 
+/// The points of the quadrature that one item of a parallel phase of the solve takes at least, in whole elements: about
+/// a millisecond of work at about a microsecond per point and step, far above the cost of starting a thread for it,
+/// and few enough that the points of a grid make dozens of items that share the work evenly. Depends on the cost of a
+/// point and that of a thread.
+pub const STRAIN_ITEM_POINTS: usize = 1024;
+
+/// The points of the quadrature of the bent patches with their elements, the spans they lie in, and the items of the
+/// parallel phases: runs of whole elements.
+///
+/// Invariant: `elements` cover `samples` in their order, each sample once ([`elements`]); `items` cover `elements` in
+/// their order, each with at least [`STRAIN_ITEM_POINTS`] points but the last. Established by [`Quadrature::new`].
+struct Quadrature {
+    samples: Vec<Sample>,
+    elements: Vec<Element>,
+    items: Vec<std::ops::Range<usize>>,
+}
+
+impl Quadrature {
+    /// The quadrature of the points `samples` (made by [`samples`]) with the unknowns `unknowns` of `state`.
+    ///
+    /// # Cost
+    /// That of [`elements`].
+    fn new(problem: &Problem<'_>, state: &State, unknowns: &Unknowns, samples: Vec<Sample>) -> Quadrature {
+        let elements = elements(problem, state, unknowns, &samples);
+        let mut items = Vec::new();
+        let mut start = 0;
+        for (e, element) in elements.iter().enumerate() {
+            if element.samples.end - elements[start].samples.start >= STRAIN_ITEM_POINTS {
+                items.push(start..e + 1);
+                start = e + 1;
+            }
+        }
+        if start < elements.len() {
+            items.push(start..elements.len());
+        }
+        Quadrature {
+            samples,
+            elements,
+            items,
+        }
+    }
+
+    /// `f` of every item, in parallel ([`map_slots`]), in the order of the items: of its elements and their points.
+    fn map<R: Send>(&self, f: impl Fn(&[Element]) -> R + Sync) -> Vec<R> {
+        map_slots(Module::GeometricAlgorithms, &self.items, |range| {
+            f(&self.elements[range.clone()])
+        })
+    }
+}
+
 /// A point of a tie: per side its place in its parameters, the direction across the tie there in them, and how a bent
 /// side's map depends on its control points; σ = k + s₁ − s₀, the time of R from side 1 to side 0 there (s the time of
 /// a side that winds, else 0); the weight of the point along the tie, and the multipliers of its four conditions.
@@ -552,6 +611,101 @@ struct TieLinearization {
 /// derivatives of the surfaces per point of the quadrature on the patches, and a test of the boundary per part of a
 /// span it crosses; per round of the ties a solve; per cell on a patch a proof of det J.
 pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
+    let (mut state, mut levels) = started(problem);
+    state = solved(problem, state, &levels)?;
+    // The first refinement halves every span; each further one the columns and rows where a map still changed.
+    let mut marked: Vec<(Vec<bool>, Vec<bool>)> = levels
+        .iter()
+        .map(|l| (vec![true; l.columns.len()], vec![true; l.rows.len()]))
+        .collect();
+    loop {
+        let mut finer = state.clone();
+        for (p, spline) in finer.splines.iter_mut().enumerate() {
+            *spline = spline.refined_lines(&marked[p].0, &marked[p].1);
+            levels[p] = levels[p].refined(&marked[p].0, &marked[p].1);
+        }
+        let points: usize = finer.splines.iter().map(|s| s.points().len()).sum();
+        let deepest = levels
+            .iter()
+            .flat_map(|l| l.columns.iter().chain(&l.rows))
+            .copied()
+            .max()
+            .unwrap_or(0);
+        if points > STRAIN_MAX_POINTS || deepest > STRAIN_MAX_HALVINGS {
+            return Err(StrainError::NotComputed);
+        }
+        let finer = solved(problem, finer, &levels)?;
+        // The flat as solved before and after, at the knot nodes of the finer splines on the patches (R^s ∘ Ψ where a
+        // patch winds) and at the corners of the extents of the rigid components, compared after the motion of the
+        // plane that brings the new flat best onto the old: E does not see it, and the gauge fixes it through the
+        // grid, by control points that change with it.
+        let mut nodes: Vec<(usize, usize, usize)> = Vec::new();
+        let (mut before, mut after): (Vec<Vec2>, Vec<Vec2>) = (Vec::new(), Vec::new());
+        for (p, spline) in finer.splines.iter().enumerate() {
+            for (a, &u) in spline.us().iter().enumerate() {
+                for (b, &v) in spline.vs().iter().enumerate() {
+                    let uv = Vec2::new(u, v);
+                    if problem.bent[p].region.holds(uv) {
+                        nodes.push((p, a, b));
+                        before.push(flat_derivatives(problem, &state, p, uv)[0]);
+                        after.push(flat_derivatives(problem, &finer, p, uv)[0]);
+                    }
+                }
+            }
+        }
+        for (r, rigid) in problem.rigid.iter().enumerate() {
+            for corner in rigid.extent.corners() {
+                before.push(state.places[r].motion().apply(corner));
+                after.push(finer.places[r].motion().apply(corner));
+            }
+        }
+        // Points that span no direction (a single node) fix no turn: compared as they are.
+        let onto = Motion2::fitted(&after, &before).unwrap_or(Motion2::IDENTITY);
+        let mut converged = true;
+        for (p, levels) in levels.iter().enumerate() {
+            marked[p] = (vec![false; levels.columns.len()], vec![false; levels.rows.len()]);
+        }
+        for (k, &(p, a, b)) in nodes.iter().enumerate() {
+            let moved = (onto.apply(after[k]) - before[k]).length();
+            if compare_with(moved, LINEAR_RESOLUTION) == Comparison::Greater {
+                converged = false;
+                mark(&finer.splines[p], a, b, &mut marked[p]);
+            }
+        }
+        state = finer;
+        if converged {
+            break;
+        }
+    }
+    let maps = flat_maps(problem, &state);
+    let unknowns = Unknowns::of(problem, &state, false);
+    let mut largest = LargestChange::NONE;
+    for (p, bent) in problem.bent.iter().enumerate() {
+        if folds(&maps[p], bent.region, &unknowns.poles[p]) {
+            return Err(StrainError::Folds(p));
+        }
+        let samples = samples(p, bent, &state.splines[p], &levels[p])?;
+        largest = largest.with(largest_change(problem, &state, &samples));
+    }
+    Ok(Solution {
+        maps,
+        places: state.places.iter().map(Pivoted::motion).collect(),
+        turn: state.turn.exp(1.0),
+        largest,
+    })
+}
+
+/// The start of the solve of `problem` (step 4 of the module doc): per bent patch the spline on the lines of its
+/// start coarsened to about [`DEVELOPMENT_START_CELLS`] cells per direction through its start's points, placed, turned
+/// back by the twist where it winds, its pole rows one point; the rigid components at their places and R at its start;
+/// and per bent patch the levels of its first grid.
+///
+/// # Preconditions
+/// Those of [`solve`].
+///
+/// # Cost
+/// Per bent patch an evaluation of its start per control point.
+fn started(problem: &Problem<'_>) -> (State, Vec<Levels>) {
     assert!(!problem.bent.is_empty(), "a problem of least strain has a bent patch");
     let mut levels = Vec::with_capacity(problem.bent.len());
     let mut splines = Vec::with_capacity(problem.bent.len());
@@ -627,7 +781,7 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
         }
         splines[p] = spline.with_points(points);
     }
-    let mut state = State {
+    let state = State {
         splines,
         places: problem
             .rigid
@@ -636,87 +790,7 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
             .collect(),
         turn,
     };
-    state = solved(problem, state, &levels)?;
-    // The first refinement halves every span; each further one the columns and rows where a map still changed.
-    let mut marked: Vec<(Vec<bool>, Vec<bool>)> = levels
-        .iter()
-        .map(|l| (vec![true; l.columns.len()], vec![true; l.rows.len()]))
-        .collect();
-    loop {
-        let mut finer = state.clone();
-        for (p, spline) in finer.splines.iter_mut().enumerate() {
-            *spline = spline.refined_lines(&marked[p].0, &marked[p].1);
-            levels[p] = levels[p].refined(&marked[p].0, &marked[p].1);
-        }
-        let points: usize = finer.splines.iter().map(|s| s.points().len()).sum();
-        let deepest = levels
-            .iter()
-            .flat_map(|l| l.columns.iter().chain(&l.rows))
-            .copied()
-            .max()
-            .unwrap_or(0);
-        if points > STRAIN_MAX_POINTS || deepest > STRAIN_MAX_HALVINGS {
-            return Err(StrainError::NotComputed);
-        }
-        let finer = solved(problem, finer, &levels)?;
-        // The flat as solved before and after, at the knot nodes of the finer splines on the patches (R^s ∘ Ψ where a
-        // patch winds) and at the corners of the extents of the rigid components, compared after the motion of the
-        // plane that brings the new flat best onto the old: E does not see it, and the gauge fixes it through the
-        // grid, by control points that change with it.
-        let mut nodes: Vec<(usize, usize, usize)> = Vec::new();
-        let (mut before, mut after): (Vec<Vec2>, Vec<Vec2>) = (Vec::new(), Vec::new());
-        for (p, spline) in finer.splines.iter().enumerate() {
-            for (a, &u) in spline.us().iter().enumerate() {
-                for (b, &v) in spline.vs().iter().enumerate() {
-                    let uv = Vec2::new(u, v);
-                    if problem.bent[p].region.holds(uv) {
-                        nodes.push((p, a, b));
-                        before.push(flat_derivatives(problem, &state, p, uv)[0]);
-                        after.push(flat_derivatives(problem, &finer, p, uv)[0]);
-                    }
-                }
-            }
-        }
-        for (r, rigid) in problem.rigid.iter().enumerate() {
-            for corner in rigid.extent.corners() {
-                before.push(state.places[r].motion().apply(corner));
-                after.push(finer.places[r].motion().apply(corner));
-            }
-        }
-        // Points that span no direction (a single node) fix no turn: compared as they are.
-        let onto = Motion2::fitted(&after, &before).unwrap_or(Motion2::IDENTITY);
-        let mut converged = true;
-        for (p, levels) in levels.iter().enumerate() {
-            marked[p] = (vec![false; levels.columns.len()], vec![false; levels.rows.len()]);
-        }
-        for (k, &(p, a, b)) in nodes.iter().enumerate() {
-            let moved = (onto.apply(after[k]) - before[k]).length();
-            if compare_with(moved, LINEAR_RESOLUTION) == Comparison::Greater {
-                converged = false;
-                mark(&finer.splines[p], a, b, &mut marked[p]);
-            }
-        }
-        state = finer;
-        if converged {
-            break;
-        }
-    }
-    let maps = flat_maps(problem, &state);
-    let unknowns = Unknowns::of(problem, &state, false);
-    let mut largest = LargestChange::NONE;
-    for (p, bent) in problem.bent.iter().enumerate() {
-        if folds(&maps[p], bent.region, &unknowns.poles[p]) {
-            return Err(StrainError::Folds(p));
-        }
-        let samples = samples(p, bent, &state.splines[p], &levels[p])?;
-        largest = largest.with(largest_change(problem, &state, &unknowns, &samples));
-    }
-    Ok(Solution {
-        maps,
-        places: state.places.iter().map(Pivoted::motion).collect(),
-        turn: state.turn.exp(1.0),
-        largest,
-    })
+    (state, levels)
 }
 
 /// The point and the derivatives by u, by v and by u and v of the map of bent patch `p` of `state` at `uv`, in the plane
@@ -908,64 +982,75 @@ fn samples(p: usize, bent: &Bent<'_>, spline: &SplineMap, levels: &Levels) -> Re
     let region = bent.region;
     let (cell_rule, part_rule) = (rule(STRAIN_RULE_POINTS), rule(PART_RULE_POINTS));
     let (us, vs) = (spline.us(), spline.vs());
-    let mut found = Vec::new();
-    // Parts with the halvings still allowed in u and in v, and whether a part is a whole span.
-    let mut parts: Vec<(Box2, u32, u32, bool)> = Vec::new();
-    for i in 0..us.len() - 1 {
-        for j in 0..vs.len() - 1 {
-            let span = Box2::new(Vec2::new(us[i], vs[j]), Vec2::new(us[i + 1], vs[j + 1]));
-            let halvings = |level: u32| BOUNDARY_HALVINGS.saturating_sub(level).max(SPAN_HALVINGS);
-            parts.push((span, halvings(levels.columns[i]), halvings(levels.rows[j]), true));
-            while let Some((part, in_u, in_v, whole)) = parts.pop() {
-                let size = part.max - part.min;
-                if region.crosses(&part) {
-                    let middle = part.center();
-                    match (in_u > 0, in_v > 0) {
-                        (true, true) => parts.extend(part.quarters().map(|q| (q, in_u - 1, in_v - 1, false))),
-                        (true, false) => {
-                            let (a, b) = part.split(0, middle.x);
-                            parts.extend([(a, in_u - 1, 0, false), (b, in_u - 1, 0, false)]);
-                        }
-                        (false, true) => {
-                            let (a, b) = part.split(1, middle.y);
-                            parts.extend([(a, 0, in_v - 1, false), (b, 0, in_v - 1, false)]);
-                        }
-                        (false, false) => {
-                            // The piece of the patch in the part at its centroid, the rest beyond it at its own.
-                            let all = size.x * size.y;
-                            let (on, centroid) = region.clipped(&part);
-                            let beyond = all - on;
-                            let positive = |area: f64| {
-                                compare_exact(area, 0.0, "an area of a piece of a part, zero where it is empty")
-                                    == Ordering::Greater
-                            };
-                            // A centroid of a piece of the part lies in it; one computed beyond is rounding, most
-                            // of all that of a remnant whose area is a difference of nearly equal ones.
-                            if positive(on) {
-                                found.push(on_patch(p, bent.surface, spline, part.held(centroid), on)?);
+    // The columns of spans one item of a parallel phase each, their points in the order of the spans.
+    let columns: Vec<usize> = (0..us.len() - 1).collect();
+    let by_column = map_slots(
+        Module::GeometricAlgorithms,
+        &columns,
+        |&i| -> Result<Vec<Sample>, StrainError> {
+            let mut found = Vec::new();
+            // Parts with the halvings still allowed in u and in v, and whether a part is a whole span.
+            let mut parts: Vec<(Box2, u32, u32, bool)> = Vec::new();
+            for j in 0..vs.len() - 1 {
+                let span = Box2::new(Vec2::new(us[i], vs[j]), Vec2::new(us[i + 1], vs[j + 1]));
+                let halvings = |level: u32| BOUNDARY_HALVINGS.saturating_sub(level).max(SPAN_HALVINGS);
+                parts.push((span, halvings(levels.columns[i]), halvings(levels.rows[j]), true));
+                while let Some((part, in_u, in_v, whole)) = parts.pop() {
+                    let size = part.max - part.min;
+                    if region.crosses(&part) {
+                        let middle = part.center();
+                        match (in_u > 0, in_v > 0) {
+                            (true, true) => parts.extend(part.quarters().map(|q| (q, in_u - 1, in_v - 1, false))),
+                            (true, false) => {
+                                let (a, b) = part.split(0, middle.x);
+                                parts.extend([(a, in_u - 1, 0, false), (b, in_u - 1, 0, false)]);
                             }
-                            if positive(beyond) {
-                                let rest = (middle * all - centroid * on) * (1.0 / beyond);
-                                found.push(continued(p, spline, part.held(rest), beyond));
+                            (false, true) => {
+                                let (a, b) = part.split(1, middle.y);
+                                parts.extend([(a, 0, in_v - 1, false), (b, 0, in_v - 1, false)]);
+                            }
+                            (false, false) => {
+                                // The piece of the patch in the part at its centroid, the rest beyond it at its own.
+                                let all = size.x * size.y;
+                                let (on, centroid) = region.clipped(&part);
+                                let beyond = all - on;
+                                let positive = |area: f64| {
+                                    compare_exact(area, 0.0, "an area of a piece of a part, zero where it is empty")
+                                        == Ordering::Greater
+                                };
+                                // A centroid of a piece of the part lies in it; one computed beyond is rounding, most
+                                // of all that of a remnant whose area is a difference of nearly equal ones.
+                                if positive(on) {
+                                    found.push(on_patch(p, bent.surface, spline, part.held(centroid), on)?);
+                                }
+                                if positive(beyond) {
+                                    let rest = (middle * all - centroid * on) * (1.0 / beyond);
+                                    found.push(continued(p, spline, part.held(rest), beyond));
+                                }
                             }
                         }
+                        continue;
                     }
-                    continue;
-                }
-                let inside = region.holds(part.center());
-                let points = if whole { &cell_rule } else { &part_rule };
-                for &(a, wa) in points {
-                    for &(b, wb) in points {
-                        let (uv, area) = (part.min + Vec2::new(a * size.x, b * size.y), wa * wb * size.x * size.y);
-                        found.push(if inside {
-                            on_patch(p, bent.surface, spline, uv, area)?
-                        } else {
-                            continued(p, spline, uv, area)
-                        });
+                    let inside = region.holds(part.center());
+                    let points = if whole { &cell_rule } else { &part_rule };
+                    for &(a, wa) in points {
+                        for &(b, wb) in points {
+                            let (uv, area) = (part.min + Vec2::new(a * size.x, b * size.y), wa * wb * size.x * size.y);
+                            found.push(if inside {
+                                on_patch(p, bent.surface, spline, uv, area)?
+                            } else {
+                                continued(p, spline, uv, area)
+                            });
+                        }
                     }
                 }
             }
-        }
+            Ok(found)
+        },
+    );
+    let mut found = Vec::new();
+    for column in by_column {
+        found.extend(column?);
     }
     // The continuation beyond the patch weighs [`STRAIN_BEYOND_WEIGHT`] per share of the area of the patch.
     let patch_area: f64 = found.iter().filter(|s| s.linv.is_some()).map(|s| s.area).sum();
@@ -1020,13 +1105,12 @@ fn continued(p: usize, spline: &SplineMap, uv: Vec2, area: f64) -> Sample {
 }
 
 /// The control points of `spline` that act through the weights `w`, by their offset in u and v, with their index.
-fn acting(spline: &SplineMap, w: &SplineWeights) -> impl Iterator<Item = (usize, usize, usize)> {
+fn acting<'s>(spline: &'s SplineMap, w: &SplineWeights) -> impl Iterator<Item = (usize, usize, usize)> + 's {
     let (i0, j0) = w.first;
-    let indices: Vec<(usize, usize, usize)> = (0..4)
-        .flat_map(|a| (0..4).map(move |b| (a, b)))
-        .map(|(a, b)| (a, b, spline.index(i0 + a, j0 + b)))
-        .collect();
-    indices.into_iter()
+    (0..SPAN_POINTS).map(move |k| {
+        let (a, b) = (k / SPLINE_MAP_SUPPORT, k % SPLINE_MAP_SUPPORT);
+        (a, b, spline.index(i0 + a, j0 + b))
+    })
 }
 
 /// The point and the derivatives by u and v of `spline` through the weights `w`.
@@ -1064,88 +1148,19 @@ fn in_map(turn: Twist2, mirrored: bool) -> Twist2 {
     if mirrored { turn.mirrored() } else { turn }
 }
 
-/// The derivatives of the map of a bent patch at a point of its quadrature: A along u and B along v, in the plane of the
-/// map before R^s turns them (which JᵀJ does not see), and how they depend on the unknowns. They are linear in the
-/// control points; where the patch winds, the one along its period has the term (ω ⊥Ψ + v) / P of the twist, which
-/// with R solved is linear in its velocity and bilinear in its angle and the control points.
-#[derive(Default)]
-struct Derivatives {
-    /// A and B.
-    along: [Vec2; 2],
-    /// Per unknown that acts: its index, ∂A and ∂B; the coordinates of the control points first, x and y in turn.
-    first: Vec<(usize, Vec2, Vec2)>,
-    /// With R solved on a patch that winds: the index of the angle of R and the axis of the period.
-    angle: Option<(usize, usize)>,
-    /// With R solved on a patch that winds: per coordinate of a control point its index and the second derivative by the
-    /// angle of R and it of the derivative along the period.
-    mixed: Vec<(usize, Vec2)>,
-}
-
-/// A and B of bent patch `sample.patch` at the point `sample` for `state` ([`Derivatives`]), with their derivatives by
-/// the unknowns where `tracked`, in `found`, whose lists it clears first and so reuses.
-fn derivatives_at(
-    problem: &Problem<'_>,
-    state: &State,
-    unknowns: &Unknowns,
-    sample: &Sample,
-    tracked: bool,
-    found: &mut Derivatives,
-) {
+/// Ψ and the derivatives A along u and B along v of the map of bent patch `sample.patch` at the point `sample` for
+/// `state`, in the plane of the map before R^s turns them (which JᵀJ does not see): where the patch winds, the one along
+/// its period with the term (ω ⊥Ψ + v) / P of the twist.
+fn along_at(problem: &Problem<'_>, state: &State, sample: &Sample) -> (Vec2, [Vec2; 2]) {
     let p = sample.patch;
-    let (spline, bent) = (&state.splines[p], &problem.bent[p]);
-    let [psi, du, dv] = evaluated(spline, &sample.weights);
+    let [psi, du, dv] = evaluated(&state.splines[p], &sample.weights);
     let mut along = [du, dv];
-    // The twist in the plane of the map, and its term along the period with the share of each control point in it.
-    let winding = bent.window.map(|w| (w, in_map(state.turn, bent.mirrored)));
-    if let Some((w, twist)) = winding {
+    let bent = &problem.bent[p];
+    if let Some(w) = bent.window {
+        let twist = in_map(state.turn, bent.mirrored);
         along[w.axis] = along[w.axis] + (psi.perpendicular() * twist.angle() + twist.velocity()) * (1.0 / w.period);
     }
-    found.along = along;
-    found.first.clear();
-    found.mixed.clear();
-    found.angle = None;
-    if !tracked {
-        return;
-    }
-    let free = unknowns.turn.filter(|_| winding.is_some());
-    for (a, b, k) in acting(spline, &sample.weights) {
-        let w = &sample.weights.values[a][b];
-        for (component, unit) in [Vec2::X, Vec2::Y].into_iter().enumerate() {
-            let index = unknowns.of_point(p, k, component);
-            let mut d = [unit * w[1], unit * w[2]];
-            if let Some((winding, twist)) = winding {
-                let share = unit.perpendicular() * (w[0] / winding.period);
-                d[winding.axis] = d[winding.axis] + share * twist.angle();
-                if free.is_some() {
-                    found.mixed.push((index, share));
-                }
-            }
-            // On a pole row several control points are one unknown: their derivatives add.
-            match found.first.iter_mut().find(|(u, _, _)| *u == index) {
-                Some((_, a, b)) => {
-                    *a = *a + d[0];
-                    *b = *b + d[1];
-                }
-                None => found.first.push((index, d[0], d[1])),
-            }
-        }
-    }
-    if let (Some(t), Some((winding, _))) = (free, winding) {
-        // The twist of the flat: mirrored in the map, its angle and the y of its velocity change their sign.
-        let sign = if bent.mirrored { -1.0 } else { 1.0 };
-        for (offset, by) in [psi.perpendicular() * sign, Vec2::X, Vec2::Y * sign]
-            .into_iter()
-            .enumerate()
-        {
-            let mut d = [Vec2::ZERO; 2];
-            d[winding.axis] = by * (1.0 / winding.period);
-            found.first.push((t + offset, d[0], d[1]));
-        }
-        for (_, share) in &mut found.mixed {
-            *share = *share * sign;
-        }
-        found.angle = Some((t, winding.axis));
-    }
+    (psi, along)
 }
 
 /// The weights of a control point in the second derivatives of the map scaled by the extent of the patch `extent` =
@@ -1164,47 +1179,24 @@ fn extent_of(bent: &Bent<'_>) -> Vec2 {
     bounds.max - bounds.min
 }
 
-/// The residuals of the point `sample` of a bent patch for `state` (step 1 of the module doc), and with `rows` the
-/// derivatives of them by every unknown that acts, appended there. On the patch they are s/2 (M₁₁ − 1, √2 M₁₂,
-/// M₂₂ − 1) of the derivatives A and B ([`derivatives_at`]); beyond it the second derivatives of the spline, linear in
-/// its control points.
-fn sample_residuals(
-    problem: &Problem<'_>,
-    state: &State,
-    unknowns: &Unknowns,
-    sample: &Sample,
-    rows: Option<&mut Vec<(usize, Residuals)>>,
-) -> Residuals {
-    let Some(linv) = sample.linv else {
-        return continuation(problem, state, unknowns, sample, rows);
-    };
-    let mut derivatives = Derivatives::default();
-    derivatives_at(problem, state, unknowns, sample, rows.is_some(), &mut derivatives);
-    strain_residuals(linv, sample.scale, &derivatives, rows)
+/// The residuals of the point `sample` of a bent patch for `state` (step 1 of the module doc): on the patch s/2
+/// (M₁₁ − 1, √2 M₁₂, M₂₂ − 1) of the derivatives A and B ([`along_at`]); beyond it the second derivatives of the
+/// spline ([`continuation`]).
+fn sample_residuals(problem: &Problem<'_>, state: &State, sample: &Sample) -> Residuals {
+    match sample.linv {
+        Some(linv) => strain_residuals(linv, sample.scale, along_at(problem, state, sample).1),
+        None => continuation(problem, state, sample),
+    }
 }
 
 /// The residuals s/2 (M₁₁ − 1, √2 M₁₂, M₂₂ − 1) of a point of a bent patch with L⁻¹ `linv`, the factor s = `scale` and
-/// the derivatives `derivatives`, and with `rows` their derivatives by the unknowns that act, appended there.
-fn strain_residuals(
-    linv: [f64; 3],
-    scale: f64,
-    derivatives: &Derivatives,
-    rows: Option<&mut Vec<(usize, Residuals)>>,
-) -> Residuals {
-    let [a, b] = derivatives.along;
-    let m = metric(linv, products(derivatives.along));
+/// the derivatives `along` = (A, B).
+fn strain_residuals(linv: [f64; 3], scale: f64, along: [Vec2; 2]) -> Residuals {
+    let m = metric(linv, products(along));
     let half = scale / 2.0;
-    let root = std::f64::consts::SQRT_2;
-    if let Some(rows) = rows {
-        for &(index, da, db) in &derivatives.first {
-            // C is quadratic in A and B: its derivative 2 A·∂A, A·∂B + B·∂A, 2 B·∂B.
-            let dm = metric(linv, [2.0 * a.dot(da), a.dot(db) + b.dot(da), 2.0 * b.dot(db)]);
-            rows.push((index, [half * dm[0], half * root * dm[1], half * dm[2], 0.0, 0.0, 0.0]));
-        }
-    }
     [
         half * (m[0] - 1.0),
-        half * root * m[1],
+        half * std::f64::consts::SQRT_2 * m[1],
         half * (m[2] - 1.0),
         0.0,
         0.0,
@@ -1213,14 +1205,8 @@ fn strain_residuals(
 }
 
 /// The residuals of the point `sample` beyond a bent patch (step 1 of the module doc): the second derivatives of its
-/// spline scaled to lengths, per component; with `rows` their derivatives by the control points, appended there.
-fn continuation(
-    problem: &Problem<'_>,
-    state: &State,
-    unknowns: &Unknowns,
-    sample: &Sample,
-    rows: Option<&mut Vec<(usize, Residuals)>>,
-) -> Residuals {
+/// spline scaled to lengths, per component.
+fn continuation(problem: &Problem<'_>, state: &State, sample: &Sample) -> Residuals {
     let p = sample.patch;
     let spline = &state.splines[p];
     let extent = extent_of(&problem.bent[p]);
@@ -1235,26 +1221,6 @@ fn continuation(
             *slot = *slot + point * w;
         }
     }
-    if let Some(rows) = rows {
-        for (a, b, at) in acting(spline, &sample.weights) {
-            let w = bending_weights(&sample.weights.values[a][b], extent).map(|x| s * x);
-            for (component, row) in [[w[0], w[1], w[2], 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, w[0], w[1], w[2]]]
-                .into_iter()
-                .enumerate()
-            {
-                let index = unknowns.of_point(p, at, component);
-                // On a pole row several control points are one unknown: their derivatives add.
-                match rows.iter_mut().find(|(u, _)| *u == index) {
-                    Some((_, sum)) => {
-                        for (s, r) in sum.iter_mut().zip(row) {
-                            *s += r;
-                        }
-                    }
-                    None => rows.push((index, row)),
-                }
-            }
-        }
-    }
     [
         s * bend[0].x,
         s * bend[1].x,
@@ -1265,6 +1231,349 @@ fn continuation(
     ]
 }
 
+/// The control points that act on a knot span of a spline map: [`SPLINE_MAP_SUPPORT`] in each direction.
+const SPAN_POINTS: usize = SPLINE_MAP_SUPPORT * SPLINE_MAP_SUPPORT;
+
+/// The unknowns that act on the points of a knot span at most: the two coordinates of every control point that acts
+/// on it, and where R is solved on a patch that winds, its angle and the two coordinates of its velocity.
+const ELEMENT_SLOTS: usize = 2 * SPAN_POINTS + 3;
+
+/// A knot span of a bent patch with the points of its quadrature that lie in it, the element of the assembly: the
+/// points of a span depend on the same unknowns, so their parts of Newton's equations add into one dense block over
+/// them ([`element_equations`]), which is added to the equations once.
+///
+/// Invariant: every sample of `samples` lies on patch `patch` and acts through the control points of the span whose
+/// first control point is `first`; `slots` holds each unknown that acts on them once, the coordinates x and y of a
+/// control point in turn, the twist after them; `point_slot[4a + b]` is the slot of the x coordinate of the control
+/// point at the offset (a, b), control points of a pole row sharing theirs. Established by [`elements`].
+///
+/// # Cost
+/// 8 bytes per unknown that acts and per control point of the span, about 400 bytes.
+struct Element {
+    patch: usize,
+    samples: std::ops::Range<usize>,
+    slots: Vec<usize>,
+    point_slot: [usize; SPAN_POINTS],
+    /// The control points of the span, counted once, which take the first slots.
+    points: usize,
+    /// The slot of the angle of R where it is solved on a patch that winds, its velocity in the two slots after it.
+    twist: Option<usize>,
+}
+
+/// The elements of the points `samples` of the quadrature (made by [`samples`], span by span) with the unknowns
+/// `unknowns` of `state`: each run of points that act through the same span.
+///
+/// # Cost
+/// O(samples), and per element its 16 control points against each other.
+fn elements(problem: &Problem<'_>, state: &State, unknowns: &Unknowns, samples: &[Sample]) -> Vec<Element> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    while start < samples.len() {
+        let (patch, first) = (samples[start].patch, samples[start].weights.first);
+        let end = start
+            + samples[start..]
+                .iter()
+                .take_while(|s| s.patch == patch && s.weights.first == first)
+                .count();
+        let spline = &state.splines[patch];
+        let mut slots: Vec<usize> = Vec::with_capacity(ELEMENT_SLOTS);
+        let mut point_slot = [0; SPAN_POINTS];
+        for (k, (_, _, at)) in acting(spline, &samples[start].weights).enumerate() {
+            let x = unknowns.of_point(patch, at, 0);
+            point_slot[k] = match slots.iter().position(|&u| u == x) {
+                Some(slot) => slot,
+                None => {
+                    slots.extend([x, x + 1]);
+                    slots.len() - 2
+                }
+            };
+        }
+        let points = slots.len() / 2;
+        let twist = unknowns.turn.filter(|_| problem.bent[patch].window.is_some()).map(|t| {
+            slots.extend([t, t + 1, t + 2]);
+            2 * points
+        });
+        found.push(Element {
+            patch,
+            samples: start..end,
+            slots,
+            point_slot,
+            points,
+            twist,
+        });
+        start = end;
+    }
+    found
+}
+
+/// The part of Newton's equations of the points of one element, by its slots ([`Element`]).
+///
+/// Invariant: `normal` holds the lower triangle of H row by row, the entry of the slots (s, t), t ≤ s, at
+/// s (s + 1) / 2 + t; `gradient` Jᵀr and `squares` the diagonal of JᵀJ by slot.
+///
+/// # Cost
+/// About 5.4 KB, kept on the stack of the assembly and reused from element to element.
+struct ElementEquations {
+    normal: [f64; ELEMENT_SLOTS * (ELEMENT_SLOTS + 1) / 2],
+    gradient: [f64; ELEMENT_SLOTS],
+    squares: [f64; ELEMENT_SLOTS],
+}
+
+impl ElementEquations {
+    /// The equations of no point.
+    fn zero() -> ElementEquations {
+        ElementEquations {
+            normal: [0.0; ELEMENT_SLOTS * (ELEMENT_SLOTS + 1) / 2],
+            gradient: [0.0; ELEMENT_SLOTS],
+            squares: [0.0; ELEMENT_SLOTS],
+        }
+    }
+
+    /// The place in `normal` of the slots (s, t), t ≤ s.
+    fn at(s: usize, t: usize) -> usize {
+        s * (s + 1) / 2 + t
+    }
+}
+
+/// The part of Newton's equations H δ = −Jᵀr of the points of `element` at `state` (step 3 of the module doc), H = JᵀJ
+/// and, of the strain, Σ rₖ ∇²rₖ, by the slots of the element, into `found`, which it sets to zero first; without
+/// `hessian` only Jᵀr, H and the diagonal of JᵀJ left at zero.
+///
+/// The derivatives A and B of the map are linear in the control points: by the coordinate c of a control point whose
+/// weights in the point and in its derivatives are (n₀, n_u, n_v), ∂A = n_u e_c and ∂B = n_v e_c, and where the patch
+/// winds the term of the twist adds n₀ ⊥e_c ω / P along the period. So every row of J at a point is Σ_α n_α ρ_{c,α},
+/// with ρ_{c,α} the change of the residuals for the change of A and B by a unit weight α of coordinate c, and the
+/// second derivatives of C = (A·A, A·B, B·B) by two coordinates are bilinear in their weights as well: the entry of H
+/// of two coordinates is nᵀ Q_{cd} n′, with Q_{cd} = (ρ_{c,α}·ρ_{d,β} + γ·∂²C_{cα,dβ}) a 3 × 3 matrix per point and pair
+/// of coordinates, γ the factors of the residuals in M. Control points of a pole row, one unknown, add their weights.
+/// The twist's own unknowns, the angle ω and the velocity v of R, act through explicit derivatives, and with the
+/// control points also through the second derivative of A by ω and a coordinate, n₀ ⊥e_c / P. Beyond the patch the
+/// residuals are the second derivatives of the spline, linear in the control points of one coordinate each.
+///
+/// # Cost
+/// Per point on the patch about 3 multiplications per pair of the unknowns that act, about 1,600 for a span of 16
+/// control points; beyond it a third of that; without `hessian` a few per unknown. No allocation.
+fn element_equations(
+    problem: &Problem<'_>,
+    state: &State,
+    samples: &[Sample],
+    element: &Element,
+    hessian: bool,
+    found: &mut ElementEquations,
+) {
+    let slots = element.slots.len();
+    let points = element.points;
+    let bent = &problem.bent[element.patch];
+    let extent = extent_of(bent);
+    let winding = bent.window.map(|w| (w, in_map(state.turn, bent.mirrored)));
+    // The twist of the flat: mirrored in the map, its angle and the y of its velocity change their sign.
+    let sign = if bent.mirrored { -1.0 } else { 1.0 };
+    let root = std::f64::consts::SQRT_2;
+    found.normal[..ElementEquations::at(slots, 0)].fill(0.0);
+    found.gradient[..slots].fill(0.0);
+    found.squares[..slots].fill(0.0);
+    let units = [Vec2::X, Vec2::Y];
+    for sample in &samples[element.samples.clone()] {
+        // The weights of the control points, those of a pole row added: (n, n_u, n_v, n_uv, n_uu, n_vv).
+        let mut n = [[0.0; 6]; SPAN_POINTS];
+        for (k, &slot) in element.point_slot.iter().enumerate() {
+            let w = &sample.weights.values[k / SPLINE_MAP_SUPPORT][k % SPLINE_MAP_SUPPORT];
+            for (sum, x) in n[slot / 2].iter_mut().zip(w) {
+                *sum += x;
+            }
+        }
+        let Some(linv) = sample.linv else {
+            // Beyond the patch: per coordinate the scaled second derivatives, the residuals of that coordinate.
+            let r = continuation(problem, state, sample);
+            let mut bends = [[0.0; 3]; SPAN_POINTS];
+            for (bend, w) in bends.iter_mut().zip(&n[..points]) {
+                *bend = bending_weights(w, extent).map(|x| sample.scale * x);
+            }
+            let dot = |a: &[f64; 3], b: &[f64]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            for s in 0..2 * points {
+                let (m, c) = (s / 2, s % 2);
+                found.gradient[s] += dot(&bends[m], &r[3 * c..3 * c + 3]);
+                if !hessian {
+                    continue;
+                }
+                found.squares[s] += dot(&bends[m], &bends[m]);
+                for t in (c..=s).step_by(2) {
+                    found.normal[ElementEquations::at(s, t)] += dot(&bends[m], &bends[t / 2]);
+                }
+            }
+            continue;
+        };
+        let (psi, along) = along_at(problem, state, sample);
+        let [a, b] = along;
+        let r = strain_residuals(linv, sample.scale, along);
+        let half = sample.scale / 2.0;
+        // The change of the residuals for the changes `da` of A and `db` of B.
+        let row = |da: Vec2, db: Vec2| -> [f64; 3] {
+            let dm = metric(linv, [2.0 * a.dot(da), a.dot(db) + b.dot(da), 2.0 * b.dot(db)]);
+            [half * dm[0], half * root * dm[1], half * dm[2]]
+        };
+        // Σ rₖ ∇²rₖ = γ · ∂²C: each residual is s/2 times an entry of M (√2 s/2 for the mixed one), M linear in C.
+        let gamma = {
+            let [p, q, rr] = linv;
+            let f = [r[0] * half, r[1] * root * half, r[2] * half];
+            [
+                f[0] * p * p + f[1] * p * q + f[2] * q * q,
+                f[1] * p * rr + 2.0 * f[2] * q * rr,
+                f[2] * rr * rr,
+            ]
+        };
+        // γ · ∂²C of the changes (da, db) and (da2, db2) of A and B.
+        let curvature = |(da, db): (Vec2, Vec2), (da2, db2): (Vec2, Vec2)| {
+            gamma[0] * 2.0 * da.dot(da2) + gamma[1] * (da.dot(db2) + da2.dot(db)) + gamma[2] * 2.0 * db.dot(db2)
+        };
+        // The changes of A and B per unit weight (n, n_u, n_v) of coordinate c.
+        let changes = |c: usize| -> [(Vec2, Vec2); 3] {
+            let unit = units[c];
+            let mut turned = (Vec2::ZERO, Vec2::ZERO);
+            if let Some((w, twist)) = winding {
+                let share = unit.perpendicular() * (twist.angle() / w.period);
+                if w.axis == 0 {
+                    turned.0 = share;
+                } else {
+                    turned.1 = share;
+                }
+            }
+            [turned, (unit, Vec2::ZERO), (Vec2::ZERO, unit)]
+        };
+        let change = [changes(0), changes(1)];
+        let rho: [[[f64; 3]; 3]; 2] = change.map(|by| by.map(|(da, db)| row(da, db)));
+        let dot = |x: &[f64; 3], y: &[f64; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+        let weights = |m: usize| [n[m][0], n[m][1], n[m][2]];
+        let r3 = [r[0], r[1], r[2]];
+        // Where R is solved on a patch that winds: its unknowns, the angle and the velocity's x and y, each acting
+        // along the period, with their changes of A and B and their rows.
+        let twist = element.twist.zip(winding).map(|(t0, (w, _))| {
+            let along_period = move |by: Vec2| {
+                let d = by * (1.0 / w.period);
+                if w.axis == 0 { (d, Vec2::ZERO) } else { (Vec2::ZERO, d) }
+            };
+            let changes = [
+                along_period(psi.perpendicular() * sign),
+                along_period(Vec2::X),
+                along_period(Vec2::Y * sign),
+            ];
+            (t0, along_period, changes, changes.map(|(da, db)| row(da, db)))
+        });
+        if !hessian {
+            for s in 0..2 * points {
+                let nm = weights(s / 2);
+                found.gradient[s] += (0..3)
+                    .map(|alpha| nm[alpha] * dot(&rho[s % 2][alpha], &r3))
+                    .sum::<f64>();
+            }
+            if let Some((t0, _, _, rows)) = twist {
+                for (i, row_i) in rows.iter().enumerate() {
+                    found.gradient[t0 + i] += dot(row_i, &r3);
+                }
+            }
+            continue;
+        }
+        // Q_{cd}[α][β] for c ≥ d, and of JᵀJ alone on the diagonal blocks for the squares.
+        let mut q = [[[[0.0; 3]; 3]; 2]; 2];
+        let mut jj = [[[0.0; 3]; 3]; 2];
+        for c in 0..2 {
+            for d in 0..=c {
+                for alpha in 0..3 {
+                    for beta in 0..3 {
+                        let product = dot(&rho[c][alpha], &rho[d][beta]);
+                        q[c][d][alpha][beta] = product + curvature(change[c][alpha], change[d][beta]);
+                        if c == d {
+                            jj[c][alpha][beta] = product;
+                        }
+                    }
+                }
+            }
+        }
+        // The rows of the control points: u_{m,c,d} = n_mᵀ Q_{cd}, with Q_{cd} for d > c the transpose of Q_{dc}.
+        for s in 0..2 * points {
+            let (m, c) = (s / 2, s % 2);
+            let nm = weights(m);
+            let mut u = [[0.0; 3]; 2];
+            for (d, ud) in u.iter_mut().enumerate() {
+                for (beta, x) in ud.iter_mut().enumerate() {
+                    *x = (0..3)
+                        .map(|alpha| {
+                            nm[alpha]
+                                * if d <= c {
+                                    q[c][d][alpha][beta]
+                                } else {
+                                    q[d][c][beta][alpha]
+                                }
+                        })
+                        .sum();
+                }
+            }
+            for t in 0..=s {
+                found.normal[ElementEquations::at(s, t)] += dot(&u[t % 2], &weights(t / 2));
+            }
+            found.gradient[s] += (0..3).map(|alpha| nm[alpha] * dot(&rho[c][alpha], &r3)).sum::<f64>();
+            found.squares[s] += (0..3)
+                .map(|alpha| nm[alpha] * (0..3).map(|beta| jj[c][alpha][beta] * nm[beta]).sum::<f64>())
+                .sum::<f64>();
+        }
+        let Some((t0, along_period, twist_changes, twist_rows)) = twist else {
+            continue;
+        };
+        for (i, (&by, row_i)) in twist_changes.iter().zip(&twist_rows).enumerate() {
+            let s = t0 + i;
+            for t in 0..2 * points {
+                let (k, d) = (t / 2, t % 2);
+                let nk = weights(k);
+                let mut value: f64 = (0..3)
+                    .map(|beta| nk[beta] * (dot(row_i, &rho[d][beta]) + curvature(by, change[d][beta])))
+                    .sum();
+                if i == 0 {
+                    // The second derivative of A along the period by the angle and the coordinate: n ⊥e_d / P,
+                    // mirrored with the angle.
+                    let mixed = along_period(units[d].perpendicular() * sign);
+                    value += nk[0] * curvature((along[0], along[1]), mixed);
+                }
+                found.normal[ElementEquations::at(s, t)] += value;
+            }
+            for (j, (&by2, row_j)) in twist_changes.iter().zip(&twist_rows).enumerate().take(i + 1) {
+                found.normal[ElementEquations::at(s, t0 + j)] += dot(row_i, row_j) + curvature(by, by2);
+            }
+            found.gradient[s] += dot(row_i, &r3);
+            found.squares[s] += dot(row_i, row_i);
+        }
+    }
+}
+
+/// Adds the equations `local` of `element` to H in `normal`, Jᵀr in `gradient` and the diagonal of JᵀJ in `squares`,
+/// leaving out the unknowns `held`.
+fn scatter(
+    element: &Element,
+    local: &ElementEquations,
+    held: &dyn Fn(usize) -> bool,
+    normal: &mut SymmetricEnvelope,
+    gradient: &mut [f64],
+    squares: &mut [f64],
+) {
+    let mut kept = [false; ELEMENT_SLOTS];
+    for (keep, &x) in kept.iter_mut().zip(&element.slots) {
+        *keep = !held(x);
+    }
+    for (s, &x) in element.slots.iter().enumerate() {
+        if !kept[s] {
+            continue;
+        }
+        gradient[x] += local.gradient[s];
+        squares[x] += local.squares[s];
+        for (t, &y) in element.slots[..=s].iter().enumerate() {
+            if !kept[t] {
+                continue;
+            }
+            // The slots hold distinct unknowns: each pair once.
+            let (hi, lo) = if x >= y { (x, y) } else { (y, x) };
+            normal.add(hi, lo, local.normal[ElementEquations::at(s, t)]);
+        }
+    }
+}
 /// The points of the ties of `problem` for `state` (step 2 of the module doc): per tie, the parts of its range between
 /// the knot lines of the bent splines of its sides that it crosses, at least two, each with [`STRAIN_RULE_POINTS`]
 /// Gauss points; their weights the length along the tie in space, their lever the size of the flat.
@@ -1586,11 +1895,23 @@ fn tie_misses(problem: &Problem<'_>, state: &State, unknowns: &Unknowns, point: 
 }
 
 /// E of `state` over `samples` and `ties`: the sum of the squares of the residuals.
-fn energy(problem: &Problem<'_>, state: &State, unknowns: &Unknowns, samples: &[Sample], ties: &[TiePoint]) -> f64 {
+fn energy(
+    problem: &Problem<'_>,
+    state: &State,
+    unknowns: &Unknowns,
+    quadrature: &Quadrature,
+    ties: &[TiePoint],
+) -> f64 {
     let squares = |r: Residuals| r.iter().map(|x| x * x).sum::<f64>();
-    let strain: f64 = samples
-        .iter()
-        .map(|s| squares(sample_residuals(problem, state, unknowns, s, None)))
+    let strain: f64 = quadrature
+        .map(|elements| {
+            elements
+                .iter()
+                .flat_map(|element| &quadrature.samples[element.samples.clone()])
+                .map(|s| squares(sample_residuals(problem, state, s)))
+                .sum::<f64>()
+        })
+        .into_iter()
         .sum();
     let held: f64 = ties
         .iter()
@@ -1675,28 +1996,28 @@ fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<
     let held = |unknown: usize| gauge.contains(&unknown);
     // The envelope: each row reaches back to the first unknown any residual couples it with.
     let mut first: Vec<usize> = (0..n).collect();
-    let mut rows: Vec<(usize, Residuals)> = Vec::new();
-    let couple = |rows: &[(usize, Residuals)], first: &mut Vec<usize>| {
-        if let Some(lowest) = rows.iter().map(|(u, _)| *u).min() {
-            for (u, _) in rows {
-                first[*u] = first[*u].min(lowest);
+    let couple = |acting: &mut dyn Iterator<Item = usize>, first: &mut Vec<usize>| {
+        let acting: Vec<usize> = acting.collect();
+        if let Some(&lowest) = acting.iter().min() {
+            for &u in &acting {
+                first[u] = first[u].min(lowest);
             }
         }
     };
-    for sample in &samples {
-        rows.clear();
-        sample_residuals(problem, &state, &unknowns, sample, Some(&mut rows));
-        couple(&rows, &mut first);
+    let quadrature = Quadrature::new(problem, &state, &unknowns, samples);
+    for element in &quadrature.elements {
+        couple(&mut element.slots.iter().copied(), &mut first);
     }
+    let mut rows: Vec<(usize, Residuals)> = Vec::new();
     for point in &ties {
         rows.clear();
         tie_residuals(problem, &state, &unknowns, point, Some(&mut rows), None);
-        couple(&rows, &mut first);
+        couple(&mut rows.iter().map(|(u, _)| *u), &mut first);
     }
     // The ties hold within a tenth of the resolution.
     let tol = LINEAR_RESOLUTION / TENTH;
     for _ in 0..TIE_ROUNDS {
-        state = minimized(problem, state, &unknowns, &samples, &ties, &first, &held)?;
+        state = minimized(problem, state, &unknowns, &quadrature, &ties, &first, &held)?;
         // The ties as they hold now; where one misses by more than that, its multipliers move.
         let mut holding = true;
         for point in &mut ties {
@@ -1748,17 +2069,45 @@ fn minimized(
     problem: &Problem<'_>,
     mut state: State,
     unknowns: &Unknowns,
-    samples: &[Sample],
+    quadrature: &Quadrature,
     ties: &[TiePoint],
     first: &[usize],
     held: &dyn Fn(usize) -> bool,
 ) -> Result<State, StrainError> {
     let n = unknowns.count;
-    let mut current = energy(problem, &state, unknowns, samples, ties);
+    let mut current = energy(problem, &state, unknowns, quadrature, ties);
     let mut damping = DAMPING_START;
     let mut growth = DAMPING_GROWTH;
+    // The factor of the last step that lowered E, with the scale of the unknowns it was solved in.
+    let mut kept: Option<(Cholesky, Vec<f64>)> = None;
     for _ in 0..STRAIN_MAX_STEPS {
-        let (normal, gradient, squares, linear) = assembled(problem, &state, unknowns, samples, ties, first, held);
+        // The chord step: the gradient here through the factor of the step that led here, the Newton step to first
+        // order near the least. Where it moves the maps by less than the accuracy, the solve ends without assembling
+        // H anew, taken where it lowers E and left where it does not.
+        if let Some((factor, scale)) = &kept {
+            let gradient = gradient_at(problem, &state, unknowns, quadrature, ties, held);
+            let solution = factor.solve(&Vector::from_values((0..n).map(|i| -gradient[i] / scale[i]).collect()));
+            let chord = |i: usize| solution.values()[i] / scale[i];
+            let trial = stepped(&state, unknowns, &chord);
+            if compare_with(
+                moved_by(problem, &state, &trial, unknowns, quadrature, &chord),
+                LINEAR_RESOLUTION / TENTH,
+            ) != Comparison::Greater
+            {
+                let trial_energy = energy(problem, &trial, unknowns, quadrature, ties);
+                return Ok(
+                    match compare_exact(
+                        trial_energy,
+                        current,
+                        "energies of one rule, the lower of which is kept",
+                    ) {
+                        Ordering::Less => trial,
+                        Ordering::Equal | Ordering::Greater => state,
+                    },
+                );
+            }
+        }
+        let (normal, gradient, squares, linear) = assembled(problem, &state, unknowns, quadrature, ties, first, held);
         // Solved in unknowns scaled to a unit diagonal: those beyond the patches weigh many orders less than those on
         // them, and the decomposition judges a pivot against the largest. An unknown nothing depends on, and the gauge,
         // keep their value.
@@ -1784,7 +2133,7 @@ fn minimized(
             }
         }
         let rhs = Vector::from_values((0..n).map(|i| -gradient[i] / scale[i]).collect());
-        loop {
+        let factor = loop {
             let mut damped = scaled.clone();
             for i in 0..n {
                 damped.add(i, i, damping);
@@ -1807,35 +2156,9 @@ fn minimized(
             };
             let correction = tie_correction(problem, &state, unknowns, ties, &linear, &newton, &unscaled);
             let full = |i: usize| newton(i) + correction.as_ref().map_or(0.0, |c| c[i]);
-            // How far the step moves the maps: at the points of the quadrature on the bent patches, linear in the
-            // step, and over the extent of each rigid component.
-            let mut moved: f64 = 0.0;
-            for sample in samples.iter().filter(|sample| sample.linv.is_some()) {
-                let spline = &state.splines[sample.patch];
-                let mut shift = Vec2::ZERO;
-                for (a, b, at) in acting(spline, &sample.weights) {
-                    let d = Vec2::new(
-                        full(unknowns.of_point(sample.patch, at, 0)),
-                        full(unknowns.of_point(sample.patch, at, 1)),
-                    );
-                    shift = shift + d * sample.weights.values[a][b][0];
-                }
-                moved = larger_exact(moved, shift.length(), "moves, the largest of which bounds the step");
-            }
             let trial = stepped(&state, unknowns, &full);
-            for (r, rigid) in problem.rigid.iter().enumerate() {
-                let deviation = state.places[r]
-                    .motion()
-                    .deviation_over(&trial.places[r].motion(), &rigid.extent);
-                moved = larger_exact(moved, deviation, "moves, the largest of which bounds the step");
-            }
-            // A step of the twist moves a point of the flat by at most its angle times the size of the flat, which lies
-            // within it of the origin, and its velocity.
-            if let Some(t) = unknowns.turn {
-                let twist = full(t).abs() * problem.size + Vec2::new(full(t + 1), full(t + 2)).length();
-                moved = larger_exact(moved, twist, "moves, the largest of which bounds the step");
-            }
-            let trial_energy = energy(problem, &trial, unknowns, samples, ties);
+            let moved = moved_by(problem, &state, &trial, unknowns, quadrature, &full);
+            let trial_energy = energy(problem, &trial, unknowns, quadrature, ties);
             let lower = compare_exact(
                 trial_energy,
                 current,
@@ -1868,19 +2191,113 @@ fn minimized(
             growth = DAMPING_GROWTH;
             state = trial;
             current = trial_energy;
-            break;
-        }
+            break factor;
+        };
+        kept = Some((factor, scale));
     }
     Err(StrainError::NotComputed)
 }
 
-/// Newton's equations of E at `state` with the unknowns `unknowns`, the points `samples` and `ties`: H, of the envelope
-/// `first`, Jᵀr and the diagonal of JᵀJ, leaving out the unknowns `held`; and the ties linearized there.
+/// How far the step `step` from `state` to `trial` moves the maps: at the points of the quadrature on the bent patches,
+/// linear in the step, over the extent of each rigid component, and by R: a step of the twist moves a point of the flat
+/// by at most its angle times the size of the flat, which lies within it of the origin, and its velocity.
+///
+/// # Cost
+/// Per point of the quadrature on the patches a sum over its control points.
+fn moved_by(
+    problem: &Problem<'_>,
+    state: &State,
+    trial: &State,
+    unknowns: &Unknowns,
+    quadrature: &Quadrature,
+    step: &dyn Fn(usize) -> f64,
+) -> f64 {
+    let mut moved: f64 = 0.0;
+    for element in &quadrature.elements {
+        let mut steps = [Vec2::ZERO; SPAN_POINTS];
+        for (k, &slot) in element.point_slot.iter().enumerate() {
+            steps[k] = Vec2::new(step(element.slots[slot]), step(element.slots[slot + 1]));
+        }
+        for sample in quadrature.samples[element.samples.clone()]
+            .iter()
+            .filter(|sample| sample.linv.is_some())
+        {
+            let mut shift = Vec2::ZERO;
+            for (k, by) in steps.iter().enumerate() {
+                shift = shift + *by * sample.weights.values[k / SPLINE_MAP_SUPPORT][k % SPLINE_MAP_SUPPORT][0];
+            }
+            moved = larger_exact(moved, shift.length(), "moves, the largest of which bounds the step");
+        }
+    }
+    for (r, rigid) in problem.rigid.iter().enumerate() {
+        let deviation = state.places[r]
+            .motion()
+            .deviation_over(&trial.places[r].motion(), &rigid.extent);
+        moved = larger_exact(moved, deviation, "moves, the largest of which bounds the step");
+    }
+    if let Some(t) = unknowns.turn {
+        let twist = step(t).abs() * problem.size + Vec2::new(step(t + 1), step(t + 2)).length();
+        moved = larger_exact(moved, twist, "moves, the largest of which bounds the step");
+    }
+    moved
+}
+
+/// Jᵀr of E at `state` with the unknowns `unknowns`, the points of `quadrature` and `ties`, leaving out the unknowns
+/// `held`: the right side of Newton's equations without them.
+///
+/// # Cost
+/// Per element its residuals and their first derivatives, a fraction of its equations; per tie point its residuals with
+/// their first derivatives.
+fn gradient_at(
+    problem: &Problem<'_>,
+    state: &State,
+    unknowns: &Unknowns,
+    quadrature: &Quadrature,
+    ties: &[TiePoint],
+    held: &dyn Fn(usize) -> bool,
+) -> Vec<f64> {
+    let mut gradient = vec![0.0; unknowns.count];
+    let locals = quadrature.map(|elements| {
+        elements
+            .iter()
+            .map(|element| {
+                let mut local = ElementEquations::zero();
+                element_equations(problem, state, &quadrature.samples, element, false, &mut local);
+                local.gradient
+            })
+            .collect::<Vec<_>>()
+    });
+    for (element, local) in quadrature.elements.iter().zip(locals.iter().flatten()) {
+        for (s, &x) in element.slots.iter().enumerate() {
+            if !held(x) {
+                gradient[x] += local[s];
+            }
+        }
+    }
+    let mut rows: Vec<(usize, Residuals)> = Vec::with_capacity(64);
+    for point in ties {
+        rows.clear();
+        let residuals = tie_residuals(problem, state, unknowns, point, Some(&mut rows), None);
+        for (x, d) in &rows {
+            if !held(*x) {
+                gradient[*x] += d.iter().zip(&residuals).map(|(a, b)| a * b).sum::<f64>();
+            }
+        }
+    }
+    gradient
+}
+
+/// Newton's equations of E at `state` with the unknowns `unknowns`, the points of `quadrature` and `ties`: H, of the
+/// envelope `first`, Jᵀr and the diagonal of JᵀJ, leaving out the unknowns `held`; and the ties linearized there.
+///
+/// # Cost
+/// Per element its equations ([`element_equations`]) and one addition of them; per tie point its residuals with
+/// their first and second derivatives.
 fn assembled(
     problem: &Problem<'_>,
     state: &State,
     unknowns: &Unknowns,
-    samples: &[Sample],
+    quadrature: &Quadrature,
     ties: &[TiePoint],
     first: &[usize],
     held: &dyn Fn(usize) -> bool,
@@ -1890,70 +2307,24 @@ fn assembled(
     // only converge linearly there. The strain is quadratic in the control points: its second derivatives are
     // constant. The damping keeps H positive where it is not.
     let n = unknowns.count;
-    let mut rows: Vec<(usize, Residuals)> = Vec::with_capacity(64);
     let mut normal = SymmetricEnvelope::zeros(first.to_vec());
     let mut gradient = vec![0.0; n];
     // The diagonal of JᵀJ, which sets the scale of the unknowns.
     let mut squares = vec![0.0; n];
-    let mut derivatives = Derivatives::default();
-    for sample in samples {
-        rows.clear();
-        let Some(linv) = sample.linv else {
-            let residuals = continuation(problem, state, unknowns, sample, Some(&mut rows));
-            accumulate(&mut normal, &mut gradient, &mut squares, residuals, &mut rows, held);
-            continue;
-        };
-        derivatives_at(problem, state, unknowns, sample, true, &mut derivatives);
-        let residuals = strain_residuals(linv, sample.scale, &derivatives, Some(&mut rows));
-        accumulate(&mut normal, &mut gradient, &mut squares, residuals, &mut rows, held);
-        // Σ rₖ ∇²rₖ: each residual is s/2 times an entry of M (√2 s/2 for the mixed one), M linear in C = (A·A, A·B,
-        // B·B); the second derivative of C by two unknowns is 2 ∂A·∂A′, ∂A·∂B′ + ∂A′·∂B, 2 ∂B·∂B′, and where R's angle
-        // acts bilinearly on the derivative along the period D, also 2 D·∂²D or the other derivative times ∂²D.
-        let [a, b] = derivatives.along;
-        let s = sample.scale;
-        let factors = [
-            residuals[0] * s / 2.0,
-            residuals[1] * std::f64::consts::SQRT_2 * s / 2.0,
-            residuals[2] * s / 2.0,
-        ];
-        let value = |c: [f64; 3]| {
-            let m = metric(linv, c);
-            factors[0] * m[0] + factors[1] * m[1] + factors[2] * m[2]
-        };
-        let mut add = |x: usize, y: usize, v: f64| {
-            if !held(x) && !held(y) {
-                let (hi, lo) = if x >= y { (x, y) } else { (y, x) };
-                normal.add(hi, lo, v);
-            }
-        };
-        // On a patch that does not wind, ∂A and ∂B of an x coordinate lie along x and those of a y coordinate along y:
-        // their products vanish, and of the coordinates of the control points, which alternate, only pairs of one
-        // parity remain. Where it winds, the term of the twist, ω ⊥Ψ / P, couples them.
-        let first = &derivatives.first;
-        let coupled = problem.bent[sample.patch].window.is_some();
-        for (x, &(ix, dax, dbx)) in first.iter().enumerate() {
-            for (y, &(iy, day, dby)) in first[..=x].iter().enumerate() {
-                if !coupled && (x + y) % 2 == 1 {
-                    continue;
-                }
-                add(
-                    ix,
-                    iy,
-                    value([2.0 * dax.dot(day), dax.dot(dby) + day.dot(dbx), 2.0 * dbx.dot(dby)]),
-                );
-            }
-        }
-        if let Some((angle, axis)) = derivatives.angle {
-            for &(index, d) in &derivatives.mixed {
-                let c = if axis == 0 {
-                    [2.0 * a.dot(d), b.dot(d), 0.0]
-                } else {
-                    [0.0, a.dot(d), 2.0 * b.dot(d)]
-                };
-                add(angle, index, value(c));
-            }
-        }
+    let locals = quadrature.map(|elements| {
+        elements
+            .iter()
+            .map(|element| {
+                let mut local = ElementEquations::zero();
+                element_equations(problem, state, &quadrature.samples, element, true, &mut local);
+                local
+            })
+            .collect::<Vec<_>>()
+    });
+    for (element, local) in quadrature.elements.iter().zip(locals.iter().flatten()) {
+        scatter(element, local, held, &mut normal, &mut gradient, &mut squares);
     }
+    let mut rows: Vec<(usize, Residuals)> = Vec::with_capacity(64);
     let mut second: Curvatures = Vec::new();
     let dot = |a: &Residuals, b: &Residuals| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let mut linear = TieLinearization {
@@ -2092,14 +2463,12 @@ fn stepped(state: &State, unknowns: &Unknowns, step: &dyn Fn(usize) -> f64) -> S
 
 /// The largest change of lengths and angles over `samples` on the patch, from the principal stretches of its map there
 /// ([`LargestChange::of_stretches`]): M = L⁻¹ JᵀJ L⁻ᵀ against the identity.
-fn largest_change(problem: &Problem<'_>, state: &State, unknowns: &Unknowns, samples: &[Sample]) -> LargestChange {
-    let mut derivatives = Derivatives::default();
+fn largest_change(problem: &Problem<'_>, state: &State, samples: &[Sample]) -> LargestChange {
     samples
         .iter()
         .filter_map(|sample| sample.linv.map(|linv| (sample, linv)))
         .map(|(sample, linv)| {
-            derivatives_at(problem, state, unknowns, sample, false, &mut derivatives);
-            let [xx, xy, yy] = metric(linv, products(derivatives.along));
+            let [xx, xy, yy] = metric(linv, products(along_at(problem, state, sample).1));
             LargestChange::of_stretches(SymmetricForm2 { xx, xy, yy }.stretches(&SymmetricForm2::IDENTITY))
         })
         .fold(LargestChange::NONE, LargestChange::with)
@@ -2293,3 +2662,7 @@ fn half(c: [f64; 36], upper_u: bool, upper_v: bool) -> [f64; 36] {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "strain_equations_tests.rs"]
+mod equations_tests;

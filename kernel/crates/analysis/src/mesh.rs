@@ -9,8 +9,8 @@ use pm_topology::{EdgeId, FaceId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::boundary::Boundaries;
-use crate::parallel::map_slots;
 use crate::tessellate::PlaneRegion;
+use pm_trace::map_slots;
 
 /// The quality of a tessellation: a parameter of the application (display, export), not a constant of the kernel.
 /// The application derives `chord` from the view, e.g. half a pixel in model units.

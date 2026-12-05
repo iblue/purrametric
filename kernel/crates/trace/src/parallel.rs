@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use pm_trace::{Module, Trace, TraceBuffer};
+use crate::{Module, Trace, TraceBuffer};
 
 /// The fewest items per thread for which a parallel phase starts a thread. Starting a thread costs about 35 µs
 /// (measured with 2,000 mappings in the process, Release build, WSL2: 16 threads in a scope 0.57 ms, started one
@@ -27,7 +27,7 @@ const MIN_ITEMS_PER_THREAD: usize = 4;
 /// # Cost
 /// The work of the items spread over the threads, plus one thread start per thread besides the calling one and the
 /// results moved once; allocations for the results and the trace buffers.
-pub(crate) fn map_slots<T: Sync, R: Send>(module: Module, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn map_slots<T: Sync, R: Send>(module: Module, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let fork = Trace::fork(module, items.len());
     let threads = thread::available_parallelism()
         .map_or(1, |n| n.get())
@@ -80,8 +80,6 @@ pub(crate) fn map_slots<T: Sync, R: Send>(module: Module, items: &[T], f: impl F
 
 #[cfg(test)]
 mod tests {
-    use pm_errors::{Bug, BugKind};
-
     use super::*;
 
     #[test]
@@ -109,26 +107,5 @@ mod tests {
         let items: Vec<u32> = (0..64).collect();
         let abort = panic::catch_unwind(|| map_slots(Module::Analysis, &items, |&x| assert!(x != 40, "slot 40")));
         assert!(abort.is_err());
-    }
-
-    #[test]
-    fn a_bug_in_a_slot_reaches_the_boundary_with_its_payload() {
-        // The payload of a bug raised on another thread is no message of the language: it arrives as it was raised.
-        let items: Vec<u32> = (0..64).collect();
-        let payload = Bug::guard(|| {
-            map_slots(Module::Analysis, &items, |&x| {
-                if x == 40 {
-                    Bug::raise(
-                        BugKind::Inconsistent,
-                        Module::Analysis,
-                        Vec::new(),
-                        "slot 40".to_string(),
-                    );
-                }
-            })
-        })
-        .expect_err("the bug of the slot");
-        assert_eq!(payload.kind, BugKind::Inconsistent);
-        assert!(payload.detail.starts_with("slot 40"));
     }
 }

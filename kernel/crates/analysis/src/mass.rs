@@ -41,8 +41,8 @@ use pm_topology::{BodyKind, BodyRef, EdgeRef, FaceId, FaceRef};
 use pm_trace::{Module, Span, Trace};
 
 use crate::mesh::MeshQuality;
-use crate::parallel::map_slots;
 use crate::tessellate::PlaneRegion;
+use pm_trace::map_slots;
 
 /// The largest turn of the tangent between neighbouring sampled points of the boundary of a face for its mass
 /// properties: a circle in eight chords. Every sampling gives the same result within the target thanks to the

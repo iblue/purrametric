@@ -28,8 +28,8 @@ use pm_topology::{EdgeId, EdgeRef, FaceId, World};
 use pm_trace::Module;
 
 use crate::mesh::MeshQuality;
-use crate::parallel::map_slots;
 use crate::tessellate::{BoundaryRequest, EdgeSamples, FINEST_BOUNDARY_CHORD, PlaneRegion};
+use pm_trace::map_slots;
 
 /// The shared samples of the edges of a set of faces.
 ///

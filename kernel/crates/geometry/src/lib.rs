@@ -212,7 +212,7 @@ pub use ribbon::{RIBBON_MAX_ORDER, RIBBON_POINTS, Ribbon};
 pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind};
 pub use sinusoid2::Sinusoid2;
 pub use sphere::Sphere;
-pub use spline_map::{SPLINE_MAP_DEGREE, SplineMap, SplineWeights};
+pub use spline_map::{SPLINE_MAP_DEGREE, SPLINE_MAP_SUPPORT, SplineMap, SplineWeights};
 pub use straight_surface::StraightSurface;
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
 pub use surface_curve::{SurfaceCurve, Winding};

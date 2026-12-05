@@ -16,7 +16,7 @@ use crate::knots::{KnotVector, insert_knot, insert_periodic_knot};
 pub const SPLINE_MAP_DEGREE: usize = 3;
 
 /// The control points a point of a spline map depends on in each direction: the degree and one.
-const SUPPORT: usize = SPLINE_MAP_DEGREE + 1;
+pub const SPLINE_MAP_SUPPORT: usize = SPLINE_MAP_DEGREE + 1;
 
 /// How the point and the derivatives of a [`SplineMap`] at a parameter point depend on its control points:
 /// `values[a][b][w]` is the weight of the control point (first.0 + a, first.1 + b) in the point (w = 0), the
@@ -26,7 +26,7 @@ pub struct SplineWeights {
     /// The first control point that acts, by its indices in u and v.
     pub first: (usize, usize),
     /// The weights, by the offset of the control point in u and in v, and the derivative.
-    pub values: [[[f64; 6]; SUPPORT]; SUPPORT],
+    pub values: [[[f64; 6]; SPLINE_MAP_SUPPORT]; SPLINE_MAP_SUPPORT],
 }
 
 /// A bicubic B-spline map (module doc).
@@ -177,7 +177,7 @@ impl SplineMap {
             self.u.basis(self.u.reduce(uv.x), 2),
             self.v.basis(self.v.reduce(uv.y), 2),
         );
-        let mut values = [[[0.0; 6]; SUPPORT]; SUPPORT];
+        let mut values = [[[0.0; 6]; SPLINE_MAP_SUPPORT]; SPLINE_MAP_SUPPORT];
         for (a, row) in values.iter_mut().enumerate() {
             let fu = [bu.at(0, a), bu.at(1, a), bu.at(2, a)];
             for (b, slot) in row.iter_mut().enumerate() {
@@ -242,8 +242,8 @@ impl SplineMap {
         let (nu, nv) = self.count();
         let (i0, j0) = (first_of(&bu, nu), first_of(&bv, nv));
         let (mut uuu, mut vvv) = (Vec2::ZERO, Vec2::ZERO);
-        for a in 0..SUPPORT {
-            for b in 0..SUPPORT {
+        for a in 0..SPLINE_MAP_SUPPORT {
+            for b in 0..SPLINE_MAP_SUPPORT {
                 let p = self.points[self.index(i0 + a, j0 + b)];
                 uuu = uuu + p * (bu.at(SPLINE_MAP_DEGREE, a) * bv.at(0, b));
                 vvv = vvv + p * (bu.at(0, a) * bv.at(SPLINE_MAP_DEGREE, b));
@@ -339,8 +339,8 @@ mod tests {
         // Moving one control point by d moves the point and each derivative by its weight times d.
         let d = Vec2::new(0.3, -0.2);
         let before = map.derivatives(uv);
-        for a in 0..SUPPORT {
-            for b in 0..SUPPORT {
+        for a in 0..SPLINE_MAP_SUPPORT {
+            for b in 0..SPLINE_MAP_SUPPORT {
                 let mut points = map.points().to_vec();
                 let at = map.index(w.first.0 + a, w.first.1 + b);
                 points[at] = points[at] + d;
@@ -355,8 +355,8 @@ mod tests {
         let du = |t: f64| map.derivatives(Vec2::new(t, uv.y))[1];
         let dv = |t: f64| map.derivatives(Vec2::new(uv.x, t))[2];
         let (mut uu, mut vv) = (Vec2::ZERO, Vec2::ZERO);
-        for a in 0..SUPPORT {
-            for b in 0..SUPPORT {
+        for a in 0..SPLINE_MAP_SUPPORT {
+            for b in 0..SPLINE_MAP_SUPPORT {
                 let p = map.points()[map.index(w.first.0 + a, w.first.1 + b)];
                 uu = uu + p * w.values[a][b][4];
                 vv = vv + p * w.values[a][b][5];
@@ -374,8 +374,8 @@ mod tests {
         let second = |p: Vec2| {
             let w = map.weights(p);
             let (mut uu, mut vv) = (Vec2::ZERO, Vec2::ZERO);
-            for a in 0..SUPPORT {
-                for b in 0..SUPPORT {
+            for a in 0..SPLINE_MAP_SUPPORT {
+                for b in 0..SPLINE_MAP_SUPPORT {
                     let q = map.points()[map.index(w.first.0 + a, w.first.1 + b)];
                     uu = uu + q * w.values[a][b][4];
                     vv = vv + q * w.values[a][b][5];
@@ -474,8 +474,8 @@ mod tests {
                 let w = map.weights(along(t, 0.5));
                 let slot = if axis == 0 { 4 } else { 5 };
                 let mut found = Vec2::ZERO;
-                for a in 0..SUPPORT {
-                    for b in 0..SUPPORT {
+                for a in 0..SPLINE_MAP_SUPPORT {
+                    for b in 0..SPLINE_MAP_SUPPORT {
                         found = found + map.points()[map.index(w.first.0 + a, w.first.1 + b)] * w.values[a][b][slot];
                     }
                 }
@@ -493,8 +493,8 @@ mod tests {
         let w = map.weights(uv);
         let before = map.derivatives(uv);
         let d = Vec2::new(0.25, -0.5);
-        for a in 0..SUPPORT {
-            for b in 0..SUPPORT {
+        for a in 0..SPLINE_MAP_SUPPORT {
+            for b in 0..SPLINE_MAP_SUPPORT {
                 let mut points = map.points().to_vec();
                 let at = map.index(w.first.0 + a, w.first.1 + b);
                 points[at] = points[at] + d;

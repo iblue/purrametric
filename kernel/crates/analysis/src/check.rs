@@ -23,7 +23,7 @@ use pm_topology::{
 };
 use pm_trace::Module;
 
-use crate::parallel::map_slots;
+use pm_trace::map_slots;
 
 /// A violation the full check finds. The errors of the topology are wrapped as they are; like them, the variants
 /// carry IDs, which the feature layer translates into names.

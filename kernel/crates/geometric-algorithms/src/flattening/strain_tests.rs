@@ -60,7 +60,7 @@ fn region_of(surface: &Surface, b: Box2) -> PatchRegion {
 }
 
 /// The integrated development of `surface` over `region`, the start of the least strain.
-fn start(surface: &Surface, region: Box2) -> GridMap {
+pub(super) fn start(surface: &Surface, region: Box2) -> GridMap {
     Development::integrated(surface, region).expect("integrated")
 }
 
@@ -87,7 +87,7 @@ fn on_a_developable_surface_the_least_strain_is_the_development() {
 }
 
 /// A patch of the sphere of radius 10 around the equator, a quarter radian each way.
-fn sphere_patch() -> (Surface, Box2) {
+pub(super) fn sphere_patch() -> (Surface, Box2) {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
     (
         Surface::Sphere(Sphere::new(frame, 10.0)),
@@ -233,7 +233,7 @@ fn a_map_that_turns_over_folds_the_patch_and_one_that_keeps_orientation_does_not
 
 /// The quarter of the tube of a torus (R = 20, r = 2) from its outer equator up to its top, all the way around its
 /// axis: a band of double curvature, its region and its start, the development integrated over its window.
-fn torus_ring() -> (Surface, PatchRegion, GridMap, Motion2) {
+pub(super) fn torus_ring() -> (Surface, PatchRegion, GridMap, Motion2) {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
     let surface = Surface::Torus(Torus::new(frame, 20.0, 2.0));
     let (tau, quarter) = (std::f64::consts::TAU, std::f64::consts::FRAC_PI_2);

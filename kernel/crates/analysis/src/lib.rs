@@ -23,7 +23,6 @@ mod distance;
 mod inquiry;
 mod mass;
 mod mesh;
-mod parallel;
 mod surface_curvature;
 mod tessellate;
 mod traced;

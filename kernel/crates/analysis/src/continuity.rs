@@ -27,7 +27,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, LaneRef, World};
 use pm_trace::Module;
 
-use crate::parallel::map_slots;
+use pm_trace::map_slots;
 
 /// The curvature below which the relative difference of G2 is taken against this instead of the curvatures
 /// themselves, in 1/mm: a radius of a metre. Two nearly flat faces differ relatively by much in curvatures nobody sees;

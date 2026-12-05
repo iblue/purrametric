@@ -183,6 +183,7 @@ fn payload(abort: Box<dyn Any + Send>) -> BugPayload {
 #[cfg(test)]
 mod tests {
     use pm_naming::Token;
+    use pm_trace::map_slots;
 
     use super::*;
 
@@ -261,5 +262,26 @@ mod tests {
         let payload = Bug::guard(|| panic::panic_any(7_u8)).expect_err("aborted");
         assert_eq!(payload.kind, BugKind::Unspecified);
         assert_eq!(payload.detail, "an abort without a message");
+    }
+
+    #[test]
+    fn a_bug_in_a_slot_reaches_the_boundary_with_its_payload() {
+        // The payload of a bug raised on another thread is no message of the language: it arrives as it was raised.
+        let items: Vec<u32> = (0..64).collect();
+        let payload = Bug::guard(|| {
+            map_slots(Module::Analysis, &items, |&x| {
+                if x == 40 {
+                    Bug::raise(
+                        BugKind::Inconsistent,
+                        Module::Analysis,
+                        Vec::new(),
+                        "slot 40".to_string(),
+                    );
+                }
+            })
+        })
+        .expect_err("the bug of the slot");
+        assert_eq!(payload.kind, BugKind::Inconsistent);
+        assert!(payload.detail.starts_with("slot 40"));
     }
 }

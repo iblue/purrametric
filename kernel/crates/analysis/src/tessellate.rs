@@ -58,7 +58,7 @@ use pm_topology::{EdgeId, EdgeRef, FaceRef, LaneId, LaneRef, VertexId, VertexRef
 use pm_trace::Module;
 
 use crate::mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex};
-use crate::parallel::map_slots;
+use pm_trace::map_slots;
 
 /// Most points of the mesh of one face. Bounds the memory of a face whose refinement does not converge (a deviation
 /// the quality cannot reach, e.g. against a curve sampled with a coarser tolerance than the surface allows): about

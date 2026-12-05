@@ -32,6 +32,7 @@
 mod counter;
 mod event;
 mod module;
+mod parallel;
 mod record;
 mod recorder;
 mod sink;
@@ -42,6 +43,7 @@ pub use event::{
     ARROW_LEN, DrawnShape, FRAME_LEN, ObjectName, Tagged, TraceCanvas, TraceEvent, TraceObject, TraceShape, TraceValue,
 };
 pub use module::{Module, TopologyKind};
+pub use parallel::map_slots;
 pub use record::{
     RenderedEntry, RenderedEvent, RenderedItem, RenderedTrace, RenderedValue, TraceEntry, TraceItem, TraceLevel,
     TraceRecord,
