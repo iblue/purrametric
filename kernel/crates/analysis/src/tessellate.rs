@@ -2305,31 +2305,32 @@ fn sew_runs(
 }
 
 /// A triangle waiting in the queue of the refinement: the longest side in space first, then the smaller number.
-#[derive(PartialEq)]
+///
+/// Ordered by its fields in their order, all integers, so that the heap compares without floating point.
+///
+/// Invariant: `length` is the [`total_order_key`] of the longest side in space, which is neither negative nor a NaN
+/// ([`longest_side`]), so that the keys order as the lengths. Established by [`Queued::new`].
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Queued {
-    length: f64,
+    length: i64,
     triangle: Reverse<u32>,
     version: u32,
 }
 
-impl Eq for Queued {}
-
-impl PartialOrd for Queued {
-    fn partial_cmp(&self, other: &Queued) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Queued {
-    fn cmp(&self, other: &Queued) -> Ordering {
-        compare_exact(
-            self.length,
-            other.length,
-            "lengths of the longest sides, ordered exactly so that the queue is deterministic; a tie goes by the \
-             triangle",
-        )
-        .then(self.triangle.cmp(&other.triangle))
-        .then(self.version.cmp(&other.version))
+impl Queued {
+    /// Triangle `t` of `tri` as it is now, with the points of its vertices.
+    ///
+    /// # Preconditions
+    /// `t` lies in the region of `tri`; `points` has one point per vertex.
+    ///
+    /// # Cost
+    /// The lengths of the three sides.
+    fn new(tri: &Triangulation, points: &[Vec3], t: u32) -> Queued {
+        Queued {
+            length: total_order_key(longest_side(tri, points, t)),
+            triangle: Reverse(t),
+            version: tri.version(t),
+        }
     }
 }
 
@@ -2410,12 +2411,7 @@ impl<S: Meshed> Refinement<'_, S> {
         for k in 0..self.tri.changed().len() {
             let n = self.tri.changed()[k];
             if self.tri.contains(n) {
-                let length = longest_side(self.tri, self.points, n);
-                self.queue.push(Queued {
-                    length,
-                    triangle: Reverse(n),
-                    version: self.tri.version(n),
-                });
+                self.queue.push(Queued::new(self.tri, self.points, n));
             }
         }
     }
@@ -2426,12 +2422,7 @@ impl<S: Meshed> Refinement<'_, S> {
     /// look at it is never repeated without a new point, and the refinement ends with the points ([`MESH_MAX_POINTS`]).
     fn queue_again(&mut self, t: u32, version: u32) {
         if self.tri.contains(t) && self.tri.version(t) == version {
-            let length = longest_side(self.tri, self.points, t);
-            self.queue.push(Queued {
-                length,
-                triangle: Reverse(t),
-                version,
-            });
+            self.queue.push(Queued::new(self.tri, self.points, t));
         }
     }
 
@@ -2582,7 +2573,8 @@ impl<S: Meshed> Refinement<'_, S> {
     }
 }
 
-/// The length in space of the longest side of triangle `t`.
+/// The length in space of the longest side of triangle `t`: not negative, and not a NaN, which the choice of the
+/// largest does not take.
 fn longest_side(tri: &Triangulation, points: &[Vec3], t: u32) -> f64 {
     let c = tri.corners(t);
     largest_exact(
@@ -2628,11 +2620,7 @@ fn refine<S: Meshed>(
     }
     let mut queue = BinaryHeap::new();
     for t in tri.triangles() {
-        queue.push(Queued {
-            length: longest_side(tri, points, t),
-            triangle: Reverse(t),
-            version: tri.version(t),
-        });
+        queue.push(Queued::new(tri, points, t));
     }
     let rim = vec![true; uvs.len()];
     let poles = uvs
@@ -3004,6 +2992,30 @@ mod tests {
         );
         let at = solved.map_or(near, |x| Vec2::new(x[0], x[1]));
         surface.eval(at.x, at.y).dist(p)
+    }
+
+    #[test]
+    fn the_queue_takes_the_longest_side_first_and_of_equal_ones_the_smaller_number() {
+        // A square of side 2 and one of side 1 apart from it: two triangles with a diagonal each.
+        let square = |at: f64, size: f64| Polygon {
+            points: [(0.0, 0.0), (size, 0.0), (size, size), (0.0, size)]
+                .map(|(x, y)| Vec2::new(at + x, y))
+                .to_vec(),
+            splittable: vec![true; 4],
+        };
+        let tri = Triangulation::new(&[square(0.0, 2.0), square(5.0, 1.0)]).expect("apart");
+        let points: Vec<Vec3> = tri.points().iter().map(|p| Vec3::new(p.x, p.y, 0.0)).collect();
+        let mut queue: BinaryHeap<Queued> = tri.triangles().map(|t| Queued::new(&tri, &points, t)).collect();
+        let mut taken = Vec::new();
+        while let Some(q) = queue.pop() {
+            taken.push((longest_side(&tri, &points, q.triangle.0), q.triangle.0));
+        }
+        // The general comparison on the lengths themselves.
+        let mut expected: Vec<(f64, u32)> = tri.triangles().map(|t| (longest_side(&tri, &points, t), t)).collect();
+        expected.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        assert_eq!(taken, expected);
+        assert_eq!(taken.len(), 4);
+        assert!(taken[0].0 > taken[2].0);
     }
 
     /// Surfaces with what the bound has to get right: a pole, an apex, a tube.
