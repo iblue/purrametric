@@ -1,11 +1,12 @@
 //! Sampling a curve into a polyline: the parameters of points so dense that every chord deviates from the curve by at
 //! most a given distance, and optionally the tangents of neighbouring points by at most a given angle.
 //!
-//! One algorithm for curves in space, in the parameter plane and in the parameter plane mapped onto a surface:
-//! tessellations sample the edges of faces, sketches the polylines of their entities, the display the boundaries of
-//! regions, the trace the curves of lanes.
+//! One algorithm for curves in space, in the parameter plane, in the parameter plane mapped onto a surface, and in the
+//! parameter plane with its deviations measured on its surface: tessellations sample the edges of faces, sketches the
+//! polylines of their entities, the display the boundaries of regions, the trace the curves of lanes, a flattening the
+//! regions of its patches.
 
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, SymmetricForm2};
 use std::cmp::Ordering;
 
 use pm_numerics::{Vec3, compare_exact, is_finite_range, same_parameter};
@@ -16,11 +17,18 @@ use pm_numerics::{Vec3, compare_exact, is_finite_range, same_parameter};
 /// extremum of each kind).
 const PROBES: [f64; 3] = [0.25, 0.5, 0.75];
 
-/// What sampling needs of a curve: points, first derivatives and spans, in space.
+/// What sampling needs of a curve: points, first derivatives and spans, in the space its chords are drawn in, and the
+/// factor by which a deviation from a chord counts at a place.
 trait Sampled {
     fn point(&self, t: f64) -> Vec3;
     fn derivative(&self, t: f64) -> Vec3;
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64>;
+
+    /// The factor by which a deviation from a chord at `t` counts: 1 where the curve is measured where its chords
+    /// lie.
+    fn stretch(&self, _t: f64) -> f64 {
+        1.0
+    }
 }
 
 impl Sampled for Curve {
@@ -80,8 +88,39 @@ impl Sampled for OnSurface<'_> {
     }
 }
 
-/// True if the piece over [x, y] needs no further point: every probe lies within `chord` of the chord, and the
-/// tangents at the ends lie within `angle`.
+/// A curve in the parameter plane, its chords drawn there and their deviations measured on its surface: a deviation δ
+/// in the plane at a place moves the point of the surface by at most σ δ, σ the largest stretch of the surface there
+/// (the larger singular value of (S_u, S_v)), to first order in δ.
+struct InPlaneOnSurface<'a> {
+    surface: &'a Surface,
+    pcurve: &'a PCurve,
+}
+
+impl Sampled for InPlaneOnSurface<'_> {
+    fn point(&self, t: f64) -> Vec3 {
+        Sampled::point(self.pcurve, t)
+    }
+
+    fn derivative(&self, t: f64) -> Vec3 {
+        Sampled::derivative(self.pcurve, t)
+    }
+
+    fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
+        PCurveEval::spans(self.pcurve, t0, t1)
+    }
+
+    /// The larger singular value of (S_u, S_v) at the point: the larger stretch of the first fundamental form.
+    fn stretch(&self, t: f64) -> f64 {
+        let uv = self.pcurve.eval(t);
+        let s = self.surface.derivatives(uv.x, uv.y, 1);
+        SymmetricForm2::gram(s.at(1, 0), s.at(0, 1))
+            .stretches(&SymmetricForm2::IDENTITY)
+            .0
+    }
+}
+
+/// True if the piece over [x, y] needs no further point: every probe lies within `chord` of the chord, its deviation
+/// counted by the stretch there ([`Sampled::stretch`]), and the tangents at the ends lie within `angle`.
 ///
 /// The deviations and the angle are compared with their targets exactly: the targets are the decision of the caller
 /// (how fine a polyline it wants), not a tolerance of the model, so a value at the target has met it, and one beyond
@@ -89,8 +128,9 @@ impl Sampled for OnSurface<'_> {
 fn is_fine<C: Sampled>(c: &C, x: f64, y: f64, chord: f64, angle: Option<f64>) -> bool {
     let (px, py) = (c.point(x), c.point(y));
     if PROBES.iter().any(|&s| {
+        let t = x + (y - x) * s;
         compare_exact(
-            c.point(x + (y - x) * s).dist_to_segment(px, py),
+            c.point(t).dist_to_segment(px, py) * c.stretch(t),
             chord,
             "a deviation from the chord against the target of the sampling, which is the decision",
         ) == Ordering::Greater
@@ -109,26 +149,27 @@ fn is_fine<C: Sampled>(c: &C, x: f64, y: f64, chord: f64, angle: Option<f64>) ->
 /// The points of a curve at the boundaries of its spans and at the probes of each span, with the tangents at the
 /// boundaries, for telling whether a piece over several whole spans is fine.
 ///
-/// Invariant: `points` and, if taken, `tangents` hold one entry per boundary, `probes` one per span. Established by
-/// [`SpanWalk::new`].
+/// Invariant: `points` and, if taken, `tangents` hold one entry per boundary, `probes` one per span, each point with
+/// its stretch ([`Sampled::stretch`]). Established by [`SpanWalk::new`].
 struct SpanWalk {
-    points: Vec<Vec3>,
-    probes: Vec<[Vec3; PROBES.len()]>,
+    points: Vec<(Vec3, f64)>,
+    probes: Vec<[(Vec3, f64); PROBES.len()]>,
     tangents: Vec<Vec3>,
 }
 
 impl SpanWalk {
-    /// The points of `c` at the boundaries `spans` and at the probes of each span; the tangents at the boundaries if
-    /// `tangents`.
+    /// The points of `c` at the boundaries `spans` and at the probes of each span, with their stretches; the tangents
+    /// at the boundaries if `tangents`.
     ///
     /// # Cost
-    /// One evaluation per boundary and three per span, one derivative per boundary with `tangents`.
+    /// One evaluation and one stretch per boundary and three per span, one derivative per boundary with `tangents`.
     fn new<C: Sampled>(c: &C, spans: &[f64], tangents: bool) -> SpanWalk {
+        let at = |t: f64| (c.point(t), c.stretch(t));
         SpanWalk {
-            points: spans.iter().map(|&t| c.point(t)).collect(),
+            points: spans.iter().map(|&t| at(t)).collect(),
             probes: spans
                 .windows(2)
-                .map(|w| PROBES.map(|s| c.point(w[0] + (w[1] - w[0]) * s)))
+                .map(|w| PROBES.map(|s| at(w[0] + (w[1] - w[0]) * s)))
                 .collect(),
             tangents: if tangents {
                 spans.iter().map(|&t| c.derivative(t)).collect()
@@ -170,8 +211,9 @@ impl SpanWalk {
     }
 
     /// True if the spans from boundary i to boundary j are fine as one piece: the inner boundaries and every probe of
-    /// every span lie within `chord` of the chord from boundary i to boundary j, and with `angle` the tangent at every
-    /// later boundary lies within `angle` of the one at i. For one span (j = i + 1) the test of [`is_fine`] on it.
+    /// every span lie within `chord` of the chord from boundary i to boundary j, counted by their stretches, and with
+    /// `angle` the tangent at every later boundary lies within `angle` of the one at i. For one span (j = i + 1) the
+    /// test of [`is_fine`] on it.
     ///
     /// # Preconditions
     /// i < j ≤ the last boundary; the tangents were taken if `angle` is given.
@@ -179,10 +221,10 @@ impl SpanWalk {
     /// # Cost
     /// O(j − i) distances and angles, no evaluation.
     fn is_fine(&self, i: usize, j: usize, chord: f64, angle: Option<f64>) -> bool {
-        let (px, py) = (self.points[i], self.points[j]);
-        let near = |p: Vec3| {
+        let (px, py) = (self.points[i].0, self.points[j].0);
+        let near = |(p, stretch): (Vec3, f64)| {
             compare_exact(
-                p.dist_to_segment(px, py),
+                p.dist_to_segment(px, py) * stretch,
                 chord,
                 "a deviation from the chord against the target of the sampling, which is the decision",
             ) != Ordering::Greater
@@ -273,6 +315,18 @@ pub(crate) fn sample_curve_runs(c: &Curve, t0: f64, t1: f64, chord: f64, angle: 
 /// See [`crate::GeometricAlgorithmsPCurve::sample`].
 pub(crate) fn sample_pcurve(c: &PCurve, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
     sample(c, t0, t1, chord, angle, false)
+}
+
+/// See [`crate::GeometricAlgorithmsPCurve::sample_measured_on`].
+pub(crate) fn sample_measured_on(
+    c: &PCurve,
+    surface: &Surface,
+    t0: f64,
+    t1: f64,
+    chord: f64,
+    angle: Option<f64>,
+) -> Vec<f64> {
+    sample(&InPlaneOnSurface { surface, pcurve: c }, t0, t1, chord, angle, false)
 }
 
 /// See [`crate::GeometricAlgorithmsPCurve::sample_on`].
@@ -434,6 +488,41 @@ mod tests {
         }));
         assert!(worst(&circle, &ts) <= chord);
         assert!(ts.len() > 2);
+    }
+
+    #[test]
+    fn a_polyline_of_the_parameter_plane_measured_on_its_surface_lies_within_the_chord_there() {
+        // A circle of the parameter plane on a sphere of radius 10: each chord in the plane, mapped onto the sphere,
+        // lies within the chord of the curve's image, measured densely in space; the same chord in the plane alone
+        // leaves it farther, by up to ten times, less what the halving of the pieces gives in addition.
+        let sphere = Surface::Sphere(pm_geometry::Sphere::new(frame(), 10.0));
+        let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 0.2), Vec2::X, Vec2::Y), 0.5));
+        let chord = 1e-4;
+        let on_surface = |ts: &[f64]| -> f64 {
+            let mut d: f64 = 0.0;
+            for w in ts.windows(2) {
+                let (a, b) = (circle.eval(w[0]), circle.eval(w[1]));
+                for k in 1..16 {
+                    let t = w[0] + (w[1] - w[0]) * k as f64 / 16.0;
+                    let p = circle.eval(t);
+                    // The foot of the point of the curve on the chord in the plane, and both on the sphere.
+                    let s = ((p - a).dot(b - a) / (b - a).dot(b - a)).clamp(0.0, 1.0);
+                    let q = a + (b - a) * s;
+                    d = d.max(sphere.eval(p.x, p.y).dist(sphere.eval(q.x, q.y)));
+                }
+            }
+            d
+        };
+        let measured = sample_measured_on(&circle, &sphere, 0.0, TAU, chord, None);
+        assert!(on_surface(&measured) <= chord * 1.01, "{}", on_surface(&measured));
+        let plain = sample_pcurve(&circle, 0.0, TAU, chord, None);
+        assert!(on_surface(&plain) > chord, "{}", on_surface(&plain));
+        // A line of the plane is one chord, however the sphere bends along it.
+        let meridian = PCurve::Line2(pm_geometry::Line2::new(Vec2::new(1.0, -1.0), Vec2::Y));
+        assert_eq!(
+            sample_measured_on(&meridian, &sphere, 0.0, 2.0, chord, None),
+            vec![0.0, 2.0]
+        );
     }
 
     #[test]

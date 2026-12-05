@@ -274,7 +274,7 @@
         "NewtonSteps": 1516,
         "Projections": 5437,
         "RootSteps": 476,
-        "SurfaceEvaluations": 7605
+        "SurfaceEvaluations": 13656
       }
     },
     {
@@ -284,21 +284,21 @@
         "CurveEvaluations": 1679,
         "LeafCopies": 6,
         "Projections": 649,
-        "SurfaceEvaluations": 4
+        "SurfaceEvaluations": 14
       }
     },
     {
       "feature": "SurfaceSketch 3",
       "counters": {
         "Classifications": 1,
-        "CurveEvaluations": 122106,
+        "CurveEvaluations": 122105,
         "Fits": 8,
         "LeafCopies": 2,
         "NewtonSolves": 11646,
-        "NewtonSteps": 733,
+        "NewtonSteps": 732,
         "Projections": 14204,
         "RootSteps": 36,
-        "SurfaceEvaluations": 287912
+        "SurfaceEvaluations": 211966
       }
     }
   ]

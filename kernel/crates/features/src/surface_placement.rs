@@ -684,10 +684,8 @@ fn rough_pole(face: FaceRef<'_>, lever: f64) -> Option<Vec3> {
 fn origin_frame(face: FaceRef<'_>, uv: Vec2) -> Frame {
     let surface = face.surface();
     let along = surface
-        .derivatives(uv.x, uv.y, 1)
-        .at(1, 0)
-        .normalized()
-        .expect("S_u does not vanish at the origin, which lies on no pole of a Face that reaches one");
+        .u_direction(uv, face.uv_box().center(), LINEAR_RESOLUTION)
+        .expect("S_u, at a pole S_uv, does not vanish at the origin on a smooth Face");
     Frame::new(surface.eval(uv.x, uv.y), face.normal(uv), along)
         .expect("S_u lies in the tangent plane, across the normal")
 }

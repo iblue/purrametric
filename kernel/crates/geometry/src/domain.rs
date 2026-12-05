@@ -111,6 +111,32 @@ impl ParameterAxis {
     pub fn held_band(self, held: Option<Range>) -> Box2 {
         held.map_or(Box2::empty(), |range| self.band(range))
     }
+
+    /// Whether `point` lies beyond the parameter line along this axis through `on`: true where its other coordinate is
+    /// larger, false where it is smaller, none where it lies on the line within the parameter resolution. E.g. the side
+    /// of a pole line on which a region lies.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::ParameterAxis;
+    /// use pm_numerics::Vec2;
+    ///
+    /// let on = Vec2::new(0.0, 1.5);
+    /// assert_eq!(ParameterAxis::U.beyond_line(on, Vec2::new(4.0, 0.2)), Some(false));
+    /// assert_eq!(ParameterAxis::V.beyond_line(on, Vec2::new(4.0, 0.2)), Some(true));
+    /// assert_eq!(ParameterAxis::U.beyond_line(on, Vec2::new(4.0, 1.5)), None);
+    /// ```
+    pub fn beyond_line(self, on: Vec2, point: Vec2) -> Option<bool> {
+        let across = self.other().index();
+        match compare_parameters(point.component(across), on.component(across)) {
+            Comparison::Greater => Some(true),
+            Comparison::Less => Some(false),
+            Comparison::Within => None,
+        }
+    }
 }
 
 /// A side of the parameter range of a surface, in the order of the limits of [`Domain`].
@@ -402,6 +428,24 @@ mod tests {
     use pm_numerics::{Vec2, Vec3};
 
     use super::*;
+
+    #[test]
+    fn a_point_lies_beyond_a_line_where_its_other_coordinate_is_larger_and_on_it_within_the_resolution() {
+        let on = Vec2::new(3.0, -2.0);
+        for (axis, beyond, before) in [
+            (ParameterAxis::U, Vec2::new(-7.0, -1.0), Vec2::new(9.0, -2.5)),
+            (ParameterAxis::V, Vec2::new(3.5, -9.0), Vec2::new(2.0, 8.0)),
+        ] {
+            assert_eq!(axis.beyond_line(on, beyond), Some(true), "{axis:?}");
+            assert_eq!(axis.beyond_line(on, before), Some(false), "{axis:?}");
+            // Along the line, and across it by less than the resolution of the parameter, the point lies on it.
+            let along = on.with_component(axis.index(), 40.0);
+            assert_eq!(axis.beyond_line(on, along), None, "{axis:?}");
+            let across = axis.other().index();
+            let nearly = along.with_component(across, on.component(across) + 0.1 * pm_numerics::PARAMETER_RESOLUTION);
+            assert_eq!(axis.beyond_line(on, nearly), None, "{axis:?}");
+        }
+    }
 
     #[test]
     fn the_band_of_a_held_range_is_the_band_over_it_and_empty_where_nothing_is_held() {

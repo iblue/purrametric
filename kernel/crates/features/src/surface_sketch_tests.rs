@@ -1505,3 +1505,141 @@ fn a_rim_whose_curve_on_the_cylinder_is_a_sinusoid_comes_into_the_flat_as_its_fi
     assert!(fitted >= 1, "the rim comes in as a fixed curve");
     assert_eq!(entry.regions_on_faces().expect("on Faces").regions().len(), 1);
 }
+
+/// The radius of the dome of [`dome`].
+const DOME_RADIUS: f64 = 10.0;
+
+/// A dome: a quarter disc of radius [`DOME_RADIUS`] on Top revolved about its side on the y axis, a hemisphere whose
+/// pole lies on the axis: the part, the index of the revolve and the Face on the sphere.
+fn dome() -> (Part, usize, Reference) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let corners = [
+        Vec2::ZERO,
+        Vec2::new(DOME_RADIUS, 0.0),
+        Vec2::new(
+            DOME_RADIUS * std::f64::consts::FRAC_1_SQRT_2,
+            DOME_RADIUS * std::f64::consts::FRAC_1_SQRT_2,
+        ),
+        Vec2::new(0.0, DOME_RADIUS),
+    ];
+    let mut edits: Vec<SketchEdit> = corners
+        .iter()
+        .map(|c| SketchEdit::AddPoint {
+            position: c.with_z(0.0),
+        })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(0),
+            end: created(1),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(pm_sketch::ArcEntity {
+            center: created(0),
+            start: created(1),
+            mid: created(2),
+            end: created(3),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(3),
+            end: created(0),
+        }),
+        construction: false,
+    });
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 2);
+    let state = part.state_after(profile).expect("computed");
+    let axis = Reference::new(state, axis).expect("the side on the axis exists");
+    let name = part.new_feature_name(Token::Revolve);
+    let at = part.insert(Feature::Revolve(RevolveFeature::new(
+        name,
+        vec![crate::tests::region_reference(&part, profile, 0)],
+        axis,
+        RevolveExtent::OneSide(TAU),
+        false,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    )));
+    part.regenerate(at).expect("the dome regenerates");
+    let state = part.state_after(at).expect("computed");
+    let dome = state
+        .world()
+        .faces()
+        .iter()
+        .find(|(_, f)| matches!(f.surface(), pm_geometry::Surface::Sphere(_)))
+        .map(|(_, f)| f.name().clone())
+        .expect("a Face on a sphere");
+    let dome = Reference::new(state, dome).expect("the dome exists");
+    (part, at, dome)
+}
+
+#[test]
+fn a_dome_lies_flat_over_its_pole_and_a_line_through_its_pole_halves_it() {
+    // With its origin in the middle of the Face the dome lies flat, closed at its pole.
+    let (mut part, at, dome) = dome();
+    let origin = middle_of(&part, at, &dome, 0);
+    surface_sketch(&mut part, vec![dome.clone()], origin, &[]).expect("the dome lies flat");
+
+    // With its origin at the pole: the sketch's origin is the pole, and its x axis the limit of S_u along the u of
+    // the origin from the side of the Face, in space as in the flat.
+    let (mut part, at, dome) = self::dome();
+    let input = part.state_after(at).expect("computed").clone();
+    let Some(Located::Face(id)) = input.locate(dome.name()) else {
+        panic!("the dome")
+    };
+    let face = input.world().face(id);
+    let pole_uv = face
+        .surface()
+        .poles()
+        .into_iter()
+        .map(|pole| Vec2::new(0.3, pole.at))
+        .min_by(|a, b| {
+            let middle = face.uv_box().center().y;
+            (a.y - middle).abs().total_cmp(&(b.y - middle).abs())
+        })
+        .expect("the sphere has poles; the dome reaches the nearer");
+    let pole = SurfacePlace {
+        face: 0,
+        parameters: face.surface().carried(pole_uv),
+    };
+    let placement = SurfacePlacement::new(
+        &input,
+        &resolve_faces(std::slice::from_ref(&dome), &input).expect("resolved"),
+        &pole,
+    )
+    .expect("the dome lies flat from its pole");
+    let top = Vec3::new(0.0, DOME_RADIUS, 0.0);
+    let frame = placement.frame();
+    assert!(frame.origin().coincides(top, LINEAR_RESOLUTION), "{:?}", frame.origin());
+    let x = face
+        .surface()
+        .u_direction(pole_uv, face.uv_box().center(), LINEAR_RESOLUTION)
+        .expect("a limit at the pole");
+    assert!(frame.x().coincides(x, 1e-12), "{:?} against {x:?}", frame.x());
+    // A short step along x in the flat goes along x on the dome: the chord turns from the tangent by half the step
+    // over the radius, and the map by as much again.
+    let step = 1e-3;
+    let (along, _) = placement.point(Vec2::new(step, 0.0)).expect("on the dome");
+    let direction = (along - top).normalized().expect("a step");
+    assert!(
+        direction.angle(frame.x()) < step / DOME_RADIUS,
+        "{direction:?} against {:?}",
+        frame.x()
+    );
+
+    // A line through the pole from rim to rim cuts the dome into two regions.
+    let (sketch, _) = surface_sketch(
+        &mut part,
+        vec![dome],
+        pole,
+        &line_edits(Vec2::new(-2.0 * DOME_RADIUS, 0.0), Vec2::new(2.0 * DOME_RADIUS, 0.0)),
+    )
+    .expect("the line lies on the dome");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    assert_eq!(entry.regions_on_faces().map(|r| r.regions().len()), Some(2));
+}

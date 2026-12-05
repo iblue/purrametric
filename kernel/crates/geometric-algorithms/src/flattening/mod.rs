@@ -48,7 +48,9 @@ use std::f64::consts::{PI, TAU};
 use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex};
 
-use pm_geometry::{Development, Line2, PCurve, PCurveEval, Surface, SurfaceEval, SymmetricForm2, unroll};
+use pm_geometry::{
+    Development, Line2, PCurve, PCurveEval, ParameterAxis, Surface, SurfaceEval, SymmetricForm2, unroll,
+};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Motion2, Vec2, asin, atan2, compare_exact, larger_exact, largest_exact,
     same_parameter, sin_cos, smaller_exact, smallest_exact,
@@ -63,7 +65,6 @@ pub use layout::{JOIN_PARTS, SWEEP_PARTS};
 pub use pieces::{CUT_TOLERANCE, FlatCrossing, FlatPiece, PiecesError};
 pub use proof::{ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, PROBE_DEPTH, PROBE_OFFSET};
 use region::PatchRegion;
-pub use region::REGION_CHORD_SHARE;
 
 /// A lane of the boundary of a patch: the curve in the parameter plane of its surface over the range of its edge, run
 /// from t0 to t1 or backwards, the patch on its left seen from the side the patch faces.
@@ -118,6 +119,20 @@ pub struct FlatPath {
     pub joins: Vec<usize>,
     /// The patches.
     pub patches: Vec<usize>,
+}
+
+/// A pole of the surface of a patch that the patch reaches: the line of its parameters along `axis` (0: a u line) at
+/// `at` across, one point of the surface, and that point's image in the flat on the main turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FlatPole {
+    /// The patch.
+    patch: usize,
+    /// The direction the pole line runs along: 0 for u.
+    axis: usize,
+    /// The other parameter on the line.
+    at: f64,
+    /// The image of the pole on the main turn.
+    image: Vec2,
 }
 
 /// How much a flat changes its patches at most: the lengths and the angles, both from the principal stretches λ₁ ≥ λ₂
@@ -804,6 +819,25 @@ impl PatchMap {
             .map(|d| self.place.apply_vector(self.mirror(d)))
     }
 
+    /// The direction of Φ along u at `uv` on the surface `surface`: that of Φ_u, and where the u line contracts there to
+    /// a pole, where Φ_u vanishes as S_u does, its limit from the side of `inside`: that of Φ_uv, turned round where
+    /// `inside` lies below the pole in v, as [`Surface::u_direction`] takes S_u. None where it vanishes, and at a pole
+    /// where `inside` lies on its line.
+    fn u_direction(&self, surface: &Surface, uv: Vec2, inside: Vec2) -> Option<Vec2> {
+        if surface.pole_axis(uv, LINEAR_RESOLUTION) != Some(ParameterAxis::U) {
+            return self.jacobian(uv)[0].normalized();
+        }
+        let mixed = self
+            .place
+            .apply_vector(self.mirror(self.development.mixed(uv)))
+            .normalized()?;
+        Some(if ParameterAxis::U.beyond_line(uv, inside)? {
+            mixed
+        } else {
+            -mixed
+        })
+    }
+
     /// The linear part and the offset of place ∘ mirror, the affine map that takes the development into the plane.
     fn affine(&self) -> ([Vec2; 2], Vec2) {
         let columns = [self.mirror(Vec2::X), self.mirror(Vec2::Y)].map(|d| self.place.apply_vector(d));
@@ -871,6 +905,8 @@ pub struct Flattening {
     lanes_in_reach: Vec<FlatCurve>,
     /// Those of them that belong to no join ([`Flattening::boundary_in_reach`]).
     boundary_in_reach: Vec<FlatCurve>,
+    /// The poles the patches reach, with their images.
+    poles: Vec<FlatPole>,
 }
 
 /// The flattenings computed lately, newest first, by their inputs ([`Flattening::shared`]).
@@ -974,6 +1010,25 @@ impl Flattening {
         let boundary = lanes.iter().filter(on_boundary).cloned().collect();
         let lanes_in_reach = boundary::curves_in_reach(&lanes, layout.turns)?;
         let boundary_in_reach = lanes_in_reach.iter().filter(on_boundary).cloned().collect();
+        // The poles each patch reaches: a pole line of its surface on which its region ends.
+        let poles = patches
+            .iter()
+            .enumerate()
+            .flat_map(|(f, patch)| patch.surface.poles().into_iter().map(move |pole| (f, pole)))
+            .filter(|(_, pole)| pole.kind == pm_geometry::SingularityKind::Pole)
+            .filter_map(|(f, pole)| {
+                let (axis, across) = (pole.axis.index(), 1 - pole.axis.index());
+                let bounds = regions[f].bounds();
+                let reached = same_parameter(bounds.min.component(across), pole.at)
+                    || same_parameter(bounds.max.component(across), pole.at);
+                reached.then(|| FlatPole {
+                    patch: f,
+                    axis,
+                    at: pole.at,
+                    image: layout.maps[f].point(regions[f].middle().with_component(across, pole.at)),
+                })
+            })
+            .collect();
         let flattening = Flattening {
             patches,
             joins,
@@ -984,6 +1039,7 @@ impl Flattening {
             boxes: layout.boxes,
             join_turns: layout.join_turns,
             largest_change: layout.largest_change,
+            poles,
             origin,
             lanes,
             boundary,
@@ -1169,6 +1225,23 @@ impl Flattening {
         vec![k, k - 1, k + 1]
     }
 
+    /// The pole of patch `f` whose image `q` of the main turn is: where every parameter along the pole line is one point
+    /// of the surface, so that Newton on the map, whose derivative along the line vanishes there, finds none.
+    fn pole_at(&self, f: usize, q: Vec2) -> Option<&FlatPole> {
+        self.poles
+            .iter()
+            .find(|pole| pole.patch == f && pole.image.coincides(q, LINEAR_RESOLUTION))
+    }
+
+    /// The parameters of `q`, a point of the main turn, on patch `f`, near `near`: Ψ_f, and at the image of a pole the
+    /// pole with the parameter along its line that of `near`, the limit along the way the point came from.
+    fn parameters_near(&self, f: usize, q: Vec2, near: Vec2) -> Option<Vec2> {
+        match self.pole_at(f, q) {
+            Some(pole) => Some(near.with_component(1 - pole.axis, pole.at)),
+            None => self.maps[f].parameters(q, near),
+        }
+    }
+
     /// The place of the point `p` of the flat: on the turn and patch whose image holds it, or, beyond every patch or
     /// beyond the reach, on the patch nearest it on the nearest turn, where its surface continues.
     ///
@@ -1206,15 +1279,17 @@ impl Flattening {
         for k in self.turn_candidates(p) {
             let q = self.turns.power(-k).apply(p);
             for &f in &order {
-                let Some(uv) = self.maps[f].parameters(q, start(f)) else {
+                let Some(uv) = self.parameters_near(f, q, start(f)) else {
                     continue;
                 };
                 let (reduced, periods) = self.maps[f].reduced(uv);
+                // A pole the patch reaches is a point of it, whichever parameter along its line the place carries.
+                let held = self.pole_at(f, q).is_some() || self.regions[f].holds(reduced);
                 let place = FlatPlace {
                     patch: f,
                     uv: reduced,
                     turn: k + periods,
-                    on_patch: self.reaches(p) && self.regions[f].holds(reduced),
+                    on_patch: self.reaches(p) && held,
                 };
                 if place.on_patch {
                     return Some(place);

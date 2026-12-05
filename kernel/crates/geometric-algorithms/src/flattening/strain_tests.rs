@@ -204,7 +204,7 @@ fn a_patch_whose_boundary_cuts_the_spans_strains_least_over_itself() {
         "{}",
         strained.largest
     );
-    assert!(!folds(&strained.map, &disc));
+    assert!(!folds(&strained.map, &disc, &[]));
     // Its strain is that of the disc, which is less than that of the square around it.
     let square = least_strain(&sphere, &start(&sphere, region), &region_of(&sphere, region)).expect("solved");
     assert!(
@@ -225,10 +225,10 @@ fn a_map_that_turns_over_folds_the_patch_and_one_that_keeps_orientation_does_not
     let region = region_of(&plane, square(Vec2::ZERO, Vec2::new(1.0, 1.0)));
     let lines: Vec<f64> = vec![-0.25, 0.25, 0.75, 1.25];
     let identity = pm_geometry::SplineMap::on_lines(&lines, &lines, None, |p| p).grid_map();
-    assert!(!folds(&identity, &region));
+    assert!(!folds(&identity, &region, &[]));
     let folded =
         pm_geometry::SplineMap::on_lines(&lines, &lines, None, |p| Vec2::new(p.x * (1.0 - p.x), p.y)).grid_map();
-    assert!(folds(&folded, &region));
+    assert!(folds(&folded, &region, &[]));
 }
 
 /// The quarter of the tube of a torus (R = 20, r = 2) from its outer equator up to its top, all the way around its
@@ -295,7 +295,7 @@ fn a_ring_of_a_torus_lies_flat_turning_about_a_point_c2_across_its_window() {
         solution.turn
     );
     // The flat keeps its orientation and is C1 across the end of the window as everywhere.
-    assert!(!folds(map, &region));
+    assert!(!folds(map, &region, &[]));
     for v in [0.2, 1.0] {
         let [ju, jv] = map.jacobian(Vec2::new(tau - 1e-9, v));
         let [ku, kv] = map.jacobian(Vec2::new(tau + 1e-9, v));

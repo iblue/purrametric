@@ -27,7 +27,8 @@ use std::sync::Arc;
 
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Motion2, PARAMETER_RESOLUTION, TENTH, Vec2, Vec3, atan2, classify,
-    compare_exact, compare_with_tolerance, larger_exact, same_parameter, sin_cos, sqrt,
+    compare_exact, compare_parameters, compare_with_tolerance, larger_exact, same_parameter, sin_cos, smaller_exact,
+    sqrt,
 };
 
 use crate::circle2::Circle2;
@@ -37,6 +38,7 @@ use crate::grid_map::{GridMap, GridNode};
 use crate::line2::Line2;
 use crate::pcurve::PCurve;
 use crate::periodic::unroll;
+use crate::singularity::{Singularity, SingularityKind};
 use crate::surface::Surface;
 
 /// The cells per direction of the first grid of a computed development. A surface without curvature in its parameter
@@ -180,7 +182,8 @@ impl Development {
     ///
     /// # Returns
     /// The development computed on a grid over `region` widened by [`DEVELOPMENT_MARGIN`] in the directions that do
-    /// not close around.
+    /// not close around: up to a pole of the surface on the side of the region, not over it, and up to an end beyond
+    /// which the surface is not evaluated ([`Surface::held_at_ends`]).
     ///
     /// # Errors
     /// [`DevelopmentError::NotComputed`] where the surface is not regular over the grid or the grid of
@@ -281,6 +284,24 @@ impl Development {
             }
             Development::Computed(c) => c.grid.jacobian(uv),
             Development::Strained(grid) => grid.jacobian(uv),
+        }
+    }
+
+    /// The mixed derivative of the development by u and v at `uv`: where the u line contracts to a pole the derivative
+    /// by u vanishes and is (v − v_pole) times this one nearby, so that its direction there is the limit of that of the
+    /// derivative by u, as for the surface ([`crate::Surface::u_direction`]).
+    ///
+    /// # Preconditions
+    /// As for [`Development::point`].
+    pub fn mixed(&self, uv: Vec2) -> Vec2 {
+        match self {
+            Development::Plane | Development::Cylinder { .. } => Vec2::ZERO,
+            Development::Cone { sin_half_angle, .. } => {
+                let (sin, cos) = sin_cos(-uv.x * sin_half_angle);
+                Vec2::new(sin, -cos) * *sin_half_angle
+            }
+            Development::Computed(c) => c.grid.mixed(uv),
+            Development::Strained(grid) => grid.mixed(uv),
         }
     }
 
@@ -670,7 +691,52 @@ impl ComputedDevelopment {
                 _ => (c - w * (0.5 + DEVELOPMENT_MARGIN), c + w * (0.5 + DEVELOPMENT_MARGIN)),
             }
         };
-        let (u_range, v_range) = (range(0), range(1));
+        // Where the surface is not evaluated beyond an end, the grid ends with it; at a pole, a line of parameters that
+        // is one point of the surface, beyond which its parameters run back over it, the grid ends on the side of the
+        // region. Elsewhere, beyond the range of the knots of a NURBS surface too, it reaches the margin.
+        let held = surface.held_at_ends(Box2::new(
+            Vec2::new(range(0).0, range(1).0),
+            Vec2::new(range(0).1, range(1).1),
+        ));
+        let poles: Vec<Singularity> = surface
+            .poles()
+            .into_iter()
+            .filter(|pole| pole.kind == SingularityKind::Pole)
+            .collect();
+        let within = |axis: usize| -> (f64, f64) {
+            let (lo, hi) = range(axis);
+            if period.is_some_and(|(a, _)| a == axis) {
+                return (lo, hi);
+            }
+            let (mut lo, mut hi) = (
+                larger_exact(
+                    lo,
+                    held.min.component(axis),
+                    "a side of the grid within the held surface",
+                ),
+                smaller_exact(
+                    hi,
+                    held.max.component(axis),
+                    "a side of the grid within the held surface",
+                ),
+            );
+            for pole in poles.iter().filter(|pole| pole.axis.other().index() == axis) {
+                match compare_parameters(region.max.component(axis), pole.at) {
+                    Comparison::Less | Comparison::Within => {
+                        hi = smaller_exact(hi, pole.at, "a side of the grid up to a pole");
+                    }
+                    Comparison::Greater => {}
+                }
+                match compare_parameters(region.min.component(axis), pole.at) {
+                    Comparison::Greater | Comparison::Within => {
+                        lo = larger_exact(lo, pole.at, "a side of the grid up to a pole");
+                    }
+                    Comparison::Less => {}
+                }
+            }
+            (lo, hi)
+        };
+        let (u_range, v_range) = (within(0), within(1));
         let lever = larger_exact(
             u_range.1 - u_range.0,
             v_range.1 - v_range.0,

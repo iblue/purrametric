@@ -123,6 +123,41 @@ fn the_jacobian_is_the_derivative_of_the_point() {
 }
 
 #[test]
+fn the_mixed_derivative_is_the_derivative_of_the_jacobian() {
+    // By v of the derivative by u, on the closed forms and on the computed development of an extrusion.
+    let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
+    let extruded = extrusion_of_an_oblique_circle();
+    for (surface, tol) in [(cone(), 1e-7), (cylinder(), 1e-7), (extruded, 1e-5)] {
+        let d = Development::of(&surface, region, |_| true).expect("developable");
+        let h = 1e-6;
+        for uv in samples(region, 3) {
+            let by_v = (d.jacobian(uv + Vec2::new(0.0, h))[0] - d.jacobian(uv - Vec2::new(0.0, h))[0]) * (0.5 / h);
+            assert!(d.mixed(uv).coincides(by_v, tol), "{uv:?}: {:?} {by_v:?}", d.mixed(uv));
+        }
+    }
+    assert_eq!(Development::Plane.mixed(Vec2::new(0.4, 0.2)), Vec2::ZERO);
+}
+
+#[test]
+fn an_integrated_grid_ends_at_a_pole_and_is_widened_elsewhere() {
+    // A cap of a sphere over its north pole: the grid reaches down beyond the cap by the margin, and up to the pole,
+    // not over it, where the parameters run back over the sphere. A band below the pole is widened on both sides.
+    let sphere = Surface::Sphere(Sphere::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        10.0,
+    ));
+    let cap = Development::integrated(&sphere, Box2::new(Vec2::new(0.0, 1.0), Vec2::new(TAU, FRAC_PI_2)))
+        .expect("integrated up to the pole");
+    let vs = cap.vs();
+    assert!(vs[0] < 1.0, "below the cap: {}", vs[0]);
+    assert_eq!(vs[vs.len() - 1], FRAC_PI_2, "up to the pole");
+    let band =
+        Development::integrated(&sphere, Box2::new(Vec2::new(0.0, 0.2), Vec2::new(TAU, 0.8))).expect("integrated");
+    let vs = band.vs();
+    assert!(vs[0] < 0.2 && vs[vs.len() - 1] > 0.8, "{vs:?}");
+}
+
+#[test]
 fn the_parameters_of_a_point_are_found_back() {
     let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
     let extruded = extrusion_of_an_oblique_circle();

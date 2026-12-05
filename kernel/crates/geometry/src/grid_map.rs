@@ -271,6 +271,16 @@ impl GridMap {
         }
     }
 
+    /// The mixed derivative by u and v at `uv`, continued across the period as [`GridMap::jacobian`].
+    pub fn mixed(&self, uv: Vec2) -> Vec2 {
+        let (reduced, k) = self.reduced(uv);
+        let [_, _, _, duv] = self.derivatives(reduced);
+        match self.period {
+            Some((_, _, t)) => t.power(k).apply_vector(duv),
+            None => duv,
+        }
+    }
+
     /// The parameters of `p` near `near` by Newton on the grid, from `near` and then from the node nearest `p`; none
     /// where Newton does not reach `p` within a tenth of [`FIT_ACCURACY`] on the grid. A step that would leave the grid
     /// stops at its edge in a direction in which the grid does not close (Newton projected onto the grid), so that a
@@ -498,6 +508,34 @@ mod tests {
             .expect("regular there");
         assert!((found - uv).length() < 1e-6);
         assert!(map.holds(uv) && !map.holds(Vec2::new(2.5, 0.5)));
+    }
+
+    #[test]
+    fn the_mixed_derivative_is_that_of_the_cell_and_turns_with_the_map_across_the_period() {
+        let map = polynomial();
+        for &(u, v) in &[(0.3, 0.7), (1.5, 0.2)] {
+            let uv = Vec2::new(u, v);
+            assert_eq!(map.mixed(uv), map.derivatives(uv)[3]);
+        }
+        // A map over one period 2 in u whose copies are turned by a quarter about the origin: one period on, the mixed
+        // derivative is that of the main period, turned.
+        let node = |u: f64, v: f64| {
+            GridNode::of([
+                Vec2::new(1.5 * u, v + u * v),
+                Vec2::new(1.5, v),
+                Vec2::new(0.0, 1.0 + u),
+                Vec2::Y,
+            ])
+        };
+        let (us, vs) = (vec![0.0, 1.0, 2.0], vec![0.0, 1.0]);
+        let nodes = us.iter().flat_map(|&u| vs.iter().map(move |&v| node(u, v))).collect();
+        let turn = Motion2::new(std::f64::consts::FRAC_PI_2, Vec2::ZERO);
+        let map = GridMap::new(us, vs, nodes, Some((0, 2.0, turn)));
+        let (main, next) = (Vec2::new(0.5, 0.5), Vec2::new(2.5, 0.5));
+        assert!(map.mixed(next).coincides(turn.apply_vector(map.mixed(main)), 1e-12));
+        let h = 1e-6;
+        let by_v = (map.jacobian(next + Vec2::new(0.0, h))[0] - map.jacobian(next - Vec2::new(0.0, h))[0]) * (0.5 / h);
+        assert!(map.mixed(next).coincides(by_v, 1e-8), "{:?} {by_v:?}", map.mixed(next));
     }
 
     #[test]

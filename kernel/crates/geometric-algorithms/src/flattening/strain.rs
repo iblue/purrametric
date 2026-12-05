@@ -16,6 +16,13 @@
 //! JᵀJ does not see the turn by sω: the strain sees A = Ψ_t + (ω ⊥Ψ + v) / P along the period and Ψ's derivative
 //! across, polynomial in the unknowns.
 //!
+//! **Poles.** Where the box of a bent patch ends on a pole of its surface, a line of parameters that is one point of it
+//! (the top of a dome), the map takes that line to one point too: the control points on its first or last line there
+//! are one unknown point ([`PoleRow`]), the image of the pole, and the derivatives of the residuals by each of them
+//! add. A patch that winds around its pole goes around it in the flat by a whole turn about the image of the pole, the
+//! centre of R, which every R^s keeps: its pole row starts there and is held, and the gauge then fixes only the turn
+//! about it. Along a pole line det J vanishes by the coordinates; the proof against folds divides that factor out.
+//!
 //! 1. **Residuals of the strain.** At the points of a quadrature of the knot spans on a bent patch, with g = L Lᵀ (its
 //!    Cholesky factor), S = (L⁻¹ JᵀJ L⁻ᵀ − I) / 2 is the strain in an orthonormal frame of the tangent plane, with
 //!    tr(S²) = tr(ε²). The residuals are √w · (S₁₁, √2 S₁₂, S₂₂), w the weight of the point times √det g: quadratic in
@@ -57,7 +64,9 @@
 //!    about [`DEVELOPMENT_START_CELLS`] cells per direction, keeping the spans of the surface ([`GridMap::coarsened`],
 //!    [`SplineMap::on_lines`]); where it winds, turned back by the twist of the start once around, which makes Ψ
 //!    periodic. The spans are halved, which keeps the map, and solved again: first every span, then at every node on
-//!    the patch where the map (R^s ∘ Ψ where it winds, as solved) changed by more than [`LINEAR_RESOLUTION`] the two
+//!    the patch where the map (R^s ∘ Ψ where it winds, as solved) changed by more than [`LINEAR_RESOLUTION`], after the
+//!    motion of the plane that brings the new flat best onto the old (E does not see it, and the gauge fixes it by
+//!    control points, which change with the grid; the rigid components count by the corners of their extents), the two
 //!    spans about it in the direction the map resolves worse there ([`SplineMap::refined_lines`]): where its third
 //!    derivative jumps more across the knot line, times the cube of the span, the bound of what a cubic leaves of the
 //!    fourth derivative; along a period the spans about the end of the window are its last and its first. This goes on
@@ -366,6 +375,44 @@ struct State {
     turn: Twist2,
 }
 
+/// A line of the grid of a bent patch on a pole of its surface: its first or its last line (`last`) across the lines
+/// along `axis` (0: a u line). The map takes the line to one point, so its control points are one: the first of them
+/// stands for all, its image of the pole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PoleRow {
+    axis: usize,
+    last: bool,
+}
+
+impl PoleRow {
+    /// True if the control point (i, j) of a spline with `count` control points lies on the row.
+    fn holds(&self, (i, j): (usize, usize), count: (usize, usize)) -> bool {
+        let (index, n) = if self.axis == 0 { (j, count.1) } else { (i, count.0) };
+        index == if self.last { n - 1 } else { 0 }
+    }
+
+    /// The control point that stands for the row: its first along the line.
+    fn representative(&self, (i, j): (usize, usize)) -> (usize, usize) {
+        if self.axis == 0 { (0, j) } else { (i, 0) }
+    }
+}
+
+/// The pole rows of the spline `spline` of the bent patch `bent`: its first and last line across the lines along an
+/// axis where they lie on a pole of its surface ([`pm_geometry::SingularityKind::Pole`]).
+fn pole_rows(bent: &Bent<'_>, spline: &SplineMap) -> Vec<PoleRow> {
+    let mut rows = Vec::new();
+    for pole in bent.surface.poles() {
+        let axis = pole.axis.index();
+        let across = if axis == 0 { spline.vs() } else { spline.us() };
+        for (last, line) in [(false, across[0]), (true, across[across.len() - 1])] {
+            if same_parameter(line, pole.at) {
+                rows.push(PoleRow { axis, last });
+            }
+        }
+    }
+    rows
+}
+
 /// The order of the unknowns: per bent patch its control points, in rows along the direction it winds around, or else
 /// along the shorter one, each with its x and y coordinate; then per rigid component its angle and shift; then, where R
 /// is solved, its twist: the angle ω and the velocity v. A row of a patch that winds runs around its period, so that
@@ -373,6 +420,8 @@ struct State {
 struct Unknowns {
     /// Per bent patch: the first unknown, the control points in u and v, and whether v runs inner.
     bent: Vec<(usize, usize, usize, bool)>,
+    /// Per bent patch its pole rows, whose control points share the unknowns of their first.
+    poles: Vec<Vec<PoleRow>>,
     rigid: usize,
     turn: Option<usize>,
     count: usize,
@@ -402,18 +451,30 @@ impl Unknowns {
         if free_turn {
             count += 3;
         }
+        let poles = state
+            .splines
+            .iter()
+            .zip(&problem.bent)
+            .map(|(spline, bent)| pole_rows(bent, spline))
+            .collect();
         Unknowns {
             bent,
+            poles,
             rigid,
             turn,
             count,
         }
     }
 
-    /// The unknown of coordinate `component` of the control point of index k ([`SplineMap::index`]) of bent patch p.
+    /// The unknown of coordinate `component` of the control point of index k ([`SplineMap::index`]) of bent patch p;
+    /// on a pole row that of its first control point ([`PoleRow`]), whose own unknowns no residual names.
     fn of_point(&self, p: usize, k: usize, component: usize) -> usize {
         let (first, nu, nv, by_v) = self.bent[p];
-        let (i, j) = (k / nv, k % nv);
+        let mut at = (k / nv, k % nv);
+        if let Some(row) = self.poles[p].iter().find(|row| row.holds(at, (nu, nv))) {
+            at = row.representative(at);
+        }
+        let (i, j) = at;
         first + 2 * if by_v { i * nv + j } else { j * nu + i } + component
     }
 
@@ -520,6 +581,32 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
         }
         Holonomy::Fixed(twist) | Holonomy::Free(twist) => twist,
     };
+    // A pole row starts as one point: where the patch winds the centre of R in the plane of its map, which every time
+    // of R keeps, else the mean of the row.
+    for (p, bent) in problem.bent.iter().enumerate() {
+        let spline = &splines[p];
+        let (nu, nv) = spline.count();
+        let mut points = spline.points().to_vec();
+        for row in pole_rows(bent, spline) {
+            let members: Vec<usize> = (0..nu)
+                .flat_map(|i| (0..nv).map(move |j| (i, j)))
+                .filter(|&at| row.holds(at, (nu, nv)))
+                .map(|(i, j)| spline.index(i, j))
+                .collect();
+            let point = match bent.window {
+                Some(_) => in_map(turn, bent.mirrored)
+                    .center()
+                    .expect("a patch that winds around its pole turns about it"),
+                None => {
+                    members.iter().map(|&k| points[k]).fold(Vec2::ZERO, |a, b| a + b) * (1.0 / members.len() as f64)
+                }
+            };
+            for k in members {
+                points[k] = point;
+            }
+        }
+        splines[p] = spline.with_points(points);
+    }
     let mut state = State {
         splines,
         places: problem
@@ -552,25 +639,41 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
             return Err(StrainError::NotComputed);
         }
         let finer = solved(problem, finer, &levels)?;
-        // The maps as solved, R^s ∘ Ψ where a patch winds, compared at the knot nodes of the finer splines.
-        let mut converged = true;
+        // The flat as solved before and after, at the knot nodes of the finer splines on the patches (R^s ∘ Ψ where a
+        // patch winds) and at the corners of the extents of the rigid components, compared after the motion of the
+        // plane that brings the new flat best onto the old: E does not see it, and the gauge fixes it through the
+        // grid, by control points that change with it.
+        let mut nodes: Vec<(usize, usize, usize)> = Vec::new();
+        let (mut before, mut after): (Vec<Vec2>, Vec<Vec2>) = (Vec::new(), Vec::new());
         for (p, spline) in finer.splines.iter().enumerate() {
-            let region = problem.bent[p].region;
-            marked[p] = (vec![false; levels[p].columns.len()], vec![false; levels[p].rows.len()]);
             for (a, &u) in spline.us().iter().enumerate() {
                 for (b, &v) in spline.vs().iter().enumerate() {
                     let uv = Vec2::new(u, v);
-                    if !region.holds(uv) {
-                        continue;
-                    }
-                    let moved = (flat_derivatives(problem, &finer, p, uv)[0]
-                        - flat_derivatives(problem, &state, p, uv)[0])
-                        .length();
-                    if compare_with(moved, LINEAR_RESOLUTION) == Comparison::Greater {
-                        converged = false;
-                        mark(spline, a, b, &mut marked[p]);
+                    if problem.bent[p].region.holds(uv) {
+                        nodes.push((p, a, b));
+                        before.push(flat_derivatives(problem, &state, p, uv)[0]);
+                        after.push(flat_derivatives(problem, &finer, p, uv)[0]);
                     }
                 }
+            }
+        }
+        for (r, rigid) in problem.rigid.iter().enumerate() {
+            for corner in rigid.extent.corners() {
+                before.push(state.places[r].motion().apply(corner));
+                after.push(finer.places[r].motion().apply(corner));
+            }
+        }
+        // Points that span no direction (a single node) fix no turn: compared as they are.
+        let onto = Motion2::fitted(&after, &before).unwrap_or(Motion2::IDENTITY);
+        let mut converged = true;
+        for (p, levels) in levels.iter().enumerate() {
+            marked[p] = (vec![false; levels.columns.len()], vec![false; levels.rows.len()]);
+        }
+        for (k, &(p, a, b)) in nodes.iter().enumerate() {
+            let moved = (onto.apply(after[k]) - before[k]).length();
+            if compare_with(moved, LINEAR_RESOLUTION) == Comparison::Greater {
+                converged = false;
+                mark(&finer.splines[p], a, b, &mut marked[p]);
             }
         }
         state = finer;
@@ -582,7 +685,7 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
     let unknowns = Unknowns::of(problem, &state, false);
     let mut largest = LargestChange::NONE;
     for (p, bent) in problem.bent.iter().enumerate() {
-        if folds(&maps[p], bent.region) {
+        if folds(&maps[p], bent.region, &unknowns.poles[p]) {
             return Err(StrainError::Folds(p));
         }
         let samples = samples(p, bent, &state.splines[p], &levels[p])?;
@@ -653,7 +756,7 @@ fn flat_maps(problem: &Problem<'_>, state: &State) -> Vec<GridMap> {
                         );
                         let hermite = (a[0] + b[0]) * 0.5 + (a[derivative] - b[derivative]) * (h / 8.0);
                         let exact = flat_derivatives(problem, state, p, at(middle, c))[0];
-                        compare_with((hermite - exact).length(), LINEAR_RESOLUTION * TENTH) == Comparison::Greater
+                        compare_with((hermite - exact).length(), LINEAR_RESOLUTION / TENTH) == Comparison::Greater
                     });
                     if leaves {
                         finer.push(middle);
@@ -997,7 +1100,14 @@ fn derivatives_at(
                     found.mixed.push((index, share));
                 }
             }
-            found.first.push((index, d[0], d[1]));
+            // On a pole row several control points are one unknown: their derivatives add.
+            match found.first.iter_mut().find(|(u, _, _)| *u == index) {
+                Some((_, a, b)) => {
+                    *a = *a + d[0];
+                    *b = *b + d[1];
+                }
+                None => found.first.push((index, d[0], d[1])),
+            }
         }
     }
     if let (Some(t), Some((winding, _))) = (free, winding) {
@@ -1108,8 +1218,21 @@ fn continuation(
     if let Some(rows) = rows {
         for (a, b, at) in acting(spline, &sample.weights) {
             let w = bending_weights(&sample.weights.values[a][b], extent).map(|x| s * x);
-            rows.push((unknowns.of_point(p, at, 0), [w[0], w[1], w[2], 0.0, 0.0, 0.0]));
-            rows.push((unknowns.of_point(p, at, 1), [0.0, 0.0, 0.0, w[0], w[1], w[2]]));
+            for (component, row) in [[w[0], w[1], w[2], 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, w[0], w[1], w[2]]]
+                .into_iter()
+                .enumerate()
+            {
+                let index = unknowns.of_point(p, at, component);
+                // On a pole row several control points are one unknown: their derivatives add.
+                match rows.iter_mut().find(|(u, _)| *u == index) {
+                    Some((_, sum)) => {
+                        for (s, r) in sum.iter_mut().zip(row) {
+                            *s += r;
+                        }
+                    }
+                    None => rows.push((index, row)),
+                }
+            }
         }
     }
     [
@@ -1475,7 +1598,38 @@ fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<
     // first bent patch, and its neighbour across the period the patch winds around (along u where it does not wind)
     // across the direction between them. Along a period the control points can lie nearly on each other, as Ψ of a ring
     // of revolution hardly changes along it, and would fix no direction.
-    let gauge: Vec<usize> = if state.places.is_empty() {
+    // A pole row of a patch that winds keeps the centre of R: held, and the gauge then the turn about it only.
+    let mut poles_held: Vec<usize> = Vec::new();
+    for (p, bent) in problem.bent.iter().enumerate() {
+        if bent.window.is_none() {
+            continue;
+        }
+        let (nu, nv) = state.splines[p].count();
+        for row in &unknowns.poles[p] {
+            let at = match (row.axis, row.last) {
+                (0, last) => (0, if last { nv - 1 } else { 0 }),
+                (_, last) => (if last { nu - 1 } else { 0 }, 0),
+            };
+            let k = state.splines[p].index(at.0, at.1);
+            poles_held.extend([0, 1].map(|c| unknowns.of_point(p, k, c)));
+        }
+    }
+    let gauge: Vec<usize> = if !poles_held.is_empty() && state.places.is_empty() {
+        let spline = &state.splines[0];
+        let (nu, nv) = spline.count();
+        let middle = spline.index(nu / 2, nv / 2);
+        let pole = in_map(state.turn, problem.bent[0].mirrored)
+            .center()
+            .expect("a patch that winds turns");
+        let between = spline.points()[middle] - pole;
+        let across = match compare_exact(between.x.abs(), between.y.abs(), "the larger coordinate of a vector") {
+            Ordering::Less => 0,
+            Ordering::Greater | Ordering::Equal => 1,
+        };
+        let mut gauge = poles_held.clone();
+        gauge.push(unknowns.of_point(0, middle, across));
+        gauge
+    } else if state.places.is_empty() {
         let spline = &state.splines[0];
         let (nu, nv) = spline.count();
         let (di, dj) = match problem.bent[0].window {
@@ -1494,7 +1648,9 @@ fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<
             unknowns.of_point(0, beside, across),
         ]
     } else {
-        unknowns.of_rigid(0).to_vec()
+        let mut gauge = unknowns.of_rigid(0).to_vec();
+        gauge.extend(&poles_held);
+        gauge
     };
     let held = |unknown: usize| gauge.contains(&unknown);
     // The envelope: each row reaches back to the first unknown any residual couples it with.
@@ -1517,10 +1673,11 @@ fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<
         tie_residuals(problem, &state, &unknowns, point, Some(&mut rows), None);
         couple(&rows, &mut first);
     }
+    // The ties hold within a tenth of the resolution.
+    let tol = LINEAR_RESOLUTION / TENTH;
     for _ in 0..TIE_ROUNDS {
         state = minimized(problem, state, &unknowns, &samples, &ties, &first, &held)?;
-        // The ties as they hold now; where one misses by more than a tenth of the resolution, its multipliers move.
-        let tol = LINEAR_RESOLUTION * TENTH;
+        // The ties as they hold now; where one misses by more than that, its multipliers move.
         let mut holding = true;
         for point in &mut ties {
             let misses = tie_misses(problem, &state, &unknowns, point);
@@ -1549,7 +1706,7 @@ fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<
                 Vec2::new(misses[2], misses[3]).length(),
                 "two misses, the larger of which counts",
             );
-            compare_with(miss, LINEAR_RESOLUTION * TENTH) == Comparison::Greater
+            compare_with(miss, tol) == Comparison::Greater
         })
         .map(|point| point.tie)
         .collect();
@@ -1654,7 +1811,7 @@ fn minimized(
             ) == Ordering::Less;
             // A step that moves the maps by less than the accuracy ends the solve, taken where it lowers E and left
             // where it does not: at the least, E changes within its rounding.
-            if compare_with(moved, LINEAR_RESOLUTION * TENTH) != Comparison::Greater {
+            if compare_with(moved, LINEAR_RESOLUTION / TENTH) != Comparison::Greater {
                 return Ok(if lower { trial } else { state });
             }
             if !lower {
@@ -1924,21 +2081,67 @@ fn det_coefficients(map: &GridMap, i: usize, j: usize) -> [f64; 36] {
 }
 
 /// True if `map` folds the patch: on a cell that meets it, det J is not positive at a point of the patch, or its
-/// Bernstein coefficients do not prove it positive after [`FOLD_HALVINGS`] halvings (step 4 of the module doc).
-pub(super) fn folds(map: &GridMap, region: &PatchRegion) -> bool {
+/// Bernstein coefficients do not prove it positive after [`FOLD_HALVINGS`] halvings (step 4 of the module doc). On a
+/// side of a cell on a pole row of `poles` the map is one point, so det J vanishes there by the coordinates: its linear
+/// factor is divided out ([`without_pole`]), and the quotient proved positive keeps the orientation up to the pole.
+pub(super) fn folds(map: &GridMap, region: &PatchRegion, poles: &[PoleRow]) -> bool {
     let (us, vs) = (map.us(), map.vs());
+    let (last_u, last_v) = (us.len() - 2, vs.len() - 2);
     for i in 0..us.len() - 1 {
         for j in 0..vs.len() - 1 {
             let cell = (Vec2::new(us[i], vs[j]), Vec2::new(us[i + 1], vs[j + 1]));
             if !meets(cell, region) {
                 continue;
             }
-            if !positive(det_coefficients(map, i, j), cell, region, FOLD_HALVINGS) {
+            let mut c = det_coefficients(map, i, j);
+            for row in poles {
+                let (index, last_cell) = if row.axis == 0 { (j, last_v) } else { (i, last_u) };
+                if index == if row.last { last_cell } else { 0 } {
+                    c = without_pole(c, row.axis == 0, row.last);
+                }
+            }
+            if !positive(c, cell, region, FOLD_HALVINGS) {
                 return true;
             }
         }
     }
     false
+}
+
+/// The Bernstein coefficients of det J over a cell with a side on a pole line (6 by 6, row by row in u) divided by the
+/// linear factor that vanishes there, raised back to degree 5: along v where `along_v`, else along u; the factor 1 − t
+/// at the upper side (`upper`), t at the lower. With B = (1 − t) Q, Q has the coefficients q_k = 5 b_k / (5 − k) for
+/// k < 5; with B = t Q, q_(k−1) = 5 b_k / k for k > 0; the coefficient of B on the side, which vanishes but for
+/// rounding, is dropped. Raised: e_k = k/5 q_(k−1) + (5 − k)/5 q_k.
+fn without_pole(c: [f64; 36], along_v: bool, upper: bool) -> [f64; 36] {
+    let degree = 5.0;
+    let divided = |b: [f64; 6]| -> [f64; 6] {
+        let q: [f64; 5] = std::array::from_fn(|k| {
+            if upper {
+                b[k] * degree / (degree - k as f64)
+            } else {
+                b[k + 1] * degree / (k + 1) as f64
+            }
+        });
+        std::array::from_fn(|k| {
+            let before = if k == 0 { 0.0 } else { q[k - 1] * k as f64 / degree };
+            let here = if k == 5 {
+                0.0
+            } else {
+                q[k] * (degree - k as f64) / degree
+            };
+            before + here
+        })
+    };
+    let mut out = c;
+    for line in 0..6 {
+        let at = |k: usize| if along_v { 6 * line + k } else { 6 * k + line };
+        let b: [f64; 6] = std::array::from_fn(|k| c[at(k)]);
+        for (k, value) in divided(b).into_iter().enumerate() {
+            out[at(k)] = value;
+        }
+    }
+    out
 }
 
 /// True if the part `part` (its corners in the parameters) meets the patch `region`: the boundary crosses it, or it

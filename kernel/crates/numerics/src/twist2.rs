@@ -142,6 +142,21 @@ impl Twist2 {
         self.velocity
     }
 
+    /// The point the group of the twist keeps, the centre about which it turns: ⊥v / ω, where its velocity ω ⊥x + v
+    /// vanishes; none for a translation (ω = 0), which keeps no point.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Motion2, Twist2, Vec2};
+    ///
+    /// let xi = Twist2::of(Motion2::rotation_about(Vec2::new(3.0, -1.0), 0.8), 0.8);
+    /// assert!(xi.center().expect("a turn").coincides(Vec2::new(3.0, -1.0), 1e-12));
+    /// assert!(Twist2::new(0.0, Vec2::X).center().is_none());
+    /// ```
+    pub fn center(&self) -> Option<Vec2> {
+        (self.angle != 0.0).then(|| self.velocity.perpendicular() * (1.0 / self.angle))
+    }
+
     /// The twist moved by `angle` in ω and `velocity` in v: e.g. by a step of a solve.
     pub fn moved(&self, angle: f64, velocity: Vec2) -> Twist2 {
         Twist2::new(self.angle + angle, self.velocity + velocity)
@@ -344,6 +359,20 @@ mod tests {
             for sigma in [1.0, 0.4] {
                 let seen = xi.mirrored().exp(sigma).apply(p);
                 assert!(seen.coincides(mirror(xi.exp(sigma).apply(mirror(p))), 1e-12));
+            }
+        }
+    }
+
+    #[test]
+    fn the_centre_is_kept_by_every_time_of_the_twist() {
+        for xi in twists() {
+            match xi.center() {
+                Some(c) => {
+                    for sigma in [0.3, 1.0, -2.0] {
+                        assert!(xi.exp(sigma).apply(c).coincides(c, 1e-11), "{xi:?} σ {sigma}");
+                    }
+                }
+                None => assert_eq!(xi.angle(), 0.0, "only a translation keeps no point"),
             }
         }
     }

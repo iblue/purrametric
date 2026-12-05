@@ -5,9 +5,9 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{Line2, Nurbs, PCurve, PCurveEval};
-use pm_numerics::{Motion2, Vec2, compare_exact};
+use pm_numerics::{Motion2, Vec2, compare_exact, same_parameter};
 
-use super::{FlatPatch, Flattening, FlatteningError, PatchMap, Turns};
+use super::{CUT_TOLERANCE, FlatPatch, Flattening, FlatteningError, PatchMap, Turns};
 
 /// The image in the plane of a curve of a patch over a range of its parameter t: its point at t is
 /// `curve`(scale · t + shift).
@@ -39,11 +39,21 @@ impl FlatImage {
     /// The image of the curve `pcurve` of the patch of `map` (patch `f`) over `range` under Φ, on the turn the
     /// parameters of the curve put it: the exact image where the development has one
     /// ([`pm_geometry::Development::image`]) and the mirror and the placement keep its kind
-    /// ([`PCurve::affine_image`]), otherwise the cubic B-spline fitted to Φ along the curve.
+    /// ([`PCurve::affine_image`]), otherwise the cubic B-spline fitted to Φ along the curve. Where the curve `closes`
+    /// on the surface (a lane alone in its loop) and its image ends where it starts (within [`CUT_TOLERANCE`], as two
+    /// cuts of a curve are one: a ring around a pole of the surface, which the flat goes around by a whole turn), the
+    /// image is a closed curve, fitted periodic over the range: its pieces may run past the end of the range around
+    /// through its start, as those of a closed curve of a sketch do.
     ///
     /// # Errors
     /// [`FlatteningError::NotComputed`] naming the patch where the fit fails.
-    fn of(map: &PatchMap, f: usize, pcurve: &PCurve, range: (f64, f64)) -> Result<FlatImage, FlatteningError> {
+    fn of(
+        map: &PatchMap,
+        f: usize,
+        pcurve: &PCurve,
+        range: (f64, f64),
+        closes: bool,
+    ) -> Result<FlatImage, FlatteningError> {
         let exact = map.development.image(pcurve).and_then(|(developed, s1, h1)| {
             let (columns, offset) = map.affine();
             let (placed, s2, h2) = developed.affine_image(columns, offset)?;
@@ -58,8 +68,11 @@ impl FlatImage {
                     exact: true,
                 },
                 None => FlatImage {
-                    curve: fitted(|t| map.point(pcurve.eval(t)), pcurve.spans(range.0, range.1))
-                        .ok_or(FlatteningError::NotComputed(f))?,
+                    curve: {
+                        let image = |t: f64| map.point(pcurve.eval(t));
+                        let closed = closes && image(range.0).coincides(image(range.1), CUT_TOLERANCE);
+                        fitted(image, pcurve.spans(range.0, range.1), closed).ok_or(FlatteningError::NotComputed(f))?
+                    },
                     scale: 1.0,
                     shift: 0.0,
                     exact: false,
@@ -148,7 +161,7 @@ impl Flattening {
         at: f64,
     ) -> Result<FlatImage, FlatteningError> {
         let map = &self.maps[f];
-        let image = FlatImage::of(map, f, pcurve, range)?;
+        let image = FlatImage::of(map, f, pcurve, range, false)?;
         let (_, turn) = map.reduced(pcurve.eval(at));
         match turn {
             0 => Ok(image),
@@ -199,7 +212,13 @@ impl FlatCurve {
     ) -> Result<FlatCurve, FlatteningError> {
         let (f, l, i) = lane;
         let source = &patches[f].loops[l][i];
-        let image = FlatImage::of(&maps[f], f, &source.pcurve, source.range)?;
+        let image = FlatImage::of(
+            &maps[f],
+            f,
+            &source.pcurve,
+            source.range,
+            patches[f].loops[l].len() == 1,
+        )?;
         Ok(FlatCurve {
             lane,
             range: source.range,
@@ -265,7 +284,11 @@ pub(super) fn moved(curve: &PCurve, m: &Motion2, range: (f64, f64)) -> Option<(P
         let (image, s, h) = unit_line(image, s, h);
         return Some((image, s, h, true));
     }
-    let fit = fitted(|t| m.apply(curve.eval(t)), curve.spans(range.0, range.1))?;
+    // A closed curve, repeating with the range, moves into a closed one.
+    let closed = curve
+        .period()
+        .is_some_and(|period| same_parameter(period, range.1 - range.0));
+    let fit = fitted(|t| m.apply(curve.eval(t)), curve.spans(range.0, range.1), closed)?;
     Some((fit, 1.0, 0.0, false))
 }
 
@@ -315,12 +338,19 @@ pub(super) fn curves_in_reach(lanes: &[FlatCurve], turns: Turns) -> Result<Vec<F
     Ok(reached)
 }
 
-/// The cubic B-spline fitted to `exact` over the range of `breaks` within [`pm_numerics::FIT_ACCURACY`], measured in the plane;
-/// none where the fit fails.
-fn fitted(exact: impl Fn(f64) -> Vec2, breaks: Vec<f64>) -> Option<PCurve> {
-    Nurbs::fit(breaks, |t| Ok(exact(t)), |_, p, q| (p - q).length())
-        .ok()
-        .map(|(curve, _)| PCurve::Nurbs2(std::sync::Arc::new(curve)))
+/// The cubic B-spline fitted to `exact` over the range of `breaks` within [`pm_numerics::FIT_ACCURACY`], measured in the
+/// plane, periodic over the range where `closed` ([`Nurbs::fit_closed`]); none where the fit fails.
+///
+/// # Preconditions
+/// As for [`Nurbs::fit`]; where `closed`, `exact` ends where it starts within the accuracy of the fit.
+fn fitted(exact: impl Fn(f64) -> Vec2, breaks: Vec<f64>, closed: bool) -> Option<PCurve> {
+    let deviation = |_, p: Vec2, q: Vec2| (p - q).length();
+    let fit = if closed {
+        Nurbs::fit_closed(breaks, Vec2::ZERO, |t| Ok(exact(t)), deviation)
+    } else {
+        Nurbs::fit(breaks, |t| Ok(exact(t)), deviation)
+    };
+    fit.ok().map(|(curve, _)| PCurve::Nurbs2(std::sync::Arc::new(curve)))
 }
 
 /// The images of every lane of `patches`, in the order of the patches, loops and lanes, each on the main turn at its

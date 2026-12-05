@@ -1086,7 +1086,7 @@ impl Surface {
             return None;
         }
         let axis = self.pole_axis(end, tol)?;
-        let (k, across) = (axis.index(), axis.other().index());
+        let k = axis.index();
         let period = match (k, (pu, pv)) {
             (0, (Some(p), _)) | (1, (_, Some(p))) => p,
             _ => return None,
@@ -1101,11 +1101,7 @@ impl Surface {
             Comparison::Greater => {}
         }
         // The side of the pole line the curve before lies on, the side of the region there; on the line it has none.
-        let beyond = match compare_parameters(inside.component(across), end.component(across)) {
-            Comparison::Greater => true,
-            Comparison::Less => false,
-            Comparison::Within => return None,
-        };
+        let beyond = axis.beyond_line(end, inside)?;
         // Left of +u is +v, left of +v is −u.
         let forward = (beyond == (k == 0)) == left;
         let step = if forward {
@@ -1146,6 +1142,39 @@ impl Surface {
         };
         let first = normal(0);
         (1..=POLE_NORMAL_PLACES).all(|k| normal(k).coincides(first, LINEAR_RESOLUTION))
+    }
+
+    /// The direction of S_u at `uv`; where u contracts there to a pole within `tol` ([`Surface::pole_axis`]), where S_u
+    /// vanishes, its limit along the line of constant u from the side of `inside`: near the pole S_u ≈ (v − v_pole)
+    /// S_uv, so the limit is the direction of S_uv, turned round where `inside` lies below the pole in v
+    /// ([`ParameterAxis::beyond_line`]). E.g. the x direction of a sketch whose origin lies at the top of a dome. None
+    /// where S_u, or at a pole S_uv, vanishes, and at a pole where `inside` lies on its line.
+    ///
+    /// # Cost
+    /// The first derivatives at `uv`; at a pole the test for one and the second derivatives.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_geometry::{Frame, Sphere, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let sphere = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 1.0));
+    /// // At the north pole along u = 0, coming from below: the direction of +y, as S_u is just below the pole.
+    /// let x = sphere.u_direction(Vec2::new(0.0, FRAC_PI_2), Vec2::new(0.0, 1.0), 1e-9).expect("the limit");
+    /// assert!(x.coincides(Vec3::Y, 1e-12));
+    /// ```
+    pub fn u_direction(&self, uv: Vec2, inside: Vec2, tol: f64) -> Option<Vec3> {
+        if self.pole_axis(uv, tol) != Some(ParameterAxis::U) {
+            return self.derivatives(uv.x, uv.y, 1).at(1, 0).normalized();
+        }
+        let mixed = self.derivatives(uv.x, uv.y, 2).at(1, 1).normalized()?;
+        Some(if ParameterAxis::U.beyond_line(uv, inside)? {
+            mixed
+        } else {
+            -mixed
+        })
     }
 
     /// True if `uv` lies on a pole within `tol` ([`Surface::pole_axis`]). There every value of the coordinate along the
@@ -3033,6 +3062,47 @@ mod tests {
             (&patch_with_a_pole(), Vec2::new(0.0, 0.5)),
         ] {
             assert!(surface.is_pole(pole, 1e-5), "{surface:?} at {pole:?}");
+        }
+    }
+
+    #[test]
+    fn the_direction_along_u_at_a_pole_is_its_limit_from_the_side_of_the_point_inside() {
+        // The general case beside the pole: S_u itself, whose direction along a line of constant u is the same at
+        // every distance from the pole on one side of it, on a sphere and on a cone, and turned round on the other.
+        let sphere = Surface::Sphere(Sphere::new(axes(), 2.0));
+        let cone = pointed_cone();
+        let beside = 1e-3;
+        for (surface, pole) in [(&sphere, FRAC_PI_2), (&sphere, -FRAC_PI_2), (&cone, 0.0)] {
+            for u in [0.0, 1.0, 4.0] {
+                for side in [-1.0, 1.0] {
+                    let (at, inside) = (Vec2::new(u, pole), Vec2::new(u, pole + side * 0.5));
+                    let limit = surface.u_direction(at, inside, LINEAR_RESOLUTION).expect("a limit");
+                    let near = Vec2::new(u, pole + side * beside);
+                    let expected = surface
+                        .derivatives(near.x, near.y, 1)
+                        .at(1, 0)
+                        .normalized()
+                        .expect("off the pole");
+                    assert!(limit.coincides(expected, 1e-12), "{surface:?} at {at:?} from {side}");
+                }
+            }
+            // From a point on the pole line itself the limit has no side.
+            let on_line = Vec2::new(2.0, pole);
+            assert_eq!(
+                surface.u_direction(Vec2::new(1.0, pole), on_line, LINEAR_RESOLUTION),
+                None
+            );
+        }
+        // Off a pole, and at a pole along v (a side of a NURBS patch that is one point), S_u as it is.
+        for (surface, at) in [
+            (&sphere, Vec2::new(1.0, 0.3)),
+            (&patch_with_a_pole(), Vec2::new(0.0, 0.25)),
+        ] {
+            let expected = surface.derivatives(at.x, at.y, 1).at(1, 0).normalized();
+            assert_eq!(
+                surface.u_direction(at, Vec2::new(0.5, 0.5), LINEAR_RESOLUTION),
+                expected
+            );
         }
     }
 

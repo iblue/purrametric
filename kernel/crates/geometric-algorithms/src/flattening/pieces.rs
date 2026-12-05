@@ -23,16 +23,26 @@
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
-use pm_geometry::{Development, PCurve, PCurveEval};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, SolveError, Vec2, clamp_exact, compare_exact};
+use pm_geometry::{Development, Frame, PCurve, PCurveEval, Plane};
+use pm_numerics::{
+    Box2, Comparison, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, SolveError, Vec2, Vec3, clamp_exact, compare_exact,
+    compare_with_tolerance, part_bounds, same_parameter,
+};
 
 use super::boundary::moved;
 use super::{Flattening, Turns, cut_direction, ray_crossings};
-use crate::GeometricAlgorithmsPCurve;
+use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve};
 
 /// How near two cuts of a curve may lie along it and be one: the sum of the tolerances of the images of the two sides
 /// of a join, each laid out within the linear resolution of its neighbour.
 pub const CUT_TOLERANCE: f64 = 2.0 * LINEAR_RESOLUTION;
+
+/// The places per span of a curve at which its preimage on a patch is tracked, each from the one before
+/// ([`Flattening::pieces`]), and from which the places where it runs through the image of a pole are sought: 8 per
+/// span keep the step of the parameters along a span below an eighth of what the span turns, so that Newton from the
+/// place before converges, also where a piece runs around a pole, and keep two passes of a span through one point
+/// apart. Depends on nothing else.
+pub const PREIMAGE_TRACK_PARTS: usize = 8;
 
 /// Where a piece of a curve of the flat ends on an edge: the lane of its patch, (patch, loop, lane), and the parameter
 /// of the lane there.
@@ -184,6 +194,18 @@ impl Flattening {
                 }
             }
         }
+        // A pole a curve runs through cuts it: its parameters jump along the pole line there, and its image ends on
+        // the pole from either side.
+        for &k in &turns {
+            for pole in &self.poles {
+                let image = self.turns.power(k).apply(pole.image);
+                cuts.extend(
+                    passes(curve, range, image, CUT_TOLERANCE)
+                        .into_iter()
+                        .map(|s| Cut { s, lanes: Vec::new() }),
+                );
+            }
+        }
         if let Turns::About { center, middle, .. } = self.turns {
             cuts.extend(self.cut_of(curve, range, center, middle)?);
         }
@@ -291,10 +313,51 @@ impl Flattening {
                 (uv, s2 * scale, s2 * shift + h2, true)
             }
             None => {
+                // The parameters along the piece, each from those of the point before it, outwards from its middle:
+                // a piece that runs around the period of a patch that winds goes on in its parameters instead of
+                // jumping back by a period.
+                let breaks = curve.spans(a.s, b.s);
+                let places: Vec<f64> = breaks
+                    .windows(2)
+                    .flat_map(|w| part_bounds(w[0], w[1], PREIMAGE_TRACK_PARTS).take(PREIMAGE_TRACK_PARTS))
+                    .chain(std::iter::once(b.s))
+                    .collect();
+                let found = |s: f64, from: Vec2| self.parameters_near(patch, back.apply(curve.eval(s)), from);
+                let at_middle = places.partition_point(|&s| {
+                    compare_exact(s, middle, "places along one curve, ordered as built") == Ordering::Less
+                });
+                let mut track: Vec<Option<Vec2>> = vec![None; places.len()];
+                let mut from = near;
+                for k in at_middle..places.len() {
+                    from = found(places[k], from).ok_or(PiecesError::NotFitted(patch))?;
+                    track[k] = Some(from);
+                }
+                from = near;
+                for k in (0..at_middle).rev() {
+                    from = found(places[k], from).ok_or(PiecesError::NotFitted(patch))?;
+                    track[k] = Some(from);
+                }
+                let track: Vec<Vec2> = track.into_iter().map(|uv| uv.expect("tracked above")).collect();
+                // A piece whose ends meet in the flat while its parameters come back a period on winds around the
+                // patch: its preimage is closed over the period, moved by it.
+                let closed = curve.eval(a.s).coincides(curve.eval(b.s), LINEAR_RESOLUTION);
+                let winding = closed
+                    .then(|| track[track.len() - 1] - track[0])
+                    .filter(|w| compare_with_tolerance(w.length(), 0.0, PARAMETER_RESOLUTION) == Comparison::Greater);
+                // Newton starts from a tracked place beside the point; not from one on a pole, where the derivative of
+                // the map along the pole line vanishes: a piece ends there, and the place on its other side serves.
+                let on_pole = |k: usize| self.pole_at(patch, back.apply(curve.eval(places[k]))).is_some();
+                let nearest = |s: f64| {
+                    let k = places.partition_point(|&t| {
+                        compare_exact(t, s, "places along one curve against one of its parameters") == Ordering::Less
+                    });
+                    let (above, below) = (k.min(track.len() - 1), k.saturating_sub(1));
+                    track[if on_pole(above) { below } else { above }]
+                };
                 let surface = &self.patches[patch].surface;
                 let (fit, _) = surface
-                    .fit_pcurve(curve.spans(a.s, b.s), None, |s| {
-                        map.parameters(back.apply(curve.eval(s)), near)
+                    .fit_pcurve(breaks, winding, |s| {
+                        found(s, nearest(s))
                             .map(|uv| uv + window)
                             .ok_or(SolveError::NotConverged)
                     })
@@ -406,4 +469,46 @@ fn merged(curve: &PCurve, mut cuts: Vec<Cut>, (t0, t1): (f64, f64)) -> Vec<Cut> 
         }
     }
     out
+}
+
+/// The parameters at which `curve` over `range` runs through `point` within `tol`: the feet of the point on the curve,
+/// sought by Newton from the samples of the curve nearest it on either side ([`GeometricAlgorithmsCurve::foot_near`]
+/// on the curve lifted into the plane z = 0), [`PREIMAGE_TRACK_PARTS`] per span; those within `tol`, each once.
+///
+/// # Cost
+/// The box of the curve; where it holds the point, O(spans) evaluations and a Newton from each sample nearer than both
+/// beside it.
+fn passes(curve: &PCurve, range: (f64, f64), point: Vec2, tol: f64) -> Vec<f64> {
+    let (t0, t1) = range;
+    if !curve.bounding_box(t0, t1).expanded(tol).contains(point) {
+        return Vec::new();
+    }
+    let places: Vec<f64> = curve
+        .spans(t0, t1)
+        .windows(2)
+        .flat_map(|w| part_bounds(w[0], w[1], PREIMAGE_TRACK_PARTS).take(PREIMAGE_TRACK_PARTS))
+        .chain(std::iter::once(t1))
+        .collect();
+    let distance = |t: f64| (curve.eval(t) - point).length();
+    let distances: Vec<f64> = places.iter().map(|&t| distance(t)).collect();
+    let nearer = |a: f64, b: f64| {
+        compare_exact(a, b, "distances of samples, the nearer of which starts Newton") != Ordering::Greater
+    };
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the frame of the plane z = 0");
+    let lifted = curve.on(&Plane::new(frame));
+    let target = Vec3::new(point.x, point.y, 0.0);
+    let mut found: Vec<f64> = Vec::new();
+    for (k, &start) in places.iter().enumerate() {
+        let before = k == 0 || nearer(distances[k], distances[k - 1]);
+        let after = k + 1 == places.len() || nearer(distances[k], distances[k + 1]);
+        if !(before && after) {
+            continue;
+        }
+        let foot = lifted.foot_near(target, t0, t1, start);
+        let on = compare_with_tolerance(foot.at.dist(target), 0.0, tol) != Comparison::Greater;
+        if on && !found.iter().any(|&t| same_parameter(t, foot.t)) {
+            found.push(foot.t);
+        }
+    }
+    found
 }

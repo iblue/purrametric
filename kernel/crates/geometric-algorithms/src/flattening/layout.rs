@@ -151,13 +151,17 @@ pub(super) fn lay_out(
         })
         .collect();
 
-    // The patch of the origin: the origin to (0, 0), S_u there to +x.
+    // The patch of the origin: the origin to (0, 0), S_u there to +x, at a pole its limit along the origin's u.
     {
         let map = &mut maps[origin.patch];
         let at = map.point(origin.uv);
-        let along = map.jacobian(origin.uv)[0]
-            .normalized()
-            .expect("the origin lies away from a pole, where S_u is not zero");
+        let along = map
+            .u_direction(
+                &patches[origin.patch].surface,
+                origin.uv,
+                regions[origin.patch].middle(),
+            )
+            .expect("Φ_u, at a pole Φ_uv, does not vanish at the origin");
         let turn = Motion2::from_rotation(Vec2::new(along.x, -along.y), Vec2::ZERO);
         map.place = Motion2::translation(-at).then(&turn);
     }

@@ -84,8 +84,7 @@ pub use flatten::Flattened;
 pub use flattening::{
     ANGLE_DISTANCE_RATIO, ANGLE_HALVINGS, Bending, BentFlat, CUT_TOLERANCE, FLATTENINGS_KEPT, FlatCrossing, FlatCurve,
     FlatImage, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPath, FlatPiece, FlatPlace, Flattening, FlatteningError,
-    JOIN_PARTS, LaidMesh, LargestChange, PROBE_DEPTH, PROBE_OFFSET, PartInReach, PiecesError, REGION_CHORD_SHARE,
-    SWEEP_PARTS, Turns,
+    JOIN_PARTS, LaidMesh, LargestChange, PROBE_DEPTH, PROBE_OFFSET, PartInReach, PiecesError, SWEEP_PARTS, Turns,
 };
 pub use march::IntersectionContinuation;
 pub use meeting::{AtDistance, LiftedCurve, LiftedPoint, MeetingPoint};
@@ -1989,6 +1988,41 @@ pub trait GeometricAlgorithmsPCurve {
     /// O(points) evaluations of curve and surface, five per piece; one allocation for the result and one for the
     /// stack.
     fn sample_on(&self, surface: &Surface, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
+
+    /// As [`GeometricAlgorithmsPCurve::sample`], the polyline in the parameter plane, with the deviation of its chords
+    /// from the curve measured on `surface`: a deviation in the plane counts by the largest stretch of the surface
+    /// there, the factor by which it moves the point of the surface at most (to first order). E.g. the boundary of the
+    /// region of a face within a distance on the face, where a straight piece in the plane stays one chord however the
+    /// surface bends over it.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite; `chord` > 0; `angle` > 0 if given; the curve lies in the domain of `surface` over
+    /// [t0, t1].
+    ///
+    /// # Cost
+    /// O(points) evaluations of the curve and of the first derivatives of the surface, five per piece; one allocation
+    /// for the result and one for the stack.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle2, Frame, Frame2, Line2, PCurve, Sphere, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let sphere = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 100.0));
+    /// // A meridian is straight in the plane: one chord, however the sphere bends along it.
+    /// let meridian = PCurve::Line2(Line2::new(Vec2::new(1.0, -1.0), Vec2::Y));
+    /// assert_eq!(meridian.sample_measured_on(&sphere, 0.0, 2.0, 1e-5, None).len(), 2);
+    /// // A deviation of a circle in the plane counts a hundred times as much on the sphere of radius 100: about ten
+    /// // times the points, as the deviation of a chord falls with the square of its length.
+    /// let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 0.5));
+    /// let on = circle.sample_measured_on(&sphere, 0.0, TAU, 1e-4, None).len();
+    /// let plane = circle.sample(0.0, TAU, 1e-4, None).len();
+    /// assert!(on > 4 * plane, "{on} against {plane}");
+    /// ```
+    fn sample_measured_on(&self, surface: &Surface, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64>;
 }
 
 impl GeometricAlgorithmsCurve for Curve {
@@ -2447,6 +2481,10 @@ impl GeometricAlgorithmsPCurve for PCurve {
 
     fn sample_on(&self, surface: &Surface, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
         sample::sample_on_surface(self, surface, t0, t1, chord, angle)
+    }
+
+    fn sample_measured_on(&self, surface: &Surface, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {
+        sample::sample_measured_on(self, surface, t0, t1, chord, angle)
     }
 }
 

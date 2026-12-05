@@ -11,21 +11,17 @@
 use std::cmp::Ordering;
 
 use pm_geometry::{PCurveEval, SurfaceEval};
-use pm_numerics::{Box2, Vec2, compare_exact, smaller_exact};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, compare_exact, smaller_exact};
 
 use super::FlatPatch;
 use crate::GeometricAlgorithmsPCurve;
 
-/// The chord of the polylines of the loops in the parameter plane, as a share of the diagonal of their box: a point
-/// nearer the boundary than that may be counted on the wrong side. 1/4096 keeps the polylines of a typical Face below
-/// a few hundred points per lane, and the band of doubt below a thousandth of a millimetre on a Face of a few
-/// millimetres. Depends on nothing else.
-pub const REGION_CHORD_SHARE: f64 = 1.0 / 4096.0;
-
 /// The region of a patch in its parameter plane.
 ///
-/// Invariant: one closed polyline per loop, in the direction of travel; for a patch that winds, each polyline runs
-/// once around the period, its last point the first moved by the period. Established by [`PatchRegion::new`].
+/// Invariant: one closed polyline per loop, in the direction of travel, within [`LINEAR_RESOLUTION`] of the loop on the
+/// surface ([`crate::GeometricAlgorithmsPCurve::sample_measured_on`]): the region is the Face within the resolution, a
+/// point nearer its boundary than that may be counted on either side; for a patch that winds, each polyline runs once
+/// around the period, its last point the first moved by the period. Established by [`PatchRegion::new`].
 ///
 /// # Cost
 /// 16 bytes per point of the polylines.
@@ -43,31 +39,88 @@ pub(super) struct PatchRegion {
 impl PatchRegion {
     /// The region of `patch`.
     pub(super) fn new(patch: &FlatPatch) -> PatchRegion {
-        let rough = patch
-            .loops
-            .iter()
-            .flatten()
-            .map(|lane| lane.pcurve.bounding_box(lane.range.0, lane.range.1))
-            .reduce(|a, b| a.union(&b))
-            .expect("a patch has a lane");
-        let chord = rough.diagonal() * REGION_CHORD_SHARE;
-        let loops: Vec<Vec<Vec2>> = patch
+        let mut loops: Vec<Vec<Vec2>> = patch
             .loops
             .iter()
             .map(|lanes| {
+                // Each lane starts where the one before ends, the first where the last ends. At a pole, where the line
+                // of the pole is one point of the surface, the parameter along it jumps there, and the loop runs along
+                // the line the way that keeps the patch on its side ([`pm_geometry::Surface::pole_move`]): the lane
+                // goes on from the end of that move. Elsewhere, and at a pole along a coordinate without a period,
+                // the loop runs straight from the end to the start, which coincide off a pole.
+                let moved = |end: Vec2, start: Vec2, inside: Vec2| {
+                    patch
+                        .surface
+                        .pole_move(end, start, inside, LINEAR_RESOLUTION, !patch.against)
+                        .map(|(axis, step)| end.with_component(axis, end.component(axis) + step))
+                };
                 let mut points: Vec<Vec2> = Vec::new();
+                let mut inside = Vec2::ZERO;
                 for lane in lanes {
                     let (t0, t1) = lane.range;
-                    let mut ts = lane.pcurve.sample(t0, t1, chord, None);
+                    let mut ts = lane
+                        .pcurve
+                        .sample_measured_on(&patch.surface, t0, t1, LINEAR_RESOLUTION, None);
                     if lane.backwards {
                         ts.reverse();
                     }
-                    let start = usize::from(!points.is_empty());
-                    points.extend(ts[start..].iter().map(|&t| lane.pcurve.eval(t)));
+                    let start = lane.pcurve.eval(ts[0]);
+                    let shift = points
+                        .last()
+                        .and_then(|&end| moved(end, start, inside))
+                        .map_or(Vec2::ZERO, |at| at - start);
+                    points.extend(ts.iter().map(|&t| lane.pcurve.eval(t) + shift));
+                    inside = lane.pcurve.eval((t0 + t1) / 2.0) + shift;
+                }
+                if let (Some(&end), Some(&start)) = (points.last(), points.first())
+                    && let Some(at) = moved(end, start, inside)
+                {
+                    points.push(at);
                 }
                 points
             })
             .collect();
+        // A loop that winds alone has the patch on its left up to a pole of the surface, a line of parameters that is
+        // one point of it: the loop is closed by that line, run the other way around the period.
+        if let Some(axis) = patch.winds
+            && let [single] = loops.as_slice()
+        {
+            let (first, last) = (single[0], single[single.len() - 1]);
+            let forward = compare_exact(
+                last.component(axis),
+                first.component(axis),
+                "the ends of a loop once around a period, a period apart",
+            ) == Ordering::Greater;
+            // Left of travel along +u lies +v; along +v lies −u.
+            let above = forward == (axis == 0);
+            let across = first.component(1 - axis);
+            let pole = patch
+                .surface
+                .poles()
+                .into_iter()
+                .filter(|pole| pole.axis.index() == axis)
+                .map(|pole| pole.at)
+                .filter(|&at| {
+                    let side = compare_exact(at, across, "a pole against the loop across the period");
+                    if above {
+                        side == Ordering::Greater
+                    } else {
+                        side == Ordering::Less
+                    }
+                })
+                .reduce(|a, b| {
+                    let nearer = compare_exact(
+                        (a - across).abs(),
+                        (b - across).abs(),
+                        "distances of poles, the nearer of which closes",
+                    );
+                    if nearer == Ordering::Greater { b } else { a }
+                });
+            if let Some(at) = pole {
+                let line = [last, first].map(|p| p.with_component(1 - axis, at));
+                loops.push(line.to_vec());
+            }
+        }
         let bounds = Box2::from_points(loops.iter().flatten().copied());
         PatchRegion {
             loops,

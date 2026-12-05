@@ -1774,3 +1774,294 @@ fn flattenings_of_equal_inputs_are_shared_and_of_others_computed() {
         error
     );
 }
+
+/// The radius of the spheres of the tests of poles.
+const SPHERE_RADIUS: f64 = 10.0;
+
+/// The angle of a cap of the tests of poles, from its middle to its boundary.
+const CAP_ANGLE: f64 = 0.5;
+
+/// The sphere of [`SPHERE_RADIUS`] about the origin with its poles on `axis`, u = 0 along `x`.
+fn sphere(axis: Vec3, x: Vec3) -> Surface {
+    Surface::Sphere(pm_geometry::Sphere::new(
+        Frame::new(Vec3::ZERO, axis, x).expect("a frame"),
+        SPHERE_RADIUS,
+    ))
+}
+
+/// The point of the sphere of [`SPHERE_RADIUS`] at the angle `from` from +z, in the direction `around` about z from +x.
+fn on_sphere(from: f64, around: f64) -> Vec3 {
+    let ((sin_from, cos_from), (sin_around, cos_around)) = (sin_cos(from), sin_cos(around));
+    Vec3::new(sin_from * cos_around, sin_from * sin_around, cos_from) * SPHERE_RADIUS
+}
+
+/// The lane of `surface` along the curve `point` of space over [0, `length`], its parameters fitted from their closed
+/// form near `near` ([`Surface::fit_pcurve`]).
+fn fitted(surface: &Surface, point: impl Fn(f64) -> Vec3, length: f64, near: Vec2) -> FlatLane {
+    let breaks = (0..=8).map(|k| length * f64::from(k) / 8.0).collect();
+    let (pcurve, _) = surface
+        .fit_pcurve(breaks, None, |t| {
+            surface
+                .uv_of(point(t), near)
+                .ok_or(pm_numerics::SolveError::NotConverged)
+        })
+        .expect("a curve of the sphere off its poles is fitted");
+    FlatLane {
+        pcurve,
+        range: (0.0, length),
+        backwards: false,
+        join: None,
+    }
+}
+
+/// The distances in the flat `flat` of one patch between the images of every two of `points`, a point of space taken
+/// to the parameters of `surface` near `near`.
+fn flat_distances(flat: &Flattening, surface: &Surface, points: &[Vec3], near: Vec2) -> Vec<f64> {
+    let images: Vec<Vec2> = points
+        .iter()
+        .map(|&p| flat.point(0, surface.uv_of(p, near).expect("on the sphere")))
+        .collect();
+    let mut distances = Vec::new();
+    for (k, a) in images.iter().enumerate() {
+        for b in &images[k + 1..] {
+            distances.push((*a - *b).length());
+        }
+    }
+    distances
+}
+
+/// The distances `special` and `general` of two flats of one patch compared: each map is refined until it changes by
+/// less than [`LINEAR_RESOLUTION`] over the patch, so a distance between two of its points is within twice that, and
+/// two of them within four times.
+fn assert_same_distances(special: &[f64], general: &[f64]) {
+    for (k, (a, b)) in special.iter().zip(general).enumerate() {
+        assert!((a - b).abs() < 4.0 * LINEAR_RESOLUTION, "distance {k}: {a} against {b}");
+    }
+}
+
+#[test]
+fn a_cap_of_a_sphere_over_its_pole_lies_flat_as_the_same_cap_away_from_the_poles() {
+    // The cap around +z, once on the sphere with its north pole there, around which it winds, and once on the sphere
+    // with its poles on the x axis, where it is an ordinary patch about (π/2, 0).
+    let over = sphere(Vec3::Z, Vec3::X);
+    let cap = FlatPatch {
+        surface: over.clone(),
+        against: false,
+        loops: vec![vec![lane(
+            Vec2::new(0.0, FRAC_PI_2 - CAP_ANGLE),
+            Vec2::X,
+            TAU,
+            false,
+            None,
+        )]],
+        winds: Some(0),
+    };
+    let region = super::region::PatchRegion::new(&cap);
+    assert!(
+        region.holds(Vec2::new(1.0, FRAC_PI_2 - CAP_ANGLE / 2.0)),
+        "the cap holds what lies above its rim"
+    );
+    assert!(!region.holds(Vec2::new(1.0, 0.0)), "and not what lies below");
+    let middle = Vec2::new(1.0, FRAC_PI_2 - CAP_ANGLE / 2.0);
+    let flat = Flattening::new(vec![cap], Vec::new(), FlatOrigin { patch: 0, uv: middle }).expect("the cap lies flat");
+    assert_eq!(flat.turns(), Turns::None, "a cap closed by its pole does not go around");
+    // The pole line is one point in the flat, and the place of that point is on the pole.
+    let pole = flat.point(0, Vec2::new(0.0, FRAC_PI_2));
+    for u in [1.0, 2.5, 4.0] {
+        assert!(
+            flat.point(0, Vec2::new(u, FRAC_PI_2))
+                .coincides(pole, LINEAR_RESOLUTION),
+            "at u = {u}"
+        );
+    }
+    let place = flat.place_of(pole, None).expect("a place");
+    assert!(place.on_patch && same_parameter(place.uv.y, FRAC_PI_2), "{place:?}");
+    // The image of the rim closes around the pole: a closed curve, repeating with its range.
+    let rim = &flat.lanes()[0];
+    let (r0, r1) = rim.curve_range();
+    assert!(
+        rim.curve.period().is_some_and(|p| same_parameter(p, (r1 - r0).abs())),
+        "{:?}",
+        rim.curve.period()
+    );
+
+    let points: Vec<Vec3> = [
+        (0.0, 0.0),
+        (CAP_ANGLE, 0.0),
+        (CAP_ANGLE, 2.0),
+        (CAP_ANGLE, 4.0),
+        (CAP_ANGLE / 2.0, 1.0),
+    ]
+    .iter()
+    .map(|&(from, around)| on_sphere(from, around))
+    .collect();
+    let expected = flat_distances(&flat, &over, &points, middle);
+    // On the sphere whose poles lie on the x axis the cap is a patch about (π/2, 0) bounded by an oval in the
+    // parameters; on one whose poles lie on the diagonal of x and z its rim runs obliquely through the parameters.
+    for (axis, x) in [
+        (Vec3::X, Vec3::Y),
+        (Vec3::new(1.0, 0.0, 1.0).normalized().expect("a direction"), Vec3::Y),
+    ] {
+        let away = sphere(axis, x);
+        let center = away.uv_of(Vec3::Z * SPHERE_RADIUS, Vec2::ZERO).expect("on the sphere");
+        let general = Flattening::new(
+            vec![patch(
+                away.clone(),
+                vec![fitted(&away, |t| on_sphere(CAP_ANGLE, t), TAU, center)],
+            )],
+            Vec::new(),
+            FlatOrigin { patch: 0, uv: center },
+        )
+        .expect("the cap lies flat away from the poles");
+        assert_same_distances(&expected, &flat_distances(&general, &away, &points, center));
+    }
+}
+
+#[test]
+fn a_hemisphere_below_its_equator_lies_flat_as_the_one_above_mirrored() {
+    // Below the equator the loop runs back in u to have the hemisphere on its left, and the region closes at the south
+    // pole; the flat is that of the hemisphere above, mirrored.
+    let surface = sphere(Vec3::Z, Vec3::X);
+    let hemisphere = |below: bool| FlatPatch {
+        surface: surface.clone(),
+        against: false,
+        loops: vec![vec![lane(Vec2::ZERO, Vec2::X, TAU, below, None)]],
+        winds: Some(0),
+    };
+    let flats = [false, true].map(|below| {
+        let side = if below { -1.0 } else { 1.0 };
+        let region = super::region::PatchRegion::new(&hemisphere(below));
+        assert!(
+            region.holds(Vec2::new(1.0, side)) && !region.holds(Vec2::new(1.0, -side)),
+            "below: {below}"
+        );
+        let origin = FlatOrigin {
+            patch: 0,
+            uv: Vec2::new(1.0, 0.7 * side),
+        };
+        Flattening::new(vec![hemisphere(below)], Vec::new(), origin).expect("a hemisphere lies flat")
+    });
+    let points = |side: f64| -> Vec<Vec3> {
+        [
+            (0.0, 0.0),
+            (FRAC_PI_2, 0.0),
+            (FRAC_PI_2, 2.0),
+            (FRAC_PI_2, 4.0),
+            (1.0, 1.0),
+        ]
+        .iter()
+        .map(|&(from, around)| {
+            let p = on_sphere(from, around);
+            Vec3::new(p.x, p.y, p.z * side)
+        })
+        .collect()
+    };
+    assert_same_distances(
+        &flat_distances(&flats[1], &surface, &points(-1.0), Vec2::new(1.0, -0.7)),
+        &flat_distances(&flats[0], &surface, &points(1.0), Vec2::new(1.0, 0.7)),
+    );
+}
+
+#[test]
+fn a_quarter_cap_with_a_corner_on_the_pole_lies_flat_as_the_same_quarter_away_from_the_poles() {
+    // The quarter of the cap between u = 0 and u = π/2: its meridians meet at the pole, where the loop runs back along
+    // the pole line from u = π/2 to u = 0; once between two lanes, once where the loop closes.
+    let over = sphere(Vec3::Z, Vec3::X);
+    let rim = FRAC_PI_2 - CAP_ANGLE;
+    let (top0, low0, low1, top1) = (
+        Vec2::new(0.0, FRAC_PI_2),
+        Vec2::new(0.0, rim),
+        Vec2::new(FRAC_PI_2, rim),
+        Vec2::new(FRAC_PI_2, FRAC_PI_2),
+    );
+    let down = segment(top0, low0, None);
+    let along = segment(low0, low1, None);
+    let up = segment(low1, top1, None);
+    let middle = Vec2::new(FRAC_PI_4, FRAC_PI_2 - CAP_ANGLE / 2.0);
+    let points: Vec<Vec3> = [
+        (0.0, 0.0),
+        (CAP_ANGLE, 0.0),
+        (CAP_ANGLE, FRAC_PI_4),
+        (CAP_ANGLE, FRAC_PI_2),
+    ]
+    .iter()
+    .chain(&[
+        (CAP_ANGLE / 2.0, 0.0),
+        (CAP_ANGLE / 2.0, FRAC_PI_2),
+        (CAP_ANGLE / 2.0, FRAC_PI_4),
+    ])
+    .map(|&(from, around)| on_sphere(from, around))
+    .collect();
+
+    let away = sphere(Vec3::X, Vec3::Y);
+    let center = away.uv_of(Vec3::Z * SPHERE_RADIUS, Vec2::ZERO).expect("on the sphere");
+    let general = Flattening::new(
+        vec![patch(
+            away.clone(),
+            vec![
+                fitted(&away, |t| on_sphere(t, 0.0), CAP_ANGLE, center),
+                fitted(&away, |t| on_sphere(CAP_ANGLE, t), FRAC_PI_2, center),
+                fitted(&away, |t| on_sphere(CAP_ANGLE - t, FRAC_PI_2), CAP_ANGLE, center),
+            ],
+        )],
+        Vec::new(),
+        FlatOrigin { patch: 0, uv: center },
+    )
+    .expect("the quarter lies flat away from the poles");
+    let expected = flat_distances(&general, &away, &points, center);
+
+    for lanes in [vec![down.clone(), along.clone(), up.clone()], vec![along, up, down]] {
+        let quarter = patch(over.clone(), lanes);
+        let region = super::region::PatchRegion::new(&quarter);
+        for (uv, holds) in [
+            (Vec2::new(FRAC_PI_4, 1.5), true),
+            (Vec2::new(PI, 1.5), false),
+            (Vec2::new(-FRAC_PI_4, 1.5), false),
+        ] {
+            assert_eq!(region.holds(uv), holds, "{uv:?}");
+        }
+        let flat = Flattening::new(vec![quarter], Vec::new(), FlatOrigin { patch: 0, uv: middle })
+            .expect("the quarter lies flat over the pole");
+        assert_same_distances(&flat_distances(&flat, &over, &points, middle), &expected);
+    }
+}
+
+#[test]
+fn a_curve_through_the_image_of_a_pole_is_cut_there_into_pieces_that_end_on_the_pole() {
+    let over = sphere(Vec3::Z, Vec3::X);
+    let cap = FlatPatch {
+        surface: over.clone(),
+        against: false,
+        loops: vec![vec![lane(
+            Vec2::new(0.0, FRAC_PI_2 - CAP_ANGLE),
+            Vec2::X,
+            TAU,
+            false,
+            None,
+        )]],
+        winds: Some(0),
+    };
+    let middle = Vec2::new(1.0, FRAC_PI_2 - CAP_ANGLE / 2.0);
+    let flat = Flattening::new(vec![cap], Vec::new(), FlatOrigin { patch: 0, uv: middle }).expect("the cap lies flat");
+    let pole = flat.point(0, Vec2::new(0.0, FRAC_PI_2));
+    // A line through the image of the pole, from one side of the cap to the other, and one beside it.
+    let reach = SPHERE_RADIUS * CAP_ANGLE / 2.0;
+    let through = PCurve::Line2(Line2::new(pole - Vec2::new(reach, 0.3), Vec2::new(reach, 0.3) * 2.0));
+    let pieces = flat.pieces(&through, (0.0, 1.0)).expect("cut");
+    assert_eq!(pieces.len(), 2, "{pieces:?}");
+    let ends = [(&pieces[0], pieces[0].range.1), (&pieces[1], pieces[1].range.0)];
+    for (piece, t) in ends {
+        let uv = piece.pcurve.eval(piece.scale * t + piece.shift);
+        // Its fitted end lies on the pole within the accuracy of the fit, on the sphere.
+        assert!(
+            over.eval(uv.x, uv.y).coincides(Vec3::Z * SPHERE_RADIUS, FIT_ACCURACY),
+            "the piece ends on the pole: {uv:?}"
+        );
+    }
+    let beside = PCurve::Line2(Line2::new(pole - Vec2::new(reach, 1.0), Vec2::new(reach, 0.0) * 2.0));
+    assert_eq!(
+        flat.pieces(&beside, (0.0, 1.0)).expect("cut").len(),
+        1,
+        "a line beside the pole is one piece"
+    );
+}
