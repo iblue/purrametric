@@ -43,8 +43,8 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    FlatImage, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPiece, FlatPlace, Flattening, FlatteningError,
-    PiecesError, Turns,
+    FacesMetric, FlatImage, FlatJoin, FlatLane, FlatOrigin, FlatPatch, FlatPiece, FlatPlace, Flattening,
+    FlatteningError, PiecesError, Turns,
 };
 use pm_geometry::{Curve, Frame, PCurve, Plane, PlaneMetric, Surface, SurfaceEval};
 use pm_naming::Name;
@@ -552,10 +552,12 @@ impl FacesLaidFlat for SurfacePlacement {
         beyond.map(|(f, uv)| self.flattening.point(f, uv))
     }
 
-    /// None: the flat's own metric on every Face. Limit: on a Face laid flat with strain the sketch thereby measures
-    /// its lengths in the flat, where they differ from those on the Face by the strain.
+    /// The metric of the Faces laid flat ([`FacesMetric`]) where the flattening strains a Face, so that a length on
+    /// the Faces is the length of its image; none where every Face unrolls, where it is the flat's own everywhere.
     fn metric(&self) -> Option<Arc<dyn PlaneMetric>> {
-        None
+        self.flattening
+            .largest_change()
+            .map(|_| Arc::new(FacesMetric::new(self.flattening.clone())) as Arc<dyn PlaneMetric>)
     }
 }
 

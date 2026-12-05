@@ -1643,3 +1643,91 @@ fn a_dome_lies_flat_over_its_pole_and_a_line_through_its_pole_halves_it() {
     let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
     assert_eq!(entry.regions_on_faces().map(|r| r.regions().len()), Some(2));
 }
+
+#[test]
+fn a_dimensioned_segment_with_its_ends_on_the_rim_of_a_strained_face_holds_its_length_on_the_face() {
+    // The dome lies flat strained. A segment whose ends are held on its rim, the boundary of the Face, with its length
+    // dimensioned: the solve converges with the ends on the boundary, where the metric of the sketch passes from the
+    // Face's own into the flat's continuously, and the image of the segment on the dome is as long as the dimension
+    // says, while the segment in the flat is not.
+    const LENGTH: f64 = 20.0;
+    let (mut part, at, dome) = dome();
+    let origin = middle_of(&part, at, &dome, 0);
+    let input = part.state_after(at).expect("computed").clone();
+    let faces = resolve_faces(std::slice::from_ref(&dome), &input).expect("resolved");
+    let placement = Arc::new(SurfacePlacement::new(&input, &faces, &origin).expect("the dome lies flat"));
+    assert!(
+        placement.flattening().largest_change().is_some(),
+        "the dome is strained"
+    );
+    let name = part.new_feature_name(Token::Sketch);
+    let fresh = Sketch::new_on_faces(name.clone(), placement.frame(), placement.clone(), placement.boundary())
+        .expect("the boundary");
+    let (rim_id, rim) = fresh.entities().next().expect("the rim, the one curve of the boundary");
+    let curve = fresh.entity_curve(rim_id).expect("known").expect("a curve");
+    let at_fraction = |s: f64| curve.curve.eval(curve.t0 + (curve.t1 - curve.t0) * s);
+    let on_rim = |position: Vec3, edit: usize| {
+        [
+            SketchEdit::AddPoint { position },
+            SketchEdit::AddConstraint {
+                constraint: pm_sketch::Constraint::Geometric(pm_sketch::GeometricConstraint::PointOnCurve {
+                    point: created(edit),
+                    curve: pm_sketch::SketchRef::Name(rim.name.clone()),
+                }),
+            },
+        ]
+    };
+    let mut edits: Vec<SketchEdit> = on_rim(at_fraction(0.1), 0)
+        .into_iter()
+        .chain(on_rim(at_fraction(0.45), 2))
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(0),
+            end: created(2),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddConstraint {
+        constraint: pm_sketch::Constraint::Value(pm_sketch::ValueConstraint::PointPointDistance {
+            a: created(0),
+            b: created(2),
+            value: LENGTH,
+        }),
+    });
+    let (edited, names) = fresh.edit(&edits).expect("the edits apply");
+    let feature = SketchFeature::placed(
+        name,
+        SketchPlacement::Faces {
+            faces: vec![dome],
+            origin,
+        },
+        edited,
+    );
+    let sketch = part.insert(Feature::Sketch(feature));
+    part.regenerate(sketch).expect("the dimensioned segment solves");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let solved = &entry.sketch;
+    let position = |name: &Name| solved.point(point_named(solved, name)).position;
+    let (a, b) = (position(&names[0][0]), position(&names[2][0]));
+    // In the flat the segment is not as long as the dimension: the flat strains the dome.
+    assert!(((b - a).length() - LENGTH).abs() > 1e-3, "{}", (b - a).length());
+    // On the dome it is, and its ends lie on the rim, the circle y = 0 of radius 10.
+    let line = Curve::Line(Line::new(a, (b - a).normalized().expect("a direction")));
+    let pieces = entry
+        .place()
+        .curve_in_space(&line, 0.0, (b - a).length())
+        .expect("the image");
+    let on_face: f64 = pieces.iter().map(|(c, t0, t1)| length(c, *t0, *t1)).sum();
+    assert!((on_face - LENGTH).abs() < 1e-4, "{on_face}");
+    for end in [
+        pieces[0].0.eval(pieces[0].1),
+        pieces[pieces.len() - 1].0.eval(pieces[pieces.len() - 1].2),
+    ] {
+        assert!(
+            end.y.abs() < 1e-5 && (end.length() - DOME_RADIUS).abs() < 1e-5,
+            "{end:?}"
+        );
+    }
+}

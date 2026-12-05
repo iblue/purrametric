@@ -268,7 +268,7 @@ impl Spatial {
         let d = direction.value;
         let k = guarded_inverse(d.length());
         let k2 = k * k;
-        let lambda = q.value.dot(d) * k2;
+        let lambda = foot_fraction(q.value, d);
         let toward = (q.value - d * (2.0 * lambda)) * k2;
         let mut by = Grad::zero();
         for axis in [Axis::X, Axis::Y] {
@@ -289,6 +289,21 @@ impl Spatial {
             z: Grad::zero(),
         }
     }
+}
+
+/// The fraction λ of `direction` at which the foot of the point `start` + `q` lies on the straight line through `start`
+/// along `direction`: q · d / |d|², the division guarded as one by the square of a length, so that a line whose ends
+/// meet has its foot at its start. The one formula of the foot, which [`Spatial::foot_on`] differentiates and
+/// [`foot_point`] places.
+pub(crate) fn foot_fraction(q: Vec3, direction: Vec3) -> f64 {
+    let k = guarded_inverse(direction.length());
+    q.dot(direction) * k * k
+}
+
+/// The foot of `p` on the straight line through `start` along `direction`, in the plane or in space
+/// ([`foot_fraction`]).
+pub(crate) fn foot_point(p: Vec3, start: Vec3, direction: Vec3) -> Vec3 {
+    start + direction * foot_fraction(p - start, direction)
 }
 
 /// The residuals and the Jacobian of a system, written row by row.

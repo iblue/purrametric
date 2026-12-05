@@ -429,9 +429,7 @@ impl Sketch {
 
     /// The foot of a point on the straight line through a line.
     fn foot(&self, p: Vec3, line: EntityId) -> Vec3 {
-        let s = self.at(self.line_ends(line).0);
-        let d = self.direction(line);
-        s + d * ((p - s).dot(d) / d.dot(d))
+        crate::quantity::foot_point(p, self.at(self.line_ends(line).0), self.direction(line))
     }
 
     /// Where the straight lines through two lines meet; in space, where they pass each other, the middle between their
@@ -573,14 +571,15 @@ mod tests {
             .dimension_candidates(&[c[3][0].clone(), c[2][0].clone()])
             .expect("known");
         assert_eq!(candidates.len(), 1);
-        assert_eq!(
-            candidates[0].measured.geometry,
-            DimensionGeometry::Linear {
-                a: Vec3::new(4.0, 3.0, 0.0),
-                b: Vec3::new(4.0, 0.0, 0.0),
-                axis: None
-            }
-        );
+        let DimensionGeometry::Linear { a, b, axis: None } = candidates[0].measured.geometry else {
+            panic!(
+                "a linear dimension without an axis: {:?}",
+                candidates[0].measured.geometry
+            )
+        };
+        // To the foot, within the rounding of its guarded division.
+        assert_eq!(a, Vec3::new(4.0, 3.0, 0.0));
+        assert!(b.coincides(Vec3::new(4.0, 0.0, 0.0), 1e-12), "{b:?}");
         assert!((candidates[0].measured.value - 3.0).abs() < 1e-12);
     }
 
