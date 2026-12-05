@@ -346,6 +346,43 @@ fn a_bent_nurbs_patch_is_developable() {
     assert!(!d.is_closed_form());
 }
 
+/// How near the cylinder of [`cylinder`] its NURBS of revolution lies in the test of many spans: its spline of the
+/// circle then has spans of about 0.012, whose error in the derivative, about h³ / 24 times the radius, stays below the
+/// 10⁻⁶ to which [`agree_up_to_a_motion`] compares Jacobians.
+const MANY_SPANS_ACCURACY: f64 = 1e-9;
+
+#[test]
+fn a_surface_with_more_spans_than_the_finest_grid_has_cells_unrolls_as_its_closed_form() {
+    // The cylinder of `cylinder` as a NURBS of revolution of its line at radius 3, u the angle within the accuracy and
+    // v the height: its circle takes hundreds of spans, each narrower than the finest cell a smooth surface needs, so
+    // the grid keeps them along u and is refined along v alone.
+    let exact = cylinder();
+    let line = crate::NurbsCurve::interpolating(
+        &[-1.0, 2.5],
+        &[exact.eval(0.0, -1.0), exact.eval(0.0, 2.5)],
+        crate::CubicEnds::Open([None, None]),
+    )
+    .expect("a line");
+    let surface = Surface::Nurbs(Arc::new(
+        NurbsSurface::revolution(&line, &frame(), TAU, MANY_SPANS_ACCURACY).expect("a regular cylinder"),
+    ));
+    let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
+    for uv in samples(region, 6) {
+        assert!(
+            surface
+                .eval(uv.x, uv.y)
+                .coincides(exact.eval(uv.x, uv.y), MANY_SPANS_ACCURACY * 10.0),
+            "{uv:?}"
+        );
+    }
+    let spans = surface.spans(Box2::new(Vec2::ZERO, Vec2::new(TAU, 1.0))).0.len() - 1;
+    assert!(spans > crate::DEVELOPMENT_MAX_CELLS, "{spans} spans around");
+    let computed = Development::of(&surface, region, |_| true).expect("a cylinder is developable");
+    assert!(!computed.is_closed_form());
+    let closed = Development::of(&exact, region, |_| true).expect("a cylinder is developable");
+    agree_up_to_a_motion(&closed, &computed, region);
+}
+
 #[test]
 fn a_sphere_is_not_developable() {
     let sphere = Surface::Sphere(Sphere::new(frame(), 5.0));

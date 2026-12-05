@@ -47,10 +47,12 @@ use crate::surface::Surface;
 /// adds cells where the parameter lines bend. Depends on nothing else.
 pub const DEVELOPMENT_START_CELLS: usize = 8;
 
-/// The most cells per direction of a computed development. Each refinement halves the cells, and the error of a
-/// bicubic Hermite map falls by 16 per halving: from the first grid of [`DEVELOPMENT_START_CELLS`], five refinements
-/// reduce it by about 10⁶, the ratio of the size of a part to the accuracy of the map, [`LINEAR_RESOLUTION`]. A
-/// surface that needs more is not smooth enough to be unrolled within the accuracy.
+/// The finest cell of a computed development, as the extent of its grid in a direction over this many cells: a
+/// direction is refined while one of its cells is wider. Each refinement halves the cells, and the error of a bicubic
+/// Hermite map falls by 16 per halving: from the first grid of [`DEVELOPMENT_START_CELLS`], five refinements reduce it
+/// by about 10⁶, the ratio of the size of a part to the accuracy of the map, [`LINEAR_RESOLUTION`]. A surface that
+/// needs finer cells is not smooth enough to be unrolled within the accuracy. A surface with more spans than this, all
+/// narrower than such a cell, keeps them: its grid has more cells, none finer than its spans need.
 pub const DEVELOPMENT_MAX_CELLS: usize = 256;
 
 /// The share of the size of the region by which the grid of a computed development reaches beyond it on each side in
@@ -187,8 +189,8 @@ impl Development {
     /// which the surface is not evaluated ([`Surface::held_at_ends`]).
     ///
     /// # Errors
-    /// [`DevelopmentError::NotComputed`] where the surface is not regular over the grid or the grid of
-    /// [`DEVELOPMENT_MAX_CELLS`] does not reach [`LINEAR_RESOLUTION`].
+    /// [`DevelopmentError::NotComputed`] where the surface is not regular over the grid, or a grid whose cells are as
+    /// fine as [`DEVELOPMENT_MAX_CELLS`] asks does not reach [`LINEAR_RESOLUTION`].
     ///
     /// # Preconditions
     /// As for [`Development::of`].
@@ -779,8 +781,9 @@ impl ComputedDevelopment {
             Vec2::new(u_range.0, v_range.0),
             Vec2::new(u_range.1, v_range.1),
         ));
-        // Every span is divided into as many equal cells, starting with as many as bring each direction to at least
-        // DEVELOPMENT_START_CELLS cells: a break of the surface's derivatives lies on a line of the grid.
+        // Every span of a direction is divided into as many equal cells, starting with as many in both directions as
+        // bring each to at least DEVELOPMENT_START_CELLS cells: a break of the surface's derivatives lies on a line of
+        // the grid.
         let mut parts = 1;
         while (u_breaks.len() - 1) * parts < DEVELOPMENT_START_CELLS
             || (v_breaks.len() - 1) * parts < DEVELOPMENT_START_CELLS
@@ -810,23 +813,42 @@ impl ComputedDevelopment {
                 })
                 .expect("a grid has lines")
         };
-        let build = |parts: usize| {
-            let (us, vs) = (lines(&u_breaks, parts), lines(&v_breaks, parts));
+        let build = |(pu, pv): (usize, usize)| {
+            let (us, vs) = (lines(&u_breaks, pu), lines(&v_breaks, pv));
             let (bu, bv) = (base(&us, center.x), base(&vs, center.y));
             ComputedDevelopment::on_grid(surface, us, vs, (bu, bv), period, lever)
         };
+        // A direction is refined while one of its cells is wider than its extent over DEVELOPMENT_MAX_CELLS, the
+        // finest cell the accuracy asks of a smooth surface: a surface with many spans may start finer than that.
+        let coarse = |breaks: &[f64], parts: usize| {
+            let widest = breaks.windows(2).fold(0.0, |m, pair| {
+                larger_exact(
+                    m,
+                    pair[1] - pair[0],
+                    "widths of spans, the largest of which is asked for",
+                )
+            });
+            let extent = breaks[breaks.len() - 1] - breaks[0];
+            match compare_parameters(widest * DEVELOPMENT_MAX_CELLS as f64, extent * parts as f64) {
+                Comparison::Greater => true,
+                Comparison::Within | Comparison::Less => false,
+            }
+        };
+        let mut parts = (parts, parts);
         let mut grid = build(parts)?;
         if !refined {
             return Ok(grid);
         }
         measure(&grid)?;
         loop {
-            parts *= 2;
-            if (u_breaks.len() - 1) * parts > DEVELOPMENT_MAX_CELLS
-                || (v_breaks.len() - 1) * parts > DEVELOPMENT_MAX_CELLS
-            {
+            let (by_u, by_v) = (coarse(&u_breaks, parts.0), coarse(&v_breaks, parts.1));
+            if !by_u && !by_v {
                 return Err(DevelopmentError::NotComputed);
             }
+            parts = (
+                if by_u { parts.0 * 2 } else { parts.0 },
+                if by_v { parts.1 * 2 } else { parts.1 },
+            );
             let finer = build(parts)?;
             let fine = &finer.grid;
             let change = fine
