@@ -17,8 +17,8 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use pm_numerics::{
-    InnerProductSpace, Integrand, Quadrature, QuadratureTarget, SolveError, Vec2, compare_exact, larger_exact, max_abs,
-    sin_cos, sqrt,
+    InnerProductSpace, Integrand, Quadrature, QuadratureTarget, SolveError, Vec2, compare_exact, larger_exact, sin_cos,
+    sqrt,
 };
 
 /// A symmetric form of the plane (a 2 × 2 symmetric matrix): xx, xy = yx and yy.
@@ -304,9 +304,12 @@ impl<const N: usize> Integrand for MeasuredLength<N> {
         }
     }
 
-    /// The worst of the length and its derivatives, so that the integration reaches its target in all of them.
+    /// The length: the integration reaches its target in the length, which a solver holds to its resolution. The
+    /// derivatives, which only steer its steps, come from the same pieces: as accurate where the metric is smooth,
+    /// and as far as the pieces resolve them where its derivatives jump (at the lines of the grid of a map that is C¹
+    /// only), which would otherwise cut the pieces down to the target there at many times the cost.
     fn magnitude(self) -> f64 {
-        max_abs(&[self.length, max_abs(&self.gradient)])
+        self.length.abs()
     }
 }
 
