@@ -33,11 +33,13 @@
 //!    weighted by [`STRAIN_BEYOND_WEIGHT`] times the share of the point's weight in the area of the patch.
 //!
 //!    **The quadrature** integrates over the patch the same at every grid: a knot span the boundary of the patch does
-//!    not pass through ([`PatchRegion::crosses`]) takes the Gauss–Legendre rule of [`STRAIN_RULE_POINTS`] points per
-//!    direction; one it passes through is halved, and its parts the boundary does not pass through take the rule of
-//!    [`PART_RULE_POINTS`], down to parts [`BOUNDARY_HALVINGS`] halvings below the spans of the first grid. Such a
-//!    smallest part counts by the piece of the patch in it, at its centroid with its area ([`PatchRegion::clipped`]),
-//!    and by the rest beyond. These parts lie on one lattice at every grid, so every grid minimizes the same E, until
+//!    not pass through ([`RegionNear::crosses`]) takes the Gauss–Legendre rule of [`STRAIN_RULE_POINTS`] points per
+//!    direction, on the patch or beyond it as the patch covers it ([`RegionNear::covers`]); one it passes through is
+//!    halved, and its parts the boundary does not pass through take the rule of [`PART_RULE_POINTS`], down to parts
+//!    [`BOUNDARY_HALVINGS`] halvings below the spans of the first grid. Such a smallest part counts by the piece of the
+//!    patch in it, at its centroid with its area ([`RegionNear::clipped`]), and by the rest beyond. Each span, and each
+//!    part of it the boundary passes through, is told by the region near it ([`PatchRegion::near`]), the boundary near
+//!    its column narrowed to it, so that the boundary far from a part costs it nothing. These parts lie on one lattice at every grid, so every grid minimizes the same E, until
 //!    the spans come near the lattice: a span is cut into at least [`SPAN_HALVINGS`] halvings, so that it keeps as many
 //!    points as a whole span has, and the lattice follows the spans from there.
 //! 2. **Ties.** A join between two pieces holds the two sides together C1, as the flat is across joins: at the Gauss
@@ -92,6 +94,7 @@
 //!    principal stretches (the square roots of the eigenvalues of L⁻¹ JᵀJ L⁻ᵀ).
 
 use std::cmp::Ordering;
+use std::rc::Rc;
 
 use pm_geometry::{
     DEVELOPMENT_START_CELLS, GridMap, GridNode, PCurve, PCurveEval, SPLINE_MAP_SUPPORT, SplineMap, SplineWeights,
@@ -105,7 +108,7 @@ use pm_numerics::{
 
 use pm_trace::{Module, map_slots};
 
-use super::region::PatchRegion;
+use super::region::{PatchRegion, RegionNear};
 use super::{LargestChange, PatchMap};
 
 /// The points per direction of the Gauss–Legendre rule per knot span: 3 · 4² = 48 residuals per span, more than the 32
@@ -611,14 +614,15 @@ struct TieLinearization {
 /// derivatives of the surfaces per point of the quadrature on the patches, and a test of the boundary per part of a
 /// span it crosses; per round of the ties a solve; per cell on a patch a proof of det J.
 pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
-    let (mut state, mut levels) = started(problem);
-    state = solved(problem, state, &levels)?;
+    let (state, mut levels) = started(problem);
+    let (mut state, _) = solved(problem, state, &levels)?;
     // The first refinement halves every span; each further one the columns and rows where a map still changed.
     let mut marked: Vec<(Vec<bool>, Vec<bool>)> = levels
         .iter()
         .map(|l| (vec![true; l.columns.len()], vec![true; l.rows.len()]))
         .collect();
-    loop {
+    // The points of the last grid, over which the largest change is taken.
+    let quadrature = loop {
         let mut finer = state.clone();
         for (p, spline) in finer.splines.iter_mut().enumerate() {
             *spline = spline.refined_lines(&marked[p].0, &marked[p].1);
@@ -634,7 +638,7 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
         if points > STRAIN_MAX_POINTS || deepest > STRAIN_MAX_HALVINGS {
             return Err(StrainError::NotComputed);
         }
-        let finer = solved(problem, finer, &levels)?;
+        let (finer, finer_quadrature) = solved(problem, finer, &levels)?;
         // The flat as solved before and after, at the knot nodes of the finer splines on the patches (R^s ∘ Ψ where a
         // patch winds) and at the corners of the extents of the rigid components, compared after the motion of the
         // plane that brings the new flat best onto the old: E does not see it, and the gauge fixes it through the
@@ -674,24 +678,21 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
         }
         state = finer;
         if converged {
-            break;
+            break finer_quadrature;
         }
-    }
+    };
     let maps = flat_maps(problem, &state);
     let unknowns = Unknowns::of(problem, &state, false);
-    let mut largest = LargestChange::NONE;
     for (p, bent) in problem.bent.iter().enumerate() {
         if folds(&maps[p], bent.region, &unknowns.poles[p]) {
             return Err(StrainError::Folds(p));
         }
-        let samples = samples(p, bent, &state.splines[p], &levels[p])?;
-        largest = largest.with(largest_change(problem, &state, &samples));
     }
     Ok(Solution {
         maps,
         places: state.places.iter().map(Pivoted::motion).collect(),
         turn: state.turn.exp(1.0),
-        largest,
+        largest: largest_change(problem, &state, &quadrature),
     })
 }
 
@@ -982,37 +983,57 @@ fn samples(p: usize, bent: &Bent<'_>, spline: &SplineMap, levels: &Levels) -> Re
     let region = bent.region;
     let (cell_rule, part_rule) = (rule(STRAIN_RULE_POINTS), rule(PART_RULE_POINTS));
     let (us, vs) = (spline.us(), spline.vs());
-    // The columns of spans one item of a parallel phase each, their points in the order of the spans.
+    // The region near each column of spans, then near each span and each part of it that the boundary crosses, so
+    // that each part is told by the boundary near it. The spans are the items of a parallel phase, their points in the
+    // order of the spans.
     let columns: Vec<usize> = (0..us.len() - 1).collect();
-    let by_column = map_slots(
+    let near_columns = map_slots(Module::GeometricAlgorithms, &columns, |&i| {
+        region.near(&Box2::new(
+            Vec2::new(us[i], vs[0]),
+            Vec2::new(us[i + 1], vs[vs.len() - 1]),
+        ))
+    });
+    let spans: Vec<(usize, usize)> = columns
+        .iter()
+        .flat_map(|&i| (0..vs.len() - 1).map(move |j| (i, j)))
+        .collect();
+    let by_span = map_slots(
         Module::GeometricAlgorithms,
-        &columns,
-        |&i| -> Result<Vec<Sample>, StrainError> {
+        &spans,
+        |&(i, j)| -> Result<Vec<Sample>, StrainError> {
             let mut found = Vec::new();
-            // Parts with the halvings still allowed in u and in v, and whether a part is a whole span.
-            let mut parts: Vec<(Box2, u32, u32, bool)> = Vec::new();
-            for j in 0..vs.len() - 1 {
+            // Parts with the halvings still allowed in u and in v, whether a part is a whole span, and the region near
+            // the part it was cut from.
+            let mut parts: Vec<(Box2, u32, u32, bool, Rc<RegionNear>)> = Vec::new();
+            {
                 let span = Box2::new(Vec2::new(us[i], vs[j]), Vec2::new(us[i + 1], vs[j + 1]));
                 let halvings = |level: u32| BOUNDARY_HALVINGS.saturating_sub(level).max(SPAN_HALVINGS);
-                parts.push((span, halvings(levels.columns[i]), halvings(levels.rows[j]), true));
-                while let Some((part, in_u, in_v, whole)) = parts.pop() {
+                let near = Rc::new(near_columns[i].near(&span));
+                parts.push((span, halvings(levels.columns[i]), halvings(levels.rows[j]), true, near));
+                while let Some((part, in_u, in_v, whole, near)) = parts.pop() {
                     let size = part.max - part.min;
-                    if region.crosses(&part) {
+                    if near.crosses(&part) {
                         let middle = part.center();
+                        let cut = |near: &RegionNear| Rc::new(near.near(&part));
                         match (in_u > 0, in_v > 0) {
-                            (true, true) => parts.extend(part.quarters().map(|q| (q, in_u - 1, in_v - 1, false))),
+                            (true, true) => {
+                                let near = cut(&near);
+                                parts.extend(part.quarters().map(|q| (q, in_u - 1, in_v - 1, false, near.clone())));
+                            }
                             (true, false) => {
                                 let (a, b) = part.split(0, middle.x);
-                                parts.extend([(a, in_u - 1, 0, false), (b, in_u - 1, 0, false)]);
+                                let near = cut(&near);
+                                parts.extend([(a, in_u - 1, 0, false, near.clone()), (b, in_u - 1, 0, false, near)]);
                             }
                             (false, true) => {
                                 let (a, b) = part.split(1, middle.y);
-                                parts.extend([(a, 0, in_v - 1, false), (b, 0, in_v - 1, false)]);
+                                let near = cut(&near);
+                                parts.extend([(a, 0, in_v - 1, false, near.clone()), (b, 0, in_v - 1, false, near)]);
                             }
                             (false, false) => {
                                 // The piece of the patch in the part at its centroid, the rest beyond it at its own.
                                 let all = size.x * size.y;
-                                let (on, centroid) = region.clipped(&part);
+                                let (on, centroid) = near.clipped(&part);
                                 let beyond = all - on;
                                 let positive = |area: f64| {
                                     compare_exact(area, 0.0, "an area of a piece of a part, zero where it is empty")
@@ -1031,7 +1052,8 @@ fn samples(p: usize, bent: &Bent<'_>, spline: &SplineMap, levels: &Levels) -> Re
                         }
                         continue;
                     }
-                    let inside = region.holds(part.center());
+                    // A part the boundary does not pass through lies wholly on the patch or wholly beyond it.
+                    let inside = near.covers(&part);
                     let points = if whole { &cell_rule } else { &part_rule };
                     for &(a, wa) in points {
                         for &(b, wb) in points {
@@ -1049,8 +1071,8 @@ fn samples(p: usize, bent: &Bent<'_>, spline: &SplineMap, levels: &Levels) -> Re
         },
     );
     let mut found = Vec::new();
-    for column in by_column {
-        found.extend(column?);
+    for span in by_span {
+        found.extend(span?);
     }
     // The continuation beyond the patch weighs [`STRAIN_BEYOND_WEIGHT`] per share of the area of the patch.
     let patch_area: f64 = found.iter().filter(|s| s.linv.is_some()).map(|s| s.area).sum();
@@ -1921,12 +1943,12 @@ fn energy(
 }
 
 /// `state` solved for least strain under the ties of `problem`, the levels of the spans of its bent patches `levels`
-/// (steps 2 and 3 of the module doc).
+/// (steps 2 and 3 of the module doc), with the points of the quadrature it was solved over.
 ///
 /// # Errors
 /// [`StrainError::NotComputed`] where a surface is not regular at a point of the quadrature on its patch, or a solve
 /// does not converge; [`StrainError::TiesDoNotHold`] for the ties that do not hold after [`TIE_ROUNDS`].
-fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<State, StrainError> {
+fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<(State, Vec<Sample>), StrainError> {
     let mut samples = Vec::new();
     for (p, bent) in problem.bent.iter().enumerate() {
         samples.extend(self::samples(p, bent, &state.splines[p], &levels[p])?);
@@ -2035,7 +2057,7 @@ fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<
             }
         }
         if holding {
-            return Ok(state);
+            return Ok((state, quadrature.samples));
         }
     }
     let mut missing: Vec<usize> = ties
@@ -2535,9 +2557,14 @@ pub(super) fn folds(map: &GridMap, region: &PatchRegion, poles: &[PoleRow]) -> b
     let (us, vs) = (map.us(), map.vs());
     let (last_u, last_v) = (us.len() - 2, vs.len() - 2);
     for i in 0..us.len() - 1 {
+        // The region near the column of cells, which tells the cells and their parts.
+        let column = region.near(&Box2::new(
+            Vec2::new(us[i], vs[0]),
+            Vec2::new(us[i + 1], vs[vs.len() - 1]),
+        ));
         for j in 0..vs.len() - 1 {
             let cell = (Vec2::new(us[i], vs[j]), Vec2::new(us[i + 1], vs[j + 1]));
-            if !meets(cell, region) {
+            if !meets(cell, &column) {
                 continue;
             }
             let mut c = det_coefficients(map, i, j);
@@ -2547,7 +2574,7 @@ pub(super) fn folds(map: &GridMap, region: &PatchRegion, poles: &[PoleRow]) -> b
                     c = without_pole(c, row.axis == 0, row.last);
                 }
             }
-            if !positive(c, cell, region, FOLD_HALVINGS) {
+            if !positive(c, cell, region, &column, FOLD_HALVINGS) {
                 return true;
             }
         }
@@ -2591,17 +2618,18 @@ fn without_pole(c: [f64; 36], along_v: bool, upper: bool) -> [f64; 36] {
     out
 }
 
-/// True if the part `part` (its corners in the parameters) meets the patch `region`: the boundary crosses it, or it
-/// lies wholly on the patch.
-fn meets(part: (Vec2, Vec2), region: &PatchRegion) -> bool {
+/// True if the part `part` (its corners in the parameters) meets the patch, as the region near it `near` tells: the
+/// boundary crosses it, or it lies wholly on the patch.
+fn meets(part: (Vec2, Vec2), near: &RegionNear) -> bool {
     let part = Box2::new(part.0, part.1);
-    region.crosses(&part) || region.holds(part.center())
+    near.crosses(&part) || near.covers(&part)
 }
 
 /// True if the polynomial with the Bernstein coefficients `c` (6 by 6, row by row in u) over `part` is positive where
-/// the part meets the patch: all coefficients positive, or after halving in both directions each quarter that meets
-/// the patch is; false where a corner of a part on the patch is not positive, or `halvings` run out.
-fn positive(c: [f64; 36], part: (Vec2, Vec2), region: &PatchRegion, halvings: u32) -> bool {
+/// the part meets the patch `region`, seen near the part in `near`: all coefficients positive, or after halving in
+/// both directions each quarter that meets the patch is; false where a corner of a part on the patch is not positive,
+/// or `halvings` run out.
+fn positive(c: [f64; 36], part: (Vec2, Vec2), region: &PatchRegion, near: &RegionNear, halvings: u32) -> bool {
     let sign = |value: f64| compare_exact(value, 0.0, "a coefficient of det J, whose sign proves orientation");
     if c.iter().all(|&value| sign(value) == Ordering::Greater) {
         return true;
@@ -2629,10 +2657,10 @@ fn positive(c: [f64; 36], part: (Vec2, Vec2), region: &PatchRegion, halvings: u3
         (middle, hi, true, true),
     ];
     quarters.into_iter().all(|(qlo, qhi, upper_u, upper_v)| {
-        if !meets((qlo, qhi), region) {
+        if !meets((qlo, qhi), near) {
             return true;
         }
-        positive(half(c, upper_u, upper_v), (qlo, qhi), region, halvings - 1)
+        positive(half(c, upper_u, upper_v), (qlo, qhi), region, near, halvings - 1)
     })
 }
 

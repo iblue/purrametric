@@ -1,7 +1,7 @@
 //! Tests of the map of least strain: on a developable surface it is the development, with no strain; on a patch of a
 //! sphere it strains less than its start, keeps the orientation and has an inverse.
 
-use std::f64::consts::FRAC_PI_4;
+use std::f64::consts::{FRAC_PI_4, TAU};
 
 use pm_geometry::{
     Circle2, Cylinder, Development, Frame, Frame2, GridMap, PCurve, Sphere, Surface, SurfaceEval, Torus,
@@ -152,35 +152,100 @@ fn on_a_patch_of_a_sphere_the_least_strain_strains_less_than_its_start_keeps_ori
 
 #[test]
 fn the_boundary_of_a_region_crosses_the_boxes_it_passes_and_clips_to_their_pieces() {
-    // The square [0, 1]² of the plane: a box across its side is crossed, one inside or outside is not.
+    // The square [0, 1]² of the plane seen near [−1, 3]²: a box across its side is crossed, one inside or outside is
+    // not.
     let plane = Surface::Plane(pm_geometry::Plane::new(
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
     ));
     let region = region_of(&plane, square(Vec2::ZERO, Vec2::new(1.0, 1.0)));
+    let near = region.near(&square(Vec2::new(-1.0, -1.0), Vec2::new(3.0, 3.0)));
     let crossed = square(Vec2::new(0.75, 0.25), Vec2::new(1.25, 0.5));
-    assert!(region.crosses(&crossed));
-    assert!(!region.crosses(&square(Vec2::new(0.25, 0.25), Vec2::new(0.5, 0.5))));
-    assert!(!region.crosses(&square(Vec2::new(2.0, 2.0), Vec2::new(3.0, 3.0))));
+    let (inside, outside) = (
+        square(Vec2::new(0.25, 0.25), Vec2::new(0.5, 0.75)),
+        square(Vec2::new(2.0, 2.0), Vec2::new(3.0, 3.0)),
+    );
+    assert!(near.crosses(&crossed));
+    assert!(!near.crosses(&inside) && !near.crosses(&outside));
     // The piece of the square in the box across its side: half the box, its centroid in the middle of that half.
-    let (area, centroid) = region.clipped(&crossed);
+    let (area, centroid) = near.clipped(&crossed);
     assert!((area - 0.0625).abs() < 1e-15, "{area}");
     assert!(centroid.coincides(Vec2::new(0.875, 0.375), 1e-15), "{centroid:?}");
     // A box wholly inside has its whole area, one outside none.
-    assert!((region.clipped(&square(Vec2::new(0.25, 0.25), Vec2::new(0.5, 0.75))).0 - 0.125).abs() < 1e-15);
-    assert_eq!(region.clipped(&square(Vec2::new(2.0, 2.0), Vec2::new(3.0, 3.0))).0, 0.0);
+    assert!((near.clipped(&inside).0 - 0.125).abs() < 1e-15);
+    assert_eq!(near.clipped(&outside).0, 0.0);
+    // Narrowed to a box within it, the view tells the boxes within that one as the wider view does, and so does a view
+    // near the box alone.
+    for narrowed in [
+        near.near(&square(Vec2::new(0.5, 0.0), Vec2::new(1.5, 1.0))),
+        region.near(&crossed),
+    ] {
+        assert!(narrowed.crosses(&crossed));
+        let (a, c) = narrowed.clipped(&crossed);
+        assert!((a - area).abs() < 1e-15 && c.coincides(centroid, 1e-15), "{a} {c:?}");
+    }
     // A triangle, its loop not along the lines: the box over its corner holds the triangle of the corner.
     let (a, b, c) = (Vec2::ZERO, Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0));
     let triangle = PatchRegion::new(&patch(
         plane.clone(),
         vec![segment(a, b, None), segment(b, c, None), segment(c, a, None)],
     ));
-    let (area, centroid) = triangle.clipped(&square(Vec2::new(0.5, 0.5), Vec2::new(1.5, 1.5)));
+    let corner = square(Vec2::new(0.5, 0.5), Vec2::new(1.5, 1.5));
+    let (area, centroid) = triangle.near(&corner).clipped(&corner);
     // Below the line x + y = 2 within [0.5, 1.5]²: all but the triangle above it, of area 1/2.
     assert!((area - 0.5).abs() < 1e-15, "{area}");
     assert!(
         centroid.coincides(Vec2::new(5.0 / 6.0, 5.0 / 6.0), 1e-12),
         "{centroid:?}"
     );
+}
+
+#[test]
+fn the_view_of_a_column_tells_the_spans_on_a_ring_and_beyond_it_as_the_region_does() {
+    // The ring of a torus over v ∈ [0, π/2], its loops along the knot lines of its grid, which reaches beyond it: the
+    // polygons of the view touch the sides of the spans above and below it, where their clipped area is 0 but for
+    // rounding. Every span the boundary does not cross is on the patch as its middle is, and then wholly.
+    let (_, region, start, _) = torus_ring();
+    let (us, vs) = (start.us(), start.vs());
+    let mut beyond = 0;
+    for i in 0..us.len() - 1 {
+        let column = region.near(&square(Vec2::new(us[i], vs[0]), Vec2::new(us[i + 1], vs[vs.len() - 1])));
+        for j in 0..vs.len() - 1 {
+            let span = square(Vec2::new(us[i], vs[j]), Vec2::new(us[i + 1], vs[j + 1]));
+            if column.crosses(&span) {
+                continue;
+            }
+            let on = region.holds(span.center());
+            assert_eq!(column.covers(&span), on, "span ({i}, {j})");
+            let full = (span.max.x - span.min.x) * (span.max.y - span.min.y);
+            let (area, _) = column.clipped(&span);
+            assert!(
+                (area - if on { full } else { 0.0 }).abs() < 1e-12 * full,
+                "span ({i}, {j}): {area}"
+            );
+            beyond += usize::from(!on);
+        }
+    }
+    assert!(beyond > 0, "the grid reaches beyond the ring");
+}
+
+#[test]
+fn a_region_that_winds_is_seen_near_a_box_across_the_end_of_its_period_in_its_copies() {
+    // The band of a cylinder over v ∈ [0, 1], winding around u. A box across u = 2π, the end of its window, half
+    // above the band: the band's copies on both sides of the end cover its lower half, which is on the patch.
+    let region = PatchRegion::new(&super::tests::band(super::tests::cylinder(2.0), 1.0));
+    let across = square(Vec2::new(TAU - 0.5, 0.5), Vec2::new(TAU + 0.5, 1.5));
+    let wide = region.near(&square(Vec2::new(TAU - 1.0, -1.0), Vec2::new(TAU + 1.0, 2.0)));
+    for near in [region.near(&across), wide.near(&across), wide.clone()] {
+        assert!(near.crosses(&across));
+        let (area, centroid) = near.clipped(&across);
+        assert!((area - 0.5).abs() < 1e-12, "{area}");
+        assert!(centroid.coincides(Vec2::new(TAU, 0.75), 1e-12), "{centroid:?}");
+    }
+    // A box wholly within the band, across the end as well, holds all of it; one above it nothing.
+    let within = square(Vec2::new(TAU - 0.5, 0.25), Vec2::new(TAU + 0.5, 0.75));
+    assert!(!wide.crosses(&within) && (wide.clipped(&within).0 - 0.5).abs() < 1e-12);
+    let above = square(Vec2::new(TAU - 0.5, 1.25), Vec2::new(TAU + 0.5, 1.5));
+    assert!(!wide.crosses(&above) && wide.clipped(&above).0 == 0.0);
 }
 
 #[test]

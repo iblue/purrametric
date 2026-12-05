@@ -7,6 +7,11 @@
 //! parameter plane (an outer loop counterclockwise, the holes clockwise) or wind around a period of the surface (the
 //! loop on one side of the point runs one way along the period, the loop on the other side the other way). A patch
 //! against its surface has its loops the other way around in the parameter plane, so its points count −1.
+//!
+//! Boxes are told by the region near a box that holds them ([`RegionNear`]): the segments of the loops that meet it,
+//! for whether the boundary passes through a box, and the closed polygons of the region clipped to it, whose winding
+//! number is the sign of the patch on it, for the area of the patch in a box. A view narrows to a box within it, so
+//! that many small boxes, as the quadrature of a map cuts them, each look only at the boundary near them.
 
 use std::cmp::Ordering;
 
@@ -188,124 +193,187 @@ impl PatchRegion {
 }
 
 impl PatchRegion {
-    /// True if the boundary of the region passes through the inside of the box `part` of the parameter plane: a segment
-    /// of a polyline of a loop, in any period copy along the period the loops wind around, does
-    /// ([`Box2::intersects_segment_inside`]). A box the boundary does not pass through, also one it runs along a side of,
-    /// lies wholly on the patch or wholly beyond it, as its middle does ([`PatchRegion::holds`]).
+    /// The region near the box `area`: the segments of its loops whose boxes meet it and its polygons clipped to it
+    /// ([`RegionNear`]), from which boxes within `area` are told without the rest of the loops.
     ///
     /// # Cost
-    /// O(points of the polylines), times three for a patch that winds.
-    pub(super) fn crosses(&self, part: &Box2) -> bool {
-        let shifts = |period: Option<f64>| -> Vec<f64> {
-            match period {
-                Some(p) => vec![-p, 0.0, p],
-                None => vec![0.0],
-            }
-        };
-        // The box is brought next to the box of the loops in every periodic direction first, as the point of `holds`.
-        let near = |t: f64, lo: f64, hi: f64, period: Option<f64>| match period {
-            Some(p) => p * (((lo + hi) / 2.0 - t) / p).round(),
-            None => 0.0,
-        };
-        let middle = part.center();
-        let moved = part.translated(Vec2::new(
-            near(middle.x, self.bounds.min.x, self.bounds.max.x, self.periods.0),
-            near(middle.y, self.bounds.min.y, self.bounds.max.y, self.periods.1),
-        ));
-        shifts(self.periods.0).into_iter().any(|du| {
-            shifts(self.periods.1).into_iter().any(|dv| {
-                let copy = moved.translated(-Vec2::new(du, dv));
-                self.loops.iter().any(|polyline| {
-                    polyline
-                        .windows(2)
-                        .any(|pair| copy.intersects_segment_inside(pair[0], pair[1]))
-                })
-            })
-        })
+    /// O(points of the polylines), three times for a patch that winds.
+    pub(super) fn near(&self, area: &Box2) -> RegionNear {
+        RegionNear {
+            area: *area,
+            segments: self.segments_near(area).collect(),
+            polygons: self
+                .polygons(area)
+                .into_iter()
+                .map(|polygon| clipped_to(polygon, area))
+                .filter(|polygon| !polygon.is_empty())
+                .collect(),
+            inside: self.inside,
+        }
     }
-}
 
-impl PatchRegion {
-    /// The area of the patch within the box `part` of the parameter plane and the centroid of that piece; the area 0
-    /// and the middle of the box where none of the patch lies in it. Each loop is clipped to the box (Sutherland and
-    /// Hodgman: a polygon clipped by a convex window; the edges along the window that it adds where the loop leaves and
-    /// enters again cancel in the sums), and its signed area and first moments added, the holes counting negatively,
-    /// as they run the other way. A loop that winds around a period is closed into a polygon by sides from its ends
-    /// out to a line beyond the box, across the period, and taken in its copies one period back and on: the sides of
-    /// neighbouring copies run opposite ways and cancel, and so do the lines beyond, between the two loops of a band.
-    ///
-    /// # Cost
-    /// O(points of the polylines) and a few small allocations per loop, three times for a patch that winds.
-    pub(super) fn clipped(&self, part: &Box2) -> (f64, Vec2) {
-        // The closed polygons: each loop as it is, or each copy of a winding loop closed out beyond the box.
-        let mut polygons: Vec<Vec<Vec2>> = Vec::new();
-        let winding = match self.periods {
+    /// The axis and period the loops wind around, none where they close in the parameter plane.
+    fn winding(&self) -> Option<(usize, f64)> {
+        match self.periods {
             (Some(p), _) => Some((0, p)),
             (None, Some(p)) => Some((1, p)),
             (None, None) => None,
-        };
-        match winding {
-            None => polygons.extend(self.loops.iter().cloned()),
+        }
+    }
+
+    /// The shifts of the copies of the loops about the box `area`: none where they close; along the period they wind
+    /// around, the copy nearest the box and one period back and on.
+    fn copies(&self, area: &Box2) -> Vec<Vec2> {
+        match self.winding() {
+            None => vec![Vec2::ZERO],
             Some((axis, period)) => {
-                let across = 1 - axis;
-                // A line beyond the box and the loops across the period.
-                let beyond = smaller_exact(
-                    part.min.component(across),
-                    self.bounds.min.component(across),
-                    "the lower ends of two boxes, below both of which the polygons close",
-                ) - (self.bounds.max.component(across) - self.bounds.min.component(across))
-                    - (part.max.component(across) - part.min.component(across));
-                // The copies whose span along the period meets the box: brought next to it first.
-                let middle = part.center().component(axis);
+                let middle = area.center().component(axis);
                 let shift = period * ((middle - self.bounds.center().component(axis)) / period).round();
-                for polyline in &self.loops {
-                    for k in [-1.0, 0.0, 1.0] {
-                        let moved = Vec2::ZERO.with_component(axis, shift + k * period);
-                        let mut polygon: Vec<Vec2> = polyline.iter().map(|&p| p + moved).collect();
-                        let (first, last) = (polygon[0], polygon[polygon.len() - 1]);
-                        polygon.push(last.with_component(across, beyond));
-                        polygon.push(first.with_component(across, beyond));
-                        polygons.push(polygon);
-                    }
-                }
+                [-1.0, 0.0, 1.0]
+                    .into_iter()
+                    .map(|k| Vec2::ZERO.with_component(axis, shift + k * period))
+                    .collect()
             }
         }
-        let (mut area, mut moment) = (0.0, Vec2::ZERO);
-        for mut polygon in polygons {
-            // Each side of the box in turn: the axis, its value, and whether the inside lies above it.
-            for (side, at, above) in [
-                (0, part.min.x, true),
-                (0, part.max.x, false),
-                (1, part.min.y, true),
-                (1, part.max.y, false),
-            ] {
-                let inside = |p: Vec2| match compare_exact(
-                    p.component(side),
-                    at,
-                    "points of the polylines against a side of the box, decided as built",
-                ) {
-                    Ordering::Greater => above,
-                    Ordering::Less => !above,
-                    Ordering::Equal => true,
-                };
-                let mut clipped = Vec::with_capacity(polygon.len() + 4);
-                for k in 0..polygon.len() {
-                    let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
-                    let (in_a, in_b) = (inside(a), inside(b));
-                    if in_a {
-                        clipped.push(a);
-                    }
-                    if in_a != in_b {
-                        // Where the segment crosses the line of the side; the two ends lie on either side of it.
-                        let t = (at - a.component(side)) / (b.component(side) - a.component(side));
-                        clipped.push((a + (b - a) * t).with_component(side, at));
-                    }
-                }
-                polygon = clipped;
-                if polygon.is_empty() {
-                    break;
-                }
+    }
+
+    /// The segments of the polylines of the loops, in their copies about `area`, whose boxes meet it.
+    fn segments_near<'a>(&'a self, area: &'a Box2) -> impl Iterator<Item = (Vec2, Vec2)> + 'a {
+        self.copies(area).into_iter().flat_map(move |shift| {
+            self.loops
+                .iter()
+                .flat_map(|polyline| polyline.windows(2))
+                .map(move |pair| (pair[0] + shift, pair[1] + shift))
+                .filter(|&(a, b)| area.intersects(&Box2::from_points([a, b])))
+        })
+    }
+
+    /// The closed polygons of the region about `area`, whose winding number is `inside` on the patch and 0 beyond it:
+    /// each loop as it is, or each copy of a winding loop about the box ([`PatchRegion::copies`]) closed by sides
+    /// from its ends out to a line beyond the box and the loops, across the period. The sides of neighbouring copies
+    /// run opposite ways and cancel, and so do the lines beyond, between the two loops of a band.
+    fn polygons(&self, area: &Box2) -> Vec<Vec<Vec2>> {
+        let Some((axis, _)) = self.winding() else {
+            return self.loops.clone();
+        };
+        let across = 1 - axis;
+        // A line beyond the box and the loops across the period.
+        let beyond = smaller_exact(
+            area.min.component(across),
+            self.bounds.min.component(across),
+            "the lower ends of two boxes, below both of which the polygons close",
+        ) - (self.bounds.max.component(across) - self.bounds.min.component(across))
+            - (area.max.component(across) - area.min.component(across));
+        let mut polygons = Vec::new();
+        for shift in self.copies(area) {
+            for polyline in &self.loops {
+                let mut polygon: Vec<Vec2> = polyline.iter().map(|&p| p + shift).collect();
+                let (first, last) = (polygon[0], polygon[polygon.len() - 1]);
+                polygon.push(last.with_component(across, beyond));
+                polygon.push(first.with_component(across, beyond));
+                polygons.push(polygon);
             }
+        }
+        polygons
+    }
+}
+
+/// The region of a patch near a box of its parameter plane ([`PatchRegion::near`]): what of it a box within that one
+/// sees. A box the boundary does not pass through ([`RegionNear::crosses`]) lies wholly on the patch or wholly beyond
+/// it, as the area of the patch in it ([`RegionNear::clipped`]) tells.
+///
+/// Invariant: `segments` holds every segment of the polylines of the loops, in their copies about `area`, whose box
+/// meets `area`; `polygons` the closed polygons of the region about `area` clipped to it, whose winding number is
+/// `inside` on the patch and 0 beyond it within `area`. Established by [`PatchRegion::near`] and kept by
+/// [`RegionNear::near`].
+///
+/// # Cost
+/// 32 bytes per segment near the box and 16 bytes per point of the clipped polygons.
+#[derive(Clone, Debug)]
+pub(super) struct RegionNear {
+    area: Box2,
+    segments: Vec<(Vec2, Vec2)>,
+    polygons: Vec<Vec<Vec2>>,
+    inside: i32,
+}
+
+impl RegionNear {
+    /// The region near the box `area` within the box of this view: its segments that meet `area`, its polygons
+    /// clipped to it.
+    ///
+    /// # Preconditions
+    /// `area` lies within the box of this view.
+    ///
+    /// # Cost
+    /// O(segments and points of this view).
+    pub(super) fn near(&self, area: &Box2) -> RegionNear {
+        self.assert_within(area);
+        RegionNear {
+            area: *area,
+            segments: self
+                .segments
+                .iter()
+                .copied()
+                .filter(|&(a, b)| area.intersects(&Box2::from_points([a, b])))
+                .collect(),
+            polygons: self
+                .polygons
+                .iter()
+                .map(|polygon| clipped_to(polygon.clone(), area))
+                .filter(|polygon| !polygon.is_empty())
+                .collect(),
+            inside: self.inside,
+        }
+    }
+
+    /// True if the boundary of the region passes through the inside of the box `part`: a segment of a polyline of a
+    /// loop, in its copies, does ([`Box2::intersects_segment_inside`]). A box the boundary does not pass through, also
+    /// one it runs along a side of, lies wholly on the patch or wholly beyond it ([`RegionNear::covers`]).
+    ///
+    /// # Preconditions
+    /// `part` lies within the box of this view.
+    ///
+    /// # Cost
+    /// O(segments of this view).
+    pub(super) fn crosses(&self, part: &Box2) -> bool {
+        self.assert_within(part);
+        self.segments.iter().any(|&(a, b)| part.intersects_segment_inside(a, b))
+    }
+
+    /// True if the box `part`, which the boundary does not pass through ([`RegionNear::crosses`]), lies on the patch:
+    /// the patch covers all of it or none, so its area there ([`RegionNear::clipped`]) is the area of the box or 0 up to
+    /// the rounding of the polygons that touch its sides, and the larger half of the box decides.
+    ///
+    /// # Preconditions
+    /// `part` lies within the box of this view.
+    ///
+    /// # Cost
+    /// That of [`RegionNear::clipped`].
+    pub(super) fn covers(&self, part: &Box2) -> bool {
+        let size = part.max - part.min;
+        compare_exact(
+            2.0 * self.clipped(part).0,
+            size.x * size.y,
+            "the area of the patch in a box against half the box, which is all of it or none but for rounding",
+        ) == Ordering::Greater
+    }
+
+    /// The area of the patch within the box `part` and the centroid of that piece; the area 0 and the middle of the
+    /// box where none of the patch lies in it. Each polygon is clipped to the box (Sutherland and Hodgman: a polygon
+    /// clipped by a convex window; the edges along the window that it adds where the polygon leaves and enters again
+    /// cancel in the sums), and its signed area and first moments added, the holes counting negatively, as they run
+    /// the other way.
+    ///
+    /// # Preconditions
+    /// `part` lies within the box of this view.
+    ///
+    /// # Cost
+    /// O(points of the polygons of this view), a small allocation per polygon.
+    pub(super) fn clipped(&self, part: &Box2) -> (f64, Vec2) {
+        self.assert_within(part);
+        let (mut area, mut moment) = (0.0, Vec2::ZERO);
+        for polygon in &self.polygons {
+            let polygon = clipped_to(polygon.clone(), part);
             for k in 0..polygon.len() {
                 let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
                 let cross = a.cross(b);
@@ -324,6 +392,57 @@ impl PatchRegion {
             Ordering::Less | Ordering::Equal => (0.0, part.center()),
         }
     }
+}
+
+impl RegionNear {
+    /// Aborts unless the box `part` lies within the box of this view, which sees nothing of the region beyond it.
+    fn assert_within(&self, part: &Box2) {
+        assert!(
+            self.area.contains(part.min) && self.area.contains(part.max),
+            "a view of a region tells boxes within its own, {part:?} against {:?}",
+            self.area
+        );
+    }
+}
+
+/// The closed polygon `polygon` clipped to the box `window` by its four sides in turn (Sutherland and Hodgman), a point
+/// on a side counting inside it; empty where nothing of it lies in the box.
+fn clipped_to(mut polygon: Vec<Vec2>, window: &Box2) -> Vec<Vec2> {
+    // Each side of the box in turn: the axis, its value, and whether the inside lies above it.
+    for (side, at, above) in [
+        (0, window.min.x, true),
+        (0, window.max.x, false),
+        (1, window.min.y, true),
+        (1, window.max.y, false),
+    ] {
+        let inside = |p: Vec2| match compare_exact(
+            p.component(side),
+            at,
+            "points of the polylines against a side of the box, decided as built",
+        ) {
+            Ordering::Greater => above,
+            Ordering::Less => !above,
+            Ordering::Equal => true,
+        };
+        let mut clipped = Vec::with_capacity(polygon.len() + 4);
+        for k in 0..polygon.len() {
+            let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+            let (in_a, in_b) = (inside(a), inside(b));
+            if in_a {
+                clipped.push(a);
+            }
+            if in_a != in_b {
+                // Where the segment crosses the line of the side; the two ends lie on either side of it.
+                let t = (at - a.component(side)) / (b.component(side) - a.component(side));
+                clipped.push((a + (b - a) * t).with_component(side, at));
+            }
+        }
+        polygon = clipped;
+        if polygon.is_empty() {
+            break;
+        }
+    }
+    polygon
 }
 
 /// The signed count of the crossings of `polyline` with the ray from `q` towards +v (module doc), or towards −u where
